@@ -3,6 +3,11 @@ import MarkdownRenderer, { MarkdownLabel } from './MarkdownRenderer'
 import { containsErDiagram, loadMermaidErDiagram } from './mermaidErDiagramLoader'
 import { containsHighlightedCode, loadHelpCodeView } from './helpCodeViewLoader'
 import { markdownPlainText, parseMarkdown, type MarkdownBlock } from './repositoryGuideMarkdown'
+import {
+  buildArticleOutline,
+  HELP_OUTLINE_SECTION_INDEX_MIN,
+  type GuideHeading,
+} from './helpArticleOutline'
 
 type Props = {
   source: string
@@ -11,25 +16,7 @@ type Props = {
   section?: string
   sectionHref?: (section: string) => string
   resolveLink?: (href: string) => string
-}
-
-type Heading = Extract<MarkdownBlock, { kind: 'heading' }>
-type OutlineEntry = { heading: Heading; children: Heading[] }
-
-// Past this many entries a single "On this page" list stops being scannable
-// (the DSL action reference has 160), so it lists sections only and each
-// section opens with an index of its own subsections.
-const LONG_OUTLINE = 15
-const SECTION_INDEX_MIN = 3
-
-function buildOutline(headings: Heading[]): OutlineEntry[] {
-  const outline: OutlineEntry[] = []
-  for (const heading of headings) {
-    const parent = outline[outline.length - 1]
-    if (heading.level === 3 && parent?.heading.level === 2) parent.children.push(heading)
-    else outline.push({ heading, children: [] })
-  }
-  return outline
+  hideInlineToc?: boolean
 }
 
 // Input that shows the reader has taken over the page from a deep link.
@@ -93,13 +80,10 @@ function followDestination(article: HTMLElement, scroller: HTMLElement | null, t
   return { stop, realign }
 }
 
-export default function GuideMarkdownArticle({ source, blocks: providedBlocks, className, section, sectionHref, resolveLink }: Props) {
+export default function GuideMarkdownArticle({ source, blocks: providedBlocks, className, section, sectionHref, resolveLink, hideInlineToc = false }: Props) {
   const blocks = useMemo(() => providedBlocks ?? parseMarkdown(source), [providedBlocks, source])
-  const bodyBlocks = blocks.filter(block => block.kind !== 'heading' || block.level !== 1)
-  const headings = bodyBlocks.filter((block): block is Heading => block.kind === 'heading' && block.level <= 3)
-  const outline = buildOutline(headings)
-  const sectioned = headings.length > LONG_OUTLINE && outline.length > 1 && outline.some(entry => entry.children.length >= SECTION_INDEX_MIN)
-  const sectionIndexes = new Map<string, Heading[]>(sectioned ? outline.filter(entry => entry.children.length >= SECTION_INDEX_MIN).map(entry => [entry.heading.id, entry.children]) : [])
+  const { bodyBlocks, headings, outline, sectioned } = useMemo(() => buildArticleOutline(blocks), [blocks])
+  const sectionIndexes = new Map<string, GuideHeading[]>(sectioned ? outline.filter(entry => entry.children.length >= HELP_OUTLINE_SECTION_INDEX_MIN).map(entry => [entry.heading.id, entry.children]) : [])
   const href = (id: string) => sectionHref?.(id) || `#${id}`
   const ref = useRef<HTMLDivElement>(null)
   const waitsForDiagrams = Boolean(section) && containsErDiagram(bodyBlocks)
@@ -166,9 +150,9 @@ export default function GuideMarkdownArticle({ source, blocks: providedBlocks, c
       for (const type of READER_INTENTS) document.removeEventListener(type, onIntent, true)
     }
   }, [source, section, providedBlocks, waitsForDiagrams, followsCode, followsLazyBlocks])
-  const link = (heading: Heading) => <a href={href(heading.id)} aria-current={section === heading.id ? 'location' : undefined}><MarkdownLabel text={heading.text} /></a>
+  const link = (heading: GuideHeading) => <a href={href(heading.id)} aria-current={section === heading.id ? 'location' : undefined}><MarkdownLabel text={heading.text} /></a>
   return <div ref={ref} className={['guide-markdown-article', className].filter(Boolean).join(' ')} data-table-pagination="off">
-    {headings.length > 1 && <nav className="help-article-toc" aria-label="On this page">
+    {!hideInlineToc && headings.length > 1 && <nav className="help-article-toc" aria-label="On this page">
       <span>On this page</span>
       <ul>{sectioned
         ? outline.map(({ heading, children }) => <li key={heading.id}>

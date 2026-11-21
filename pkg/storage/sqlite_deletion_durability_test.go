@@ -560,6 +560,7 @@ func TestLegacyArchiveFinalizationIntentGetsOpaqueTokenBeforeWorkersStart(t *tes
 	if _, err := store.db.Exec(`UPDATE archive_finalization_jobs SET intent_token = '' WHERE test_id = ?`, testID); err != nil {
 		t.Fatal(err)
 	}
+	asPreQuietBootDatabase(t, store)
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}

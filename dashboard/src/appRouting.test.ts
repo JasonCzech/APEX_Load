@@ -578,12 +578,23 @@ describe('terminal run route compatibility', () => {
 
 
 it('round trips Help articles, section links, and API searches through workspace canonicalization', () => {
-  for (const hash of ['#/docs?guide=user-guide&article=scenarios&section=sizing-from-a-goal&projectId=p', '#/swagger?search=script%20validate&projectId=p']) {
+  for (const hash of [
+    '#/docs?guide=user-guide&article=scenarios&section=sizing-from-a-goal&projectId=p',
+    '#/swagger?search=script%20validate&projectId=p',
+    '#/swagger?search=tests&category=Test+Execution&method=POST&access=my&projectId=p',
+  ]) {
     const view = parseAppViewFromHash(hash)
     expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
   }
   expect(parseAppViewFromHash('#/docs?guide=user-guide&article=scenarios&section=sizing-from-a-goal')).toMatchObject({ guideArticle: 'scenarios', guideSection: 'sizing-from-a-goal' })
   expect(parseAppViewFromHash('#/swagger?search=script%20validate')).toMatchObject({ search: 'script validate' })
+  expect(parseAppViewFromHash('#/swagger?category=all&method=trace&access=all')).toEqual({ page: 'swagger' })
+  expect(parseAppViewFromHash('#/swagger?category=Test+Execution&method=post&access=my')).toEqual({
+    page: 'swagger',
+    category: 'Test Execution',
+    method: 'POST',
+    access: 'my',
+  })
 })
 
 it('round-trips an immutable baseline comparison without losing the run scope', () => {

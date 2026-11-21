@@ -131,6 +131,16 @@ var renamedImportIndexNames = []string{
 // transaction-scoped advisory lock so concurrent HA replicas cannot race the
 // catalog transition.
 func (s *SQLiteStore) ensureCompatibleImportPhysicalTableLayout() error {
+	// The transaction below changes something only when a generic-named
+	// table or a superseded generic index exists. Without either it would
+	// only drop nothing, so the catalog settles it without the transaction
+	// or, on PostgreSQL, its advisory lock.
+	compatible, err := s.importPhysicalLayoutCompatible()
+	if err != nil || compatible {
+		return err
+	}
+	// It may rename or drop tables and indexes.
+	defer s.schemaChanged()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -215,6 +225,24 @@ func (s *SQLiteStore) ensureCompatibleImportPhysicalTableLayout() error {
 	return tx.Commit()
 }
 
+// importPhysicalLayoutCompatible reports whether the catalog holds none of
+// the generic import tables and none of the superseded generic indexes.
+func (s *SQLiteStore) importPhysicalLayoutCompatible() (bool, error) {
+	for _, table := range importPhysicalTables() {
+		exists, err := s.bootHasTable(table.renamed)
+		if err != nil || exists {
+			return false, err
+		}
+	}
+	for _, index := range renamedImportIndexNames {
+		exists, err := s.bootHasIndex(index)
+		if err != nil || exists {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // repairLegacyImportForeignKeyTargets fixes SQLite schemas produced by the
 // short-lived generic import-table migration when it was reversed with
 // legacy_alter_table enabled. In that state the physical tables have their
@@ -244,6 +272,8 @@ func (s *SQLiteStore) repairLegacyImportForeignKeyTargets() error {
 	if !revisionsBroken && !batchesBroken {
 		return nil
 	}
+	// The repair rebuilds tables and their indexes.
+	defer s.schemaChanged()
 
 	if _, err := s.db.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
 		return fmt.Errorf("disable foreign keys for import schema repair: %w", err)
@@ -371,28 +401,26 @@ func (s *SQLiteStore) repairLegacyImportForeignKeyTargets() error {
 	return nil
 }
 
+// importTableHasRenamedForeignKeyTarget reads the table's foreign keys from
+// the boot catalog (SQLite's pragma_foreign_key_list, loaded once for every
+// table).
 func (s *SQLiteStore) importTableHasRenamedForeignKeyTarget(table string, targets ...string) (bool, error) {
-	rows, err := s.db.Query(`PRAGMA foreign_key_list(` + table + `)`)
+	catalog, err := s.bootCatalogWithAttributes()
 	if err != nil {
 		return false, fmt.Errorf("inspect %s foreign keys: %w", table, err)
 	}
-	defer rows.Close()
 	renamed := make(map[string]struct{}, len(targets))
 	for _, target := range targets {
 		renamed[strings.ToLower(strings.TrimSpace(target))] = struct{}{}
 	}
-	for rows.Next() {
-		var id, sequence int
-		var target, from, to, onUpdate, onDelete, match string
-		if err := rows.Scan(&id, &sequence, &target, &from, &to, &onUpdate, &onDelete, &match); err != nil {
-			return false, fmt.Errorf("scan %s foreign key: %w", table, err)
-		}
-		if _, broken := renamed[strings.ToLower(strings.TrimSpace(target))]; broken {
+	entry := catalog.Table(table)
+	if entry == nil {
+		return false, nil
+	}
+	for _, key := range entry.ForeignKeys {
+		if _, broken := renamed[strings.ToLower(strings.TrimSpace(key.ParentTable))]; broken {
 			return true, nil
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("inspect %s foreign keys: %w", table, err)
 	}
 	return false, nil
 }

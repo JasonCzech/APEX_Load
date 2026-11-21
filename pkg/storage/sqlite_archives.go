@@ -133,10 +133,13 @@ func (s *SQLiteStore) UpdateRunArchiveTrendPointIfUnchanged(expected *RunArchive
 		return false, nil
 	}
 
+	// schema_version is compared as GetRunArchive reads it: a NULL or blank
+	// value (a row copied in after the one-time backfill ran) is the v1
+	// archive.
 	result, err := tx.Exec(`UPDATE run_archives SET trend_point_json = ?
 		WHERE test_id = ?
 		  AND COALESCE(ref_key, '') = ?
-		  AND schema_version = ?
+		  AND CASE WHEN TRIM(COALESCE(schema_version, '')) = '' THEN ? ELSE schema_version END = ?
 		  AND COALESCE(archive_backend, '') = ?
 		  AND archive_path = ?
 		  AND manifest_path = ?
@@ -152,7 +155,7 @@ func (s *SQLiteStore) UpdateRunArchiveTrendPointIfUnchanged(expected *RunArchive
 		trendPointJSON,
 		expected.TestID,
 		expected.RefKey,
-		normalizeTelemetrySchemaVersion(expected.SchemaVersion, archiveRecordSchemaVersion),
+		archiveRecordSchemaVersion, normalizeTelemetrySchemaVersion(expected.SchemaVersion, archiveRecordSchemaVersion),
 		expected.ArchiveBackend,
 		expected.ArchivePath,
 		expected.ManifestPath,
@@ -186,7 +189,7 @@ func (s *SQLiteStore) GetRunArchive(testID string) (*RunArchiveRecord, error) {
 // GetRunArchiveContext includes database pool waits in the caller deadline.
 func (s *SQLiteStore) GetRunArchiveContext(ctx context.Context, testID string) (*RunArchiveRecord, error) {
 	var record RunArchiveRecord
-	err := s.db.QueryRowContext(ctx, `SELECT test_id, COALESCE(ref_key, ''), schema_version, COALESCE(archive_backend, ''), archive_path, manifest_path, COALESCE(manifest_sha256, ''), COALESCE(archive_uri, ''), COALESCE(manifest_uri, ''), transaction_count, resource_sample_count, interval_summary_count, COALESCE(trend_point_json, ''), created_at, completed_at FROM run_archives WHERE test_id = ?`, testID).Scan(
+	err := s.db.QueryRowContext(ctx, `SELECT test_id, COALESCE(ref_key, ''), COALESCE(schema_version, ''), COALESCE(archive_backend, ''), archive_path, manifest_path, COALESCE(manifest_sha256, ''), COALESCE(archive_uri, ''), COALESCE(manifest_uri, ''), transaction_count, resource_sample_count, interval_summary_count, COALESCE(trend_point_json, ''), created_at, completed_at FROM run_archives WHERE test_id = ?`, testID).Scan(
 		&record.TestID,
 		&record.RefKey,
 		&record.SchemaVersion,
@@ -249,10 +252,12 @@ func (s *SQLiteStore) DeleteRunArchiveIfUnchanged(expected *RunArchiveRecord) (b
 		return false, err
 	}
 	defer tx.Rollback()
+	// schema_version is compared as GetRunArchive reads it (see
+	// UpdateRunArchiveTrendPointIfUnchanged).
 	result, err := tx.Exec(`DELETE FROM run_archives
 		WHERE test_id = ?
 		  AND COALESCE(ref_key, '') = ?
-		  AND schema_version = ?
+		  AND CASE WHEN TRIM(COALESCE(schema_version, '')) = '' THEN ? ELSE schema_version END = ?
 		  AND COALESCE(archive_backend, '') = ?
 		  AND archive_path = ?
 		  AND manifest_path = ?
@@ -266,7 +271,7 @@ func (s *SQLiteStore) DeleteRunArchiveIfUnchanged(expected *RunArchiveRecord) (b
 		  AND completed_at = ?`,
 		expected.TestID,
 		expected.RefKey,
-		normalizeTelemetrySchemaVersion(expected.SchemaVersion, archiveRecordSchemaVersion),
+		archiveRecordSchemaVersion, normalizeTelemetrySchemaVersion(expected.SchemaVersion, archiveRecordSchemaVersion),
 		expected.ArchiveBackend,
 		expected.ArchivePath,
 		expected.ManifestPath,

@@ -188,6 +188,7 @@ func TestBlankScriptIDBackfillRemapsDurableReferencesAtomically(t *testing.T) {
 	); err != nil {
 		t.Fatalf("seed serialized script references: %v", err)
 	}
+	asPreQuietBootDatabase(t, store)
 	if err := store.Close(); err != nil {
 		t.Fatalf("close seeded store: %v", err)
 	}

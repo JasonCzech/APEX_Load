@@ -372,6 +372,7 @@ func TestScriptGoalConfigBlankIDRepairPreservesGoals(t *testing.T) {
 		VALUES (' ', 'Repair goals', 'http', '1', ?, ?, '{}', '[]', '[]', '[]', '[]', '[]', ?, ?)`, DefaultProjectID, encoded.goals, now, now); err != nil {
 		t.Fatal(err)
 	}
+	asPreQuietBootDatabase(t, store)
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}

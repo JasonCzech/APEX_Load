@@ -73,8 +73,22 @@ export function helpArticleHash(article: Pick<HelpArticle, 'area' | 'id'>, secti
   if (section) params.set('section', section)
   return `#/docs?${params}`
 }
+const MAX_HELP_CACHE_ENTRIES = 128
+const markdownAstCache = new Map<string, MarkdownBlock[]>()
+function cachedParseMarkdown(source: string): MarkdownBlock[] {
+  const existing = markdownAstCache.get(source)
+  if (existing) return existing
+  const parsed = parseMarkdown(source)
+  if (markdownAstCache.size >= MAX_HELP_CACHE_ENTRIES) {
+    const oldest = markdownAstCache.keys().next().value
+    if (oldest !== undefined) markdownAstCache.delete(oldest)
+  }
+  markdownAstCache.set(source, parsed)
+  return parsed
+}
+
 export function articleBlocks(article: HelpArticle, source: string): MarkdownBlock[] {
-  const blocks = parseMarkdown(source)
+  const blocks = cachedParseMarkdown(source)
   if (!article.sections) return blocks.filter(block => block.kind !== 'heading' || block.level !== 1)
   let include = false
   return blocks.filter(block => {
@@ -85,7 +99,7 @@ export function articleBlocks(article: HelpArticle, source: string): MarkdownBlo
 // Repository links use GitHub heading slugs; the help renderer keeps its existing IDs.
 // Resolve aliases only against parsed headings, never arbitrary paths or HTML.
 export function helpSectionID(source: string, section: string): string {
-  const headings = parseMarkdown(source).filter(block => block.kind === 'heading')
+  const headings = cachedParseMarkdown(source).filter(block => block.kind === 'heading')
   if (headings.some(heading => heading.id === section)) return section
   const counts = new Map<string, number>()
   for (const heading of headings) {
@@ -99,7 +113,7 @@ export function helpSectionID(source: string, section: string): string {
 export function articleForSection(path: string, section: string, source: string): HelpArticle | undefined {
   section = helpSectionID(source, section)
   let parent = ''
-  for (const block of parseMarkdown(source)) {
+  for (const block of cachedParseMarkdown(source)) {
     if (block.kind !== 'heading') continue
     if (block.level === 2) parent = block.text
     if (block.id === section) return helpArticles.find(article => article.path === path && (!article.sections || article.sections.includes(parent)))
@@ -242,21 +256,73 @@ export function helpBlockText(blocks: MarkdownBlock[]): string {
     return listText(block.items)
   }).join(' ').replace(/[`*#]/g, '')
 }
+type CompiledSearchBlock = { headingId?: string; plainLower: string }
+type CompiledHelpSearchEntry = {
+  source: string
+  title: string
+  titleLower: string
+  text: string
+  textLower: string
+  haystackLower: string
+  blocks: CompiledSearchBlock[]
+}
+const compiledSearchCache = new Map<string, CompiledHelpSearchEntry>()
+function searchCacheKey(article: HelpArticle): string {
+  return `${article.id}\0${article.path}\0${article.sections?.join('\x1f') ?? '*'}`
+}
+function getCompiledSearchEntry(article: HelpArticle, source: string): CompiledHelpSearchEntry {
+  const key = searchCacheKey(article)
+  const cached = compiledSearchCache.get(key)
+  if (cached && cached.source === source && cached.title === article.title) return cached
+  const blocks = articleBlocks(article, source)
+  const text = helpBlockText(blocks)
+  const textLower = text.toLowerCase()
+  const titleLower = article.title.toLowerCase()
+  let currentHeadingId: string | undefined
+  const compiledBlocks: CompiledSearchBlock[] = []
+  for (const block of blocks) {
+    if (block.kind === 'heading') currentHeadingId = block.id
+    const plainLower = helpBlockText([block]).toLowerCase()
+    if (plainLower) compiledBlocks.push({ headingId: currentHeadingId, plainLower })
+  }
+  const entry: CompiledHelpSearchEntry = {
+    source,
+    title: article.title,
+    titleLower,
+    text,
+    textLower,
+    haystackLower: `${titleLower} ${textLower}`,
+    blocks: compiledBlocks,
+  }
+  if (compiledSearchCache.size >= MAX_HELP_CACHE_ENTRIES) {
+    const oldest = compiledSearchCache.keys().next().value
+    if (oldest !== undefined) compiledSearchCache.delete(oldest)
+  }
+  compiledSearchCache.set(key, entry)
+  return entry
+}
 export function searchHelp(articles: { article: HelpArticle; source: string }[], query: string) {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const trimmed = query.trim().toLowerCase()
+  const terms = trimmed.split(/\s+/).filter(Boolean)
   if (!terms.length) return []
+  const bySpecificity = [...terms].sort((a, b) => b.length - a.length)
   return articles.flatMap(({ article, source }) => {
-    const blocks = articleBlocks(article, source)
-    const text = helpBlockText(blocks)
-    const haystack = `${article.title} ${text}`.toLowerCase()
-    if (!terms.every(term => haystack.includes(term))) return []
-    const index = Math.max(0, text.toLowerCase().indexOf(terms[0]))
-    let section: string | undefined
-    let heading: string | undefined
-    for (const block of blocks) {
-      if (block.kind === 'heading') heading = block.id
-      if (helpBlockText([block]).toLowerCase().includes(terms[0])) { section = heading; break }
-    }
-    return [{ article, section, snippet: `${index > 50 ? '…' : ''}${text.slice(Math.max(0, index - 50), index + 160)}…`, rank: terms.filter(term => article.title.toLowerCase().includes(term)).length }]
+    const entry = getCompiledSearchEntry(article, source)
+    if (!terms.every(term => entry.haystackLower.includes(term))) return []
+    const phraseIndex = entry.textLower.indexOf(trimmed)
+    const focusTerm = bySpecificity.find(term => entry.textLower.includes(term)) || terms[0]
+    const anchorIndex = phraseIndex >= 0 ? phraseIndex : entry.textLower.indexOf(focusTerm)
+    const index = Math.max(0, anchorIndex)
+    const section = (phraseIndex >= 0 ? entry.blocks.find(block => block.plainLower.includes(trimmed))?.headingId : undefined)
+      || entry.blocks.find(block => terms.every(term => block.plainLower.includes(term)))?.headingId
+      || entry.blocks.find(block => block.plainLower.includes(focusTerm))?.headingId
+    const titleMatches = terms.filter(term => entry.titleLower.includes(term)).length
+    const titlePhraseBonus = entry.titleLower.includes(trimmed) ? 1 : 0
+    return [{
+      article,
+      section,
+      snippet: `${index > 50 ? '…' : ''}${entry.text.slice(Math.max(0, index - 50), index + 160)}…`,
+      rank: titleMatches * 2 + titlePhraseBonus,
+    }]
   }).sort((a, b) => b.rank - a.rank || a.article.title.localeCompare(b.article.title))
 }

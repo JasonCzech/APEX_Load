@@ -138,4 +138,62 @@ describe('GuideMarkdownArticle', () => {
     expect(Array.from(container.querySelectorAll('p em')).map(node => node.textContent)).toEqual(['italic'])
     expect(container.querySelector('p')?.textContent).toContain('*/…/*ERROR*/')
   })
+
+  it('adds unique accessible names on repeated Copy example buttons, plain-code regions, and semantic table headers', async () => {
+    await render([
+      '## Auth flow',
+      '',
+      '```bash',
+      'echo first',
+      '```',
+      '',
+      '```',
+      'plain snippet',
+      '```',
+      '',
+      '| Method | Purpose |',
+      '|---|---|',
+      '| `GET` | Fetch state |',
+    ].join('\n'))
+
+    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('.help-code-toolbar button'))
+    expect(buttons).toHaveLength(2)
+    expect(buttons.map(btn => btn.textContent)).toEqual(['Copy example', 'Copy example'])
+    expect(buttons.map(btn => btn.getAttribute('aria-label'))).toEqual([
+      'Copy example: bash code example #1 in Auth flow',
+      'Copy example: Code example #2 in Auth flow',
+    ])
+
+    const regions = Array.from(container.querySelectorAll<HTMLElement>('.help-code-example [role="region"]'))
+    expect(regions.map(region => region.getAttribute('aria-label'))).toEqual([
+      'bash code example',
+      'Code example',
+    ])
+
+    const caption = container.querySelector('table caption.sr-only')
+    expect(caption?.textContent).toBe('Auth flow: Method, Purpose')
+    const headers = Array.from(container.querySelectorAll('table th'))
+    expect(headers.every(th => th.getAttribute('scope') === 'col')).toBe(true)
+
+    // Even unparseable erDiagram fallback blocks get 1-based unique Copy example accessible names
+    await render([
+      '## Schema fallback',
+      '',
+      '```mermaid',
+      'erDiagram',
+      '    bad_table {',
+      '        not an attribute',
+      '    }',
+      '```',
+      '',
+      '```bash',
+      'echo next',
+      '```',
+    ].join('\n'))
+    const fallbackButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.help-code-toolbar button'))
+    expect(fallbackButtons.map(btn => btn.getAttribute('aria-label'))).toEqual([
+      'Copy example: mermaid code example #1 in Schema fallback',
+      'Copy example: bash code example #2 in Schema fallback',
+    ])
+  })
 })

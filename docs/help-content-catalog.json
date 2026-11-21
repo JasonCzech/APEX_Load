@@ -4,6 +4,7 @@
     "area": "getting-started",
     "title": "Your first test",
     "path": "docs/HELP_CENTER.md",
+    "group": "Welcome",
     "owner": "APEX Load maintainers",
     "sections": [
       "Build and run your first test"
@@ -14,6 +15,7 @@
     "area": "user-guide",
     "title": "Concepts & navigation",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "What APEX Load Does",
@@ -28,6 +30,7 @@
     "area": "user-guide",
     "title": "Author a script",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Authoring A Script"
@@ -38,6 +41,7 @@
     "area": "user-guide",
     "title": "AI-assisted authoring",
     "path": "docs/AI_ASSISTED_WORKFLOWS.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers"
   },
   {
@@ -45,6 +49,7 @@
     "area": "user-guide",
     "title": "DSL scripting for LoadRunner & JMeter operators",
     "path": "docs/HELP_DSL_OPERATOR_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers"
   },
   {
@@ -52,6 +57,7 @@
     "area": "user-guide",
     "title": "Parameters, data & secrets",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Parameterizing And Data"
@@ -94,6 +100,7 @@
     "area": "user-guide",
     "title": "Validate & replay",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Validating And Replaying",
@@ -105,6 +112,7 @@
     "area": "user-guide",
     "title": "Import existing scripts",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Importing Existing Scripts"
@@ -115,6 +123,7 @@
     "area": "user-guide",
     "title": "Model load",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Building A Scenario"
@@ -125,6 +134,7 @@
     "area": "user-guide",
     "title": "Run & monitor",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Launching A Test",
@@ -139,6 +149,7 @@
     "area": "user-guide",
     "title": "Analyze results",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Reading Results And Reports"
@@ -149,6 +160,7 @@
     "area": "user-guide",
     "title": "Native analytics",
     "path": "docs/NATIVE_ANALYTICS.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers"
   },
   {
@@ -156,6 +168,7 @@
     "area": "user-guide",
     "title": "Root-cause analysis",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Root-Cause Analysis"
@@ -223,6 +236,7 @@
     "area": "user-guide",
     "title": "Scenario and queued-run authoring fidelity",
     "path": "docs/guides/AUTHORING_SCENARIO_FIDELITY.md",
+    "group": "Authoring & DSL reference",
     "owner": "APEX Load maintainers"
   },
   {
@@ -230,6 +244,7 @@
     "area": "user-guide",
     "title": "Shared assets & settings",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Repository And Shared Assets",
@@ -242,6 +257,7 @@
     "area": "user-guide",
     "title": "Glossary & good practices",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Core workflows",
     "owner": "APEX Load maintainers",
     "sections": [
       "Glossary",
@@ -253,6 +269,7 @@
     "area": "admin-guide",
     "title": "Administrator tasks",
     "path": "docs/ADMIN_USER_GUIDE.md",
+    "group": "Administration overview",
     "owner": "APEX Load maintainers"
   },
   {
@@ -348,6 +365,7 @@
     "area": "general",
     "title": "Overview & first API calls",
     "path": "docs/API_USER_GUIDE.md",
+    "group": "API & CLI guides",
     "owner": "APEX Load maintainers",
     "sections": [
       "Base URL",
@@ -359,6 +377,7 @@
     "area": "general",
     "title": "API authentication",
     "path": "docs/API_USER_GUIDE.md",
+    "group": "API & CLI guides",
     "owner": "APEX Load maintainers",
     "sections": [
       "Authentication",
@@ -370,6 +389,7 @@
     "area": "general",
     "title": "API workflows",
     "path": "docs/API_USER_GUIDE.md",
+    "group": "API & CLI guides",
     "owner": "APEX Load maintainers",
     "sections": [
       "Request Conventions",
@@ -394,6 +414,7 @@
     "area": "general",
     "title": "CLI & CI/CD",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "API & CLI guides",
     "owner": "APEX Load maintainers",
     "sections": [
       "Automating APEX Load"
@@ -404,6 +425,7 @@
     "area": "general",
     "title": "CI pipeline examples",
     "path": "docs/CICD_INTEGRATION.md",
+    "group": "API & CLI guides",
     "owner": "APEX Load maintainers",
     "sections": [
       "Building blocks",
@@ -420,6 +442,7 @@
     "area": "general",
     "title": "MCP setup",
     "path": "mcp/README.md",
+    "group": "API & CLI guides",
     "owner": "APEX Load maintainers"
   },
   {
@@ -427,6 +450,7 @@
     "area": "troubleshooting",
     "title": "Diagnose a problem",
     "path": "docs/HELP_CENTER.md",
+    "group": "Troubleshooting",
     "owner": "APEX Load maintainers",
     "sections": [
       "Troubleshoot a run"
@@ -437,6 +461,7 @@
     "area": "troubleshooting",
     "title": "Testing FAQ",
     "path": "docs/APPLICATION_USER_GUIDE.md",
+    "group": "Troubleshooting",
     "owner": "APEX Load maintainers",
     "sections": [
       "Troubleshooting And FAQ"
@@ -459,7 +484,7 @@
     "title": "DSL action reference",
     "path": "docs/DSL_ACTION_REFERENCE.md",
     "owner": "APEX Load maintainers",
-    "group": "Reference"
+    "group": "Authoring & DSL reference"
   },
   {
     "id": "messaging",
@@ -467,7 +492,7 @@
     "title": "Messaging support",
     "path": "docs/PROTOCOL_SUPPORT.md",
     "owner": "APEX Load maintainers",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "sections": [
       "Broker and messaging support"
     ]
@@ -478,7 +503,7 @@
     "title": "Browser & mobile support",
     "path": "docs/PROTOCOL_SUPPORT.md",
     "owner": "APEX Load maintainers",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "sections": [
       "Browser execution and mobile emulation"
     ]
@@ -489,7 +514,7 @@
     "title": "Java VUser runtime",
     "path": "docs/PROTOCOL_SUPPORT.md",
     "owner": "APEX Load maintainers",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "sections": [
       "Java Vuser execution"
     ]
@@ -500,7 +525,7 @@
     "title": "Runtime settings support",
     "path": "docs/RUNTIME_SETTINGS_PARITY.md",
     "owner": "APEX Load maintainers",
-    "group": "Reference"
+    "group": "Authoring & DSL reference"
   },
   {
     "id": "debugger",
@@ -508,7 +533,7 @@
     "title": "Replay debugger",
     "path": "docs/SCRIPT_DEBUGGER_GUIDE.md",
     "owner": "APEX Load maintainers",
-    "group": "Reference"
+    "group": "Authoring & DSL reference"
   },
   {
     "id": "changes",
@@ -526,6 +551,7 @@
     "area": "troubleshooting",
     "title": "Contact support & collect evidence",
     "path": "docs/HELP_CENTER.md",
+    "group": "Troubleshooting",
     "owner": "APEX Load maintainers",
     "sections": [
       "Prepare a support request"
@@ -536,7 +562,7 @@
     "area": "user-guide",
     "title": "Recording agent setup",
     "path": "docs/recording-agent.md",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "owner": "APEX Load maintainers"
   },
   {
@@ -544,7 +570,7 @@
     "area": "user-guide",
     "title": "Prometheus metrics",
     "path": "docs/OBSERVABILITY_INTEGRATIONS.md",
-    "group": "Reference",
+    "group": "Monitoring & observability",
     "owner": "APEX Load maintainers",
     "sections": [
       "Prometheus scrape endpoint"
@@ -555,7 +581,7 @@
     "area": "user-guide",
     "title": "Power BI integration",
     "path": "docs/OBSERVABILITY_INTEGRATIONS.md",
-    "group": "Reference",
+    "group": "Monitoring & observability",
     "owner": "APEX Load maintainers",
     "sections": [
       "Power BI publishing workflow",
@@ -567,7 +593,7 @@
     "area": "user-guide",
     "title": "Monitoring integrations",
     "path": "docs/OBSERVABILITY_INTEGRATIONS.md",
-    "group": "Reference",
+    "group": "Monitoring & observability",
     "owner": "APEX Load maintainers",
     "sections": [
       "External monitoring integrations"
@@ -578,7 +604,7 @@
     "area": "general",
     "title": "GitHub integration",
     "path": "docs/CICD_INTEGRATION.md",
-    "group": "Reference",
+    "group": "Platform & integrations",
     "owner": "APEX Load maintainers",
     "sections": [
       "GitHub Enterprise Integration"
@@ -589,7 +615,7 @@
     "area": "general",
     "title": "Hosted, desktop & CLI",
     "path": "docs/ACCESS_SURFACES.md",
-    "group": "Reference",
+    "group": "Platform & integrations",
     "owner": "APEX Load maintainers"
   },
   {
@@ -729,7 +755,7 @@
       "Web function coverage"
     ],
     "area": "user-guide",
-    "group": "Reference",
+    "group": "Import & migration coverage",
     "owner": "APEX Load maintainers"
   },
   {
@@ -740,7 +766,7 @@
       "Java LR function coverage"
     ],
     "area": "user-guide",
-    "group": "Reference",
+    "group": "Import & migration coverage",
     "owner": "APEX Load maintainers"
   },
   {
@@ -751,7 +777,7 @@
       "TruClient step coverage"
     ],
     "area": "user-guide",
-    "group": "Reference",
+    "group": "Import & migration coverage",
     "owner": "APEX Load maintainers"
   },
   {
@@ -762,7 +788,7 @@
       "Java Vuser import coverage"
     ],
     "area": "user-guide",
-    "group": "Reference",
+    "group": "Import & migration coverage",
     "owner": "APEX Load maintainers"
   },
   {
@@ -771,7 +797,7 @@
     "title": "SAP GUI runner specification",
     "path": "docs/PROTOCOL_SUPPORT.md",
     "owner": "APEX Load maintainers",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "sections": [
       "SAP GUI Runner Bridge Spec"
     ]
@@ -793,7 +819,7 @@
     "title": "HTTP/3 and QUIC",
     "path": "docs/guides/HTTP3_AND_QUIC.md",
     "owner": "APEX Load maintainers",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "sections": [
       "Choose a policy",
       "Worked examples",
@@ -810,7 +836,7 @@
     "area": "user-guide",
     "title": "Prometheus target monitoring",
     "path": "docs/PROMETHEUS_MONITORING.md",
-    "group": "Reference",
+    "group": "Monitoring & observability",
     "owner": "APEX Load maintainers"
   },
   {
@@ -818,7 +844,7 @@
     "area": "user-guide",
     "title": "Dynatrace monitoring and webhooks",
     "path": "docs/DYNATRACE.md",
-    "group": "Reference",
+    "group": "Monitoring & observability",
     "owner": "APEX Load maintainers"
   },
   {
@@ -826,7 +852,7 @@
     "area": "user-guide",
     "title": "Elastic monitoring and capture",
     "path": "docs/ELASTIC.md",
-    "group": "Reference",
+    "group": "Monitoring & observability",
     "owner": "APEX Load maintainers"
   },
   {
@@ -834,7 +860,7 @@
     "area": "user-guide",
     "title": "Import fidelity and repairs",
     "path": "docs/IMPORT_FIDELITY_AND_REPAIRS.md",
-    "group": "Reference",
+    "group": "Import & migration coverage",
     "owner": "APEX Load maintainers"
   },
   {
@@ -842,7 +868,7 @@
     "area": "user-guide",
     "title": "Recording profiles",
     "path": "docs/RECORDING_PROFILES.md",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "owner": "APEX Load maintainers"
   },
   {
@@ -850,7 +876,7 @@
     "area": "user-guide",
     "title": "Event Hubs & Kafka runtime",
     "path": "docs/EVENT_HUBS_HOWTO.md",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "owner": "APEX Load maintainers"
   },
   {
@@ -858,7 +884,7 @@
     "area": "user-guide",
     "title": "Protocol diagnostics",
     "path": "docs/PROTOCOL_DIAGNOSTICS.md",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "owner": "APEX Load maintainers"
   },
   {
@@ -866,7 +892,7 @@
     "area": "user-guide",
     "title": "Object activity & archiving",
     "path": "docs/OBJECT_ACTIVITY.md",
-    "group": "Reference",
+    "group": "Monitoring & observability",
     "owner": "APEX Load maintainers"
   },
   {
@@ -874,7 +900,7 @@
     "area": "user-guide",
     "title": "Web/API execution support",
     "path": "docs/PROTOCOL_SUPPORT.md",
-    "group": "Reference",
+    "group": "Protocols & runtimes",
     "owner": "APEX Load maintainers",
     "sections": [
       "Web/API Execution Support Matrix"
@@ -885,7 +911,7 @@
     "area": "user-guide",
     "title": "Monitoring provider governance",
     "path": "docs/OBSERVABILITY_INTEGRATIONS.md",
-    "group": "Reference",
+    "group": "Monitoring & observability",
     "owner": "APEX Load maintainers",
     "sections": [
       "Retired monitoring integration",

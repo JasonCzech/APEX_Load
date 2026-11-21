@@ -1078,4 +1078,89 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(window.location.hash).toBe('#/dashboard')
     expect(readAppHistoryIndex(window.history.state)).toBe(2)
   })
+
+  it('keeps HelpWorkspace mounted across article switches, updates document.title, and clears Help title on page exit', async () => {
+    const titleSets: string[] = []
+    const originalTitleDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'title')!
+    Object.defineProperty(document, 'title', {
+      configurable: true,
+      get: () => originalTitleDesc.get!.call(document),
+      set: (value: string) => {
+        titleSets.push(value)
+        originalTitleDesc.set!.call(document, value)
+      },
+    })
+    try {
+      await act(async () => {
+        root.render(<ApiProvider><App /></ApiProvider>)
+      })
+      await flush()
+
+      await act(async () => {
+        window.location.hash = '#/docs?guide=user-guide&article=scenarios'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      await act(async () => {
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+          if (container.querySelector('.help-workspace') && document.title.startsWith('Model load — Help & documentation')) break
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      })
+      const workspaceEl = container.querySelector('.help-workspace')
+      expect(workspaceEl).not.toBeNull()
+      expect(document.title).toBe('Model load — Help & documentation | APEX Load')
+
+      await act(async () => {
+        window.location.hash = '#/docs?guide=user-guide&article=authoring'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      await act(async () => {
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+          if (document.title.startsWith('Author a script — Help & documentation')) break
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      })
+      expect(container.querySelector('.help-workspace')).toBe(workspaceEl)
+      expect(document.title).toBe('Author a script — Help & documentation | APEX Load')
+
+      titleSets.length = 0
+      await clickNav('Dashboard')
+      expect(document.title).toBe('Dashboard | APEX Load')
+      expect(titleSets.some((entry) => entry.includes('Author a script'))).toBe(false)
+
+      // Full AppShell denied-admin redirect keeps history length, appHistoryIndex, and single Back transition intact.
+      const dashboardHistoryIndex = readAppHistoryIndex(window.history.state)
+      expect(dashboardHistoryIndex).not.toBeNull()
+      const replaceStateSpy = vi.spyOn(window.history, 'replaceState')
+      const pushStateSpy = vi.spyOn(window.history, 'pushState')
+      adminSettingsAccessEnabled = false
+      await act(async () => {
+        window.location.hash = '#/docs?guide=admin-guide&article=administration'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      await act(async () => {
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+          if (window.location.hash === '#/docs?article=first-test' && container.textContent?.includes('Administration requires administrative access')) break
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      })
+      expect(window.location.hash).toBe('#/docs?article=first-test')
+      expect(container.textContent).toContain('Administration requires administrative access')
+      expect(replaceStateSpy).toHaveBeenCalled()
+      expect(pushStateSpy).not.toHaveBeenCalled()
+      expect(readAppHistoryIndex(window.history.state)).toBe(dashboardHistoryIndex! + 1)
+
+      await act(async () => {
+        window.history.replaceState(withAppHistoryIndex(window.history.state, dashboardHistoryIndex!), '', '#/dashboard')
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
+      })
+      await flush()
+      expect(window.location.hash).toBe('#/dashboard')
+      expect(currentPage()).toBe('page-dashboard')
+      replaceStateSpy.mockRestore()
+      pushStateSpy.mockRestore()
+    } finally {
+      Object.defineProperty(document, 'title', originalTitleDesc)
+    }
+  })
 })
