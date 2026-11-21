@@ -4,7 +4,7 @@ import { articleForSection, helpArticles, loadHelpSource } from './helpContent'
 import type { AppView } from './appRouting'
 
 const cases: [AppView, string, string, string?][] = [
-  [{ page: 'dashboard' }, 'user-guide', 'orientation', 'the-dashboard'], [{ page: 'activity' }, 'user-guide', 'orientation', 'the-dashboard'],
+  [{ page: 'dashboard' }, 'user-guide', 'orientation', 'the-dashboard'], [{ page: 'activity' }, 'user-guide', 'object-activity'],
   [{ page: 'scripts' }, 'user-guide', 'authoring'], [{ page: 'scripts', mode: 'import' }, 'user-guide', 'imports'],
   [{ page: 'scripts', mode: 'record' }, 'user-guide', 'replay', 'recording-and-correlation'],
   [{ page: 'recorder-panel', sessionId: 's1' }, 'user-guide', 'replay', 'recording-and-correlation'],
@@ -13,13 +13,22 @@ const cases: [AppView, string, string, string?][] = [
   [{ page: 'new-test' }, 'user-guide', 'execution', 'launching-a-test'],
   [{ page: 'command-center' }, 'user-guide', 'execution', 'monitoring-a-live-run'], [{ page: 'test', testId: 'run' }, 'user-guide', 'execution', 'monitoring-a-live-run'],
   [{ page: 'test', testId: 'run', tab: 'archive' }, 'user-guide', 'results'],
-  [{ page: 'monitoring' }, 'user-guide', 'execution', 'monitoring-a-live-run'], [{ page: 'fleet' }, 'user-guide', 'execution', 'monitoring-a-live-run'], [{ page: 'schedules' }, 'user-guide', 'execution', 'scheduling-recurring-runs'],
+  [{ page: 'monitoring' }, 'user-guide', 'execution', 'monitoring-a-live-run'],
+  [{ page: 'monitoring', category: 'telemetry' }, 'user-guide', 'monitoring-governance'],
+  [{ page: 'fleet' }, 'user-guide', 'execution', 'monitoring-a-live-run'], [{ page: 'schedules' }, 'user-guide', 'execution', 'scheduling-recurring-runs'],
   [{ page: 'results' }, 'user-guide', 'results'], [{ page: 'report', testId: 'run' }, 'user-guide', 'results'],
   [{ page: 'report', testId: 'run', section: 'browser' }, 'user-guide', 'browser-intelligence', 'the-browser-area-of-a-run-report'],
   [{ page: 'repository' }, 'user-guide', 'shared-assets', 'repository-and-shared-assets'], [{ page: 'settings' }, 'user-guide', 'shared-assets', 'settings-reference'],
   [{ page: 'shared-assets', section: 'test-data', kind: 'live' }, 'user-guide', 'project-live-tables'],
   [{ page: 'shared-assets', resourceId: 'project-table-1' }, 'user-guide', 'project-live-tables'],
   [{ page: 'settings', setting: 'clusters' }, 'admin-guide', 'clusters'],
+  [{ page: 'settings', setting: 'database' }, 'admin-guide', 'data-model'],
+  [{ page: 'settings', setting: 'prometheus-capture' }, 'user-guide', 'prometheus-monitoring'],
+  [{ page: 'settings', setting: 'dynatrace-capture' }, 'user-guide', 'dynatrace-monitoring'],
+  [{ page: 'settings', setting: 'elk-capture' }, 'user-guide', 'elastic-monitoring'],
+  [{ page: 'settings', setting: 'github' }, 'general', 'github'],
+  [{ page: 'settings', setting: 'ai-agent' }, 'user-guide', 'ai-workflows'],
+  [{ page: 'settings', setting: 'powerbi' }, 'user-guide', 'powerbi'],
   [{ page: 'report', testId: 'run', section: 'diagnostics' }, 'user-guide', 'root-cause'], [{ page: 'settings', setting: 'analysis' }, 'user-guide', 'root-cause'],
   [{ page: 'access' }, 'admin-guide', 'administration', 'the-access-console'],
 ]
@@ -41,7 +50,9 @@ it('sends an importer opened from script builder to the import help', () => {
   expect(contextualHelpHash({ page: 'shared-assets', section: 'secrets' })).toBe('#/docs?guide=user-guide&article=shared-assets&section=repository-and-shared-assets')
 })
 
-it('offers no page help link on the help pages themselves', () => {
+it('offers no page help link on the help pages themselves and ignores Object.prototype keys', () => {
   expect(contextualHelpHash({ page: 'docs' })).toBeUndefined()
   expect(contextualHelpHash({ page: 'swagger' })).toBeUndefined()
+  expect(contextualHelpHash({ page: 'settings', setting: 'toString' })).toBe('#/docs?guide=user-guide&article=shared-assets&section=settings-reference')
+  expect(contextualHelpHash({ page: 'settings', setting: 'constructor' })).toBe('#/docs?guide=user-guide&article=shared-assets&section=settings-reference')
 })

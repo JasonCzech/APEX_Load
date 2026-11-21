@@ -352,8 +352,35 @@ body .help-columns > .help-sidebar {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* Narrow screens: Help and Shared assets collapse their side nav to one scrolling row. */
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) {
+  /* Compact wrapped article directory on narrow viewports so Help navigation stays scannable without infinite horizontal scrolling. */
+  body .help-columns > .help-sidebar {
+    position: static;
+    box-sizing: border-box;
+    width: auto;
+    min-width: 0;
+    max-height: 220px;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 10px 12px;
+  }
+
+  body .help-columns > .help-sidebar ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+    gap: 2px 10px;
+  }
+
+  body .help-columns > .help-sidebar li {
+    min-width: 0;
+  }
+
+  body .help-columns > .help-sidebar :is(button, a) {
+    min-height: 34px;
+    padding: 6px 10px;
+  }
+
+  /* Narrow screens: Shared assets collapses its side nav to one scrolling row. */
+  body :is(.section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) {
     position: static;
     display: flex;
     flex-direction: row;
@@ -366,7 +393,7 @@ body .help-columns > .help-sidebar {
     overscroll-behavior-x: contain;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(div, nav, ul, li) {
+  body :is(.section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(div, nav, ul, li) {
     display: flex;
     flex: 0 0 auto;
     flex-direction: row;
@@ -376,24 +403,23 @@ body .help-columns > .help-sidebar {
     gap: 0;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) > :is(div, nav) {
+  body :is(.section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) > :is(div, nav) {
     padding: 4px 4px 4px 0;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) > :is(div, nav) + :is(div, nav),
-  body .section-nav .help-article-group + .help-article-group {
+  body :is(.section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) > :is(div, nav) + :is(div, nav) {
     margin: 0;
     padding-top: 4px;
     border-top: 0;
     border-left: 1px solid var(--border-subtle);
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(h2, h3, h4) {
+  body :is(.section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(h2, h3, h4) {
     margin: 0 4px 0 12px;
     white-space: nowrap;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(button, a) {
+  body :is(.section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(button, a) {
     width: auto;
     min-height: 40px;
     padding: 8px 12px;
@@ -401,7 +427,7 @@ body .help-columns > .help-sidebar {
     box-shadow: inset 0 -3px 0 transparent;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(button, a)[aria-current='page'] {
+  body :is(.section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(button, a)[aria-current='page'] {
     box-shadow: inset 0 -3px 0 var(--brand-highlight, var(--accent));
   }
 
