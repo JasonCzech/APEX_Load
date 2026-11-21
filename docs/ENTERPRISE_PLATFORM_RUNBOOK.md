@@ -465,6 +465,8 @@ APEX Load supports SQLite for local development and PostgreSQL for shared enterp
 
 ### Export
 
+First start the target build once against the SQLite file (`APEXLOAD_STORE=sqlite`, `APEXLOAD_DB` pointing at it) and stop it after startup succeeds. This converges the source: the one-time schema backfills repair legacy rows written by older releases before they are copied. Startup refuses a database written by a newer build, so use exactly the build you are migrating to.
+
 Create a consistent SQLite export:
 
 ```bash
@@ -499,6 +501,8 @@ APEXLOAD_DATABASE_URL=postgres://apexload:***@postgresql:5432/apexload?sslmode=r
 | 8 | service accounts, service-account roles, settings |
 
 5. Preserve IDs exactly. Existing scripts, scenarios, runs, archive metadata, RBAC grants, and dashboard links depend on stable IDs.
+6. Do not copy `schema_migrations` or `schema_backfills`; the target already holds its own rows.
+7. Start the first cutover controller once with `APEXLOAD_SCHEMA_REPAIR=1`, then stop it, unset the variable and start normally. Step 2 initialized an empty database, so it recorded every one-time schema backfill as done in `schema_backfills`; a later start skips them. Rows copied in afterwards were never seen by those backfills, and repair mode runs every backfill once more over the imported data. Run it even when the source was converged first: it also covers rows copied from a source opened only by an older build.
 
 ### Validation Counts
 
