@@ -146,6 +146,10 @@ func (s *Server) handleCreateAuthoringSession(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// authoring_sessions.project_id has no foreign key to projects.
+	if !s.requireStorableProjectID(w, req.ProjectID) {
+		return
+	}
 	if err := bindDraftScriptProject(&req.Draft, req.ProjectID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -961,7 +965,7 @@ func (s *Server) loadAuthoringSession(id string) (*storage.AuthoringSession, err
 
 func (s *Server) listAuthoringSessions(projectID string) ([]*storage.AuthoringSession, error) {
 	if store, ok := s.store.(authoringSessionPersistence); ok {
-		return store.ListAuthoringSessions(projectID)
+		return store.ListAuthoringSessions(storageListProjectScope(projectID))
 	}
 	projectID = strings.TrimSpace(projectID)
 	s.authoringMu.Lock()
@@ -983,7 +987,7 @@ func (s *Server) listAuthoringSessionsPage(projectID string, limit, offset int) 
 	if store, ok := s.store.(interface {
 		ListAuthoringSessionsPage(string, int, int) ([]*storage.AuthoringSession, error)
 	}); ok {
-		return store.ListAuthoringSessionsPage(projectID, limit, offset)
+		return store.ListAuthoringSessionsPage(storageListProjectScope(projectID), limit, offset)
 	}
 	sessions, err := s.listAuthoringSessions(projectID)
 	if err != nil {

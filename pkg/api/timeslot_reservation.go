@@ -896,7 +896,7 @@ func (tr *TestRunner) loadBoundTimeslotsActiveAt(at time.Time) ([]*storage.Capac
 	}
 	// Half-open overlap with [at, at+1ns) selects reservations where
 	// start_at <= at < end_at.
-	all, err := tr.reservationStore.ListCapacityReservationsByTimeRange("", at, at.Add(time.Nanosecond))
+	all, err := tr.reservationStore.ListCapacityReservationsByTimeRange(storage.AllProjects, at, at.Add(time.Nanosecond))
 	if err != nil {
 		slog.Warn("capacity admission: bound-timeslot lookup failed; failing closed", "error", err, "at", at)
 		return nil, err

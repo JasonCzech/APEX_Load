@@ -88,14 +88,18 @@ func (s *SQLiteStore) ListDynatraceOperations(project, collector string, limit i
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid inspection list limit")
 	}
+	projectFilter, allProjects, err := resolveListProjectScope(project)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.EnsureDynatraceOperationSchema(); err != nil {
 		return nil, err
 	}
 	query := `SELECT ` + dynatraceOperationColumns + ` FROM dynatrace_operations WHERE collector_id=? AND state IN ('pending','running') AND expires_at>?`
 	args := []any{collector, time.Now().UTC()}
-	if project != "" {
+	if !allProjects {
 		query += ` AND project_id=?`
-		args = append(args, project)
+		args = append(args, projectFilter)
 	}
 	query += ` ORDER BY created_at,id LIMIT ?`
 	args = append(args, limit)

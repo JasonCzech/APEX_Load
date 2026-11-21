@@ -440,7 +440,7 @@ func (tr *TestRunner) buildRunCalendarCapacity(from, to time.Time, projectID str
 	location := scheduleEvalLocation(tz)
 	var boundSlots []*storage.CapacityReservation
 	if tr.reservationStore != nil {
-		if slots, err := tr.reservationStore.ListCapacityReservationsByTimeRange(projectID, from, to); err == nil {
+		if slots, err := tr.reservationStore.ListCapacityReservationsByTimeRange(storageListProjectScope(projectID), from, to); err == nil {
 			for _, slot := range slots {
 				if slot != nil && slot.ApprovalState == "approved" && slot.BoundTestID != nil {
 					boundSlots = append(boundSlots, slot)
@@ -648,7 +648,7 @@ func (tr *TestRunner) runCalendarSnapshot(projectID string, from time.Time, to t
 		var storedOccurrences []*storage.ScenarioScheduleOccurrence
 		var err error
 		if windowStore, ok := store.(scenarioScheduleOccurrenceWindowStore); ok {
-			storedOccurrences, err = windowStore.ListScenarioScheduleOccurrencesByTimeRange(projectID, queryFrom, to)
+			storedOccurrences, err = windowStore.ListScenarioScheduleOccurrencesByTimeRange(storageListProjectScope(projectID), queryFrom, to)
 		} else {
 			storedOccurrences, err = store.ListAllScenarioScheduleOccurrences()
 		}
@@ -673,7 +673,7 @@ func (tr *TestRunner) runCalendarSnapshot(projectID string, from time.Time, to t
 	if planStore := tr.execPlanScheduleStore; planStore != nil {
 		windowOccurrencesLoaded := false
 		if windowStore, ok := planStore.(executionPlanScheduleOccurrenceWindowStore); ok {
-			if occ, err := windowStore.ListExecutionPlanScheduleOccurrencesByTimeRange(projectID, queryFrom, to); err == nil {
+			if occ, err := windowStore.ListExecutionPlanScheduleOccurrencesByTimeRange(storageListProjectScope(projectID), queryFrom, to); err == nil {
 				for _, o := range occ {
 					if o != nil {
 						planOccurrences = append(planOccurrences, o)

@@ -1681,16 +1681,27 @@ func (s *SQLiteStore) SaveAuditEvent(event *AuditEvent) error {
 	return err
 }
 
+// DeleteAuditEventsBefore prunes the object activity timeline and the audit log
+// to the same cutoff in one transaction, so a failure (or a concurrent reader)
+// never sees activity pruned while the audit rows for the same events are kept.
 func (s *SQLiteStore) DeleteAuditEventsBefore(cutoff time.Time) (int64, error) {
-	if _, err := s.db.Exec(`DELETE FROM object_activity_events WHERE created_at < ?`, cutoff.UTC()); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return 0, err
 	}
-	result, err := s.db.Exec(`DELETE FROM audit_events WHERE created_at < ?`, cutoff.UTC())
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM object_activity_events WHERE created_at < ?`, cutoff.UTC()); err != nil {
+		return 0, err
+	}
+	result, err := tx.Exec(`DELETE FROM audit_events WHERE created_at < ?`, cutoff.UTC())
 	if err != nil {
 		return 0, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return affected, nil

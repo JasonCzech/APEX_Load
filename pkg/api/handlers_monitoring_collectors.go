@@ -43,6 +43,10 @@ func (s *Server) handleCreateMonitoringCollector(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "project_id is required")
 		return
 	}
+	// monitoring_collectors.project_id has no foreign key to projects.
+	if !s.requireStorableProjectID(w, req.ProjectID) {
+		return
+	}
 	token, err := generateAPIKey()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to generate collector token")
@@ -69,7 +73,7 @@ func (s *Server) handleListMonitoringCollectors(w http.ResponseWriter, r *http.R
 		return
 	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	collectors, err := s.store.ListMonitoringCollectors(projectID, limit, offset)
+	collectors, err := s.store.ListMonitoringCollectors(storageListProjectScope(projectID), limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

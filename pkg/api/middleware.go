@@ -114,6 +114,24 @@ func authorizedProjectOr(r *http.Request, fallback string) string {
 	return normalizeProjectID(fallback)
 }
 
+// storageListProjectScope turns an optional project filter into the explicit
+// scope a storage list function takes. Only an absent filter, an unrestricted
+// collection (see authorizedProjectOr), becomes storage.AllProjects; storage
+// rejects an empty project id rather than guess between "every project" and
+// the default project. A present filter passes through unchanged, except a
+// client-sent sentinel: the request boundary already refuses it
+// (rejectAllProjectsSentinelQuery), and should one get here it is mapped to the
+// empty id so storage fails closed instead of reading every project.
+func storageListProjectScope(projectID string) string {
+	switch trimmed := strings.TrimSpace(projectID); {
+	case trimmed == "":
+		return storage.AllProjects
+	case isAllProjectsSentinel(trimmed):
+		return ""
+	}
+	return projectID
+}
+
 type AuthenticatedUser struct {
 	ID              string
 	Subject         string
@@ -687,6 +705,12 @@ func resolveRequirementProject(w http.ResponseWriter, r *http.Request, store sto
 	if status != 0 {
 		status, msg = scopedLookupFailureResponse(status, msg)
 		writeError(w, status, msg)
+		return "", false, false
+	}
+	// Every query, body, form and path resolver funnels through here, so the
+	// list sentinel is refused once for project-scoped principals.
+	if isAllProjectsSentinel(projectID) {
+		writeError(w, http.StatusBadRequest, allProjectsSentinelRejection)
 		return "", false, false
 	}
 	return normalizeProjectID(projectID), true, true

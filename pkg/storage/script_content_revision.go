@@ -220,6 +220,10 @@ func (s *SQLiteStore) GetScriptAuthoringSnapshotByRefKey(refKey string) (*Script
 }
 
 func (s *SQLiteStore) ListScriptAuthoringSnapshots(projectID string, folderID *string) ([]*ScriptAuthoringSnapshot, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.beginScriptAuthoringRead()
 	if err != nil {
 		return nil, err
@@ -228,9 +232,9 @@ func (s *SQLiteStore) ListScriptAuthoringSnapshots(projectID string, folderID *s
 	query := `SELECT ` + scriptSelectColumns(tx.dialect) + ` FROM scripts`
 	var filters []string
 	var args []any
-	if projectID != "" {
+	if !allProjects {
 		filters = append(filters, `project_id = ?`)
-		args = append(args, projectID)
+		args = append(args, projectFilter)
 	}
 	if folderID != nil {
 		if *folderID == "" {

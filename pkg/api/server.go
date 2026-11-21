@@ -1043,7 +1043,10 @@ func (s *Server) specializedProjectScopedAuth(
 }
 
 func (s *Server) routes(allowedOrigins []string) {
-	cors := corsMiddleware(allowedOrigins, s.authSettingsForRequest)
+	baseCORS := corsMiddleware(allowedOrigins, s.authSettingsForRequest)
+	// Every CORS-wrapped route refuses project_id=* (the internal list
+	// sentinel) before auth, inside CORS so a browser can read the 400.
+	cors := func(next http.Handler) http.Handler { return baseCORS(rejectAllProjectsSentinelQuery(next)) }
 	log := loggingMiddleware
 	baseAuth := authMiddleware(s.authSettingsForRequest, s.store, s.cache, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration), withDebugAuthSettings(s.debugHTTPAuthSettings))
 	auth := s.projectMutationCoordinatedAuth(baseAuth)

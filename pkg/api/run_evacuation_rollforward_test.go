@@ -1459,7 +1459,7 @@ func TestReloadKeepsANewerEvacuationHold(t *testing.T) {
 			f.tr.testStore = stale
 			// The stale snapshot is itself a candidate, so reconcile leaves it
 			// as listed: only the reload's rule keeps the hold.
-			records, err := stale.ListTests("", nil)
+			records, err := stale.ListTests(storage.AllProjects, nil)
 			if err != nil || len(records) != 1 || !f.tr.isRunAdoptionCandidate(managedTestFromRecord(records[0])) {
 				t.Fatalf("the stale snapshot is no candidate: %v", err)
 			}

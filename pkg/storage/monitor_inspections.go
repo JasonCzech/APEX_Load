@@ -84,6 +84,10 @@ func (s *SQLiteStore) listProviderInspections(project, collector, provider strin
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid inspection list limit")
 	}
+	projectFilter, allProjects, err := resolveListProjectScope(project)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.EnsureMonitorInspectionSchema(); err != nil {
 		return nil, err
 	}
@@ -92,9 +96,9 @@ func (s *SQLiteStore) listProviderInspections(project, collector, provider strin
 	}
 	query := `SELECT ` + monitorInspectionColumns + ` FROM appdynamics_inspections WHERE collector_id=? AND provider=? AND state IN ('pending','running') AND expires_at>?`
 	args := []any{collector, provider, time.Now().UTC()}
-	if project != "" {
+	if !allProjects {
 		query += ` AND project_id=?`
-		args = append(args, project)
+		args = append(args, projectFilter)
 	}
 	query += ` ORDER BY created_at,id LIMIT ?`
 	args = append(args, limit)
