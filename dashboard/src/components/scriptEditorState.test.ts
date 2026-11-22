@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import { EMPTY_SCRIPT } from './scriptEditorUtils'
 import {
@@ -238,5 +238,51 @@ describe('cloneScriptForHistory and metadata key order sensitivity', () => {
     expect(updated).not.toBe(initial)
     expect(updated.documentHistory.editorHistory.past).toHaveLength(1)
     expect(Object.keys(updated.documentHistory.script)).toEqual(Object.keys(metadataLast))
+  })
+
+  it('compares and clones document/edit history without serializing the whole script', () => {
+    const metadata = { import: { source: 'enterprise_script_archive', preserved: { raw: 'x'.repeat(500) } } }
+    const largeActions = Array.from({ length: 50 }, (_, index) => ({
+      name: `Step ${index}`,
+      type: 'GET',
+      target: `/s/${index}`,
+      headers: {},
+      body: '',
+    }))
+    const largeScript: ScriptDefinition = {
+      ...makeScript('Large'),
+      metadata,
+      actions: largeActions,
+    }
+    const initial = createScriptEditorState(largeScript)
+    const stringify = vi.spyOn(JSON, 'stringify')
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      stringify.mockClear()
+      parse.mockClear()
+      const sameRef = scriptEditorReducer(initial, {
+        type: 'document/edit',
+        update: current => ({ ...current, actions: [...current.actions] }),
+        time: 100,
+      })
+      expect(sameRef).toBe(initial)
+
+      const edited = scriptEditorReducer(initial, {
+        type: 'document/edit',
+        update: current => ({
+          ...current,
+          actions: current.actions.map((action, idx) => (idx === 0 ? { ...action, name: 'Edited' } : action)),
+        }),
+        time: 200,
+      })
+      expect(edited.documentHistory.script.actions[0].name).toBe('Edited')
+      expect(edited.documentHistory.editorHistory.past).toHaveLength(1)
+      expect(edited.documentHistory.editorHistory.past[0].metadata).toBe(metadata)
+      expect(stringify).not.toHaveBeenCalled()
+      expect(parse).not.toHaveBeenCalled()
+    } finally {
+      stringify.mockRestore()
+      parse.mockRestore()
+    }
   })
 })

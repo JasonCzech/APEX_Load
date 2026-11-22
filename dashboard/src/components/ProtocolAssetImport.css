@@ -35,6 +35,17 @@
   align-items: center;
   gap: 0.35rem;
 }
+.har-stage2-profile .btn[aria-pressed="false"] {
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: none;
+  opacity: 1;
+}
+.har-stage2-profile .btn[aria-pressed="false"]:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
 .har-stage2-profile .btn[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--bg-primary);

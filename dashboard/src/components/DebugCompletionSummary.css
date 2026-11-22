@@ -82,7 +82,6 @@ body .debug-summary-tabs.ux-underline-tabs {
   background: var(--bg-secondary);
 }
 
-.debug-transaction-section { margin: 16px 0 24px; }
 .debug-transaction-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
 .debug-transaction-table { width: 100%; min-width: 980px; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
 .debug-transaction-table th, .debug-transaction-table td { padding: 12px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
@@ -95,11 +94,7 @@ body .debug-summary-tabs.ux-underline-tabs {
 .debug-transaction-table th:nth-child(8) { width: 8%; }
 .debug-transaction-table thead { background: var(--bg-secondary); position: sticky; inset-block-start: 0; z-index: 1; }
 .debug-transaction-table small { display: block; font-weight: 400; color: var(--text-secondary); margin-top: 4px; }
-.debug-transaction-col-waterfall > span { display: block; }
-.debug-transaction-col-waterfall .debug-timeline-ruler { margin-top: 4px; font-weight: 400; }
-.debug-transaction-waterfall-cell { vertical-align: middle; }
-.debug-transaction-name { display: flex; align-items: baseline; gap: 4px; }
-.debug-transaction-name button { flex-shrink: 0; padding: 2px 5px; }
+
 .debug-transaction-status { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
 .debug-transaction-status.passed { background: var(--success-bg); color: var(--success-text, var(--success)); }
 .debug-transaction-status.failed { background: var(--danger-bg); color: var(--danger-text, var(--danger)); }
@@ -126,9 +121,6 @@ body .debug-summary-tabs.ux-underline-tabs {
 .debug-table-sort-icon { color: var(--text-secondary); font-size: 11px; }
 .debug-summary-issue-message { white-space: pre-wrap; }
 .debug-summary-issues-empty { color: var(--text-secondary); text-align: center; }
-
-.debug-transaction-table td.debug-transaction-breakdown { font-size: 12px; color: var(--text-secondary); background: var(--bg-secondary); }
-
 
 .debug-load-comparison { margin: 0 0 24px; }
 .debug-load-comparison > h3 { margin: 0 0 8px; }

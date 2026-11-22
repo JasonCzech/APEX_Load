@@ -11,6 +11,12 @@ export function useImportDestination(): ReactNode {
   return useContext(ImportDestinationContext)
 }
 
+export const ImportDestinationLabelContext = createContext<string>('')
+
+export function useImportDestinationLabel(): string {
+  return useContext(ImportDestinationLabelContext)
+}
+
 // Lets the active importer offer its source's name (a test plan's or
 // collection's file, an archive) for the folder the destination can create.
 export const ImportFolderSuggestionContext = createContext<((name: string) => void) | null>(null)

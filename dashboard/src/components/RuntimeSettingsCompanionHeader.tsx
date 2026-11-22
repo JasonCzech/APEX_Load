@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react'
 import TabList from './ux/TabList'
-import { handleTabKey } from './tabKeyboard'
 import type { AuthorCompanionMode, RuntimeSettingsCompanionTab } from './useRuntimeSettingsCompanionState'
 
 interface CompanionHeaderBaseProps {
@@ -48,7 +47,6 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
         className="script-json-sidebar-tabs"
         role="tablist"
         aria-label={ariaLabel ?? (props.primaryTab ? `${title} companion panel` : 'Runtime settings companion panel')}
-        onKeyDown={handleTabKey}
       >
         {props.primaryTab && (
           <button
@@ -57,6 +55,7 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
             type="button"
             role="tab"
             aria-selected={props.activeTab === 'primary'}
+            aria-controls={props.activeTab === 'primary' ? `${effectivePrefix}-panel-primary` : undefined}
             className={`script-json-sidebar-tab ${props.activeTab === 'primary' ? 'active' : ''}`}
             onClick={() => handleSelect('primary')}
             tabIndex={props.activeTab === 'primary' ? 0 : -1}
@@ -70,7 +69,7 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
           type="button"
           role="tab"
           aria-selected={props.activeTab === 'help'}
-          aria-controls={!props.primaryTab ? 'runtime-companion-panel-help' : undefined}
+          aria-controls={!props.primaryTab || props.activeTab === 'help' ? `${effectivePrefix}-panel-help` : undefined}
           className={`script-json-sidebar-tab ${props.activeTab === 'help' ? 'active' : ''}`}
           onClick={() => handleSelect('help')}
           tabIndex={props.activeTab === 'help' ? 0 : -1}
@@ -83,7 +82,7 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
           type="button"
           role="tab"
           aria-selected={props.activeTab === 'agent'}
-          aria-controls={!props.primaryTab ? 'runtime-companion-panel-agent' : undefined}
+          aria-controls={!props.primaryTab || props.activeTab === 'agent' ? `${effectivePrefix}-panel-agent` : undefined}
           className={`script-json-sidebar-tab ${props.activeTab === 'agent' ? 'active' : ''}`}
           onClick={() => handleSelect('agent')}
           tabIndex={props.activeTab === 'agent' ? 0 : -1}

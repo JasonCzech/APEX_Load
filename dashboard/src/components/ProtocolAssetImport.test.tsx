@@ -2292,7 +2292,7 @@ describe('ProtocolAssetImport', () => {
     { kind: 'har' as const, index: 0, name: 'zipped-capture.zip', sizeMB: 40, rejected: false, limit: 300 },
     { kind: 'har' as const, index: 1, name: 'comparison.har', sizeMB: 296, rejected: false, limit: 300 },
     { kind: 'har' as const, index: 0, name: 'too-large.har', sizeMB: 301, rejected: true, limit: 300 },
-    { kind: 'postman' as const, index: 0, name: 'collection.json', sizeMB: 51, rejected: true, limit: 50 },
+    { kind: 'postman' as const, index: 0, name: 'collection.json', sizeMB: 21, rejected: true, limit: 20 },
   ])('checks the $kind $name file envelope', async ({ kind, index, name, sizeMB, rejected, limit }) => {
     await act(async () => {
       root.render(<ProtocolAssetImport kind={kind} projectId="project-1" />)
@@ -2733,7 +2733,7 @@ describe('ProtocolAssetImport', () => {
     expect(container.textContent).toContain('request reply')
     expect(container.textContent).toContain('correlations')
     expect(container.textContent).toContain('mqtt sensor update')
-    expect(container.textContent).toContain('Generated Scripts')
+    expect(container.textContent).toContain('Generated scripts')
     expect(container.textContent).toContain('kafka · Orders Kafka')
     expect(container.textContent).toContain('jms-solace · Orders JMS')
     // The review opens on one canonical group; All sections lists every configured setting.
@@ -4799,7 +4799,7 @@ describe('ProtocolAssetImport', () => {
     })
 
     expect(container.textContent).toContain('WSDL / SOAP')
-    expect(container.textContent).toContain('SOAP Version')
+    expect(container.textContent).toContain('SOAP version')
 
     const soapVersionSelect = container.querySelector('select') as HTMLSelectElement | null
     expect(soapVersionSelect).toBeTruthy()
@@ -5577,6 +5577,8 @@ describe('ProtocolAssetImport', () => {
       expect(toolbar.getAttribute('aria-label')).toBe('Import review toolbar')
       expect(toolbar.querySelector('input[aria-label="Reviewed script name"]')).not.toBeNull()
       expect(Array.from(toolbar.querySelectorAll('button')).map(button => button.textContent)).toEqual(['Salesforce-aware HTTP (Recommended)', 'Generic HAR', 'Save draft'])
+      expect(container.querySelectorAll('.script-import-review-actions')).toHaveLength(1)
+      expect(toolbar.querySelector('.har-stage2-save')?.classList.contains('script-import-review-actions')).toBe(true)
       await act(async () => { Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save draft')!.click() })
       await flushPromises()
       expect(apiMock.commitGenericImportBatch).toHaveBeenCalledTimes(1)
@@ -5589,6 +5591,8 @@ describe('ProtocolAssetImport', () => {
       await inspect()
       const toolbar = container.querySelector<HTMLElement>('.har-stage2-toolbar')!
       expect(Array.from(toolbar.querySelectorAll('button')).some(button => button.textContent === 'Save draft')).toBe(false)
+      expect(toolbar.querySelector('.har-stage2-save')?.classList.contains('script-import-review-actions')).toBe(false)
+      expect(container.querySelectorAll('.script-import-review-actions')).toHaveLength(1)
       await act(async () => { Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Choose credentials to save')!.click() })
       expect(document.activeElement?.classList.contains('script-import-review-header')).toBe(true)
     })
@@ -5936,6 +5940,70 @@ describe('ProtocolAssetImport', () => {
       await click('Validate Only')
       expect(container.textContent).toContain('A saved validation draft keeps no full source text and cannot move recorded credentials into project secrets')
       expect(container.textContent).not.toContain('You can still save the reviewed script')
+    })
+  })
+
+  describe('combined attachment byte limits', () => {
+    const MiB = 1024 * 1024
+
+    it('rejects a Postman collection plus environment exceeding 20 MiB combined', async () => {
+      await act(async () => { root.render(<ProtocolAssetImport kind="postman" projectId="project-1" />) })
+      await flushPromises()
+
+      const collection = new File(['{"info":{"name":"Shop"}}'], 'shop.postman_collection.json', { type: 'application/json' })
+      Object.defineProperty(collection, 'size', { configurable: true, value: 12 * MiB })
+      const environment = new File(['{"name":"Prod","values":[]}'], 'prod.postman_environment.json', { type: 'application/json' })
+      Object.defineProperty(environment, 'size', { configurable: true, value: 10 * MiB })
+
+      const inputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="file"]'))
+      expect(inputs.length).toBeGreaterThanOrEqual(2)
+
+      await act(async () => {
+        Object.defineProperty(inputs[0], 'files', { configurable: true, value: [collection] })
+        inputs[0].dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+
+      await act(async () => {
+        Object.defineProperty(inputs[1], 'files', { configurable: true, value: [environment] })
+        inputs[1].dispatchEvent(new Event('change', { bubbles: true }))
+      })
+
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('20.0 MB')
+      expect(container.querySelector('[aria-label="Selected file prod.postman_environment.json"]')).toBeNull()
+    })
+
+    it('allows paired HAR captures up to 300 MiB per file (600 MiB paired) and rejects a capture over 300 MiB', async () => {
+      await act(async () => { root.render(<ProtocolAssetImport kind="har" projectId="project-1" />) })
+      await flushPromises()
+
+      const primary = new File(['{}'], 'run-a.har', { type: 'application/json' })
+      Object.defineProperty(primary, 'size', { configurable: true, value: 160 * MiB })
+      const secondary = new File(['{}'], 'run-b.har', { type: 'application/json' })
+      Object.defineProperty(secondary, 'size', { configurable: true, value: 160 * MiB })
+      const oversizeComparison = new File(['{}'], 'run-too-big.har', { type: 'application/json' })
+      Object.defineProperty(oversizeComparison, 'size', { configurable: true, value: 301 * MiB })
+
+      const inputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="file"]'))
+      await act(async () => {
+        Object.defineProperty(inputs[0], 'files', { configurable: true, value: [primary, secondary] })
+        inputs[0].dispatchEvent(new Event('change', { bubbles: true }))
+      })
+
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+      expect(container.querySelector('[aria-label="Selected file run-a.har"]')).not.toBeNull()
+      expect(container.querySelector('[aria-label="Selected file run-b.har"]')).not.toBeNull()
+
+      const postPrimaryInputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="file"]'))
+      expect(postPrimaryInputs.length).toBeGreaterThanOrEqual(2)
+
+      await act(async () => {
+        Object.defineProperty(postPrimaryInputs[1], 'files', { configurable: true, value: [oversizeComparison] })
+        postPrimaryInputs[1].dispatchEvent(new Event('change', { bubbles: true }))
+      })
+
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('300.0 MB')
+      expect(container.querySelector('[aria-label="Selected file run-too-big.har"]')).toBeNull()
     })
   })
 })

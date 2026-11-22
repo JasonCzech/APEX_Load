@@ -137,7 +137,7 @@ describe('BrowserReplayDebugger', () => {
       root.render(<BrowserReplayDebugger report={report} running={false} />)
     })
 
-    expect(container.textContent).toContain('Selected Event')
+    expect(container.textContent).toContain('Selected event')
     expect(container.textContent).toContain('Action Timeline')
     expect(container.textContent).toContain('Network waterfall, console, screenshots, Core Web Vitals, and DOM snapshots')
     expect(container.textContent).toContain('Network 1 / 23.0ms')
@@ -441,7 +441,7 @@ describe('BrowserReplayDebugger', () => {
     expect(container.textContent).toContain('Device desktop_1080p')
     expect(container.textContent).toContain('Capture per_action')
     expect(container.textContent).toContain('Headless')
-    expect(container.textContent).toContain('Selected Action')
+    expect(container.textContent).toContain('Selected action')
     expect(container.textContent).toContain('Failure')
     expect(container.textContent).toContain('[data-testid="search-submit"]')
 
@@ -456,5 +456,141 @@ describe('BrowserReplayDebugger', () => {
     })
 
     expect(onApplySuggestedLocator).toHaveBeenCalledWith(mainReport.events[1], '[data-testid="search-submit"]')
+  })
+
+  it('renders a single event timeline without duplicate event buttons and virtualizes > 50 rows when viewport has height', async () => {
+    const manyEvents = Array.from({ length: 80 }, (_, index) => ({
+      ...report.events[0],
+      action_name: `Step_${index + 1}`,
+      target: `/step/${index + 1}`,
+    }))
+    const largeReport: BrowserReplayReport = { ...report, events: manyEvents }
+    const heightDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    const clientHeightDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('browser-debugger-timeline-list')) return 240
+        return heightDescriptor?.get ? heightDescriptor.get.call(this) : 0
+      },
+    })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('browser-debugger-timeline-list')) return 240
+        return clientHeightDescriptor?.get ? clientHeightDescriptor.get.call(this) : 0
+      },
+    })
+    try {
+      await act(async () => {
+        root.render(<BrowserReplayDebugger report={largeReport} running={false} selectedEventIndex={0} />)
+      })
+      // No duplicate .browser-debugger-event list alongside the timeline.
+      expect(container.querySelectorAll('.browser-debugger-event')).toHaveLength(0)
+      expect(container.querySelector('.browser-debugger-timeline-virtual')).not.toBeNull()
+      const renderedRows = container.querySelectorAll('.browser-debugger-timeline-row')
+      expect(renderedRows.length).toBeGreaterThan(0)
+      expect(renderedRows.length).toBeLessThan(manyEvents.length)
+    } finally {
+      if (heightDescriptor) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', heightDescriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight')
+      if (clientHeightDescriptor) Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeightDescriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight')
+    }
+  })
+
+  it('activates timeline virtualization when a collapsed details ancestor or ResizeObserver reveals height without changing events.length', async () => {
+    const manyEvents = Array.from({ length: 80 }, (_, index) => ({
+      ...report.events[0],
+      action_name: `Step_${index + 1}`,
+      target: `/step/${index + 1}`,
+    }))
+    const largeReport: BrowserReplayReport = { ...report, events: manyEvents }
+    const heightDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    const clientHeightDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    let dynamicHeight = 240
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('browser-debugger-timeline-list')) {
+          const details = this.closest('details')
+          if (details) return details.open ? 240 : 0
+          return dynamicHeight
+        }
+        return heightDescriptor?.get ? heightDescriptor.get.call(this) : 0
+      },
+    })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('browser-debugger-timeline-list')) {
+          const details = this.closest('details')
+          if (details) return details.open ? 240 : 0
+          return dynamicHeight
+        }
+        return clientHeightDescriptor?.get ? clientHeightDescriptor.get.call(this) : 0
+      },
+    })
+    const originalResizeObserver = globalThis.ResizeObserver
+    let resizeCallback: ResizeObserverCallback | null = null
+    let observedTarget: Element | null = null
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) { resizeCallback = cb }
+      observe(target: Element) { observedTarget = target }
+      unobserve() {}
+      disconnect() {}
+    }
+    try {
+      await act(async () => {
+        root.render(
+          <details className="debug-run-history">
+            <summary>Recent runs (1) · Compare evidence</summary>
+            <BrowserReplayDebugger report={largeReport} running={false} selectedEventIndex={0} />
+          </details>,
+        )
+      })
+      const details = container.querySelector('details.debug-run-history') as HTMLDetailsElement
+      expect(details.open).toBe(false)
+      expect(container.querySelector('.browser-debugger-timeline-virtual')).toBeNull()
+
+      await act(async () => {
+        details.open = true
+        details.dispatchEvent(new Event('toggle'))
+      })
+      expect(container.querySelector('.browser-debugger-timeline-virtual')).not.toBeNull()
+      const revealedRows = container.querySelectorAll('.browser-debugger-timeline-row')
+      expect(revealedRows.length).toBeGreaterThan(0)
+      expect(revealedRows.length).toBeLessThan(manyEvents.length)
+
+      // Also verify the ResizeObserver path outside <details>.
+      dynamicHeight = 0
+      globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver
+      await act(async () => {
+        root.render(<BrowserReplayDebugger report={largeReport} running={false} selectedEventIndex={0} />)
+      })
+      expect(container.querySelector('.browser-debugger-timeline-virtual')).toBeNull()
+      expect(observedTarget).not.toBeNull()
+      dynamicHeight = 240
+      await act(async () => {
+        resizeCallback?.([], {} as ResizeObserver)
+      })
+      expect(container.querySelector('.browser-debugger-timeline-virtual')).not.toBeNull()
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+      if (heightDescriptor) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', heightDescriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight')
+      if (clientHeightDescriptor) Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeightDescriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight')
+    }
+  })
+
+  it('prevents flex-shrinking on .browser-debugger-timeline-virtual inside its column flex scrollport', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const css = readFileSync(`${cwd}/src/components/ScriptEditor.css`, 'utf8') as string
+    const rule = css.match(/\.browser-debugger-timeline-virtual\s*\{([^}]*)\}/)
+    expect(rule).not.toBeNull()
+    expect(rule![1]).toMatch(/flex\s*:\s*0\s+0\s+auto/)
   })
 })

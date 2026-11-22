@@ -1424,4 +1424,96 @@ describe('ScriptRuntimeSettingsSidebar', () => {
     })
     expect(onSelectField).toHaveBeenCalledWith('protocol')
   })
+
+  it('switches overview between Guide and Configured (N), masks sensitive values, filters, and inspects on click', async () => {
+    const onSelectField = vi.fn()
+    const configuredScript: ScriptDefinition = {
+      ...baseScript,
+      config: {
+        base_url: 'https://checkout.example.test',
+        http: {
+          request_timeout_ms: 4200,
+          proxy: { password: 'top-secret-password' },
+        },
+      },
+    }
+    await act(async () => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          script={{ ...configuredScript, config: { base_url: '' } }}
+          activeTab="help"
+          onSelectTab={vi.fn()}
+          onSelectField={onSelectField}
+          onAskAgentAboutSetting={vi.fn()}
+        />,
+      )
+    })
+    await flushLazyHelp()
+
+    const configuredBtnEmpty = container.querySelector<HTMLButtonElement>('[data-testid="runtime-help-view-configured"]')!
+    expect(configuredBtnEmpty.textContent).toBe('Configured (0)')
+    await act(async () => { configuredBtnEmpty.click() })
+    expect(container.querySelector('[data-testid="runtime-configured-summary"]')?.textContent).toContain('No runtime settings override engine defaults yet.')
+
+    await act(async () => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          script={configuredScript}
+          activeTab="help"
+          onSelectTab={vi.fn()}
+          onSelectField={onSelectField}
+          onAskAgentAboutSetting={vi.fn()}
+        />,
+      )
+    })
+    await flushLazyHelp()
+    const configuredBtn = container.querySelector<HTMLButtonElement>('[data-testid="runtime-help-view-configured"]')!
+    expect(configuredBtn.textContent).toBe('Configured (3)')
+    const summaryText = container.querySelector('[data-testid="runtime-configured-summary"]')?.textContent || ''
+    expect(summaryText).toContain('4200 ms')
+    expect(summaryText).toContain('Set')
+    expect(summaryText).not.toContain('top-secret-password')
+
+    const filterInput = container.querySelector<HTMLInputElement>('input[aria-label="Filter configured settings"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filterInput, 'timeout')
+      filterInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const visibleButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="runtime-configured-summary"] .runtime-configured-link'))
+    expect(visibleButtons.map(b => b.textContent)).toEqual(['Request timeout (ms)'])
+    await act(async () => { visibleButtons[0].click() })
+    expect(onSelectField).toHaveBeenCalledWith('config.http.request_timeout_ms')
+
+    const guideBtn = container.querySelector<HTMLButtonElement>('[data-testid="runtime-help-view-guide"]')!
+    await act(async () => { guideBtn.click() })
+    expect(container.querySelector('[data-testid="runtime-help-overview"]')).toBeTruthy()
+  })
+
+  it('includes active Debug replayOptions in DebugRuntimeConfigHelpPanel Configured (N) overview', async () => {
+    const { DebugRuntimeConfigHelpPanel } = await import('./ScriptRuntimeSettingsSidebar')
+    const onSelectField = vi.fn()
+    await act(async () => {
+      root.render(
+        <DebugRuntimeConfigHelpPanel
+          script={baseScript}
+          replayOptions={{
+            ignoreThinkTime: true,
+            afterFailure: 'test-run',
+            logLevel: 'info',
+            runtimeOverrides: setSessionOverride(undefined, 'http.request_timeout_ms', 9100),
+          }}
+          onSelectField={onSelectField}
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    await flushLazyHelp()
+
+    const configuredBtn = container.querySelector<HTMLButtonElement>('[data-testid="runtime-help-view-configured"]')!
+    expect(configuredBtn.textContent).toBe('Configured (3)')
+    await act(async () => { configuredBtn.click() })
+    const summaryText = container.querySelector('[data-testid="runtime-configured-summary"]')?.textContent || ''
+    expect(summaryText).toContain('9100 ms')
+    expect(summaryText).toContain('Enabled')
+  })
 })

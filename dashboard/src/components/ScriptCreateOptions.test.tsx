@@ -112,7 +112,20 @@ describe('ScriptCreateOptions concise row actions', () => {
   it('renders concise nowrap Use buttons for starter templates with WCAG 2.5.3 aria-labels', async () => {
     const callbacks = await renderCreateOptions('templates')
 
-    const panel = container.querySelector('[role="tabpanel"][aria-label="Starter templates"]')!
+    const workflowTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Script creation workflows"] [role="tab"]'))
+    for (const tab of workflowTabs) {
+      if (tab.getAttribute('aria-selected') === 'true') {
+        const controlledId = tab.getAttribute('aria-controls')
+        expect(controlledId).toBeTruthy()
+        expect(document.getElementById(controlledId!)?.getAttribute('role')).toBe('tabpanel')
+      } else {
+        expect(tab.hasAttribute('aria-controls')).toBe(false)
+      }
+    }
+
+    const panel = container.querySelector('[role="tabpanel"][aria-labelledby$="-start-cat-tab-templates-label"]')!
+    expect(document.getElementById(panel.getAttribute('aria-labelledby') || '')?.textContent).toBe('Starter templates')
+    expect(container.querySelector('[role="tab"][aria-controls="' + panel.id + '"]')).toBeTruthy()
     const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>('tbody button'))
     expect(buttons).toHaveLength(2)
 
@@ -133,7 +146,8 @@ describe('ScriptCreateOptions concise row actions', () => {
   it('renders concise nowrap Open buttons for blank editors with WCAG 2.5.3 aria-labels', async () => {
     const callbacks = await renderCreateOptions('editors')
 
-    const panel = container.querySelector('[role="tabpanel"][aria-label="Blank & assisted editors"]')!
+    const panel = container.querySelector('[role="tabpanel"][aria-labelledby$="-start-cat-tab-editors-label"]')!
+    expect(document.getElementById(panel.getAttribute('aria-labelledby') || '')?.textContent).toBe('Blank & assisted editors')
     const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>('tbody button'))
     expect(buttons.length).toBeGreaterThanOrEqual(2)
 
@@ -155,7 +169,8 @@ describe('ScriptCreateOptions concise row actions', () => {
   it('renders concise nowrap Compose buttons for reusable blocks with WCAG 2.5.3 aria-labels', async () => {
     const callbacks = await renderCreateOptions('blocks')
 
-    const panel = container.querySelector('[role="tabpanel"][aria-label="Reusable blocks"]')!
+    const panel = container.querySelector('[role="tabpanel"][aria-labelledby$="-start-cat-tab-blocks-label"]')!
+    expect(document.getElementById(panel.getAttribute('aria-labelledby') || '')?.textContent).toBe('Reusable blocks')
     const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>('tbody button'))
     expect(buttons).toHaveLength(1)
 

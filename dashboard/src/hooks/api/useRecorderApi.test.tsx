@@ -41,19 +41,19 @@ describe('useRecorderApi conversion contracts', () => {
 
   it('preserves legacy (id, name, parameterize) serialization for convert and preview', async () => {
     await api.convertRecording('rec-1', 'Order Flow', true)
-    expect(request).toHaveBeenLastCalledWith('/recorder/rec-1/convert', {
+    expect(request).toHaveBeenLastCalledWith('/recorder/rec-1/convert?response_format=canonical-v1', {
       method: 'POST',
       body: JSON.stringify({ name: 'Order Flow', parameterize: true }),
     })
 
     await api.previewRecordingConversion('rec-1', 'Order Flow', false)
-    expect(request).toHaveBeenLastCalledWith('/recorder/rec-1/convert/preview', {
+    expect(request).toHaveBeenLastCalledWith('/recorder/rec-1/convert/preview?response_format=canonical-v1', {
       method: 'POST',
       body: JSON.stringify({ name: 'Order Flow', parameterize: false }),
     })
 
     await api.convertRecording('rec-2')
-    expect(request).toHaveBeenLastCalledWith('/recorder/rec-2/convert', {
+    expect(request).toHaveBeenLastCalledWith('/recorder/rec-2/convert?response_format=canonical-v1', {
       method: 'POST',
       body: '{}',
     })
@@ -77,13 +77,13 @@ describe('useRecorderApi conversion contracts', () => {
     }
 
     await api.previewRecordingConversion('rec-unified', fullOptions)
-    expect(request).toHaveBeenLastCalledWith('/recorder/rec-unified/convert/preview', {
+    expect(request).toHaveBeenLastCalledWith('/recorder/rec-unified/convert/preview?response_format=canonical-v1', {
       method: 'POST',
       body: JSON.stringify(fullOptions),
     })
 
     await api.convertRecording('rec-unified', fullOptions)
-    expect(request).toHaveBeenLastCalledWith('/recorder/rec-unified/convert', {
+    expect(request).toHaveBeenLastCalledWith('/recorder/rec-unified/convert?response_format=canonical-v1', {
       method: 'POST',
       body: JSON.stringify(fullOptions),
     })
@@ -194,5 +194,31 @@ describe('useRecorderApi conversion contracts', () => {
     expect(res.effective_settings?.high_confidence_only).toBe(true)
     expect(res.http_preflight?.valid).toBe(true)
     expect(res.http_secret_binding_requirements).toHaveLength(1)
+  })
+
+  it('restores canonical-v1 script and unsupported_elements aliases on preview and convert', async () => {
+    const primary = { name: 'Converted Recording', protocol: 'http', version: '1', config: {}, actions: [] }
+    request.mockResolvedValueOnce({
+      response_format: 'canonical-v1',
+      scripts: [primary],
+      primary_script_index: 0,
+      unsupported_from_diagnostics: true,
+      diagnostics: [{ element: 'SSE', severity: 'info', detail: 'omitted' }],
+    })
+    const preview = await api.previewRecordingConversion('rec-c1', 'Converted Recording')
+    expect(preview.script).toBe(primary)
+    expect(preview.unsupported_elements).toEqual(['SSE [info]: omitted'])
+
+    const saved = { id: 'script-1', name: 'Converted Recording' }
+    request.mockResolvedValueOnce({
+      response_format: 'canonical-v1',
+      scripts: [saved],
+      primary_script_index: 0,
+      unsupported_from_diagnostics: true,
+      diagnostics: [{ element: 'SSE', severity: 'info', detail: 'omitted' }],
+    })
+    const converted = await api.convertRecording('rec-c1', 'Converted Recording')
+    expect(converted.script).toBe(saved)
+    expect(converted.unsupported_elements).toEqual(['SSE [info]: omitted'])
   })
 })

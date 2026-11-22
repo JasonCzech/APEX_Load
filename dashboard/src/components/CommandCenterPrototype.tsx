@@ -13,6 +13,7 @@ import type { CommandCenterRouteView } from '../appRouting'
 import { createPortal } from 'react-dom'
 
 import PageViewToggle from './PageViewToggle'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import StatusBadge from './StatusBadge'
 import CommandCenterOverview, { type CommandCenterOverviewProps } from './CommandCenterOverview'
 import { useTestApi } from '../hooks/api/useTestApi'
@@ -1774,9 +1775,11 @@ export default function CommandCenterPrototype({
       />
       {queuedRevision.error && <div className="settings-inline-error" role="alert">{queuedRevision.error}</div>}
       {queuedRevision.snapshot && (
-        <Suspense fallback={<LoadingState what="queued-run editor" className="" />}>
-          <TestExecutionScenarioEditor key={queuedRevision.incarnation} open test={queuedRevision.snapshot} onClose={queuedRevision.close} onSelectTest={queuedRevision.created} />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The queued-run scenario editor could not be loaded." onDismiss={queuedRevision.close}>
+          <Suspense fallback={<LoadingState what="queued-run editor" className="" />}>
+            <TestExecutionScenarioEditor key={queuedRevision.incarnation} open test={queuedRevision.snapshot} onClose={queuedRevision.close} onSelectTest={queuedRevision.created} />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
       {pendingAction && (
         <ConfirmRunActionModal

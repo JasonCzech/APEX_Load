@@ -10,7 +10,7 @@ import type {
   ScriptParameterDefinition,
 } from '../types/scripts'
 import { EMPTY_SCRIPT } from './scriptEditorUtils'
-import { formatScriptJson } from './scriptEditorJsonModel'
+import { formatScriptJsonCached } from './scriptEditorJsonModel'
 import type { ScriptActionPhase } from './scriptEditorWorkbench'
 
 export type ScriptEditorStateUpdate<T> = T | ((current: T) => T)
@@ -249,24 +249,84 @@ function scriptProjectionWithPlaceholderMetadata(source: ScriptDefinition): Scri
 
 // Precondition: callers replace `script.metadata` immutably rather than mutating
 // it in place.
-function scriptsEqual(a: ScriptDefinition, b: ScriptDefinition): boolean {
+function structuralJsonEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false
+  }
+  if (typeof (a as { toJSON?: unknown }).toJSON === 'function' || typeof (b as { toJSON?: unknown }).toJSON === 'function') {
+    return JSON.stringify(a) === JSON.stringify(b)
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      const av = a[i] === undefined || typeof a[i] === 'function' || typeof a[i] === 'symbol' ? null : a[i]
+      const bv = b[i] === undefined || typeof b[i] === 'function' || typeof b[i] === 'symbol' ? null : b[i]
+      if (!structuralJsonEqual(av, bv)) return false
+    }
+    return true
+  }
+  const recA = a as Record<string, unknown>
+  const recB = b as Record<string, unknown>
+  const keysA = Object.keys(recA).filter(key => {
+    const value = recA[key]
+    return value !== undefined && typeof value !== 'function' && typeof value !== 'symbol'
+  })
+  const keysB = Object.keys(recB).filter(key => {
+    const value = recB[key]
+    return value !== undefined && typeof value !== 'function' && typeof value !== 'symbol'
+  })
+  if (keysA.length !== keysB.length) return false
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i]
+    if (key !== keysB[i]) return false
+    if (!structuralJsonEqual(recA[key], recB[key])) return false
+  }
+  return true
+}
+
+function clonePlainJsonValue(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    return JSON.parse(JSON.stringify(value))
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => (item === undefined || typeof item === 'function' || typeof item === 'symbol' ? null : clonePlainJsonValue(item)))
+  }
+  const record = value as Record<string, unknown>
+  const copy: Record<string, unknown> = {}
+  for (const key of Object.keys(record)) {
+    const entry = record[key]
+    if (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol') continue
+    copy[key] = clonePlainJsonValue(entry)
+  }
+  return copy
+}
+
+export function scriptsEqual(a: ScriptDefinition, b: ScriptDefinition): boolean {
   if (a === b) return true
   if (a.metadata === b.metadata) {
-    return JSON.stringify(scriptProjectionWithPlaceholderMetadata(a))
-      === JSON.stringify(scriptProjectionWithPlaceholderMetadata(b))
+    return structuralJsonEqual(
+      scriptProjectionWithPlaceholderMetadata(a),
+      scriptProjectionWithPlaceholderMetadata(b),
+    )
   }
-  return JSON.stringify(a) === JSON.stringify(b)
+  return structuralJsonEqual(a, b)
 }
 
 export function cloneScriptForHistory(source: ScriptDefinition): ScriptDefinition {
-  if (source.metadata === undefined) {
-    return JSON.parse(JSON.stringify(source)) as ScriptDefinition
+  const record = source as unknown as Record<string, unknown>
+  const cloned: Record<string, unknown> = {}
+  for (const key of Object.keys(record)) {
+    if (key === 'metadata') {
+      if (source.metadata !== undefined) cloned.metadata = source.metadata
+      continue
+    }
+    const entry = record[key]
+    if (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol') continue
+    cloned[key] = clonePlainJsonValue(entry)
   }
-  const cloned = JSON.parse(
-    JSON.stringify(scriptProjectionWithPlaceholderMetadata(source)),
-  ) as ScriptDefinition
-  cloned.metadata = source.metadata
-  return cloned
+  return cloned as unknown as ScriptDefinition
 }
 
 export function createScriptEditorState(initialScript?: ScriptDefinition | null): ScriptEditorState {
@@ -275,7 +335,7 @@ export function createScriptEditorState(initialScript?: ScriptDefinition | null)
     documentHistory: {
       script,
       jsonDirty: false,
-      jsonText: formatScriptJson(script),
+      jsonText: formatScriptJsonCached(script),
       formattedForScript: script,
       editorHistory: { past: [], future: [] },
     },
@@ -395,7 +455,7 @@ export function scriptEditorReducer(state: ScriptEditorState, event: ScriptEdito
         replayDebug: { ...state.replayDebug, replayScreenshotSelection: null },
       }
     case 'editor/hydrate': {
-      const jsonText = event.jsonText ?? formatScriptJson(event.script)
+      const jsonText = event.jsonText ?? formatScriptJsonCached(event.script)
       const hasImportMetadata = scriptHasImportMetadata(event.script)
       return {
         ...state,

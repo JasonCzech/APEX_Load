@@ -345,11 +345,21 @@ function sourceSecretOutputs(action: ScriptActionDefinition): StepOutputs {
   return name.trim() ? { known: true, writes: [{ name: name.trim(), lower: true }] } : { known: true }
 }
 
+const stepOutputsCache = new WeakMap<ScriptActionDefinition, StepOutputs>()
+
 /**
  * What the runtime reads and publishes for one leaf action (varflow.StepOutputs).
  * Extractors are not included; the walk registers them separately.
  */
 export function stepOutputs(action: ScriptActionDefinition): StepOutputs {
+  const cached = stepOutputsCache.get(action)
+  if (cached) return cached
+  const result = computeStepOutputs(action)
+  stepOutputsCache.set(action, result)
+  return result
+}
+
+function computeStepOutputs(action: ScriptActionDefinition): StepOutputs {
   const params = action.params
   switch (canonicalActionType(text(action.type))) {
     case 'source_parameter':
@@ -478,29 +488,67 @@ function executesThroughProtocol(action: ScriptActionDefinition): boolean {
   return actionType.trim().toLowerCase() !== 'http_sequence' && !ENGINE_ACTION_TYPES.has(canonicalActionType(actionType))
 }
 
-function actionReferences(action: ScriptActionDefinition, outputs: StepOutputs): TemplateReference[] {
+const actionReferencesCache = new WeakMap<ScriptActionDefinition, readonly TemplateReference[]>()
+const knownOutputsReferencesCache = new WeakMap<StepOutputs, readonly TemplateReference[]>()
+
+function collectJsonTemplateStrings(value: unknown, onString: (text: string) => void, skipRootMetadata = false): void {
+  if (typeof value === 'string') {
+    if (value.includes('{{')) onString(value)
+    return
+  }
+  if (!value || typeof value !== 'object') return
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    const serialized = JSON.stringify(value)
+    if (serialized && serialized.includes('{{')) onString(serialized)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) collectJsonTemplateStrings(value[i], onString, false)
+    return
+  }
+  const record = value as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    if (skipRootMetadata && key === 'metadata') continue
+    if (key.includes('{{')) onString(key)
+    collectJsonTemplateStrings(record[key], onString, false)
+  }
+}
+
+function actionReferences(action: ScriptActionDefinition, outputs: StepOutputs): readonly TemplateReference[] {
   if (outputs.noReads) return []
+  if (outputs.known) {
+    const cachedKnown = knownOutputsReferencesCache.get(outputs)
+    if (cachedKnown) return cachedKnown
+    const refs = new Map<string, TemplateReference>()
+    const collect = (value: string) => templateReferences(value).forEach(ref => refs.set(`${ref.namespace}\u0000${ref.name}`, ref))
+    list(outputs.readTexts).forEach(collect)
+    const resolved = [...refs.values()]
+    knownOutputsReferencesCache.set(outputs, resolved)
+    return resolved
+  }
+  const cachedAction = actionReferencesCache.get(action)
+  if (cachedAction) return cachedAction
   const refs = new Map<string, TemplateReference>()
   const collect = (value: string) => templateReferences(value).forEach(ref => refs.set(`${ref.namespace}\u0000${ref.name}`, ref))
-  if (outputs.known) {
-    list(outputs.readTexts).forEach(collect)
-  } else {
-    // The runtime interpolates metadata other than import evidence, but most
-    // steps use it only to annotate results, so it is evidence apart from the
-    // two uses below.
-    collect(JSON.stringify({ ...action, metadata: undefined }))
-    const body = decodedBody(action)
-    if (body !== null) collect(body)
-    sentMetadataTexts(action).forEach(collect)
-    // Replay refuses a protocol action with an unresolved {{param.*}}
-    // anywhere in it, metadata included, so a parameter use there is a read.
-    // Import evidence is kept as recorded and exempt from the refusal.
-    if (isRecord(action.metadata) && executesThroughProtocol(action)) {
-      const refused = Object.fromEntries(Object.entries(action.metadata).filter(([key]) => !metadataKeyIsEvidence(key)))
-      templateReferences(JSON.stringify(refused)).filter(ref => ref.namespace === 'param').forEach(ref => refs.set(`${ref.namespace}\u0000${ref.name}`, ref))
-    }
+  // The runtime interpolates metadata other than import evidence, but most
+  // steps use it only to annotate results, so it is evidence apart from the
+  // two uses below.
+  collectJsonTemplateStrings(action, collect, true)
+  const body = decodedBody(action)
+  if (body !== null) collect(body)
+  sentMetadataTexts(action).forEach(collect)
+  // Replay refuses a protocol action with an unresolved {{param.*}}
+  // anywhere in it, metadata included, so a parameter use there is a read.
+  // Import evidence is kept as recorded and exempt from the refusal.
+  if (isRecord(action.metadata) && executesThroughProtocol(action)) {
+    const refused = Object.fromEntries(Object.entries(action.metadata).filter(([key]) => !metadataKeyIsEvidence(key)))
+    collectJsonTemplateStrings(refused, textValue => {
+      templateReferences(textValue).filter(ref => ref.namespace === 'param').forEach(ref => refs.set(`${ref.namespace}\u0000${ref.name}`, ref))
+    })
   }
-  return [...refs.values()]
+  const resolved = [...refs.values()]
+  actionReferencesCache.set(action, resolved)
+  return resolved
 }
 
 interface FlowState {
@@ -646,11 +694,16 @@ function base64BodyVariables(action: ScriptActionDefinition, protocol: string): 
   return new Set(variableNames(text(action.body)))
 }
 
+const controlShellCache = new WeakMap<ScriptActionDefinition, ScriptActionDefinition>()
+const sequenceWrapperOutputsCache = new WeakMap<ScriptActionDefinition, StepOutputs>()
+
 // cloneControlShell: the control without its bodies, so only the shell's own
 // condition and settings are read where the control executes.
 function controlShell(action: ScriptActionDefinition): ScriptActionDefinition {
+  const cached = controlShellCache.get(action)
+  if (cached) return cached
   const control = action.control
-  return {
+  const shell: ScriptActionDefinition = {
     ...action,
     extractors: undefined,
     control: control ? {
@@ -661,6 +714,8 @@ function controlShell(action: ScriptActionDefinition): ScriptActionDefinition {
       cases: Array.isArray(control.cases) ? control.cases.map(switchCase => ({ ...switchCase, steps: undefined })) : control.cases,
     } : control,
   }
+  controlShellCache.set(action, shell)
+  return shell
 }
 
 // sequenceChildActions: the child requests decode as actions; a list that
@@ -676,8 +731,12 @@ function sequenceChildren(params: Params | undefined): ScriptActionDefinition[] 
 // the runtime interpolates for its aggregate result. Its metadata only
 // annotates that result, so it is evidence as for any step that does not send it.
 function sequenceWrapperOutputs(action: ScriptActionDefinition): StepOutputs {
+  const cached = sequenceWrapperOutputsCache.get(action)
+  if (cached) return cached
   const attribution = isRecord(action.attribution) ? action.attribution : undefined
-  return { known: true, readTexts: attribution ? [text(attribution.hierarchy_path), text(attribution.page_name)] : [] }
+  const outputs: StepOutputs = { known: true, readTexts: attribution ? [text(attribution.hierarchy_path), text(attribution.page_name)] : [] }
+  sequenceWrapperOutputsCache.set(action, outputs)
+  return outputs
 }
 
 // postTestLoop: a condition-driven do_while loop skips its condition on the

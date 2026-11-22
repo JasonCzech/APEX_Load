@@ -42,6 +42,7 @@
 }
 @media (prefers-reduced-motion: reduce) { .ux-dialog-layer, .ux-dialog-layer * { animation: none !important; transition: none !important; } }
 .ux-confirmation { width: 480px; padding: 24px; }
+.ux-dialog-layer .lazy-load-error { box-sizing: border-box; width: min(480px, 100%); max-height: calc((100dvh - 40px) * var(--dashboard-zoom-inverse, 1)); overflow-y: auto; background: var(--bg-secondary); box-shadow: var(--shadow-md); }
 .ux-confirmation > p { line-height: 1.6; overflow-wrap: anywhere; }
 .ux-review-queue { margin-bottom: 16px; border: 1px solid var(--border); border-radius: 8px; }
 .ux-review-queue > summary { padding: 12px 16px; cursor: pointer; font-weight: 600; }

@@ -1,6 +1,6 @@
 import { ActionParameterMenu } from './ScriptEditorActionEditor'
-import type { ActionEditorSelectionState } from './scriptEditorJsonModel'
-import { bodyLanguage, bodyTemplateReferences, dataColumnReferences, extractedBodyReferences } from './actionBodyModel'
+import { SCRIPT_CODE_LINE_WRAP_MAX_CHARS, shouldWrapScriptJsonLines, type ActionEditorSelectionState } from './scriptEditorJsonModel'
+import { bodyLanguage, bodyTemplateReferences, dataColumnReferences, extractedBodyReferences, scriptBodyTemplateReferences } from './actionBodyModel'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
 import { ReferenceSearch, ReferenceWarnings } from './ReferenceField'
@@ -36,6 +36,7 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
   const [selection, setSelection] = useState({ from: 0, to: 0 })
   const [menu, setMenu] = useState<ActionEditorSelectionState | null>(null)
   const [preview, setPreview] = useState(false)
+  const [manualWrapForTarget, setManualWrapForTarget] = useState<{ key: string; enabled: boolean } | null>(null)
   const [tabMovesFocus, setTabMovesFocus] = useEditorTabMovesFocus()
   const auraCandidate = isAuraFormRequest(action)
   const auraEnvelope = useMemo(() => (auraCandidate ? parseAuraFormEnvelope(action.body) : null), [action.body, auraCandidate])
@@ -75,7 +76,7 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
       ...parameters.map(p => `param.${p.name}`),
       ...dataColumnReferences(script?.data_sources, linkedColumns),
       ...extractedBodyReferences(script ? [...(script.init || []), ...script.actions, ...(script.teardown || [])] : [action]),
-      ...bodyTemplateReferences(JSON.stringify(script || action)),
+      ...scriptBodyTemplateReferences(script, action),
       ...['fn.uuid()', 'fn.timestamp.iso8601()', 'fake.email()'],
     ])).map(label => ({ label, type: 'variable', apply: `${label}}}` }))), [action, linkedColumns, parameters, scope, script])
   const emitBodyTemplateAt = (
@@ -102,10 +103,21 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
     view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } })
     view.focus()
   }
-  const extensions = useMemo(() => [apexCodeMirrorTheme, EditorView.contentAttributes.of({ 'aria-label': 'Request body', 'aria-describedby': 'request-body-keyboard-hint' }), EditorView.lineWrapping, ...(syntax === 'json' ? [json()] : syntax === 'xml' ? [xml()] : []), autocompletion({ override: [context => {
-    const match = context.matchBefore(/{{[\w.():]*/)
-    return match ? { from: match.from + 2, options: completions } : null
-  }] })], [completions, syntax])
+  const bodyTargetKey = `${path}:${index}`
+  const bodyLength = (action.body || '').length
+  const autoWrapAllowed = shouldWrapScriptJsonLines(bodyLength)
+  const manualWrapEnabled = manualWrapForTarget?.key === bodyTargetKey ? manualWrapForTarget.enabled : false
+  const lineWrappingEnabled = autoWrapAllowed || manualWrapEnabled
+  const extensions = useMemo(() => [
+    apexCodeMirrorTheme,
+    EditorView.contentAttributes.of({ 'aria-label': 'Request body', 'aria-describedby': 'request-body-keyboard-hint' }),
+    ...(lineWrappingEnabled ? [EditorView.lineWrapping] : []),
+    ...(syntax === 'json' ? [json()] : syntax === 'xml' ? [xml()] : []),
+    autocompletion({ override: [context => {
+      const match = context.matchBefore(/{{[\w.():]*/)
+      return match ? { from: match.from + 2, options: completions } : null
+    }] }),
+  ], [completions, lineWrappingEnabled, syntax])
   const validate = () => {
     try {
       if (syntax === 'json') JSON.parse(action.body || '')
@@ -198,6 +210,21 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
           <EditorTabFocusToggle tabMovesFocus={tabMovesFocus} onChange={setTabMovesFocus} />
         </div>
         <p id="request-body-keyboard-hint">Editor language changes highlighting only. Formatting is explicit and can change whitespace. Content-Type remains in request headers. {editorTabFocusHint(tabMovesFocus, 'editor')}</p>
+        {!autoWrapAllowed && (
+          <div className="author-body-wrap-notice" role="status">
+            <span>
+              Large request body ({Math.ceil(bodyLength / 1000)} KB &gt; {Math.round(SCRIPT_CODE_LINE_WRAP_MAX_CHARS / 1000)} KB threshold): line wrapping is paused for editor responsiveness.
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              aria-pressed={manualWrapEnabled}
+              onClick={() => setManualWrapForTarget({ key: bodyTargetKey, enabled: !manualWrapEnabled })}
+            >
+              {manualWrapEnabled ? 'Disable line wrapping' : 'Wrap lines anyway'}
+            </button>
+          </div>
+        )}
         <div data-dsl-field="body" onClickCapture={syncTextareaBodyTemplateToken} onInputCapture={syncTextareaBodyTemplateToken} onKeyUpCapture={syncTextareaBodyTemplateToken} onSelectCapture={syncTextareaBodyTemplateToken} onContextMenu={event => {
           const range = viewRef.current?.state.selection.main
           const selectedText = range ? (action.body || '').slice(range.from, range.to) : ''

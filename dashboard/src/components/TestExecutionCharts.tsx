@@ -3840,7 +3840,7 @@ export default function TestExecutionCharts({
             ))}
           {contextChart.id === 'latency' && (
             <button type="button" role="menuitem" onClick={() => void runChartAction(() => setResponseTimeNetworkLatencyIncluded(responseTimeNetworkMode === 'application'))}>
-              {responseTimeNetworkMode === 'application' ? 'Include Network Latency' : 'Remove Network Latency'}
+              {responseTimeNetworkMode === 'application' ? 'Include network latency' : 'Remove Network Latency'}
             </button>
           )}
           {!isPanelChart(contextChart) && <button type="button" role="menuitem" onClick={() => void runChartAction(() => onExpandedChartChange(expandedChart === contextChart.id ? null : contextChart.id))}>
@@ -3871,7 +3871,7 @@ export default function TestExecutionCharts({
         </div>
       )}
       {exemplarDrawer && runId && liveRetention && (
-        <LazyLoadBoundary title="The trace exemplars could not be loaded.">
+        <LazyLoadBoundary dialog title="The trace exemplars could not be loaded." onDismiss={() => setExemplarDrawer(null)}>
         <Suspense fallback={null}>
         <LiveExemplarDrawer
           testId={runId}

@@ -1,0 +1,1 @@
+var e=/runtime is unavailable/i;function t(t){if(typeof t!=`object`||!t)return null;let n=t.preflight?.warnings;return Array.isArray(n)?n.find(t=>typeof t==`string`&&e.test(t))??null:null}function n(t){return typeof t==`string`&&e.test(t)}function r(e,n){if(e){if(!(n??[]).some(Boolean)){let n=t(e);if(n)return n}return e.error||void 0}}export{n,r,t};

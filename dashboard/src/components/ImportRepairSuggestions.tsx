@@ -40,7 +40,8 @@ export default function ImportRepairSuggestions({ suggestions, actionFor, scopeF
   if (items.length === 0) return null
   return <section className="lr-warnings" aria-label="Suggested repairs">
     <h4>Suggested repairs ({items.length})</h4>
-    <ul>
+    <div className="lr-warnings-scroll" role="region" aria-label="Suggested repairs list" tabIndex={0}>
+      <ul>
       {items.map((suggestion, index) => {
         const notClearable = suggestion.clearable === false
         const action = notClearable ? undefined : actionFor?.(suggestion)
@@ -56,6 +57,7 @@ export default function ImportRepairSuggestions({ suggestions, actionFor, scopeF
           {action && <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} onClick={action.run}>{action.label}</button>}
         </li>
       })}
-    </ul>
+      </ul>
+    </div>
   </section>
 }

@@ -1,6 +1,7 @@
 import { useRecordingRequestSelection, type RecordingRequestUpdate } from "./useRecordingRequestSelection";
 import type { RecorderRequestRecord as RecordedRequest, RecorderSession as RecordingSession } from "../hooks/api/useRecorderApi";
 import { confirmAction } from './ux/confirmAction'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import {
   lazy,
   Suspense,
@@ -9289,37 +9290,39 @@ export default function RecordingStudio({
         />
       )}
         </div>
-        <Suspense fallback={null}>
-          <RecordingRightRail
-            recordingMode={recordingMode}
-            stage={stage}
-            detailsItem={activeDetailsItem}
-            selectedHelpField={selectedHelpField}
-            onClearHelpField={handleClearHelpField}
-            detailsFocusTrigger={detailsFocusTrigger}
-            helpFocusTrigger={helpFocusTrigger}
-            collapsed={rightRailCollapsed}
-            onToggleCollapsed={toggleRightRailCollapsed}
-            recordingProfile={recordingProfile}
-            profileIncludeHosts={profileIncludeHosts}
-            profileExcludeHosts={profileExcludeHosts}
-            formIncludeHosts={activeFormIncludeHosts}
-            formExcludeHosts={activeFormExcludeHosts}
-            browserAlsoCreateHTTP={Boolean(browserPanelSessionId) && browserConversionOptions.alsoCreateHTTP}
-            browserHTTPScriptLevel={browserPanelSessionId ? browserConversionOptions.httpScriptLevel : undefined}
-            scrubSensitive={scrubSensitive}
-            captureCookies={
-              recordingMode === "proxy"
-                ? captureCookies
-                : recordingMode === "device"
-                  ? recordingProfile?.capture_cookies === true
-                  : false
-            }
-            browserDisableQUIC={browserDisableQUIC}
-            browserStorageStateName={browserStorageStateName}
-            targetFolderName={targetFolderName}
-          />
-        </Suspense>
+        <LazyLoadBoundary title="The recording companion panel could not be loaded.">
+          <Suspense fallback={null}>
+            <RecordingRightRail
+              recordingMode={recordingMode}
+              stage={stage}
+              detailsItem={activeDetailsItem}
+              selectedHelpField={selectedHelpField}
+              onClearHelpField={handleClearHelpField}
+              detailsFocusTrigger={detailsFocusTrigger}
+              helpFocusTrigger={helpFocusTrigger}
+              collapsed={rightRailCollapsed}
+              onToggleCollapsed={toggleRightRailCollapsed}
+              recordingProfile={recordingProfile}
+              profileIncludeHosts={profileIncludeHosts}
+              profileExcludeHosts={profileExcludeHosts}
+              formIncludeHosts={activeFormIncludeHosts}
+              formExcludeHosts={activeFormExcludeHosts}
+              browserAlsoCreateHTTP={Boolean(browserPanelSessionId) && browserConversionOptions.alsoCreateHTTP}
+              browserHTTPScriptLevel={browserPanelSessionId ? browserConversionOptions.httpScriptLevel : undefined}
+              scrubSensitive={scrubSensitive}
+              captureCookies={
+                recordingMode === "proxy"
+                  ? captureCookies
+                  : recordingMode === "device"
+                    ? recordingProfile?.capture_cookies === true
+                    : false
+              }
+              browserDisableQUIC={browserDisableQUIC}
+              browserStorageStateName={browserStorageStateName}
+              targetFolderName={targetFolderName}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
       </div>
     </div>
   );

@@ -21,6 +21,8 @@ interface Props {
    * operator types one (and not when the project already has that folder).
    */
   suggestedName?: string
+  /** Reports the resolved hierarchical label for the currently selected folder ID. */
+  onSelectedLabelChange?: (label: string) => void
 }
 
 type FolderCreationAccess = 'checking' | 'allowed' | 'denied' | 'unavailable'
@@ -35,7 +37,7 @@ const FOLDER_CREATION_DENIED_MESSAGE = 'Your current role can import scripts but
  * creation is an administrative operation and is therefore exposed only after
  * effective access confirms manage_projects.
  */
-export default function ImportDestinationFolder({ projectId, value, onChange, disabled = false, onOperationBusyChange, suggestedName = '' }: Props) {
+export default function ImportDestinationFolder({ projectId, value, onChange, disabled = false, onOperationBusyChange, suggestedName = '', onSelectedLabelChange }: Props) {
   const api = useApi()
   const [folders, setFolders] = useState<Folder[]>([])
   const [foldersLoadedForProject, setFoldersLoadedForProject] = useState('')
@@ -147,6 +149,13 @@ export default function ImportDestinationFolder({ projectId, value, onChange, di
   }, [folders, foldersLoadedForProject, onChange, projectId, value])
 
   const options = useMemo(() => brunoDestinationFolderOptions(folders), [folders])
+  const selectedFolderLabel = useMemo(
+    () => (value ? options.find(option => option.folder.id === value)?.label || '' : ''),
+    [options, value],
+  )
+  useEffect(() => {
+    onSelectedLabelChange?.(selectedFolderLabel)
+  }, [onSelectedLabelChange, selectedFolderLabel])
   const suggestion = suggestedName.trim()
   const suggestionExists = suggestion !== '' && folders.some(folder => folder.name.trim().toLowerCase() === suggestion.toLowerCase())
   const newFolderName = typedFolderName ?? (suggestionExists ? '' : suggestion)

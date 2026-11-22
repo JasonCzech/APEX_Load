@@ -30,7 +30,6 @@ import { useEngineConfigDefaults } from './debugEngineDefaults'
 import { promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
 import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugRunSourceLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
 import TabList from './ux/TabList'
-import { handleTabKey } from './tabKeyboard'
 import type * as React from 'react'
 import { lazy, memo, Suspense, useMemo, useRef, useState, useEffect } from 'react'
 import type { ReactNode } from 'react'
@@ -206,6 +205,7 @@ export interface ScriptReplayDebuggerViewProps {
   onEditParameterDefinition: (name: string) => void
   onActivateDebug: () => void
   onOpenRequestResponse?: () => void
+  onOpenRuntimeSettings?: () => void
   /** Opens the debug Summary's Recording diff (the run compared with a recording); absent when it cannot be reached. */
   onCompareWithRecording?: () => void
   onSelectProblemAction: (row: ScriptPhaseActionRow) => void
@@ -319,6 +319,7 @@ export function ScriptReplayDebuggerView({
   onSwitchToHTTP3Upgrade,
   onActivateDebug,
   onOpenRequestResponse,
+  onOpenRuntimeSettings,
   onCompareWithRecording,
   onSelectProblemAction,
   additionalIssues = [],
@@ -370,6 +371,8 @@ export function ScriptReplayDebuggerView({
   const absoluteTargetCount = [...(script.init || []), ...(script.actions || []), ...(script.teardown || [])].filter(action => /^https?:\/\//i.test(action.target || "")).length
   const [inspectorRetryCount, setInspectorRetryCount] = useState(0)
   const [sessionVariablesResetVersion, setSessionVariablesResetVersion] = useState(0)
+  const [variableTimelineLimit, setVariableTimelineLimit] = useState(100)
+  const [problemRowsLimit, setProblemRowsLimit] = useState(100)
   const InspectorComponent = useMemo(
     () => (inspectorRetryCount === 0 ? RequestResponseInspector : lazy(() => import('./RequestResponseInspector'))),
     [inspectorRetryCount],
@@ -457,6 +460,12 @@ export function ScriptReplayDebuggerView({
   // Opening the popover focuses its first option, unless the Runtime overrides
   // entry opened it: the panel then takes focus itself (it may still be loading).
   useEffect(() => { if (debuggerSettingsOpen && !runtimeOverridesFocusRef.current) debuggerSettingsRef.current?.querySelector<HTMLInputElement>('input')?.focus() }, [debuggerSettingsOpen, debuggerSettingsRef])
+  useEffect(() => {
+    if (!debuggerSettingsOpen && runtimeOverridesFocusRef.current) {
+      runtimeOverridesFocusRef.current = false
+      setRuntimeOverridesFocusPending(false)
+    }
+  }, [debuggerSettingsOpen])
   const variablesError = sessionVariablesError(replayOptions.variablesText)
   const runIdError = debugRunIdError(replayOptions.runId)
   const optionsError = variablesError || runIdError || liveTableSandboxError(replayOptions.liveTableSeedsText)
@@ -526,7 +535,7 @@ export function ScriptReplayDebuggerView({
     setReplayOptions(prev => ({ ...prev, runtimeOverrides: promoted.reduce(resetSessionOverride, prev.runtimeOverrides) }))
     return promoted.length
   } : undefined
-  const jumpToEvent = (index: number) => { setExpandedReplayEvent(index); setDebuggerTab(current => (current === 'help' || current === 'agent' ? current : 'request')); onOpenRequestResponse?.(); setDebugDetailCollapsed(false); setNarrowPane('editor') }
+  const jumpToEvent = (index: number) => { setExpandedReplayEvent(index); setDebuggerTab(current => (current === 'help' || current === 'agent' || current === 'run-config' ? current : 'variables')); onOpenRequestResponse?.(); setDebugDetailCollapsed(false); setNarrowPane('editor') }
   const debugOutlineState = useMemo(() => buildDebugOutline({
     events: debugEvents,
     eventIndexByLocation,
@@ -569,7 +578,7 @@ export function ScriptReplayDebuggerView({
     const eventIndex = debugOutlineState.eventIndex(item)
     onSelectDebugItem(item, eventIndex != null)
     setNarrowPane('editor')
-    setDebuggerTab(current => (current === 'help' || current === 'agent' ? current : 'request'))
+    setDebuggerTab(current => (current === 'help' || current === 'agent' || current === 'run-config' ? current : 'variables'))
     if (eventIndex == null) return
     onOpenRequestResponse?.()
     setExpandedReplayEvent(eventIndex)
@@ -594,7 +603,7 @@ export function ScriptReplayDebuggerView({
     if (!railScrollRequest) return
     debuggerRailRef.current?.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"], .script-outline-row.selected')?.scrollIntoView?.({ block: 'nearest' })
   }, [railScrollRequest])
-  const goCurrent = () => { const failureIndex = isReplayPaused && browserReplaySession?.current_event?.success === false ? debugEvents.findIndex(e => e.event_id != null && e.event_id === browserReplaySession.current_event?.event_id) : -1; setExpandedReplayEvent(failureIndex >= 0 ? failureIndex : null); onFollowExecution(true); setDebugRailFilter(''); setDebuggerTab(current => (current === 'help' || current === 'agent' ? current : 'request')); onOpenRequestResponse?.(); setNarrowPane('editor'); setDebugDetailCollapsed(false) }
+  const goCurrent = () => { const failureIndex = isReplayPaused && browserReplaySession?.current_event?.success === false ? debugEvents.findIndex(e => e.event_id != null && e.event_id === browserReplaySession.current_event?.event_id) : -1; setExpandedReplayEvent(failureIndex >= 0 ? failureIndex : null); onFollowExecution(true); setDebugRailFilter(''); setDebuggerTab(current => (current === 'help' || current === 'agent' || current === 'run-config' ? current : 'variables')); onOpenRequestResponse?.(); setNarrowPane('editor'); setDebugDetailCollapsed(false) }
 
   return (
           <div
@@ -612,7 +621,7 @@ export function ScriptReplayDebuggerView({
                 ref={controller.debuggerSettingsBtnRef}
                 aria-label={`Debug options (${debugOverrideCount(replayOptions) + sessionOverrides})`}
                 aria-expanded={debuggerSettingsOpen}
-                aria-controls="debug-session-options"
+                aria-controls={debuggerSettingsOpen ? 'debug-session-options' : undefined}
                 title={debugOptionsSummary}
                 onClick={() => {
                   setDebuggerSettingsOpen(value => {
@@ -704,6 +713,7 @@ export function ScriptReplayDebuggerView({
             </div>
             {debuggerSettingsOpen && (
               <div id="debug-session-options" role="region" aria-label="Debug options" className="debugger-settings-popover" ref={debuggerSettingsRef}>
+                <h2 className="sr-only">Debug options</h2>
                 <div className="debugger-settings-head">
                   <strong>Debug options</strong>
                   <button type="button" className="btn btn-sm btn-ghost" disabled={replaying} onClick={() => { setReplayOptions({ ...DEFAULT_REPLAY_OPTIONS }); setSessionVariablesResetVersion(version => version + 1) }} title="Resets every debug option, including the session overrides below.">Reset all debug options</button>
@@ -807,6 +817,7 @@ export function ScriptReplayDebuggerView({
                     {/* Its notice, unsent header and group belong to one script in one project. */}
                     <DebugSessionOverridesPanel
                       key={`${projectId || ''}:${scriptId || 'draft'}`}
+                      variant="compact"
                       script={script}
                       overrides={replayOptions.runtimeOverrides}
                       onChange={runtimeOverrides => setReplayOptions(prev => ({ ...prev, runtimeOverrides }))}
@@ -818,6 +829,10 @@ export function ScriptReplayDebuggerView({
                       promoteDisabledReason={promoteSessionOverridesBlockedReason}
                       focusRequested={runtimeOverridesFocusPending}
                       onFocusHandled={() => requestRuntimeOverridesFocus(false)}
+                      onOpenAllOverrides={onOpenRuntimeSettings ? () => {
+                        setDebuggerSettingsOpen(false)
+                        onOpenRuntimeSettings()
+                      } : undefined}
                     />
                   </Suspense>
                 </LazyLoadBoundary>
@@ -862,7 +877,7 @@ export function ScriptReplayDebuggerView({
                     className="btn btn-sm btn-ghost"
                     onClick={() => {
                       onActivateDebug()
-                      setDebuggerTab('request')
+                      setDebuggerTab('variables')
                       onOpenRequestResponse?.()
                       setDebugDetailCollapsed(false)
                       setExpandedReplayEvent(replayFailingEventIndex)
@@ -981,13 +996,13 @@ export function ScriptReplayDebuggerView({
                     {(() => {
                       const variablesActive = debuggerTab !== 'help' && debuggerTab !== 'agent' && (hideRightRunConfigTab || debuggerTab !== 'run-config')
                       return (
-                        <TabList className="debugger-center-tablist ux-underline-tabs" role="tablist" aria-label="Debug detail views" onKeyDown={handleTabKey}>
-                          <button ref={el => { debugTabButtonRefs.current.variables = el }} type="button" role="tab" aria-selected={variablesActive} className={variablesActive ? 'active' : ''} onClick={() => setDebuggerTab('variables')} tabIndex={variablesActive ? 0 : -1}>{replaying ? 'Live Variables' : 'Variables'}</button>
+                        <TabList className="debugger-center-tablist ux-underline-tabs" role="tablist" aria-label="Debug detail views">
+                          <button ref={el => { debugTabButtonRefs.current.variables = el }} id="debug-companion-tab-variables" type="button" role="tab" aria-selected={variablesActive} aria-controls={variablesActive ? 'debug-companion-panel-variables' : undefined} className={variablesActive ? 'active' : ''} onClick={() => setDebuggerTab('variables')} tabIndex={variablesActive ? 0 : -1}>{replaying ? 'Live Variables' : 'Variables'}</button>
                           {!hideRightRunConfigTab && (
-                            <button ref={el => { debugTabButtonRefs.current['run-config'] = el }} type="button" role="tab" aria-selected={debuggerTab === 'run-config'} className={debuggerTab === 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('run-config')} tabIndex={debuggerTab === 'run-config' ? 0 : -1}>Run configuration</button>
+                            <button ref={el => { debugTabButtonRefs.current['run-config'] = el }} id="debug-companion-tab-run-config" type="button" role="tab" aria-selected={debuggerTab === 'run-config'} aria-controls={debuggerTab === 'run-config' ? 'debug-companion-panel-run-config' : undefined} className={debuggerTab === 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('run-config')} tabIndex={debuggerTab === 'run-config' ? 0 : -1}>Run configuration</button>
                           )}
-                          <button ref={el => { debugTabButtonRefs.current.help = el }} id="debug-companion-tab-help" type="button" role="tab" aria-selected={debuggerTab === 'help'} className={debuggerTab === 'help' ? 'active' : ''} onClick={() => setDebuggerTab('help')} tabIndex={debuggerTab === 'help' ? 0 : -1}>Help</button>
-                          <button ref={el => { debugTabButtonRefs.current.agent = el }} id="debug-companion-tab-agent" type="button" role="tab" aria-selected={debuggerTab === 'agent'} className={debuggerTab === 'agent' ? 'active' : ''} onClick={() => setDebuggerTab('agent')} tabIndex={debuggerTab === 'agent' ? 0 : -1}>Agent</button>
+                          <button ref={el => { debugTabButtonRefs.current.help = el }} id="debug-companion-tab-help" type="button" role="tab" aria-selected={debuggerTab === 'help'} aria-controls={debuggerTab === 'help' ? 'debug-companion-panel-help' : undefined} className={debuggerTab === 'help' ? 'active' : ''} onClick={() => setDebuggerTab('help')} tabIndex={debuggerTab === 'help' ? 0 : -1}>Help</button>
+                          <button ref={el => { debugTabButtonRefs.current.agent = el }} id="debug-companion-tab-agent" type="button" role="tab" aria-selected={debuggerTab === 'agent'} aria-controls={debuggerTab === 'agent' ? 'debug-companion-panel-agent' : undefined} className={debuggerTab === 'agent' ? 'active' : ''} onClick={() => setDebuggerTab('agent')} tabIndex={debuggerTab === 'agent' ? 0 : -1}>Agent</button>
                         </TabList>
                       )
                     })()}
@@ -1004,15 +1019,15 @@ export function ScriptReplayDebuggerView({
                   <div className="debugger-center-body">
                     <h3 className="sr-only">Debug detail</h3>
                     {debuggerTab === 'help' ? (
-                      <div role="tabpanel" aria-labelledby="debug-companion-tab-help">
+                      <div id="debug-companion-panel-help" role="tabpanel" aria-labelledby="debug-companion-tab-help">
                         {companionHelpContent}
                       </div>
                     ) : debuggerTab === 'agent' ? (
-                      <div className="runtime-agent-tabpanel" role="tabpanel" aria-labelledby="debug-companion-tab-agent">
+                      <div id="debug-companion-panel-agent" className="runtime-agent-tabpanel" role="tabpanel" aria-labelledby="debug-companion-tab-agent">
                         {companionAgentContent}
                       </div>
                     ) : debuggerTab === 'run-config' && !hideRightRunConfigTab ? (
-                      <div className="debugger-run-config-body debug-effective-settings" data-table-pagination="off">
+                      <div id="debug-companion-panel-run-config" className="debugger-run-config-body debug-effective-settings" role="tabpanel" aria-labelledby="debug-companion-tab-run-config" data-table-pagination="off">
                         <div className="debug-effective-settings-header">
                           <strong>Effective run configuration · {debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</strong>
                         </div>
@@ -1184,15 +1199,17 @@ export function ScriptReplayDebuggerView({
                         })()}
                       </div>
                     ) : (
-                      <div className="debugger-variables-body" data-table-pagination="off">
-                        <TabList className="debugger-variables-subtabs ux-underline-tabs" role="tablist" aria-label="Variables views" onKeyDown={handleTabKey}>
-                          <button type="button" role="tab" aria-selected={variablesSubtab === 'values'} className={variablesSubtab === 'values' ? 'active' : ''} onClick={() => setVariablesSubtab('values')} tabIndex={variablesSubtab === 'values' ? 0 : -1}>Current values</button>
-                          <button type="button" role="tab" aria-selected={variablesSubtab === 'sources'} className={variablesSubtab === 'sources' ? 'active' : ''} onClick={() => setVariablesSubtab('sources')} tabIndex={variablesSubtab === 'sources' ? 0 : -1}>Parameter sources &amp; refresh cadence</button>
+                      <div id="debug-companion-panel-variables" className="debugger-variables-body" role="tabpanel" aria-labelledby="debug-companion-tab-variables" data-table-pagination="off">
+                        <TabList className="debugger-variables-subtabs ux-underline-tabs" role="tablist" aria-label="Variables views">
+                          <button id="debug-variables-tab-values" type="button" role="tab" aria-selected={variablesSubtab === 'values'} aria-controls={variablesSubtab === 'values' ? 'debug-variables-panel-values' : undefined} className={variablesSubtab === 'values' ? 'active' : ''} onClick={() => setVariablesSubtab('values')} tabIndex={variablesSubtab === 'values' ? 0 : -1}>Current values</button>
+                          <button id="debug-variables-tab-sources" type="button" role="tab" aria-selected={variablesSubtab === 'sources'} aria-controls={variablesSubtab === 'sources' ? 'debug-variables-panel-sources' : undefined} className={variablesSubtab === 'sources' ? 'active' : ''} onClick={() => setVariablesSubtab('sources')} tabIndex={variablesSubtab === 'sources' ? 0 : -1}>Parameter sources &amp; refresh cadence</button>
                         </TabList>
                         {variablesSubtab === 'sources' ? (
-                          <ParameterDefinitionGuide script={script} />
+                          <div id="debug-variables-panel-sources" role="tabpanel" aria-labelledby="debug-variables-tab-sources">
+                            <ParameterDefinitionGuide script={script} />
+                          </div>
                         ) : (
-                          <>
+                          <div id="debug-variables-panel-values" role="tabpanel" aria-labelledby="debug-variables-tab-values">
                             {selectedOutlineParameterName && (
                               <DebugParameterInspector
                                 script={script}
@@ -1211,13 +1228,13 @@ export function ScriptReplayDebuggerView({
                             {replayVariableTimeline.length > 0 && (
                               <div className="replay-variable-timeline">
                                 <h4>Variable Timeline</h4>
-                                {replayVariableTimeline.map(item => (
+                                {replayVariableTimeline.slice(0, variableTimelineLimit).map(item => (
                                   <button
                                     key={item.key}
                                     type="button"
                                     className="replay-variable-timeline-row"
                                     onClick={() => {
-                                      setDebuggerTab('request')
+                                      setDebuggerTab('variables')
                                       setExpandedReplayEvent(item.index)
                                       onOpenRequestResponse?.()
                                     }}
@@ -1227,9 +1244,18 @@ export function ScriptReplayDebuggerView({
                                     <small>{item.previous ?? 'unset'} {'→'} {item.next}</small>
                                   </button>
                                 ))}
+                                {replayVariableTimeline.length > variableTimelineLimit && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-ghost"
+                                    onClick={() => setVariableTimelineLimit(limit => limit + 100)}
+                                  >
+                                    Show next {Math.min(100, replayVariableTimeline.length - variableTimelineLimit)} variable updates ({replayVariableTimeline.length - variableTimelineLimit} remaining)
+                                  </button>
+                                )}
                               </div>
                             )}
-                          </>
+                          </div>
                         )}
                       </div>
                     )}
@@ -1353,10 +1379,10 @@ export function ScriptReplayDebuggerView({
                   <h3 className="sr-only">Debug logs and problems</h3>
                   <div className="debugger-bottom-tabs">
                     <button type="button" aria-label={dockCollapsed ? "Expand logs and problems" : "Collapse logs and problems"} onClick={() => setDockCollapsed(value => !value)}>{dockCollapsed ? "Expand" : "Collapse"}</button>
-                    <TabList role="tablist" aria-label="Debug logs and problems" className="debugger-bottom-tab-list ux-underline-tabs" onKeyDown={handleTabKey}>
-                    <TooltipButton type="button" role="tab" aria-selected={debuggerBottomTab === 'console'} className={debuggerBottomTab === 'console' ? 'active' : ''} onClick={() => { setDockCollapsed(false); setDebuggerBottomTab('console') }} title="Wire log — raw protocol request/response and engine output" tabIndex={(debuggerBottomTab === 'console') ? 0 : -1}>Engine logs</TooltipButton>
-                    <TooltipButton type="button" role="tab" aria-selected={debuggerBottomTab === 'timeline'} className={debuggerBottomTab === 'timeline' ? 'active' : ''} onClick={() => { setDockCollapsed(false); setDebuggerBottomTab('timeline') }} title="Flow log — actions, transactions, and variable changes in order" tabIndex={(debuggerBottomTab === 'timeline') ? 0 : -1}>Timeline</TooltipButton>
-                    <button type="button" role="tab" aria-selected={debuggerBottomTab === 'problems'} className={debuggerBottomTab === 'problems' ? 'active' : ''} onClick={() => { setDockCollapsed(false); setDebuggerBottomTab('problems') }} tabIndex={(debuggerBottomTab === 'problems') ? 0 : -1} aria-label={`Problems: ${problemCount} script ${problemCount === 1 ? 'issue' : 'issues'}${runtimeFailures.length ? `, ${runtimeFailures.length} failed ${runtimeFailures.length === 1 ? 'execution' : 'executions'}` : ''}`}>
+                    <TabList role="tablist" aria-label="Debug logs and problems" className="debugger-bottom-tab-list ux-underline-tabs">
+                    <TooltipButton id="debug-bottom-tab-console" type="button" role="tab" aria-selected={debuggerBottomTab === 'console'} aria-controls={debuggerBottomTab === 'console' ? 'debug-bottom-panel-console' : undefined} className={debuggerBottomTab === 'console' ? 'active' : ''} onClick={() => { setDockCollapsed(false); setDebuggerBottomTab('console') }} title="Wire log — raw protocol request/response and engine output" tabIndex={(debuggerBottomTab === 'console') ? 0 : -1}>Engine logs</TooltipButton>
+                    <TooltipButton id="debug-bottom-tab-timeline" type="button" role="tab" aria-selected={debuggerBottomTab === 'timeline'} aria-controls={debuggerBottomTab === 'timeline' ? 'debug-bottom-panel-timeline' : undefined} className={debuggerBottomTab === 'timeline' ? 'active' : ''} onClick={() => { setDockCollapsed(false); setDebuggerBottomTab('timeline') }} title="Flow log — actions, transactions, and variable changes in order" tabIndex={(debuggerBottomTab === 'timeline') ? 0 : -1}>Timeline</TooltipButton>
+                    <button id="debug-bottom-tab-problems" type="button" role="tab" aria-selected={debuggerBottomTab === 'problems'} aria-controls={debuggerBottomTab === 'problems' ? 'debug-bottom-panel-problems' : undefined} className={debuggerBottomTab === 'problems' ? 'active' : ''} onClick={() => { setDockCollapsed(false); setDebuggerBottomTab('problems') }} tabIndex={(debuggerBottomTab === 'problems') ? 0 : -1} aria-label={`Problems: ${problemCount} script ${problemCount === 1 ? 'issue' : 'issues'}${runtimeFailures.length ? `, ${runtimeFailures.length} failed ${runtimeFailures.length === 1 ? 'execution' : 'executions'}` : ''}`}>
                       {/* The script's problems are the count Author shows; run failures are their own badge, never added in. */}
                       Problems{problemCount > 0 ? ` ${problemCount}` : ''}{runtimeFailures.length > 0 && <span className="debugger-tab-failed-count" aria-hidden="true"> · {runtimeFailures.length} failed</span>}
                     </button>
@@ -1364,7 +1390,7 @@ export function ScriptReplayDebuggerView({
                     </TabList>
                   </div>
                   {debuggerBottomTab === 'console' ? (
-                    <div className="debug-raw-panel debugger-console">
+                    <div id="debug-bottom-panel-console" className="debug-raw-panel debugger-console" role="tabpanel" aria-labelledby="debug-bottom-tab-console">
                       <div className="debug-raw-toolbar"><label><input type="checkbox" checked={rawLogs} onChange={e => setRawLogs(e.target.checked)} />Raw text</label>
                         <label>
                           <span>Level</span>
@@ -1407,7 +1433,7 @@ export function ScriptReplayDebuggerView({
                                   style={virtualItem ? { transform: `translateY(${virtualItem.start}px)` } : undefined}
                                   onClick={() => {
                                     if (jumpPosition == null) return
-                                    setDebuggerTab('request')
+                                    setDebuggerTab('variables')
                                     setExpandedReplayEvent(jumpPosition)
                                     onOpenRequestResponse?.()
                                   }}
@@ -1421,7 +1447,7 @@ export function ScriptReplayDebuggerView({
                       </div>
                     </div>
                   ) : debuggerBottomTab === 'timeline' ? (
-                    <div className="debugger-timeline">
+                    <div id="debug-bottom-panel-timeline" className="debugger-timeline" role="tabpanel" aria-labelledby="debug-bottom-tab-timeline">
                       {activeWorkspace === 'debug-summary' && dockCollapsed ? (
                         <p className="debugger-empty" data-testid="debugger-timeline-summary-active">
                           Transaction waterfall is shown in the Summary workspace above.
@@ -1444,7 +1470,7 @@ export function ScriptReplayDebuggerView({
                       <details><summary>Session lifecycle ({replayActivity.length})</summary>{replayActivity.map(item => <p key={item.id}>{formatDisplayDateTime(item.timestamp, { milliseconds: true })} · {item.title} · {item.detail}</p>)}</details>
                     </div>
                   ) : debuggerBottomTab === 'problems' ? (
-                    <div className="debugger-problems" role="tabpanel" aria-label="Problems">
+                    <div id="debug-bottom-panel-problems" className="debugger-problems" role="tabpanel" aria-labelledby="debug-bottom-tab-problems">
                       <div className="debugger-problems-header">
                         <div>
                           <strong>{runtimeFailures.length} runtime failures · {problemCount} validation/editor issues</strong>
@@ -1503,7 +1529,7 @@ export function ScriptReplayDebuggerView({
                               <strong>{issue.message}</strong>
                             </div>
                           ))}
-                          {actionProblemRows.map(({ issue, row }) => (
+                          {actionProblemRows.slice(0, problemRowsLimit).map(({ issue, row }) => (
                             <button
                               key={issue.id}
                               type="button"
@@ -1517,6 +1543,15 @@ export function ScriptReplayDebuggerView({
                               <small>{row.action.name ? issue.message : ''}</small>
                             </button>
                           ))}
+                          {actionProblemRows.length > problemRowsLimit && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => setProblemRowsLimit(limit => limit + 100)}
+                            >
+                              Show next {Math.min(100, actionProblemRows.length - problemRowsLimit)} action problems ({actionProblemRows.length - problemRowsLimit} remaining)
+                            </button>
+                          )}
                           {additionalIssues
                             .filter(issue => issue.id !== 'json-parse-error' && issue.id !== 'current-error' && !issue.id.startsWith('runtime-warning-') && !replayBlockers.some(blocker => blocker.id === issue.id))
                             .map(issue => {

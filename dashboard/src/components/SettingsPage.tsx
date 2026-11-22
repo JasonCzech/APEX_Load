@@ -5,6 +5,7 @@ import ELKConnectionsCard from './ELKConnectionsCard'
 import DynatraceConnectionsCard from './DynatraceConnectionsCard'
 import PrometheusConnectionsCard from './PrometheusConnectionsCard'
 import TabList from './ux/TabList'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import SettingsConfirmDialog from './SettingsConfirmDialog'
 import FormField from './ux/FormField'
 import { InfrastructureSetupGuide } from './InfrastructureSetupGuide'
@@ -3799,9 +3800,11 @@ export default function SettingsPage({
             {destination.resource === 'generators' && <FleetGeneratorsCard canManage={canManageSystem} />}
             {/* The open table is written to the address without a navigation: it is a view of a read-only page, not a new history step, and must not trip the unsaved-settings guard. */}
             {destination.resource === 'database' && (
-              <Suspense fallback={<p className="settings-notice" role="status">Loading the database browser…</p>}>
-                <DatabaseBrowserPage canManage={!effectiveAuthAccessLoading && canManageSystem} initialTable={resourceId} onTableChange={table => window.history.replaceState(window.history.state, '', settingsHref('database', window.location.hash, table))} />
-              </Suspense>
+              <LazyLoadBoundary title="The database browser view could not be loaded.">
+                <Suspense fallback={<p className="settings-notice" role="status">Loading the database browser…</p>}>
+                  <DatabaseBrowserPage canManage={!effectiveAuthAccessLoading && canManageSystem} initialTable={resourceId} onTableChange={table => window.history.replaceState(window.history.state, '', settingsHref('database', window.location.hash, table))} />
+                </Suspense>
+              </LazyLoadBoundary>
             )}
           </section>}
           {loading && <p className="settings-notice" role="status" aria-live="polite">Loading settings…</p>}
@@ -7033,6 +7036,7 @@ export default function SettingsPage({
             >
               {activeIntegrationSubsection === 'admin-support' && (
               <div className="settings-group">
+                <LazyLoadBoundary title="The admin support settings panel could not be loaded.">
                 <Suspense fallback={<LoadingState what="admin support settings" inline />}>
                 <AdminSupportSettingsPanel
                   canEdit={canManageSystem && !authorityWritesHeld}
@@ -7089,6 +7093,7 @@ export default function SettingsPage({
                   }}
                 />
                 </Suspense>
+                </LazyLoadBoundary>
               </div>
               )}
             </section>

@@ -22,6 +22,7 @@ import {
   resetSessionOverride,
   scriptDefaultHeaderValue,
   sessionOverrideCount,
+  sessionOverridePaths,
   sessionOverrideProvenance,
   sessionOverrideValue,
   setSessionOverride,
@@ -71,6 +72,9 @@ export interface DebugSessionOverridesPanelProps {
   onFocusHandled?: () => void
   onSelectField?: (path: string | null) => void
   onActiveGroupChange?: (group: CanonicalRuntimeGroupId) => void
+  /** Compact variant inside #debug-session-options keeps Base URL + active override list and links out to full Runtime settings. */
+  variant?: 'compact' | 'full'
+  onOpenAllOverrides?: () => void
 }
 
 /** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
@@ -96,12 +100,14 @@ export default function DebugSessionOverridesPanel({
   onFocusHandled,
   onSelectField,
   onActiveGroupChange,
+  variant = 'full',
+  onOpenAllOverrides,
 }: DebugSessionOverridesPanelProps) {
   const sectionRef = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!focusRequested) return
     sectionRef.current?.scrollIntoView?.({ block: 'start' })
-    sectionRef.current?.querySelector<HTMLInputElement>('input')?.focus()
+    sectionRef.current?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')?.focus()
     onFocusHandled?.()
   }, [focusRequested, onFocusHandled])
   const [groupId, setGroupId] = useState<CanonicalRuntimeGroupId>('target_identity')
@@ -301,9 +307,41 @@ export default function DebugSessionOverridesPanel({
   const showHeaders = groupId === 'protocol_behavior_session' && httpLike
   // Promote stays visibly unavailable, with the reason beside it, until a session override exists.
   const promoteBlockedReason = count === 0 ? 'Nothing to promote yet: set a session override first.' : promoteDisabledReason
+  const baseUrlSpec = useMemo(
+    () => debugOverrideFieldsFor('target_identity', protocol).find(spec => spec.path === 'base_url'),
+    [protocol],
+  )
+  const compactOtherOverrides = useMemo(
+    () => sessionOverridePaths(overrides).filter(path => path !== 'base_url'),
+    [overrides],
+  )
+
+  const renderSpecField = (spec: DebugOverrideFieldSpec) => {
+    const blockedReason = fieldBlockedReason(spec)
+    const emulationOwns = spec.path === 'http.user_agent' && Boolean(emulatedUserAgent)
+    return (
+      <RuntimeOverrideField
+        key={spec.path}
+        path={spec.path}
+        label={spec.label}
+        provenance={!emulationOwns && isSessionOverridden(overrides, spec.path) ? 'session_override' : inheritedDebugValue(spec.path, layers).provenance}
+        overridden={isSessionOverridden(overrides, spec.path)}
+        onReset={() => reset(spec.path)}
+      >
+        {renderControl(spec)}
+        {blockedReason && <small className="form-hint" data-testid={`debug-session-field-note-${spec.path}`}>{blockedReason}</small>}
+      </RuntimeOverrideField>
+    )
+  }
 
   return (
-    <section ref={sectionRef} id="debug-session-runtime-overrides" className="debug-session-runtime-overrides" aria-label="Session overrides" data-testid="debug-session-runtime-overrides">
+    <section
+      ref={sectionRef}
+      id="debug-session-runtime-overrides"
+      className={`debug-session-runtime-overrides${variant === 'compact' ? ' debug-session-runtime-overrides--compact' : ''}`}
+      aria-label="Session overrides"
+      data-testid="debug-session-runtime-overrides"
+    >
       <div className="debugger-settings-head">
         <strong>Session overrides{count > 0 ? ` (${count})` : ''}</strong>
       </div>
@@ -313,61 +351,59 @@ export default function DebugSessionOverridesPanel({
           : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}
       </p>
       <p className="replay-panel-subtitle">{DEBUG_SESSION_PRECEDENCE}</p>
-      <RuntimeSettingsEditor mode="debug" protocol={protocol} script={script} activeGroupId={groupId} onSelectGroup={next => { setGroupId(next); onSelectField?.(null) }} provenance={provenance} searchFields={searchFields}>
-        <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled} data-canonical-group={groupId}>
-          {groupNote && <p className="form-hint">{groupNote}</p>}
-          {fields.map(spec => {
-            const blockedReason = fieldBlockedReason(spec)
-            const emulationOwns = spec.path === 'http.user_agent' && Boolean(emulatedUserAgent)
-            return (
-              <RuntimeOverrideField
-                key={spec.path}
-                path={spec.path}
-                label={spec.label}
-                provenance={!emulationOwns && isSessionOverridden(overrides, spec.path) ? 'session_override' : inheritedDebugValue(spec.path, layers).provenance}
-                overridden={isSessionOverridden(overrides, spec.path)}
-                onReset={() => reset(spec.path)}
-              >
-                {renderControl(spec)}
-                {blockedReason && <small className="form-hint" data-testid={`debug-session-field-note-${spec.path}`}>{blockedReason}</small>}
-              </RuntimeOverrideField>
-            )
-          })}
-          {showHeaders && (
-            <div className="full-width debug-session-header-overrides" data-catalog-path="config.http.default_headers">
-              <span>{DEBUG_HEADER_EDITOR_LABEL}</span>
-              {headerRows.map(row => {
-                const scriptValue = scriptDefaultHeaderValue(script.config, row.name)
-                return (
-                  <RuntimeOverrideField key={row.path} path={row.path} label={`Header ${row.name}`} provenance="session_override" overridden onReset={() => reset(row.path)}>
-                    <label>
-                      <span>{row.name}</span>
-                      <input className="settings-input" aria-label={`Header ${row.name}`} autoComplete="off" value={String(row.value ?? '')} onChange={event => set(row.path, event.target.value)} />
-                    </label>
-                    {scriptValue !== undefined && (
-                      <small className="form-hint" data-testid={`debug-session-header-script-value-${row.name}`}>Replaces the script value: {scriptValue}</small>
-                    )}
-                  </RuntimeOverrideField>
-                )
-              })}
-              <div className="debug-session-header-add">
-                <input className="settings-input" aria-label="Header name" placeholder="Header name" autoComplete="off" value={headerName} onChange={event => setHeaderName(event.target.value)} />
-                <input className="settings-input" aria-label="Header value" placeholder="Value" autoComplete="off" value={headerValue} onChange={event => setHeaderValue(event.target.value)} />
-                <button type="button" className="btn btn-sm btn-secondary" disabled={!headerName.trim()} onClick={addHeader}>Add header</button>
-              </div>
-              <small>Adds to or replaces the script’s default header of the same name (any letter case) for this session. A header an action sets itself still wins.</small>
-            </div>
-          )}
-          {fields.length === 0 && !showHeaders && groupId !== 'run_logic_pacing' && (
-            <p className="form-hint" data-testid="debug-session-overrides-empty-group">No session overrides in this section. {DEBUG_SESSION_OVERRIDE_SCOPE} Change other settings in Runtime settings.</p>
-          )}
+      {variant === 'compact' ? (
+        <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled}>
+          {baseUrlSpec && renderSpecField(baseUrlSpec)}
           <RuntimeOverridePanelList
-            entries={leftover.map(path => ({ path, value: sessionOverrideValue(overrides, path) }))}
+            entries={compactOtherOverrides.map(path => ({ path, value: sessionOverrideValue(overrides, path) }))}
             provenance="session_override"
             onReset={reset}
           />
+          {!baseUrlSpec && compactOtherOverrides.length === 0 && (
+            <p className="form-hint">Additional overrides for headers, TLS, proxy, and think time live in Runtime settings.</p>
+          )}
         </fieldset>
-      </RuntimeSettingsEditor>
+      ) : (
+        <RuntimeSettingsEditor mode="debug" protocol={protocol} script={script} activeGroupId={groupId} onSelectGroup={next => { setGroupId(next); onSelectField?.(null) }} provenance={provenance} searchFields={searchFields}>
+          <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled} data-canonical-group={groupId}>
+            {groupNote && <p className="form-hint">{groupNote}</p>}
+            {fields.map(renderSpecField)}
+            {showHeaders && (
+              <div className="full-width debug-session-header-overrides" data-catalog-path="config.http.default_headers">
+                <span>{DEBUG_HEADER_EDITOR_LABEL}</span>
+                {headerRows.map(row => {
+                  const scriptValue = scriptDefaultHeaderValue(script.config, row.name)
+                  return (
+                    <RuntimeOverrideField key={row.path} path={row.path} label={`Header ${row.name}`} provenance="session_override" overridden onReset={() => reset(row.path)}>
+                      <label>
+                        <span>{row.name}</span>
+                        <input className="settings-input" aria-label={`Header ${row.name}`} autoComplete="off" value={String(row.value ?? '')} onChange={event => set(row.path, event.target.value)} />
+                      </label>
+                      {scriptValue !== undefined && (
+                        <small className="form-hint" data-testid={`debug-session-header-script-value-${row.name}`}>Replaces the script value: {scriptValue}</small>
+                      )}
+                    </RuntimeOverrideField>
+                  )
+                })}
+                <div className="debug-session-header-add">
+                  <input className="settings-input" aria-label="Header name" placeholder="Header name" autoComplete="off" value={headerName} onChange={event => setHeaderName(event.target.value)} />
+                  <input className="settings-input" aria-label="Header value" placeholder="Value" autoComplete="off" value={headerValue} onChange={event => setHeaderValue(event.target.value)} />
+                  <button type="button" className="btn btn-sm btn-secondary" disabled={!headerName.trim()} onClick={addHeader}>Add header</button>
+                </div>
+                <small>Adds to or replaces the script’s default header of the same name (any letter case) for this session. A header an action sets itself still wins.</small>
+              </div>
+            )}
+            {fields.length === 0 && !showHeaders && groupId !== 'run_logic_pacing' && (
+              <p className="form-hint" data-testid="debug-session-overrides-empty-group">No session overrides in this section. {DEBUG_SESSION_OVERRIDE_SCOPE} Change other settings in Runtime settings.</p>
+            )}
+            <RuntimeOverridePanelList
+              entries={leftover.map(path => ({ path, value: sessionOverrideValue(overrides, path) }))}
+              provenance="session_override"
+              onReset={reset}
+            />
+          </fieldset>
+        </RuntimeSettingsEditor>
+      )}
       <div className="debug-session-overrides-actions">
         <button type="button" className="btn btn-sm btn-ghost" disabled={disabled || count === 0} onClick={() => { setNotice(''); setConfirmingPromote(false); onChange(undefined) }}>
           Clear session overrides
@@ -383,6 +419,16 @@ export default function DebugSessionOverridesPanel({
         >
           Promote session overrides to script
         </button>
+        {onOpenAllOverrides && (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            data-testid="debug-open-all-session-overrides"
+            onClick={onOpenAllOverrides}
+          >
+            Open all runtime session overrides →
+          </button>
+        )}
       </div>
       {promotePreview && count > 0 && (
         <div className="debug-session-promote-preview" role="group" aria-label="Promote session overrides to script" data-testid="debug-session-promote-preview">

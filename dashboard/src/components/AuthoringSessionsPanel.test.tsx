@@ -147,6 +147,44 @@ describe('AuthoringSessionsPanel correlation repair', () => {
       stringify.mockRestore()
     }
   })
+
+  it('caps and filters consumer action checkboxes when a draft exceeds 100 actions', () => {
+    const session = buildSession()
+    session.draft!.actions = Array.from({ length: 140 }, (_, index) => ({
+      name: index === 125 ? 'TargetCheckout' : `Step ${index + 1}`,
+      type: 'GET',
+      target: `/step-${index + 1}`,
+    }))
+    act(() => root.render(
+      <AuthoringSessionsPanel
+        sessions={[session]}
+        onResume={() => {}}
+        onApprove={() => {}}
+        onDiscard={() => {}}
+        onPreviewCorrelation={() => {}}
+        onApplyCorrelation={() => {}}
+      />,
+    ))
+    const producer = container.querySelector('select[aria-label="Correlation producer for Checkout authoring"]') as HTMLSelectElement
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+      setter.call(producer, '1')
+      producer.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('.authoring-correlation-consumers input[type="checkbox"]')).toHaveLength(100)
+    const showMore = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Show next'))!
+    expect(showMore.textContent).toContain('39 remaining')
+
+    const filterInput = container.querySelector('input[aria-label="Filter consumer actions for Checkout authoring"]') as HTMLInputElement
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(filterInput, 'TargetCheckout')
+      filterInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const filteredLabels = container.querySelectorAll('.authoring-correlation-consumers label')
+    expect(filteredLabels).toHaveLength(1)
+    expect(filteredLabels[0].textContent).toContain('TargetCheckout')
+  })
 })
 
 function buildSession(): AuthoringSession {
