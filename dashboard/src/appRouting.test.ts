@@ -615,3 +615,70 @@ describe('activity route query', () => {
     expect(scopeAppViewToWorkspace(resetProjectScopedAssetView(view, 'p2'), { projectId: 'p2' })).toEqual({ page: 'activity', projectId: 'p2' })
   })
 })
+
+describe('scripts recording routes', () => {
+  it('round-trips 3-way recording methods (including device) and session param only in record mode', () => {
+    for (const hash of [
+      '#/scripts?mode=record&method=device&projectId=p1',
+      '#/scripts?mode=record&method=browser&session=brec-1&projectId=p1',
+      '#/scripts?mode=record&method=proxy&session=rec-2&projectId=p1',
+    ]) {
+      const view = parseAppViewFromHash(hash)
+      expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+    }
+
+    expect(parseAppViewFromHash('#/scripts?mode=record&method=device')).toEqual({
+      page: 'scripts',
+      mode: 'record',
+      method: 'device',
+    })
+    expect(parseAppViewFromHash('#/scripts?mode=record&method=browser&session=%20brec-7%20')).toEqual({
+      page: 'scripts',
+      mode: 'record',
+      method: 'browser',
+      session: 'brec-7',
+    })
+    // Empty or non-record session params are dropped cleanly.
+    expect(parseAppViewFromHash('#/scripts?mode=record&method=proxy&session=%20')).toEqual({
+      page: 'scripts',
+      mode: 'record',
+      method: 'proxy',
+    })
+    expect(parseAppViewFromHash('#/scripts?mode=create&session=brec-7')).toEqual({
+      page: 'scripts',
+      mode: 'create',
+    })
+  })
+
+  it('includes recordSession in scriptsRouteForAuthoringState only for recorder and drops session on project switch', () => {
+    expect(
+      scriptsRouteForAuthoringState(
+        { subView: 'recorder', editingId: null, recordMethod: 'device', recordSession: 'brec-9' },
+        { projectId: 'p1' },
+      ),
+    ).toEqual({
+      page: 'scripts',
+      mode: 'record',
+      method: 'device',
+      session: 'brec-9',
+      projectId: 'p1',
+    })
+
+    expect(
+      scriptsRouteForAuthoringState(
+        { subView: 'create', editingId: null, recordMethod: 'browser', recordSession: 'brec-9' },
+        { projectId: 'p1' },
+      ),
+    ).toEqual({
+      page: 'scripts',
+      mode: 'draft',
+      projectId: 'p1',
+    })
+
+    const switched = resetProjectScopedAssetView(
+      { page: 'scripts', mode: 'record', method: 'browser', session: 'brec-9', projectId: 'p1' },
+      'p2',
+    )
+    expect(switched).toEqual({ page: 'scripts', mode: 'record', projectId: 'p2' })
+  })
+})

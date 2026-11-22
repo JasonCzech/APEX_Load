@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
+import './parityPanels.css'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
+import { useModalDialog } from '../hooks/useModalDialog'
 import { useApi } from '../hooks/useApi'
+import { dialogBackdropProps } from './dialogBackdropProps'
 import PageViewToggle from './PageViewToggle'
+import DialogLayer from './ux/DialogLayer'
+import { confirmAction } from './ux/confirmAction'
 import type {
   CorrelationRuleInfo,
   RecordingProfile,
@@ -20,6 +25,22 @@ type Props = {
   selectedId: string
   onSelect: (id: string, profile?: RecordingProfile) => void
   disabled?: boolean
+  hidden?: boolean
+}
+
+function summarizeProfile(profile: RecordingProfile): string {
+  const parts: string[] = []
+  if (profile.http_script_level === 'html') parts.push('HTML + embedded resources')
+  else if (profile.http_script_level === 'url') parts.push('URL requests only')
+  if (profile.include_hosts?.length) {
+    parts.push(`${profile.include_hosts.length} included ${profile.include_hosts.length === 1 ? 'host' : 'hosts'}`)
+  }
+  if (profile.exclude_hosts?.length) {
+    parts.push(`${profile.exclude_hosts.length} excluded ${profile.exclude_hosts.length === 1 ? 'host' : 'hosts'}`)
+  }
+  if (profile.correlation?.disabled) parts.push('correlation: off')
+  else if (profile.correlation?.user_rules?.length) parts.push(`${profile.correlation.user_rules.length} project correlation rules`)
+  return parts.length > 0 ? parts.join(' · ') : 'Custom recording options active for recordings using this profile.'
 }
 
 const RULE_FAMILIES = ['json', 'html', 'xml', 'header', 'cookie', 'form', 'messaging']
@@ -302,8 +323,10 @@ function ProfileEditor({ profile, rules, onChange, disabled }: {
   )
 }
 
-export default function RecordingProfilesCard({ projectId, selectedId, onSelect, disabled }: Props) {
+export default function RecordingProfilesCard({ projectId, selectedId, onSelect, disabled, hidden = false }: Props) {
   const api = useApi()
+  const modalRef = useRef<HTMLDivElement>(null)
+  const modalTitleId = useId()
   const [profiles, setProfiles] = useState<RecordingProfile[]>([])
   const [loadedProjectId, setLoadedProjectId] = useState('')
   const [rules, setRules] = useState<CorrelationRuleInfo[]>([])
@@ -323,6 +346,8 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
   const discardGenerationRef = useRef(0)
+  const savingRef = useRef(saving)
+  const saveInFlightRef = useRef<Promise<boolean> | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -333,6 +358,8 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
 
   useEffect(() => {
     discardGenerationRef.current += 1
+    savingRef.current = false
+    saveInFlightRef.current = null
     setProfiles([])
     setLoadedProjectId('')
     setDraft(null)
@@ -385,74 +412,107 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
   }
 
   const addProfile = (base?: RecordingProfile) => {
-    if (!draft) return
+    if (!draft || savingRef.current) return
     const id = newProfileID(draft)
     const profile: RecordingProfile = base ? { ...structuredClone(base), id, name: `${base.name} copy` } : { id, name: 'New profile' }
     setDraft([...draft, profile])
     setEditingId(id)
   }
 
-  const save = useCallback(async (): Promise<boolean> => {
-    if (!projectId || !draft) return true
+  const save = useCallback((): Promise<boolean> => {
+    if (saveInFlightRef.current) return saveInFlightRef.current
+    if (!projectId || !draft) return Promise.resolve(true)
     const saveProjectId = projectId
     const startedDiscardGeneration = discardGenerationRef.current
+    savingRef.current = true
     setSaving(true)
     setError('')
-    try {
-      const response = await api.saveRecordingProfiles(saveProjectId, draft, updatedAt)
-      if (
-        !mountedRef.current
-        || activeProjectIdRef.current !== saveProjectId
-        || discardGenerationRef.current !== startedDiscardGeneration
-      ) {
+    const runSave = async (): Promise<boolean> => {
+      try {
+        const response = await api.saveRecordingProfiles(saveProjectId, draft, updatedAt)
+        if (
+          !mountedRef.current
+          || activeProjectIdRef.current !== saveProjectId
+          || discardGenerationRef.current !== startedDiscardGeneration
+        ) {
+          return false
+        }
+        const currentSelectedId = selectedIdRef.current
+        const previousSelected = currentSelectedId
+          ? profilesRef.current.find(profile => profile.id === currentSelectedId)
+          : undefined
+        const nextProfiles = response.profiles || []
+        const updatedSelected = currentSelectedId
+          ? nextProfiles.find(profile => profile.id === currentSelectedId)
+          : undefined
+        setProfiles(nextProfiles)
+        setRules(response.rules || rules)
+        setUpdatedAt(response.updated_at || '')
+        setLoadedProjectId(saveProjectId)
+        setDraft(null)
+        if (
+          currentSelectedId
+          && updatedSelected
+          && JSON.stringify(previousSelected) !== JSON.stringify(updatedSelected)
+        ) {
+          onSelectRef.current(currentSelectedId, updatedSelected)
+        }
+        return true
+      } catch (failure) {
+        if (
+          !mountedRef.current
+          || activeProjectIdRef.current !== saveProjectId
+          || discardGenerationRef.current !== startedDiscardGeneration
+        ) {
+          return false
+        }
+        setError((failure as Error).message)
         return false
-      }
-      const currentSelectedId = selectedIdRef.current
-      const previousSelected = currentSelectedId
-        ? profilesRef.current.find(profile => profile.id === currentSelectedId)
-        : undefined
-      const nextProfiles = response.profiles || []
-      const updatedSelected = currentSelectedId
-        ? nextProfiles.find(profile => profile.id === currentSelectedId)
-        : undefined
-      setProfiles(nextProfiles)
-      setRules(response.rules || rules)
-      setUpdatedAt(response.updated_at || '')
-      setLoadedProjectId(saveProjectId)
-      setDraft(null)
-      if (
-        currentSelectedId
-        && updatedSelected
-        && JSON.stringify(previousSelected) !== JSON.stringify(updatedSelected)
-      ) {
-        onSelectRef.current(currentSelectedId, updatedSelected)
-      }
-      return true
-    } catch (failure) {
-      if (
-        !mountedRef.current
-        || activeProjectIdRef.current !== saveProjectId
-        || discardGenerationRef.current !== startedDiscardGeneration
-      ) {
-        return false
-      }
-      setError((failure as Error).message)
-      return false
-    } finally {
-      if (
-        mountedRef.current
-        && activeProjectIdRef.current === saveProjectId
-        && discardGenerationRef.current === startedDiscardGeneration
-      ) {
-        setSaving(false)
+      } finally {
+        if (saveInFlightRef.current === promise) {
+          saveInFlightRef.current = null
+          savingRef.current = false
+        }
+        if (
+          mountedRef.current
+          && activeProjectIdRef.current === saveProjectId
+          && discardGenerationRef.current === startedDiscardGeneration
+        ) {
+          setSaving(false)
+        }
       }
     }
+    const promise = runSave()
+    saveInFlightRef.current = promise
+    return promise
   }, [api, draft, projectId, rules, updatedAt])
 
   // Unsaved profile edits ask before the page is left, as other editors do.
   const draftDirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(profiles)
   const draftDirtyRef = useRef(draftDirty)
   draftDirtyRef.current = draftDirty
+  const requestCloseEditor = useCallback(async () => {
+    if (savingRef.current) return
+    if (
+      draftDirtyRef.current
+      && !(await confirmAction('Discard unsaved changes to recording profiles?', {
+        title: 'Discard profile changes?',
+        confirmLabel: 'Discard changes',
+        destructive: true,
+      }))
+    ) {
+      return
+    }
+    setDraft(null)
+    setError('')
+  }, [])
+  useModalDialog({
+    dialogRef: modalRef,
+    enabled: draft !== null && !hidden,
+    onClose: () => {
+      void requestCloseEditor()
+    },
+  })
   const saveRef = useRef(save)
   saveRef.current = save
   const navigationGuard = useMemo<NavigationGuard>(() => ({
@@ -462,6 +522,8 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
     save: () => saveRef.current(),
     discard: () => {
       discardGenerationRef.current += 1
+      savingRef.current = false
+      saveInFlightRef.current = null
       setSaving(false)
       setDraft(null)
       setError('')
@@ -469,9 +531,14 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
   }), [])
   useNavigationGuard(navigationGuard, draftDirty)
 
+  const selectedProfile = useMemo(
+    () => profiles.find(profile => profile.id === selectedId),
+    [profiles, selectedId],
+  )
+
   if (!projectId) return null
   return (
-    <div className="rec-controls-card rec-profiles-card" data-testid="recording-profiles-card">
+    <div className="rec-controls-card rec-profiles-card" data-testid="recording-profiles-card" hidden={hidden || undefined}>
       <div className="rec-profile-picker">
         <label className="rec-profile-field">
           <span className="rec-label">Recording profile</span>
@@ -482,49 +549,94 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
             ))}
           </select>
         </label>
-        {!draft && (
-          <button type="button" className="rec-inline-action" disabled={disabled} onClick={openEditor}>Manage profiles</button>
-        )}
+        <button type="button" className="rec-inline-action" disabled={disabled} onClick={openEditor}>Manage profiles</button>
       </div>
-      {error && <div className="rec-feedback error" role="alert">{error}</div>}
-      {draft && (
-        <div className="rec-profiles-manager">
-          <div className="rec-profile-tabs">
-            {draft.length > 0 && (
-              <PageViewToggle
-                value={editingId}
-                ariaLabel="Recording profiles"
-                className="rec-profile-toggle script-page-toggle"
-                onChange={setEditingId}
-                options={draft.map(profile => ({ value: profile.id, label: profile.name || profile.id }))}
-              />
-            )}
-            <button type="button" className="btn btn-sm btn-secondary" onClick={() => addProfile()}>New profile</button>
-            {editing && <button type="button" className="btn btn-sm btn-secondary" onClick={() => addProfile(editing)}>Duplicate</button>}
-            {editing && (
-              <button type="button" className="btn btn-sm btn-danger" onClick={() => {
-                const rest = draft.filter(profile => profile.id !== editing.id)
-                setDraft(rest)
-                setEditingId(rest[0]?.id || '')
-              }}>Delete</button>
-            )}
+      {selectedProfile && (
+        <p className="rec-hint rec-profile-summary" data-testid="recording-profile-summary">
+          {summarizeProfile(selectedProfile)}
+        </p>
+      )}
+      {!draft && error && <div className="rec-feedback error" role="alert">{error}</div>}
+      {draft && !hidden && (
+        <DialogLayer>
+          <div
+            className="pp-modal-overlay"
+            {...dialogBackdropProps(() => {
+              void requestCloseEditor()
+            })}
+          >
+            <div
+              ref={modalRef}
+              className="pp-modal rec-profiles-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={modalTitleId}
+            >
+              <div className="pp-modal-header">
+                <h3 id={modalTitleId}>Recording profiles</h3>
+                <button
+                  type="button"
+                  className="pp-modal-close btn-icon"
+                  aria-label="Close recording profiles dialog"
+                  disabled={saving}
+                  onClick={() => {
+                    void requestCloseEditor()
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+              <div className="pp-modal-form">
+                {error && <div className="rec-feedback error" role="alert">{error}</div>}
+                <div className="rec-profiles-manager">
+                  <div className="rec-profile-tabs">
+                    {draft.length > 0 && (
+                      <PageViewToggle
+                        value={editingId}
+                        ariaLabel="Recording profiles"
+                        className="rec-profile-toggle script-page-toggle"
+                        onChange={(nextId) => {
+                          if (savingRef.current) return
+                          setEditingId(nextId)
+                        }}
+                        options={draft.map(profile => ({
+                          value: profile.id,
+                          label: profile.name || profile.id,
+                          disabled: saving,
+                        }))}
+                      />
+                    )}
+                    <button type="button" className="btn btn-sm btn-secondary" disabled={saving} onClick={() => addProfile()}>New profile</button>
+                    {editing && <button type="button" className="btn btn-sm btn-secondary" disabled={saving} onClick={() => addProfile(editing)}>Duplicate</button>}
+                    {editing && (
+                      <button type="button" className="btn btn-sm btn-danger" disabled={saving} onClick={() => {
+                        if (savingRef.current) return
+                        const rest = draft.filter(profile => profile.id !== editing.id)
+                        setDraft(rest)
+                        setEditingId(rest[0]?.id || '')
+                      }}>Delete</button>
+                    )}
+                  </div>
+                  {editing ? (
+                    <ProfileEditor
+                      key={editing.id}
+                      profile={editing}
+                      rules={rules}
+                      disabled={saving}
+                      onChange={next => setDraft(draft.map(profile => (profile.id === editing.id ? next : profile)))}
+                    />
+                  ) : (
+                    <p className="rec-hint">This project has no recording profiles. A profile saves recording options once for every recording that selects it.</p>
+                  )}
+                </div>
+              </div>
+              <div className="pp-modal-actions pp-modal-actions-sticky">
+                <button type="button" className="btn btn-primary" disabled={saving} onClick={() => { void save() }}>{saving ? 'Saving…' : 'Save profiles'}</button>
+                <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => { void requestCloseEditor() }}>Cancel</button>
+              </div>
+            </div>
           </div>
-          {editing ? (
-            <ProfileEditor
-              key={editing.id}
-              profile={editing}
-              rules={rules}
-              disabled={saving}
-              onChange={next => setDraft(draft.map(profile => (profile.id === editing.id ? next : profile)))}
-            />
-          ) : (
-            <p className="rec-hint">This project has no recording profiles. A profile saves recording options once for every recording that selects it.</p>
-          )}
-          <div className="rec-profile-actions">
-            <button type="button" className="btn btn-primary" disabled={saving} onClick={() => { void save() }}>{saving ? 'Saving…' : 'Save profiles'}</button>
-            <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => { setDraft(null); setError('') }}>Cancel</button>
-          </div>
-        </div>
+        </DialogLayer>
       )}
     </div>
   )

@@ -119,6 +119,7 @@ const navigationGuardMock = vi.hoisted(() => {
     state,
     runner: {
       hasDirtyGuard: () => state.dirty,
+      markClean: () => undefined,
       runGuarded: (proceed: () => void) => {
         if (state.dirty) {
           state.pending = proceed
@@ -132,6 +133,7 @@ const navigationGuardMock = vi.hoisted(() => {
 
 vi.mock('./hooks/NavigationGuardProvider', () => ({
   useNavigationGuard: () => undefined,
+  useUnsavedWorkGuard: () => undefined,
   useNavigationGuardRunner: () => navigationGuardMock.runner,
 }))
 
@@ -185,6 +187,7 @@ const projectLegacyApplicationID = 'legacy-0123456789ab'
 const projectLegacyReleaseID = 'legacy-imported-0123456789ab'
 let domainCatalogFails = false
 let adminSettingsAccessEnabled = false
+let scriptAuthoringAccessEnabled = false
 
 const scopeDomains = [
   { id: 'domain-a', name: 'Domain A', created_at: '', updated_at: '' },
@@ -353,6 +356,16 @@ function payloadForUrl(url: string): unknown {
   if (adminSettingsAccessEnabled && url.includes('/system/settings')) return DEFAULT_SETTINGS
   if (url.includes('/desktop/status')) return { desktop_mode: false }
   if (url.includes('/auth/effective-access')) {
+    if (scriptAuthoringAccessEnabled) {
+      return {
+        resources: [
+          {
+            resource: 'project',
+            operations: [{ id: 'manage_scripts', allowed: true }],
+          },
+        ],
+      }
+    }
     return adminSettingsAccessEnabled
       ? {
           resources: [
@@ -429,6 +442,7 @@ describe('AppShell hook-order stability across navigation', () => {
     legacyFixturesEnabled = false
     domainCatalogFails = false
     adminSettingsAccessEnabled = false
+    scriptAuthoringAccessEnabled = false
     window.localStorage.clear()
     delete (window as DesktopWindow).go
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
@@ -493,6 +507,7 @@ describe('AppShell hook-order stability across navigation', () => {
     legacyFixturesEnabled = false
     domainCatalogFails = false
     adminSettingsAccessEnabled = false
+    scriptAuthoringAccessEnabled = false
   })
 
   it('does not change hook order navigating between top-level pages via the left nav', async () => {
@@ -1349,5 +1364,59 @@ describe('AppShell hook-order stability across navigation', () => {
     } finally {
       Object.defineProperty(document, 'title', originalTitleDesc)
     }
+  })
+
+  it('keeps ScriptsPage mounted across recording method and session route updates (routeBoundaryView)', async () => {
+    scriptAuthoringAccessEnabled = true
+    await import('./components/ScriptsPage')
+    await import('./components/ScriptsAuthoringSurface')
+    await import('./components/RecordingStudio')
+    window.location.hash = '#/scripts?mode=record&method=browser'
+    await act(async () => {
+      root.render(
+        <ApiProvider>
+          <App />
+        </ApiProvider>,
+      )
+    })
+    for (let attempt = 0; attempt < 15 && !container.querySelector('.recording-studio'); attempt += 1) {
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      await flush()
+    }
+    expect(currentPage()).toBe('page-scripts')
+    const studioEl = container.querySelector('.recording-studio')
+    expect(studioEl).not.toBeNull()
+
+    await act(async () => {
+      window.location.hash = '#/scripts?mode=record&method=device'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await flush()
+    expect(container.querySelector('.recording-studio')).toBe(studioEl)
+    expect(container.querySelector('.rec-stage-heading')?.textContent).toBe('Set up device capture')
+
+    await act(async () => {
+      window.location.hash = '#/scripts?mode=record&method=browser&session=brec-1'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await flush()
+    expect(container.querySelector('.recording-studio')).toBe(studioEl)
+    expect(browserRecorderPanelPropsMock).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'brec-1',
+    }))
+
+    // Navigating to a sessionless record route clears the active session back to setup.
+    await act(async () => {
+      window.location.hash = '#/scripts?mode=record&method=browser'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await flush()
+    expect(container.querySelector('.recording-studio')).toBe(studioEl)
+    expect(container.querySelector('[data-testid="mock-browser-recorder-panel"]')).toBeNull()
+    expect(container.querySelector('.rec-stage-heading')?.textContent).toBe('Set up browser recording')
+    expect(hookOrderErrors).toEqual([])
   })
 })

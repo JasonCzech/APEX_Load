@@ -157,7 +157,12 @@ function normalizeDraftEditorFocus(focus?: DraftEditorFocus | null): DraftEditor
 /** Where a draft started from the Script builder goes back to when it closes. */
 export const SCRIPT_BUILDER_RETURN_TARGET: AuthoringReturnTarget = { subView: 'create-options', label: 'Back to Script builder' }
 /** Where a recording opened in the editor goes back to when it closes. */
-export const RECORDING_STUDIO_RETURN_TARGET: AuthoringReturnTarget = { subView: 'recorder', label: 'Back to Recording Studio' }
+export const RECORDING_STUDIO_RETURN_TARGET: AuthoringReturnTarget = {
+  subView: 'recorder',
+  label: 'Back to recording review',
+  description: 'Return to the recording review without losing captured items, secrets, or verification.',
+  retainedGuardIds: ['RecordingStudio', 'BrowserRecorderControlPanel', 'DeviceCapturePanel', 'recording-profiles'],
+}
 
 // A script saved from a draft the builder or the recorder opened closes back
 // there, as the draft would have, through every later save of it too. An

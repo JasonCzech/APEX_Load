@@ -39,6 +39,7 @@ const {
   startDesktopBrowserDownloadMock: vi.fn(),
   deviceCaptureMockState: {
     setDirty: null as ((dirty: boolean) => void) | null,
+    setStage: null as ((stage: "setup" | "capture" | "review") => void) | null,
     mounts: 0,
     unmounts: 0,
   },
@@ -118,21 +119,27 @@ vi.mock("./DeviceCapturePanel", () => ({
   default: function MockDeviceCapturePanel({
     scrubSensitive,
     recordingProfile,
+    onStageChange,
   }: {
     scrubSensitive?: boolean;
     recordingProfile?: { name?: string; include_hosts?: string[] };
+    onStageChange?: (stage: "setup" | "capture" | "review") => void;
   }) {
     const [dirty, setDirty] = useState(false);
     useEffect(() => {
       deviceCaptureMockState.mounts += 1;
       deviceCaptureMockState.setDirty = setDirty;
+      deviceCaptureMockState.setStage = onStageChange ?? null;
       return () => {
         deviceCaptureMockState.unmounts += 1;
         if (deviceCaptureMockState.setDirty === setDirty) {
           deviceCaptureMockState.setDirty = null;
         }
+        if (deviceCaptureMockState.setStage === (onStageChange ?? null)) {
+          deviceCaptureMockState.setStage = null;
+        }
       };
-    }, []);
+    }, [onStageChange]);
     useUnsavedWorkGuard(
       "DeviceCapturePanel",
       "Device capture review",
@@ -188,6 +195,7 @@ describe("RecordingStudio", () => {
     hasDesktopApiCapabilityMock.mockReset();
     hasDesktopApiCapabilityMock.mockReturnValue(false);
     deviceCaptureMockState.setDirty = null;
+    deviceCaptureMockState.setStage = null;
     deviceCaptureMockState.mounts = 0;
     deviceCaptureMockState.unmounts = 0;
     apiMock.browserRecorderBridge = null;
@@ -3846,7 +3854,7 @@ describe("RecordingStudio", () => {
     );
   });
 
-  it("offers the Recording Agent for a device capture where the controller opens a browser itself", async () => {
+  it("offers the Recording Agent for a device capture under Phone or tablet where the controller opens a browser itself", async () => {
     apiMock.getRecorderStatus.mockResolvedValue({
       proxy_addr: ":8081",
       ca_cert_path: "artifacts/recorder/ca-cert.pem",
@@ -3863,19 +3871,17 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
     expect(container.querySelector('[data-testid="browser-recorder-unavailable"]')).toBeNull();
-    const setup = container.querySelector('[data-testid="device-capture-setup"]')!;
-    expect(setup.textContent).toContain("Capture a phone or tablet");
-    const button = Array.from(setup.querySelectorAll("button")).find((b) => b.textContent === "Set up the Recording Agent")!;
+    const setup = container.querySelector<HTMLElement>('[data-testid="device-capture-setup"]')!;
+    expect(setup.hidden).toBe(true);
+    const deviceTab = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Phone or tablet")!;
     await act(async () => {
-      button.click();
+      deviceTab.click();
     });
-    const pairing = container.querySelector('[data-testid="browser-recorder-unavailable"]')!;
-    expect(pairing.querySelector('[data-testid="browser-recorder-bridge-panel"]')).not.toBeNull();
-    expect(pairing.textContent).toContain("To capture a phone or tablet, run the APEX Load Recording Agent");
-    expect(pairing.textContent).not.toContain("isn't installed on this controller");
-    expect(container.querySelector('[data-testid="device-capture-setup"]')?.textContent).toContain(
-      "Follow the Recording Agent steps above, then click Connect.",
-    );
+    expect(setup.hidden).toBe(false);
+    expect(setup.textContent).toContain("Capture a phone or tablet");
+    expect(setup.querySelector('[data-testid="browser-recorder-bridge-panel"]')).not.toBeNull();
+    expect(setup.textContent).toContain("To capture a phone or tablet, run the APEX Load Recording Agent");
+    expect(setup.textContent).not.toContain("isn't installed on this controller");
   });
 
   it("leads with the workstation path and keeps the proxy as an alternative when the controller cannot open a browser", async () => {
@@ -6475,32 +6481,27 @@ describe("RecordingStudio", () => {
     expect(cookieCheckbox().checked).toBe(true);
   });
 
-  it("provides Back to local browser recording in Agent setup and exits Agent setup on Disconnect when local browser recording is available (R-4)", async () => {
+  it("switches to Phone or tablet for Agent setup and clears the paired bridge on Disconnect when local browser recording is available (R-4)", async () => {
     await act(async () => root.render(<RecordingStudio />));
     await flushPromises();
 
     // Initially in local browser recording mode
     expect(container.querySelector('[data-testid="browser-recorder-unavailable"]')).toBeNull();
-    const setupAgentBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Set up the Recording Agent",
+    const deviceTab = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Phone or tablet",
     )!;
-    await act(async () => setupAgentBtn.click());
+    await act(async () => deviceTab.click());
 
-    // Now in deviceAgentSetup with local browser available -> shows escape button!
-    expect(container.querySelector('[data-testid="browser-recorder-unavailable"]')).not.toBeNull();
-    const escapeBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Back to local browser recording",
+    const deviceSetup = container.querySelector<HTMLElement>('[data-testid="device-capture-setup"]')!;
+    expect(deviceSetup.hidden).toBe(false);
+    expect(deviceSetup.querySelector('[data-testid="browser-recorder-bridge-panel"]')).not.toBeNull();
+
+    const browserTab = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Browser actions",
     )!;
-    expect(escapeBtn).toBeDefined();
-    await act(async () => escapeBtn.click());
+    await act(async () => browserTab.click());
+    expect(deviceSetup.hidden).toBe(true);
     expect(container.querySelector('[data-testid="browser-recorder-unavailable"]')).toBeNull();
-
-    // Enter Agent setup again, simulate paired bridge, then click Disconnect -> resets deviceAgentSetup so user returns to local browser recording!
-    const setupAgentBtn2 = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Set up the Recording Agent",
-    )!;
-    await act(async () => setupAgentBtn2.click());
-    expect(container.querySelector('[data-testid="browser-recorder-unavailable"]')).not.toBeNull();
 
     apiMock.browserRecorderBridge = {
       origin: "http://127.0.0.1:27777",
@@ -7231,11 +7232,22 @@ describe("RecordingStudio", () => {
     const slot = () => container.querySelector<HTMLElement>('[data-testid="device-capture-slot"]')!;
     const panel = () => container.querySelector<HTMLElement>('[data-testid="device-capture-panel"]')!;
 
+    expect(slot().hidden).toBe(true);
+    expect(deviceCaptureMockState.mounts).toBe(1);
+    expect(deviceCaptureMockState.unmounts).toBe(0);
+
+    // Switch to Phone or tablet -> unhides slot
+    const deviceMethodBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((b) => b.textContent === "Phone or tablet")!;
+    await act(async () => deviceMethodBtn.click());
+    await flushPromises();
+
     expect(slot().hidden).toBe(false);
     expect(deviceCaptureMockState.mounts).toBe(1);
     expect(deviceCaptureMockState.unmounts).toBe(0);
 
-    // Mark DeviceCapturePanel dirty while in Browser actions mode
+    // Mark DeviceCapturePanel dirty while on Phone or tablet
     await act(async () => {
       deviceCaptureMockState.setDirty?.(true);
     });
@@ -7269,11 +7281,8 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
 
-    // Switch back to Browser actions -> unhides the exact same mounted instance with its state preserved!
-    const browserMethodBtn = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("button"),
-    ).find((b) => b.textContent === "Browser actions")!;
-    await act(async () => browserMethodBtn.click());
+    // Switch back to Phone or tablet -> unhides the exact same mounted instance with its state preserved!
+    await act(async () => deviceMethodBtn.click());
     await flushPromises();
 
     expect(slot().hidden).toBe(false);
@@ -11338,6 +11347,986 @@ describe("RecordingStudio", () => {
       "Third warning",
       "Fourth warning",
     ]);
+  });
+
+  it("keeps 3-way Recording method toggle with Phone or tablet even when proxy recording is unavailable", async () => {
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: "",
+      ca_cert_path: "",
+      proxy: { available: false, reason: "loopback_only" },
+      active: null,
+      browser: { availability: { available: true }, active: null },
+    });
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await flushPromises();
+
+    const modeButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Recording method"] button'),
+    ).map((b) => b.textContent?.trim());
+    expect(modeButtons).toEqual(["Browser actions", "Phone or tablet"]);
+    expect(container.querySelector('[data-testid="recording-proxy-unavailable"]')).not.toBeNull();
+  });
+
+  it("derives Setup/Capture/Review stages without stealing focus on initial mount, announces transitions, and hides profiles & Recent recordings only during Capture", async () => {
+    apiMock.listRecordings.mockResolvedValue({
+      sessions: [
+        {
+          id: "rec-hist",
+          name: "Existing proxy run",
+          status: "stopped",
+          started_at: "2026-05-12T20:00:00Z",
+          request_count: 1,
+          filters: { exclude_static: true },
+        },
+      ],
+    });
+    const externalFocus = document.createElement("button");
+    externalFocus.textContent = "External";
+    document.body.appendChild(externalFocus);
+    externalFocus.focus();
+
+    try {
+      await act(async () => {
+        root.render(<RecordingStudio activeProject={{ id: "proj-1", name: "Web" } as any} />);
+      });
+      await flushPromises();
+
+      // Initial mount stays in Setup without stealing focus or emitting stage announcement.
+      const heading = () => container.querySelector<HTMLHeadingElement>(".rec-stage-heading")!;
+      expect(heading().textContent).toBe("Set up browser recording");
+      expect(document.activeElement).toBe(externalFocus);
+      expect(container.querySelector('[data-testid="recording-stage-announcement"]')?.textContent).toBe("");
+      expect(container.querySelector<HTMLElement>('[data-testid="recording-profiles-card"]')!.hidden).toBe(false);
+      expect(container.querySelector<HTMLElement>('[data-testid="recent-recordings"]')!.hidden).toBe(false);
+
+      // Start browser recording -> Capture stage: hides profiles & Recent recordings, focuses heading & announces.
+      apiMock.startBrowserRecording.mockResolvedValueOnce({
+        session: {
+          id: "brec-live",
+          name: "Flow",
+          status: "recording",
+          start_url: "https://shop.example.com",
+          started_at: "2026-05-12T20:05:00Z",
+        },
+      });
+      apiMock.getBrowserRecording.mockResolvedValue({
+        session: {
+          id: "brec-live",
+          name: "Flow",
+          status: "recording",
+          start_url: "https://shop.example.com",
+          started_at: "2026-05-12T20:05:00Z",
+          steps: [],
+        },
+      });
+      await act(async () => {
+        setInput(container.querySelector<HTMLInputElement>("#rec-browser-start-url")!, "shop.example.com");
+      });
+      const startBtn = Array.from(container.querySelectorAll("button")).find(
+        (b) => b.getAttribute("aria-label") === "Start browser recording",
+      )!;
+      await act(async () => {
+        startBtn.click();
+      });
+      await flushPromises();
+
+      expect(heading().textContent).toBe("Live browser capture");
+      expect(document.activeElement).toBe(heading());
+      expect(container.querySelector('[data-testid="recording-stage-announcement"]')?.textContent).toBe("Live browser capture.");
+      expect(container.querySelector<HTMLElement>('[data-testid="recording-profiles-card"]')!.hidden).toBe(true);
+      expect(container.querySelector<HTMLElement>('[data-testid="recent-recordings"]')!.hidden).toBe(true);
+
+      // Stop capture -> Review stage: restores visibility of profiles & Recent recordings, focuses heading & announces.
+      apiMock.stopBrowserRecording.mockResolvedValueOnce({
+        session: {
+          id: "brec-live",
+          name: "Flow",
+          status: "stopped",
+          start_url: "https://shop.example.com",
+          started_at: "2026-05-12T20:05:00Z",
+          steps: [],
+        },
+      });
+      const stopBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Stop recording")!;
+      await act(async () => {
+        stopBtn.click();
+      });
+      await flushPromises();
+
+      expect(heading().textContent).toBe("Review recorded script");
+      expect(document.activeElement).toBe(heading());
+      expect(container.querySelector('[data-testid="recording-stage-announcement"]')?.textContent).toBe("Review recorded script.");
+      expect(container.querySelector<HTMLElement>('[data-testid="recording-profiles-card"]')!.hidden).toBe(false);
+      expect(container.querySelector<HTMLElement>('[data-testid="recent-recordings"]')!.hidden).toBe(false);
+    } finally {
+      externalFocus.remove();
+    }
+  });
+
+  it("threads Browser pre-start Initial section and Include hosts only when set/non-default", async () => {
+    apiMock.startBrowserRecording.mockResolvedValue({
+      session: {
+        id: "brec-pre",
+        name: "Pre opts",
+        status: "recording",
+        start_url: "https://shop.example.com",
+        started_at: "2026-05-12T20:05:00Z",
+      },
+    });
+    apiMock.getBrowserRecording.mockResolvedValue({
+      session: {
+        id: "brec-pre",
+        name: "Pre opts",
+        status: "recording",
+        start_url: "https://shop.example.com",
+        started_at: "2026-05-12T20:05:00Z",
+        steps: [],
+      },
+    });
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await flushPromises();
+
+    await act(async () => {
+      setInput(container.querySelector<HTMLInputElement>("#rec-browser-start-url")!, "shop.example.com");
+    });
+    const sectionSelect = container.querySelector<HTMLSelectElement>("#rec-browser-initial-section")!;
+    expect(sectionSelect.value).toBe("actions");
+    await act(async () => {
+      sectionSelect.value = "init";
+      sectionSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const advBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Advanced options")!;
+    await act(async () => {
+      advBtn.click();
+    });
+    await act(async () => {
+      setInput(container.querySelector<HTMLInputElement>("#rec-browser-include-hosts")!, "api.example.com, cdn.example.com");
+    });
+
+    const startBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.getAttribute("aria-label") === "Start browser recording",
+    )!;
+    await act(async () => {
+      startBtn.click();
+    });
+    await flushPromises();
+
+    expect(apiMock.startBrowserRecording).toHaveBeenCalledWith(
+      expect.objectContaining({
+        section: "init",
+        include_hosts: ["api.example.com", "cdn.example.com"],
+      }),
+    );
+  });
+
+  it("restores browser and proxy sessionId from route props, clears stale session on 404/method switch, and supports Discard recording in Proxy review", async () => {
+    const onSessionChange = vi.fn();
+    const onMethodChange = vi.fn();
+    apiMock.listRecordings.mockResolvedValue({
+      sessions: [
+        {
+          id: "rec-route-1",
+          name: "Route Proxy",
+          status: "stopped",
+          started_at: "2026-05-12T20:00:00Z",
+          request_count: 1,
+          filters: { exclude_static: true },
+        },
+      ],
+    });
+    apiMock.getRecording.mockResolvedValue({
+      id: "rec-route-1",
+      name: "Route Proxy",
+      status: "stopped",
+      started_at: "2026-05-12T20:00:00Z",
+      requests: [],
+      filters: { exclude_static: true },
+    });
+
+    await act(async () => {
+      root.render(
+        <RecordingStudio
+          method="proxy"
+          onMethodChange={onMethodChange}
+          sessionId="rec-route-1"
+          onSessionChange={onSessionChange}
+        />,
+      );
+    });
+    await flushPromises();
+
+    expect(apiMock.getRecording).toHaveBeenCalledWith("rec-route-1", { includeRequests: true });
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
+
+    // Confirmed Discard recording closes proxy review, returns to Setup, and clears sessionId
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const discardBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Discard recording")!;
+    await act(async () => {
+      discardBtn.click();
+    });
+    await flushPromises();
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(onSessionChange).toHaveBeenLastCalledWith(null);
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Set up HTTP proxy recording");
+    confirmSpy.mockRestore();
+
+    // Missing browser deep-link 404 clears session and shows error feedback
+    apiMock.getBrowserRecording.mockRejectedValueOnce(new Error("Browser recording session not found"));
+    await act(async () => {
+      root.render(
+        <RecordingStudio
+          method="browser"
+          onMethodChange={onMethodChange}
+          sessionId="brec-missing"
+          onSessionChange={onSessionChange}
+        />,
+      );
+    });
+    await flushPromises();
+    expect(onSessionChange).toHaveBeenLastCalledWith(null);
+    expect(container.textContent).toContain("Browser recording session not found");
+  });
+
+  it("ignores slow proxy getRecording rejection after switching to browser method and opening a browser session", async () => {
+    const onSessionChange = vi.fn();
+    const onMethodChange = vi.fn();
+    let rejectSlowProxy!: (error: Error) => void;
+    apiMock.listRecordings.mockResolvedValue({ sessions: [], count: 0 });
+    apiMock.getRecording.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectSlowProxy = reject; }),
+    );
+    apiMock.getBrowserRecording.mockResolvedValue({
+      session: {
+        id: "brec-1",
+        name: "Browser 1",
+        status: "stopped",
+        start_url: "https://shop.example.com",
+        started_at: "2026-05-12T20:05:00Z",
+        steps: [],
+      },
+    });
+
+    await act(async () => {
+      root.render(
+        <RecordingStudio
+          method="proxy"
+          onMethodChange={onMethodChange}
+          sessionId="rec-missing"
+          onSessionChange={onSessionChange}
+        />,
+      );
+    });
+    await flushPromises();
+
+    // Switch to Browser actions and open brec-1 before the slow proxy restore fails
+    await act(async () => {
+      root.render(
+        <RecordingStudio
+          method="browser"
+          onMethodChange={onMethodChange}
+          sessionId="brec-1"
+          onSessionChange={onSessionChange}
+        />,
+      );
+    });
+    await flushPromises();
+    onSessionChange.mockClear();
+
+    await act(async () => {
+      rejectSlowProxy(new Error("Recording session not found"));
+    });
+    await flushPromises();
+
+    expect(onSessionChange).not.toHaveBeenCalledWith(null);
+    expect(container.textContent).not.toContain("Recording session not found");
+    expect(container.querySelector('[data-testid="browser-recorder-panel"]')).not.toBeNull();
+  });
+
+  it("restores a deep-linked proxy session when proxy recording is unavailable without falling back to browser or orphaning Request detail", async () => {
+    const onSessionChange = vi.fn();
+    const onMethodChange = vi.fn();
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: "127.0.0.1:8081",
+      proxy: { available: false, running: false, reason_code: "production_disabled", reason: "disabled in production mode" },
+      local_client: false,
+      active: null,
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.listRecordings.mockResolvedValue({
+      sessions: [
+        {
+          id: "rec-unavail-1",
+          name: "Historical Proxy",
+          status: "stopped",
+          started_at: "2026-10-01T10:00:00Z",
+          request_count: 1,
+          filters: { exclude_static: true },
+        },
+      ],
+      count: 1,
+    });
+    apiMock.getRecording.mockResolvedValue({
+      id: "rec-unavail-1",
+      name: "Historical Proxy",
+      status: "stopped",
+      started_at: "2026-10-01T10:00:00Z",
+      requests: [recordedSelectionRequest("req-1")],
+      filters: { exclude_static: true },
+    });
+
+    await act(async () => {
+      root.render(
+        <RecordingStudio
+          method="proxy"
+          onMethodChange={onMethodChange}
+          sessionId="rec-unavail-1"
+          onSessionChange={onSessionChange}
+        />,
+      );
+    });
+    await flushPromises();
+
+    expect(onMethodChange).not.toHaveBeenCalledWith("browser", { byUser: false });
+    expect(onSessionChange).not.toHaveBeenCalledWith(null);
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
+    expect(Array.from(container.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Discard recording")).toBe(true);
+    expect(container.querySelector(".rec-detail-section")?.textContent).toContain("Request detail: Historical Proxy");
+  });
+
+  it("switches to proxy review stage when selecting a proxy recording from Recent recordings while in browser mode", async () => {
+    const onSessionChange = vi.fn();
+    const proxySummary = recordingSelectionFixture("FromRecent");
+    apiMock.listRecordings.mockResolvedValue({ sessions: [proxySummary], count: 1 });
+    apiMock.getRecording.mockResolvedValue({
+      ...proxySummary,
+      requests: [recordedSelectionRequest("FromRecent")],
+    });
+
+    await act(async () => {
+      root.render(<RecordingStudio onSessionChange={onSessionChange} />);
+    });
+    await flushPromises();
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Set up browser recording");
+
+    const selectBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Select recording session FromRecent"]')!;
+    await act(async () => {
+      selectBtn.click();
+    });
+    await flushPromises();
+
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
+    expect(onSessionChange).toHaveBeenLastCalledWith("FromRecent");
+    expect(Array.from(container.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Discard recording")).toBe(true);
+    expect(container.querySelector(".rec-detail-section")?.textContent).toContain("Request detail: FromRecent");
+  });
+
+  it("hides proxy review panels off Proxy/during capture and enters Proxy review when re-clicking, converting, or opening Salesforce HTTP from Recent recordings even when proxy capture is unavailable (Round 2 #1)", async () => {
+    vi.useFakeTimers();
+    const onMethodChange = vi.fn();
+    let resolveConvert!: (value: unknown) => void;
+    let resolveSalesforce!: (value: unknown) => void;
+    try {
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: "127.0.0.1:8081",
+      proxy: { available: false, running: false, reason_code: "production_disabled", reason: "disabled" },
+      local_client: false,
+      active: null,
+      browser: { availability: { available: true }, active: null },
+    });
+    const proxyA = recordingSelectionFixture("rec-proxy-a");
+    const proxySf = {
+      ...recordingSelectionFixture("rec-proxy-sf"),
+      name: "SF Capture",
+      requests: [
+        {
+          ...recordedSelectionRequest("req-sf"),
+          url: "https://acme.my.salesforce.com/aura",
+          host: "acme.my.salesforce.com",
+          path: "/aura",
+        },
+      ],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [proxyA, proxySf], count: 2 });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-proxy-a"
+        ? { ...proxyA, requests: [recordedSelectionRequest("req-a")] }
+        : proxySf,
+    );
+    apiMock.previewRecordingConversion
+      .mockResolvedValueOnce({
+        script: {
+          name: "Proxy A Script",
+          version: "1.0.0",
+          protocol: "http",
+          actions: [{ name: "GET", type: "request", method: "GET", target: "/a" }],
+        },
+        warnings: [],
+        correlations: [],
+      })
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveConvert = resolve; }),
+      );
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+    apiMock.importSalesforce.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSalesforce = resolve; }),
+    );
+
+    function Harness({ externalMethod }: { externalMethod?: "browser" | "proxy" | "device" }) {
+      const [method, setMethod] = useState<"browser" | "proxy" | "device">(externalMethod ?? "browser");
+      useEffect(() => {
+        if (externalMethod) setMethod(externalMethod);
+      }, [externalMethod]);
+      return (
+        <RecordingStudio
+          method={method}
+          onMethodChange={(next, choice) => {
+            onMethodChange(next, choice);
+            setMethod(next);
+          }}
+        />
+      );
+    }
+
+    await act(async () => {
+      root.render(<Harness externalMethod="browser" />);
+    });
+    await flushPromises();
+
+    // 1) Selecting proxy row switches to Proxy review, shows .rec-detail-section; converting shows .rec-convert-result
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Select recording session rec-proxy-a"]')!.click();
+    });
+    await flushPromises();
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
+    expect(container.querySelector<HTMLElement>(".rec-detail-section")!.hidden).toBe(false);
+
+    const convertBtns = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).filter(
+        (b) => b.textContent?.trim() === "Convert to script",
+      );
+    await act(async () => {
+      convertBtns()[0]!.click();
+    });
+    await flushPromises();
+    expect(container.querySelector<HTMLElement>(".rec-convert-result")!.hidden).toBe(false);
+
+    // 2) Switching to Browser pill hides proxy detail + convert result panels instead of leaking across methods
+    const browserPill = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Recording method"] button')).find(
+        (b) => b.textContent?.trim() === "Browser actions",
+      )!;
+    await act(async () => {
+      browserPill().click();
+    });
+    await flushPromises();
+    expect(container.querySelector<HTMLElement>(".rec-detail-section")!.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".rec-convert-result")!.hidden).toBe(true);
+
+    // 3) Re-clicking already-selected rec-proxy-a from Browser returns directly to Proxy review without toggling it off
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Select recording session rec-proxy-a"]')!.click();
+    });
+    await flushPromises();
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
+    expect(container.querySelector<HTMLElement>(".rec-detail-section")!.hidden).toBe(false);
+
+    // 4) Clicking Convert to script from Browser while proxy.available === false switches to Proxy and does NOT bounce back to Browser while pending
+    await act(async () => {
+      browserPill().click();
+    });
+    await flushPromises();
+    onMethodChange.mockClear();
+
+    const sfRowConvertBtn = convertBtns().find((b) =>
+      b.closest(".rec-session-card")?.textContent?.includes("SF Capture"),
+    )!;
+    await act(async () => {
+      sfRowConvertBtn.click();
+    });
+    await flushPromises();
+    expect(onMethodChange).toHaveBeenCalledWith("proxy", { byUser: false });
+    expect(onMethodChange).not.toHaveBeenCalledWith("browser", { byUser: false });
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
+
+    await act(async () => {
+      resolveConvert({
+        script: {
+          name: "Converted From Recent",
+          version: "1.0.0",
+          protocol: "http",
+          actions: [{ name: "GET", type: "request", method: "GET", target: "/sf" }],
+        },
+        warnings: [],
+        correlations: [],
+      });
+    });
+    await flushPromises();
+    expect(container.querySelector<HTMLElement>(".rec-convert-result")!.hidden).toBe(false);
+
+    // 5) Clicking Review Salesforce HTTP from Browser while proxy.available === false also enters Proxy review cleanly
+    await act(async () => {
+      browserPill().click();
+    });
+    await flushPromises();
+    onMethodChange.mockClear();
+    const sfReviewBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "Review Salesforce HTTP",
+    )!;
+    await act(async () => {
+      sfReviewBtn.click();
+    });
+    await flushPromises();
+    expect(onMethodChange).toHaveBeenCalledWith("proxy", { byUser: false });
+    expect(onMethodChange).not.toHaveBeenCalledWith("browser", { byUser: false });
+
+    await act(async () => {
+      resolveSalesforce({
+        script: {
+          name: "SF HTTP Draft",
+          version: "1.0.0",
+          protocol: "http",
+          actions: [{ name: "POST /aura", type: "request", method: "POST", target: "/aura" }],
+        },
+        warnings: [],
+      });
+    });
+    await flushPromises();
+    const sfResultCard = Array.from(container.querySelectorAll<HTMLElement>(".rec-convert-result")).find((el) =>
+      el.textContent?.includes("Salesforce HTTP draft"),
+    )!;
+    expect(sfResultCard.hidden).toBe(false);
+
+    // 6) Active proxy capture hides proxy review panels too (stage === "capture")
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: "127.0.0.1:8081",
+      proxy: { available: true, running: true },
+      local_client: true,
+      active: {
+        id: "rec-live-proxy",
+        name: "Live Capture",
+        status: "recording",
+        started_at: "2026-05-12T20:05:00Z",
+        request_count: 0,
+        filters: { exclude_static: true },
+      },
+      browser: { availability: { available: true }, active: null },
+    });
+    await act(async () => {
+      root.render(<Harness externalMethod="proxy" />);
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    await flushPromises();
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Live proxy capture");
+    expect(container.querySelector<HTMLElement>(".rec-detail-section")!.hidden).toBe(true);
+    expect(sfResultCard.hidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears departing proxy/browser session and unsaved work on simultaneous method + sessionless route change while preserving in-studio tab switches (Round 2 #2)", async () => {
+    let guardRunner: ReturnType<typeof useNavigationGuardRunner> | null = null;
+    function GuardWatcher() {
+      guardRunner = useNavigationGuardRunner();
+      return null;
+    }
+    const proxySession = recordingSelectionFixture("rec-nav-1");
+    apiMock.listRecordings.mockResolvedValue({ sessions: [proxySession], count: 1 });
+    apiMock.getRecording.mockResolvedValue({
+      ...proxySession,
+      requests: [recordedSelectionRequest("req-1")],
+    });
+    apiMock.previewRecordingConversion.mockResolvedValue({
+      script: {
+        name: "Unsaved Proxy Draft",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "GET", type: "request", method: "GET", target: "/1" }],
+      },
+      warnings: [],
+      correlations: [],
+    });
+
+    const renderStudio = async (method: "browser" | "proxy" | "device", sessionId: string | null) => {
+      await act(async () => {
+        root.render(
+          <NavigationGuardProvider>
+            <GuardWatcher />
+            <RecordingStudio method={method} sessionId={sessionId} onSessionChange={vi.fn()} />
+          </NavigationGuardProvider>,
+        );
+      });
+      await flushPromises();
+    };
+
+    // Open rec-nav-1 in proxy, convert, and ensure unsaved work guard becomes dirty
+    await renderStudio("proxy", "rec-nav-1");
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "Convert to script")!
+        .click();
+    });
+    await flushPromises();
+    await flushPromises();
+    expect(apiMock.previewRecordingConversion).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".rec-convert-result")).not.toBeNull();
+    expect(guardRunner!.hasDirtyGuard()).toBe(true);
+
+    // Simultaneous Back / deep-link change to sessionless browser route (method=browser, sessionId=null in same render)
+    await renderStudio("browser", null);
+    expect(guardRunner!.hasDirtyGuard()).toBe(false);
+
+    // Switching back to sessionless proxy route later must NOT resurrect rec-nav-1 or its converted result
+    await renderStudio("proxy", null);
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Set up HTTP proxy recording");
+    expect(container.querySelector(".rec-detail-section")).toBeNull();
+    expect(container.querySelector(".rec-convert-result")).toBeNull();
+
+    // Reverse: open browser session brec-nav-1, then simultaneously move to sessionless proxy route -> browser session clears
+    apiMock.getBrowserRecording.mockResolvedValue({
+      session: {
+        id: "brec-nav-1",
+        name: "Browser Session",
+        status: "stopped",
+        start_url: "https://shop.example.com",
+        step_count: 1,
+        steps: [],
+      },
+    });
+    await renderStudio("browser", "brec-nav-1");
+    expect(container.querySelector('[data-testid="browser-recorder-panel"]')).not.toBeNull();
+
+    await renderStudio("proxy", null);
+    await renderStudio("browser", null);
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Set up browser recording");
+    expect(container.querySelector('[data-testid="browser-recorder-panel"]')).toBeNull();
+  });
+
+  it("resets deviceCaptureStage to setup when the Recording Agent disconnects so Phone or tablet setup, profiles, and Recent recordings become visible again (Round 2 #3)", async () => {
+    const project = { id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" };
+    apiMock.browserRecorderBridge = {
+      origin: "http://127.0.0.1:27777",
+      token: "tok",
+      session_id: "s-device-reset",
+    };
+    apiMock.browserRecorderRequestScope = "bridge:http://127.0.0.1:27777:s-device-reset";
+
+    await act(async () => {
+      root.render(<RecordingStudio activeProject={project} method="device" />);
+    });
+    await flushPromises();
+
+    await act(async () => {
+      deviceCaptureMockState.setStage?.("capture");
+    });
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Live device capture");
+    expect(container.querySelector<HTMLElement>('[data-testid="recording-profiles-card"]')!.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".rec-sessions-section")!.hidden).toBe(true);
+
+    // Agent disconnects while capture/review stage was active -> resets deviceCaptureStage back to setup
+    apiMock.browserRecorderBridge = null;
+    apiMock.browserRecorderRequestScope = "api:http://127.0.0.1:3000";
+    await act(async () => {
+      root.render(<RecordingStudio activeProject={project} method="device" />);
+    });
+    await flushPromises();
+
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Set up device capture");
+    expect(container.querySelector('[data-testid="device-capture-setup"]')).not.toBeNull();
+    expect(container.querySelector<HTMLElement>('[data-testid="recording-profiles-card"]')!.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>(".rec-sessions-section")!.hidden).toBe(false);
+  });
+
+  it("disables Proxy Discard recording across full operationBusy including parameterization apply (Round 2 #6)", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    let resolveApply!: (value: unknown) => void;
+    const proxySession = recordingSelectionFixture("rec-busy-1");
+    apiMock.listRecordings.mockResolvedValue({ sessions: [proxySession], count: 1 });
+    apiMock.getRecording.mockResolvedValue({
+      ...proxySession,
+      requests: [recordedSelectionRequest("req-1")],
+    });
+    apiMock.previewRecordingConversion.mockResolvedValue({
+      script: {
+        name: "Busy Script",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "Get Order", type: "request", method: "GET", target: "/orders?id=42" }],
+      },
+      warnings: [],
+      correlations: [],
+      parameterization: {
+        suggestions: [
+          {
+            id: "pz_busy",
+            kind: "data_param",
+            var_name: "id",
+            replacement: "{{var.id}}",
+            confidence: 0.9,
+            rule_id: "data_param.query",
+            rationale: "query",
+            auto_apply: true,
+            high_risk: false,
+          },
+        ],
+        summary: {
+          total: 1,
+          auto_applied_count: 1,
+          manual_review_count: 0,
+          high_risk_count: 0,
+          pre_applied_count: 0,
+        },
+      },
+    });
+    apiMock.applyImportParameterization.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveApply = resolve; }),
+    );
+
+    try {
+      await act(async () => {
+        root.render(<RecordingStudio method="proxy" sessionId="rec-busy-1" />);
+      });
+      await flushPromises();
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+          .find((b) => b.textContent?.trim() === "Convert to script")!
+          .click();
+      });
+      await flushPromises();
+
+      const discardBtn = () =>
+        Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+          (b) => b.textContent?.trim() === "Discard recording",
+        )!;
+      expect(discardBtn().disabled).toBe(false);
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(".paramize-review-header button")!.click();
+      });
+      expect(discardBtn().disabled).toBe(true);
+      await act(async () => {
+        discardBtn().click();
+      });
+      expect(confirmSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        resolveApply({
+          script: {
+            name: "Busy Script",
+            version: "1.0.0",
+            protocol: "http",
+            actions: [{ name: "Get Order", type: "request", method: "GET", target: "/orders?id={{var.id}}" }],
+          },
+          diffs: [{ kind: "value_replaced", path: "/actions/0/target", suggestion_id: "pz_busy" }],
+          applied_count: 1,
+        });
+      });
+      await flushPromises();
+      expect(discardBtn().disabled).toBe(false);
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it("keeps RecordingStudio guard clean across hidden={true} re-renders after Open in Visual Editor and restores dirtiness when hidden returns false (Round 3 #1)", async () => {
+    const onEdit = vi.fn();
+    const leaveWorkspace = vi.fn();
+    let guardRunner: ReturnType<typeof useNavigationGuardRunner> | null = null;
+    function GuardWatcher() {
+      guardRunner = useNavigationGuardRunner();
+      return null;
+    }
+    const proxySession = recordingSelectionFixture("rec-handoff-1");
+    apiMock.listRecordings.mockResolvedValue({ sessions: [proxySession], count: 1 });
+    apiMock.getRecording.mockResolvedValue({
+      ...proxySession,
+      requests: [recordedSelectionRequest("req-1")],
+    });
+    apiMock.previewRecordingConversion.mockResolvedValueOnce({
+      script: {
+        name: "Handoff Script",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "Get Item", type: "request", method: "GET", target: "/item" }],
+      },
+      warnings: [],
+      correlations: [],
+    });
+
+    const renderStudio = async (hidden: boolean) => {
+      await act(async () => {
+        root.render(
+          <NavigationGuardProvider>
+            <GuardWatcher />
+            <RecordingStudio method="proxy" sessionId="rec-handoff-1" hidden={hidden} onEdit={onEdit} />
+          </NavigationGuardProvider>,
+        );
+      });
+      await flushPromises();
+    };
+
+    await renderStudio(false);
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "Convert to script")!
+        .click();
+    });
+    await flushPromises();
+    expect(guardRunner!.hasDirtyGuard()).toBe(true);
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "Open in Visual Editor")!
+        .click();
+    });
+    await flushPromises();
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ name: "Handoff Script" }));
+
+    // Re-rendering with hidden={true} (parked behind ScriptEditor) must keep guard clean across re-renders
+    await renderStudio(true);
+    expect(guardRunner!.hasDirtyGuard()).toBe(false);
+    await act(async () => {
+      guardRunner!.runGuarded(leaveWorkspace);
+    });
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(leaveWorkspace).toHaveBeenCalledTimes(1);
+
+    // Returning to RecordingStudio (hidden={false}) restores dirty guard for the un-saved review draft
+    await renderStudio(false);
+    expect(guardRunner!.hasDirtyGuard()).toBe(true);
+  });
+
+  it("does not leave clearedStaleSessionRef stuck when sessionId clears while a live proxy activeSession is running (Round 5 #1)", async () => {
+    const onSessionChange = vi.fn();
+    const liveProxy = {
+      id: "rec-live-1",
+      name: "Live Capture",
+      status: "recording",
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+    };
+    const nextProxy = recordingSelectionFixture("rec-next-1");
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: "127.0.0.1:8081",
+      proxy: { available: true, running: true },
+      local_client: true,
+      active: liveProxy,
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.listRecordings.mockResolvedValue({ sessions: [nextProxy], count: 1 });
+    apiMock.stopRecording.mockResolvedValue({ ...liveProxy, status: "stopped" });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-live-1"
+        ? { ...liveProxy, status: "stopped", requests: [recordedSelectionRequest("req-live")] }
+        : { ...nextProxy, requests: [recordedSelectionRequest("req-next")] },
+    );
+
+    await act(async () => {
+      root.render(
+        <RecordingStudio
+          method="proxy"
+          sessionId="rec-live-1"
+          onSessionChange={onSessionChange}
+        />,
+      );
+    });
+    await flushPromises();
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Live proxy capture");
+
+    // sessionId clears to null externally while activeSession rec-live-1 is still capturing
+    await act(async () => {
+      root.render(
+        <RecordingStudio
+          method="proxy"
+          sessionId={null}
+          onSessionChange={onSessionChange}
+        />,
+      );
+    });
+    await flushPromises();
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Live proxy capture");
+
+    // Stop live session -> update status mock so refresh sees no active session, then select rec-next-1
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: "127.0.0.1:8081",
+      proxy: { available: true, running: true },
+      local_client: true,
+      active: null,
+      browser: { availability: { available: true }, active: null },
+    });
+    onSessionChange.mockClear();
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "Stop recording")!
+        .click();
+    });
+    await flushPromises();
+    expect(apiMock.stopRecording).toHaveBeenCalledWith("rec-live-1");
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Select recording session rec-next-1"]')!
+        .click();
+    });
+    await flushPromises();
+    expect(onSessionChange).toHaveBeenLastCalledWith("rec-next-1");
+  });
+
+  it("keeps a restored live browser session mounted across transient polling loadError after initial load (Round 6 #1)", async () => {
+    vi.useFakeTimers();
+    const onSessionChange = vi.fn();
+    const liveBrowser = {
+      id: "brec-live",
+      name: "Live Browser",
+      status: "recording" as const,
+      start_url: "https://shop.example.com",
+      step_count: 1,
+      steps: [],
+    };
+    apiMock.getBrowserRecording
+      .mockResolvedValueOnce({ session: liveBrowser })
+      .mockRejectedValueOnce(new Error("transient poll timeout"));
+
+    try {
+      await act(async () => {
+        root.render(
+          <RecordingStudio
+            method="browser"
+            sessionId="brec-live"
+            onSessionChange={onSessionChange}
+          />,
+        );
+      });
+      await flushPromises();
+
+      expect(container.querySelector('[data-testid="browser-recorder-panel"]')).not.toBeNull();
+      expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Live browser capture");
+      onSessionChange.mockClear();
+
+      // Next 1500ms live poll fails -> transient loadError must NOT tear down the running capture!
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1600);
+      });
+      await flushPromises();
+
+      expect(apiMock.getBrowserRecording).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('[data-testid="browser-recorder-panel"]')).not.toBeNull();
+      expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Live browser capture");
+      expect(container.textContent).toContain("transient poll timeout");
+      expect(onSessionChange).not.toHaveBeenCalledWith(null);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
 });

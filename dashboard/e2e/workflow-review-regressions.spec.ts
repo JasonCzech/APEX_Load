@@ -135,7 +135,7 @@ test('device capture retries a committed response loss with the exact attested r
     if (payloads.length === 1) return route.abort('failed')
     return route.fulfill({ response })
   })
-  await page.goto(`/#/scripts?mode=record&method=browser&${scopeQuery(workspace)}`)
+  await page.goto(`/#/scripts?mode=record&method=device&${scopeQuery(workspace)}`)
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   const panel = page.getByTestId('device-capture-panel')
   await panel.getByRole('button', { name: 'Convert to script', exact: true }).click()

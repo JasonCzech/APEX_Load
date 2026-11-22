@@ -79,6 +79,7 @@ interface Props {
     createWorkflow?: ScriptsBuilderWorkflow | null
     createCategory?: ScriptsBuilderCategory | null
     recordMethod?: ScriptsRecordMethod | null
+    recordSession?: string | null
   }) => void
   featurePolicySignal?: number
   /**
@@ -91,6 +92,7 @@ interface Props {
     workflow?: ScriptsBuilderWorkflow
     category?: ScriptsBuilderCategory
     method?: ScriptsRecordMethod
+    session?: string
   } | null
 }
 
@@ -100,7 +102,8 @@ const RECORD_METHOD_STORAGE_KEY = 'apexload.recordingMethod'
 
 function rememberedRecordMethod(): ScriptsRecordMethod {
   try {
-    return window.localStorage.getItem(RECORD_METHOD_STORAGE_KEY) === 'proxy' ? 'proxy' : 'browser'
+    const stored = window.localStorage.getItem(RECORD_METHOD_STORAGE_KEY)
+    return stored === 'proxy' || stored === 'device' ? stored : 'browser'
   } catch {
     return 'browser'
   }
@@ -574,6 +577,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
   const routedWorkflow = builderRoute?.workflow
   const routedCategory = builderRoute?.category
   const routedMethod = builderRoute?.method
+  const routedStep = builderRoute?.step
+  const routedSession = builderRoute?.session
   useEffect(() => {
     setBuilderTabs(previous => {
       const next = {
@@ -584,6 +589,26 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       return next.workflow === previous.workflow && next.category === previous.category && next.method === previous.method ? previous : next
     })
   }, [routedCategory, routedMethod, routedWorkflow])
+  const [recordSession, setRecordSession] = useState<string | null>(() => (
+    builderRoute?.step === 'record' ? builderRoute.session?.trim() || null : null
+  ))
+  const prevRoutedSessionRef = useRef<string | undefined>(
+    builderRoute?.step === 'record' ? builderRoute.session : undefined,
+  )
+  useEffect(() => {
+    if (routedStep !== 'record') return
+    const prevRoutedSession = prevRoutedSessionRef.current
+    prevRoutedSessionRef.current = routedSession
+    if (routedSession !== undefined) {
+      setRecordSession(routedSession.trim() || null)
+    } else if (prevRoutedSession !== undefined) {
+      setRecordSession(null)
+    }
+  }, [routedSession, routedStep])
+  const inRecorderFlow = authoringState.subView === 'recorder' || authoringState.draftReturnTarget?.subView === 'recorder'
+  useEffect(() => {
+    if (!inRecorderFlow) setRecordSession(null)
+  }, [inRecorderFlow])
   // The page holds the tabs whenever it reports its route, so the route can
   // name them from wherever the builder was reached.
   const builderRouted = Boolean(onAuthoringStateChange)
@@ -599,7 +624,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     acceptSavedScript(...args)
     const options = args[3]
     const source = args[4] === undefined ? authoringState.draftReturnTarget : args[4]
-    const keepAuthoringOpen = options?.laterEdits || options?.configureSecrets || options?.keepAuthoringOpen || source?.subView === 'import' || source?.subView === 'protocol-import'
+    const keepAuthoringOpen = options?.laterEdits || options?.configureSecrets || options?.keepAuthoringOpen || source?.subView === 'import' || source?.subView === 'protocol-import' || source?.subView === 'recorder'
     if (keepAuthoringOpen) onScriptSaved?.(args[0], { keepAuthoringOpen: true })
     else onScriptSaved?.(args[0])
   }, [acceptSavedScript, authoringState.draftReturnTarget, onScriptSaved])
@@ -631,6 +656,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
   useLayoutEffect(() => {
     if (authoringProjectIdRef.current === activeProjectId) return
     authoringProjectIdRef.current = activeProjectId
+    setRecordSession(null)
     openLibrary()
   }, [activeProjectId, openLibrary])
   useLayoutEffect(() => {
@@ -1026,8 +1052,9 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       createWorkflow: builderTabs.workflow,
       createCategory: builderTabs.category,
       recordMethod: builderTabs.method,
+      recordSession: authoringState.subView === 'recorder' ? recordSession : null,
     })
-  }, [authoringState.editingId, authoringState.importLauncher, authoringState.importMode, authoringState.subView, builderTabs, onAuthoringStateChange])
+  }, [authoringState.editingId, authoringState.importLauncher, authoringState.importMode, authoringState.subView, builderTabs, onAuthoringStateChange, recordSession])
 
   const handleDelete = async (id: string) => {
     if (!canManageScripts || movingScriptIds.has(id)) return
@@ -1296,6 +1323,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           recordMethod: builderTabs.method,
           onRecordMethodChange: setRecordMethod,
         } : {})}
+        recordSession={recordSession}
+        onRecordSessionChange={setRecordSession}
         authoringState={authoringState}
         projectId={activeProject?.id}
         policyRefreshSignal={featurePolicySignal}

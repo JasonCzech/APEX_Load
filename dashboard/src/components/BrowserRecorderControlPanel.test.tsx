@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import { RECORDING_STUDIO_RETURN_TARGET } from './useScriptsAuthoringState'
 import { blockerTitle } from './replayReadinessIssues'
 import BrowserRecorderControlPanel from './BrowserRecorderControlPanel'
 
@@ -8011,6 +8012,210 @@ describe('BrowserRecorderControlPanel', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('reports session state, refreshes expiry on hidden true -> false, and supports confirmed Discard recording', async () => {
+    vi.useFakeTimers()
+    let nowMs = Date.parse('2026-11-22T12:00:00Z')
+    const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs)
+    const onSessionStateChange = vi.fn()
+    const onDiscard = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    let guardRunner: ReturnType<typeof useNavigationGuardRunner> | null = null
+    function GuardWatcher() {
+      guardRunner = useNavigationGuardRunner()
+      return null
+    }
+    try {
+      apiMock.getBrowserRecording.mockResolvedValue({
+        session: { ...stoppedSession, project_id: 'project-1' },
+      })
+      apiMock.previewBrowserRecordingConversion.mockResolvedValue({
+        ...credentialPreviewResult(),
+        source_secret_session_id: 'sec-discard-1',
+        import_draft_expires_at: '2026-11-22T12:05:00Z',
+      })
+      const renderTree = async (hidden: boolean) => {
+        await act(async () => {
+          root.render(
+            <NavigationGuardProvider>
+              <GuardWatcher />
+              <BrowserRecorderControlPanel
+                sessionId="brec-1"
+                hidden={hidden}
+                onSessionStateChange={onSessionStateChange}
+                onDiscard={onDiscard}
+              />
+            </NavigationGuardProvider>,
+          )
+        })
+        await flushPromises()
+      }
+
+      await renderTree(false)
+      expect(onSessionStateChange).toHaveBeenLastCalledWith({
+        sessionId: 'brec-1',
+        status: 'stopped',
+        loadError: '',
+      })
+
+      await clickButton('Preview conversion')
+      await flushPromises()
+      expect(guardRunner!.hasDirtyGuard()).toBe(true)
+
+      // Cancel Discard recording -> keeps review and guard dirty
+      await clickButton('Discard recording')
+      expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('Discard unsaved review changes and close this recording?'))
+      expect(onDiscard).not.toHaveBeenCalled()
+      expect(guardRunner!.hasDirtyGuard()).toBe(true)
+
+      // Hide behind editor, advance past import_draft_expires_at, and return -> expiry check updates
+      await renderTree(true)
+      expect(container.querySelector<HTMLElement>('[data-testid="browser-recorder-panel"]')!.hidden).toBe(true)
+      nowMs = Date.parse('2026-11-22T12:06:00Z')
+      await renderTree(false)
+      expect(container.querySelector<HTMLElement>('[data-testid="browser-recorder-panel"]')!.hidden).toBe(false)
+      await clickButton('Save unverified draft')
+      await flushPromises()
+      expect(container.textContent).toContain('This credential-preserving import draft has expired')
+
+      // Confirm Discard recording -> retires source secret session, cleans guard, calls onDiscard
+      confirmSpy.mockReturnValue(true)
+      await clickButton('Discard recording')
+      await flushPromises()
+      expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith(
+        { project_id: 'project-1', source_secret_session_id: 'sec-discard-1' },
+      )
+      expect(guardRunner!.hasDirtyGuard()).toBe(false)
+      expect(onDiscard).toHaveBeenCalledTimes(1)
+    } finally {
+      confirmSpy.mockRestore()
+      dateNowSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps BrowserRecorderControlPanel guard dirty across Open in Visual Editor when multi-output scripts remain unsaved while allowing Back to recording review', async () => {
+    const onEdit = vi.fn()
+    const leaveWorkspace = vi.fn()
+    const returnToReview = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    let guardRunner: ReturnType<typeof useNavigationGuardRunner> | null = null
+    function GuardWatcher() {
+      guardRunner = useNavigationGuardRunner()
+      return null
+    }
+    try {
+      const split0 = { name: 'Checkout — Step 1', protocol: 'browser' as const, actions: [{ name: 'Open', type: 'navigate', target: '/' }] }
+      const split1 = { name: 'Checkout (HTTP)', protocol: 'http' as const, actions: [{ name: 'GET /', type: 'request', method: 'GET', target: '/' }] }
+      apiMock.getBrowserRecording.mockResolvedValue({ session: stoppedSession })
+      apiMock.previewBrowserRecordingConversion.mockResolvedValueOnce({
+        script: split0,
+        scripts: [split0, split1],
+        warnings: [],
+        stats: {},
+      })
+
+      const renderTree = async (hidden: boolean) => {
+        await act(async () => {
+          root.render(
+            <NavigationGuardProvider>
+              <GuardWatcher />
+              <BrowserRecorderControlPanel sessionId="brec-1" hidden={hidden} onEdit={onEdit} />
+            </NavigationGuardProvider>,
+          )
+        })
+        await flushPromises()
+      }
+
+      await renderTree(false)
+      await clickButton('Preview conversion')
+      await flushPromises()
+      expect(guardRunner!.hasDirtyGuard()).toBe(true)
+
+      await clickButton('Open in Visual Editor')
+      await flushPromises()
+      expect(confirmSpy).not.toHaveBeenCalled()
+      expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ name: 'Checkout — Step 1' }))
+      // Park behind ScriptEditor with hidden={true}: companion outputs (scripts[1+]) remain unsaved so guard stays dirty!
+      await renderTree(true)
+      expect(guardRunner!.hasDirtyGuard()).toBe(true)
+
+      await act(async () => {
+        guardRunner!.runGuarded(leaveWorkspace)
+      })
+      expect(leaveWorkspace).not.toHaveBeenCalled()
+      expect(document.body.textContent).toContain('Recording review')
+
+      const keepEditingBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
+        b => b.textContent?.trim() === 'Keep editing',
+      )!
+      expect(keepEditingBtn).toBeDefined()
+      await act(async () => {
+        keepEditingBtn.click()
+      })
+
+      // Back to recording review retains BrowserRecorderControlPanel and returns without prompting.
+      await act(async () => {
+        guardRunner!.runGuarded(returnToReview, RECORDING_STUDIO_RETURN_TARGET.retainedGuardIds)
+      })
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+      expect(returnToReview).toHaveBeenCalledTimes(1)
+    } finally {
+      confirmSpy.mockRestore()
+    }
+  })
+
+  it('keeps BrowserRecorderControlPanel guard clean across hidden={true} re-renders after single-output Open in Visual Editor and restores dirtiness when hidden returns false (Round 3 #1)', async () => {
+    const onEdit = vi.fn()
+    const leaveWorkspace = vi.fn()
+    let guardRunner: ReturnType<typeof useNavigationGuardRunner> | null = null
+    function GuardWatcher() {
+      guardRunner = useNavigationGuardRunner()
+      return null
+    }
+    const singleScript = { name: 'Single Browser Script', protocol: 'browser' as const, actions: [{ name: 'Open', type: 'navigate', target: '/' }] }
+    apiMock.getBrowserRecording.mockResolvedValue({ session: stoppedSession })
+    apiMock.previewBrowserRecordingConversion.mockResolvedValueOnce({
+      script: singleScript,
+      scripts: [singleScript],
+      warnings: [],
+      stats: {},
+    })
+
+    const renderTree = async (hidden: boolean) => {
+      await act(async () => {
+        root.render(
+          <NavigationGuardProvider>
+            <GuardWatcher />
+            <BrowserRecorderControlPanel sessionId="brec-1" hidden={hidden} onEdit={onEdit} />
+          </NavigationGuardProvider>,
+        )
+      })
+      await flushPromises()
+    }
+
+    await renderTree(false)
+    await clickButton('Preview conversion')
+    await flushPromises()
+    expect(guardRunner!.hasDirtyGuard()).toBe(true)
+
+    await clickButton('Open in Visual Editor')
+    await flushPromises()
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ name: 'Single Browser Script' }))
+
+    // Parking behind ScriptEditor (hidden={true}) marks guard clean and must NOT resurrect dirty state via reviewUnsavedLiveRef
+    await renderTree(true)
+    expect(guardRunner!.hasDirtyGuard()).toBe(false)
+    await act(async () => {
+      guardRunner!.runGuarded(leaveWorkspace)
+    })
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(leaveWorkspace).toHaveBeenCalledTimes(1)
+
+    // Returning from ScriptEditor (hidden={false}) restores dirty guard for the un-persisted review draft
+    await renderTree(false)
+    expect(guardRunner!.hasDirtyGuard()).toBe(true)
   })
 
 })

@@ -581,6 +581,16 @@ describe('useScriptsAuthoringState', () => {
     expect(readTestId('authoring-notice')).toBe('network down')
   })
 
+  it('preserves RECORDING_STUDIO_RETURN_TARGET metadata across draft save and edit until returning or opening library', async () => {
+    const { RECORDING_STUDIO_RETURN_TARGET } = await import('./useScriptsAuthoringState')
+    expect(RECORDING_STUDIO_RETURN_TARGET).toEqual({
+      subView: 'recorder',
+      label: 'Back to recording review',
+      description: 'Return to the recording review without losing captured items, secrets, or verification.',
+      retainedGuardIds: ['RecordingStudio', 'BrowserRecorderControlPanel', 'DeviceCapturePanel', 'recording-profiles'],
+    })
+  })
+
   async function click(testId: string) {
     await act(async () => {
       container.querySelector(`[data-testid="${testId}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))

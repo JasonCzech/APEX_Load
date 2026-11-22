@@ -52,15 +52,45 @@ vi.mock('./JMeterImport', async () => {
   }
 })
 
-vi.mock('./RecordingStudio', () => ({
-  default: (props: { destinationControl?: ReactNode; onEdit?: (script: { name: string }) => void; onImported?: (result: { scripts: { id: string }[] }) => void }) => (
-    <>
-      {props.destinationControl}
-      <button onClick={() => props.onEdit?.({ name: 'Recorded checkout' })}>Open recording in editor</button>
-      <button onClick={() => props.onImported?.({ scripts: [{ id: 'saved-recording' }] })}>Save recording</button>
-    </>
+const studioPropsMock = vi.hoisted(() => ({
+  mounts: 0,
+  unmounts: 0,
+  lastProps: null as Record<string, unknown> | null,
+}))
+
+vi.mock('./ScriptEditor', () => ({
+  default: (props: { returnTarget?: { label?: string; onReturn?: () => void }; onClose?: () => void; onSave?: (s: { id: string; name: string; version: string; protocol: string; config: { base_url: string }; actions: unknown[] }) => void }) => (
+    <div data-testid="mock-script-editor" data-return-label={props.returnTarget?.label || ''}>
+      <button onClick={() => props.returnTarget?.onReturn?.()}>mock-return-to-source</button>
+      <button onClick={() => props.onClose?.()}>mock-close-editor</button>
+    </div>
   ),
 }))
+
+vi.mock('./RecordingStudio', async () => {
+  const { useEffect, useState } = await import('react')
+  return {
+    default: function MockRecordingStudio(props: { hidden?: boolean; sessionId?: string | null; onSessionChange?: (id: string | null) => void; destinationControl?: ReactNode; onEdit?: (script: { name: string }) => void; onImported?: (result: { scripts: { id: string }[] }) => void }) {
+      const [localDraft, setLocalDraft] = useState('')
+      studioPropsMock.lastProps = props as unknown as Record<string, unknown>
+      useEffect(() => {
+        studioPropsMock.mounts += 1
+        return () => {
+          studioPropsMock.unmounts += 1
+        }
+      }, [])
+      return (
+        <div data-testid="mock-recording-studio" data-hidden={String(Boolean(props.hidden))} data-session-id={props.sessionId || ''}>
+          {props.destinationControl}
+          <input aria-label="mock-recording-studio-local-state" value={localDraft} onChange={e => setLocalDraft(e.target.value)} />
+          <button onClick={() => props.onSessionChange?.('brec-live-1')}>Pick studio session</button>
+          <button onClick={() => props.onEdit?.({ name: 'Recorded checkout' })}>Open recording in editor</button>
+          <button onClick={() => props.onImported?.({ scripts: [{ id: 'saved-recording' }] })}>Save recording</button>
+        </div>
+      )
+    },
+  }
+})
 
 describe('ScriptsAuthoringSurface Bruno destination integration', () => {
   let container: HTMLDivElement
@@ -76,6 +106,9 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
     await act(async () => root.unmount())
     container.remove()
     vi.clearAllMocks()
+    studioPropsMock.mounts = 0
+    studioPropsMock.unmounts = 0
+    studioPropsMock.lastProps = null
   })
 
   it('uses the Bruno destination control as the single folder source', async () => {
@@ -276,12 +309,107 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
     expect(onEditDraft).toHaveBeenCalledWith(
       { name: 'Recorded checkout' },
       undefined,
-      { subView: 'recorder', label: 'Back to Recording Studio' },
+      {
+        subView: 'recorder',
+        label: 'Back to recording review',
+        description: 'Return to the recording review without losing captured items, secrets, or verification.',
+        retainedGuardIds: ['RecordingStudio', 'BrowserRecorderControlPanel', 'DeviceCapturePanel', 'recording-profiles'],
+      },
       { initiallyDirty: true },
     )
     // Saved instead, its editor still closes back to the studio.
     const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save recording')
     await act(async () => save?.click())
-    expect(onImported).toHaveBeenCalledWith({ scripts: [{ id: 'saved-recording' }], returnTarget: { subView: 'recorder', label: 'Back to Recording Studio' } })
+    expect(onImported).toHaveBeenCalledWith({
+      scripts: [{ id: 'saved-recording' }],
+      returnTarget: {
+        subView: 'recorder',
+        label: 'Back to recording review',
+        description: 'Return to the recording review without losing captured items, secrets, or verification.',
+        retainedGuardIds: ['RecordingStudio', 'BrowserRecorderControlPanel', 'DeviceCapturePanel', 'recording-profiles'],
+      },
+    })
+  })
+
+  it('retains RecordingStudio with hidden={true} behind ScriptEditor across create and edit and forwards recordSession', async () => {
+    await import('./RecordingStudio')
+    await import('./ScriptEditor')
+    const onRecordSessionChange = vi.fn()
+    const onReturnToDraftSource = vi.fn()
+    const returnTarget = {
+      subView: 'recorder' as const,
+      label: 'Back to recording review',
+      description: 'Return to the recording review without losing captured items, secrets, or verification.',
+      retainedGuardIds: ['RecordingStudio', 'BrowserRecorderControlPanel', 'DeviceCapturePanel', 'recording-profiles'],
+    }
+    const baseProps = {
+      draftScript: { name: 'Recorded checkout', version: '1.0', protocol: 'http', config: { base_url: 'https://shop.example' }, actions: [] },
+      draftInitiallyDirty: true,
+      draftEditorFocus: null,
+      authoringNotice: null,
+      editingId: null,
+      editingScript: null,
+      projectId: 'project-1',
+      activeProject: null,
+      onSaved: vi.fn(),
+      onOpenLibrary: vi.fn(),
+      onOpenCreateOptions: vi.fn(),
+      onImported: vi.fn(),
+      onEditDraft: vi.fn(),
+      onReturnToDraftSource,
+      recordMethod: 'device' as const,
+      recordSession: 'brec-42',
+      onRecordSessionChange,
+    }
+    const renderSurface = async (subView: 'recorder' | 'create' | 'edit', target: typeof returnTarget | null) => {
+      await act(async () => {
+        root.render(
+          <Suspense fallback={<div>Loading</div>}>
+            <ScriptsAuthoringSurface
+              {...baseProps}
+              subView={subView}
+              draftReturnTarget={target}
+              editingId={subView === 'edit' ? 'saved-1' : null}
+              editingScript={subView === 'edit' ? baseProps.draftScript : null}
+            />
+          </Suspense>,
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    await renderSurface('recorder', null)
+    const studioPage = () => container.querySelector<HTMLElement>('.scripts-authoring-stack > .page')!
+    const studioMock = () => container.querySelector<HTMLElement>('[data-testid="mock-recording-studio"]')!
+    expect(studioPage().hidden).toBe(false)
+    expect(studioMock().getAttribute('data-hidden')).toBe('false')
+    expect(studioMock().getAttribute('data-session-id')).toBe('brec-42')
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="mock-recording-studio-local-state"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'preserved-review-state')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Pick studio session')?.click())
+    expect(onRecordSessionChange).toHaveBeenCalledWith('brec-live-1')
+
+    // Transition to create (unsaved draft from studio) -> studio stays mounted and hidden
+    await renderSurface('create', returnTarget)
+    expect(studioPropsMock.mounts).toBe(1)
+    expect(studioPropsMock.unmounts).toBe(0)
+    expect(studioPage().hidden).toBe(true)
+    expect(studioMock().getAttribute('data-hidden')).toBe('true')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="mock-recording-studio-local-state"]')?.value).toBe('preserved-review-state')
+    expect(container.querySelector('[data-testid="mock-script-editor"]')?.getAttribute('data-return-label')).toBe('Back to recording review')
+
+    // Transition create -> edit (after save) -> studio stays mounted and hidden
+    await renderSurface('edit', returnTarget)
+    expect(studioPropsMock.mounts).toBe(1)
+    expect(studioPropsMock.unmounts).toBe(0)
+    expect(studioPage().hidden).toBe(true)
+    expect(container.querySelector('[data-testid="mock-script-editor"]')?.getAttribute('data-return-label')).toBe('Back to recording review')
+
+    await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'mock-return-to-source')?.click())
+    expect(onReturnToDraftSource).toHaveBeenCalledTimes(1)
   })
 })

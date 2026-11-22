@@ -2866,6 +2866,10 @@
   display: contents;
 }
 
+.scripts-authoring-stack > [hidden] {
+  display: none !important;
+}
+
 .authoring-return-bar {
   display: flex;
   align-items: center;

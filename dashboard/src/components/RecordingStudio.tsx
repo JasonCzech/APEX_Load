@@ -109,6 +109,7 @@ import { requirementNeedsSecretBinding } from "./secretBindingUtils";
 import type { RecordingProfile } from "../types/recordingProfiles";
 import { formatDateTime } from "../utils/dateTime";
 import { importWarningsText } from "./importSaveWarnings";
+import type { ScriptsRecordMethod } from "../appRouting";
 
 type RecentRecording =
   | { kind: "browser"; session: BrowserRecorderSession; at: string }
@@ -155,6 +156,13 @@ const STORAGE_STATE_NOT_KEPT =
 // hostFilterList is a profile's host filter without blank entries.
 function hostFilterList(hosts?: string[]): string[] {
   return (hosts || []).map((host) => host.trim()).filter(Boolean);
+}
+
+function parseHostList(value: string): string[] {
+  return value
+    .split(/[\s,]+/)
+    .map((host) => host.trim())
+    .filter(Boolean);
 }
 
 // confidenceTone buckets a 0..1 correlation confidence for badge styling.
@@ -701,12 +709,16 @@ interface RecordingStudioProps {
   onImported?: (result: ImportedSaveResult) => void;
   onEdit?: (script: ScriptDefinition) => void;
   /** The recording method, when the page holds it (to route it). */
-  method?: "browser" | "proxy";
+  method?: ScriptsRecordMethod;
   /** byUser is false when the studio changes the method itself. */
   onMethodChange?: (
-    method: "browser" | "proxy",
+    method: ScriptsRecordMethod,
     choice: { byUser: boolean },
   ) => void;
+  /** Active or reviewed recording session ID, when held by the route. */
+  sessionId?: string | null;
+  onSessionChange?: (sessionId: string | null) => void;
+  hidden?: boolean;
   onClose?: () => void;
   onOperationBusyChange?: (busy: boolean) => void;
 }
@@ -721,13 +733,20 @@ export default function RecordingStudio({
   onOperationBusyChange,
   method,
   onMethodChange,
+  sessionId,
+  onSessionChange,
+  hidden = false,
 }: RecordingStudioProps) {
-  const [internalRecordingMode, setInternalRecordingMode] = useState<'browser' | 'proxy'>('browser');
+  const [internalRecordingMode, setInternalRecordingMode] =
+    useState<ScriptsRecordMethod>("browser");
   const recordingMode = method ?? internalRecordingMode;
-  const setRecordingMode = useCallback((nextMode: 'browser' | 'proxy', byUser = true) => {
-    if (onMethodChange) onMethodChange(nextMode, { byUser });
-    else setInternalRecordingMode(nextMode);
-  }, [onMethodChange]);
+  const setRecordingMode = useCallback(
+    (nextMode: ScriptsRecordMethod, byUser = true) => {
+      if (onMethodChange) onMethodChange(nextMode, { byUser });
+      else setInternalRecordingMode(nextMode);
+    },
+    [onMethodChange],
+  );
   const [browserURLError, setBrowserURLError] = useState('');
   const browserURLRef = useRef<HTMLInputElement>(null);
   const api = useRecordingApi();
@@ -834,9 +853,45 @@ export default function RecordingStudio({
   const [browserSessions, setBrowserSessions] = useState<
     BrowserRecorderSession[]
   >([]);
+  const normalizedPropSessionId = sessionId?.trim() || null;
+  const initialMethod: ScriptsRecordMethod = method ?? "browser";
   const [browserPanelSessionId, setBrowserPanelSessionId] = useState<
     string | null
+  >(() => (initialMethod === "browser" ? normalizedPropSessionId : null));
+  const [browserPanelState, setBrowserPanelState] = useState<{
+    sessionId: string;
+    status: BrowserRecorderSession["status"] | null;
+    loadError: string;
+  } | null>(null);
+  const [deviceCaptureStage, setDeviceCaptureStage] = useState<
+    "setup" | "capture" | "review"
+  >("setup");
+  const [proxySessionsLoadedScope, setProxySessionsLoadedScope] = useState<
+    string | null
   >(null);
+  const restoredBrowserSessionRef = useRef<string | null>(
+    initialMethod === "browser" ? normalizedPropSessionId : null,
+  );
+  const pendingRestoreRef = useRef<{
+    method: ScriptsRecordMethod;
+    sessionId: string;
+    inFlight: boolean;
+  } | null>(
+    initialMethod === "proxy" && normalizedPropSessionId
+      ? { method: "proxy", sessionId: normalizedPropSessionId, inFlight: false }
+      : null,
+  );
+  const lastReportedSessionRef = useRef<string | null | undefined>(
+    normalizedPropSessionId,
+  );
+  const prevPropSessionRef = useRef<string | null>(normalizedPropSessionId);
+  const prevPropMethodRef = useRef<ScriptsRecordMethod>(recordingMode);
+  const clearedStaleSessionRef = useRef<string | null>(null);
+  const recordingModeRef = useRef(recordingMode);
+  recordingModeRef.current = recordingMode;
+  const normalizedPropSessionRef = useRef(normalizedPropSessionId);
+  normalizedPropSessionRef.current = normalizedPropSessionId;
+  const restoreRequestIdRef = useRef(0);
   const [browserStartInProgress, setBrowserStartInProgress] = useState(false);
   const [browserName, setBrowserName] = useState("");
   const [browserStartScheme, setBrowserStartScheme] = useState<HttpURLScheme>(
@@ -845,6 +900,9 @@ export default function RecordingStudio({
   const [browserStartAddress, setBrowserStartAddress] = useState("");
   const [browserCaptureHAR, setBrowserCaptureHAR] = useState(true);
   const [browserDevice, setBrowserDevice] = useState("");
+  const [browserInitialSection, setBrowserInitialSection] = useState<
+    "actions" | "init" | "teardown"
+  >("actions");
   const [browserDevices, setBrowserDevices] = useState<
     { name: string; platform: string }[]
   >([]);
@@ -863,6 +921,7 @@ export default function RecordingStudio({
   const [storageStateSavingId, setStorageStateSavingId] = useState<
     string | null
   >(null);
+  const [browserIncludeHosts, setBrowserIncludeHosts] = useState("");
   const [browserExcludeHosts, setBrowserExcludeHosts] = useState("");
   const [browserSidebar, setBrowserSidebar] = useState(true);
   // Hover steps are opt-in for each recording.
@@ -873,9 +932,6 @@ export default function RecordingStudio({
     error?: string;
   } | null>(null);
   const [bridgeOrigin, setBridgeOrigin] = useState(DEFAULT_BRIDGE_ORIGIN);
-  // Capturing a phone or tablet runs in the Recording Agent, so its setup is
-  // offered even where this controller opens a browser itself.
-  const [deviceAgentSetup, setDeviceAgentSetup] = useState(false);
   const [bridgeToken, setBridgeToken] = useState(initialBridgePairingToken);
   const [bridgeTokenRevealed, setBridgeTokenRevealed] = useState(false);
   const [bridgePairing, setBridgePairing] = useState(false);
@@ -896,6 +952,9 @@ export default function RecordingStudio({
   const convertTask = useAsyncTask<RecorderImportResult>();
   const convertResultRef = useRef<HTMLDivElement | null>(null);
   const salesforceTask = useAsyncTask<SalesforceImportResult>();
+  const [handedOffLane, setHandedOffLane] = useState<
+    "converted" | "salesforce" | null
+  >(null);
   const convertedCredentialReviewRef = useRef<SecretBindingReviewHandle | null>(
     null,
   );
@@ -1167,6 +1226,8 @@ export default function RecordingStudio({
     convertedCredentialActionInProgress ||
     salesforceCredentialActionInProgress ||
     browserPanelOperationBusy;
+  const operationBusyRef = useRef(operationBusy);
+  operationBusyRef.current = operationBusy;
   useEffect(() => {
     onOperationBusyChange?.(operationBusy);
     return () => onOperationBusyChange?.(false);
@@ -1220,17 +1281,36 @@ export default function RecordingStudio({
   }, [activeSession]);
 
   // Leave the HTTP proxy method once the controller says this browser cannot
-  // use it, unless a live proxy recording needs it to be stopped. Earlier
-  // proxy recordings stay in Recent recordings, which every method shows.
+  // use it, unless a live proxy recording, pending deep-link restore, or proxy
+  // review is active. Earlier proxy recordings stay in Recent recordings.
   useEffect(() => {
     if (
       proxyAvailability?.available === false &&
       !activeSession &&
+      !selectedSession &&
+      !convertTask.value &&
+      !salesforceTask.value &&
+      !convertTask.pending &&
+      !salesforceTask.pending &&
+      !pendingRestoreRef.current &&
+      !(method === "proxy" && normalizedPropSessionId) &&
       recordingMode === "proxy"
     ) {
       setRecordingMode("browser", false);
     }
-  }, [activeSession, proxyAvailability?.available, recordingMode, setRecordingMode]);
+  }, [
+    activeSession,
+    convertTask.pending,
+    convertTask.value,
+    method,
+    normalizedPropSessionId,
+    proxyAvailability?.available,
+    recordingMode,
+    salesforceTask.pending,
+    salesforceTask.value,
+    selectedSession,
+    setRecordingMode,
+  ]);
 
   // A proxy recording that stays empty suggests the browser is not sending
   // its traffic through the proxy; say so once it has been quiet a while.
@@ -1627,6 +1707,7 @@ export default function RecordingStudio({
         const recorderStatus = statusRes as RecorderStatus;
         const loadedSessions = listRes.sessions || [];
         setSessions(loadedSessions);
+        setProxySessionsLoadedScope(scope.recorderRequestScope);
         if (!proxySetupInitializedRef.current) {
           proxySetupInitializedRef.current = true;
           if (!proxySetupUserToggledRef.current) {
@@ -1778,10 +1859,15 @@ export default function RecordingStudio({
     if (browserOptionsOpen) void refreshStorageStates();
   }, [browserOptionsOpen, refreshStorageStates]);
 
+  const hasMountedScopeResetRef = useRef(false);
   useLayoutEffect(() => {
     const recorderEndpointChanged =
       previousRecorderRequestScopeRef.current !== recorderRequestScope;
     previousRecorderRequestScopeRef.current = recorderRequestScope;
+    if (!hasMountedScopeResetRef.current) {
+      hasMountedScopeResetRef.current = true;
+      return;
+    }
     sourceSecretSessions.clear("converted");
     sourceSecretSessions.clear("salesforce");
     if (feedbackTimerRef.current !== null) {
@@ -1789,10 +1875,19 @@ export default function RecordingStudio({
       feedbackTimerRef.current = null;
     }
     setSessions([]);
+    setProxySessionsLoadedScope(null);
     setActiveSession(null);
     clearSelection();
     setBrowserSessions([]);
     setBrowserPanelSessionId(null);
+    setBrowserPanelState(null);
+    restoredBrowserSessionRef.current = null;
+    pendingRestoreRef.current = null;
+    clearedStaleSessionRef.current = null;
+    restoreRequestIdRef.current += 1;
+    setDeviceCaptureStage("setup");
+    setBrowserInitialSection("actions");
+    setBrowserIncludeHosts("");
     setStorageStates([]);
     setStorageStatesListed(null);
     setBrowserStorageState("");
@@ -1863,6 +1958,7 @@ export default function RecordingStudio({
     advanceSalesforceReviewGeneration();
     resetConvertTask();
     resetSalesforceTask();
+    setHandedOffLane(null);
     convertedSourceRecordingSessionIDRef.current = null;
     convertedBatchSaveOperationRef.current = null;
     salesforceBatchSaveOperationRef.current = null;
@@ -1887,6 +1983,12 @@ export default function RecordingStudio({
     updateSavedSalesforceGeneration,
     updateSavedSalesforceRecord,
   ]);
+
+  useEffect(() => {
+    if (!api.browserRecorderBridge) {
+      setDeviceCaptureStage("setup");
+    }
+  }, [api.browserRecorderBridge]);
 
   useEffect(() => {
     void refresh();
@@ -2079,9 +2181,7 @@ export default function RecordingStudio({
   }, [pairedAgentOrigin, verifyBrowserRecorderBridgeAgent, getHealth]);
 
   const handleDisconnectBridge = () => {
-    setDeviceAgentSetup(false);
     const leave = () => {
-      setDeviceAgentSetup(false);
       setBridgeStatusTone("info");
       setBridgeStatus("");
       showFeedback("Disconnected from the Recording Agent");
@@ -2110,6 +2210,7 @@ export default function RecordingStudio({
     browserStartScopeRef.current = sourceRecorderScope;
     setBrowserStartInProgress(true);
     try {
+      const browserIncludeHostList = parseHostList(browserIncludeHosts);
       const res = await api.startBrowserRecording({
         name: browserName.trim() || "Browser Recording",
         start_url: startURL,
@@ -2123,6 +2224,12 @@ export default function RecordingStudio({
         storage_state_path: browserStorageState.trim() || undefined,
         sidebar: browserSidebar,
         capture_hovers: browserCaptureHovers,
+        ...(browserInitialSection !== "actions"
+          ? { section: browserInitialSection }
+          : {}),
+        ...(browserIncludeHostList.length > 0
+          ? { include_hosts: browserIncludeHostList }
+          : {}),
         exclude_hosts: browserExcludeHosts.trim()
           ? browserExcludeHosts
               .split(",")
@@ -2132,6 +2239,12 @@ export default function RecordingStudio({
       });
       if (refreshScopeRef.current !== sourceRecorderScope) return;
       const sessionId = res.session.id;
+      restoredBrowserSessionRef.current = null;
+      setBrowserPanelState({
+        sessionId,
+        status: res.session.status,
+        loadError: "",
+      });
       setBrowserPanelSessionId(sessionId);
       // The recorded page carries its own control bar and this studio docks
       // the full panel below, so no companion window is opened.
@@ -2156,6 +2269,12 @@ export default function RecordingStudio({
     // The control panel lives on the browser method's card; opening one is
     // not a choice of method to remember.
     setRecordingMode("browser", false);
+    restoredBrowserSessionRef.current = null;
+    setBrowserPanelState({
+      sessionId: session.id,
+      status: session.status,
+      loadError: "",
+    });
     setBrowserPanelSessionId(session.id);
     showFeedback(
       activeSession
@@ -2394,8 +2513,17 @@ export default function RecordingStudio({
     }));
   }, []);
 
-  const handleSelectSession = (session: RecordingSession) =>
-    selectSession(session, (id) => api.getRecording(id, { includeRequests: true }));
+  const handleSelectSession = (session: RecordingSession) => {
+    if (recordingModeRef.current !== "proxy") {
+      setRecordingMode("proxy", false);
+      if (selectedSession?.id === session.id) {
+        return Promise.resolve();
+      }
+    }
+    return selectSession(session, (id) =>
+      api.getRecording(id, { includeRequests: true }),
+    );
+  };
 
   const handleToggleRequestExcluded = async (
     session: RecordingSession,
@@ -2442,6 +2570,12 @@ export default function RecordingStudio({
 
   const runRecordingConversion = useCallback(
     async (session: RecordingSession) => {
+      if (recordingModeRef.current !== "proxy") {
+        setRecordingMode("proxy", false);
+      }
+      setHandedOffLane((current) =>
+        current === "converted" ? null : current,
+      );
       const sourceGeneration = advanceConvertedReviewGeneration();
       const sourceScope = refreshScopeRef.current;
       const sourceProjectId = sourceScope.projectId;
@@ -2540,6 +2674,7 @@ export default function RecordingStudio({
       updateSavedConvertedGeneration,
       updateSavedConvertedRecord,
       updateSavedProxyScriptName,
+      setRecordingMode,
     ],
   );
 
@@ -2592,6 +2727,12 @@ export default function RecordingStudio({
   };
 
   const handleReviewSalesforceSession = async (session: RecordingSession) => {
+    if (recordingModeRef.current !== "proxy") {
+      setRecordingMode("proxy", false);
+    }
+    setHandedOffLane((current) =>
+      current === "salesforce" ? null : current,
+    );
     const sourceGeneration = advanceSalesforceReviewGeneration();
     const sourceScope = refreshScopeRef.current;
     const sourceProjectId = sourceScope.projectId;
@@ -3212,6 +3353,10 @@ export default function RecordingStudio({
       const prepared = await prepareConvertedScript(startDiscardEpoch);
       if (prepared && requestIsCurrent()) {
         const named = applyProxyNameToScript(prepared);
+        const convertedScriptCount = result?.scripts?.length
+          ? result.scripts.length
+          : 1;
+        const hasCompanionConvertedScripts = convertedScriptCount > 1;
         const otherStillDirty =
           isSalesforceDraftStillDirty() ||
           (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
@@ -3221,8 +3366,13 @@ export default function RecordingStudio({
               resetSelectedRequestDraft();
             }
             const stillDirty =
-              isSalesforceDraftStillDirty() || requestDraftDirtyRef.current;
+              isSalesforceDraftStillDirty() ||
+              requestDraftDirtyRef.current ||
+              hasCompanionConvertedScripts;
             studioDirtyLiveRef.current = stillDirty;
+            if (!hasCompanionConvertedScripts) {
+              setHandedOffLane("converted");
+            }
             if (!stillDirty) {
               navigationGuardRunner.markClean("RecordingStudio");
             }
@@ -3837,6 +3987,10 @@ export default function RecordingStudio({
       if (!requestIsCurrent()) return;
       const script = await prepareSalesforceScript(startDiscardEpoch);
       if (script && requestIsCurrent()) {
+        const salesforceScriptCount = result?.scripts?.length
+          ? result.scripts.length
+          : 1;
+        const hasCompanionSalesforceScripts = salesforceScriptCount > 1;
         const otherStillDirty =
           isConvertedDraftStillDirty() ||
           (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
@@ -3846,8 +4000,13 @@ export default function RecordingStudio({
               resetSelectedRequestDraft();
             }
             const stillDirty =
-              isConvertedDraftStillDirty() || requestDraftDirtyRef.current;
+              isConvertedDraftStillDirty() ||
+              requestDraftDirtyRef.current ||
+              hasCompanionSalesforceScripts;
             studioDirtyLiveRef.current = stillDirty;
+            if (!hasCompanionSalesforceScripts) {
+              setHandedOffLane("salesforce");
+            }
             if (!stillDirty) {
               navigationGuardRunner.markClean("RecordingStudio");
             }
@@ -4486,6 +4645,7 @@ export default function RecordingStudio({
     updateSavedSalesforceGeneration,
     updateSavedSalesforceRecord,
   ]);
+
   const convertedResultUnsaved = Boolean(
     convertResult &&
       !convertedStoredScript &&
@@ -4501,7 +4661,15 @@ export default function RecordingStudio({
   );
   const studioHasUnsavedWork =
     convertedResultUnsaved || salesforceResultUnsaved || requestDraftDirty;
-  studioDirtyLiveRef.current = studioHasUnsavedWork;
+  const effectiveConvertedResultUnsaved =
+    convertedResultUnsaved && !(hidden && handedOffLane === "converted");
+  const effectiveSalesforceResultUnsaved =
+    salesforceResultUnsaved && !(hidden && handedOffLane === "salesforce");
+  const effectiveStudioHasUnsavedWork =
+    effectiveConvertedResultUnsaved ||
+    effectiveSalesforceResultUnsaved ||
+    requestDraftDirty;
+  studioDirtyLiveRef.current = effectiveStudioHasUnsavedWork;
   const discardStudioUnsavedWork = useCallback(() => {
     discardEpochRef.current += 1;
     convertedSaveInFlightRef.current = null;
@@ -4511,6 +4679,7 @@ export default function RecordingStudio({
     salesforceCredentialActionTokenRef.current += 1;
     salesforceCredentialActionInFlightRef.current = null;
     if (studioActiveRef.current) {
+      setHandedOffLane(null);
       setConvertedSaveInProgress(false);
       setSalesforceSaveInProgress(false);
       setConvertedCredentialActionInProgress(false);
@@ -4651,10 +4820,11 @@ export default function RecordingStudio({
     updateSavedSalesforceGeneration,
     updateSavedSalesforceRecord,
   ]);
+
   useUnsavedWorkGuard(
     "RecordingStudio",
     "Recording review",
-    studioHasUnsavedWork,
+    effectiveStudioHasUnsavedWork,
     discardStudioUnsavedWork,
     () => studioDirtyLiveRef.current,
   );
@@ -4669,6 +4839,521 @@ export default function RecordingStudio({
     sourceSecretSessions.clear();
     onClose?.();
   };
+
+  const handleBrowserSessionStateChange = useCallback(
+    (next: {
+      sessionId: string;
+      status: BrowserRecorderSession["status"] | null;
+      loadError: string;
+    }) => {
+      setBrowserPanelState((previous) =>
+        previous?.sessionId === next.sessionId &&
+        previous.status === next.status &&
+        previous.loadError === next.loadError
+          ? previous
+          : next,
+      );
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!browserPanelSessionId) return;
+    if (
+      browserPanelState?.sessionId === browserPanelSessionId &&
+      browserPanelState.status !== null
+    ) {
+      restoredBrowserSessionRef.current = null;
+      return;
+    }
+    if (
+      browserPanelState?.sessionId === browserPanelSessionId &&
+      browserPanelState.loadError &&
+      browserPanelState.status === null &&
+      restoredBrowserSessionRef.current === browserPanelSessionId
+    ) {
+      restoredBrowserSessionRef.current = null;
+      setBrowserPanelSessionId(null);
+      setBrowserPanelState(null);
+      showFeedback(browserPanelState.loadError, "error");
+    }
+  }, [browserPanelSessionId, browserPanelState, showFeedback]);
+
+  const browserPanelSessionIdRef = useRef<string | null>(browserPanelSessionId);
+  browserPanelSessionIdRef.current = browserPanelSessionId;
+  const selectedSessionIdRef = useRef<string | null>(selectedSession?.id ?? null);
+  selectedSessionIdRef.current = selectedSession?.id ?? null;
+
+  useEffect(() => {
+    const prevPropMethod = prevPropMethodRef.current;
+    prevPropMethodRef.current = recordingMode;
+    if (normalizedPropSessionId === prevPropSessionRef.current) return;
+    prevPropSessionRef.current = normalizedPropSessionId;
+    restoreRequestIdRef.current += 1;
+    if (normalizedPropSessionId === lastReportedSessionRef.current) return;
+    if (!normalizedPropSessionId) {
+      const pendingRestoreSessionId =
+        pendingRestoreRef.current?.method === "proxy"
+          ? pendingRestoreRef.current.sessionId
+          : null;
+      clearedStaleSessionRef.current =
+        recordingMode === "browser"
+          ? browserPanelSessionIdRef.current
+          : recordingMode === "proxy" && !activeSessionRef.current
+            ? selectedSessionIdRef.current || pendingRestoreSessionId
+            : null;
+      pendingRestoreRef.current = null;
+      restoredBrowserSessionRef.current = null;
+      lastReportedSessionRef.current = null;
+      if (recordingMode === "browser" || prevPropMethod === "browser") {
+        setBrowserPanelSessionId(null);
+        setBrowserPanelState(null);
+      }
+      if (recordingMode === "proxy" || prevPropMethod === "proxy") {
+        discardStudioUnsavedWork();
+        navigationGuardRunner.markClean("RecordingStudio");
+        clearSelection();
+        resetConvertTask();
+        resetSalesforceTask();
+        sourceSecretSessions.clear("converted");
+        sourceSecretSessions.clear("salesforce");
+      }
+      return;
+    }
+    if (recordingMode === "browser") {
+      restoredBrowserSessionRef.current = normalizedPropSessionId;
+      setBrowserPanelSessionId(normalizedPropSessionId);
+    } else if (recordingMode === "proxy") {
+      pendingRestoreRef.current = {
+        method: "proxy",
+        sessionId: normalizedPropSessionId,
+        inFlight: false,
+      };
+    }
+  }, [
+    clearSelection,
+    discardStudioUnsavedWork,
+    navigationGuardRunner,
+    normalizedPropSessionId,
+    recordingMode,
+    resetConvertTask,
+    resetSalesforceTask,
+    sourceSecretSessions,
+  ]);
+
+  useEffect(() => {
+    if (recordingMode !== "proxy" && pendingRestoreRef.current?.method === "proxy") {
+      pendingRestoreRef.current = null;
+      restoreRequestIdRef.current += 1;
+    }
+  }, [recordingMode]);
+
+  useEffect(() => {
+    const pending = pendingRestoreRef.current;
+    if (!pending || pending.method !== "proxy" || pending.inFlight) return;
+    if (recordingMode !== "proxy") return;
+    if (proxySessionsLoadedScope !== recorderRequestScope) return;
+    if (
+      activeSession?.id === pending.sessionId ||
+      selectedSession?.id === pending.sessionId
+    ) {
+      pendingRestoreRef.current = null;
+      return;
+    }
+    const match = sessions.find((s) => s.id === pending.sessionId);
+    if (match) {
+      pendingRestoreRef.current = null;
+      void selectSession(match, (id) =>
+        api.getRecording(id, { includeRequests: true }),
+      );
+      return;
+    }
+    pending.inFlight = true;
+    const targetId = pending.sessionId;
+    const scope = refreshScopeRef.current;
+    const restoreId = ++restoreRequestIdRef.current;
+    const isStillWanted = () =>
+      refreshScopeRef.current === scope &&
+      restoreRequestIdRef.current === restoreId &&
+      recordingModeRef.current === "proxy" &&
+      normalizedPropSessionRef.current === targetId;
+    void api
+      .getRecording(targetId, { includeRequests: true })
+      .then((session) => {
+        if (pendingRestoreRef.current?.sessionId === targetId) {
+          pendingRestoreRef.current = null;
+        }
+        if (!isStillWanted()) return;
+        void selectSession(session, () => Promise.resolve(session));
+      })
+      .catch((err: unknown) => {
+        if (pendingRestoreRef.current?.sessionId === targetId) {
+          pendingRestoreRef.current = null;
+        }
+        if (!isStillWanted()) return;
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : "Recording session not found";
+        showFeedback(message, "error");
+        lastReportedSessionRef.current = null;
+        onSessionChange?.(null);
+      });
+  }, [
+    activeSession?.id,
+    api,
+    onSessionChange,
+    proxySessionsLoadedScope,
+    recorderRequestScope,
+    recordingMode,
+    selectSession,
+    selectedSession?.id,
+    sessions,
+    showFeedback,
+  ]);
+
+  const activeMethodSessionId: string | null =
+    recordingMode === "browser"
+      ? browserPanelSessionId
+      : recordingMode === "proxy"
+        ? activeSession?.id ||
+          selectedSession?.id ||
+          (pendingRestoreRef.current?.method === "proxy"
+            ? pendingRestoreRef.current.sessionId
+            : null)
+        : null;
+  useEffect(() => {
+    const staleClearedId = clearedStaleSessionRef.current;
+    clearedStaleSessionRef.current = null;
+    if (staleClearedId && activeMethodSessionId === staleClearedId) {
+      return;
+    }
+    if (!onSessionChange) return;
+    if (lastReportedSessionRef.current === activeMethodSessionId) return;
+    lastReportedSessionRef.current = activeMethodSessionId;
+    onSessionChange(activeMethodSessionId);
+  }, [activeMethodSessionId, onSessionChange]);
+
+  const activeBrowserSummary = browserPanelSessionId
+    ? browserSessions.find((s) => s.id === browserPanelSessionId) || null
+    : null;
+  const browserLiveStatus =
+    browserPanelState?.sessionId === browserPanelSessionId
+      ? browserPanelState.status
+      : (activeBrowserSummary?.status ?? null);
+  const browserStage: "setup" | "capture" | "review" = browserPanelSessionId
+    ? browserLiveStatus === "recording" ||
+      browserLiveStatus === "paused" ||
+      browserLiveStatus === "stopping"
+      ? "capture"
+      : "review"
+    : "setup";
+  const proxyStage: "setup" | "capture" | "review" = activeSession
+    ? "capture"
+    : selectedSession || convertTask.value || salesforceTask.value
+      ? "review"
+      : "setup";
+  const stage: "setup" | "capture" | "review" =
+    recordingMode === "browser"
+      ? browserStage
+      : recordingMode === "proxy"
+        ? proxyStage
+        : deviceCaptureStage;
+  const stageHeadingText =
+    stage === "capture"
+      ? recordingMode === "proxy"
+        ? "Live proxy capture"
+        : recordingMode === "device"
+          ? "Live device capture"
+          : "Live browser capture"
+      : stage === "review"
+        ? recordingMode === "proxy"
+          ? "Review proxy recording"
+          : recordingMode === "device"
+            ? "Review device capture"
+            : "Review recorded script"
+        : recordingMode === "proxy"
+          ? "Set up HTTP proxy recording"
+          : recordingMode === "device"
+            ? "Set up device capture"
+            : "Set up browser recording";
+  const stageHeadingRef = useRef<HTMLHeadingElement>(null);
+  const prevStageRef = useRef(stage);
+  const [stageAnnouncement, setStageAnnouncement] = useState("");
+  useEffect(() => {
+    const prevStage = prevStageRef.current;
+    prevStageRef.current = stage;
+    if (hidden || prevStage === stage) return;
+    stageHeadingRef.current?.focus();
+    setStageAnnouncement(`${stageHeadingText}.`);
+  }, [hidden, stage, stageHeadingText]);
+
+  const prevStudioHiddenRef = useRef(hidden);
+  useLayoutEffect(() => {
+    const wasHidden = prevStudioHiddenRef.current;
+    prevStudioHiddenRef.current = hidden;
+    if (wasHidden && !hidden) {
+      setHandedOffLane(null);
+      studioDirtyLiveRef.current = studioHasUnsavedWork;
+      setImportDraftExpiryGeneration((current) => current + 1);
+      stageHeadingRef.current?.focus();
+    }
+  }, [hidden, studioHasUnsavedWork]);
+
+  const handleDiscardProxyReview = async () => {
+    if (operationBusyRef.current || operationBusy) return;
+    if (
+      !(await confirmAction(
+        "Discard unsaved review changes and close this recording?",
+        {
+          title: "Discard recording",
+          confirmLabel: "Discard recording",
+          destructive: true,
+        },
+      ))
+    ) {
+      return;
+    }
+    if (operationBusyRef.current) return;
+    setHandedOffLane(null);
+    discardStudioUnsavedWork();
+    navigationGuardRunner.markClean("RecordingStudio");
+    clearSelection();
+    resetConvertTask();
+    resetSalesforceTask();
+    sourceSecretSessions.clear("converted");
+    sourceSecretSessions.clear("salesforce");
+    lastReportedSessionRef.current = null;
+    onSessionChange?.(null);
+    showFeedback("Recording review discarded.");
+  };
+
+  const renderBridgePairingPanel = (forDevice: boolean) => (
+    <div
+      className="rec-bridge-panel"
+      data-testid="browser-recorder-bridge-panel"
+    >
+      <div className="rec-bridge-panel-header">
+        <div className="rec-browser-unavailable-title">
+          {forDevice
+            ? "Pair the Recording Agent"
+            : browserInstallOffered
+              ? "Or record from your workstation"
+              : "Record from your workstation"}
+        </div>
+      </div>
+      <p className="rec-bridge-lead">
+        {forDevice
+          ? "To capture a phone or tablet, run the APEX Load Recording Agent on a computer on the device's network."
+          : api.browserRecorderBridge
+            ? "If the agent is not running, run the command again on your computer; then connect to the Recording Agent."
+            : browserInstallOffered
+              ? "The browser opens on your computer instead, through the APEX Load Recording Agent."
+              : "This controller can't open a browser for you, so the browser opens on your computer instead, through the APEX Load Recording Agent."}
+      </p>
+      <div className="rec-bridge-steps">
+        <div className="rec-bridge-step">
+          <div className="rec-bridge-step-number">1</div>
+          <div className="rec-bridge-step-content">
+            <div className="rec-bridge-step-title">
+              Download the Recording Agent
+            </div>
+            {agentDownload.managed && (
+              <div className="rec-form-row rec-agent-platform-row">
+                <label className="rec-label" htmlFor="rec-agent-platform">
+                  Platform
+                </label>
+                <select
+                  id="rec-agent-platform"
+                  className="rec-input"
+                  value={recordingAgentPlatform}
+                  onChange={(event) =>
+                    setRecordingAgentPlatform(event.target.value)
+                  }
+                  aria-label="Recording Agent platform"
+                >
+                  <option value="">
+                    {recordingAgentPlatformDetecting
+                      ? "Detecting platform…"
+                      : "Choose platform"}
+                  </option>
+                  {CLIENT_DOWNLOAD_PLATFORMS.map((platform) => (
+                    <option key={platform.value} value={platform.value}>
+                      {platform.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {agentDownload.managed && recordingAgentIntelMac && (
+              <div
+                className="rec-bridge-install-note"
+                data-testid="recording-agent-intel-mac"
+              >
+                {INTEL_MAC_UNSUPPORTED}
+              </div>
+            )}
+            <div className="rec-bridge-install-note">
+              <a
+                href={agentDownloadHref}
+                target="_blank"
+                rel="noreferrer"
+                data-desktop-managed-resource={
+                  agentDownload.managed ? "true" : undefined
+                }
+                onClick={(event) =>
+                  handleDownloadRecordingAgent(event, agentDownload.managed)
+                }
+              >
+                Download the APEX Load Recording Agent
+                {agentDownload.managed && recordingAgentPlatform
+                  ? ` for ${platformLabel(recordingAgentPlatform)}`
+                  : ""}
+              </a>
+            </div>
+            {agentDownload.managed && (
+              <div className="rec-bridge-help">
+                {recordingAgentChecksum?.sha256 ? (
+                  <>
+                    SHA-256 <code>{recordingAgentChecksum.sha256}</code>
+                    {recordingAgentChecksum.filename ? (
+                      <>
+                        {" "}
+                        for <code>{recordingAgentChecksum.filename}</code>
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  recordingAgentChecksumStatus ||
+                  (recordingAgentPlatform
+                    ? "SHA-256 will appear when the package manifest is staged."
+                    : "Choose a platform to show the package SHA-256.")
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="rec-bridge-step">
+          <div className="rec-bridge-step-number">2</div>
+          <div className="rec-bridge-step-content">
+            <div className="rec-bridge-step-title">Run the local command</div>
+            <div className="rec-bridge-step-desc">
+              Paste this command into Terminal (PowerShell on Windows), in the
+              folder you extracted the agent into.
+            </div>
+            <div
+              className="rec-bridge-terminal"
+              data-testid="browser-recorder-bridge-terminal"
+            >
+              <div className="rec-bridge-terminal-header">
+                <span>Local terminal command</span>
+                <span>Token entered at prompt</span>
+              </div>
+              <div className="rec-bridge-command-row">
+                <span className="rec-terminal-prompt">$</span>
+                <code
+                  className="rec-command"
+                  data-testid="browser-recorder-bridge-command"
+                >
+                  {bridgeCommand}
+                </code>
+              </div>
+              <div className="rec-bridge-command-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleCopyBridgeCommand}
+                >
+                  Copy terminal command
+                </button>
+                <button
+                  type="button"
+                  className="rec-inline-action"
+                  onClick={handleRegenerateBridgeToken}
+                >
+                  Regenerate token
+                </button>
+              </div>
+            </div>
+            <div className="rec-bridge-help">
+              When the agent asks, paste this pairing token. It is not included
+              in the command or process arguments.
+            </div>
+            <div className="rec-bridge-command-row">
+              <span className="rec-terminal-prompt">#</span>
+              {/* Masked so screen shares and recordings do not capture it. */}
+              <code
+                className="rec-command"
+                data-testid="browser-recorder-bridge-token"
+              >
+                {bridgeTokenRevealed ? (
+                  bridgeToken
+                ) : (
+                  <>
+                    <span aria-hidden="true">
+                      {"•".repeat(Math.min(Math.max(bridgeToken.length, 8), 32))}
+                    </span>
+                    <span className="sr-only">Pairing token hidden</span>
+                  </>
+                )}
+              </code>
+            </div>
+            <div className="rec-bridge-command-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleCopyBridgeToken}
+              >
+                Copy pairing token
+              </button>
+              <button
+                type="button"
+                className="rec-inline-action"
+                aria-pressed={bridgeTokenRevealed}
+                onClick={() => setBridgeTokenRevealed((revealed) => !revealed)}
+              >
+                {bridgeTokenRevealed ? "Hide token" : "Show token"}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="rec-bridge-step">
+          <div className="rec-bridge-step-number">3</div>
+          <div className="rec-bridge-step-content">
+            <div className="rec-bridge-step-title">Connect to the agent</div>
+            <label className="rec-form-row">
+              <span className="rec-label">Agent address</span>
+              <input
+                className="rec-input"
+                value={bridgeOrigin}
+                onChange={(e) => setBridgeOrigin(e.target.value)}
+                placeholder="http://127.0.0.1:27777"
+              />
+            </label>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={handleConnectBridge}
+              disabled={bridgeVerifying || bridgePairing}
+            >
+              {bridgeVerifying
+                ? "Checking the agent…"
+                : bridgePairing
+                  ? "Connecting…"
+                  : "Connect"}
+            </button>
+          </div>
+        </div>
+      </div>
+      {bridgeStatus && (
+        <div
+          className={`rec-bridge-status ${bridgeStatusTone}`}
+          role={bridgeStatusTone === "error" ? "alert" : "status"}
+        >
+          {bridgeStatus}
+        </div>
+      )}
+    </div>
+  );
 
   const handleBack = () => {
     if (!onClose) return;
@@ -4737,18 +5422,20 @@ export default function RecordingStudio({
         </div>
       )}
 
-      {proxyCanRecord ? (
-        <PageViewToggle
-          value={recordingMode}
-          ariaLabel="Recording method"
-          className="rec-mode-picker script-page-toggle"
-          onChange={(value) => setRecordingMode(value)}
-          options={[
-            { value: "browser", label: "Browser actions" },
-            { value: "proxy", label: "HTTP proxy (advanced)" },
-          ]}
-        />
-      ) : proxyUnavailableNote ? (
+      <PageViewToggle
+        value={recordingMode}
+        ariaLabel="Recording method"
+        className="rec-mode-picker script-page-toggle"
+        onChange={(value) => setRecordingMode(value)}
+        options={[
+          { value: "browser", label: "Browser actions" },
+          ...(proxyCanRecord
+            ? [{ value: "proxy" as const, label: "HTTP proxy (advanced)" }]
+            : []),
+          { value: "device", label: "Phone or tablet" },
+        ]}
+      />
+      {!proxyCanRecord && proxyUnavailableNote && (
         <div className="rec-method-note" data-testid="recording-proxy-unavailable">
           <p>{proxyUnavailableNote.summary}</p>
           {proxyUnavailableNote.details && (
@@ -4758,11 +5445,55 @@ export default function RecordingStudio({
             </details>
           )}
         </div>
-      ) : null}
+      )}
+      <div
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="recording-stage-announcement"
+      >
+        {stageAnnouncement}
+      </div>
+      <div className="rec-stage-bar" data-testid="recording-stage-bar">
+        <ol className="rec-stage-stepper" aria-label="Recording progress">
+          {([
+            { id: "setup", label: "Setup" },
+            { id: "capture", label: "Capture" },
+            { id: "review", label: "Review" },
+          ] as const).map((step) => (
+            <li
+              key={step.id}
+              className={`rec-stage-step${stage === step.id ? " is-active" : ""}`}
+              aria-current={stage === step.id ? "step" : undefined}
+            >
+              {step.label}
+            </li>
+          ))}
+        </ol>
+        <div className="rec-stage-header">
+          <h2 className="rec-stage-heading" tabIndex={-1} ref={stageHeadingRef}>
+            {stageHeadingText}
+          </h2>
+          {recordingMode === "proxy" && stage === "review" && (
+            <button
+              type="button"
+              className="rec-inline-action"
+              disabled={operationBusy}
+              onClick={() => {
+                void handleDiscardProxyReview();
+              }}
+            >
+              Discard recording
+            </button>
+          )}
+        </div>
+      </div>
       <RecordingProfilesCard
         projectId={activeProject?.id}
         selectedId={recordingProfileId}
         onSelect={selectRecordingProfile}
+        hidden={Boolean(hidden) || stage === "capture"}
       />
       <div className="rec-recorder-options-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
         <div className="rec-controls-card rec-browser-launcher" hidden={recordingMode !== 'browser'}>
@@ -4774,15 +5505,28 @@ export default function RecordingStudio({
             <BrowserRecorderControlPanel
               destinationControl={destinationInBrowserPanel ? destinationControl : undefined}
               sessionId={browserPanelSessionId}
+              hidden={Boolean(hidden) || recordingMode !== "browser"}
               recordingProfileId={recordingProfileId || undefined}
               recordingProfileHTTPScriptLevel={recordingProfileLevel}
               folderId={folderId}
               onImported={onImported}
               onEdit={onEdit}
+              onSessionStateChange={handleBrowserSessionStateChange}
               onOperationBusyChange={setBrowserPanelOperationBusy}
+              onDiscard={() => {
+                setBrowserPanelOperationBusy(false);
+                setBrowserPanelSessionId(null);
+                setBrowserPanelState(null);
+                restoredBrowserSessionRef.current = null;
+                lastReportedSessionRef.current = null;
+                onSessionChange?.(null);
+                showFeedback("Recording review discarded.");
+              }}
               onDismiss={() => {
                 setBrowserPanelOperationBusy(false);
                 setBrowserPanelSessionId(null);
+                setBrowserPanelState(null);
+                restoredBrowserSessionRef.current = null;
                 refresh();
               }}
             />
@@ -4791,7 +5535,7 @@ export default function RecordingStudio({
             <p className="rec-browser-note" role="status">
               Checking how this controller can record…
             </p>
-          ) : !browserAvailability.available || (deviceAgentSetup && !api.browserRecorderBridge) ? (
+          ) : !browserAvailability.available ? (
             <div
               className="rec-browser-workstation"
               data-testid="browser-recorder-unavailable"
@@ -4833,249 +5577,7 @@ export default function RecordingStudio({
                   {browserUnavailableReason}
                 </div>
               )}
-              <div
-                className="rec-bridge-panel"
-                data-testid="browser-recorder-bridge-panel"
-              >
-                <div className="rec-bridge-panel-header">
-                  <div className="rec-browser-unavailable-title">
-                    {browserInstallOffered
-                      ? "Or record from your workstation"
-                      : "Record from your workstation"}
-                  </div>
-                  {browserAvailability.available && deviceAgentSetup && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setDeviceAgentSetup(false)}
-                    >
-                      Back to local browser recording
-                    </button>
-                  )}
-                </div>
-                <p className="rec-bridge-lead">
-                  {api.browserRecorderBridge
-                    ? "If the agent is not running, run the command again on your computer; then connect to the Recording Agent."
-                    : browserAvailability.available
-                      ? "To capture a phone or tablet, run the APEX Load Recording Agent on a computer on the device's network."
-                      : browserInstallOffered
-                      ? "The browser opens on your computer instead, through the APEX Load Recording Agent."
-                      : "This controller can't open a browser for you, so the browser opens on your computer instead, through the APEX Load Recording Agent."}
-                </p>
-                <div className="rec-bridge-steps">
-                  <div className="rec-bridge-step">
-                    <div className="rec-bridge-step-number">1</div>
-                    <div className="rec-bridge-step-content">
-                      <div className="rec-bridge-step-title">
-                        Download the Recording Agent
-                      </div>
-                      {agentDownload.managed && (
-                        <div className="rec-form-row rec-agent-platform-row">
-                          <label className="rec-label" htmlFor="rec-agent-platform">
-                            Platform
-                          </label>
-                          <select
-                            id="rec-agent-platform"
-                            className="rec-input"
-                            value={recordingAgentPlatform}
-                            onChange={(event) =>
-                              setRecordingAgentPlatform(event.target.value)
-                            }
-                            aria-label="Recording Agent platform"
-                          >
-                            <option value="">
-                              {recordingAgentPlatformDetecting
-                                ? "Detecting platform…"
-                                : "Choose platform"}
-                            </option>
-                            {CLIENT_DOWNLOAD_PLATFORMS.map((platform) => (
-                              <option
-                                key={platform.value}
-                                value={platform.value}
-                              >
-                                {platform.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                      {agentDownload.managed && recordingAgentIntelMac && (
-                        <div
-                          className="rec-bridge-install-note"
-                          data-testid="recording-agent-intel-mac"
-                        >
-                          {INTEL_MAC_UNSUPPORTED}
-                        </div>
-                      )}
-                      <div className="rec-bridge-install-note">
-                        <a
-                          href={agentDownloadHref}
-                          target="_blank"
-                          rel="noreferrer"
-                          data-desktop-managed-resource={
-                            agentDownload.managed ? "true" : undefined
-                          }
-                          onClick={(event) =>
-                            handleDownloadRecordingAgent(
-                              event,
-                              agentDownload.managed,
-                            )
-                          }
-                        >
-                          Download the APEX Load Recording Agent
-                          {agentDownload.managed && recordingAgentPlatform
-                            ? ` for ${platformLabel(recordingAgentPlatform)}`
-                            : ""}
-                        </a>
-                      </div>
-                      {agentDownload.managed && (
-                        <div className="rec-bridge-help">
-                          {recordingAgentChecksum?.sha256 ? (
-                            <>
-                              SHA-256{" "}
-                              <code>{recordingAgentChecksum.sha256}</code>
-                              {recordingAgentChecksum.filename ? (
-                                <>
-                                  {" "}
-                                  for{" "}
-                                  <code>{recordingAgentChecksum.filename}</code>
-                                </>
-                              ) : null}
-                            </>
-                          ) : (
-                            recordingAgentChecksumStatus ||
-                            (recordingAgentPlatform
-                              ? "SHA-256 will appear when the package manifest is staged."
-                              : "Choose a platform to show the package SHA-256.")
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="rec-bridge-step">
-                    <div className="rec-bridge-step-number">2</div>
-                    <div className="rec-bridge-step-content">
-                      <div className="rec-bridge-step-title">
-                        Run the local command
-                      </div>
-                      <div className="rec-bridge-step-desc">
-                        Paste this command into Terminal (PowerShell on
-                        Windows), in the folder you extracted the agent into.
-                      </div>
-                      <div
-                        className="rec-bridge-terminal"
-                        data-testid="browser-recorder-bridge-terminal"
-                      >
-                        <div className="rec-bridge-terminal-header">
-                          <span>Local terminal command</span>
-                          <span>Token entered at prompt</span>
-                        </div>
-                        <div className="rec-bridge-command-row">
-                          <span className="rec-terminal-prompt">$</span>
-                          <code
-                            className="rec-command"
-                            data-testid="browser-recorder-bridge-command"
-                          >
-                            {bridgeCommand}
-                          </code>
-                        </div>
-                        <div className="rec-bridge-command-actions">
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={handleCopyBridgeCommand}
-                          >
-                            Copy terminal command
-                          </button>
-                          <button
-                            type="button"
-                            className="rec-inline-action"
-                            onClick={handleRegenerateBridgeToken}
-                          >
-                            Regenerate token
-                          </button>
-                        </div>
-                      </div>
-                      <div className="rec-bridge-help">
-                        When the agent asks, paste this pairing token. It is not
-                        included in the command or process arguments.
-                      </div>
-                      <div className="rec-bridge-command-row">
-                        <span className="rec-terminal-prompt">#</span>
-                        {/* Masked so screen shares and recordings do not capture it. */}
-                        <code
-                          className="rec-command"
-                          data-testid="browser-recorder-bridge-token"
-                        >
-                          {bridgeTokenRevealed ? (
-                            bridgeToken
-                          ) : (
-                            <>
-                              <span aria-hidden="true">
-                                {"•".repeat(Math.min(Math.max(bridgeToken.length, 8), 32))}
-                              </span>
-                              <span className="sr-only">Pairing token hidden</span>
-                            </>
-                          )}
-                        </code>
-                      </div>
-                      <div className="rec-bridge-command-actions">
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={handleCopyBridgeToken}
-                        >
-                          Copy pairing token
-                        </button>
-                        <button
-                          type="button"
-                          className="rec-inline-action"
-                          aria-pressed={bridgeTokenRevealed}
-                          onClick={() => setBridgeTokenRevealed((revealed) => !revealed)}
-                        >
-                          {bridgeTokenRevealed ? "Hide token" : "Show token"}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="rec-bridge-step">
-                    <div className="rec-bridge-step-number">3</div>
-                    <div className="rec-bridge-step-content">
-                      <div className="rec-bridge-step-title">
-                        Connect to the agent
-                      </div>
-                      <label className="rec-form-row">
-                        <span className="rec-label">Agent address</span>
-                        <input
-                          className="rec-input"
-                          value={bridgeOrigin}
-                          onChange={(e) => setBridgeOrigin(e.target.value)}
-                          placeholder="http://127.0.0.1:27777"
-                        />
-                      </label>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={handleConnectBridge}
-                        disabled={bridgeVerifying || bridgePairing}
-                      >
-                        {bridgeVerifying
-                          ? "Checking the agent…"
-                          : bridgePairing
-                            ? "Connecting…"
-                            : "Connect"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                {bridgeStatus && (
-                  <div
-                    className={`rec-bridge-status ${bridgeStatusTone}`}
-                    role={bridgeStatusTone === "error" ? "alert" : "status"}
-                  >
-                    {bridgeStatus}
-                  </div>
-                )}
-              </div>
+              {recordingMode === "browser" && renderBridgePairingPanel(false)}
               {!api.browserRecorderBridge && browserUnavailableReason && (
                 <details className="rec-admin-details">
                   <summary>Details for administrators</summary>
@@ -5198,6 +5700,26 @@ export default function RecordingStudio({
                 Presets emulate viewport, mobile mode and touch on the recording
                 workstation. They do not qualify Chrome on a physical iPad.
               </p>
+              <div className="rec-form-row">
+                <label className="rec-label" htmlFor="rec-browser-initial-section">
+                  Initial section
+                </label>
+                <select
+                  id="rec-browser-initial-section"
+                  className="rec-input"
+                  value={browserInitialSection}
+                  onChange={(e) =>
+                    setBrowserInitialSection(
+                      e.target.value as "actions" | "init" | "teardown",
+                    )
+                  }
+                  aria-label="Initial section"
+                >
+                  <option value="actions">Main (actions)</option>
+                  <option value="init">Init (setup)</option>
+                  <option value="teardown">Teardown (cleanup)</option>
+                </select>
+              </div>
               <label className="rec-checkbox-row">
                 <input
                   type="checkbox"
@@ -5291,6 +5813,29 @@ export default function RecordingStudio({
                   </label>
                   <div className="rec-form-row">
                     <div>
+                      <label className="rec-label" htmlFor="rec-browser-include-hosts">
+                        Include hosts
+                      </label>{" "}
+                      <span className="rec-hint">
+                        (comma-separated, optional; each also covers its subdomains)
+                      </span>
+                    </div>
+                    <input
+                      id="rec-browser-include-hosts"
+                      className="rec-input"
+                      aria-describedby={profileIncludeHosts.length > 0 ? "rec-profile-browser-include-hosts" : undefined}
+                      value={browserIncludeHosts}
+                      onChange={(e) => setBrowserIncludeHosts(e.target.value)}
+                      placeholder="api.example.com, app.example.com"
+                    />
+                    {profileIncludeHosts.length > 0 && (
+                      <span className="rec-hint" id="rec-profile-browser-include-hosts">
+                        Recording profile “{recordingProfile?.name}” also includes: {profileIncludeHosts.join(", ")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="rec-form-row">
+                    <div>
                       <label className="rec-label" htmlFor="rec-browser-exclude-hosts">
                         Exclude hosts
                       </label>{" "}
@@ -5379,38 +5924,33 @@ export default function RecordingStudio({
         {api.browserRecorderBridge ? (
           <div
             data-testid="device-capture-slot"
-            hidden={recordingMode !== 'browser'}
+            hidden={recordingMode !== 'device'}
           >
             <DeviceCapturePanel
               connection={api.browserRecorderBridge}
               projectId={activeProject?.id}
               folderId={folderId}
+              hidden={Boolean(hidden) || recordingMode !== 'device'}
+              onStageChange={setDeviceCaptureStage}
               commitGenericImportBatch={api.commitGenericImportBatch}
               onImported={onImported}
               recordingProfile={recordingProfile}
               scrubSensitive={scrubSensitive}
             />
           </div>
-        ) : browserAvailability && (
+        ) : (
           <div
             className="rec-controls-card rec-device-capture"
             data-testid="device-capture-setup"
-            hidden={recordingMode !== 'browser'}
+            hidden={recordingMode !== 'device'}
           >
             <div className="rec-option-heading">
               <h3 className="rec-section-title">Capture a phone or tablet</h3>
               <p>
-                The APEX Load Recording Agent records a device's apps through a proxy on a
-                computer on the same network.
+                Pair your workstation&apos;s APEX Load Recording Agent to proxy traffic from a phone or tablet on the same network.
               </p>
             </div>
-            {browserAvailability.available && !deviceAgentSetup ? (
-              <button type="button" className="btn btn-secondary" onClick={() => setDeviceAgentSetup(true)}>
-                Set up the Recording Agent
-              </button>
-            ) : (
-              <p className="rec-hint">Follow the Recording Agent steps above, then click Connect.</p>
-            )}
+            {recordingMode === 'device' && renderBridgePairingPanel(true)}
           </div>
         )}
 
@@ -6172,7 +6712,11 @@ export default function RecordingStudio({
 
       {/* Recent recordings, of both methods */}
       {recentRecordings.length > 0 && (
-        <div className="rec-sessions-section" data-testid="recent-recordings">
+        <div
+          className="rec-sessions-section"
+          data-testid="recent-recordings"
+          hidden={stage === "capture" || undefined}
+        >
           <h3 className="rec-section-title">Recent recordings</h3>
           {stoppedSessions.length > 0 && (
             <label className="rec-convert-option">
@@ -6437,7 +6981,10 @@ export default function RecordingStudio({
           selectedSession.warnings,
         );
         return (
-        <div className="rec-detail-section">
+        <div
+          className="rec-detail-section"
+          hidden={recordingMode !== "proxy" || stage === "capture" || undefined}
+        >
           <h3 className="rec-section-title">
             Request detail: {selectedSession.name}
             <span className="rec-detail-count">
@@ -6665,7 +7212,11 @@ export default function RecordingStudio({
 
       {/* Convert Result */}
       {convertResult && convertedScript && (
-        <div className="rec-convert-result" ref={convertResultRef}>
+        <div
+          className="rec-convert-result"
+          ref={convertResultRef}
+          hidden={recordingMode !== "proxy" || stage === "capture" || undefined}
+        >
           <h3 className="rec-section-title">Review the converted script</h3>
           {convertResultStale && convertedSourceMeta && (
             <div className="rec-feedback" role="status" data-testid="proxy-conversion-stale">
@@ -6980,7 +7531,10 @@ export default function RecordingStudio({
       )}
 
       {salesforceResult && salesforceScript && (
-        <div className="rec-convert-result">
+        <div
+          className="rec-convert-result"
+          hidden={recordingMode !== "proxy" || stage === "capture" || undefined}
+        >
           <h3 className="rec-section-title">Salesforce HTTP draft</h3>
           {salesforceResultStale && salesforceSourceMeta && (
             <div className="rec-feedback" role="status" data-testid="salesforce-conversion-stale">

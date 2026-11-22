@@ -346,6 +346,13 @@ export interface BrowserRecorderControlPanelProps {
   onEdit?: (script: ScriptDefinition) => void
   /** Docked mode: remove the panel from the studio after the user is done. */
   onDismiss?: () => void
+  onDiscard?: () => void
+  onSessionStateChange?: (state: {
+    sessionId: string
+    status: BrowserRecorderSession['status'] | null
+    loadError: string
+  }) => void
+  hidden?: boolean
   /** Reports nested save/review work so the parent can fence destination changes. */
   onOperationBusyChange?: (busy: boolean) => void
   /** Project recording profile the HAR-derived HTTP script applies. */
@@ -380,6 +387,9 @@ export default function BrowserRecorderControlPanel({
   onImported,
   onEdit,
   onDismiss,
+  onDiscard,
+  onSessionStateChange,
+  hidden = false,
   onOperationBusyChange,
   recordingProfileId,
   recordingProfileHTTPScriptLevel,
@@ -402,16 +412,19 @@ export default function BrowserRecorderControlPanel({
   const [loadError, setLoadError] = useState('')
   const [scriptName, setScriptName] = useState('')
   const [preview, setPreview] = useState<RecorderImportResult | null>(null)
+  const [handedOffLane, setHandedOffLane] = useState<'preview' | 'salesforce' | null>(null)
   const previewRef = useRef<RecorderImportResult | null>(null)
   const publishPreview = useCallback((next: RecorderImportResult | null) => {
     previewRef.current = next
     setPreview(next)
+    setHandedOffLane(current => (current === 'preview' ? null : current))
   }, [])
   const [salesforceDraft, setSalesforceDraft] = useState<SalesforceImportResult | null>(null)
   const salesforceDraftRef = useRef<SalesforceImportResult | null>(null)
   const publishSalesforceDraft = useCallback((next: SalesforceImportResult | null) => {
     salesforceDraftRef.current = next
     setSalesforceDraft(next)
+    setHandedOffLane(current => (current === 'salesforce' ? null : current))
   }, [])
   const [previewPreparedSecrets, setPreviewPreparedSecrets] = useState<PreparedSecretBindings | null>(null)
   const [salesforcePreparedSecrets, setSalesforcePreparedSecrets] = useState<PreparedSecretBindings | null>(null)
@@ -793,8 +806,13 @@ export default function BrowserRecorderControlPanel({
     || salesforcePostSaveSecretEdited
   )
   const reviewUnsaved = previewUnsaved || salesforceUnsaved
-  const reviewUnsavedLiveRef = useRef(reviewUnsaved)
-  reviewUnsavedLiveRef.current = reviewUnsaved
+  const effectivePreviewUnsaved =
+    previewUnsaved && !(hidden && handedOffLane === 'preview')
+  const effectiveSalesforceUnsaved =
+    salesforceUnsaved && !(hidden && handedOffLane === 'salesforce')
+  const effectiveReviewUnsaved = effectivePreviewUnsaved || effectiveSalesforceUnsaved
+  const reviewUnsavedLiveRef = useRef(effectiveReviewUnsaved)
+  reviewUnsavedLiveRef.current = effectiveReviewUnsaved
   const isSalesforceDraftDirtyNow = () => {
     const currentSalesforce = salesforceDraftRef.current
     if (!currentSalesforce) return false
@@ -896,7 +914,10 @@ export default function BrowserRecorderControlPanel({
   const discardBrowserReviewUnsavedWork = useCallback(() => {
     discardEpochRef.current += 1
     conversionActionScopeRef.current = null
-    if (panelActiveRef.current) setBusy(false)
+    if (panelActiveRef.current) {
+      setBusy(false)
+      setHandedOffLane(null)
+    }
     const projectId = session?.project_id ?? sessionProjectIdRef.current
     const currentPreview = previewRef.current
     const currentEffectiveName = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
@@ -1031,7 +1052,17 @@ export default function BrowserRecorderControlPanel({
     updateSavedSalesforceRecord,
     updateSavedScriptName,
   ])
-  useUnsavedWorkGuard('BrowserRecorderControlPanel', 'Recording review', reviewUnsaved, discardBrowserReviewUnsavedWork, () => reviewUnsavedLiveRef.current)
+  useUnsavedWorkGuard('BrowserRecorderControlPanel', 'Recording review', effectiveReviewUnsaved, discardBrowserReviewUnsavedWork, () => reviewUnsavedLiveRef.current)
+  const prevHiddenRef = useRef(hidden)
+  useLayoutEffect(() => {
+    const wasHidden = prevHiddenRef.current
+    prevHiddenRef.current = hidden
+    if (wasHidden && !hidden) {
+      setHandedOffLane(null)
+      reviewUnsavedLiveRef.current = reviewUnsaved
+      setImportDraftExpiryGeneration(current => current + 1)
+    }
+  }, [hidden, reviewUnsaved])
   const previewPreparedScriptsRef = useRef<ScriptDefinition[] | null>(null)
   const previewSaveBindingsRef = useRef<Array<SecretBindingSelection & { script_index: number }>>([])
   const previewScriptExpiriesRef = useRef<Map<number, string>>(new Map())
@@ -1217,6 +1248,7 @@ export default function BrowserRecorderControlPanel({
     advanceSalesforceReviewGeneration()
     publishPreview(null)
     publishSalesforceDraft(null)
+    setHandedOffLane(null)
     setPreviewParamApplyingByOutput({})
     setSalesforceParameterizationApplying(false)
     handlePreviewPreparedSecretsChange(null)
@@ -1317,6 +1349,13 @@ export default function BrowserRecorderControlPanel({
   ])
 
   const live = !!session && LIVE_STATUSES.has(session.status)
+  useEffect(() => {
+    onSessionStateChange?.({
+      sessionId,
+      status: session?.status ?? null,
+      loadError,
+    })
+  }, [loadError, onSessionStateChange, session?.status, sessionId])
 
   // The recorder broadcasts browser_recording_* WebSocket events; the panel
   // polls instead so the standalone popup needs no socket plumbing — the
@@ -2698,8 +2737,11 @@ export default function BrowserRecorderControlPanel({
         const salesforceStillDirty = isSalesforceDraftDirtyNow()
         navigationGuardRunner.runGuarded(
           () => {
-            const stillDirty = isSalesforceDraftDirtyNow()
+            const stillDirty = isSalesforceDraftDirtyNow() || scripts.length > 1
             reviewUnsavedLiveRef.current = stillDirty
+            if (scripts.length === 1) {
+              setHandedOffLane('preview')
+            }
             if (!stillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
             onEdit?.(scriptToOpen)
           },
@@ -3290,8 +3332,11 @@ export default function BrowserRecorderControlPanel({
         const previewStillDirty = isPreviewDraftDirtyNow()
         navigationGuardRunner.runGuarded(
           () => {
-            const stillDirty = isPreviewDraftDirtyNow()
+            const stillDirty = isPreviewDraftDirtyNow() || scripts.length > 1
             reviewUnsavedLiveRef.current = stillDirty
+            if (scripts.length === 1) {
+              setHandedOffLane('salesforce')
+            }
             if (!stillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
             onEdit?.(scriptToOpen)
           },
@@ -3314,7 +3359,7 @@ export default function BrowserRecorderControlPanel({
 
   if (loadError && !session) {
     return (
-      <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`}>
+      <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`} hidden={hidden || undefined}>
         <div className="rec-feedback error" role="alert">{loadError}</div>
       </div>
     )
@@ -3322,7 +3367,7 @@ export default function BrowserRecorderControlPanel({
 
   if (!session) {
     return (
-      <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`}>
+      <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`} hidden={hidden || undefined}>
         <div className="brp-loading">Loading recording session…</div>
       </div>
     )
@@ -3482,34 +3527,60 @@ export default function BrowserRecorderControlPanel({
   const sessionWarnings = new Set(session.warnings || [])
 
   return (
-    <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`} data-testid="browser-recorder-panel">
+    <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`} data-testid="browser-recorder-panel" hidden={hidden || undefined}>
       <div className="brp-header">
         <div className="brp-title">
           {live && <span className="rec-live-dot" />}
           <span className="brp-name">{session.name}</span>
           <span className={`brp-status brp-status-${session.status}`}>{statusLabel(session)}</span>
         </div>
-        {onDismiss && !live && (
-          <button type="button" className="rec-inline-action" disabled={operationBusy} onClick={async () => {
-            if (operationBusy) return
-            // Dismissing is leaving: an unsaved review asks first, as the
-            // navigation guard does.
-            if (reviewUnsaved && !(await confirmAction('Its unsaved conversion is discarded.', { title: 'Dismiss recording review?', confirmLabel: 'Dismiss', destructive: true }))) return
-            panelActiveRef.current = false
-            previewReviewGenerationRef.current += 1
-            salesforceReviewGenerationRef.current += 1
-            void discardSourceSecretSession(
-              previewRef.current?.source_secret_session_id,
-              session.project_id,
-              previewCredentialReviewRef.current,
-            ).catch(() => {})
-            void discardSourceSecretSession(
-              salesforceDraftRef.current?.source_secret_session_id,
-              session.project_id,
-              salesforceCredentialReviewRef.current,
-            ).catch(() => {})
-            onDismiss()
-          }}>Dismiss</button>
+        {(onDismiss || onDiscard) && !live && (
+          <div className="brp-header-actions">
+            {onDiscard && (
+              <button type="button" className="rec-inline-action" disabled={operationBusy} onClick={async () => {
+                if (operationBusy) return
+                if (!(await confirmAction('Discard unsaved review changes and close this recording?', { title: 'Discard recording', confirmLabel: 'Discard recording', destructive: true }))) return
+                panelActiveRef.current = false
+                previewReviewGenerationRef.current += 1
+                salesforceReviewGenerationRef.current += 1
+                void discardSourceSecretSession(
+                  previewRef.current?.source_secret_session_id,
+                  session.project_id,
+                  previewCredentialReviewRef.current,
+                ).catch(() => {})
+                void discardSourceSecretSession(
+                  salesforceDraftRef.current?.source_secret_session_id,
+                  session.project_id,
+                  salesforceCredentialReviewRef.current,
+                ).catch(() => {})
+                discardBrowserReviewUnsavedWork()
+                navigationGuardRunner.markClean('BrowserRecorderControlPanel')
+                onDiscard()
+              }}>Discard recording</button>
+            )}
+            {onDismiss && (
+              <button type="button" className="rec-inline-action" disabled={operationBusy} onClick={async () => {
+                if (operationBusy) return
+                // Dismissing is leaving: an unsaved review asks first, as the
+                // navigation guard does.
+                if (reviewUnsaved && !(await confirmAction('Its unsaved conversion is discarded.', { title: 'Dismiss recording review?', confirmLabel: 'Dismiss', destructive: true }))) return
+                panelActiveRef.current = false
+                previewReviewGenerationRef.current += 1
+                salesforceReviewGenerationRef.current += 1
+                void discardSourceSecretSession(
+                  previewRef.current?.source_secret_session_id,
+                  session.project_id,
+                  previewCredentialReviewRef.current,
+                ).catch(() => {})
+                void discardSourceSecretSession(
+                  salesforceDraftRef.current?.source_secret_session_id,
+                  session.project_id,
+                  salesforceCredentialReviewRef.current,
+                ).catch(() => {})
+                onDismiss()
+              }}>Dismiss</button>
+            )}
+          </div>
         )}
       </div>
 

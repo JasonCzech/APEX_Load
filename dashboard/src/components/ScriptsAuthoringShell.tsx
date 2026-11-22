@@ -52,6 +52,8 @@ interface Props {
   onCreateCategoryChange?: (category: StartNewCategory) => void
   recordMethod?: ScriptsAuthoringSurfaceProps['recordMethod']
   onRecordMethodChange?: ScriptsAuthoringSurfaceProps['onRecordMethodChange']
+  recordSession?: ScriptsAuthoringSurfaceProps['recordSession']
+  onRecordSessionChange?: ScriptsAuthoringSurfaceProps['onRecordSessionChange']
   children: ReactNode
 }
 
@@ -78,6 +80,8 @@ export default function ScriptsAuthoringShell({
   onCreateCategoryChange,
   recordMethod,
   onRecordMethodChange,
+  recordSession,
+  onRecordSessionChange,
   children,
 }: Props) {
   const [createOptionsWorkflow, setCreateOptionsWorkflow] = useState<CreateWorkflow>(initialCreateWorkflow || 'start-new')
@@ -173,6 +177,8 @@ export default function ScriptsAuthoringShell({
             onReturnToDraftSource={onReturnToDraftSource}
             recordMethod={recordMethod}
             onRecordMethodChange={onRecordMethodChange}
+            recordSession={recordSession}
+            onRecordSessionChange={onRecordSessionChange}
           />
         </Suspense>
       </LazyLoadBoundary>

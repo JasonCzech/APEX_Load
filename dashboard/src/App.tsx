@@ -413,6 +413,7 @@ function AppShell({
           ...(view.workflow ? { workflow: view.workflow } : {}),
           ...(view.category ? { category: view.category } : {}),
           ...(view.method ? { method: view.method } : {}),
+          ...(view.session ? { session: view.session } : {}),
         }
       : null;
   // An import route names its importer (the route boundary translates older
@@ -2573,6 +2574,7 @@ function AppShell({
       createWorkflow?: ScriptsBuilderWorkflow | null;
       createCategory?: ScriptsBuilderCategory | null;
       recordMethod?: ScriptsRecordMethod | null;
+      recordSession?: string | null;
     }) => {
       setScriptsTopbarState(state);
       const surfaceMoved = lastScriptsState.current !== null && lastScriptsState.current.subView !== state.subView;
@@ -3446,7 +3448,7 @@ function AppShell({
           // Command Center analysis views switch in place.
           ...(view.page === "command-center" ? { ccView: undefined } : {}),
           // The Scripts page's steps and tabs move one mounted page.
-          ...(view.page === "scripts" && scriptsPageStep(view) ? { mode: "create" as const, workflow: undefined, category: undefined, method: undefined, importLauncher: undefined, importMode: undefined } : {}),
+          ...(view.page === "scripts" && scriptsPageStep(view) ? { mode: "create" as const, workflow: undefined, category: undefined, method: undefined, session: undefined, importLauncher: undefined, importMode: undefined } : {}),
           applicationId: undefined,
           releaseId: undefined,
         };

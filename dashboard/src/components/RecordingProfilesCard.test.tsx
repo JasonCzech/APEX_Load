@@ -484,4 +484,193 @@ describe('RecordingProfilesCard', () => {
     )
     expect(removeButtons.map(b => b.getAttribute('aria-label'))).toEqual(['Remove rule 1', 'Remove rule 2'])
   })
+
+  it('opens Manage profiles inside an accessible modal dialog with profile summary and dirty-close confirmation', async () => {
+    apiMock.getRecordingProfiles.mockResolvedValue({
+      profiles: [{
+        id: 'p1',
+        name: 'API capture',
+        http_script_level: 'url',
+        include_hosts: ['api.example.com'],
+        correlation: { user_rules: [{ name: 'csrf', type: 'boundary', left: 'a', right: 'b' }] },
+      }],
+      rules,
+      updated_at: '2026-10-09T01:00:00Z',
+    })
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="p1" onSelect={vi.fn()} />))
+    await flush()
+
+    expect(container.querySelector('[data-testid="recording-profile-summary"]')?.textContent).toBe(
+      'URL requests only · 1 included host · 1 project correlation rules',
+    )
+
+    const manageBtn = button(container, 'Manage profiles')
+    manageBtn.focus()
+    await act(async () => manageBtn.click())
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.textContent).toContain('Recording profiles')
+
+    // Closing clean via Cancel skips window.confirm and restores focus to opener.
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await act(async () => button(dialog, 'Cancel').click())
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(manageBtn)
+
+    // Reopen, edit profile name so draft becomes dirty, cancel confirm -> stays open, confirm -> closes.
+    await act(async () => manageBtn.click())
+    const reopenedDialog = container.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!
+    const nameInput = reopenedDialog.querySelector<HTMLInputElement>('input.rec-input')!
+    await act(async () => setValue(nameInput, 'API capture edited'))
+
+    await act(async () => button(reopenedDialog, 'Cancel').click())
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+
+    confirmSpy.mockReturnValue(true)
+    await act(async () => reopenedDialog.querySelector<HTMLButtonElement>('[aria-label="Close recording profiles dialog"]')!.click())
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(manageBtn)
+    confirmSpy.mockRestore()
+  })
+
+  it('hides the portaled profile dialog when hidden becomes true and restores it with draft edits when hidden returns false', async () => {
+    apiMock.getRecordingProfiles.mockResolvedValue({
+      profiles: [{ id: 'p1', name: 'Original profile' }],
+      rules,
+      updated_at: '2026-10-09T01:00:00Z',
+    })
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="p1" onSelect={vi.fn()} hidden={false} />))
+    await flush()
+
+    await act(async () => button(container, 'Manage profiles').click())
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!
+    expect(dialog).not.toBeNull()
+    const nameInput = dialog.querySelector<HTMLInputElement>('input.rec-input')!
+    await act(async () => setValue(nameInput, 'Edited while open'))
+    expect(nameInput.value).toBe('Edited while open')
+
+    // When hidden becomes true (e.g. stage flips to capture or studio parked behind ScriptEditor),
+    // the portaled dialog unmounts cleanly instead of staying visibly stuck without Escape isolation.
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="p1" onSelect={vi.fn()} hidden={true} />))
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(container.querySelector<HTMLElement>('[data-testid="recording-profiles-card"]')!.hidden).toBe(true)
+
+    // Returning hidden to false brings back the dialog with the unsaved draft preserved.
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="p1" onSelect={vi.fn()} hidden={false} />))
+    const restoredDialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!
+    expect(restoredDialog).not.toBeNull()
+    expect(restoredDialog.querySelector<HTMLInputElement>('input.rec-input')!.value).toBe('Edited while open')
+  })
+
+  it('disables profile tabs, New profile, Duplicate, and Delete while saveRecordingProfiles is pending', async () => {
+    let resolveSave!: (value: unknown) => void
+    apiMock.getRecordingProfiles.mockResolvedValue({
+      profiles: [
+        { id: 'p1', name: 'Profile One' },
+        { id: 'p2', name: 'Profile Two' },
+      ],
+      rules,
+      updated_at: '2026-10-09T01:00:00Z',
+    })
+    apiMock.saveRecordingProfiles.mockImplementationOnce(
+      () => new Promise(resolve => { resolveSave = resolve }),
+    )
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="p1" onSelect={vi.fn()} />))
+    await flush()
+
+    await act(async () => button(container, 'Manage profiles').click())
+    const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!
+    const nameInput = () => dialog().querySelector<HTMLInputElement>('input[aria-label="Profile name"]')!
+    await act(async () => setValue(nameInput(), 'Profile One Edited'))
+
+    await act(async () => button(dialog(), 'Save profiles').click())
+    expect(apiMock.saveRecordingProfiles).toHaveBeenCalledTimes(1)
+
+    const findDialogBtn = (label: string) =>
+      Array.from(dialog().querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === label)!
+    const tabTwoBtn = findDialogBtn('Profile Two')
+    const newBtn = findDialogBtn('New profile')
+    const dupBtn = findDialogBtn('Duplicate')
+    const delBtn = findDialogBtn('Delete')
+
+    expect(tabTwoBtn.disabled).toBe(true)
+    expect(newBtn.disabled).toBe(true)
+    expect(dupBtn.disabled).toBe(true)
+    expect(delBtn.disabled).toBe(true)
+
+    await act(async () => {
+      tabTwoBtn.click()
+      newBtn.click()
+      dupBtn.click()
+      delBtn.click()
+    })
+    expect(nameInput().value).toBe('Profile One Edited')
+    expect(dialog().querySelectorAll('[aria-label="Recording profiles"] button')).toHaveLength(2)
+
+    await act(async () => {
+      resolveSave({
+        profiles: [
+          { id: 'p1', name: 'Profile One Edited' },
+          { id: 'p2', name: 'Profile Two' },
+        ],
+        rules,
+        updated_at: '2026-10-09T02:00:00Z',
+      })
+      await Promise.resolve()
+    })
+    await flush()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('deduplicates concurrent save() invocations from Save profiles and NavigationGuard (Round 5 #2)', async () => {
+    let resolveSave!: (value: unknown) => void
+    const registrations: Array<{ guard: NavigationGuard; dirty: boolean }> = []
+    apiMock.getRecordingProfiles.mockResolvedValue({
+      profiles: [{ id: 'p1', name: 'Profile One' }],
+      rules,
+      updated_at: '2026-10-09T01:00:00Z',
+    })
+    apiMock.saveRecordingProfiles.mockImplementationOnce(
+      () => new Promise(resolve => { resolveSave = resolve }),
+    )
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardRegisterContext.Provider value={(guard, dirty) => { registrations.push({ guard, dirty }); return () => {} }}>
+          <RecordingProfilesCard projectId="proj-1" selectedId="p1" onSelect={vi.fn()} />
+        </NavigationGuardRegisterContext.Provider>,
+      )
+    })
+    await flush()
+
+    await act(async () => button(container, 'Manage profiles').click())
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!
+    await act(async () => setValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Profile name"]')!, 'Updated Profile'))
+
+    let guardSavePromise!: Promise<boolean>
+    await act(async () => {
+      // Trigger Save profiles and concurrent NavigationGuard save() before React commits disabled={saving}
+      button(dialog, 'Save profiles').click()
+      button(dialog, 'Save profiles').click()
+      guardSavePromise = Promise.resolve(registrations[registrations.length - 1]!.guard.save!())
+    })
+    expect(apiMock.saveRecordingProfiles).toHaveBeenCalledTimes(1)
+
+    let guardOutcome = false
+    await act(async () => {
+      resolveSave({
+        profiles: [{ id: 'p1', name: 'Updated Profile' }],
+        rules,
+        updated_at: '2026-10-09T02:00:00Z',
+      })
+      guardOutcome = await guardSavePromise
+    })
+    await flush()
+    expect(guardOutcome).toBe(true)
+    expect(apiMock.saveRecordingProfiles).toHaveBeenCalledTimes(1)
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
 })

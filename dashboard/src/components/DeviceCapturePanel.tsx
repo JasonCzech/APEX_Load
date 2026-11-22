@@ -29,6 +29,8 @@ interface DeviceCapturePanelProps {
   connection: BrowserRecorderBridgeConnection
   projectId?: string
   folderId?: string | null
+  hidden?: boolean
+  onStageChange?: (stage: 'setup' | 'capture' | 'review') => void
   commitGenericImportBatch: (payload: CommitGenericImportBatchRequest) => Promise<CommitGenericImportBatchResponse>
   onImported?: (result: ImportedSaveResult) => void
   // The recording profile selected in Recording Studio: the agent has no
@@ -84,6 +86,8 @@ export default function DeviceCapturePanel({
   connection,
   projectId,
   folderId,
+  hidden = false,
+  onStageChange,
   commitGenericImportBatch,
   onImported,
   recordingProfile,
@@ -101,6 +105,7 @@ export default function DeviceCapturePanel({
   const [qrURL, setQrURL] = useState('')
   const [passwordRevealed, setPasswordRevealed] = useState(false)
   const [preview, setPreview] = useState<RecorderImportResult | null>(null)
+  const [importDraftExpiryGeneration, setImportDraftExpiryGeneration] = useState(0)
   const [saved, setSaved] = useState<StoredScript[] | null>(null)
   // A running capture's last refresh failed: the agent may have stopped.
   const [agentSilent, setAgentSilent] = useState(false)
@@ -126,6 +131,25 @@ export default function DeviceCapturePanel({
     deviceDirtyLiveRef.current = false
   }, [])
   useUnsavedWorkGuard('DeviceCapturePanel', 'Device capture review', deviceHasUnsavedWork, discardDeviceUnsavedWork, () => deviceDirtyLiveRef.current)
+  useEffect(() => {
+    const expiry = Date.parse(preview?.import_draft_expires_at || '')
+    const now = Date.now()
+    if (!Number.isFinite(expiry) || expiry <= now) return
+    const timeout = window.setTimeout(
+      () => setImportDraftExpiryGeneration(current => current + 1),
+      Math.min(expiry - now + 10, 2_147_483_647),
+    )
+    return () => window.clearTimeout(timeout)
+  }, [importDraftExpiryGeneration, preview?.import_draft_expires_at])
+  const prevHiddenRef = useRef(hidden)
+  useEffect(() => {
+    const wasHidden = prevHiddenRef.current
+    prevHiddenRef.current = hidden
+    if (wasHidden && !hidden) {
+      deviceDirtyLiveRef.current = deviceHasUnsavedWork
+      setImportDraftExpiryGeneration(current => current + 1)
+    }
+  }, [deviceHasUnsavedWork, hidden])
   const scope = JSON.stringify([projectId, connection.origin, connection.session_id, connection.token])
   const saveScope = JSON.stringify([projectId, API_ORIGIN])
   const saveScopeRef = useRef(saveScope)
@@ -163,6 +187,21 @@ export default function DeviceCapturePanel({
   }, [refresh])
 
   const recording = capture?.status === 'recording' || capture?.status === 'paused'
+  const deviceStage: 'setup' | 'capture' | 'review' = recording
+    ? 'capture'
+    : (capture?.status === 'stopped' || preview !== null)
+      ? 'review'
+      : 'setup'
+  useEffect(() => {
+    onStageChange?.(deviceStage)
+  }, [deviceStage, onStageChange])
+  const previewDraftExpired = Boolean(
+    pendingSave === null
+    && preview?.import_draft_expires_at
+    && Number.isFinite(Date.parse(preview.import_draft_expires_at))
+    && Date.parse(preview.import_draft_expires_at) <= Date.now(),
+  )
+  void importDraftExpiryGeneration
   const captureSessionId = capture?.session_id
   const capturePassword = capture?.password
   useEffect(() => {
@@ -275,6 +314,14 @@ export default function DeviceCapturePanel({
 
   const save = () => run(async () => {
     if (!preview || needsConversion) return
+    if (
+      pendingSave === null
+      && preview.import_draft_expires_at
+      && Number.isFinite(Date.parse(preview.import_draft_expires_at))
+      && Date.parse(preview.import_draft_expires_at) <= Date.now()
+    ) {
+      throw new Error('This converted script draft has expired. Run Convert to script again before saving.')
+    }
     const startedScope = scopeRef.current
     const startedGeneration = reviewGenerationRef.current
     const isCurrentForPrepare = () => scopeRef.current === startedScope && reviewGenerationRef.current === startedGeneration
@@ -402,7 +449,7 @@ export default function DeviceCapturePanel({
   const credentials = preview?.secret_binding_requirements || []
 
   return (
-    <div className="rec-controls-card rec-device-capture" data-testid="device-capture-panel">
+    <div className="rec-controls-card rec-device-capture" data-testid="device-capture-panel" hidden={hidden || undefined}>
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="device-capture-live-status">
         {announcedDeviceStatus}
       </div>
@@ -601,7 +648,12 @@ export default function DeviceCapturePanel({
               )}
             </div>
           )}
-          <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={busy || !!saved || needsConversion || !saveScopeMatches}>
+          {previewDraftExpired && (
+            <div className="rec-feedback error" role="alert">
+              This converted script draft has expired. Run Convert to script again before saving.
+            </div>
+          )}
+          <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={busy || !!saved || needsConversion || previewDraftExpired || !saveScopeMatches}>
             {saved ? 'Saved' : 'Save to script library'}
           </button>
         </div>

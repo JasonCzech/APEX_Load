@@ -608,4 +608,44 @@ describe('DeviceCapturePanel', () => {
     expect(button('Show password')).toBeUndefined()
     expect(button('Copy')).toBeUndefined()
   })
+
+  it('reports capture stages and rechecks preview expiry when unhidden (hidden true -> false)', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse('2026-11-22T12:00:00Z'))
+    const onStageChange = vi.fn()
+    try {
+      agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture({ status: 'stopped' }) })
+      agent.previewConversion.mockResolvedValue({
+        scripts: [script],
+        warnings: [],
+        import_draft_expires_at: '2026-11-22T12:05:00Z',
+      })
+
+      await act(async () => root.render(
+        <DeviceCapturePanel connection={connection} projectId="p1" hidden={false} onStageChange={onStageChange} commitGenericImportBatch={vi.fn()} />,
+      ))
+      expect(onStageChange).toHaveBeenLastCalledWith('review')
+
+      await act(async () => button('Convert to script').click())
+      expect(button('Save to script library').disabled).toBe(false)
+
+      // Hide while returning from ScriptEditor and advance past draft expiry.
+      await act(async () => root.render(
+        <DeviceCapturePanel connection={connection} projectId="p1" hidden={true} onStageChange={onStageChange} commitGenericImportBatch={vi.fn()} />,
+      ))
+      expect(container.querySelector<HTMLElement>('[data-testid="device-capture-panel"]')!.hidden).toBe(true)
+
+      vi.setSystemTime(Date.parse('2026-11-22T12:06:00Z'))
+      await act(async () => root.render(
+        <DeviceCapturePanel connection={connection} projectId="p1" hidden={false} onStageChange={onStageChange} commitGenericImportBatch={vi.fn()} />,
+      ))
+      expect(container.querySelector<HTMLElement>('[data-testid="device-capture-panel"]')!.hidden).toBe(false)
+      expect(button('Save to script library').disabled).toBe(true)
+      expect(container.querySelector('[data-testid="device-capture-review"] [role="alert"]')?.textContent).toContain(
+        'This converted script draft has expired. Run Convert to script again before saving.',
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
