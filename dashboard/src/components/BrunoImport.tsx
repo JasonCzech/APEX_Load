@@ -29,6 +29,7 @@ import { nativeReviewGuidance } from './brunoNativeReviewGuidance';
 import { brunoSecretPresentation } from './brunoSecretPresentation';
 import { aggregateBrunoSecretRequirements } from './brunoSecretRequirements';
 import { importFileLogicalPath } from '../importLogicalPath';
+import { importJunkReason } from '../utils/importJunkFiles';
 import SharedAssetsDialog from './SharedAssetsDialog';
 import BrunoGeneratedValues from './BrunoGeneratedValues';
 import { brunoGeneratedValueGroups, brunoGeneratedValueSelections } from './brunoGeneratedValueGroups';
@@ -44,6 +45,7 @@ import { ImportSettingsProvider, type SettingChange } from './ImportSettingsCont
 import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable';
 import './BrunoImport.css';
 import { importWarningsText } from './importSaveWarnings';
+import { validateImportFilesTotalSize } from '../utils/importSizeLimits';
 interface Props {
     initialFiles?: File[] | null;
     initialOutputMode?: OutputMode | null;
@@ -89,10 +91,31 @@ function expectedErrorStatuses(candidate: BrunoNativeScriptCandidate): number[] 
         .map(assertion => Number(assertion.expected))
         .filter(status => Number.isInteger(status) && status >= 400));
 }
+function safeBrunoLogicalPath(file: File): string {
+    try {
+        return importFileLogicalPath(file);
+    }
+    catch {
+        return (file.webkitRelativePath || file.name || '').replace(/\\/g, '/');
+    }
+}
+function filterUsableBrunoFiles(incoming: File[]): File[] {
+    return incoming.filter(file => {
+        if (!file || importJunkReason(file.webkitRelativePath || file.name))
+            return false;
+        try {
+            importFileLogicalPath(file);
+            return true;
+        }
+        catch {
+            return false;
+        }
+    });
+}
 function suggestedBrunoFolderName(files: File[]) {
     if (files.length === 0)
         return 'Imported Bruno APIs';
-    const sourcePath = importFileLogicalPath(files[0]);
+    const sourcePath = safeBrunoLogicalPath(files[0]);
     const firstSegment = sourcePath.split('/').filter(Boolean)[0] || files[0].name;
     const withoutSuffix = firstSegment
         .replace(/\.bruno\.(?:tar\.gz|tar|zip)$/i, '')
@@ -681,11 +704,15 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         setActiveInspectionTab('review');
     }, [inspection?.import_session_id, outputMode]);
     useEffect(() => {
-        const nextFiles = initialFiles || [];
+        const rawInitial = initialFiles || [];
+        const nextFiles = filterUsableBrunoFiles(rawInitial);
+        const sizeCheck = nextFiles.length > 0
+            ? validateImportFilesTotalSize('bruno', nextFiles, 'Bruno source bundle')
+            : ({ ok: true } as const);
         advanceSourceGeneration();
-        setFiles(nextFiles);
+        setFiles(sizeCheck.ok ? nextFiles : []);
         folderNameEditedRef.current = false;
-        setNewFolderName(suggestedBrunoFolderName(nextFiles));
+        setNewFolderName(suggestedBrunoFolderName(sizeCheck.ok ? nextFiles : []));
         setFolderCreateError('');
         setCreatingFolder(false);
         setInspection(null);
@@ -695,6 +722,12 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         secretBindingsRef.current = {};
         setLoading(false);
         setError('');
+        if (!sizeCheck.ok) {
+            setSourceDropError(sizeCheck.message);
+        }
+        else if (rawInitial.length > 0 && nextFiles.length === 0) {
+            setSourceDropError('Nothing to import was found there. Drop a collection folder with its files, an archive or a request file.');
+        }
         setNotice('');
         setSelectedCandidateIds([]);
         setNativeNameOverrides({});
@@ -1206,11 +1239,23 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         const timeout = window.setTimeout(() => setProtectedSessionNow(Date.now()), Math.min(remaining, 2147483647));
         return () => window.clearTimeout(timeout);
     }, [inspection?.import_session_id, protectedSessionExpiry]);
-    const selectFiles = (next: File[]) => {
+    const selectFiles = (next: File[]): boolean => {
+        const usable = filterUsableBrunoFiles(next);
+        if (next.length > 0 && usable.length === 0) {
+            setSourceDropError('Nothing to import was found there. Drop a collection folder with its files, an archive or a request file.');
+            return false;
+        }
+        if (usable.length > 0) {
+            const sizeCheck = validateImportFilesTotalSize('bruno', usable, 'Bruno source bundle');
+            if (!sizeCheck.ok) {
+                setSourceDropError(sizeCheck.message);
+                return false;
+            }
+        }
         advanceSourceGeneration();
-        setFiles(next);
+        setFiles(usable);
         folderNameEditedRef.current = false;
-        setNewFolderName(suggestedBrunoFolderName(next));
+        setNewFolderName(suggestedBrunoFolderName(usable));
         setFolderCreateError('');
         setInspection(null);
         setCommitted(null);
@@ -1224,6 +1269,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         setAcknowledgedFindingIds([]);
         setNativeSaveModes({});
         setHeaderRepairs({});
+        return true;
     };
     // In the desktop app the shell turns off the page's own drops, so a folder,
     // archive or request file dropped on the source card arrives as native
@@ -1264,8 +1310,13 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
             if (!current())
                 return;
             if (dropped.length > 0) {
-                selectFilesRef.current(dropped);
-                succeedSourceDrop(describeAccepted(dropped.length));
+                const usableCount = filterUsableBrunoFiles(dropped).length;
+                if (selectFilesRef.current(dropped)) {
+                    succeedSourceDrop(describeAccepted(usableCount));
+                }
+                else {
+                    failSourceDrop();
+                }
                 return;
             }
             failSourceDrop();
@@ -1649,7 +1700,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                 <SkippedFilesList files={skippedFiles} total={skippedFileTotal}/>
               </div>)
             : files.length > 0 && (<div className="bruno-file-list">
-            {files.slice(0, 12).map((file, index) => (<span key={`${importFileLogicalPath(file)}-${index}`}>{importFileLogicalPath(file)}</span>))}
+            {files.slice(0, 12).map((file, index) => (<span key={`${safeBrunoLogicalPath(file)}-${index}`}>{safeBrunoLogicalPath(file)}</span>))}
             {files.length > 12 && <span>+ {files.length - 12} more</span>}
           </div>)}
       </section>

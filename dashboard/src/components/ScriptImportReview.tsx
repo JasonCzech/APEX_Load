@@ -7,6 +7,7 @@ import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable'
 import ImportParameterInventory from './ImportParameterInventory'
 import ImportSourceInventory from './ImportSourceInventory'
 import { ImportSettingsProvider, type SettingsResult } from './ImportSettingsContext'
+import { usePublishReviewedImportScript } from './importRightRailState'
 import { type MutableRefObject, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import {
@@ -164,6 +165,7 @@ interface ReviewProps {
   reviewGeneration?: string | number
   subtitle?: ReactNode
   subtitleInline?: boolean
+  hideHeaderActions?: boolean
   readinessMessage?: string
   tabbed?: boolean
   onSettingsApplied?: (result: SettingsResult) => void
@@ -292,6 +294,7 @@ export default function ScriptImportReview({
   reviewGeneration = 0,
   subtitle,
   subtitleInline = false,
+  hideHeaderActions = false,
   readinessMessage,
   showCredentials: requestedCredentials = true,
   showDataReview: requestedData = true,
@@ -375,6 +378,7 @@ export default function ScriptImportReview({
   // Where the importer saves, offered here at the Save step.
   const importDestination = useImportDestination()
   const [activeReviewTab, setActiveReviewTab] = useState<ImportReviewTab>('review')
+  usePublishReviewedImportScript(script, activeReviewTab === 'data' ? 'parameter-data' : 'imported-metadata')
   const [sourceIssueFocus, setSourceIssueFocus] = useState<ImportSourceIssueFocus | null>(null)
   const sourceIssueFocusRevision = useRef(0)
   const focusIssueSource = (issue: GroupedImportWorkspaceIssue) => {
@@ -841,6 +845,7 @@ export default function ScriptImportReview({
         <div>
           <h3 className={compactHeader ? 'script-import-review-context' : undefined}>{title}</h3>{subtitle && (compactHeader && !showSubtitleInline ? <details><summary>Save & editor behavior</summary><p>{subtitle}</p></details> : <p>{subtitle}</p>)}
         </div>
+        {!hideHeaderActions && (
         <div className="script-import-review-actions">
           {onEdit && (
             <button
@@ -873,6 +878,7 @@ export default function ScriptImportReview({
             </button>
           )}
         </div>
+        )}
       </div>
 
       {importDestination && onSave && !savedAction && (

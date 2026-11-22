@@ -1,4 +1,17 @@
 import { importFileLogicalPath, importLogicalBase } from './importLogicalPath'
+import { importJunkReason } from './utils/importJunkFiles'
+
+function safeFileLogicalPath(file: File): string {
+  try {
+    return importFileLogicalPath(file)
+  } catch {
+    return (file.webkitRelativePath || file.name || '').replace(/\\/g, '/')
+  }
+}
+
+export function fileHasRelativeFolderPath(file: File): boolean {
+  return safeFileLogicalPath(file).includes('/')
+}
 
 export type NativeImportTarget = {
   launcher: string
@@ -115,21 +128,26 @@ export async function archiveContainsOpenCollectionMarker(file: File): Promise<b
 }
 
 // archiveIsJMeterProject recognizes a ZIP or LoadRunner Enterprise USZ whose
-// only scripts are JMeter plans: a .jmx and no VuGen C, Java or JavaScript
-// sources. Those archives belong to the JMeter importer, which reads the plan
-// inside directly; the enterprise archive importer can only review them.
+// only scripts are JMeter plans: a .jmx with no VuGen C/Java source (and no
+// TruClient JS/TS paired with a .usr project). OS metadata entries (.__* / .DS_Store)
+// are ignored so macOS forks never mask a JMeter archive.
 export async function archiveIsJMeterProject(file: File): Promise<boolean> {
   const name = file.name.toLowerCase()
   if (!name.endsWith('.zip') && !name.endsWith('.usz')) return false
   let plans = false
-  let sources = false
+  let hasUsr = false
+  let hasCLikeSource = false
+  let hasScript = false
   const complete = await visitZipMemberNames(file, memberName => {
+    if (zipMemberIsOSMetadata(memberName)) return false
     const base = zipMemberBase(memberName)
     if (base.endsWith('.jmx')) plans = true
-    sources = /\.(?:c|h|java|js|ts)$/.test(base)
-    return sources
+    if (base.endsWith('.usr')) hasUsr = true
+    if (/\.(?:c|h|java)$/.test(base)) hasCLikeSource = true
+    if (/\.(?:js|ts)$/.test(base)) hasScript = true
+    return hasCLikeSource || (hasUsr && hasScript)
   })
-  return complete && plans && !sources
+  return complete && plans && !hasCLikeSource && !(hasUsr && hasScript)
 }
 
 // A zipped HAR capture, as the HAR capture guide asks for sensitive captures:
@@ -142,13 +160,82 @@ export function isHARCaptureFileName(fileName: string): boolean {
 function zipMemberIsOSMetadata(memberName: string): boolean {
   const lower = memberName.toLowerCase()
   const base = zipMemberBase(memberName)
-  return lower.endsWith('/') || lower.startsWith('__macosx/') || lower.includes('/__macosx/') || base === '.ds_store' || base === 'thumbs.db' || base === 'desktop.ini'
+  return lower.endsWith('/') || !base || lower.startsWith('__macosx/') || lower.includes('/__macosx/') || base === '.ds_store' || base === 'thumbs.db' || base === 'desktop.ini' || base.startsWith('._')
 }
 
-// archiveIsZippedHARCapture recognizes a ZIP holding exactly one .har and
-// nothing else but folders and OS metadata, which the HAR importer reads
-// directly. An archive with anything more (a VuGen script that keeps a HAR
-// beside its sources) stays with the archive importers.
+interface ZipImportSignature {
+  complete: boolean
+  fileCount: number
+  hasUsr: boolean
+  hasVuGenScript: boolean
+  hasScript: boolean
+  hasOpenCollection: boolean
+  hasBrunoJson: boolean
+  hasBru: boolean
+  hasRaml: boolean
+  hasWsdl: boolean
+  hasCloudTestXml: boolean
+  hasJmx: boolean
+  harCount: number
+  hasStructuredSpec: boolean
+  firstLogEntry: string | null
+  allLogOnly: boolean
+}
+
+async function inspectZipImportMembers(file: File): Promise<ZipImportSignature> {
+  const signature: ZipImportSignature = {
+    complete: false,
+    fileCount: 0,
+    hasUsr: false,
+    hasVuGenScript: false,
+    hasScript: false,
+    hasOpenCollection: false,
+    hasBrunoJson: false,
+    hasBru: false,
+    hasRaml: false,
+    hasWsdl: false,
+    hasCloudTestXml: false,
+    hasJmx: false,
+    harCount: 0,
+    hasStructuredSpec: false,
+    firstLogEntry: null,
+    allLogOnly: true,
+  }
+  const lowerName = file.name.toLowerCase()
+  if (!lowerName.endsWith('.zip') && !lowerName.endsWith('.usz')) return signature
+  signature.complete = await visitZipMemberNames(file, memberName => {
+    if (zipMemberIsOSMetadata(memberName)) return false
+    const base = zipMemberBase(memberName)
+    signature.fileCount += 1
+    if (base.endsWith('.usr')) signature.hasUsr = true
+    if (/\.(?:c|h|java)$/.test(base)) signature.hasVuGenScript = true
+    if (/\.(?:js|ts)$/.test(base)) signature.hasScript = true
+    if (/^opencollection\.ya?ml$/.test(base)) signature.hasOpenCollection = true
+    if (base === 'bruno.json') signature.hasBrunoJson = true
+    if (base.endsWith('.bru')) signature.hasBru = true
+    if (base.endsWith('.raml')) signature.hasRaml = true
+    if (base.endsWith('.wsdl')) signature.hasWsdl = true
+    if (/^(?:cloudtest.*|.*(?:clip|composition).*)\.xml$/.test(base)) signature.hasCloudTestXml = true
+    if (base.endsWith('.jmx')) signature.hasJmx = true
+    if (base.endsWith('.har')) signature.harCount += 1
+    if (/\.(?:json|yaml|yml|xml)$/.test(base)) signature.hasStructuredSpec = true
+    if (base.endsWith('.txt') || base.endsWith('.log')) {
+      if (!signature.firstLogEntry) signature.firstLogEntry = memberName
+    } else {
+      signature.allLogOnly = false
+    }
+    return false
+  })
+  if (!signature.complete || signature.fileCount === 0) {
+    signature.allLogOnly = false
+  }
+  return signature
+}
+
+// archiveIsZippedHARCapture recognizes a ZIP holding one or two .har captures and
+// nothing else but folders and OS metadata, matching pkg/api/har_import_archive.go.
+// An archive with anything more (a VuGen script keeping a HAR beside its sources)
+// stays with the enterprise archive importer.
 export async function archiveIsZippedHARCapture(file: File): Promise<boolean> {
   if (!isZipArchiveFile(file)) return false
   let captures = 0
@@ -157,9 +244,42 @@ export async function archiveIsZippedHARCapture(file: File): Promise<boolean> {
     if (zipMemberIsOSMetadata(memberName)) return false
     if (zipMemberBase(memberName).endsWith('.har')) captures += 1
     else other = true
-    return other || captures > 1
+    return other || captures > 2
   })
-  return complete && !other && captures === 1
+  return complete && !other && captures >= 1 && captures <= 2
+}
+
+export async function archiveContainsRAMLRoot(file: File): Promise<boolean> {
+  if (!isZipArchiveFile(file)) return false
+  const sig = await inspectZipImportMembers(file)
+  return sig.complete && !sig.hasUsr && !sig.hasVuGenScript && !sig.hasJmx && sig.hasRaml
+}
+
+export async function archiveContainsWSDL(file: File): Promise<boolean> {
+  if (!isZipArchiveFile(file)) return false
+  const sig = await inspectZipImportMembers(file)
+  return sig.complete && !sig.hasUsr && !sig.hasVuGenScript && !sig.hasJmx && sig.hasWsdl
+}
+
+export async function archiveIsCloudTestXML(file: File): Promise<boolean> {
+  if (!isZipArchiveFile(file)) return false
+  const sig = await inspectZipImportMembers(file)
+  return sig.complete && !sig.hasUsr && !sig.hasVuGenScript && !sig.hasJmx && !sig.hasWsdl && sig.hasCloudTestXml
+}
+
+export async function archiveContainsBrunoCollection(file: File): Promise<boolean> {
+  if (!isZipArchiveFile(file)) return false
+  const sig = await inspectZipImportMembers(file)
+  return sig.complete && !sig.hasUsr && !sig.hasVuGenScript && (sig.hasOpenCollection || (sig.hasBrunoJson && sig.hasBru))
+}
+
+export async function archiveIsReplayLogOnly(file: File): Promise<string | null> {
+  const sig = await inspectZipImportMembers(file)
+  if (!sig.complete || sig.fileCount === 0 || !sig.allLogOnly) return null
+  if (sig.hasUsr || sig.hasVuGenScript || sig.hasScript || sig.hasJmx || sig.hasRaml || sig.hasWsdl || sig.hasBru || sig.harCount > 0 || sig.hasStructuredSpec) {
+    return null
+  }
+  return sig.firstLogEntry
 }
 
 // Whether a dropped file is a HAR capture, plain or zipped.
@@ -280,12 +400,30 @@ function scriptImportTargetFromContent(content: string): NativeImportTarget | nu
 export async function nativeImportTargetForFile(file: File): Promise<NativeImportTarget> {
   const name = file.name.toLowerCase()
   if (isOpenCollectionFileName(file)) return { launcher: 'bruno', mode: 'native_requests' }
-  if (name.endsWith('.zip') && await archiveContainsOpenCollectionMarker(file)) {
-    return { launcher: 'bruno', mode: 'native_requests' }
+  if (isZipArchiveFile(file) && !name.endsWith('.bruno.zip')) {
+    const sig = await inspectZipImportMembers(file)
+    if (sig.complete) {
+      const isVuGenProject = sig.hasVuGenScript || (sig.hasUsr && sig.hasScript)
+      if (!sig.hasUsr && !isVuGenProject && sig.hasOpenCollection) return { launcher: 'bruno', mode: 'native_requests' }
+      if (!sig.hasUsr && !isVuGenProject && sig.hasBrunoJson && sig.hasBru) return { launcher: 'bruno' }
+      if (sig.hasJmx && !isVuGenProject) return { launcher: 'jmeter' }
+      if (sig.harCount >= 1 && sig.harCount <= 2 && sig.fileCount === sig.harCount) {
+        return { launcher: 'traffic_har', mode: 'auto_detect' }
+      }
+      if (!sig.hasUsr && !isVuGenProject && !sig.hasJmx && sig.hasRaml) return { launcher: 'raml' }
+      if (!sig.hasUsr && !isVuGenProject && !sig.hasJmx && sig.hasWsdl) return { launcher: 'wsdl' }
+      if (!sig.hasUsr && !isVuGenProject && !sig.hasJmx && !sig.hasWsdl && sig.hasCloudTestXml) return { launcher: 'cloudtest' }
+    }
+  } else if (await archiveIsJMeterProject(file)) {
+    return { launcher: 'jmeter' }
   }
-  if (await archiveIsJMeterProject(file)) return { launcher: 'jmeter' }
-  if (!name.endsWith('.bruno.zip') && await archiveIsZippedHARCapture(file)) return { launcher: 'traffic_har', mode: 'auto_detect' }
   const namedTarget = nativeImportTargetForFileName(name)
+  if (name.endsWith('.xml') && typeof file.slice === 'function') {
+    const content = await file.slice(0, 128 * 1024).text()
+    if (/<jmeterTestPlan\b/i.test(content)) return { launcher: 'jmeter' }
+    if (/<(?:testClip|composition)\b|soasta\.com/i.test(content)) return { launcher: 'cloudtest' }
+    return namedTarget
+  }
   if (name.endsWith('.js') || name.endsWith('.ts')) {
     const content = await file.slice(0, 128 * 1024).text()
     return scriptImportTargetFromContent(content) || namedTarget
@@ -310,6 +448,24 @@ export async function resolveNativeImportRequest(
 ): Promise<NativeImportRequest | null> {
   const usable = files.filter(Boolean)
   if (usable.length === 0) return null
+  const nonJunk = usable.filter(file => !importJunkReason(file.webkitRelativePath || file.name))
+  const folderPaths = nonJunk.map(file => safeFileLogicalPath(file).toLowerCase())
+  const isDroppedFolder = folderPaths.some(path => path.includes('/'))
+  if (isDroppedFolder) {
+    if (folderPaths.some(path => path.endsWith('.usr')) && folderPaths.some(path => /\.(?:c|java|h|js|usp|cfg)$/.test(path))) {
+      return { id: requestID, files: nonJunk, launcher: 'enterprise_archive' }
+    }
+    if (folderPaths.some(path => /(?:^|\/)opencollection\.ya?ml$/.test(path))) {
+      return { id: requestID, files: nonJunk, launcher: 'bruno', mode: 'native_requests' }
+    }
+    if (folderPaths.some(path => /(?:^|\/)bruno\.json$/.test(path)) && folderPaths.some(path => path.endsWith('.bru'))) {
+      return { id: requestID, files: nonJunk, launcher: 'bruno' }
+    }
+    const jmxFiles = nonJunk.filter(file => file.name.toLowerCase().endsWith('.jmx'))
+    if (jmxFiles.length > 0) {
+      return { id: requestID, files: jmxFiles, launcher: 'jmeter' }
+    }
+  }
   const targets = await Promise.all(usable.map(async file => {
     try {
       return await nativeImportTargetForFile(file)
@@ -318,11 +474,16 @@ export async function resolveNativeImportRequest(
     }
   }))
   if (!isCurrent(requestID)) return null
-  // Incidental files (a folder's .DS_Store) may ride along with a supported
-  // one, but a drop with no supported file opens no importer.
-  const supported = targets.filter((_target, index) => isSupportedNativeImportFileName(usable[index].name) || isOpenCollectionFileName(usable[index]))
+  // Incidental files (a folder's .DS_Store) or plain .txt notes may ride along
+  // with a supported primary artifact; prefer specific importers before .txt.
+  const supportedIndices = usable
+    .map((_, index) => index)
+    .filter(index => !importJunkReason(usable[index].webkitRelativePath || usable[index].name) && (isSupportedNativeImportFileName(usable[index].name) || isOpenCollectionFileName(usable[index])))
+  const supported = supportedIndices.map(index => targets[index])
+  const specificNonTxtIndex = supportedIndices.find(index => !usable[index].name.toLowerCase().endsWith('.txt') && targets[index].launcher !== 'sample')
   const target = supported.find(candidate => candidate.launcher === 'bruno' && candidate.mode === 'native_requests')
     || supported.find(candidate => candidate.launcher === 'bruno')
+    || (specificNonTxtIndex !== undefined ? targets[specificNonTxtIndex] : undefined)
     || supported[0]
   if (!target) return null
   // The HAR importer reads a primary and a comparison capture: only HAR files

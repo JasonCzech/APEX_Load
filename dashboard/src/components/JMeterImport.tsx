@@ -19,6 +19,7 @@ import { ApiError } from '../hooks/apiClient'
 import { batchSecretKey, generatedParameterCount, jmeterScenarioPopulation, jmeterSourceComments, summarizeImportExtractors, summarizeSupportMatrix, summarizeSupportMatrixEntries } from './jmeterImportUtils'
 import { type JMeterBatchRepairResponse, type JMeterImportResult as ImportResult, type JMeterSupportMatrixEntry, type JMeterSupportMatrixResponse, type SecretBindingSelection, type SharedValues, type SupportMatrix } from '../types/scriptImports'
 import { type ScriptDefinition, type SourceReview } from '../types/scripts'
+import { type StoredScript } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import { isDesktopSurface } from '../desktop/desktopBridge'
 import { canUseNativeDialogs, filesFromDroppedPaths, nativeFileReadErrorMessage, pickFilesViaBridge, shouldUseBrowserFileFallback } from '../desktop/desktopFiles'
@@ -42,6 +43,7 @@ import { useSourceSecretSessionLifecycle } from './sourceSecretSessionLifecycle'
 import JMeterBatchSecretMigration, { type MigratedBatchSecret } from './JMeterBatchSecretMigration'
 import './EnterpriseArchiveImport.css'
 import { useSuggestImportFolderName } from './importDestinationContext'
+import { validateImportFileSize } from '../utils/importSizeLimits'
 
 interface Props {
   initialFile?: File | null
@@ -49,6 +51,7 @@ interface Props {
   folderId?: string | null
   onImported?: (result: ImportedSaveResult) => void
   onEdit?: (script: ScriptDefinition) => void
+  onRegisterDraftSave?: (handler: ((saved: StoredScript) => void) | null) => void
   onClose?: () => void
   onOperationBusyChange?: (busy: boolean) => void
 }
@@ -79,7 +82,7 @@ function sourceReviewForJMeter(result?: ImportResult | null, script?: ScriptDefi
   return review
 }
 
-export default function JMeterImport({ initialFile, projectId, folderId, onImported, onEdit, onClose, onOperationBusyChange }: Props) {
+export default function JMeterImport({ initialFile, projectId, folderId, onImported, onEdit, onRegisterDraftSave, onClose, onOperationBusyChange }: Props) {
   const api = useApi()
   const importScenario = useImportScenario(projectId)
   const sourceSecretSessions = useSourceSecretSessionLifecycle(api.discardImportSecretSession)
@@ -129,7 +132,15 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     advance: advanceReviewGeneration,
   } = useImportReviewGeneration()
   const reviewScope = `${reviewGeneration}:${projectId || ''}`
-  const { savedResult, publish: publishSaved, openSaved } = useImportSaveOutcome(reviewScope, onImported)
+  const { savedResult, publish: publishSaved, openSaved, recordSaved } = useImportSaveOutcome(reviewScope, onImported)
+  const onRegisterDraftSaveRef = useRef(onRegisterDraftSave)
+  onRegisterDraftSaveRef.current = onRegisterDraftSave
+  useEffect(() => {
+    const register = onRegisterDraftSaveRef.current
+    if (!register) return
+    register(saved => recordSaved(saved))
+    return () => register(null)
+  }, [recordSaved])
   // The converted draft lives only in this review until it is saved.
   useUnsavedWorkGuard('JMeterImport', 'JMeter import review', Boolean(result) && !savedResult, () => undefined)
   const reviewProjectIdRef = useRef(projectId)
@@ -284,6 +295,12 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
   const acceptFile = useCallback((nextFile?: File, fromDrop = false): boolean => {
     if (sourceMutationLockedRef.current) return false
     if (!nextFile) return false
+    const sizeCheck = validateImportFileSize('jmeter', nextFile)
+    if (!sizeCheck.ok) {
+      if (fromDrop) failIngest()
+      setError(sizeCheck.message)
+      return false
+    }
     const seq = ++fileAcceptSeqRef.current
     const lowerName = nextFile.name.toLowerCase()
     if (lowerName.endsWith('.xml')) {

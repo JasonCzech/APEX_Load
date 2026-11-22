@@ -1,4 +1,5 @@
 import { ImportConversionDetails } from './ImportConversionDetails'
+import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import { importSourceName } from '../appTopbar'
 import ImportWorkflowGuide from './ImportWorkflowGuide'
 import ImportSaveConfirmation from './ImportSaveConfirmation'
@@ -48,6 +49,7 @@ import { HTTPVersionModeField } from './HTTPVersionModeField'
 import type { HTTPVersionImportMode } from './httpVersionModel'
 import './SampleScriptImport.css'
 import { countLabel } from '../utils/numberFormat'
+import { validateImportFilesTotalSize, validateUtf8PayloadByteSize } from '../utils/importSizeLimits'
 import { useSuggestImportFolderName } from './importDestinationContext'
 
 type AuthType = 'none' | 'basic' | 'bearer'
@@ -91,6 +93,7 @@ interface Props {
   folderId?: string | null
   onImported?: (result: ImportedSaveResult) => void
   onEdit?: (script: ScriptDefinition) => void
+  onRegisterDraftSave?: (handler: ((saved: StoredScript) => void) | null) => void
   onClose?: () => void
   preset?: SampleImportPreset
   onOperationBusyChange?: (busy: boolean) => void
@@ -386,7 +389,7 @@ function inferSampleFormatFromFile(file: File | undefined, fallback: SampleForma
   return fallback
 }
 
-export default function SampleScriptImport({ initialFiles, projectId, folderId, onImported, onEdit, onClose, preset: initialPreset = 'default', onOperationBusyChange }: Props) {
+export default function SampleScriptImport({ initialFiles, projectId, folderId, onImported, onEdit, onRegisterDraftSave, onClose, preset: initialPreset = 'default', onOperationBusyChange }: Props) {
   const api = useApi()
   const importScenario = useImportScenario(projectId)
   const sourceSecretSessions = useSourceSecretSessionLifecycle(api.discardImportSecretSession)
@@ -421,6 +424,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
   const [{ values: options, touched: touchedOptions }, dispatchOptions] = useReducer(sampleImportOptionsReducer, initialOptionsState)
   const [pendingAssetUploads, setPendingAssetUploads] = useState(0)
   const assetSessionRef = useRef(0)
+  const fileReadSeqRef = useRef(0)
   const inFlightUploadContextRef = useRef<{ session: number; projectId?: string } | null>(null)
   const credentialReviewRef = useRef<SecretBindingReviewHandle | null>(null)
   const [settingsEditing, setSettingsEditing] = useState(false)
@@ -445,12 +449,52 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     advance: advanceReviewGeneration,
   } = useImportReviewGeneration()
   const reviewScope = `${reviewGeneration}:${projectId || ''}`
-  const { savedResult, publish: publishSaved, openSaved } = useImportSaveOutcome(reviewScope, onImported)
+  const { savedResult, publish: publishSaved, openSaved, recordSaved } = useImportSaveOutcome(reviewScope, onImported)
+  const onRegisterDraftSaveRef = useRef(onRegisterDraftSave)
+  onRegisterDraftSaveRef.current = onRegisterDraftSave
+  useEffect(() => {
+    const register = onRegisterDraftSaveRef.current
+    if (!register) return
+    register(saved => recordSaved(saved))
+    return () => register(null)
+  }, [recordSaved])
+  useUnsavedWorkGuard('SampleScriptImport', 'Sample import review', Boolean(result) && !savedResult, () => undefined)
   const reviewProjectIdRef = useRef(projectId)
   reviewProjectIdRef.current = projectId
+  const latestSampleInputsRef = useRef({
+    primaryContent,
+    secondaryContent,
+    options,
+  })
+  latestSampleInputsRef.current = {
+    primaryContent,
+    secondaryContent,
+    options,
+  }
+  const buildImportSampleRequestBody = useCallback((
+    contentText: string,
+    responseText: string,
+    fmt: SampleFormat,
+    opts: SampleImportOptions,
+    projId?: string,
+  ) => ({
+    name: opts.name || undefined,
+    project_id: projId,
+    format: fmt,
+    content: contentText,
+    response_content: responseText || undefined,
+    options: {
+      base_url: opts.base_url || undefined,
+      include_assertions: opts.include_assertions,
+      infer_extractors: opts.infer_extractors,
+      include_static_assets: fmt === 'har' ? opts.include_static_assets : undefined,
+      http_version_mode: fmt === 'har' ? opts.http_version_mode : undefined,
+    },
+  }), [])
   const resetConvertTask = convertTask.reset
   const resetSaveTask = saveTask.reset
   const invalidateSampleSource = useCallback(() => {
+    fileReadSeqRef.current += 1
     sourceSecretSessions.clear('conversion')
     const generation = advanceReviewGeneration()
     assetSessionRef.current += 1
@@ -532,16 +576,48 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
   // Resolves with what happened, so drop handlers can settle the drop animation.
   // 'superseded' means a newer load took over and now owns the animation.
   const handleFilesLoad = useCallback(async (files: File[], target: 'primary' | 'secondary', formatOverride?: SampleFormat): Promise<'loaded' | 'superseded' | 'error'> => {
-    const sourceGeneration = invalidateSampleSource()
+    const loadSeq = ++fileReadSeqRef.current
+    const initialGeneration = reviewGenerationRef.current
     const sourceProjectId = reviewProjectIdRef.current
-    const requestIsCurrent = () => reviewGenerationRef.current === sourceGeneration && reviewProjectIdRef.current === sourceProjectId
+    const readIsCurrent = () => fileReadSeqRef.current === loadSeq && reviewGenerationRef.current === initialGeneration && reviewProjectIdRef.current === sourceProjectId
+
+    const sizeCheck = validateImportFilesTotalSize('sample', files, target === 'primary' ? 'Sample files' : 'Response sample files')
+    if (!sizeCheck.ok) {
+      setMessageError(sizeCheck.message)
+      return 'error'
+    }
+    const {
+      primaryContent: currentPrimary,
+      secondaryContent: currentSecondary,
+      options: currentOptions,
+    } = latestSampleInputsRef.current
+    const otherSlotBytes = new TextEncoder().encode(target === 'primary' ? currentSecondary : currentPrimary).byteLength
+    const incomingFilesBytes = files.reduce((sum, file) => sum + (file.size || 0), 0)
+    const combinedRawCheck = validateUtf8PayloadByteSize('sample', otherSlotBytes + incomingFilesBytes, 'Sample and response inputs')
+    if (!combinedRawCheck.ok) {
+      setMessageError(combinedRawCheck.message)
+      return 'error'
+    }
     const effectiveFormat = formatOverride || format
     try {
       const loaded = await Promise.all(files.map(async (file) => ({ file, text: await file.text() })))
-      if (!requestIsCurrent()) return 'superseded'
+      if (!readIsCurrent()) return 'superseded'
       const normalized: LoadedSample[] = loaded.map(item => ({ name: item.file.name, text: item.text }))
       if (target === 'primary') {
         const merged = mergePrimarySamples(effectiveFormat, normalized)
+        const payloadBytes = new TextEncoder().encode(JSON.stringify(buildImportSampleRequestBody(
+          merged.content,
+          latestSampleInputsRef.current.secondaryContent,
+          effectiveFormat,
+          currentOptions,
+          sourceProjectId,
+        ))).byteLength
+        const payloadCheck = validateUtf8PayloadByteSize('sample', payloadBytes, 'Sample request payload')
+        if (!payloadCheck.ok) {
+          setMessageError(payloadCheck.message)
+          return 'error'
+        }
+        invalidateSampleSource()
         const names = normalized.map(item => item.name)
         setPrimaryContent(merged.content)
         setPrimaryFileName(formatFileLabel(names))
@@ -549,6 +625,19 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
         setPrimaryMergedCount(merged.mergedCount)
       } else {
         const merged = mergeSecondarySamples(effectiveFormat, normalized)
+        const payloadBytes = new TextEncoder().encode(JSON.stringify(buildImportSampleRequestBody(
+          latestSampleInputsRef.current.primaryContent,
+          merged.content,
+          effectiveFormat,
+          currentOptions,
+          sourceProjectId,
+        ))).byteLength
+        const payloadCheck = validateUtf8PayloadByteSize('sample', payloadBytes, 'Sample request payload')
+        if (!payloadCheck.ok) {
+          setMessageError(payloadCheck.message)
+          return 'error'
+        }
+        invalidateSampleSource()
         const names = normalized.map(item => item.name)
         setSecondaryContent(merged.content)
         setSecondaryFileName(formatFileLabel(names))
@@ -558,11 +647,11 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       setMessageError('')
       return 'loaded'
     } catch (error: unknown) {
-      if (!requestIsCurrent()) return 'superseded'
+      if (!readIsCurrent()) return 'superseded'
       setMessageError(getErrorMessage(error, `Failed to read ${files[0]?.name || 'sample file'}`))
       return 'error'
     }
-  }, [format, invalidateSampleSource, reviewGenerationRef])
+  }, [buildImportSampleRequestBody, format, invalidateSampleSource, reviewGenerationRef])
 
   // Load a set of externally-dropped files exactly ONCE, when that set changes —
   // not on every format/preset change. initialFiles is held in authoring state
@@ -760,6 +849,12 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       setMessageError('Request timeout must be a whole number of milliseconds greater than 0.')
       return
     }
+    const payload = buildImportSampleRequestBody(primaryContent, secondaryContent, format, options, reviewProjectIdRef.current)
+    const payloadCheck = validateUtf8PayloadByteSize('sample', new TextEncoder().encode(JSON.stringify(payload)).byteLength, 'Sample request payload')
+    if (!payloadCheck.ok) {
+      setMessageError(payloadCheck.message)
+      return
+    }
 
     const sourceGeneration = advanceReviewGeneration()
     const sourceProjectId = reviewProjectIdRef.current
@@ -770,20 +865,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     try {
       await convertTask.run(
         async () => {
-          const res = await api.importSample({
-            name: options.name || undefined,
-            project_id: sourceProjectId,
-            format,
-            content: primaryContent,
-            response_content: secondaryContent || undefined,
-            options: {
-              base_url: options.base_url || undefined,
-              include_assertions: options.include_assertions,
-              infer_extractors: options.infer_extractors,
-              include_static_assets: format === 'har' ? options.include_static_assets : undefined,
-              http_version_mode: format === 'har' ? options.http_version_mode : undefined,
-            },
-          })
+          const res = await api.importSample({ ...payload, project_id: sourceProjectId })
 
           if (!requestIsCurrent()) {
             sourceSecretSessions.discardUnaccepted(sourceProjectId, res.source_secret_session_id)
@@ -1145,99 +1227,106 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
         <div className="sample-import-section-header">
           <div>
             <h3>2. Script details</h3>
-            <p>Capture the runtime and protocol details that usually need to be set before a script is usable.</p>
+            <p>Name your script and optional base URL override; advanced timeouts, pacing, headers, and auth sit below.</p>
           </div>
         </div>
 
-        <div className="sample-import-grid three-col">
+        <div className="sample-import-grid two-col">
           <label className="sample-import-field">
             <span>Script name</span>
             <input value={options.name} onChange={e => updateOption('name', e.target.value)} placeholder="Order Flow Sample" />
           </label>
-          <label className="sample-import-field">
+          <label className="sample-import-field" data-dsl-field="config.base_url">
             <span>Base URL override</span>
             <input value={options.base_url} onChange={e => updateOption('base_url', e.target.value)} placeholder="https://api.example.com" />
           </label>
-          <label className="sample-import-field">
-            <span>Request timeout (ms)</span>
-            <input value={options.request_timeout_ms} onChange={e => updateOption('request_timeout_ms', e.target.value)} inputMode="numeric" />
-            <DurationHint valueMs={Number(options.request_timeout_ms) || undefined} />
-          </label>
+        </div>
 
-          <label className="sample-import-field">
-            <span>Think time (ms)</span>
-            <input value={options.think_time_ms} onChange={e => updateOption('think_time_ms', e.target.value)} inputMode="numeric" />
-            <DurationHint valueMs={Number(options.think_time_ms) || undefined} />
-          </label>
-          <label className="sample-import-field">
-            <span>Pacing</span>
-            <select value={options.pacing_type} onChange={e => updateOption('pacing_type', e.target.value as PacingType)}>
-              <option value="none">None</option>
-              <option value="fixed_delay">Fixed delay</option>
-            </select>
-          </label>
-          <label className="sample-import-field">
-            <span>Pacing delay (ms)</span>
-            <MillisecondsInput
-              valueMs={options.pacing_delay_ms.trim() === '' ? undefined : Number(options.pacing_delay_ms)}
-              emptyWhenUndefined
-              onChangeMs={valueMs => updateOption('pacing_delay_ms', valueMs === undefined ? '' : String(valueMs))}
-              disabled={options.pacing_type !== 'fixed_delay'}
-            />
-          </label>
-
-          <label className="sample-import-field">
-            <span>Authentication</span>
-            <select value={options.auth_type} onChange={e => updateOption('auth_type', e.target.value as AuthType)}>
-              <option value="none">None</option>
-              <option value="basic">Basic</option>
-              <option value="bearer">Bearer</option>
-            </select>
-          </label>
-          <label className="sample-import-field">
-            <span>User agent</span>
-            <input value={options.user_agent} onChange={e => updateOption('user_agent', e.target.value)} placeholder="APEX Load Sample Import" />
-          </label>
-          <label className="sample-import-field">
-            <span>Max retries</span>
-            <input value={options.max_retries} onChange={e => updateOption('max_retries', e.target.value)} inputMode="numeric" />
-          </label>
-
-          {options.auth_type === 'basic' && (
-            <>
-              <label className="sample-import-field">
-                <span>Auth username</span>
-                <input value={options.auth_username} onChange={e => updateOption('auth_username', e.target.value)} />
-              </label>
-              <label className="sample-import-field">
-                <span>Auth password</span>
-                <input type="text" value={options.auth_password} onChange={e => updateOption('auth_password', e.target.value)} autoComplete="off" spellCheck={false} placeholder="Password or {{secret.LOGIN_PASSWORD}}" />
-                <small>Enter a literal password or a <code>{'{{secret.NAME}}'}</code> reference.</small>
-              </label>
-            </>
-          )}
-
-          {options.auth_type === 'bearer' && (
-            <label className="sample-import-field sample-import-span-2">
-              <span>Bearer token</span>
-              <input type="text" value={options.auth_token} onChange={e => updateOption('auth_token', e.target.value)} autoComplete="off" spellCheck={false} placeholder="Token or {{secret.API_TOKEN}}" />
-              <small>Enter a literal token or a <code>{'{{secret.NAME}}'}</code> reference.</small>
+        <details className="sample-import-advanced-options" open={options.auth_type !== 'none'}>
+          <summary>Advanced runtime & HTTP options</summary>
+          <p className="sample-import-subtitle">Changing these resets any current draft so you can regenerate cleanly.</p>
+          <div className="sample-import-grid three-col">
+            <label className="sample-import-field" data-dsl-field="config.http.request_timeout_ms">
+              <span>Request timeout (ms)</span>
+              <input value={options.request_timeout_ms} onChange={e => updateOption('request_timeout_ms', e.target.value)} inputMode="numeric" />
+              <DurationHint valueMs={Number(options.request_timeout_ms) || undefined} />
             </label>
-          )}
 
-          <label className="sample-import-field sample-import-span-3">
-            <span>Default headers (JSON object, optional)</span>
-            <textarea value={options.default_headers} onChange={e => updateOption('default_headers', e.target.value)} rows={5} spellCheck={false} placeholder='{"x-tenant-id":"demo"}' />
-          </label>
-        </div>
+            <label className="sample-import-field" data-dsl-field="config.think_time.mean_ms">
+              <span>Think time (ms)</span>
+              <input value={options.think_time_ms} onChange={e => updateOption('think_time_ms', e.target.value)} inputMode="numeric" />
+              <DurationHint valueMs={Number(options.think_time_ms) || undefined} />
+            </label>
+            <label className="sample-import-field">
+              <span>Pacing</span>
+              <select value={options.pacing_type} onChange={e => updateOption('pacing_type', e.target.value as PacingType)}>
+                <option value="none">None</option>
+                <option value="fixed_delay">Fixed delay</option>
+              </select>
+            </label>
+            <label className="sample-import-field">
+              <span>Pacing delay (ms)</span>
+              <MillisecondsInput
+                valueMs={options.pacing_delay_ms.trim() === '' ? undefined : Number(options.pacing_delay_ms)}
+                emptyWhenUndefined
+                onChangeMs={valueMs => updateOption('pacing_delay_ms', valueMs === undefined ? '' : String(valueMs))}
+                disabled={options.pacing_type !== 'fixed_delay'}
+              />
+            </label>
 
-        <div className="sample-import-toggles">
-          <label className="sample-toggle"><input type="checkbox" checked={options.include_assertions} onChange={e => updateOption('include_assertions', e.target.checked)} />Infer status assertions</label>
-          <label className="sample-toggle"><input type="checkbox" checked={options.infer_extractors} onChange={e => updateOption('infer_extractors', e.target.checked)} />Infer extractors and correlation variables</label>
-          {format === 'har' && <label className="sample-toggle"><input type="checkbox" checked={options.include_static_assets} onChange={e => updateOption('include_static_assets', e.target.checked)} />Include static assets</label>}
-          <label className="sample-toggle"><input type="checkbox" checked={options.continue_on_error} onChange={e => updateOption('continue_on_error', e.target.checked)} />Continue on error</label>
-        </div>
-        {format === 'har' && <HTTPVersionModeField value={options.http_version_mode} onChange={mode => updateOption('http_version_mode', mode)} />}
+            <label className="sample-import-field">
+              <span>Authentication</span>
+              <select value={options.auth_type} onChange={e => updateOption('auth_type', e.target.value as AuthType)}>
+                <option value="none">None</option>
+                <option value="basic">Basic</option>
+                <option value="bearer">Bearer</option>
+              </select>
+            </label>
+            <label className="sample-import-field" data-dsl-field="config.http.user_agent">
+              <span>User agent</span>
+              <input value={options.user_agent} onChange={e => updateOption('user_agent', e.target.value)} placeholder="APEX Load Sample Import" />
+            </label>
+            <label className="sample-import-field" data-dsl-field="config.error_handling.max_retries">
+              <span>Max retries</span>
+              <input value={options.max_retries} onChange={e => updateOption('max_retries', e.target.value)} inputMode="numeric" />
+            </label>
+
+            {options.auth_type === 'basic' && (
+              <>
+                <label className="sample-import-field">
+                  <span>Auth username</span>
+                  <input value={options.auth_username} onChange={e => updateOption('auth_username', e.target.value)} />
+                </label>
+                <label className="sample-import-field">
+                  <span>Auth password</span>
+                  <input type="text" value={options.auth_password} onChange={e => updateOption('auth_password', e.target.value)} autoComplete="off" spellCheck={false} placeholder="Password or {{secret.LOGIN_PASSWORD}}" />
+                  <small>Enter a literal password or a <code>{'{{secret.NAME}}'}</code> reference.</small>
+                </label>
+              </>
+            )}
+
+            {options.auth_type === 'bearer' && (
+              <label className="sample-import-field sample-import-span-2">
+                <span>Bearer token</span>
+                <input type="text" value={options.auth_token} onChange={e => updateOption('auth_token', e.target.value)} autoComplete="off" spellCheck={false} placeholder="Token or {{secret.API_TOKEN}}" />
+                <small>Enter a literal token or a <code>{'{{secret.NAME}}'}</code> reference.</small>
+              </label>
+            )}
+
+            <label className="sample-import-field sample-import-span-3" data-dsl-field="config.http.default_headers">
+              <span>Default headers (JSON object, optional)</span>
+              <textarea value={options.default_headers} onChange={e => updateOption('default_headers', e.target.value)} rows={5} spellCheck={false} placeholder='{"x-tenant-id":"demo"}' />
+            </label>
+          </div>
+
+          <div className="sample-import-toggles">
+            <label className="sample-toggle"><input type="checkbox" checked={options.include_assertions} onChange={e => updateOption('include_assertions', e.target.checked)} />Infer status assertions</label>
+            <label className="sample-toggle"><input type="checkbox" checked={options.infer_extractors} onChange={e => updateOption('infer_extractors', e.target.checked)} />Infer extractors and correlation variables</label>
+            {format === 'har' && <label className="sample-toggle"><input type="checkbox" checked={options.include_static_assets} onChange={e => updateOption('include_static_assets', e.target.checked)} />Include static assets</label>}
+            <label className="sample-toggle"><input type="checkbox" checked={options.continue_on_error} onChange={e => updateOption('continue_on_error', e.target.checked)} />Continue on error</label>
+          </div>
+          {format === 'har' && <HTTPVersionModeField value={options.http_version_mode} onChange={mode => updateOption('http_version_mode', mode)} />}
+        </details>
       </div>
 
       <div className="sample-import-actions">

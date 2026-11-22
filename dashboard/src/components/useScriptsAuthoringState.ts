@@ -180,7 +180,12 @@ export const RECORDING_STUDIO_RETURN_TARGET: AuthoringReturnTarget = { subView: 
 function savedScriptReturnTarget(previous: AuthoringState, savedScriptId: string): AuthoringReturnTarget | null {
   const sameEditor = previous.subView === 'create' || (previous.subView === 'edit' && previous.editingId === savedScriptId)
   const returnTarget = sameEditor ? previous.draftReturnTarget : null
-  const retainedReview = (returnTarget?.subView === 'import' || returnTarget?.subView === 'protocol-import') && Boolean(returnTarget.retainedGuardIds?.length)
+  const retainedReview = (
+    returnTarget?.subView === 'import' ||
+    returnTarget?.subView === 'protocol-import' ||
+    returnTarget?.subView === 'jmeter-import' ||
+    returnTarget?.subView === 'sample'
+  ) && Boolean(returnTarget.retainedGuardIds?.length)
   return returnTarget && (returnTarget.subView === 'create-options' || returnTarget.subView === 'recorder' || retainedReview) ? returnTarget : null
 }
 
