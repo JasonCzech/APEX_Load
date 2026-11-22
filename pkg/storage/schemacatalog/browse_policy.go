@@ -83,6 +83,8 @@ var redactedColumns = map[ColumnRef]bool{
 	{"script_recordings", "correlation_observations_json"}: true,
 	// The scheduler fence a preparation is guarded by; the API never shows it.
 	{"preparations", "owner_fence"}: true,
+	// Keyed HMAC of the raw support-request payload used only for internal idempotency matching.
+	{"admin_support_requests", "idempotency_request_hash"}: true,
 }
 
 // RedactedColumns lists the columns redacted by name in redactedColumns, for

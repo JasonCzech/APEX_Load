@@ -202,6 +202,17 @@ func TestSystemSettingsRevisionDoesNotFingerprintWriteOnlyTokenValue(t *testing.
 	if firstRevision, emptyRevision := systemSettingsRevision(first), systemSettingsRevision(second); firstRevision == emptyRevision {
 		t.Fatalf("token presence did not change the redacted representation revision: %q", firstRevision)
 	}
+
+	slackFirst := defaultSystemSettings(10)
+	slackFirst.Notifications.Webhooks = []NotificationWebhookSettings{{
+		Name: "Slack", URL: "https://hooks.slack.com/services/T1/B1/secret-a?k=1",
+		Format: notificationFormatSlack,
+	}}
+	slackSecond := cloneSystemSettings(slackFirst)
+	slackSecond.Notifications.Webhooks[0].URL = "https://hooks.slack.com/services/T1/B1/secret-b?k=2"
+	if revA, revB := systemSettingsRevision(slackFirst), systemSettingsRevision(slackSecond); revA != revB {
+		t.Fatalf("legacy webhook secret path/query changed revision: %q != %q", revA, revB)
+	}
 }
 
 func TestSystemSettingsNotificationCredentialChangeDetectionIsOrderIndependent(t *testing.T) {
@@ -383,6 +394,16 @@ func TestSystemSettingsUpdateAcceptsEchoedResponseProjection(t *testing.T) {
 	}
 	if got := service.requested.Notifications.Webhooks[0].APIToken; got != "" {
 		t.Fatalf("response projection entered request settings as api token %q", got)
+	}
+
+	// Verify url_redacted response projection is also tolerated and discarded by strict decoding.
+	echoedWithURLRedacted := []byte(`{"notifications":{"webhooks":[{"name":"Teams","enabled":true,"url":"https://outlook.office.com/webhook/real-replacement","url_redacted":true,"format":"teams"}]}}`)
+	echoReq := httptest.NewRequest(http.MethodPut, "/api/v1/system/settings", bytes.NewReader(echoedWithURLRedacted))
+	echoReq.Header.Set("If-Match", getResponse.Header().Get("ETag"))
+	echoResp := httptest.NewRecorder()
+	server.handleUpdateSystemSettings(echoResp, echoReq)
+	if echoResp.Code != http.StatusOK {
+		t.Fatalf("PUT with url_redacted compatibility flag = %d body=%s", echoResp.Code, echoResp.Body.String())
 	}
 }
 

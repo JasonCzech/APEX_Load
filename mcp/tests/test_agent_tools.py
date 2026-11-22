@@ -63,6 +63,13 @@ async def test_agent_tools_advertise_contract_output_schemas_and_annotations():
     assert tools["apex_wait_for_run"].annotations.idempotentHint is False
     assert tools["apex_compare_runs"].annotations.readOnlyHint is False
     assert tools["apex_debug_script"].annotations.readOnlyHint is False
+    support_ann = tools["apex_request_admin_assistance"].annotations
+    assert (
+        support_ann.readOnlyHint is False
+        and support_ann.destructiveHint is False
+        and support_ann.idempotentHint is False
+        and support_ann.openWorldHint is True
+    )
     for tool in tools.values():
         assert "client" not in tool.inputSchema.get("properties", {})
 
@@ -1164,3 +1171,243 @@ async def test_run_preflight_validates_target_and_formats_verdict(monkeypatch):
     use_transport(monkeypatch, lambda request: httpx.Response(200, json=preflight_response()), [])
     ready = await agent_tools.apex_run_preflight(scenario_id="scn-1")
     assert ready.structuredContent["ready"] is True and ready.content[0].text.endswith(": READY")
+
+
+@pytest.mark.asyncio
+async def test_request_admin_assistance_validates_inputs_before_any_http_call(monkeypatch):
+    requests: list[httpx.Request] = []
+    use_transport(monkeypatch, lambda request: httpx.Response(200, json={}), requests)
+
+    invalid_calls = [
+        {"title": "   ", "description": "Valid details"},
+        {"title": "\u200b\u202e", "description": "Valid details"},
+        {"title": "bad-\ud800-surrogate", "description": "Valid details"},
+        {"title": "x" * 161, "description": "Valid details"},
+        {"title": "Valid title", "description": "   "},
+        {"title": "Valid title", "description": "\u200b\u202e"},
+        {"title": "Valid title", "description": "bad-\ud800-surrogate"},
+        {"title": "Valid title", "description": "x" * 4001},
+        {"title": "Valid title", "description": "Valid details", "category": "question"},  # type: ignore[arg-type]
+        {"title": "Valid title", "description": "Valid details", "severity": "critical"},  # type: ignore[arg-type]
+        {"title": "Valid title", "description": "Valid details", "contact_note": "x" * 257},
+        {"title": "Valid title", "description": "Valid details", "contact_note": "bad-\ud800"},
+        {"title": "Valid title", "description": "Valid details", "project_id": "bad-\ud800"},
+        {"title": "Valid title", "description": "Valid details", "idempotency_key": "   "},
+        {"title": "Valid title", "description": "Valid details", "idempotency_key": "has space"},
+        {"title": "Valid title", "description": "Valid details", "idempotency_key": "non-ascii-é"},
+        {"title": "Valid title", "description": "Valid details", "idempotency_key": "k" * 129},
+    ]
+    for kwargs in invalid_calls:
+        res = await agent_tools.apex_request_admin_assistance(**kwargs)
+        assert res.isError is True and res.structuredContent is None
+        assert json.loads(res.content[0].text)["error"]["code"] == "invalid_argument"
+    assert requests == []
+
+
+@pytest.mark.asyncio
+async def test_request_admin_assistance_checks_status_before_confirmation(monkeypatch):
+    requests: list[httpx.Request] = []
+
+    use_transport(monkeypatch, lambda request: httpx.Response(503, json={"error": "storage down", "code": "unavailable"}), requests)
+    err_res = await agent_tools.apex_request_admin_assistance("Need help", "Details")
+    assert err_res.isError is True and json.loads(err_res.content[0].text)["error"]["code"] == "unavailable"
+    assert [r.url.path for r in requests] == ["/api/v1/support/status"]
+
+    requests.clear()
+    use_transport(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"enabled": True, "configured": False, "allow_agent_requests": True}),
+        requests,
+    )
+    unconfigured = await agent_tools.apex_request_admin_assistance("Need help", "Details", confirm=False)
+    assert unconfigured.isError is True and json.loads(unconfigured.content[0].text)["error"]["code"] == "support_unavailable"
+    assert [r.url.path for r in requests] == ["/api/v1/support/status"]
+
+    requests.clear()
+    use_transport(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"enabled": True, "configured": True, "allow_agent_requests": False}),
+        requests,
+    )
+    agent_disabled = await agent_tools.apex_request_admin_assistance("Need help", "Details", confirm=False)
+    assert agent_disabled.isError is True and json.loads(agent_disabled.content[0].text)["error"]["code"] == "agent_requests_disabled"
+    agent_disabled_confirmed = await agent_tools.apex_request_admin_assistance("Need help", "Details", confirm=True)
+    assert agent_disabled_confirmed.isError is True and json.loads(agent_disabled_confirmed.content[0].text)["error"]["code"] == "agent_requests_disabled"
+    assert [r.url.path for r in requests] == ["/api/v1/support/status", "/api/v1/support/status"]
+
+    requests.clear()
+    use_transport(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            json={
+                "enabled": True,
+                "configured": True,
+                "allow_agent_requests": True,
+                "guidance": "Include run id and Teams handle.\u202e",
+            },
+        ),
+        requests,
+    )
+    needs_confirm = await agent_tools.apex_request_admin_assistance("Need help", "Details", confirm=False)
+    assert needs_confirm.isError is True
+    err_body = json.loads(needs_confirm.content[0].text)["error"]
+    assert err_body["code"] == "confirmation_required"
+    assert "Include run id and Teams handle." in err_body["remediation"]
+    assert "\u202e" not in err_body["remediation"]
+    assert [r.url.path for r in requests] == ["/api/v1/support/status"]
+
+
+@pytest.mark.asyncio
+async def test_request_admin_assistance_submits_mcp_payload_default_project_and_formats_delivery_states(monkeypatch):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    requests: list[httpx.Request] = []
+    post_response: dict = {
+        "id": "sup_0123456789abcdef01234567",
+        "status": "open",
+        "delivery_status": "accepted",
+        "channel_label": "#apex-admin-triage",
+        "created_at": "2026-11-22T07:00:00Z",
+    }
+
+    async def recording(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "GET" and request.url.path == "/api/v1/support/status":
+            return httpx.Response(
+                200,
+                json={"enabled": True, "configured": True, "allow_agent_requests": True, "channel_label": "#apex-admin-triage"},
+            )
+        return httpx.Response(201, json=post_response)
+
+    client = APEXLoadClient(
+        APEXLoadClientConfig(base_url="http://storm.test/api/v1", default_project_id="proj-default"),
+        transport=httpx.MockTransport(recording),
+    )
+    monkeypatch.setattr(agent_tools, "new_client", lambda: client)
+
+    accepted = await agent_tools.apex_request_admin_assistance(
+        title="Generator pool drain stuck\nwith queued run",
+        description="Run queued for 12 minutes while pool-east shows draining.",
+        category="bug",
+        severity="high",
+        contact_note="@dana.ops",
+        idempotency_key="retry-key-01",
+        confirm=True,
+    )
+    assert accepted.isError is False
+    assert [r.url.path for r in requests] == ["/api/v1/support/status", "/api/v1/support/requests"]
+    assert requests[1].headers.get("Idempotency-Key") == "retry-key-01"
+    sent = json.loads(requests[1].content)
+    assert sent == {
+        "category": "bug",
+        "severity": "high",
+        "source": "mcp",
+        "surface": "mcp",
+        "title": "Generator pool drain stuck with queued run",
+        "description": "Run queued for 12 minutes while pool-east shows draining.",
+        "attach_diagnostics": True,
+        "contact_note": "@dana.ops",
+        "project_id": "proj-default",
+    }
+    assert accepted.structuredContent == {
+        "request_id": "sup_0123456789abcdef01234567",
+        "status": "open",
+        "delivery_status": "accepted",
+        "created_at": "2026-11-22T07:00:00Z",
+        "channel_label": "#apex-admin-triage",
+    }
+    assert "handed off to Microsoft Teams (`#apex-admin-triage`)" in accepted.content[0].text
+
+    # Explicit empty project_id suppresses APEXLOAD_PROJECT_ID.
+    requests.clear()
+    await agent_tools.apex_request_admin_assistance("Question", "Details", project_id="", confirm=True)
+    assert "project_id" not in json.loads(requests[-1].content)
+
+    # Resource ids use their stored project unless project_id is explicitly provided.
+    for resource_kw in ({"test_id": "run-9"}, {"script_id": "scr-2"}, {"replay_session_id": "dbg-4"}):
+        requests.clear()
+        await agent_tools.apex_request_admin_assistance("Question", "Details", confirm=True, **resource_kw)
+        body = json.loads(requests[-1].content)
+        assert "project_id" not in body
+        for k, v in resource_kw.items():
+            assert body[k] == v
+
+    requests.clear()
+    await agent_tools.apex_request_admin_assistance("Question", "Details", test_id="run-9", project_id="proj-explicit", confirm=True)
+    assert json.loads(requests[-1].content)["project_id"] == "proj-explicit"
+
+    # Delivery failure (HTTP 201 stored in APEX Load, Teams handoff failed) is reported clearly with sanitized text.
+    post_response = {
+        "id": "sup_failed_01",
+        "status": "open",
+        "delivery_status": "failed",
+        "delivery_error": "Teams workflow HTTP 502\u202e",
+        "channel_label": "#apex-admin-triage",
+        "created_at": "2026-11-22T07:05:00Z",
+        "truncation_notes": ["server_resource_context_unavailable"],
+    }
+    requests.clear()
+    server = create_mcp_server(["agent"])
+    async with create_connected_server_and_client_session(server._mcp_server) as session:
+        degraded = await session.call_tool(
+            "apex_request_admin_assistance",
+            {"title": "Webhook test", "description": "Checking degraded path", "confirm": True},
+        )
+    assert degraded.isError is False
+    assert degraded.structuredContent["delivery_status"] == "failed"
+    assert "\u202e" not in degraded.structuredContent["delivery_error"]
+    assert degraded.structuredContent["truncation_notes"] == ["server_resource_context_unavailable"]
+    assert "Diagnostic bundle saved in APEX Load" in degraded.content[0].text
+    assert "`failed`" in degraded.content[0].text
+
+    # Whitespace/invisible-only channel_label, delivery_error, and truncation_notes are omitted cleanly without empty Markdown backticks.
+    post_response = {
+        "id": "sup_blank_fields",
+        "status": "open",
+        "delivery_status": "failed",
+        "delivery_error": " \u202e ",
+        "channel_label": " \u200b ",
+        "created_at": "2026-11-22T07:06:00Z",
+        "truncation_notes": ["  ", "\u202e"],
+    }
+    async def blank_status_recording(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"enabled": True, "configured": True, "allow_agent_requests": True, "channel_label": "   "})
+        return httpx.Response(201, json=post_response)
+
+    blank_client = APEXLoadClient(
+        APEXLoadClientConfig(base_url="http://storm.test/api/v1"),
+        transport=httpx.MockTransport(blank_status_recording),
+    )
+    monkeypatch.setattr(agent_tools, "new_client", lambda: blank_client)
+    blank_res = await agent_tools.apex_request_admin_assistance("Check blanks", "Details", confirm=True)
+    assert "channel_label" not in blank_res.structuredContent
+    assert "delivery_error" not in blank_res.structuredContent
+    assert "truncation_notes" not in blank_res.structuredContent
+    assert "``" not in blank_res.content[0].text
+    assert blank_res.content[0].text.endswith("`failed`.")
+
+    # Slot-saturated pending delivery falls back to status channel_label when POST channel_label is whitespace-only.
+    post_response = {
+        "id": "sup_pending_slot",
+        "status": "open",
+        "delivery_status": "pending",
+        "channel_label": "   ",
+        "created_at": "2026-11-22T07:07:00Z",
+    }
+    async def pending_status_recording(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"enabled": True, "configured": True, "allow_agent_requests": True, "channel_label": "#fallback-channel"})
+        return httpx.Response(201, json=post_response)
+
+    pending_client = APEXLoadClient(
+        APEXLoadClientConfig(base_url="http://storm.test/api/v1"),
+        transport=httpx.MockTransport(pending_status_recording),
+    )
+    monkeypatch.setattr(agent_tools, "new_client", lambda: pending_client)
+    pending_res = await agent_tools.apex_request_admin_assistance("Slot busy", "Details", confirm=True)
+    assert pending_res.isError is False
+    assert pending_res.structuredContent["delivery_status"] == "pending"
+    assert pending_res.structuredContent["channel_label"] == "#fallback-channel"
+    assert "`pending`." in pending_res.content[0].text

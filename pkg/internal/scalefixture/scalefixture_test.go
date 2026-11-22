@@ -84,6 +84,9 @@ func digest(t *testing.T, db *sql.DB) string {
 			}
 			fmt.Fprintf(hash, "%s%v\n", name, values)
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		rows.Close()
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil))
@@ -208,6 +211,9 @@ func TestSeedWritesTheLegacyHierarchy(t *testing.T) {
 			t.Fatalf("run of %s carries %q/%q, want %q/%q", project, application, release, app, rel)
 		}
 		runs++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if runs != f.Size.Runs {
 		t.Fatalf("checked %d runs, want %d", runs, f.Size.Runs)

@@ -1,6 +1,12 @@
 {
   "dialect": "sqlite",
   "objects": {
+    "index:idx_admin_support_requests_created_at_id": "7dfd25e0e6c167d41422917c562dc2a1735af0366c119614d919e2e95ec26392",
+    "index:idx_admin_support_requests_idempotency_key_hash": "9b933d84d0ea9b4a1e18dd1c804d3cd251a087dcfcbdc98ae7e6f274758bc11b",
+    "index:idx_admin_support_requests_project_id": "e160daca30bb0e5742f527f4f0bbf018acd1bb5d6239209c92fb1785bb55ee0c",
+    "index:idx_admin_support_requests_script_id": "dc8215784d19af1ba44a088bd4e3a3754681ce19e7e7407e65eedb6929c0e3e0",
+    "index:idx_admin_support_requests_status_created_at_id": "92c8be07eb2c24cbc60f2a09a07a78c6a620b509ab83f3d7ed3f8a03e42f3c53",
+    "index:idx_admin_support_requests_test_id": "d800c319821b8bf3dc46316d53e8c8f39122339172faafe04a4475b6c7847cab",
     "index:idx_analysis_attempt_project_import": "e9aad91732ce4b728d85b6b0a231e48c86a3ead5663cea866b72f41344a6daec",
     "index:idx_analysis_definitions_project_id": "9aea740be357db2806d6ca4fc04bfaa05c64777b94bbfab360960e5e430c9dd8",
     "index:idx_analysis_imports_project": "cb7cc577c193e006c54ecdfa98eb14da817d76da877b6d328ac8750126b68445",
@@ -228,6 +234,7 @@
     "index:idx_usage_snapshots_created": "97500514b39b61e4a4e7bbd75fccf7383f0737d1a61ae6b0bfd3bd781ba1db39",
     "index:idx_usage_snapshots_project_created": "df0cb5bf48c7a4aa9423bf90604fffd254c5f6936b34610ec91d7f23acfdc0a0",
     "index:idx_users_entra_identity": "2abc7d618fdc7136ba422ba1fa91e3064f1264b34963b3bd2b16ecaa9ac9e272",
+    "index:sqlite_autoindex_admin_support_requests_1": "75d9a201c89aabcf659a83bbe0a1a1f141264bba37f1969a2967c764a1469f54",
     "index:sqlite_autoindex_analysis_attempt_journal_1": "42f8293366c16e52c75c54f73db61968b1080046861b089cf3d2a651ede907ce",
     "index:sqlite_autoindex_analysis_cleanup_jobs_1": "003836d2573394afe0bf38181f2a086a2784fff73315ac6314ac16db8bcd71fc",
     "index:sqlite_autoindex_analysis_definitions_1": "fcc6544a07ae95f9ef06215c5dcdffc2d32969db3c340be39f92337a89c346de",
@@ -431,6 +438,7 @@
     "index:sqlite_autoindex_user_role_bindings_2": "5df47c3104377d5ea6ef6c62ebb30030e529bb5e9b549968e01ab293bf6c7348",
     "index:sqlite_autoindex_users_1": "bc371a07bef19afa6ea0a30c4fd934c2548e2b56705ef56aade28ec07afb0361",
     "index:sqlite_autoindex_users_2": "bc371a07bef19afa6ea0a30c4fd934c2548e2b56705ef56aade28ec07afb0361",
+    "table:admin_support_requests": "2a648684a3e3e8da813554752d45962815211c9795c9589f85dbcf06cc18fc74",
     "table:analysis_attempt_journal": "97651d52fdb81baf96c0f5e95a3b416126cb0b9884b6aa4f4afe78399efa4386",
     "table:analysis_cleanup_jobs": "600496d60bff9509cae168f4924ccabd597d9eb04324a83dd17e36de8ca9977a",
     "table:analysis_definitions": "5505fdebe3e391b1f9665c208cfa60a0638441d7c2f81a20f90110a2f2c5045c",

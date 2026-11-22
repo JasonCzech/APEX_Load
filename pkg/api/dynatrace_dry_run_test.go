@@ -132,3 +132,113 @@ func TestDynatraceArchiveIdentityRequiresAuthorizedSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestDynatraceDryRunRedactsConfiguredWebhookURLForNonAdmins(t *testing.T) {
+	server, _ := newLocalAuthTestServer(t, false)
+	secretURL := "https://dt.example.test/api/v2/events/ingest?Api-Token=dt-secret-query-999"
+	seed := server.runner.GetSystemSettings()
+	seed.Notifications = NotificationsSettings{
+		Webhooks: []NotificationWebhookSettings{{
+			Name:           "Dynatrace SaaS",
+			Enabled:        true,
+			URL:            secretURL,
+			Format:         notificationFormatDynatrace,
+			APIToken:       "dt0c01.secret-token",
+			EntitySelector: "type(SERVICE),entityName.equals(CheckoutService)",
+			TimeoutMinutes: 30,
+		}},
+	}
+	if _, err := server.runner.UpdateSystemSettings(seed); err != nil {
+		t.Fatalf("seed Dynatrace webhook: %v", err)
+	}
+
+	callDryRun := func(username, body string) (*httptest.ResponseRecorder, DynatraceDryRunResponse) {
+		t.Helper()
+		_, cookie := localLogin(t, server, username, username)
+		if cookie == nil {
+			t.Fatalf("login failed for %s", username)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/integrations/dynatrace/dry-run", strings.NewReader(body))
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		server.mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s dry-run status = %d body=%s", username, rec.Code, rec.Body.String())
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("%s Cache-Control = %q, want no-store", username, cc)
+		}
+		var resp DynatraceDryRunResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode %s dry-run response: %v", username, err)
+		}
+		return rec, resp
+	}
+
+	for _, nonAdmin := range []string{"user", "dev", "domainadmin"} {
+		t.Run("local_"+nonAdmin+"_redacts_stored_endpoint", func(t *testing.T) {
+			rec, resp := callDryRun(nonAdmin, `{}`)
+			if strings.Contains(rec.Body.String(), "dt-secret-query-999") || strings.Contains(rec.Body.String(), "dt0c01.secret-token") {
+				t.Fatalf("%s dry-run leaked stored secret: %s", nonAdmin, rec.Body.String())
+			}
+			if resp.Endpoint != "https://dt.example.test/[redacted]" {
+				t.Fatalf("%s dry-run endpoint = %q, want redacted", nonAdmin, resp.Endpoint)
+			}
+		})
+	}
+
+	// Verify caller-supplied explicit webhook.url is echoed back cleanly without revealing stored secret.
+	t.Run("local_viewer_caller_supplied_url", func(t *testing.T) {
+		rec, resp := callDryRun("user", `{"webhook":{"url":"https://caller.example.test/custom-ingest"}}`)
+		if strings.Contains(rec.Body.String(), "dt-secret-query-999") {
+			t.Fatalf("stored secret leaked when caller supplied custom url: %s", rec.Body.String())
+		}
+		if resp.Endpoint != "https://caller.example.test/custom-ingest" {
+			t.Fatalf("caller endpoint = %q, want echoed caller URL", resp.Endpoint)
+		}
+	})
+
+	t.Run("local_admin_receives_full_endpoint", func(t *testing.T) {
+		rec, resp := callDryRun("admin", `{"timestamp":"2026-11-21T12:00:00Z"}`)
+		if strings.Contains(rec.Body.String(), "dt0c01.secret-token") {
+			t.Fatalf("admin dry-run unexpectedly leaked write-only APIToken: %s", rec.Body.String())
+		}
+		if resp.Endpoint != secretURL {
+			t.Fatalf("admin dry-run endpoint = %q, want %q", resp.Endpoint, secretURL)
+		}
+		// Compare idempotency key for identical fixed timestamp between admin and viewer: must differ so viewer has no URL hash oracle.
+		_, viewerResp := callDryRun("user", `{"timestamp":"2026-11-21T12:00:00Z"}`)
+		adminKey := resp.CorrelationManifest.EventProperties["apexload.idempotency_key"]
+		viewerKey := viewerResp.CorrelationManifest.EventProperties["apexload.idempotency_key"]
+		if adminKey == "" || viewerKey == "" || adminKey == viewerKey {
+			t.Fatalf("viewer idempotency key matched admin secret-derived key (%q == %q)", viewerKey, adminKey)
+		}
+	})
+
+	t.Run("dev_user_preview_redacts_stored_endpoint", func(t *testing.T) {
+		devServer := NewServer(ServerConfig{MaxConcurrent: 2, Addr: ":8080"})
+		s := devServer.runner.GetSystemSettings()
+		s.Notifications = NotificationsSettings{
+			Webhooks: []NotificationWebhookSettings{{
+				Name: "Dev DT", Enabled: true, URL: secretURL, Format: notificationFormatDynatrace, APIToken: "tok",
+			}},
+		}
+		if _, err := devServer.runner.UpdateSystemSettings(s); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/integrations/dynatrace/dry-run", strings.NewReader(`{}`))
+		req.Header.Set(devViewHeader, devViewModeUser)
+		rec := httptest.NewRecorder()
+		devServer.mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("dev user preview dry-run status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		var resp DynatraceDryRunResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Endpoint != "https://dt.example.test/[redacted]" {
+			t.Fatalf("dev user preview dry-run endpoint = %q, want redacted", resp.Endpoint)
+		}
+	})
+}

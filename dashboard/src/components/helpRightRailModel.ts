@@ -225,6 +225,9 @@ const ARTICLE_APP_LINKS: Record<string, HelpRelatedLink[]> = {
   capabilities: [
     { label: 'CloudTest parity ledger', href: '#/docs?guide=admin-guide&article=administration', description: 'Inspect live CloudTest compatibility ledger in Administration', settingsAccess: 'admin-guide' },
   ],
+  support: [
+    { label: 'Admin support channel', href: '#/settings?setting=admin-support', description: 'Configure Microsoft Teams support channel and triage inbox', settingsAccess: 'system' },
+  ],
 }
 
 const IMPORT_ARTICLE_IDS = new Set(['lr-web', 'lr-java', 'lr-truclient', 'lr-java-vuser'])

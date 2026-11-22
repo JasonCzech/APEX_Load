@@ -191,6 +191,21 @@ export const DEFAULT_SETTINGS: DashboardSystemSettings = {
     timeout_seconds: 30,
     max_tokens: 2048,
   },
+  admin_support: {
+    enabled: false,
+    channel_label: '',
+    guidance: '',
+    dashboard_base_url: '',
+    entra_auth_mode: 'client_secret',
+    tenant_id: '',
+    client_id: '',
+    auth_base_url: 'https://login.microsoftonline.com',
+    scope: 'https://service.flow.microsoft.com/.default',
+    client_secret_env_var: '',
+    webhook_url_env_var: '',
+    allow_agent_requests: false,
+    retention_days: 30,
+  },
   client_app: {
     availability: 'disabled',
   },
@@ -238,6 +253,16 @@ export const OIDC_PROVIDER_PRESETS = [
 
 type NotificationWebhook = DashboardSystemSettings['notifications']['webhooks'][number]
 
+export function containsRedactedWebhookUrlPlaceholder(rawUrl: string): boolean {
+  const hasPlaceholder = (candidate: string) => /\[redacted(?:-url)?\]/i.test(candidate)
+  if (hasPlaceholder(rawUrl)) return true
+  try {
+    return hasPlaceholder(decodeURIComponent(rawUrl))
+  } catch {
+    return /(?:%5b|\[)redacted(?:-url)?(?:%5d|\])/i.test(rawUrl)
+  }
+}
+
 export function updateNotificationWebhookDraft(
   webhook: NotificationWebhook,
   updates: Partial<NotificationWebhook>,
@@ -247,6 +272,11 @@ export function updateNotificationWebhookDraft(
     || ('format' in updates && updates.format !== webhook.format)
   )
   const next = { ...webhook, ...updates }
+  if ('url' in updates && updates.url !== webhook.url && !('url_redacted' in updates)) {
+    delete next.url_redacted
+  } else if (!next.url_redacted) {
+    delete next.url_redacted
+  }
   next.api_token = next.api_token || ''
   if (endpointChanged && webhook.has_api_token && !next.api_token?.trim()) {
     // A write-only token is scoped to the destination it was saved with. Once
@@ -968,22 +998,98 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
       push('integrations', 'ai-agent', 'ai_agent.model', 'Model name is required when AI agent is enabled.')
     }
   }
+  if (settings.admin_support) {
+    const sup = settings.admin_support
+    const guidPattern = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+    const authMode = (sup.entra_auth_mode || 'client_secret').trim()
+    if (authMode !== 'client_secret' && authMode !== 'workload_identity') {
+      push('integrations', 'admin-support', 'admin_support.entra_auth_mode', 'Entra authentication mode must be client_secret or workload_identity.')
+    }
+    const dashUrl = sup.dashboard_base_url?.trim() || ''
+    if (sup.enabled && !dashUrl) {
+      push('integrations', 'admin-support', 'admin_support.dashboard_base_url', 'Dashboard base URL is required when Admin support channel is enabled.')
+    } else if (dashUrl) {
+      try {
+        const parsed = new URL(dashUrl)
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          push('integrations', 'admin-support', 'admin_support.dashboard_base_url', 'Dashboard base URL must use http or https.')
+        } else if (parsed.username || parsed.password) {
+          push('integrations', 'admin-support', 'admin_support.dashboard_base_url', 'Dashboard base URL must not contain embedded credentials.')
+        } else if (parsed.search || parsed.hash) {
+          push('integrations', 'admin-support', 'admin_support.dashboard_base_url', 'Dashboard base URL must not include a query string or fragment.')
+        }
+      } catch {
+        push('integrations', 'admin-support', 'admin_support.dashboard_base_url', 'Dashboard base URL must be a valid absolute URL.')
+      }
+    }
+    const tenantId = sup.tenant_id?.trim() || ''
+    if (sup.enabled && !tenantId) {
+      push('integrations', 'admin-support', 'admin_support.tenant_id', 'Tenant ID is required when Admin support channel is enabled.')
+    } else if (tenantId && !guidPattern.test(tenantId)) {
+      push('integrations', 'admin-support', 'admin_support.tenant_id', 'Tenant ID must be a valid GUID.')
+    }
+    const clientId = sup.client_id?.trim() || ''
+    if (sup.enabled && !clientId) {
+      push('integrations', 'admin-support', 'admin_support.client_id', 'Client ID is required when Admin support channel is enabled.')
+    } else if (clientId && !guidPattern.test(clientId)) {
+      push('integrations', 'admin-support', 'admin_support.client_id', 'Client ID must be a valid GUID.')
+    }
+    const authBaseUrl = (sup.auth_base_url ?? 'https://login.microsoftonline.com').trim()
+    if (!authBaseUrl) {
+      push('integrations', 'admin-support', 'admin_support.auth_base_url', 'Authority base URL is required.')
+    } else {
+      try {
+        const parsed = new URL(authBaseUrl)
+        if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password || parsed.search || parsed.hash) {
+          push('integrations', 'admin-support', 'admin_support.auth_base_url', 'Authority base URL must be a clean https origin without credentials, query, or fragment.')
+        }
+      } catch {
+        push('integrations', 'admin-support', 'admin_support.auth_base_url', 'Authority base URL must be a valid URL.')
+      }
+    }
+    const scope = (sup.scope ?? 'https://service.flow.microsoft.com/.default').trim()
+    if (!scope || !scope.endsWith('/.default')) {
+      push('integrations', 'admin-support', 'admin_support.scope', 'OAuth scope must be an audience ending in /.default.')
+    }
+    if ((sup.channel_label?.length || 0) > 120) {
+      push('integrations', 'admin-support', 'admin_support.channel_label', 'Channel label must not exceed 120 characters.')
+    }
+    if ((sup.guidance?.length || 0) > 500) {
+      push('integrations', 'admin-support', 'admin_support.guidance', 'Operator guidance must not exceed 500 characters.')
+    }
+    const secretEnv = sup.client_secret_env_var?.trim() || ''
+    if (secretEnv && !/^APEXLOAD_[A-Za-z0-9_]+$/.test(secretEnv)) {
+      push('integrations', 'admin-support', 'admin_support.client_secret_env_var', 'Environment variable name must start with APEXLOAD_ and use letters, digits, or underscores.')
+    }
+    const webhookEnv = sup.webhook_url_env_var?.trim() || ''
+    if (webhookEnv && !/^APEXLOAD_[A-Za-z0-9_]+$/.test(webhookEnv)) {
+      push('integrations', 'admin-support', 'admin_support.webhook_url_env_var', 'Environment variable name must start with APEXLOAD_ and use letters, digits, or underscores.')
+    }
+    const retention = sup.retention_days ?? 30
+    if (!Number.isInteger(retention) || retention < 1 || retention > 365) {
+      push('integrations', 'admin-support', 'admin_support.retention_days', 'Resolved bundle retention must be an integer between 1 and 365 days.')
+    }
+  }
   const clientAppAvailability = settings.client_app?.availability || 'disabled'
   if (clientAppAvailability !== 'enabled' && clientAppAvailability !== 'disabled') {
     push('general', 'platform', 'client_app.availability', 'Desktop client availability must be enabled or disabled.')
   }
   settings.notifications.webhooks.forEach((webhook, index) => {
     const label = `Notification webhook ${index + 1}`
-    if (!webhook.url.trim()) {
-      push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} requires a destination URL.`)
-    } else {
-      try {
-        const parsed = new URL(webhook.url)
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL must use http or https.`)
+    if (!webhook.url_redacted) {
+      if (!webhook.url.trim()) {
+        push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} requires a destination URL.`)
+      } else {
+        try {
+          const parsed = new URL(webhook.url)
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL must use http or https.`)
+          } else if (containsRedactedWebhookUrlPlaceholder(webhook.url)) {
+            push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL contains a redacted placeholder; enter the full webhook URL.`)
+          }
+        } catch {
+          push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL must be a valid absolute URL.`)
         }
-      } catch {
-        push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL must be a valid absolute URL.`)
       }
     }
     if (webhook.format !== 'slack' && webhook.format !== 'teams' && webhook.format !== 'dynatrace' && webhook.format !== 'grafana' && webhook.format !== 'cloudevents') {
@@ -1041,12 +1147,20 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       ...settings.schedule_defaults,
     },
     notifications: {
-      webhooks: (settings.notifications?.webhooks || []).map(webhook => ({
-        ...webhook,
-        api_token: webhook.api_token || '',
-        events: webhook.events ? [...webhook.events] : [],
-        has_api_token: Boolean(webhook.has_api_token),
-      })),
+      webhooks: (settings.notifications?.webhooks || []).map(webhook => {
+        const normalized: DashboardSystemSettings['notifications']['webhooks'][number] = {
+          ...webhook,
+          api_token: webhook.api_token || '',
+          events: webhook.events ? [...webhook.events] : [],
+          has_api_token: Boolean(webhook.has_api_token),
+        }
+        if (webhook.url_redacted) {
+          normalized.url_redacted = true
+        } else {
+          delete normalized.url_redacted
+        }
+        return normalized
+      }),
     },
     auth: {
       ...DEFAULT_SETTINGS.auth,
@@ -1095,6 +1209,16 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       base_url: settings.ai_agent?.base_url?.trim() || defaultAIAgentBaseUrlForProvider(settings.ai_agent?.provider || DEFAULT_SETTINGS.ai_agent!.provider),
       timeout_seconds: Number(settings.ai_agent?.timeout_seconds || DEFAULT_SETTINGS.ai_agent!.timeout_seconds),
       max_tokens: Number(settings.ai_agent?.max_tokens || DEFAULT_SETTINGS.ai_agent!.max_tokens),
+    },
+    admin_support: {
+      ...DEFAULT_SETTINGS.admin_support!,
+      ...settings.admin_support,
+      enabled: Boolean(settings.admin_support?.enabled),
+      allow_agent_requests: Boolean(settings.admin_support?.allow_agent_requests),
+      entra_auth_mode: settings.admin_support?.entra_auth_mode === 'workload_identity' ? 'workload_identity' : 'client_secret',
+      auth_base_url: settings.admin_support?.auth_base_url?.trim() || DEFAULT_SETTINGS.admin_support!.auth_base_url,
+      scope: settings.admin_support?.scope?.trim() || DEFAULT_SETTINGS.admin_support!.scope,
+      retention_days: Number(settings.admin_support?.retention_days || DEFAULT_SETTINGS.admin_support!.retention_days),
     },
     client_app: {
       ...DEFAULT_SETTINGS.client_app,

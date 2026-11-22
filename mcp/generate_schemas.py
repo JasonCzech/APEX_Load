@@ -48,6 +48,8 @@ WORKFLOWS = {
     ("GET", "/tests/{id}/transactions/live/{event_id}"),
     ("GET", "/tests/{id}/archive/exemplars"),
     ("GET", "/tests/{id}/baseline-candidates"),
+    ("GET", "/support/status"),
+    ("POST", "/support/requests"),
 }
 
 

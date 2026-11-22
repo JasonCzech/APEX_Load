@@ -184,6 +184,19 @@ var (
 	authoringSessionApprovalStatuses = newStateSet("authoring-session-approval", "approving", "approved")
 )
 
+// admin_support_requests.status
+var (
+	adminSupportAllStatuses      = newStateSet("admin-support-status-all", "open", "acknowledged", "resolved")
+	adminSupportResolvedStatuses = newStateSet("admin-support-status-resolved", "resolved")
+)
+
+// admin_support_requests.delivery_status
+var (
+	adminSupportAllDeliveryStatuses     = newStateSet("admin-support-delivery-all", "pending", "accepted", "failed")
+	adminSupportFailedDeliveryStatuses  = newStateSet("admin-support-delivery-failed", "failed")
+	adminSupportPendingDeliveryStatuses = newStateSet("admin-support-delivery-pending", "pending")
+)
+
 // registeredStorageStateSets lists every storage-owned set, for registry tests.
 func registeredStorageStateSets() []stateSet {
 	return []stateSet{
@@ -202,6 +215,11 @@ func registeredStorageStateSets() []stateSet {
 		executionPlanRunFinishedStatuses,
 		provisioningRequestFinishedStatuses,
 		authoringSessionApprovalStatuses,
+		adminSupportAllStatuses,
+		adminSupportResolvedStatuses,
+		adminSupportAllDeliveryStatuses,
+		adminSupportFailedDeliveryStatuses,
+		adminSupportPendingDeliveryStatuses,
 	}
 }
 
@@ -234,4 +252,7 @@ var (
 	executionPlanRunFinishedIn, executionPlanRunFinishedArgs       = sqlIn(executionPlanRunFinishedStatuses)
 	provisioningRequestFinishedIn, provisioningRequestFinishedArgs = sqlIn(provisioningRequestFinishedStatuses)
 	authoringSessionApprovalIn, authoringSessionApprovalArgs       = sqlIn(authoringSessionApprovalStatuses)
+	adminSupportResolvedIn, adminSupportResolvedArgs               = sqlIn(adminSupportResolvedStatuses)
+	adminSupportFailedDeliveryIn, adminSupportFailedDeliveryArgs   = sqlIn(adminSupportFailedDeliveryStatuses)
+	adminSupportPendingDeliveryIn, adminSupportPendingDeliveryArgs = sqlIn(adminSupportPendingDeliveryStatuses)
 )

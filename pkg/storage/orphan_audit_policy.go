@@ -17,6 +17,7 @@ var retainedAfterProjectDeletionTables = stringSet(
 	"pod_capacity_reservations", // Only generator-confirmed drainage or incarnation fencing releases capacity.
 	"run_evidence_receipts",     // Tombstoned receipts outlive the run so a late evidence upload is refused.
 	"deleted_test_identities",   // Written by the delete itself so a deleted run's ID never moves to another project.
+	"admin_support_requests",    // Operator support requests outlive deleted projects via ON DELETE SET NULL.
 	"archive_cleanup_jobs", "archive_version_cleanup_jobs", "audit_events", "capacity_instance_intents", "replay_session_leases",
 )
 
@@ -27,6 +28,7 @@ var retainedAfterTestDeletionTables = stringSet(
 	"pod_capacity_reservations",      // Reconciler also drains claims whose test record has been deleted.
 	"run_evidence_receipts",          // Tombstoned in deleteTestGraphTx; they outlive the run so a late upload is refused.
 	"deleted_test_identities",        // Written by deleteTestGraphTx so a deleted run's ID never moves to another project.
+	"admin_support_requests",         // Operator support requests outlive deleted runs via ON DELETE SET NULL.
 	"archive_cleanup_jobs", "archive_version_cleanup_jobs", "capacity_instance_intents",
 )
 

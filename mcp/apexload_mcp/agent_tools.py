@@ -29,6 +29,8 @@ READ_ONLY_WAIT = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idemp
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
 # Debug/replay sessions send requests to the system under test.
 TARGET_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
+# Support escalations notify administrators in an external Microsoft Teams channel.
+EXTERNAL_NOTIFY = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
 
 TERMINAL_STATUSES = {"COMPLETE", "FAILED", "ABORTED"}
 # A paused debug session is live: it holds a replay slot until stepped,
@@ -48,6 +50,12 @@ MAX_DEBUG_STEP_RAW_CHARS = 4096
 MAX_DEBUG_ERROR_RAW_CHARS = 1024
 MAX_PREFLIGHT_POD_PLACEMENTS = 20
 MAX_PREFLIGHT_ISSUE_LINES = 10
+MAX_SUPPORT_TITLE_CHARS = 160
+MAX_SUPPORT_TITLE_BYTES = 640
+MAX_SUPPORT_DESCRIPTION_CHARS = 4000
+MAX_SUPPORT_DESCRIPTION_BYTES = 16384
+MAX_SUPPORT_CONTACT_NOTE_CHARS = 256
+MAX_SUPPORT_IDEMPOTENCY_KEY_CHARS = 128
 # The controller's debugLogLevelWeight ranking.
 DEBUG_LOG_LEVEL_WEIGHTS = {"error": 0, "warn": 1, "info": 2, "debug": 3, "trace": 4}
 # The "Started phase[i] name" and "Ready to execute phase[i] name" lines the
@@ -968,6 +976,235 @@ async def apex_run_preflight(
     return structured_result(structured, "\n".join(md_lines))
 
 
+def utf8_byte_len(text: str) -> int | None:
+    """UTF-8 byte length of text, or None if text contains lone UTF-16 surrogates."""
+    try:
+        return len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        return None
+
+
+async def apex_request_admin_assistance(
+    title: Annotated[str, Field(min_length=1, max_length=MAX_SUPPORT_TITLE_CHARS, description="Short headline for the administrator Microsoft Teams channel (1-160 characters).")],
+    description: Annotated[str, Field(min_length=1, max_length=MAX_SUPPORT_DESCRIPTION_CHARS, description="User-approved explanation of the issue, expected vs observed behavior, or assistance needed (1-4000 characters). Never include raw credentials or API keys.")],
+    category: Annotated[Literal["assistance", "bug"], Field(description="assistance for operator/agent questions or guidance; bug for platform defects.")] = "assistance",
+    severity: Annotated[Literal["normal", "high", "blocking"], Field(description="Urgency of the request: normal, high, or blocking.")] = "normal",
+    contact_note: Annotated[str | None, Field(max_length=MAX_SUPPORT_CONTACT_NOTE_CHARS, description="Optional contact handle (Microsoft Teams handle, email, or channel) supplied by the user so administrators can follow up.")] = None,
+    project_id: Annotated[
+        str | None,
+        Field(description='Project id for resource context. Defaults to APEXLOAD_PROJECT_ID only when test_id, script_id, and replay_session_id are all omitted; pass "" to send none.'),
+    ] = None,
+    test_id: Annotated[str | None, Field(description="Optional run (test) id related to this request.")] = None,
+    script_id: Annotated[str | None, Field(description="Optional saved script id related to this request.")] = None,
+    replay_session_id: Annotated[str | None, Field(description="Optional replay or debug session id related to this request.")] = None,
+    idempotency_key: Annotated[str | None, Field(max_length=MAX_SUPPORT_IDEMPOTENCY_KEY_CHARS, description="Optional visible-ASCII retry key (1-128 characters) to prevent duplicate submissions when retrying a timed-out call.")] = None,
+    confirm: Annotated[bool, Field(description="Must be true after showing the user the summary and details and obtaining explicit human confirmation to notify administrators.")] = False,
+) -> CallToolResult:
+    """Send an assistance request or bug report to the APEX Load administrator Microsoft Teams channel.
+
+    Use ONLY when the human user explicitly asks to contact an administrator or report a platform bug—never call
+    autonomously merely because a run, preflight, or script failed.
+    """
+    clean_title = " ".join(str(title or "").splitlines()).strip()
+    title_bytes = utf8_byte_len(clean_title)
+    if (
+        not clean_title
+        or len(clean_title) > MAX_SUPPORT_TITLE_CHARS
+        or title_bytes is None
+        or title_bytes > MAX_SUPPORT_TITLE_BYTES
+        or not sanitize_untrusted_text(clean_title, MAX_SUPPORT_TITLE_CHARS + 1).strip()
+    ):
+        return guard_error(
+            "invalid_argument",
+            "title must be 1-160 valid UTF-8 characters (and at most 640 UTF-8 bytes).",
+            "Provide a concise, non-empty headline.",
+        )
+
+    clean_desc = str(description or "").strip()
+    desc_bytes = utf8_byte_len(clean_desc)
+    if (
+        not clean_desc
+        or len(clean_desc) > MAX_SUPPORT_DESCRIPTION_CHARS
+        or desc_bytes is None
+        or desc_bytes > MAX_SUPPORT_DESCRIPTION_BYTES
+        or not sanitize_untrusted_text(clean_desc, MAX_SUPPORT_DESCRIPTION_CHARS + 1).strip()
+    ):
+        return guard_error(
+            "invalid_argument",
+            "description must be 1-4000 valid UTF-8 characters (and at most 16384 UTF-8 bytes).",
+            "Provide a non-empty description of the issue or assistance needed.",
+        )
+
+    normalized_category = str(category or "").strip().lower()
+    if normalized_category not in ("assistance", "bug"):
+        return guard_error(
+            "invalid_argument",
+            "category must be 'assistance' or 'bug'.",
+            "Use category='assistance' or category='bug'.",
+        )
+
+    normalized_severity = str(severity or "").strip().lower()
+    if normalized_severity not in ("normal", "high", "blocking"):
+        return guard_error(
+            "invalid_argument",
+            "severity must be 'normal', 'high', or 'blocking'.",
+            "Use severity='normal', 'high', or 'blocking'.",
+        )
+
+    clean_contact: str | None = None
+    if contact_note is not None:
+        trimmed_contact = str(contact_note).strip()
+        if len(trimmed_contact) > MAX_SUPPORT_CONTACT_NOTE_CHARS or utf8_byte_len(trimmed_contact) is None:
+            return guard_error(
+                "invalid_argument",
+                "contact_note must be valid UTF-8 and not exceed 256 characters.",
+                "Shorten contact_note to 256 valid UTF-8 characters or fewer.",
+            )
+        if trimmed_contact:
+            clean_contact = trimmed_contact
+
+    for field_label, optional_id in (
+        ("project_id", project_id),
+        ("test_id", test_id),
+        ("script_id", script_id),
+        ("replay_session_id", replay_session_id),
+    ):
+        if optional_id is not None and utf8_byte_len(str(optional_id)) is None:
+            return guard_error(
+                "invalid_argument",
+                f"{field_label} must be valid UTF-8.",
+                f"Pass a valid UTF-8 {field_label}.",
+            )
+
+    clean_idem: str | None = None
+    if idempotency_key is not None:
+        trimmed_idem = str(idempotency_key).strip()
+        if (
+            not trimmed_idem
+            or len(trimmed_idem) > MAX_SUPPORT_IDEMPOTENCY_KEY_CHARS
+            or not all(0x21 <= ord(ch) <= 0x7E for ch in trimmed_idem)
+        ):
+            return guard_error(
+                "invalid_argument",
+                "idempotency_key must be 1-128 visible ASCII characters (0x21-0x7E) without spaces.",
+                "Omit idempotency_key or pass a visible-ASCII token.",
+            )
+        clean_idem = trimmed_idem
+
+    active = new_client()
+    status_resp = await active.request("GET", "/support/status")
+    if not status_resp.get("ok"):
+        return error_result(status_resp)
+    st = status_resp.get("data") or {}
+    if not st.get("enabled") or not st.get("configured"):
+        return guard_error(
+            "support_unavailable",
+            "Administrator Microsoft Teams support channel is not enabled or not configured.",
+            "Ask a system administrator to configure Settings -> Admin support channel.",
+        )
+    if not st.get("allow_agent_requests"):
+        return guard_error(
+            "agent_requests_disabled",
+            "Administrator support requests from AI and MCP agents are disabled.",
+            "Ask a system administrator to enable 'Allow AI and MCP agent requests' under Settings -> Admin support channel, or use the Ask admin button in the dashboard.",
+        )
+
+    if not confirm:
+        guidance = sanitize_untrusted_text(st.get("guidance") or "", 256).strip()
+        remediation = "Ask the user to confirm sending this summary to administrators, then call apex_request_admin_assistance with confirm=true."
+        if guidance:
+            remediation = f"{remediation} Channel guidance: {guidance}"
+        return guard_error(
+            "confirmation_required",
+            "Sending a request to the administrator Teams channel requires confirm=true.",
+            remediation,
+        )
+
+    clean_test = str(test_id or "").strip()
+    clean_script = str(script_id or "").strip()
+    clean_replay = str(replay_session_id or "").strip()
+    effective_project = resolve_project_id(
+        project_id,
+        active.config.default_project_id,
+        use_default=not (clean_test or clean_script or clean_replay),
+    )
+
+    payload: dict[str, Any] = {
+        "category": normalized_category,
+        "severity": normalized_severity,
+        "source": "mcp",
+        "surface": "mcp",
+        "title": clean_title,
+        "description": clean_desc,
+        "attach_diagnostics": True,
+    }
+    if clean_contact:
+        payload["contact_note"] = clean_contact
+    if effective_project:
+        payload["project_id"] = effective_project
+    if clean_test:
+        payload["test_id"] = clean_test
+    if clean_script:
+        payload["script_id"] = clean_script
+    if clean_replay:
+        payload["replay_session_id"] = clean_replay
+
+    headers = {"Idempotency-Key": clean_idem} if clean_idem else None
+    response = await active.request("POST", "/support/requests", payload=payload, headers=headers)
+    if not response.get("ok"):
+        return error_result(response)
+
+    data = response.get("data") or {}
+    req_id = sanitize_untrusted_text(data.get("id") or "", 128).strip()
+    req_status = sanitize_untrusted_text(data.get("status") or "open", 48).strip() or "open"
+    delivery_status = sanitize_untrusted_text(data.get("delivery_status") or "pending", 48).strip() or "pending"
+    created_at = sanitize_untrusted_text(data.get("created_at") or "", 64).strip()
+    clean_channel = (
+        sanitize_untrusted_text(data.get("channel_label") or "", 120).strip()
+        or sanitize_untrusted_text(st.get("channel_label") or "", 120).strip()
+    )
+    clean_delivery_error = sanitize_untrusted_text(data.get("delivery_error") or "", 300).strip()
+    clean_notes = [
+        cleaned
+        for item in (data.get("truncation_notes") or [])
+        if (cleaned := sanitize_untrusted_text(item, 160).strip())
+    ]
+
+    structured: dict[str, Any] = {
+        "request_id": req_id,
+        "status": req_status,
+        "delivery_status": delivery_status,
+        "created_at": created_at,
+    }
+    if clean_channel:
+        structured["channel_label"] = clean_channel
+    if clean_delivery_error:
+        structured["delivery_error"] = clean_delivery_error
+    if clean_notes:
+        structured["truncation_notes"] = clean_notes
+
+    md_req_id = safe_name(req_id).strip() or "unknown"
+    md_status = safe_name(req_status).strip() or "open"
+    md_delivery = safe_name(delivery_status).strip() or "pending"
+    md_channel = safe_name(clean_channel, 64).strip()
+    md_error = safe_name(clean_delivery_error, 200).strip()
+    md_notes = [n for note in clean_notes if (n := safe_name(note, 80).strip())]
+
+    md_lines = [f"## APEX Load Admin Support Request `{md_req_id}` ({md_delivery.upper()})"]
+    channel_suffix = f" (`{md_channel}`)" if md_channel else ""
+    if delivery_status == "accepted":
+        md_lines.append(f"- Saved in APEX Load (`{md_status}`) and handed off to Microsoft Teams{channel_suffix}.")
+    else:
+        detail = f": {md_error}" if md_error else "."
+        md_lines.append(
+            f"- Diagnostic bundle saved in APEX Load (`{md_status}`) for administrators, "
+            f"but Microsoft Teams handoff is `{md_delivery}`{detail}"
+        )
+    if md_notes:
+        md_lines.append("- notes: " + ", ".join(md_notes))
+    return structured_result(structured, "\n".join(md_lines))
+
+
 # The curated tools in registration order; the order is stable so tool lists
 # stay prompt-cache friendly.
 AGENT_TOOLS: tuple[tuple[str, Any, ToolAnnotations, str | None, str], ...] = (
@@ -996,6 +1233,10 @@ AGENT_TOOLS: tuple[tuple[str, Any, ToolAnnotations, str | None, str], ...] = (
      "Check launch readiness for a scenario_id or script_id before starting a run: generator capacity and placement, browser density, fleet-pool readiness, "
      "quotas and launch windows, and external-runner, Java-runner and import-promotion gates. Invalid data-pool bindings or telemetry/analysis policies come back as request errors. "
      "It does not check that {{secret.*}} values exist or evaluate SLAs; a missing secret is caught by run preparation or the start itself."),
+    ("apex_request_admin_assistance", apex_request_admin_assistance, EXTERNAL_NOTIFY, None,
+     "Send an assistance request or bug report to the APEX Load administrator Microsoft Teams channel (storing scrubbed diagnostics in APEX Load). "
+     "Use ONLY when the human user explicitly asks to contact an administrator or report a platform bug—never call autonomously merely because a run, preflight, or script failed. "
+     "Checks /support/status first (requires allow_agent_requests) and requires confirm=true."),
 )
 
 

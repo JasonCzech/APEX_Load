@@ -1498,6 +1498,134 @@
         },
         "type": "object"
       }
-    }
+    },
+    "support_request_create": {
+      "payload": {
+        "properties": {
+          "ai_companion_turns": {
+            "items": {
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "timestamp": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "api_failures": {
+            "items": {
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "request_id": {
+                  "type": "string"
+                },
+                "status": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "timestamp": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "attach_diagnostics": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "type": "string"
+          },
+          "client_errors": {
+            "items": {
+              "properties": {
+                "component_stack": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "stack": {
+                  "type": "string"
+                },
+                "timestamp": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "contact_note": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "desktop_diagnostics": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "page_route": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "replay_session_id": {
+            "type": "string"
+          },
+          "script_id": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "surface": {
+            "type": "string"
+          },
+          "test_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "support_status": {}
   }
 }

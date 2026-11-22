@@ -542,6 +542,9 @@ func checkScaleFixtureShape(t *testing.T, f *scaleFixture) {
 		if rows.Next() {
 			t.Error("seeded rows violate a foreign key (PRAGMA foreign_key_check)")
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

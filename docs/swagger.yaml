@@ -77946,6 +77946,157 @@ paths:
       tags:
         - Generator Gateway
       x-handler: handleGeneratorGatewayConnect
+  /api/v1/integrations/admin-support/credentials:
+    delete:
+      summary: Delete Admin Support Credentials
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      operationId: handleDeleteAdminSupportCredentials
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  has_stored_client_secret:
+                    type: boolean
+                  has_stored_webhook_url:
+                    type: boolean
+                  ok:
+                    type: boolean
+                  updated_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  webhook_host:
+                    type: string
+                required:
+                  - has_stored_client_secret
+                  - has_stored_webhook_url
+                  - ok
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      parameters:
+        - name: target
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Integrations
+      x-handler: handleDeleteAdminSupportCredentials
+    put:
+      summary: Put Admin Support Credentials
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      operationId: handlePutAdminSupportCredentials
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client_secret:
+                  type: string
+                  nullable: true
+                webhook_url:
+                  type: string
+                  nullable: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  has_stored_client_secret:
+                    type: boolean
+                  has_stored_webhook_url:
+                    type: boolean
+                  ok:
+                    type: boolean
+                  updated_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  webhook_host:
+                    type: string
+                required:
+                  - has_stored_client_secret
+                  - has_stored_webhook_url
+                  - ok
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      tags:
+        - Integrations
+      x-handler: handlePutAdminSupportCredentials
   /api/v1/integrations/ai-agent/credentials:
     delete:
       summary: Delete AI Agent Credentials
@@ -437058,6 +437209,232 @@ paths:
       tags:
         - Selectors
       x-handler: handleDiagnoseSelectors
+  /api/v1/support/requests:
+    post:
+      summary: Create Support Request
+      description: '**Access Control:** Requires authentication; service-account scope: write'
+      operationId: handleCreateSupportRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ai_companion_turns:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      content:
+                        type: string
+                      role:
+                        type: string
+                      timestamp:
+                        type: string
+                api_failures:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                      method:
+                        type: string
+                      path:
+                        type: string
+                      request_id:
+                        type: string
+                      status:
+                        type: integer
+                        format: int64
+                      timestamp:
+                        type: string
+                attach_diagnostics:
+                  type: boolean
+                  nullable: true
+                category:
+                  type: string
+                client_errors:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      component_stack:
+                        type: string
+                      kind:
+                        type: string
+                      message:
+                        type: string
+                      path:
+                        type: string
+                      stack:
+                        type: string
+                      timestamp:
+                        type: string
+                contact_note:
+                  type: string
+                description:
+                  type: string
+                desktop_diagnostics:
+                  type: object
+                  additionalProperties: {}
+                page_route:
+                  type: string
+                project_id:
+                  type: string
+                replay_session_id:
+                  type: string
+                script_id:
+                  type: string
+                severity:
+                  type: string
+                source:
+                  type: string
+                surface:
+                  type: string
+                test_id:
+                  type: string
+                title:
+                  type: string
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  channel_label:
+                    type: string
+                  created_at:
+                    type: string
+                    format: date-time
+                  delivery_error:
+                    type: string
+                  delivery_status:
+                    type: string
+                  id:
+                    type: string
+                  status:
+                    type: string
+                  truncation_notes:
+                    type: array
+                    items:
+                      type: string
+                required:
+                  - created_at
+                  - delivery_status
+                  - id
+                  - status
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; service-account scope: write'
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Handler-read request header; whether it is required can depend on authentication mode or operation state.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Support
+      x-handler: handleCreateSupportRequest
+  /api/v1/support/status:
+    get:
+      summary: Get Support Status
+      description: '**Access Control:** Requires authentication; service-account scope: read'
+      operationId: handleGetSupportStatus
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  allow_agent_requests:
+                    type: boolean
+                  channel_label:
+                    type: string
+                  configured:
+                    type: boolean
+                  enabled:
+                    type: boolean
+                  guidance:
+                    type: string
+                required:
+                  - allow_agent_requests
+                  - configured
+                  - enabled
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; service-account scope: read'
+      tags:
+        - Support
+      x-handler: handleGetSupportStatus
   /api/v1/system/acceptance-records:
     get:
       summary: List Feature Acceptance Records
@@ -444338,6 +444715,66 @@ paths:
                 type: object
                 description: System settings document. notifications.webhooks[].api_token is always redacted to an empty string; a has_api_token boolean reports whether a token is stored.
                 properties:
+                  admin_support:
+                    type: object
+                    properties:
+                      active_source:
+                        type: string
+                        description: Active Teams Workflows webhook URL source ('stored', 'env', or 'none').
+                      allow_agent_requests:
+                        type: boolean
+                      auth_base_url:
+                        type: string
+                      channel_label:
+                        type: string
+                      client_id:
+                        type: string
+                      client_secret_env_var:
+                        type: string
+                      client_secret_source:
+                        type: string
+                        description: Active Microsoft Entra credential source ('stored', 'env', 'workload_identity', or 'none').
+                      dashboard_base_url:
+                        type: string
+                      enabled:
+                        type: boolean
+                      entra_auth_mode:
+                        type: string
+                      guidance:
+                        type: string
+                      has_env_client_secret:
+                        type: boolean
+                        description: True when client_secret_env_var resolves to a non-empty environment variable value.
+                      has_env_webhook_url:
+                        type: boolean
+                        description: True when webhook_url_env_var resolves to a valid Teams Workflows webhook URL.
+                      has_stored_client_secret:
+                        type: boolean
+                        description: True when an encrypted Microsoft Entra client secret is stored for the active tenant and client ID.
+                      has_stored_webhook_url:
+                        type: boolean
+                        description: True when an encrypted Teams Workflows webhook URL is stored via pkg/keywrap.
+                      key_storage_available:
+                        type: boolean
+                        description: True when controller key wrapping is available to store write-only credentials.
+                      retention_days:
+                        type: integer
+                        format: int64
+                      scope:
+                        type: string
+                      tenant_id:
+                        type: string
+                      webhook_host:
+                        type: string
+                        description: Scheme and host of the active Teams Workflows webhook URL (blanked for non-admin callers).
+                      webhook_url_env_var:
+                        type: string
+                      workload_identity_available:
+                        type: boolean
+                        description: True when AZURE_FEDERATED_TOKEN_FILE is mounted for AKS workload identity authentication.
+                    required:
+                      - allow_agent_requests
+                      - enabled
                   ai_agent:
                     type: object
                     properties:
@@ -444691,6 +445128,9 @@ paths:
                               format: int64
                             url:
                               type: string
+                            url_redacted:
+                              type: boolean
+                              description: True when the webhook destination URL path and query have been redacted for a caller without system-settings management access.
                           required:
                             - enabled
                             - format
@@ -444859,6 +445299,7 @@ paths:
                             - percentile
                             - phase
                 required:
+                  - admin_support
                   - ai_agent
                   - archive_retention
                   - auth
@@ -444914,6 +445355,64 @@ paths:
             schema:
               type: object
               properties:
+                admin_support:
+                  type: object
+                  properties:
+                    active_source:
+                      type: string
+                      description: Active Teams Workflows webhook URL source ('stored', 'env', or 'none'). (Response projection accepted and ignored when echoing system settings.)
+                    allow_agent_requests:
+                      type: boolean
+                    auth_base_url:
+                      type: string
+                    channel_label:
+                      type: string
+                    client_id:
+                      type: string
+                    client_secret_env_var:
+                      type: string
+                    client_secret_source:
+                      type: string
+                      description: Active Microsoft Entra credential source ('stored', 'env', 'workload_identity', or 'none'). (Response projection accepted and ignored when echoing system settings.)
+                    dashboard_base_url:
+                      type: string
+                    enabled:
+                      type: boolean
+                    entra_auth_mode:
+                      type: string
+                    guidance:
+                      type: string
+                    has_env_client_secret:
+                      type: boolean
+                      description: True when client_secret_env_var resolves to a non-empty environment variable value. (Response projection accepted and ignored when echoing system settings.)
+                    has_env_webhook_url:
+                      type: boolean
+                      description: True when webhook_url_env_var resolves to a valid Teams Workflows webhook URL. (Response projection accepted and ignored when echoing system settings.)
+                    has_stored_client_secret:
+                      type: boolean
+                      description: True when an encrypted Microsoft Entra client secret is stored for the active tenant and client ID. (Response projection accepted and ignored when echoing system settings.)
+                    has_stored_webhook_url:
+                      type: boolean
+                      description: True when an encrypted Teams Workflows webhook URL is stored via pkg/keywrap. (Response projection accepted and ignored when echoing system settings.)
+                    key_storage_available:
+                      type: boolean
+                      description: True when controller key wrapping is available to store write-only credentials. (Response projection accepted and ignored when echoing system settings.)
+                    retention_days:
+                      type: integer
+                      format: int64
+                    scope:
+                      type: string
+                    tenant_id:
+                      type: string
+                    webhook_host:
+                      type: string
+                      description: Scheme and host of the active Teams Workflows webhook URL (blanked for non-admin callers). (Response projection accepted and ignored when echoing system settings.)
+                    webhook_url_env_var:
+                      type: string
+                    workload_identity_available:
+                      type: boolean
+                      description: True when AZURE_FEDERATED_TOKEN_FILE is mounted for AKS workload identity authentication. (Response projection accepted and ignored when echoing system settings.)
+                  additionalProperties: false
                 ai_agent:
                   type: object
                   properties:
@@ -445246,6 +445745,9 @@ paths:
                             format: int64
                           url:
                             type: string
+                          url_redacted:
+                            type: boolean
+                            description: Response projection accepted and ignored when echoing system settings.
                         additionalProperties: false
                   additionalProperties: false
                 opensearch:
@@ -445414,6 +445916,66 @@ paths:
                 type: object
                 description: 'Updated system settings document. Top-level sections omitted from the request body are preserved from the stored settings; send a section explicitly (e.g. "thresholds": {}) to reset it. notifications.webhooks[].api_token is always redacted in the response.'
                 properties:
+                  admin_support:
+                    type: object
+                    properties:
+                      active_source:
+                        type: string
+                        description: Active Teams Workflows webhook URL source ('stored', 'env', or 'none').
+                      allow_agent_requests:
+                        type: boolean
+                      auth_base_url:
+                        type: string
+                      channel_label:
+                        type: string
+                      client_id:
+                        type: string
+                      client_secret_env_var:
+                        type: string
+                      client_secret_source:
+                        type: string
+                        description: Active Microsoft Entra credential source ('stored', 'env', 'workload_identity', or 'none').
+                      dashboard_base_url:
+                        type: string
+                      enabled:
+                        type: boolean
+                      entra_auth_mode:
+                        type: string
+                      guidance:
+                        type: string
+                      has_env_client_secret:
+                        type: boolean
+                        description: True when client_secret_env_var resolves to a non-empty environment variable value.
+                      has_env_webhook_url:
+                        type: boolean
+                        description: True when webhook_url_env_var resolves to a valid Teams Workflows webhook URL.
+                      has_stored_client_secret:
+                        type: boolean
+                        description: True when an encrypted Microsoft Entra client secret is stored for the active tenant and client ID.
+                      has_stored_webhook_url:
+                        type: boolean
+                        description: True when an encrypted Teams Workflows webhook URL is stored via pkg/keywrap.
+                      key_storage_available:
+                        type: boolean
+                        description: True when controller key wrapping is available to store write-only credentials.
+                      retention_days:
+                        type: integer
+                        format: int64
+                      scope:
+                        type: string
+                      tenant_id:
+                        type: string
+                      webhook_host:
+                        type: string
+                        description: Scheme and host of the active Teams Workflows webhook URL (blanked for non-admin callers).
+                      webhook_url_env_var:
+                        type: string
+                      workload_identity_available:
+                        type: boolean
+                        description: True when AZURE_FEDERATED_TOKEN_FILE is mounted for AKS workload identity authentication.
+                    required:
+                      - allow_agent_requests
+                      - enabled
                   ai_agent:
                     type: object
                     properties:
@@ -445767,6 +446329,9 @@ paths:
                               format: int64
                             url:
                               type: string
+                            url_redacted:
+                              type: boolean
+                              description: True when the webhook destination URL path and query have been redacted for a caller without system-settings management access.
                           required:
                             - enabled
                             - format
@@ -445935,6 +446500,7 @@ paths:
                             - percentile
                             - phase
                 required:
+                  - admin_support
                   - ai_agent
                   - archive_retention
                   - auth
@@ -446016,6 +446582,88 @@ paths:
       tags:
         - System
       x-handler: handleUpdateSystemSettings
+  /api/v1/system/settings/admin-support/test:
+    post:
+      summary: Test Admin Support Webhook
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      operationId: handleTestAdminSupportWebhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_revision:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  delivery_status:
+                    type: string
+                  ok:
+                    type: boolean
+                  webhook_host:
+                    type: string
+                required:
+                  - delivery_status
+                  - ok
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "502":
+          description: Bad Gateway
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      tags:
+        - System
+      x-handler: handleTestAdminSupportWebhook
   /api/v1/system/settings/connections/test:
     post:
       summary: Connection Test
@@ -446253,6 +446901,1278 @@ paths:
       tags:
         - System
       x-handler: handleNotificationTest
+  /api/v1/system/support/requests:
+    get:
+      summary: List Admin Support Requests
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      operationId: handleListAdminSupportRequests
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  limit:
+                    type: integer
+                    format: int64
+                  offset:
+                    type: integer
+                    format: int64
+                  requests:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        category:
+                          type: string
+                        created_at:
+                          type: string
+                          format: date-time
+                        delivery_attempts:
+                          type: integer
+                          format: int64
+                        delivery_error:
+                          type: string
+                        delivery_status:
+                          type: string
+                        description:
+                          type: string
+                        diagnostic_bundle_json:
+                          type: string
+                        id:
+                          type: string
+                        page_route:
+                          type: string
+                        project_id:
+                          type: string
+                        reporter_contact_note:
+                          type: string
+                        reporter_display_name:
+                          type: string
+                        reporter_email:
+                          type: string
+                        reporter_id:
+                          type: string
+                        reporter_subject:
+                          type: string
+                        reporter_type:
+                          type: string
+                        script_id:
+                          type: string
+                        severity:
+                          type: string
+                        source:
+                          type: string
+                        status:
+                          type: string
+                        status_updated_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        status_updated_by:
+                          type: string
+                        test_id:
+                          type: string
+                        title:
+                          type: string
+                        updated_at:
+                          type: string
+                          format: date-time
+                      required:
+                        - category
+                        - created_at
+                        - delivery_attempts
+                        - delivery_status
+                        - description
+                        - id
+                        - reporter_subject
+                        - reporter_type
+                        - severity
+                        - source
+                        - status
+                        - title
+                        - updated_at
+                  total:
+                    type: integer
+                    format: int64
+                required:
+                  - limit
+                  - offset
+                  - requests
+                  - total
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      parameters:
+        - name: delivery_status
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: offset
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: status
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - System
+      x-handler: handleListAdminSupportRequests
+  /api/v1/system/support/requests/{id}:
+    get:
+      summary: Get Admin Support Request
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      operationId: handleGetAdminSupportRequest
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  diagnostic_bundle:
+                    type: object
+                    properties:
+                      app_build:
+                        type: object
+                        properties:
+                          commit:
+                            type: string
+                          surface:
+                            type: string
+                          user_agent:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - surface
+                          - version
+                      client_reported:
+                        type: object
+                        properties:
+                          ai_companion_turns:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                content:
+                                  type: string
+                                role:
+                                  type: string
+                                timestamp:
+                                  type: string
+                              required:
+                                - content
+                                - role
+                          api_failures:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                message:
+                                  type: string
+                                method:
+                                  type: string
+                                path:
+                                  type: string
+                                request_id:
+                                  type: string
+                                status:
+                                  type: integer
+                                  format: int64
+                                timestamp:
+                                  type: string
+                              required:
+                                - method
+                                - path
+                                - status
+                          client_errors:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                component_stack:
+                                  type: string
+                                kind:
+                                  type: string
+                                message:
+                                  type: string
+                                path:
+                                  type: string
+                                stack:
+                                  type: string
+                                timestamp:
+                                  type: string
+                              required:
+                                - kind
+                                - message
+                          desktop_diagnostics:
+                            type: object
+                            additionalProperties: {}
+                          trust_notice:
+                            type: string
+                          unverified_context:
+                            type: object
+                            additionalProperties:
+                              type: string
+                        required:
+                          - ai_companion_turns
+                          - api_failures
+                          - client_errors
+                          - trust_notice
+                      generated_at:
+                        type: string
+                      replay_diagnostics:
+                        type: object
+                        properties:
+                          error:
+                            type: string
+                          failed_events:
+                            type: array
+                            items:
+                              type: string
+                          kind:
+                            type: string
+                          protocol:
+                            type: string
+                          script_id:
+                            type: string
+                          session_id:
+                            type: string
+                          status:
+                            type: string
+                        required:
+                          - kind
+                          - session_id
+                          - status
+                        nullable: true
+                      reporter:
+                        type: object
+                        properties:
+                          application_repository_roles:
+                            type: array
+                            items:
+                              type: string
+                          contact_note:
+                            type: string
+                          display_name:
+                            type: string
+                          domain_roles:
+                            type: array
+                            items:
+                              type: string
+                          email:
+                            type: string
+                          global_roles:
+                            type: array
+                            items:
+                              type: string
+                          id:
+                            type: string
+                          principal_type:
+                            type: string
+                          project_roles:
+                            type: array
+                            items:
+                              type: string
+                          subject:
+                            type: string
+                        required:
+                          - principal_type
+                          - subject
+                      run_diagnostics:
+                        type: object
+                        properties:
+                          failure_reason:
+                            type: string
+                          name:
+                            type: string
+                          recent_errors:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                action:
+                                  type: string
+                                count:
+                                  type: integer
+                                  format: int64
+                                error:
+                                  type: string
+                                group:
+                                  type: string
+                                status_code:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - count
+                                - error
+                          status:
+                            type: string
+                          telemetry_conditions:
+                            type: array
+                            items:
+                              type: string
+                          telemetry_status:
+                            type: string
+                          test_id:
+                            type: string
+                        required:
+                          - name
+                          - status
+                          - test_id
+                        nullable: true
+                      schema_version:
+                        type: string
+                      truncation_notes:
+                        type: array
+                        items:
+                          type: string
+                      verified_context:
+                        type: object
+                        properties:
+                          page_route:
+                            type: string
+                          project_id:
+                            type: string
+                          project_name:
+                            type: string
+                          replay_session_id:
+                            type: string
+                          script_id:
+                            type: string
+                          test_id:
+                            type: string
+                    required:
+                      - app_build
+                      - client_reported
+                      - generated_at
+                      - replay_diagnostics
+                      - reporter
+                      - run_diagnostics
+                      - schema_version
+                      - truncation_notes
+                      - verified_context
+                    nullable: true
+                  request:
+                    type: object
+                    properties:
+                      category:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      delivery_attempts:
+                        type: integer
+                        format: int64
+                      delivery_error:
+                        type: string
+                      delivery_status:
+                        type: string
+                      description:
+                        type: string
+                      diagnostic_bundle_json:
+                        type: string
+                      id:
+                        type: string
+                      page_route:
+                        type: string
+                      project_id:
+                        type: string
+                      reporter_contact_note:
+                        type: string
+                      reporter_display_name:
+                        type: string
+                      reporter_email:
+                        type: string
+                      reporter_id:
+                        type: string
+                      reporter_subject:
+                        type: string
+                      reporter_type:
+                        type: string
+                      script_id:
+                        type: string
+                      severity:
+                        type: string
+                      source:
+                        type: string
+                      status:
+                        type: string
+                      status_updated_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      status_updated_by:
+                        type: string
+                      test_id:
+                        type: string
+                      title:
+                        type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - category
+                      - created_at
+                      - delivery_attempts
+                      - delivery_status
+                      - description
+                      - id
+                      - reporter_subject
+                      - reporter_type
+                      - severity
+                      - source
+                      - status
+                      - title
+                      - updated_at
+                required:
+                  - request
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - System
+      x-handler: handleGetAdminSupportRequest
+    patch:
+      summary: Update Admin Support Request
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      operationId: handleUpdateAdminSupportRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_status:
+                  type: string
+                status:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  diagnostic_bundle:
+                    type: object
+                    properties:
+                      app_build:
+                        type: object
+                        properties:
+                          commit:
+                            type: string
+                          surface:
+                            type: string
+                          user_agent:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - surface
+                          - version
+                      client_reported:
+                        type: object
+                        properties:
+                          ai_companion_turns:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                content:
+                                  type: string
+                                role:
+                                  type: string
+                                timestamp:
+                                  type: string
+                              required:
+                                - content
+                                - role
+                          api_failures:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                message:
+                                  type: string
+                                method:
+                                  type: string
+                                path:
+                                  type: string
+                                request_id:
+                                  type: string
+                                status:
+                                  type: integer
+                                  format: int64
+                                timestamp:
+                                  type: string
+                              required:
+                                - method
+                                - path
+                                - status
+                          client_errors:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                component_stack:
+                                  type: string
+                                kind:
+                                  type: string
+                                message:
+                                  type: string
+                                path:
+                                  type: string
+                                stack:
+                                  type: string
+                                timestamp:
+                                  type: string
+                              required:
+                                - kind
+                                - message
+                          desktop_diagnostics:
+                            type: object
+                            additionalProperties: {}
+                          trust_notice:
+                            type: string
+                          unverified_context:
+                            type: object
+                            additionalProperties:
+                              type: string
+                        required:
+                          - ai_companion_turns
+                          - api_failures
+                          - client_errors
+                          - trust_notice
+                      generated_at:
+                        type: string
+                      replay_diagnostics:
+                        type: object
+                        properties:
+                          error:
+                            type: string
+                          failed_events:
+                            type: array
+                            items:
+                              type: string
+                          kind:
+                            type: string
+                          protocol:
+                            type: string
+                          script_id:
+                            type: string
+                          session_id:
+                            type: string
+                          status:
+                            type: string
+                        required:
+                          - kind
+                          - session_id
+                          - status
+                        nullable: true
+                      reporter:
+                        type: object
+                        properties:
+                          application_repository_roles:
+                            type: array
+                            items:
+                              type: string
+                          contact_note:
+                            type: string
+                          display_name:
+                            type: string
+                          domain_roles:
+                            type: array
+                            items:
+                              type: string
+                          email:
+                            type: string
+                          global_roles:
+                            type: array
+                            items:
+                              type: string
+                          id:
+                            type: string
+                          principal_type:
+                            type: string
+                          project_roles:
+                            type: array
+                            items:
+                              type: string
+                          subject:
+                            type: string
+                        required:
+                          - principal_type
+                          - subject
+                      run_diagnostics:
+                        type: object
+                        properties:
+                          failure_reason:
+                            type: string
+                          name:
+                            type: string
+                          recent_errors:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                action:
+                                  type: string
+                                count:
+                                  type: integer
+                                  format: int64
+                                error:
+                                  type: string
+                                group:
+                                  type: string
+                                status_code:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - count
+                                - error
+                          status:
+                            type: string
+                          telemetry_conditions:
+                            type: array
+                            items:
+                              type: string
+                          telemetry_status:
+                            type: string
+                          test_id:
+                            type: string
+                        required:
+                          - name
+                          - status
+                          - test_id
+                        nullable: true
+                      schema_version:
+                        type: string
+                      truncation_notes:
+                        type: array
+                        items:
+                          type: string
+                      verified_context:
+                        type: object
+                        properties:
+                          page_route:
+                            type: string
+                          project_id:
+                            type: string
+                          project_name:
+                            type: string
+                          replay_session_id:
+                            type: string
+                          script_id:
+                            type: string
+                          test_id:
+                            type: string
+                    required:
+                      - app_build
+                      - client_reported
+                      - generated_at
+                      - replay_diagnostics
+                      - reporter
+                      - run_diagnostics
+                      - schema_version
+                      - truncation_notes
+                      - verified_context
+                    nullable: true
+                  request:
+                    type: object
+                    properties:
+                      category:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      delivery_attempts:
+                        type: integer
+                        format: int64
+                      delivery_error:
+                        type: string
+                      delivery_status:
+                        type: string
+                      description:
+                        type: string
+                      diagnostic_bundle_json:
+                        type: string
+                      id:
+                        type: string
+                      page_route:
+                        type: string
+                      project_id:
+                        type: string
+                      reporter_contact_note:
+                        type: string
+                      reporter_display_name:
+                        type: string
+                      reporter_email:
+                        type: string
+                      reporter_id:
+                        type: string
+                      reporter_subject:
+                        type: string
+                      reporter_type:
+                        type: string
+                      script_id:
+                        type: string
+                      severity:
+                        type: string
+                      source:
+                        type: string
+                      status:
+                        type: string
+                      status_updated_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      status_updated_by:
+                        type: string
+                      test_id:
+                        type: string
+                      title:
+                        type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - category
+                      - created_at
+                      - delivery_attempts
+                      - delivery_status
+                      - description
+                      - id
+                      - reporter_subject
+                      - reporter_type
+                      - severity
+                      - source
+                      - status
+                      - title
+                      - updated_at
+                required:
+                  - request
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - System
+      x-handler: handleUpdateAdminSupportRequest
+  /api/v1/system/support/requests/{id}/retry:
+    post:
+      summary: Retry Admin Support Delivery
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      operationId: handleRetryAdminSupportDelivery
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  diagnostic_bundle:
+                    type: object
+                    properties:
+                      app_build:
+                        type: object
+                        properties:
+                          commit:
+                            type: string
+                          surface:
+                            type: string
+                          user_agent:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - surface
+                          - version
+                      client_reported:
+                        type: object
+                        properties:
+                          ai_companion_turns:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                content:
+                                  type: string
+                                role:
+                                  type: string
+                                timestamp:
+                                  type: string
+                              required:
+                                - content
+                                - role
+                          api_failures:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                message:
+                                  type: string
+                                method:
+                                  type: string
+                                path:
+                                  type: string
+                                request_id:
+                                  type: string
+                                status:
+                                  type: integer
+                                  format: int64
+                                timestamp:
+                                  type: string
+                              required:
+                                - method
+                                - path
+                                - status
+                          client_errors:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                component_stack:
+                                  type: string
+                                kind:
+                                  type: string
+                                message:
+                                  type: string
+                                path:
+                                  type: string
+                                stack:
+                                  type: string
+                                timestamp:
+                                  type: string
+                              required:
+                                - kind
+                                - message
+                          desktop_diagnostics:
+                            type: object
+                            additionalProperties: {}
+                          trust_notice:
+                            type: string
+                          unverified_context:
+                            type: object
+                            additionalProperties:
+                              type: string
+                        required:
+                          - ai_companion_turns
+                          - api_failures
+                          - client_errors
+                          - trust_notice
+                      generated_at:
+                        type: string
+                      replay_diagnostics:
+                        type: object
+                        properties:
+                          error:
+                            type: string
+                          failed_events:
+                            type: array
+                            items:
+                              type: string
+                          kind:
+                            type: string
+                          protocol:
+                            type: string
+                          script_id:
+                            type: string
+                          session_id:
+                            type: string
+                          status:
+                            type: string
+                        required:
+                          - kind
+                          - session_id
+                          - status
+                        nullable: true
+                      reporter:
+                        type: object
+                        properties:
+                          application_repository_roles:
+                            type: array
+                            items:
+                              type: string
+                          contact_note:
+                            type: string
+                          display_name:
+                            type: string
+                          domain_roles:
+                            type: array
+                            items:
+                              type: string
+                          email:
+                            type: string
+                          global_roles:
+                            type: array
+                            items:
+                              type: string
+                          id:
+                            type: string
+                          principal_type:
+                            type: string
+                          project_roles:
+                            type: array
+                            items:
+                              type: string
+                          subject:
+                            type: string
+                        required:
+                          - principal_type
+                          - subject
+                      run_diagnostics:
+                        type: object
+                        properties:
+                          failure_reason:
+                            type: string
+                          name:
+                            type: string
+                          recent_errors:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                action:
+                                  type: string
+                                count:
+                                  type: integer
+                                  format: int64
+                                error:
+                                  type: string
+                                group:
+                                  type: string
+                                status_code:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - count
+                                - error
+                          status:
+                            type: string
+                          telemetry_conditions:
+                            type: array
+                            items:
+                              type: string
+                          telemetry_status:
+                            type: string
+                          test_id:
+                            type: string
+                        required:
+                          - name
+                          - status
+                          - test_id
+                        nullable: true
+                      schema_version:
+                        type: string
+                      truncation_notes:
+                        type: array
+                        items:
+                          type: string
+                      verified_context:
+                        type: object
+                        properties:
+                          page_route:
+                            type: string
+                          project_id:
+                            type: string
+                          project_name:
+                            type: string
+                          replay_session_id:
+                            type: string
+                          script_id:
+                            type: string
+                          test_id:
+                            type: string
+                    required:
+                      - app_build
+                      - client_reported
+                      - generated_at
+                      - replay_diagnostics
+                      - reporter
+                      - run_diagnostics
+                      - schema_version
+                      - truncation_notes
+                      - verified_context
+                    nullable: true
+                  request:
+                    type: object
+                    properties:
+                      category:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      delivery_attempts:
+                        type: integer
+                        format: int64
+                      delivery_error:
+                        type: string
+                      delivery_status:
+                        type: string
+                      description:
+                        type: string
+                      diagnostic_bundle_json:
+                        type: string
+                      id:
+                        type: string
+                      page_route:
+                        type: string
+                      project_id:
+                        type: string
+                      reporter_contact_note:
+                        type: string
+                      reporter_display_name:
+                        type: string
+                      reporter_email:
+                        type: string
+                      reporter_id:
+                        type: string
+                      reporter_subject:
+                        type: string
+                      reporter_type:
+                        type: string
+                      script_id:
+                        type: string
+                      severity:
+                        type: string
+                      source:
+                        type: string
+                      status:
+                        type: string
+                      status_updated_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      status_updated_by:
+                        type: string
+                      test_id:
+                        type: string
+                      title:
+                        type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - category
+                      - created_at
+                      - delivery_attempts
+                      - delivery_status
+                      - description
+                      - id
+                      - reporter_subject
+                      - reporter_type
+                      - severity
+                      - source
+                      - status
+                      - title
+                      - updated_at
+                required:
+                  - request
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "502":
+          description: Bad Gateway
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - System
+      x-handler: handleRetryAdminSupportDelivery
   /api/v1/system/usage:
     get:
       summary: Get Usage Accounting

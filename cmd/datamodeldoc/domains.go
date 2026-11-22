@@ -79,6 +79,7 @@ var polymorphicRefs = map[columnRef]bool{
 	// (scenario) or a retirement token (scenario_retirement). The journal is
 	// written before the run exists.
 	{"runtime_secret_provisioning_attempts", "test_id"}: true,
+	{"admin_support_requests", "reporter_id"}:           true,
 }
 
 // quietHubs are referenced from nearly every domain. Their edges are drawn only

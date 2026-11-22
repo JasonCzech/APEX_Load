@@ -494,6 +494,9 @@ func orphanTableSnapshot(t *testing.T, store *SQLiteStore, tables ...string) str
 			}
 			out = append(out, table+":"+orphanKeyString(values))
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		if err := rows.Close(); err != nil {
 			t.Fatal(err)
 		}

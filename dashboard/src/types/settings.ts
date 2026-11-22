@@ -98,6 +98,7 @@ export interface DashboardNotificationWebhook {
   name?: string
   enabled: boolean
   url: string
+  url_redacted?: boolean
   format: 'slack' | 'teams' | 'dynatrace' | 'grafana' | 'cloudevents'
   events?: string[]
   api_token?: string
@@ -243,6 +244,31 @@ export interface AIAgentCredentialsResponse {
   updated_at?: string
 }
 
+export interface DashboardAdminSupportSettings {
+  enabled: boolean
+  channel_label?: string
+  guidance?: string
+  dashboard_base_url?: string
+  entra_auth_mode?: 'client_secret' | 'workload_identity' | string
+  tenant_id?: string
+  client_id?: string
+  auth_base_url?: string
+  scope?: string
+  client_secret_env_var?: string
+  webhook_url_env_var?: string
+  allow_agent_requests: boolean
+  retention_days?: number
+  active_source?: string
+  has_stored_webhook_url?: boolean
+  has_env_webhook_url?: boolean
+  webhook_host?: string
+  client_secret_source?: string
+  has_stored_client_secret?: boolean
+  has_env_client_secret?: boolean
+  workload_identity_available?: boolean
+  key_storage_available?: boolean
+}
+
 export interface DashboardClientAppSettings {
   availability: 'enabled' | 'disabled' | string
 }
@@ -273,6 +299,7 @@ export interface DashboardSystemSettings {
   grafana?: DashboardGrafanaSettings
   powerbi?: DashboardPowerBISettings
   ai_agent?: DashboardAIAgentSettings
+  admin_support?: DashboardAdminSupportSettings
   client_app: DashboardClientAppSettings
   client_downloads: DashboardClientDownloadsSettings
   script_imports: DashboardScriptImportSettings

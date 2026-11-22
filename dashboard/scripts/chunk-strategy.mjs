@@ -22,6 +22,7 @@ const workspaceSharedModuleSuffixes = [
   '/src/hooks/NavigationGuardProvider.tsx',
   '/src/hooks/TopbarContributionProvider.tsx',
   '/src/hooks/KeyboardShortcutProvider.tsx',
+  '/src/hooks/AdminSupportContext.ts',
   '/src/hooks/useModalDialog.ts',
   '/src/components/dialogBackdropProps.ts',
   '/src/components/ux/DialogLayer.tsx',

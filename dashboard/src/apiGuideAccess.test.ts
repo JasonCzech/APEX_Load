@@ -42,6 +42,10 @@ describe('apiGuideAccess docs visibility classification', () => {
     expect(examples.get('GET /api/v1/schedules/health')).toEqual(['view_global_observers'])
     expect(examples.get('GET /api/v1/monitoring/prometheus/graphs')).toEqual(['view_global_observers'])
     expect(examples.get('GET /api/v1/results/imports')).toEqual(['view_global_observers'])
+    expect(examples.get('GET /api/v1/support/status')).toEqual([])
+    expect(examples.get('POST /api/v1/support/requests')).toEqual([])
+    expect(examples.get('PUT /api/v1/integrations/admin-support/credentials')).toEqual(['manage_system'])
+    expect(examples.get('GET /api/v1/system/support/requests')).toEqual(['manage_system'])
   })
 
   it('fails closed for unclassified routes at runtime', () => {

@@ -177,6 +177,7 @@ func (s *Server) handleStartBrowserReplayRequest(w http.ResponseWriter, r *http.
 		writeBrowserReplayStartError(w, err)
 		return
 	}
+	s.recordReplaySupportRedaction(session.ID, script, req.storedBaseScript, req.RedactionRules, req.Variables, runtimeSecretValues)
 	s.recordAuditEvent(r, "browser_replay.session.start", "success", "browser_replay_session", session.ID, session.ProjectID, map[string]any{"script_id": session.ScriptID, "script_name": script.Name, "status": session.Status, "start_paused": req.StartPaused})
 	response := BrowserReplayStartResponse{
 		ScriptID:        id,
