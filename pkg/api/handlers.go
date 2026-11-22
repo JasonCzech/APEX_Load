@@ -2169,7 +2169,8 @@ func (s *Server) writeSystemSettingsResponseForRequest(ctx context.Context, w ht
 	w.Header().Set("ETag", systemSettingsETag(revision))
 	w.Header().Set("Cache-Control", "no-store")
 	response := redactedSystemSettingsResponse(settings)
-	if !s.requestCanReadUnredactedWebhookURLs(ctx, settings) {
+	canReadSecretsMeta := s.requestCanReadUnredactedWebhookURLs(ctx, settings)
+	if !canReadSecretsMeta {
 		redactNotificationWebhookURLsInResponse(response)
 	}
 	if aiAgent, ok := response["ai_agent"].(map[string]any); ok {
@@ -2177,6 +2178,22 @@ func (s *Server) writeSystemSettingsResponseForRequest(ctx context.Context, w ht
 		aiAgent["has_stored_api_key"] = s.hasActiveAIAgentStoredKey(ctx, normalizedAgent)
 		aiAgent["has_env_api_key"] = normalizedAgent.hasEnvAPIKey()
 		aiAgent["key_storage_available"] = s.aiAgentKeyStorageAvailable()
+	}
+	if adminSupport, ok := response["admin_support"].(map[string]any); ok {
+		normalizedSupport := normalizeAdminSupportSettings(settings.AdminSupport)
+		proj := s.projectAdminSupportCredentialStatus(ctx, normalizedSupport)
+		adminSupport["active_source"] = proj.ActiveWebhookSource
+		adminSupport["has_stored_webhook_url"] = proj.HasStoredWebhookURL
+		adminSupport["has_env_webhook_url"] = proj.HasEnvWebhookURL
+		adminSupport["webhook_host"] = proj.WebhookHost
+		adminSupport["client_secret_source"] = proj.ActiveClientSecretSource
+		adminSupport["has_stored_client_secret"] = proj.HasStoredClientSecret
+		adminSupport["has_env_client_secret"] = proj.HasEnvClientSecret
+		adminSupport["workload_identity_available"] = proj.WorkloadIdentityAvailable
+		adminSupport["key_storage_available"] = proj.KeyStorageAvailable
+		if !canReadSecretsMeta {
+			redactAdminSupportSettingsInResponse(response)
+		}
 	}
 	response["revision"] = revision
 	writeJSON(w, status, response)
@@ -2188,6 +2205,7 @@ func writeSystemSettingsResponse(w http.ResponseWriter, status int, settings Sys
 	w.Header().Set("Cache-Control", "no-store")
 	response := redactedSystemSettingsResponse(settings)
 	redactNotificationWebhookURLsInResponse(response)
+	redactAdminSupportSettingsInResponse(response)
 	response["revision"] = revision
 	writeJSON(w, status, response)
 }

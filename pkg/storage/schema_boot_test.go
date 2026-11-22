@@ -146,9 +146,29 @@ func TestFreshSchemaMatchesFixture(t *testing.T) {
 // quietBootNewObjects are the schema objects Phase 1 adds, keyed as
 // captureFreshSchemaSnapshot keys them.
 var quietBootNewObjects = map[storeDialect][]string{
-	storeDialectSQLite: {"index:sqlite_autoindex_schema_backfills_1", "table:schema_backfills"},
-	storeDialectPostgres: {"constraint:schema_backfills.schema_backfills_pkey", "index:schema_backfills_pkey",
-		"table:schema_backfills"},
+	storeDialectSQLite: {
+		"index:sqlite_autoindex_schema_backfills_1",
+		"table:schema_backfills",
+		"index:sqlite_autoindex_admin_support_requests_1",
+		"table:admin_support_requests",
+	},
+	storeDialectPostgres: {
+		"constraint:schema_backfills.schema_backfills_pkey",
+		"index:schema_backfills_pkey",
+		"table:schema_backfills",
+		"constraint:admin_support_requests.admin_support_requests_pkey",
+		"constraint:admin_support_requests.admin_support_requests_category_check",
+		"constraint:admin_support_requests.admin_support_requests_severity_check",
+		"constraint:admin_support_requests.admin_support_requests_source_check",
+		"constraint:admin_support_requests.admin_support_requests_status_check",
+		"constraint:admin_support_requests.admin_support_requests_delivery_status_check",
+		"constraint:admin_support_requests.admin_support_requests_reporter_type_check",
+		"constraint:admin_support_requests.apexload_fk_admin_support_requests_project_id",
+		"constraint:admin_support_requests.apexload_fk_admin_support_requests_test_id",
+		"constraint:admin_support_requests.apexload_fk_admin_support_requests_script_id",
+		"index:admin_support_requests_pkey",
+		"table:admin_support_requests",
+	},
 }
 
 func assertFreshSchemaMatchesFixture(t *testing.T, store *SQLiteStore) {
@@ -164,9 +184,13 @@ func assertFreshSchemaMatchesFixture(t *testing.T, store *SQLiteStore) {
 	for _, key := range quietBootNewObjects[store.db.dialect] {
 		added[key] = true
 	}
-	// The index wave (Phase 2) adds its indexes and retires the dead and
-	// duplicate ones; everything else must still match the pre-Phase-1 build.
+	// The index wave (Phase 2) and post-wave releases add their indexes and
+	// retire the dead and duplicate ones; everything else must still match the
+	// pre-Phase-1 build.
 	for _, index := range schemaIndexWave {
+		added["index:"+index.name] = true
+	}
+	for _, index := range schemaIndexesAfterIndexWave {
 		added["index:"+index.name] = true
 	}
 	retired := map[string]bool{}

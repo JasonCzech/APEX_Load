@@ -1,11 +1,46 @@
 package api
 
-import "github.com/jasonczech/apexload/pkg/recordbridge"
+import (
+	"fmt"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/recordbridge"
+)
 
 // recordingHTTPService binds the shared recording workflow to controller policy
 // and durable adapters. Managers and install state outlive this request view.
 func (s *Server) recordingHTTPService() *recordbridge.Service {
-	service := &recordbridge.Service{Recording: s.browserRecording, Recorder: s.recorder, Retention: defaultBrowserRecordingRetention, Availability: s.browserRecordingAvailability, AuthorizedProject: authorizedProjectOr, CanExportRaw: s.canExportRawRecording, Audit: s.recordAuditEvent, WriteError: writeError, DecodeJSON: decodeJSONBody, DecodeOptionalJSON: decodeOptionalJSONBody, LogServerError: logServerError, ExtendWriteDeadline: extendArtifactWriteDeadline}
+	service := &recordbridge.Service{
+		Recording:           s.browserRecording,
+		Recorder:            s.recorder,
+		Retention:           defaultBrowserRecordingRetention,
+		Availability:        s.browserRecordingAvailability,
+		AuthorizedProject:   authorizedProjectOr,
+		CanExportRaw:        s.canExportRawRecording,
+		Audit:               s.recordAuditEvent,
+		WriteError:          writeError,
+		DecodeJSON:          decodeJSONBody,
+		DecodeOptionalJSON:  decodeOptionalJSONBody,
+		LogServerError:      logServerError,
+		ExtendWriteDeadline: extendArtifactWriteDeadline,
+		RecordReplayRedaction: func(sessionID string, secrets []string, scripts ...*dsl.Script) {
+			var primary, secondary *dsl.Script
+			if len(scripts) > 0 {
+				primary = scripts[0]
+			}
+			if len(scripts) > 1 {
+				secondary = scripts[1]
+			}
+			var secretMap map[string]string
+			if len(secrets) > 0 {
+				secretMap = make(map[string]string, len(secrets))
+				for i, val := range secrets {
+					secretMap[fmt.Sprintf("protected_%d", i)] = val
+				}
+			}
+			s.recordReplaySupportRedaction(sessionID, primary, secondary, nil, secretMap, nil)
+		},
+	}
 	if s.replayArtifacts != nil {
 		service.RetainedReplay = s.replayArtifacts
 	}

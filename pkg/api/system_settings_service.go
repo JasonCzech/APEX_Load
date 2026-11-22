@@ -51,6 +51,7 @@ type systemSettingsUpdatePayload struct {
 	SystemSettings
 	Notifications systemSettingsUpdateNotifications `json:"notifications"`
 	AIAgent       systemSettingsUpdateAIAgent       `json:"ai_agent"`
+	AdminSupport  systemSettingsUpdateAdminSupport  `json:"admin_support"`
 	// Revision is a response projection accepted and ignored so a GET document
 	// can be echoed without weakening strict unknown-field validation.
 	Revision string `json:"revision,omitempty"`
@@ -74,6 +75,19 @@ type systemSettingsUpdateAIAgent struct {
 	HasStoredAPIKey     bool `json:"has_stored_api_key,omitempty"`
 	HasEnvAPIKey        bool `json:"has_env_api_key,omitempty"`
 	KeyStorageAvailable bool `json:"key_storage_available,omitempty"`
+}
+
+type systemSettingsUpdateAdminSupport struct {
+	AdminSupportSettings
+	ActiveSource              string `json:"active_source,omitempty"`
+	HasStoredWebhookURL       bool   `json:"has_stored_webhook_url,omitempty"`
+	HasEnvWebhookURL          bool   `json:"has_env_webhook_url,omitempty"`
+	WebhookHost               string `json:"webhook_host,omitempty"`
+	ClientSecretSource        string `json:"client_secret_source,omitempty"`
+	HasStoredClientSecret     bool   `json:"has_stored_client_secret,omitempty"`
+	HasEnvClientSecret        bool   `json:"has_env_client_secret,omitempty"`
+	WorkloadIdentityAvailable bool   `json:"workload_identity_available,omitempty"`
+	KeyStorageAvailable       bool   `json:"key_storage_available,omitempty"`
 }
 
 type decodedSystemSettingsUpdate struct {
@@ -100,6 +114,7 @@ func decodeSystemSettingsUpdate(body []byte) (decodedSystemSettingsUpdate, error
 	// accepted update receives a fresh cryptographically random revision.
 	settings.Revision = ""
 	settings.AIAgent = payload.AIAgent.AIAgentSettings
+	settings.AdminSupport = payload.AdminSupport.AdminSupportSettings
 	settings.Notifications.Webhooks = make([]NotificationWebhookSettings, len(payload.Notifications.Webhooks))
 	for i := range payload.Notifications.Webhooks {
 		settings.Notifications.Webhooks[i] = payload.Notifications.Webhooks[i].NotificationWebhookSettings
@@ -122,6 +137,7 @@ func systemSettingsRevision(settings SystemSettings) string {
 	}
 	redacted := redactedSystemSettingsResponse(settings)
 	redactNotificationWebhookURLsInResponse(redacted)
+	redactAdminSupportSettingsInResponse(redacted)
 	encoded, err := json.Marshal(redacted)
 	if err != nil {
 		// SystemSettings contains no unsupported JSON values. Keep a stable,
@@ -334,6 +350,9 @@ func mergeOmittedSystemSettingsSections(requested SystemSettings, current System
 	}
 	if !rawJSONHasKey(raw, "ai_agent") {
 		merged.AIAgent = cloneAIAgentSettings(current.AIAgent)
+	}
+	if !rawJSONHasKey(raw, "admin_support") {
+		merged.AdminSupport = cloneAdminSupportSettings(current.AdminSupport)
 	}
 	if !rawJSONHasKey(raw, "grafana") {
 		merged.Grafana = current.Grafana

@@ -186,7 +186,7 @@ Use the task navigation and destination search in [Settings](#/settings). System
 writes require the relevant administrative capability. Common destinations include:
 
 - [Controller & runtime](#/settings?setting=platform), [Edition & deployment limits](#/settings?setting=entitlements), and the [Database browser](#/settings?setting=database).
-- [Alert & stop policies](#/settings?setting=thresholds), [Schedule defaults](#/settings?setting=scheduling), and [Notification routes](#/settings?setting=notifications).
+- [Alert & stop policies](#/settings?setting=thresholds), [Schedule defaults](#/settings?setting=scheduling), [Notification routes](#/settings?setting=notifications), and [Admin support channel](#/settings?setting=admin-support).
 - [Kubernetes clusters](#/settings?setting=clusters), [Generator pools](#/settings?setting=pools), and [Standing allocations](#/settings?setting=allocations).
 - [Domains & placement defaults](#/settings?setting=domains), [Projects](#/settings?setting=projects), and [Applications & releases](#/settings?setting=applications).
 - [Project limits & quotas](#/settings?setting=limits) and [Archive & HAR retention](#/settings?setting=retention).
@@ -200,6 +200,15 @@ one of `dev` (local development only), `local` (seeded test personas, non-produc
 identity), or `oidc` (APEX Load handles login and sessions directly). Regardless of
 mode, human authorization always resolves through local user records and role
 bindings, so onboarding users is a prerequisite for production access.
+
+### Admin support channel
+
+[Settings → Admin support channel](#/settings?setting=admin-support) connects the lower-right **Ask admin** button (and command palette shortcut) to a dedicated Workflows for Microsoft Teams / Power Automate HTTP trigger while retaining scrubbed diagnostic bundles inside APEX Load for `system_admin` triage.
+
+- **Mandatory Microsoft Entra bearer authentication.** Unauthenticated workflow triggers are not supported. Every webhook call sends a Microsoft Entra OAuth2 bearer token (`https://service.flow.microsoft.com/.default` by default) acquired via **Entra client secret** (sealed at rest with controller envelope key wrapping or read from `APEXLOAD_*`) or **AKS workload identity** (`AZURE_FEDERATED_TOKEN_FILE`).
+- **Power Automate trigger configuration.** In Microsoft Teams Workflows / Power Automate, set *Who can trigger the flow?* on *When a Teams webhook request is received* to *Specific users in my tenant*, paste the service principal's **Enterprise Application Object ID** (not the App Registration Client ID) into *Allowed users*, and add the flow author or service principal as a co-owner if required by tenant DLP policy.
+- **Bundle-only diagnostics and forced redaction.** Adaptive Cards posted to Microsoft Teams include only operator summary metadata, contact links, and a deep link to **Dashboard base URL** (`#/settings?setting=admin-support&resourceId=<id>`). Zero log lines, stack traces, or run error strings are ever sent to Microsoft Teams. Attached diagnostic bundles (`<= 64 KiB`) unconditionally scrub project secrets, derived protocol credentials, and script-sourced literal or imported credentials regardless of `config.log.redact_run_evidence`, failing closed by withholding run/replay diagnostics if redaction cannot be constructed.
+- **Triage inbox and agent policy.** Teams Workflows cards cannot be updated after posting; use the **Support requests** inbox in **Admin support channel** to transition requests across `open`, `acknowledged`, and `resolved`, or run **Retry delivery** if a webhook handoff failed. **Allow AI and MCP agent requests** defaults to off so service accounts and MCP tools cannot contact administrators unless explicitly permitted.
 
 ### Database browser
 

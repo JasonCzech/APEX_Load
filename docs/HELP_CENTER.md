@@ -134,7 +134,9 @@ The running controller's capabilities, actual build tags, policy and selected ex
 
 ## Prepare a support request
 
-Contact your organization's APEX Load administrator or service desk for deployment support. This self-hosted application does not configure a universal vendor support address. Your administrator should publish the team's support channel in the deployment's onboarding materials.
+Contact your organization's APEX Load administrator or service desk for deployment support. This self-hosted application does not configure a universal vendor support address. When your administrator enables [Settings → Admin support channel](#/settings?setting=admin-support), use the **Ask admin** button in the lower-right corner (or **Ask administrator / Report a bug** in the command palette) to send an assistance request or bug report directly to your administrator Microsoft Teams channel.
+
+When **Attach relevant logs and page context** is selected in **Ask admin**, scrubbed diagnostic evidence is stored inside APEX Load for system administrators only—raw log lines and error messages are never posted to Microsoft Teams. Otherwise, your administrator should publish the team's support channel in the deployment's onboarding materials.
 
 ### Prepare a useful request
 

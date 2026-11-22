@@ -2527,6 +2527,26 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/integrations/admin-support/credentials",
+      "operationId": "handleDeleteAdminSupportCredentials",
+      "summary": "Delete Admin Support Credentials",
+      "category": "Integrations \u0026 Protocols",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/integrations/admin-support/credentials",
+      "operationId": "handlePutAdminSupportCredentials",
+      "summary": "Put Admin Support Credentials",
+      "category": "Integrations \u0026 Protocols",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/integrations/ai-agent/credentials",
       "operationId": "handleDeleteAIAgentCredentials",
       "summary": "Delete AI Agent Credentials",
@@ -6336,6 +6356,26 @@
       "access": "Requires authentication; service-account scope: write"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/support/requests",
+      "operationId": "handleCreateSupportRequest",
+      "summary": "Create Support Request",
+      "category": "Support",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/support/status",
+      "operationId": "handleGetSupportStatus",
+      "summary": "Get Support Status",
+      "category": "Support",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: read"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/system/acceptance-records",
       "operationId": "handleListFeatureAcceptanceRecords",
@@ -6907,6 +6947,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/system/settings/admin-support/test",
+      "operationId": "handleTestAdminSupportWebhook",
+      "summary": "Test Admin Support Webhook",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/system/settings/connections/test",
       "operationId": "handleConnectionTest",
       "summary": "Connection Test",
@@ -6940,6 +6990,46 @@
       "path": "/api/v1/system/settings/notifications/test",
       "operationId": "handleNotificationTest",
       "summary": "Notification Test",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/support/requests",
+      "operationId": "handleListAdminSupportRequests",
+      "summary": "List Admin Support Requests",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/support/requests/{id}",
+      "operationId": "handleGetAdminSupportRequest",
+      "summary": "Get Admin Support Request",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/system/support/requests/{id}",
+      "operationId": "handleUpdateAdminSupportRequest",
+      "summary": "Update Admin Support Request",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/support/requests/{id}/retry",
+      "operationId": "handleRetryAdminSupportDelivery",
+      "summary": "Retry Admin Support Delivery",
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,

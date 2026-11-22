@@ -350,20 +350,35 @@ const mib = (value) => value * 1024 * 1024
 // execution route (486.35 KiB), and Initial shell (207.66 KiB <= 208.00 KiB)
 // stay inside their existing guards. Recalibrate only the aggregate CSS ceiling
 // to 1190 KiB raw / 221 KiB gzip (~1.16% headroom).
+//
+// 2026-11-21 Admin support channel & triage inbox (feat/admin-support-teams on
+// origin/main 7d167351a): AdminSupportLauncher, AdminSupportDialog, and
+// AdminSupportSettingsPanel are lazy chunks (with AdminSupportDialog and
+// AdminSupportSettingsPanel explicitly forbidden from Initial shell). What
+// intentionally runs from first paint in Initial shell is AdminSupportProvider
+// plus the 25-entry session-isolated client/API error rings in
+// clientErrorReporting.ts, apiClient.ts, and AuthGate.tsx (+1.35 KiB gzip ->
+// 209.01 KiB gzip). Deferred support chunks, Settings catalog/help metadata,
+// and Help Center / Admin Guide documentation bring aggregate JS to 11.28 MiB
+// raw / 3.29 MiB gzip and aggregate CSS to 1189 KiB raw / 220.83 KiB gzip,
+// while Scripts route (198.03 KiB <= 238 KiB), Test execution route (486.99 KiB
+// <= 520 KiB), and all per-asset JS/CSS ceilings stay unchanged. Move Initial
+// shell to 212 KiB gzip and aggregate totals to 11.45 MiB raw / 3.34 MiB gzip
+// JS and 1204 KiB raw / 224 KiB gzip CSS (~1.4% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.22),
-    maxTotalGzipBytes: mib(3.28),
+    maxTotalBytes: mib(11.45),
+    maxTotalGzipBytes: mib(3.34),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1190),
-    maxTotalGzipBytes: kib(221),
+    maxTotalBytes: kib(1204),
+    maxTotalGzipBytes: kib(224),
   }),
 })
 
@@ -372,8 +387,8 @@ export const DEFAULT_ROUTE_BUDGETS = Object.freeze([
     id: 'initial-shell',
     label: 'Initial shell',
     entryKey: 'index.html',
-    maxGzipBytes: kib(208),
-    forbiddenAssets: [/codemirror/i, /vendor-three/i, /ScriptEditor/i],
+    maxGzipBytes: kib(212),
+    forbiddenAssets: [/codemirror/i, /vendor-three/i, /ScriptEditor/i, /AdminSupportDialog/i, /AdminSupportSettingsPanel/i],
   }),
   Object.freeze({
     id: 'scripts-library',

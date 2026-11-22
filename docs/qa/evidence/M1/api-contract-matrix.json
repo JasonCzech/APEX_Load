@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 813,
+    "routes": 822,
     "public": 31,
-    "protected": 782,
-    "rbac": 777,
+    "protected": 791,
+    "rbac": 786,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 813,
+    "green": 822,
     "partial": 0,
     "missing": 0
   },
@@ -5795,6 +5795,44 @@
       "anonymous_assertion": "route is registered without HTTP auth middleware",
       "role_assertion": "not applicable to public route",
       "allowed_roles": {}
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/integrations/admin-support/credentials",
+      "operation_id": "handleDeleteAdminSupportCredentials",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "settings:manage"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/integrations/admin-support/credentials",
+      "operation_id": "handlePutAdminSupportCredentials",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "settings:manage"
     },
     {
       "method": "DELETE",
@@ -15016,6 +15054,34 @@
       "service_account_scope": "write"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/support/requests",
+      "operation_id": "handleCreateSupportRequest",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: write",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/support/status",
+      "operation_id": "handleGetSupportStatus",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: read",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "read"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/system/acceptance-records",
       "operation_id": "handleListFeatureAcceptanceRecords",
@@ -16093,6 +16159,25 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/system/settings/admin-support/test",
+      "operation_id": "handleTestAdminSupportWebhook",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "settings:manage"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/system/settings/connections/test",
       "operation_id": "handleConnectionTest",
       "public": false,
@@ -16152,6 +16237,82 @@
       "method": "POST",
       "path": "/api/v1/system/settings/notifications/test",
       "operation_id": "handleNotificationTest",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "settings:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/support/requests",
+      "operation_id": "handleListAdminSupportRequests",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "settings:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/support/requests/{id}",
+      "operation_id": "handleGetAdminSupportRequest",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "settings:manage"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/system/support/requests/{id}",
+      "operation_id": "handleUpdateAdminSupportRequest",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "settings:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/support/requests/{id}/retry",
+      "operation_id": "handleRetryAdminSupportDelivery",
       "public": false,
       "authenticated": true,
       "state": "GREEN",

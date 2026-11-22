@@ -2002,6 +2002,35 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			updated_at DATETIME NOT NULL,
 			PRIMARY KEY (test_id, source_identity, source_generation)
 		)`,
+		`CREATE TABLE IF NOT EXISTS admin_support_requests (
+			id TEXT PRIMARY KEY,
+			category TEXT NOT NULL CHECK(category IN ('assistance', 'bug')),
+			severity TEXT NOT NULL CHECK(severity IN ('normal', 'high', 'blocking')),
+			source TEXT NOT NULL CHECK(source IN ('operator_ui', 'ai_companion', 'agent_api', 'mcp')),
+			status TEXT NOT NULL CHECK(status IN ('open', 'acknowledged', 'resolved')),
+			status_updated_by TEXT NOT NULL DEFAULT '',
+			status_updated_at DATETIME,
+			delivery_status TEXT NOT NULL CHECK(delivery_status IN ('pending', 'accepted', 'failed')),
+			delivery_attempts INTEGER NOT NULL DEFAULT 0,
+			delivery_error TEXT NOT NULL DEFAULT '',
+			reporter_type TEXT NOT NULL CHECK(reporter_type IN ('user', 'service_account', 'dev_mode')),
+			reporter_id TEXT NOT NULL DEFAULT '',
+			reporter_subject TEXT NOT NULL DEFAULT '',
+			reporter_display_name TEXT NOT NULL DEFAULT '',
+			reporter_email TEXT NOT NULL DEFAULT '',
+			reporter_contact_note TEXT NOT NULL DEFAULT '',
+			project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+			test_id TEXT REFERENCES tests(id) ON DELETE SET NULL,
+			script_id TEXT REFERENCES scripts(id) ON DELETE SET NULL,
+			page_route TEXT NOT NULL DEFAULT '',
+			title TEXT NOT NULL,
+			description TEXT NOT NULL,
+			diagnostic_bundle_json TEXT NOT NULL DEFAULT '{}',
+			idempotency_key_hash TEXT,
+			idempotency_request_hash TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL
+		)`,
 	}, append(append(liveTableSchemaStatements(), projectLiveTableSchemaStatements()...), rendezvousSchemaStatements()...)...)
 }
 
@@ -2355,7 +2384,19 @@ var dataPoolRowsPageIndex = schemaIndex{
 // reference keys; partial indexes skip NULL/empty values so legacy rows
 // awaiting backfill do not collide. The order is part of the schema
 // fingerprint.
-var schemaIndexes = append(schemaIndexesBeforeIndexWave[:len(schemaIndexesBeforeIndexWave):len(schemaIndexesBeforeIndexWave)], schemaIndexWave...)
+var schemaIndexes = append(
+	append(schemaIndexesBeforeIndexWave[:len(schemaIndexesBeforeIndexWave):len(schemaIndexesBeforeIndexWave)], schemaIndexWave...),
+	schemaIndexesAfterIndexWave...,
+)
+
+var schemaIndexesAfterIndexWave = []schemaIndex{
+	{name: "idx_admin_support_requests_project_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_project_id ON admin_support_requests(project_id)`},
+	{name: "idx_admin_support_requests_test_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_test_id ON admin_support_requests(test_id)`},
+	{name: "idx_admin_support_requests_script_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_script_id ON admin_support_requests(script_id)`},
+	{name: "idx_admin_support_requests_status_created_at_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_status_created_at_id ON admin_support_requests(status, created_at DESC, id DESC)`},
+	{name: "idx_admin_support_requests_created_at_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_created_at_id ON admin_support_requests(created_at DESC, id DESC)`},
+	{name: "idx_admin_support_requests_idempotency_key_hash", query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_support_requests_idempotency_key_hash ON admin_support_requests(idempotency_key_hash)`},
+}
 
 var schemaIndexesBeforeIndexWave = []schemaIndex{
 	{query: `CREATE INDEX IF NOT EXISTS idx_telemetry_notification_run ON telemetry_notification_events(test_id,id)`, name: "idx_telemetry_notification_run"},

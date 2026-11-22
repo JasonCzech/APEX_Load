@@ -47,8 +47,8 @@ func TestSchemaIndexesOnLargeTablesAreOnline(t *testing.T) {
 			t.Errorf("%s on %s: online = %t, want %t (schemaOnlineIndexTables)", index.name, table, index.online, want)
 		}
 	}
-	if len(schemaIndexes) != len(schemaIndexesBeforeIndexWave)+len(schemaIndexWave) {
-		t.Fatalf("schemaIndexes has %d entries, want %d before the wave plus %d", len(schemaIndexes), len(schemaIndexesBeforeIndexWave), len(schemaIndexWave))
+	if len(schemaIndexes) != len(schemaIndexesBeforeIndexWave)+len(schemaIndexWave)+len(schemaIndexesAfterIndexWave) {
+		t.Fatalf("schemaIndexes has %d entries, want %d before the wave plus %d wave plus %d after", len(schemaIndexes), len(schemaIndexesBeforeIndexWave), len(schemaIndexWave), len(schemaIndexesAfterIndexWave))
 	}
 }
 
@@ -56,7 +56,8 @@ func TestSchemaIndexesOnLargeTablesAreOnline(t *testing.T) {
 // idx_<table>_<columns>, the key columns in order.
 func TestSchemaIndexWaveNamesFollowR6(t *testing.T) {
 	keyColumns := regexp.MustCompile(`\(([^)]*)\)\s*$`)
-	for _, index := range schemaIndexWave {
+	checkedIndexes := append(append([]schemaIndex(nil), schemaIndexWave...), schemaIndexesAfterIndexWave...)
+	for _, index := range checkedIndexes {
 		table := schemaIndexTable(t, index)
 		match := keyColumns.FindStringSubmatch(index.query)
 		if match == nil {

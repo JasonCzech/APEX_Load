@@ -1191,6 +1191,7 @@ func TestMergeOmittedSystemSettingsSectionsIsComplete(t *testing.T) {
 	current.Prometheus.Enabled = true
 	current.Grafana.Enabled = true
 	current.PowerBI.Enabled = true
+	current.AdminSupport.Enabled = true
 
 	merged := mergeOmittedSystemSettingsSections(SystemSettings{}, current, []byte(`{}`))
 

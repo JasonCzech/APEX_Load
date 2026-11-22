@@ -12,11 +12,13 @@ import {
 import {
   ApiError,
   apiFetch,
+  clearRecentApiFailures,
   openDesktopBrowserWithPreview,
   requestApiNavigation,
   resolveApiResourceUrl,
   type DevViewMode,
 } from "../hooks/apiClient";
+import { clearRecentClientErrors } from "../utils/clientErrorReporting";
 import { AuthStatusState, requestAuthStatusRefresh } from "../hooks/useAuthStatus";
 import { SessionCheckFailedNotice, SessionExpiredDialog, SessionExpiryNotice } from "./SessionRecovery";
 import { getDesktopBridge, isDesktopSurface } from "../desktop/desktopBridge";
@@ -92,8 +94,19 @@ export default function AuthGate({
   // same commit never takes another user's notes, and again after every auth check (a dev persona
   // switch leaves the owner unknown until then). With authentication off there is one user.
   const sessionOwner = poolSessionOwnerOf(state, devPersonaSignedOut);
+  const previousDiagnosticOwnerRef = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (sessionOwner !== null) setPoolSessionOwner(sessionOwner);
+    if (sessionOwner !== null) {
+      if (
+        previousDiagnosticOwnerRef.current !== null &&
+        previousDiagnosticOwnerRef.current !== sessionOwner
+      ) {
+        clearRecentClientErrors();
+        clearRecentApiFailures();
+      }
+      previousDiagnosticOwnerRef.current = sessionOwner;
+      setPoolSessionOwner(sessionOwner);
+    }
   }, [sessionOwner, state]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -194,6 +207,8 @@ export default function AuthGate({
         );
       }
       clearPoolSessionNotes();
+      clearRecentClientErrors();
+      clearRecentApiFailures();
       if (state.auth.mode === "local") reloadAuthentication();
       else window.location.assign(payload?.redirect_url ? resolveApiResourceUrl(payload.redirect_url) : loginUrl);
     } catch (cause: unknown) {
@@ -206,6 +221,8 @@ export default function AuthGate({
         );
       } else {
         clearPoolSessionNotes();
+        clearRecentClientErrors();
+        clearRecentApiFailures();
         window.location.assign(loginUrl);
       }
     } finally {

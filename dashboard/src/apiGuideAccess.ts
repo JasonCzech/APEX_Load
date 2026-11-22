@@ -142,6 +142,7 @@ function classifySystem(route: ApiEndpointCatalogRoute) {
   }
   if (path === '/api/v1/runtime-settings/support-matrix') return classification(['view_system', 'view_scripts', 'view_tests'])
   if (path.startsWith('/api/v1/downloads')) return classification(['view_system'])
+  if (path.startsWith('/api/v1/system/support/')) return classification(['manage_system'])
   if (path.includes('/settings') || path.includes('/snapshots') || path.includes('/generators/drain') || path.includes('/restarts')) {
     return readWrite(method, ['view_system'], ['manage_system'])
   }
@@ -151,6 +152,7 @@ function classifySystem(route: ApiEndpointCatalogRoute) {
 function classifyIntegrations(route: ApiEndpointCatalogRoute) {
   const { method, path } = route
   if (path === '/api/v1/integrations/github/webhook') return classification([])
+  if (path.includes('/admin-support/')) return classification(['manage_system'])
   if (path.includes('/github/config') || path.includes('/github/diagnostics')) return classification(['view_scripts', 'view_system'])
   if (path.includes('/github/installations') || path.includes('/github/webhooks')) return classification(['view_system'])
   if (path.includes('/github/check-links')) return classification(['view_tests', 'view_system'])
@@ -258,6 +260,8 @@ export function classifyEndpointForDocs(route: ApiEndpointCatalogRoute): DocsVis
       return readWrite(route.method, ['view_tests'], ['manage_tests'])
     case 'results':
       return readWrite(route.method, ['view_tests', 'view_system'], ['manage_tests'])
+    case 'support':
+      return classification([])
     default:
       return { classified: false, operations: [] }
   }

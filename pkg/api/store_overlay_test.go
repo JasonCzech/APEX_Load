@@ -653,6 +653,15 @@ func (o *sqliteStoreOverlay) CheckBrowserAcceptanceDependencies(a0 *storage.Feat
 	return o.base().CheckBrowserAcceptanceDependencies(a0)
 }
 
+func (o *sqliteStoreOverlay) ClaimAdminSupportRequestDeliveryAttempt(a0 context.Context, a1 string, a2 int, a3 time.Time, a4 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		ClaimAdminSupportRequestDeliveryAttempt(context.Context, string, int, time.Time, time.Time) (bool, error)
+	}); ok {
+		return fake.ClaimAdminSupportRequestDeliveryAttempt(a0, a1, a2, a3, a4)
+	}
+	return o.base().ClaimAdminSupportRequestDeliveryAttempt(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) ClaimAnalysisImportAttempt(a0 context.Context, a1 string, a2 string, a3 int64, a4 time.Duration) (*storage.AnalysisImport, *storage.AnalysisAttempt, error) {
 	if fake, ok := o.fake.(interface {
 		ClaimAnalysisImportAttempt(context.Context, string, string, int64, time.Duration) (*storage.AnalysisImport, *storage.AnalysisAttempt, error)
@@ -1146,6 +1155,15 @@ func (o *sqliteStoreOverlay) CompareAndSwapTestContinuityCheckpointIfLeaseHeld(a
 	return o.base().CompareAndSwapTestContinuityCheckpointIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) CompleteAdminSupportRequestDeliveryAttempt(a0 context.Context, a1 string, a2 int, a3 string, a4 string, a5 time.Time) error {
+	if fake, ok := o.fake.(interface {
+		CompleteAdminSupportRequestDeliveryAttempt(context.Context, string, int, string, string, time.Time) error
+	}); ok {
+		return fake.CompleteAdminSupportRequestDeliveryAttempt(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().CompleteAdminSupportRequestDeliveryAttempt(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) CompleteAnalysisCleanupJob(a0 storage.AnalysisCleanupJob) error {
 	if fake, ok := o.fake.(interface {
 		CompleteAnalysisCleanupJob(storage.AnalysisCleanupJob) error
@@ -1356,6 +1374,15 @@ func (o *sqliteStoreOverlay) CountUsers(a0 storage.UserFilter) (int, error) {
 	return o.base().CountUsers(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateAdminSupportRequest(a0 context.Context, a1 *storage.AdminSupportRequest) error {
+	if fake, ok := o.fake.(interface {
+		CreateAdminSupportRequest(context.Context, *storage.AdminSupportRequest) error
+	}); ok {
+		return fake.CreateAdminSupportRequest(a0, a1)
+	}
+	return o.base().CreateAdminSupportRequest(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) CreateAuthoringSession(a0 *storage.AuthoringSession) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		CreateAuthoringSession(*storage.AuthoringSession) (bool, error)
@@ -1561,6 +1588,15 @@ func (o *sqliteStoreOverlay) CreateImportAsset(a0 *storage.ImportAsset) error {
 		return fake.CreateImportAsset(a0)
 	}
 	return o.base().CreateImportAsset(a0)
+}
+
+func (o *sqliteStoreOverlay) CreateOrGetAdminSupportRequest(a0 context.Context, a1 *storage.AdminSupportRequest) (*storage.AdminSupportRequest, bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateOrGetAdminSupportRequest(context.Context, *storage.AdminSupportRequest) (*storage.AdminSupportRequest, bool, error)
+	}); ok {
+		return fake.CreateOrGetAdminSupportRequest(a0, a1)
+	}
+	return o.base().CreateOrGetAdminSupportRequest(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) CreatePreparation(a0 storage.Preparation) (*storage.Preparation, error) {
@@ -2952,6 +2988,24 @@ func (o *sqliteStoreOverlay) GetActiveImportSourceRevision(a0 string, a1 string)
 		return fake.GetActiveImportSourceRevision(a0, a1)
 	}
 	return o.base().GetActiveImportSourceRevision(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetAdminSupportRequest(a0 context.Context, a1 string) (*storage.AdminSupportRequest, error) {
+	if fake, ok := o.fake.(interface {
+		GetAdminSupportRequest(context.Context, string) (*storage.AdminSupportRequest, error)
+	}); ok {
+		return fake.GetAdminSupportRequest(a0, a1)
+	}
+	return o.base().GetAdminSupportRequest(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetAdminSupportRequestByIdempotencyKey(a0 context.Context, a1 string) (*storage.AdminSupportRequest, error) {
+	if fake, ok := o.fake.(interface {
+		GetAdminSupportRequestByIdempotencyKey(context.Context, string) (*storage.AdminSupportRequest, error)
+	}); ok {
+		return fake.GetAdminSupportRequestByIdempotencyKey(a0, a1)
+	}
+	return o.base().GetAdminSupportRequestByIdempotencyKey(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) GetAnalysisDefinition(a0 string, a1 string, a2 int64) (*storage.AnalysisDefinition, error) {
@@ -4367,6 +4421,15 @@ func (o *sqliteStoreOverlay) ListActiveDataPoolRowsPageAfter(a0 string, a1 strin
 		return fake.ListActiveDataPoolRowsPageAfter(a0, a1, a2, a3)
 	}
 	return o.base().ListActiveDataPoolRowsPageAfter(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) ListAdminSupportRequests(a0 context.Context, a1 storage.AdminSupportRequestFilter) ([]storage.AdminSupportRequest, int, error) {
+	if fake, ok := o.fake.(interface {
+		ListAdminSupportRequests(context.Context, storage.AdminSupportRequestFilter) ([]storage.AdminSupportRequest, int, error)
+	}); ok {
+		return fake.ListAdminSupportRequests(a0, a1)
+	}
+	return o.base().ListAdminSupportRequests(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) ListAllExecutionPlanScheduleOccurrences() ([]*storage.ExecutionPlanScheduleOccurrence, error) {
@@ -5934,6 +5997,15 @@ func (o *sqliteStoreOverlay) PrometheusCollectorPublicKey(a0 string, a1 string, 
 		return fake.PrometheusCollectorPublicKey(a0, a1, a2, a3, a4)
 	}
 	return o.base().PrometheusCollectorPublicKey(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) PruneAdminSupportRequests(a0 context.Context, a1 time.Time, a2 int) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		PruneAdminSupportRequests(context.Context, time.Time, int) (int64, error)
+	}); ok {
+		return fake.PruneAdminSupportRequests(a0, a1, a2)
+	}
+	return o.base().PruneAdminSupportRequests(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) PruneManagementPolls(a0 string, a1 time.Time, a2 int) (int64, error) {
@@ -7714,6 +7786,15 @@ func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseWithGeneration(a0 string, a
 		return fake.TryAcquireSchedulerLeaseWithGeneration(a0, a1, a2, a3)
 	}
 	return o.base().TryAcquireSchedulerLeaseWithGeneration(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) UpdateAdminSupportRequestStatusCAS(a0 context.Context, a1 string, a2 string, a3 string, a4 string, a5 time.Time) (*storage.AdminSupportRequest, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateAdminSupportRequestStatusCAS(context.Context, string, string, string, string, time.Time) (*storage.AdminSupportRequest, bool, error)
+	}); ok {
+		return fake.UpdateAdminSupportRequestStatusCAS(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().UpdateAdminSupportRequestStatusCAS(a0, a1, a2, a3, a4, a5)
 }
 
 func (o *sqliteStoreOverlay) UpdateApplicationIfUnchanged(a0 *storage.Application, a1 time.Time) (bool, error) {

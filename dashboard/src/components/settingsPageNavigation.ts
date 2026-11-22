@@ -17,6 +17,7 @@ const SETTINGS_SEARCH_TERMS: Record<string, string> = {
   scheduling: 'timezone time zone recurring calendar cron',
   thresholds: 'sla p95 p99 response time error rate auto-stop autostop alert threshold',
   notifications: 'webhook slack teams email mail alert notify',
+  'admin-support': 'teams microsoft entra workflow support bug assistance helpdesk triage inbox escalation',
   entitlements: 'license licence edition limits seats',
   roles: 'rbac permissions matrix effective access service account scopes role reference',
   pools: 'load generator lg vuser capacity scale',
@@ -60,6 +61,7 @@ const VALIDATION_ISSUE_FIELD_MAP: ReadonlyArray<readonly [RegExp, string]> = [
   [/^opensearch\./, 'opensearch'],
   [/^powerbi\./, 'powerbi'],
   [/^ai_agent\./, 'ai-agent'],
+  [/^admin_support\./, 'admin-support'],
   [/^notifications\./, 'notifications'],
 ]
 

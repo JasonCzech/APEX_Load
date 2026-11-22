@@ -478,6 +478,7 @@ func enforceIdempotencyKey(w http.ResponseWriter, r *http.Request, store Idempot
 	// conflict.
 	if r.Method == http.MethodPost && (r.URL.Path == "/api/v1/ci/runs" ||
 		r.URL.Path == "/api/v1/scripts" || r.URL.Path == "/api/v1/scenarios" || r.URL.Path == "/api/v1/tests" ||
+		r.URL.Path == "/api/v1/support/requests" ||
 		r.URL.Path == "/api/v1/analysis/evaluations" ||
 		r.URL.Path == "/api/v1/scripts/import/jmeter/save" ||
 		(strings.HasPrefix(r.URL.Path, "/api/v1/browser-recorder/sessions/") &&

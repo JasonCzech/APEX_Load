@@ -47,6 +47,7 @@ type SystemSettings struct {
 	Grafana          GrafanaSettings          `json:"grafana"`
 	PowerBI          PowerBISettings          `json:"powerbi"`
 	AIAgent          AIAgentSettings          `json:"ai_agent"`
+	AdminSupport     AdminSupportSettings     `json:"admin_support"`
 	ClientApp        ClientAppSettings        `json:"client_app"`
 	ClientDownloads  ClientDownloadsSettings  `json:"client_downloads"`
 	ScriptImports    ScriptImportSettings     `json:"script_imports"`
@@ -785,6 +786,7 @@ func defaultSystemSettings(maxConcurrent int) SystemSettings {
 		Grafana:          normalizeGrafanaSettings(GrafanaSettings{}),
 		PowerBI:          defaultPowerBISettings(),
 		AIAgent:          defaultAIAgentSettings(),
+		AdminSupport:     defaultAdminSupportSettings(),
 		ClientApp:        defaultClientAppSettings(),
 		ClientDownloads:  defaultClientDownloadsSettings(),
 		ScriptImports:    ScriptImportSettings{},
@@ -866,6 +868,7 @@ func cloneSystemSettings(in SystemSettings) SystemSettings {
 	out.Grafana = in.Grafana
 	out.PowerBI = in.PowerBI
 	out.AIAgent = cloneAIAgentSettings(in.AIAgent)
+	out.AdminSupport = cloneAdminSupportSettings(in.AdminSupport)
 	out.ClientApp = in.ClientApp
 	out.ClientDownloads = in.ClientDownloads
 	out.ScriptImports = in.ScriptImports
@@ -925,6 +928,7 @@ func normalizeLoadedSystemSettings(in SystemSettings, raw string, defaultMaxConc
 	out.Grafana = normalizeGrafanaSettings(out.Grafana)
 	out.PowerBI = normalizePowerBISettings(out.PowerBI)
 	out.AIAgent = normalizeAIAgentSettings(out.AIAgent)
+	out.AdminSupport = normalizeAdminSupportSettings(out.AdminSupport)
 	out.ClientApp = normalizeClientAppSettings(out.ClientApp)
 	out.ClientDownloads = normalizeClientDownloadsSettings(out.ClientDownloads)
 
@@ -1092,6 +1096,9 @@ func validateSystemSettings(settings SystemSettings) error {
 	if err := validateAIAgentSettings(settings.AIAgent); err != nil {
 		return err
 	}
+	if err := validateAdminSupportSettings(settings.AdminSupport); err != nil {
+		return err
+	}
 	if err := validateClientAppSettings(settings.ClientApp); err != nil {
 		return err
 	}
@@ -1126,6 +1133,9 @@ func validateSystemSettingsUpdateRules(settings SystemSettings) error {
 		if strings.TrimSpace(reservation.ProjectID) == "" {
 			return fmt.Errorf("capacity_planning.reservations[%d].project_id is required", index)
 		}
+	}
+	if err := validateAdminSupportSettingsUpdateRules(settings.AdminSupport); err != nil {
+		return err
 	}
 	return nil
 }
@@ -2080,6 +2090,7 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	normalized.Grafana = normalizeGrafanaSettings(normalized.Grafana)
 	normalized.PowerBI = normalizePowerBISettings(normalized.PowerBI)
 	normalized.AIAgent = normalizeAIAgentSettings(normalized.AIAgent)
+	normalized.AdminSupport = normalizeAdminSupportSettings(normalized.AdminSupport)
 	normalized.ClientApp = normalizeClientAppSettings(normalized.ClientApp)
 	normalized.ClientDownloads = normalizeClientDownloadsSettings(normalized.ClientDownloads)
 	if err := validateSystemSettings(normalized); err != nil {
