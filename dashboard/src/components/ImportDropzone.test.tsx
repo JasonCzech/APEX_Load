@@ -282,4 +282,27 @@ describe('ImportDropzone drop feedback', () => {
     act(() => { vi.advanceTimersByTime(2000) })
     expect(container.querySelector('.import-dropzone-notice')).toBeNull()
   })
+
+  it('activates browse on Space keyUp rather than Space keyDown and on Enter keyDown', () => {
+    act(() => {
+      root.render(<ImportDropzone accept=".jmx" file={null} onFile={vi.fn()} dropHint="Drop a plan" />)
+    })
+    const zone = container.querySelector<HTMLElement>('.import-dropzone')!
+    const input = zone.querySelector<HTMLInputElement>('input[type="file"]')!
+    const clickSpy = vi.spyOn(input, 'click').mockImplementation(() => {})
+
+    const spaceDown = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    act(() => { zone.dispatchEvent(spaceDown) })
+    expect(spaceDown.defaultPrevented).toBe(true)
+    expect(clickSpy).not.toHaveBeenCalled()
+
+    const spaceUp = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
+    act(() => { zone.dispatchEvent(spaceUp) })
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+
+    const enterDown = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    act(() => { zone.dispatchEvent(enterDown) })
+    expect(clickSpy).toHaveBeenCalledTimes(2)
+    clickSpy.mockRestore()
+  })
 })

@@ -20,7 +20,7 @@ afterEach(() => { act(() => root.unmount()); container.remove() })
 function renderEditor(input: ScriptActionDefinition, protocol: string, scriptHTTPVersion?: string) {
   act(() => root.render(<ActionEditor inspector action={input} index={0} parameters={[]} onUpdate={noop}
     onAddExtractor={noop} onUpdateExtractor={noop} onRemoveExtractor={noop} onAddAssertion={noop} onUpdateAssertion={noop}
-    onRemoveAssertion={noop} onAddHeader={noop} onUpdateHeader={noop} onRemoveHeader={noop} onAddMetadata={noop}
+    onRemoveAssertion={noop} onUpdateHeader={noop} onRemoveHeader={noop}
     onUpdateMetadata={noop} onRemoveMetadata={noop} onBeginParameterEdit={noop} methodColor={() => '#000'}
     protocol={protocol} scriptHTTPVersion={scriptHTTPVersion} isBrowserScript={protocol === 'browser'} isJmsScript={protocol.startsWith('jms')}
     isSoapScript={protocol === 'soap'} issues={[]} />))

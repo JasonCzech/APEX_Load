@@ -8,7 +8,6 @@ import ImportSaveConfirmation from './ImportSaveConfirmation'
 import { importScenarioName, useImportScenario } from './useImportScenario'
 import { useImportSaveOutcome, type ImportSaveDestination } from './useImportSaveOutcome'
 import TabList from './ux/TabList'
-import { handleTabKey } from './tabKeyboard'
 import { carryPreAppliedCorrelations, exclusionRefusedBeforeCommit, filesHaveIdenticalBytes, harShapingApplied, sourceSecretSessionAfterExclusion, statsAfterExclusion, withoutSourceValues } from './ProtocolAssetImportModel'
 import { parseAppViewFromHash, viewToLocationHash } from '../appRouting'
 import './ProtocolAssetImport.css'
@@ -2717,8 +2716,9 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = Math.max(0, index - 1)
     if (event.key === 'Home') nextIndex = 0
     if (event.key === 'End') nextIndex = generatedScripts.length - 1
-    if (nextIndex === null || nextIndex === index) return
+    if (nextIndex === null) return
     event.preventDefault()
+    if (nextIndex === index) return
     selectAsyncAPIReviewScript(nextIndex, true)
   }
 
@@ -3068,7 +3068,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                     </button>
                   </nav>
                 )}
-                <TabList className="sample-import-script-tabs" role="tablist" aria-label="Generated AsyncAPI scripts" onKeyDown={handleTabKey}>
+                <TabList className="sample-import-script-tabs" role="tablist" aria-label="Generated AsyncAPI scripts">
                   {visibleAsyncAPIScripts.map((script, visibleIndex) => {
                     const index = asyncAPIScriptPageStart + visibleIndex
                     return (

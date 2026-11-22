@@ -5,7 +5,7 @@ import ImportWorkflowGuide from './ImportWorkflowGuide'
 import ImportSaveConfirmation from './ImportSaveConfirmation'
 import { importScenarioName, useImportScenario } from './useImportScenario'
 import { useImportSaveOutcome, type ImportSaveDestination } from './useImportSaveOutcome'
-import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useId, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { useAsyncTask } from '../hooks/useAsyncTask'
 import { useApi } from '../hooks/useApi'
 import {
@@ -395,8 +395,8 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
   const sourceSecretSessions = useSourceSecretSessionLifecycle(api.discardImportSecretSession)
   const primaryFileRef = useRef<HTMLInputElement>(null)
   const secondaryFileRef = useRef<HTMLInputElement>(null)
-  const primaryDropRef = useRef<HTMLLabelElement>(null)
-  const secondaryDropRef = useRef<HTMLLabelElement>(null)
+  const primaryDropRef = useRef<HTMLDivElement>(null)
+  const secondaryDropRef = useRef<HTMLDivElement>(null)
   const [preset, setPreset] = useState<SampleImportPreset>(initialPreset)
   const defaultFormat = defaultFormatByPreset[initialPreset]
   const defaultTemplate = getSampleTemplate(initialPreset, defaultFormat)
@@ -417,6 +417,10 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
   const secondaryIngest = useDropIngestFeedback()
   const { begin: beginPrimaryIngest, succeed: succeedPrimaryIngest, fail: failPrimaryIngest } = primaryIngest
   const { begin: beginSecondaryIngest, succeed: succeedSecondaryIngest, fail: failSecondaryIngest } = secondaryIngest
+  const primaryLabelId = useId()
+  const primaryTextareaId = useId()
+  const secondaryLabelId = useId()
+  const secondaryTextareaId = useId()
   const [messageError, setMessageError] = useState('')
   const [formatNotice, setFormatNotice] = useState('')
   const convertTask = useAsyncTask<SampleImportResult>()
@@ -1127,15 +1131,19 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
         </div>
 
         <div className="sample-import-grid two-col">
-          <label
+          <div
             ref={primaryDropRef}
+            role="group"
+            aria-labelledby={primaryLabelId}
             className={`sample-import-field sample-import-span-2 ${dragTarget === 'primary' ? 'sample-import-drop-active' : ''}`}
             style={desktop ? ({ '--wails-drop-target': 'drop' } as CSSProperties) : undefined}
             onDragOver={event => handleDragOver(event, 'primary')}
             onDragLeave={event => handleDragLeave(event, 'primary')}
             onDrop={event => handleDrop(event, 'primary')}
           >
-            <span>Primary sample</span>
+            <label id={primaryLabelId} htmlFor={primaryTextareaId}>
+              <span>Primary sample</span>
+            </label>
             <div className={`sample-import-upload-row ${primaryIngest.hostClassName}`}>
               <DropIngestOverlay phase={primaryIngest.phase} label={primaryIngest.label} inline />
               <input
@@ -1164,7 +1172,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
                 </div>
               </div>
             )}
-            <textarea aria-label="Primary sample" value={primaryContent} onChange={e => {
+            <textarea id={primaryTextareaId} aria-label="Primary sample" value={primaryContent} onChange={e => {
               invalidateSampleSource()
               const next = e.target.value
               setPrimaryContent(next)
@@ -1177,18 +1185,22 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
                 setFormatNotice(`This looks like ${SAMPLE_FORMAT_LABELS[detected]}; Sample format switched to match.`)
               }
             }} rows={format === 'curl' ? 8 : 14} spellCheck={false} />
-          </label>
+          </div>
 
           {(format === 'raw_http' || format === 'curl') && (
-            <label
+            <div
               ref={secondaryDropRef}
+              role="group"
+              aria-labelledby={secondaryLabelId}
               className={`sample-import-field sample-import-span-2 ${dragTarget === 'secondary' ? 'sample-import-drop-active' : ''}`}
               style={desktop ? ({ '--wails-drop-target': 'drop' } as CSSProperties) : undefined}
               onDragOver={event => handleDragOver(event, 'secondary')}
               onDragLeave={event => handleDragLeave(event, 'secondary')}
               onDrop={event => handleDrop(event, 'secondary')}
             >
-              <span>Sample response (optional)</span>
+              <label id={secondaryLabelId} htmlFor={secondaryTextareaId}>
+                <span>Sample response (optional)</span>
+              </label>
               <div className={`sample-import-upload-row ${secondaryIngest.hostClassName}`}>
                 <DropIngestOverlay phase={secondaryIngest.phase} label={secondaryIngest.label} inline />
                 <input
@@ -1217,8 +1229,8 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
                   </div>
                 </div>
               )}
-              <textarea aria-label="Sample response (optional)" value={secondaryContent} onChange={e => { invalidateSampleSource(); setSecondaryContent(e.target.value) }} rows={10} spellCheck={false} />
-            </label>
+              <textarea id={secondaryTextareaId} aria-label="Sample response (optional)" value={secondaryContent} onChange={e => { invalidateSampleSource(); setSecondaryContent(e.target.value) }} rows={10} spellCheck={false} />
+            </div>
           )}
         </div>
       </div>

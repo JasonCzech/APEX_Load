@@ -380,7 +380,8 @@ function runtimeSectionText(root: ParentNode, section: string) {
 }
 
 function findWorkspaceTab(root: ParentNode, label: string) {
-  return Array.from(root.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(button => button.textContent?.trim() === label)
+  return Array.from(root.querySelectorAll<HTMLButtonElement>('.script-ide-tabs button, .page-view-toggle button, button[role="tab"]'))
+    .find(button => button.textContent?.trim() === label)
 }
 
 function findCenterTab(root: ParentNode, label: string) {
@@ -2631,51 +2632,61 @@ describe('ScriptEditor', () => {
     expect(labels()).toEqual(['Actions', 'T02_Login', 'HostConfigController.getConfigData'])
     await act(async () => { changeInputValue(filter, '') })
 
-    // Overview & bulk offers a Hide markers toggle that filters out source_transaction rows when pressed.
-    const hideMarkersBtn = container.querySelector<HTMLButtonElement>('[data-testid="action-list-hide-markers"]')!
-    expect(hideMarkersBtn).not.toBeNull()
-    expect(hideMarkersBtn.getAttribute('aria-pressed')).toBe('false')
-    expect(container.querySelectorAll('.action-item')).toHaveLength(5)
-    await act(async () => { hideMarkersBtn.click() })
-    expect(hideMarkersBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(container.querySelectorAll('.action-item')).toHaveLength(1)
-    expect(container.querySelector('.action-list-filter-count')?.textContent).toBe('1/5')
-    await act(async () => { hideMarkersBtn.click() })
-    expect(hideMarkersBtn.getAttribute('aria-pressed')).toBe('false')
-    expect(container.querySelectorAll('.action-item')).toHaveLength(5)
+    // Overview & bulk Hide markers syncs cleanly with Left Outline Show markers.
+    try {
+      const hideMarkersBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="action-list-hide-markers"]')!
+      const markersCheckbox = () => container.querySelector<HTMLInputElement>('.script-outline-markers input')!
+      expect(hideMarkersBtn()).not.toBeNull()
+      expect(hideMarkersBtn().getAttribute('aria-pressed')).toBe('true')
+      expect(markersCheckbox().checked).toBe(false)
+      expect(container.querySelectorAll('.action-item')).toHaveLength(1)
+      expect(container.querySelector('.action-list-filter-count')?.textContent).toBe('1/5')
+      await act(async () => { hideMarkersBtn().click() })
+      expect(hideMarkersBtn().getAttribute('aria-pressed')).toBe('false')
+      expect(markersCheckbox().checked).toBe(true)
+      expect(container.querySelectorAll('.action-item')).toHaveLength(5)
+      await act(async () => { hideMarkersBtn().click() })
+      expect(hideMarkersBtn().getAttribute('aria-pressed')).toBe('true')
+      expect(markersCheckbox().checked).toBe(false)
+      expect(container.querySelectorAll('.action-item')).toHaveLength(1)
 
-    await act(async () => { folded.click() })
-    await flushReact()
-    const card = () => container.querySelector<HTMLElement>('.outline-measure-card')
-    expect(card()?.textContent).toContain('Measured as a sub-transaction')
-    const nameInput = card()!.querySelector<HTMLInputElement>('input')!
-    expect(nameInput.value).toBe('HostConfigController/ACTION$getConfigData')
-    await act(async () => { changeInputValue(nameInput, 'Load config') })
-    await act(async () => { Array.from(card()!.querySelectorAll('button')).find(button => button.textContent === 'Rename')!.click() })
-    expect(labels()).toEqual(['Actions', 'T02_Login', 'Load config'])
-    expect(container.textContent).toContain('Renamed the sub-transaction to Load config')
+      await act(async () => { folded.click() })
+      await flushReact()
+      const card = () => container.querySelector<HTMLElement>('.outline-measure-card')
+      expect(card()?.textContent).toContain('Measured as a sub-transaction')
+      const nameInput = card()!.querySelector<HTMLInputElement>('input')!
+      expect(nameInput.value).toBe('HostConfigController/ACTION$getConfigData')
+      await act(async () => { changeInputValue(nameInput, 'Load config') })
+      await act(async () => { Array.from(card()!.querySelectorAll('button')).find(button => button.textContent === 'Rename')!.click() })
+      expect(labels()).toEqual(['Actions', 'T02_Login', 'Load config'])
+      expect(container.textContent).toContain('Renamed the sub-transaction to Load config')
 
-    // Shown, the markers carry the new name.
-    const markers = container.querySelector<HTMLInputElement>('.script-outline-markers input')!
-    await act(async () => { markers.click() })
-    expect(labels()).toEqual(['Actions', 'T02_Login', 'Load config', 'aura_2', 'End Load config', 'End T02_Login'])
-    await act(async () => { markers.click() })
+      // Shown, the markers carry the new name and sync Overview & bulk Hide markers.
+      const markers = markersCheckbox()
+      await act(async () => { markers.click() })
+      expect(hideMarkersBtn().getAttribute('aria-pressed')).toBe('false')
+      expect(labels()).toEqual(['Actions', 'T02_Login', 'Load config', 'aura_2', 'End Load config', 'End T02_Login'])
+      await act(async () => { markers.click() })
+      expect(hideMarkersBtn().getAttribute('aria-pressed')).toBe('true')
 
-    await act(async () => { Array.from(card()!.querySelectorAll('button')).find(button => button.textContent === 'Remove sub-transaction')!.click() })
-    await flushReact()
-    expect(labels()).toEqual(['Actions', 'T02_Login', 'aura_2'])
-    expect(tree.querySelector('.script-outline-row.measured')).toBeNull()
-    expect(card()).toBeNull()
-    await act(async () => { markers.click() })
-    expect(labels()).toEqual(['Actions', 'T02_Login', 'aura_2', 'End T02_Login'])
+      await act(async () => { Array.from(card()!.querySelectorAll('button')).find(button => button.textContent === 'Remove sub-transaction')!.click() })
+      await flushReact()
+      expect(labels()).toEqual(['Actions', 'T02_Login', 'aura_2'])
+      expect(tree.querySelector('.script-outline-row.measured')).toBeNull()
+      expect(card()).toBeNull()
+      await act(async () => { markers.click() })
+      expect(labels()).toEqual(['Actions', 'T02_Login', 'aura_2', 'End T02_Login'])
 
-    // If Hide markers is active and markers are removed from the script, the toggle and filter count reset cleanly.
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="action-list-hide-markers"]')!.click() })
-    expect(container.querySelector('.action-list-filter-count')?.textContent).toBe('1/3')
-    await act(async () => { container.querySelectorAll<HTMLButtonElement>('.action-item-actions button[title="Delete"]')[0]?.click() })
-    await act(async () => { root.render(<ScriptEditor initialScript={initialScript} />) })
-    expect(container.querySelector('[data-testid="action-list-hide-markers"]')).toBeNull()
-    expect(container.querySelector('.action-list-filter-count')).toBeNull()
+      // If Hide markers is active and markers are removed from the script, the toggle and filter count reset cleanly.
+      await act(async () => { hideMarkersBtn().click() })
+      expect(container.querySelector('.action-list-filter-count')?.textContent).toBe('1/3')
+      await act(async () => { container.querySelectorAll<HTMLButtonElement>('.action-item-actions button[title="Delete"]')[0]?.click() })
+      await act(async () => { root.render(<ScriptEditor initialScript={initialScript} />) })
+      expect(container.querySelector('[data-testid="action-list-hide-markers"]')).toBeNull()
+      expect(container.querySelector('.action-list-filter-count')).toBeNull()
+    } finally {
+      window.localStorage.removeItem('scriptEditorOutlineMarkers')
+    }
   })
 
   it('keeps keyboard focus on a transaction it closes, though the list stops rendering only the rows in view', async () => {
@@ -3234,7 +3245,7 @@ describe('ScriptEditor', () => {
       teardownProblem?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(findWorkspaceTab(container, 'Author')?.getAttribute('aria-selected')).toBe('true')
+    expect(findWorkspaceTab(container, 'Author')?.getAttribute('aria-pressed')).toBe('true')
     expect(container.querySelector('.action-item.lifecycle-action.active')?.textContent).toContain('Cleanup')
     await act(async () => {
       findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -7278,7 +7289,7 @@ describe('ScriptEditor', () => {
   it.each(['script', 'project'])('clears isolated sandbox inputs when switching %s scope', async scope => {
     await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />))
     await act(async () => findOpenDebuggerButton(container)!.click())
-    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-controls="debug-session-options"]')!.click())
+    await act(async () => container.querySelector<HTMLButtonElement>('button.debug-options-summary-trigger')!.click())
     const seedText = JSON.stringify([{ alias: 'work', columns: ['id'], rows: [{ values: { id: 'private-seed' } }] }])
     const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Sandbox seeds (JSON)"]')!
     await act(async () => {
@@ -7332,7 +7343,7 @@ describe('ScriptEditor', () => {
     })
 
     // Step through is a session override, behind the debugger's options button.
-    const sessionOptions = container.querySelector<HTMLButtonElement>('button[aria-controls="debug-session-options"]')
+    const sessionOptions = container.querySelector<HTMLButtonElement>('button.debug-options-summary-trigger')
     expect(sessionOptions).toBeTruthy()
     if (!sessionOptions) return
     await act(async () => {
@@ -7695,7 +7706,14 @@ describe('ScriptEditor', () => {
     await flushReact()
     await openDebugOptions()
     await vi.waitFor(() => expect(sessionBaseUrlInput()).toBeTruthy())
+    expect(container.querySelector('#debug-session-options [data-testid="runtime-settings-canonical-groups"]')).toBeNull()
+    const compactHandoffBtn = container.querySelector<HTMLButtonElement>('#debug-session-options [data-testid="debug-open-all-session-overrides"]')
+    expect(compactHandoffBtn).toBeTruthy()
+    await act(async () => { compactHandoffBtn!.click() })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushReact()
     const panel = () => sessionOverridesPanel()!
+    await vi.waitFor(() => expect(panel()?.querySelector('[data-testid="runtime-settings-canonical-groups"]')).toBeTruthy())
     const selectGroup = async (id: string) => { await act(async () => { panel().querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${id}"]`)!.click() }) }
     const headerInput = (name: string) => panel().querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)
 
@@ -7713,7 +7731,13 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor {...otherScope(scope)} initialScript={initialScript} />)
     })
     await flushReact()
-    await vi.waitFor(() => expect(sessionOverridesPanel()).toBeTruthy())
+    const runtimeCenterTab = findCenterTab(container, 'Runtime settings')
+    if (runtimeCenterTab && runtimeCenterTab.getAttribute('aria-selected') !== 'true') {
+      await act(async () => { runtimeCenterTab.click() })
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+    await vi.waitFor(() => expect(panel()?.querySelector('[data-testid="runtime-settings-canonical-groups"]')).toBeTruthy())
     expect(panel().textContent).not.toContain('Promoted')
     // The panel opens on its first group again, with empty header inputs.
     expect(headerInput('Header value')).toBeNull()
@@ -14794,7 +14818,7 @@ describe('ScriptEditor', () => {
       await flushReact()
       const trigger = () => container.querySelector<HTMLButtonElement>('.debug-session-controls button[aria-haspopup="menu"]')!
       expect(trigger().title).toBe('Choose how to run the debugger')
-      await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-controls="debug-session-options"]')!.click() })
+      await act(async () => { container.querySelector<HTMLButtonElement>('button.debug-options-summary-trigger')!.click() })
       const stepThrough = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.includes('Step through'))!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
       await act(async () => { stepThrough.click() })
       await flushReact()
@@ -17149,7 +17173,7 @@ describe('ScriptEditor', () => {
         type: 'browser_replay_stopped',
         replay_session_id: 'draft-native-2',
       })
-      expect(findWorkspaceTab(container, 'Author')?.getAttribute('aria-selected')).toBe('true')
+      expect(findWorkspaceTab(container, 'Author')?.getAttribute('aria-pressed')).toBe('true')
       expect(container.querySelector('.script-status-chips')?.textContent).toContain('Debug stopped')
       expect(container.querySelector('.script-status-chips')?.textContent).not.toContain('Debug failed')
       expect(container.querySelector('.script-status-chips')?.textContent).not.toContain('Debugged')
@@ -21138,5 +21162,323 @@ describe('ScriptEditor', () => {
     } finally {
       window.localStorage.removeItem('scriptEditorCenterTabs:script-async-stored')
     }
+  })
+
+  it('keeps Help companion sticky across Author center tabs and surfaces focus-cue when Help is backgrounded', async () => {
+    const multiTabScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [{ name: 'token', type: 'list', values: ['abc'] }],
+      actions: [
+        { name: 'Checkout', type: 'GET', target: 'https://checkout.internal/api/items' },
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-sticky-help" projectId="project-1" initialScript={multiTabScript} />)
+    })
+    await flushReact()
+
+    const aside = container.querySelector('aside#script-details-panel[aria-label="Author companion"]')
+    expect(aside).toBeTruthy()
+    expect(container.querySelector('.actions-layout')?.getAttribute('role')).toBe('region')
+
+    // Focus a tagged field while primary Context tab is active -> non-blocking Help update cue appears.
+    const targetInput = container.querySelector<HTMLInputElement>('[data-dsl-field="target"] input, input[data-dsl-field="target"]')
+      ?? container.querySelector<HTMLElement>('[data-dsl-field="target"]')
+    expect(targetInput).toBeTruthy()
+    await act(async () => {
+      targetInput!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    await flushReact()
+    const cue = container.querySelector('[data-testid="companion-help-updated-cue"]')
+    expect(cue?.textContent).toContain('Help updated for target')
+
+    await act(async () => {
+      cue!.querySelector<HTMLButtonElement>('button')!.click()
+    })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushReact()
+    expect(container.querySelector('[data-testid="companion-help-updated-cue"]')).toBeNull()
+    expect(container.querySelector('#script-details-panel #author-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
+
+    // Switching to Data and parameters and then DSL keeps Help selected automatically.
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+    await flushReact()
+    expect(container.querySelector('#script-details-panel #author-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
+
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushReact()
+    expect(container.querySelector('#script-details-panel #script-json-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('offers Parameter view toggle in both Parameters and Auto params states and links readiness problems button without calling window.prompt', async () => {
+    const promptSpy = vi.spyOn(window, 'prompt').mockImplementation(() => {
+      throw new Error('window.prompt should never be called')
+    })
+    const parameterizedInvalidScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [{ name: 'session_id', type: 'list', values: ['s1'] }],
+      config: { base_url: '' },
+      actions: [
+        { name: 'Use Session', type: 'GET', target: 'https://checkout.internal/items/{{param.session_id}}' },
+        { name: 'Broken Step', type: 'http_request', target: '{{var.missing_var}}' },
+      ],
+    }
+
+    try {
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-param-view" projectId="project-1" initialScript={parameterizedInvalidScript} />)
+      })
+      await flushReact()
+
+      // Switch right rail to Insights/Signals to inspect Ready for debug? Open Author Problems link.
+      await act(async () => { findCenterTab(container, 'DSL')?.click() })
+      await flushReact()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#script-json-companion-tab-insights')?.click()
+      })
+      await flushReact()
+      const readinessBtn = container.querySelector<HTMLButtonElement>('[data-testid="readiness-open-problems"]')
+      expect(readinessBtn?.textContent).toMatch(/Open Author Problems \(\d+\)/)
+      await act(async () => { readinessBtn!.click() })
+      await flushReact()
+      expect(document.body.querySelector('[role="dialog"]')).toBeTruthy()
+      const closeDialog = document.body.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"], [role="dialog"] button')
+      await act(async () => { closeDialog?.click() })
+
+      // Inspect usage of session_id -> jumps to DSL Parameter view with Parameter | Auto params toggle rendered on both views.
+      await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+      await flushReact()
+      const workspace = container.querySelector('[aria-label="Data and parameters"]')!
+      const usageTab = Array.from(workspace.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent === 'Usage')!
+      await act(async () => { usageTab.click() })
+      const usageRowBtn = workspace.querySelector<HTMLButtonElement>('table.parameter-usage-table tbody tr button')!
+      await act(async () => { usageRowBtn.click() })
+      await flushReact()
+      const detailsTab = container.querySelector<HTMLButtonElement>('#dsl-param-view-tab-details')
+      const autoTab = container.querySelector<HTMLButtonElement>('#dsl-param-view-tab-auto')
+      expect(detailsTab?.getAttribute('aria-selected')).toBe('true')
+      expect(detailsTab?.getAttribute('aria-controls')).toBe('dsl-param-view-panel-details')
+      expect(autoTab?.hasAttribute('aria-controls')).toBe(false)
+      expect(container.querySelector('#dsl-param-view-panel-details[role="tabpanel"][aria-labelledby="dsl-param-view-tab-details"]')).toBeTruthy()
+      await act(async () => { autoTab!.click() })
+      await flushReact()
+      expect(autoTab?.getAttribute('aria-selected')).toBe('true')
+      expect(autoTab?.getAttribute('aria-controls')).toBe('dsl-param-view-panel-auto')
+      expect(detailsTab?.hasAttribute('aria-controls')).toBe(false)
+      expect(container.querySelector('#dsl-param-view-panel-auto[role="tabpanel"][aria-labelledby="dsl-param-view-tab-auto"]')).toBeTruthy()
+      expect(promptSpy).not.toHaveBeenCalled()
+    } finally {
+      promptSpy.mockRestore()
+    }
+  })
+
+  it('moves CenterTabbedPane focus on ArrowRight/Delete, resets Agent mode on Usage jump, and clears humanized help cues across tabs', async () => {
+    const cueScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [{ name: 'session_id', type: 'list', values: ['s1'] }],
+      actions: [
+        {
+          name: 'Checkout',
+          type: 'POST',
+          target: 'https://checkout.internal/items/{{param.session_id}}',
+          body: '{"id":"{{param.session_id}}"}',
+        },
+        {
+          name: 'Status',
+          type: 'ws_connect',
+          target: 'wss://checkout.internal/ws',
+          params: { timeout_ms: 5000 },
+        } as ScriptDefinition['actions'][number],
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-pr3-fixes" projectId="project-1" initialScript={cueScript} />)
+    })
+    await flushReact()
+
+    // ArrowRight on CenterTabbedPane transfers DOM focus and Delete on closeable Request body tab restores focus.
+    const actionListTab = findCenterTab(container, 'Action editor')!
+    actionListTab.focus()
+    await act(async () => {
+      actionListTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(document.activeElement).toBe(findCenterTab(container, 'DSL'))
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    await flushReact()
+
+    const openBodyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Edit request body in center')!
+    expect(openBodyBtn).toBeTruthy()
+    await act(async () => { openBodyBtn.click() })
+    await flushReact()
+    const bodyTab = findCenterTab(container, 'Request body')!
+    expect(bodyTab).toBeTruthy()
+    bodyTab.focus()
+    await act(async () => {
+      bodyTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(findCenterTab(container, 'Request body')).toBeUndefined()
+    expect(document.activeElement).toBe(findCenterTab(container, 'Action editor'))
+
+    // Focusing a data-dsl-field while Agent is active sets a humanized cue and clears on tab switch.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#script-details-panel #author-companion-tab-agent')?.click()
+    })
+    await flushReact()
+    const targetInput = container.querySelector<HTMLInputElement>('[data-dsl-field="target"] input, input[data-dsl-field="target"], [data-dsl-field="header_list"] button')
+    expect(targetInput).toBeTruthy()
+    await act(async () => {
+      targetInput!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="companion-help-updated-cue"]')?.textContent).toBeTruthy()
+
+    await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+    await flushReact()
+    expect(container.querySelector('[data-testid="companion-help-updated-cue"]')).toBeNull()
+
+    // Returning to Runtime settings with an active runtime selection & Agent open must not retain Action editor's cue.
+    await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#runtime-companion-tab-agent')?.click()
+    })
+    const baseUrlInput = container.querySelector<HTMLInputElement>('#center-tab-panel-runtime-settings [data-author-field="base_url"]')
+    expect(baseUrlInput).toBeTruthy()
+    await act(async () => { baseUrlInput!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    await flushReact()
+    expect(container.querySelector('[data-testid="companion-help-updated-cue"]')?.textContent).toContain('Help updated for Base URL')
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    await flushReact()
+    await act(async () => {
+      targetInput!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="companion-help-updated-cue"]')?.textContent).toContain('Help updated for')
+    await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+    await flushReact()
+    expect(container.querySelector('[data-testid="companion-help-updated-cue"]')).toBeNull()
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    await flushReact()
+    expect(container.querySelector('[data-testid="companion-help-updated-cue"]')).toBeNull()
+
+    // Sticky Agent mode resets to primary when jumping to DSL Parameters from Usage dialog.
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+    await flushReact()
+    expect(container.querySelector('#script-details-panel #author-companion-tab-agent')?.getAttribute('aria-selected')).toBe('true')
+    const workspace = container.querySelector('[aria-label="Data and parameters"]')!
+    const usageTab = Array.from(workspace.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent === 'Usage')!
+    await act(async () => { usageTab.click() })
+    const usageRowBtn = workspace.querySelector<HTMLButtonElement>('table.parameter-usage-table tbody tr button')!
+    await act(async () => { usageRowBtn.click() })
+    await flushReact()
+    expect(container.querySelector<HTMLButtonElement>('#dsl-param-view-tab-details')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#script-details-panel #script-json-companion-tab-auto-params')?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('clears help cue when returning to Source Mapping with a selected mapping and resets Configured overview across script switches', async () => {
+    const importedA: ScriptDefinition = {
+      ...initialScript,
+      config: { base_url: 'https://checkout.internal', http: { request_timeout_ms: 4200 } },
+      actions: [{
+        name: 'Checkout',
+        type: 'POST',
+        target: '/checkout',
+        metadata: { source_line: 12, source_path: 'Action.c:12', source_function: 'web_submit_data' },
+      }],
+      metadata: {
+        import: {
+          source: 'enterprise_script_archive',
+          source_script_name: 'checkout.usr',
+          preserved: {
+            runtime_files: ['default.cfg'],
+            source_review: {
+              source_files: [{ path: 'Action.c', language: 'c', content: 'Action()\n{\n\tweb_submit_data("Checkout", "URL=/checkout", LAST);\n}', original_bytes: 72 }],
+              mappings: [{
+                id: 'map-checkout',
+                source_file: 'Action.c',
+                start_line: 3,
+                end_line: 3,
+                function: 'web_submit_data',
+                target_path: 'actions[0]',
+                target_name: 'Checkout',
+                target_kind: 'action',
+                status: 'converted',
+                support_mode: 'native',
+              }],
+            },
+          },
+        },
+      },
+    }
+    const scriptB: ScriptDefinition = {
+      ...initialScript,
+      name: 'Secondary Script',
+      config: { base_url: 'https://secondary.internal' },
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-a" projectId="project-1" initialScript={importedA} />)
+    })
+    await flushReact()
+
+    // Select Source Mapping row, switch Agent on, focus target in Action editor -> returning to Source Mapping clears cue.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#script-details-panel #author-companion-tab-agent')?.click()
+    })
+    await act(async () => { findCenterTab(container, 'Source Mapping')?.click() })
+    await flushReact()
+    const showMappingsBtn = container.querySelector<HTMLButtonElement>('.source-map-toggle-mappings')
+    if (showMappingsBtn?.getAttribute('aria-expanded') === 'false') {
+      await act(async () => { showMappingsBtn.click() })
+      await flushReact()
+    }
+    const mappingRow = container.querySelector<HTMLButtonElement>('tr[data-mapping-id="map-checkout"] [data-mapping-select]')!
+    expect(mappingRow).toBeTruthy()
+    await act(async () => { mappingRow.click() })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    await flushReact()
+    const targetInput = container.querySelector<HTMLInputElement>('[data-dsl-field="target"] input, input[data-dsl-field="target"]')!
+    expect(targetInput).toBeTruthy()
+    await act(async () => { targetInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    await flushReact()
+    expect(container.querySelector('[data-testid="companion-help-updated-cue"]')?.textContent).toContain('Help updated for target')
+    await act(async () => { findCenterTab(container, 'Source Mapping')?.click() })
+    await flushReact()
+    expect(container.querySelector('[data-testid="companion-help-updated-cue"]')).toBeNull()
+
+    // Open Runtime settings Help -> Configured (N) and enter filter, then switch to script-b -> overview & query reset.
+    await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#runtime-companion-tab-help')?.click()
+    })
+    await flushReact()
+    const configuredBtnA = container.querySelector<HTMLButtonElement>('[data-testid="runtime-help-view-configured"]')!
+    expect(configuredBtnA).toBeTruthy()
+    await act(async () => { configuredBtnA.click() })
+    const filterInputA = container.querySelector<HTMLInputElement>('input[aria-label="Filter configured settings"]')!
+    expect(filterInputA).toBeTruthy()
+    await act(async () => { changeInputValue(filterInputA, 'timeout') })
+    expect(container.querySelector('[data-testid="runtime-configured-summary"]')).toBeTruthy()
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-b" projectId="project-1" initialScript={scriptB} initialCenterTab="runtime-settings" />)
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+    await flushReact()
+    const guideBtnB = container.querySelector<HTMLButtonElement>('[data-testid="runtime-help-view-guide"]')
+    expect(guideBtnB?.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('[data-testid="runtime-configured-summary"]')).toBeNull()
+    const configuredBtnB = container.querySelector<HTMLButtonElement>('[data-testid="runtime-help-view-configured"]')!
+    await act(async () => { configuredBtnB.click() })
+    const filterInputB = container.querySelector<HTMLInputElement>('input[aria-label="Filter configured settings"]')!
+    expect(filterInputB.value).toBe('')
   })
 })

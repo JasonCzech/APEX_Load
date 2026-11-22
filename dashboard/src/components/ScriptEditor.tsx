@@ -69,7 +69,6 @@ import { parameterUsages, removeScriptDataSource, removeScriptParameter, renameS
 import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
 import PanelToggle from "./ux/PanelToggle"
-import { handleTabKey } from './tabKeyboard'
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useApi } from '../hooks/useApi'
@@ -114,7 +113,7 @@ import {
   resolveConfigPathWithMapParent,
   type DslCursorContext,
 } from './dslCursorContext'
-import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import ScriptBrowserEvidence from './ScriptBrowserEvidence'
 import IssueDetailsDialog, { type IssueDetail } from './IssueDetailsDialog'
 import ObjectHistoryDialog from './ObjectHistoryDialog'
@@ -274,6 +273,7 @@ import {
   SCRIPT_JSON_DEFAULT_COMPANION_TAB,
   type AuthorCodeFocus,
   type AuthorJsonScope,
+  type ScriptJsonSidebarTab,
 } from './scriptEditorJsonModel'
 import {
   ScriptJsonCompanionHeader,
@@ -540,6 +540,31 @@ const RetainedPortalContent = memo(
 
 const noopPanelElement = () => undefined
 
+const FORBIDDEN_ACTION_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function cloneSafeActionMap<T>(source: Record<string, T> | undefined): Record<string, T> {
+  const copy: Record<string, T> = {}
+  if (!source) return copy
+  for (const [key, value] of Object.entries(source)) {
+    if (FORBIDDEN_ACTION_MAP_KEYS.has(key)) continue
+    Object.defineProperty(copy, key, { value, enumerable: true, writable: true, configurable: true })
+  }
+  return copy
+}
+
+function formatHelpFocusCueLabel(raw: string): string {
+  const cleaned = raw.trim().replace(/^config\./, '')
+  if (!cleaned) return ''
+  const runtimeLabel = runtimeConfigFieldDisplayLabel(cleaned) ?? runtimeConfigFieldDisplayLabel(`config.${cleaned}`)
+  if (runtimeLabel) return runtimeLabel
+  if (cleaned === 'header_list') return 'headers'
+  return cleaned
+    .replace(/^(params|parameters|data_sources)\./, '')
+    .replace(/_ms$/i, ' (ms)')
+    .replace(/[._]+/g, ' ')
+    .trim()
+}
+
 interface CenterTabbedPaneProps {
   activeTabId: CenterWorkbenchTabId
   ariaLabel: string
@@ -625,6 +650,14 @@ function CenterTabbedPane({
   tabs,
 }: CenterTabbedPaneProps) {
   const activeTab = tabs.find(tab => tab.id === activeTabId) || tabs[0]
+  const tabButtonRefs = useRef<Partial<Record<CenterWorkbenchTabId, HTMLButtonElement | null>>>({})
+  const pendingDeleteFocusRef = useRef(false)
+
+  useLayoutEffect(() => {
+    if (!pendingDeleteFocusRef.current) return
+    pendingDeleteFocusRef.current = false
+    tabButtonRefs.current[activeTab.id]?.focus()
+  }, [activeTab.id, tabs])
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     if (tabs.length === 0) return
@@ -632,28 +665,14 @@ function CenterTabbedPane({
       // The visible × is mouse-only; keyboard and screen-reader users close
       // the focused tab with Delete (advertised via aria-keyshortcuts).
       event.preventDefault()
+      pendingDeleteFocusRef.current = true
       onCloseTab(tabs[index].id)
-      return
     }
-    let nextIndex = index
-    if (event.key === 'ArrowRight') {
-      nextIndex = (index + 1) % tabs.length
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = (index - 1 + tabs.length) % tabs.length
-    } else if (event.key === 'Home') {
-      nextIndex = 0
-    } else if (event.key === 'End') {
-      nextIndex = tabs.length - 1
-    } else {
-      return
-    }
-    event.preventDefault()
-    onSelectTab(tabs[nextIndex].id)
   }
 
   return (
     <section className={`center-tabbed-pane ${className}`} aria-label={ariaLabel} tabIndex={-1} data-skip-target data-skip-label={skipLabel}>
-      <TabList className="center-tab-strip" role="tablist" aria-label={`${ariaLabel} tabs`} onKeyDown={handleTabKey}>
+      <TabList className="center-tab-strip" role="tablist" aria-label={`${ariaLabel} tabs`}>
         {tabs.map((tab, index) => {
           const selected = tab.id === activeTab.id
           const tabButtonId = `center-tab-${tab.id}`
@@ -662,6 +681,7 @@ function CenterTabbedPane({
             <div key={tab.id} role="presentation" className={`center-tab-item ${selected ? 'active' : ''} ${!tab.closeable ? 'pinned' : ''}`}>
               {/* The label is the whole name, so no tooltip repeats it. */}
               <button
+                ref={element => { tabButtonRefs.current[tab.id] = element }}
                 type="button"
                 id={tabButtonId}
                 role="tab"
@@ -1427,15 +1447,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   const outlineModel = useMemo(() => buildOutlineModel(scriptPhaseActionRows, { showMarkers: outlineShowMarkers }), [outlineShowMarkers, scriptPhaseActionRows])
   const outlineNaturalWidthRef = useRef<(() => number) | null>(null)
-  const [actionListHideMarkers, setActionListHideMarkers] = useState(false)
   const hasSourceTransactionMarkers = useMemo(
     () => scriptPhaseActionRows.some(row => row.action.type === 'source_transaction'),
     [scriptPhaseActionRows],
   )
-  useEffect(() => {
-    if (!hasSourceTransactionMarkers && actionListHideMarkers) setActionListHideMarkers(false)
-  }, [actionListHideMarkers, hasSourceTransactionMarkers])
-  const effectiveActionListHideMarkers = actionListHideMarkers && hasSourceTransactionMarkers
+  const effectiveActionListHideMarkers = !outlineShowMarkers && hasSourceTransactionMarkers
   // The outline filter narrows the rendered rows by name/type/target, and by the
   // names the outline shows (Class.method, a folded sub-transaction's name), so
   // the action list and the outline find the same steps. It does not mutate the
@@ -1714,18 +1730,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       return { tabs, activeTabId: tabId }
     })
   }, [availableCenterTabIds])
-  const selectOutlineParameter = useCallback((parameterName: string) => {
-    setNarrowAuthorPane('inspector')
-    setAuthorRightSidebarCollapsed(false)
-    setSelectedOutlineParameterName(parameterName)
-    setShowFullScriptJson(true)
-    setDebugDetailCollapsed(false)
-    setDebuggerTab('variables')
-    // Show the selected parameter's details in the Parameter companion page.
-    setParameterPaneShowAuto(false)
-    setScriptJsonSidebarTab('auto-params')
-    openCenterTab(SCRIPT_JSON_TAB_ID)
-  }, [openCenterTab, setParameterPaneShowAuto, setScriptJsonSidebarTab, setSelectedOutlineParameterName, setShowFullScriptJson, setDebugDetailCollapsed, setDebuggerTab, setAuthorRightSidebarCollapsed])
   const selectDebugParameter = useCallback((parameterName: string) => {
     setSelectedOutlineParameterName(parameterName)
     setDebugDetailCollapsed(false)
@@ -1790,7 +1794,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     try { const val = window.localStorage.getItem('authorRailWidth'); const n = val ? parseInt(val, 10) : NaN; return Number.isFinite(n) ? n : null } catch { return null }
   })
   const [authorRailResizing, setAuthorRailResizing] = useState(false)
-  const authorUtilityRef = useRef<HTMLDivElement | null>(null)
+  const authorUtilityRef = useRef<HTMLElement | null>(null)
   const [authorUtilityWidth, setAuthorUtilityWidth] = useState<number | null>(() => {
     try {
       const value = Number(window.localStorage.getItem('authorUtilityWidth'))
@@ -1911,11 +1915,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     effectiveActiveCenterTabId === 'runtime-settings',
     workspaceTab,
   )
+  const { setAuthorMode: setAuthorCompanionMode } = runtimeCompanion
   const companionAgentSession = useScriptCompanionAgentSession(companionResetKey, projectId)
   const [dslCursorContext, setDslCursorContext] = useState<DslCursorContext | null>(null)
   const [focusedActionField, setFocusedActionField] = useState<{ path: string; nested: boolean; actionType?: string } | null>(null)
   const [bodyTemplateToken, setBodyTemplateToken] = useState<string | null>(null)
   const [focusedDataField, setFocusedDataField] = useState<{ kind: 'parameter' | 'data_source'; name: string; draft?: boolean } | null>(null)
+  const [helpFocusCue, setHelpFocusCue] = useState<{ label: string; tabId: CenterWorkbenchTabId } | null>(null)
   const [selectedSourceMapping, setSelectedSourceMapping] = useState<SourceReviewMapping | null>(null)
   const importedRuntimeFiles = useMemo(() => readImportedRuntimeFiles(script.metadata?.import), [script.metadata?.import])
   const hasSourceMappingRuntimeArchive = hasImportedRuntimeArchive(
@@ -1931,6 +1937,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setLastContextualPortalScope(portalScopeVersion)
     if (selectedSourceMapping !== null) setSelectedSourceMapping(null)
     if (sourceMappingSubView !== 'mapping') setSourceMappingSubView('mapping')
+    if (helpFocusCue !== null) setHelpFocusCue(null)
   }
   if (!sourceReview && selectedSourceMapping !== null) {
     setSelectedSourceMapping(null)
@@ -1941,6 +1948,19 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const selectJsonDetailsTab = useCallback(() => {
     setScriptJsonSidebarTab(current => (current === 'help' || current === 'agent' ? current : 'details'))
   }, [setScriptJsonSidebarTab])
+  const selectOutlineParameter = useCallback((parameterName: string) => {
+    setNarrowAuthorPane('inspector')
+    setAuthorRightSidebarCollapsed(false)
+    setSelectedOutlineParameterName(parameterName)
+    setShowFullScriptJson(true)
+    setDebugDetailCollapsed(false)
+    setDebuggerTab('variables')
+    // Show the selected parameter's details in the Parameter companion page.
+    setParameterPaneShowAuto(false)
+    setAuthorCompanionMode('primary')
+    setScriptJsonSidebarTab('auto-params')
+    openCenterTab(SCRIPT_JSON_TAB_ID)
+  }, [openCenterTab, setAuthorCompanionMode, setParameterPaneShowAuto, setScriptJsonSidebarTab, setSelectedOutlineParameterName, setShowFullScriptJson, setDebugDetailCollapsed, setDebuggerTab, setAuthorRightSidebarCollapsed])
   const [assistantChangeLog, setAssistantChangeLog] = useState<AssistantChangeLogItem[]>([])
   const [authoringComponents, setAuthoringComponents] = useState<AuthoringComponent[]>([])
   const [, setComponentLibraryStatus] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -2535,12 +2555,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     replaceScriptWithHistory(nextScript)
     setActiveAction(phase === 'action' && !stepPath?.length ? actionIndex : null)
     setAuthorCodeFocus({ phase, actionIndex, stepPath, key })
+    setAuthorCompanionMode('primary')
     setScriptJsonSidebarTab('details')
     setAuthorRightSidebarCollapsed(false)
     openCenterTab(SCRIPT_JSON_TAB_ID)
     setError('')
     setSuccess(`Updated selector for ${currentAction.name || `Action ${actionIndex + 1}`}.`)
-  }, [openCenterTab, replaceScriptWithHistory, script, setActiveAction, setAuthorCodeFocus, setError, setScriptJsonSidebarTab, setSuccess])
+  }, [openCenterTab, replaceScriptWithHistory, script, setActiveAction, setAuthorCodeFocus, setAuthorCompanionMode, setError, setScriptJsonSidebarTab, setSuccess])
 
   const recordAssistantChange = useCallback((title: string, summary: string) => {
     setAssistantChangeLog((previous) => [
@@ -2786,6 +2807,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 			setActiveAction(focusedActionIndex)
       setAuthorCodeFocus({ phase: 'action', actionIndex: focusedActionIndex })
       setShowFullScriptJson(false)
+      setAuthorCompanionMode('primary')
       setScriptJsonSidebarTab('details')
       setAuthorRightSidebarCollapsed(false)
       setOpenSections(prev => ({ ...prev, import: false }))
@@ -2816,7 +2838,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     pendingOpeningFocusRef.current = focusedActionIndex === null && !initialFocusedSection && !initialFocusedRuntimeArea && focusedDataSourceIndex === null
       ? initialScript
       : null
-  }, [initialScriptDocumentKey, editorOwnsSavedEcho, initialRetainedDraft, initialRetainedJsonText, setJsonDirty, setJsonText, markBaseline, baselineJsonRef, hydrateEditorState, initialFocusedActionName, initialFocusedDataSourceName, initialFocusedRuntimeArea, initialFocusedSection, initialScript, openCenterTab, openImportedRuntimeSettings, scriptId, setActiveAction, setAuthorCodeFocus, setDataWorkspaceSection, setOpenDataEditor, setOpenSections, setScriptJsonSidebarTab, setShowFullScriptJson])
+  }, [initialScriptDocumentKey, editorOwnsSavedEcho, initialRetainedDraft, initialRetainedJsonText, setJsonDirty, setJsonText, markBaseline, baselineJsonRef, hydrateEditorState, initialFocusedActionName, initialFocusedDataSourceName, initialFocusedRuntimeArea, initialFocusedSection, initialScript, openCenterTab, openImportedRuntimeSettings, scriptId, setActiveAction, setAuthorCodeFocus, setAuthorCompanionMode, setDataWorkspaceSection, setOpenDataEditor, setOpenSections, setScriptJsonSidebarTab, setShowFullScriptJson])
 
   const selectAuthorPhaseIndex = (phase: ScriptActionPhase, index: number | null) => {
     setActiveAction(phase === 'action' ? index : null)
@@ -3990,54 +4012,38 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }))
   }
 
-  const addPhaseHeader = (phase: ScriptActionPhase, actionIdx: number) => {
-    const key = prompt('Header name:')
-    if (!key) return
-    updatePhaseActionObject(phase, actionIdx, action => {
-      const headers = { ...(action.headers || {}), [key]: '' }
-      return { ...action, headers }
-    })
-  }
-
   const updatePhaseHeader = (phase: ScriptActionPhase, actionIdx: number, oldKey: string, newKey: string, value: string) => {
+    if (FORBIDDEN_ACTION_MAP_KEYS.has(newKey)) return
     updatePhaseActionObject(phase, actionIdx, action => {
-      const headers = { ...(action.headers || {}) }
-      if (oldKey !== newKey) delete headers[oldKey]
-      headers[newKey] = value
+      const headers = cloneSafeActionMap(action.headers)
+      if (oldKey !== newKey) Reflect.deleteProperty(headers, oldKey)
+      Object.defineProperty(headers, newKey, { value, enumerable: true, writable: true, configurable: true })
       return { ...action, headers }
     })
   }
 
   const removePhaseHeader = (phase: ScriptActionPhase, actionIdx: number, key: string) => {
     updatePhaseActionObject(phase, actionIdx, action => {
-      const headers = { ...(action.headers || {}) }
-      delete headers[key]
+      const headers = cloneSafeActionMap(action.headers)
+      Reflect.deleteProperty(headers, key)
       return { ...action, headers }
     })
   }
 
-  const addPhaseMetadata = (phase: ScriptActionPhase, actionIdx: number) => {
-    const key = prompt('Property name:')
-    if (!key) return
-    updatePhaseActionObject(phase, actionIdx, action => {
-      const metadata = { ...(action.metadata || {}), [key]: '' }
-      return { ...action, metadata }
-    })
-  }
-
   const updatePhaseMetadata = (phase: ScriptActionPhase, actionIdx: number, oldKey: string, newKey: string, value: string) => {
+    if (FORBIDDEN_ACTION_MAP_KEYS.has(newKey)) return
     updatePhaseActionObject(phase, actionIdx, action => {
-      const metadata = { ...(action.metadata || {}) }
-      if (oldKey !== newKey) delete metadata[oldKey]
-      metadata[newKey] = value
+      const metadata = cloneSafeActionMap(action.metadata)
+      if (oldKey !== newKey) Reflect.deleteProperty(metadata, oldKey)
+      Object.defineProperty(metadata, newKey, { value, enumerable: true, writable: true, configurable: true })
       return { ...action, metadata }
     })
   }
 
   const removePhaseMetadata = (phase: ScriptActionPhase, actionIdx: number, key: string) => {
     updatePhaseActionObject(phase, actionIdx, action => {
-      const metadata = { ...(action.metadata || {}) }
-      delete metadata[key]
+      const metadata = cloneSafeActionMap(action.metadata)
+      Reflect.deleteProperty(metadata, key)
       return { ...action, metadata }
     })
   }
@@ -4524,7 +4530,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       openCenterTab((nextDocument === BROWSER_REPLAY_TAB_ID || nextDocument === 'debug-summary') && nextTab === 'author' ? ACTION_LIST_TAB_ID : nextDocument)
     }
     if (nextTab === 'debug') {
-      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' ? prev : 'request'))
+      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' || prev === 'run-config' ? prev : 'variables'))
     }
   }, [effectiveActiveCenterTabId, isBrowserScript, onWorkspaceChange, openCenterTab, setDebuggerTab])
   const prevSyncedRouteRef = useRef<{
@@ -6989,6 +6995,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setActiveAutoParameterOccurrenceIndex(occurrenceIndex)
     setSelectedOutlineParameterName(null)
     setAuthorCodeFocus(null)
+    setAuthorCompanionMode('primary')
     setScriptJsonSidebarTab('auto-params')
     setAuthorRightSidebarCollapsed(false)
     openCenterTab(SCRIPT_JSON_TAB_ID)
@@ -7010,6 +7017,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setParameterCandidates([])
         setActiveAutoParameterCandidateId(null)
         setActiveAutoParameterOccurrenceIndex(0)
+        setAuthorCompanionMode('primary')
         setScriptJsonSidebarTab(SCRIPT_JSON_DEFAULT_COMPANION_TAB)
         setError(parsed.message)
         setSuccess('')
@@ -7023,6 +7031,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
     const candidates = buildAutoParameterCandidates(sourceScript)
     openCenterTab(SCRIPT_JSON_TAB_ID)
+    setAuthorCompanionMode('primary')
     setScriptJsonSidebarTab('auto-params')
     setAuthorRightSidebarCollapsed(false)
     setSelectedOutlineParameterName(null)
@@ -8804,10 +8813,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           onAddAssertion={(idx, assertion) => addPhaseAssertion(activeInspectorScope.phase, idx, assertion)}
           onUpdateAssertion={(actionIdx, assertionIdx, field, value) => updatePhaseAssertion(activeInspectorScope.phase, actionIdx, assertionIdx, field, value)}
           onRemoveAssertion={(actionIdx, assertionIdx) => removePhaseAssertion(activeInspectorScope.phase, actionIdx, assertionIdx)}
-          onAddHeader={(idx) => addPhaseHeader(activeInspectorScope.phase, idx)}
           onUpdateHeader={(actionIdx, oldKey, newKey, value) => updatePhaseHeader(activeInspectorScope.phase, actionIdx, oldKey, newKey, value)}
           onRemoveHeader={(actionIdx, key) => removePhaseHeader(activeInspectorScope.phase, actionIdx, key)}
-          onAddMetadata={(idx) => addPhaseMetadata(activeInspectorScope.phase, idx)}
           onUpdateMetadata={(actionIdx, oldKey, newKey, value) => updatePhaseMetadata(activeInspectorScope.phase, actionIdx, oldKey, newKey, value)}
           onRemoveMetadata={(actionIdx, key) => removePhaseMetadata(activeInspectorScope.phase, actionIdx, key)}
           onBeginParameterEdit={(draft) => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })}
@@ -8999,9 +9006,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         <button
                           type="button"
                           className="btn btn-sm btn-ghost"
-                          aria-pressed={effectiveActionListHideMarkers}
+                          aria-pressed={!outlineShowMarkers}
                           data-testid="action-list-hide-markers"
-                          onClick={() => setActionListHideMarkers(prev => !prev)}
+                          title="Hide raw transaction marker rows in this bulk table (synced with Outline Show markers)"
+                          onClick={() => changeOutlineShowMarkers(!outlineShowMarkers)}
                         >
                           Hide markers
                         </button>
@@ -9468,7 +9476,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         consumeRecordingDiffFocus={consumeRecordingDiffFocus}
         onExportSession={handleDownloadBrowserReplayExport}
         onOpenTimeline={() => { returnToDebugger(); setDebuggerBottomTab('timeline'); setDebugDockExpandNonce(value => value + 1) }}
-        onSelectEvent={index => { returnToDebugger(); setDebuggerTab('request'); setExpandedReplayEvent(index) }}
+        onSelectEvent={index => { returnToDebugger(); setDebuggerTab('variables'); setExpandedReplayEvent(index) }}
         canRevealInScript={canRevealReplayAction}
         onRevealInScript={revealReplayAction}
         canEditAction={canEditReplayAction}
@@ -9834,7 +9842,41 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       </>
     )
   }
-  const authorCompanionMode = runtimeCompanion.getAuthorMode(effectiveActiveCenterTabId)
+  const authorCompanionMode = runtimeCompanion.authorMode
+  const helpCompanionVisible = !authorRightSidebarCollapsed && (
+    effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
+      ? activeScriptJsonSidebarTab === 'help'
+      : effectiveActiveCenterTabId === 'runtime-settings'
+        ? runtimeCompanion.activeTab === 'help'
+        : authorCompanionMode === 'help'
+  )
+  const helpCompanionVisibleRef = useRef(helpCompanionVisible)
+  helpCompanionVisibleRef.current = helpCompanionVisible
+  const handleScriptJsonSidebarChange = useCallback((tab: ScriptJsonSidebarTab) => {
+    setScriptJsonSidebarTab(tab)
+    runtimeCompanion.setAuthorMode(tab === 'help' || tab === 'agent' ? tab : 'primary')
+  }, [runtimeCompanion, setScriptJsonSidebarTab])
+  const prevAuthorCompanionSyncRef = useRef({
+    tabId: effectiveActiveCenterTabId,
+    mode: authorCompanionMode,
+  })
+  useEffect(() => {
+    const prev = prevAuthorCompanionSyncRef.current
+    prevAuthorCompanionSyncRef.current = {
+      tabId: effectiveActiveCenterTabId,
+      mode: authorCompanionMode,
+    }
+    if (effectiveActiveCenterTabId !== SCRIPT_JSON_TAB_ID) return
+    if (authorCompanionMode === 'help' || authorCompanionMode === 'agent') {
+      if (scriptJsonSidebarTab !== authorCompanionMode) {
+        setScriptJsonSidebarTab(authorCompanionMode)
+      }
+      return
+    }
+    if (prev.tabId !== SCRIPT_JSON_TAB_ID && (scriptJsonSidebarTab === 'help' || scriptJsonSidebarTab === 'agent')) {
+      setScriptJsonSidebarTab(SCRIPT_JSON_DEFAULT_COMPANION_TAB)
+    }
+  }, [authorCompanionMode, effectiveActiveCenterTabId, scriptJsonSidebarTab, setScriptJsonSidebarTab])
   const authorPrimaryTabLabel = (() => {
     switch (effectiveActiveCenterTabId) {
       case 'request-body':
@@ -10013,10 +10055,46 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setDslCursorContext(null)
   }, [effectiveActiveCenterTabId, portalScopeVersion, workspaceTab])
 
+  const hasActiveHelpFocusTarget = (() => {
+    if (effectiveActiveCenterTabId === 'runtime-settings') {
+      return Boolean(runtimeCompanion.authorSelectedFieldPath)
+    }
+    switch (authorHelpSurface) {
+      case 'source':
+        return Boolean(dslCursorContext)
+      case 'parameter-data':
+        return Boolean(focusedDataField)
+      case 'imported-metadata':
+        return Boolean(selectedSourceMapping)
+      case 'action-list':
+      case 'request-body':
+        return Boolean(focusedActionField || bodyTemplateToken)
+      default:
+        return false
+    }
+  })()
+
+  const helpFocusCueLabel = helpFocusCue && helpFocusCue.tabId === effectiveActiveCenterTabId ? helpFocusCue.label : null
+
+  useEffect(() => {
+    if (
+      helpFocusCue !== null
+      && (helpCompanionVisible || workspaceTab !== 'author' || !hasActiveHelpFocusTarget || helpFocusCue.tabId !== effectiveActiveCenterTabId)
+    ) {
+      setHelpFocusCue(null)
+    }
+  }, [effectiveActiveCenterTabId, hasActiveHelpFocusTarget, helpCompanionVisible, helpFocusCue, workspaceTab])
+
   const handleContextualHelpFieldFocus = useCallback((target: EventTarget | null) => {
     if (!(target instanceof Element) || target.closest('[aria-modal="true"]')) return
     const tagged = target.closest('[data-dsl-field], [data-parameter-field], [data-datasource-field]')
     if (!tagged) return
+    const notifyCue = (label: string) => {
+      const displayLabel = formatHelpFocusCueLabel(label)
+      if (workspaceTab === 'author' && !helpCompanionVisibleRef.current && displayLabel) {
+        setHelpFocusCue({ label: displayLabel, tabId: effectiveActiveCenterTabId })
+      }
+    }
     const dslField = tagged.getAttribute('data-dsl-field')
     if (dslField) {
       const nestedContainer = tagged.closest('[data-dsl-nested="true"]')
@@ -10030,6 +10108,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (dslField !== 'body') {
         setBodyTemplateToken(prev => (prev === null ? prev : null))
       }
+      notifyCue(dslField)
       return
     }
     const paramField = tagged.getAttribute('data-parameter-field')
@@ -10040,13 +10119,25 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           ? prev
           : { kind: 'parameter', name: paramField, ...(draft ? { draft: true } : {}) }
       ))
+      notifyCue(paramField)
       return
     }
     const dsField = tagged.getAttribute('data-datasource-field')
     if (dsField) {
       setFocusedDataField(prev => (prev?.kind === 'data_source' && prev.name === dsField ? prev : { kind: 'data_source', name: dsField }))
+      notifyCue(dsField)
     }
-  }, [])
+  }, [effectiveActiveCenterTabId, workspaceTab])
+  const handleAuthorRuntimeFieldSelect = useCallback((path: string | null) => {
+    runtimeCompanion.setAuthorSelectedFieldPath(path)
+    if (!path) {
+      setHelpFocusCue(null)
+      return
+    }
+    if (workspaceTab === 'author' && !helpCompanionVisibleRef.current) {
+      setHelpFocusCue({ label: formatHelpFocusCueLabel(path), tabId: 'runtime-settings' })
+    }
+  }, [runtimeCompanion, workspaceTab])
 
   const resolveContextualAgentFieldPath = useCallback((
     tabId: CenterWorkbenchTabId,
@@ -10404,7 +10495,25 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         }}
         script={script}
       />
-      <p>Validation evidence: {validationResultIsCurrent ? validationPassed ? 'passed' : validationNeedsImportReview ? 'needs import review before promotion' : 'needs changes' : validationEvidence ? 'stale; recheck this draft' : 'not checked'}. Repair individual issues in Author Problems.</p>
+      <p>
+        Validation evidence: {validationResultIsCurrent ? validationPassed ? 'passed' : validationNeedsImportReview ? 'needs import review before promotion' : 'needs changes' : validationEvidence ? 'stale; recheck this draft' : 'not checked'}. Repair individual issues in Author Problems.
+        {problemCount > 0 && (
+          <>
+            {' '}
+            <button
+              type="button"
+              className="link-button"
+              data-testid="readiness-open-problems"
+              onClick={() => {
+                setDebuggerReadinessOpen(false)
+                topbarActionHandlersRef.current.openProblems()
+              }}
+            >
+              {workspaceTab === 'debug' ? `Open Problems (${problemCount})` : `Open Author Problems (${problemCount})`}
+            </button>
+          </>
+        )}
+      </p>
       {workspaceTab === 'debug' ? renderReadinessValidationResult() : <details><summary>Detailed validation evidence</summary>{renderReadinessValidationResult()}</details>}
       {showChecklist && (
         <details><summary>Evidence required for approval</summary><div className="utility-checklist">
@@ -10450,11 +10559,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       case 'auto-parameterization': {
         const showParameterDetails = selectedOutlineParameterExists && selectedOutlineParameter && !parameterPaneShowAuto
         const parameterPaneToggle = selectedOutlineParameterExists ? (
-          <TabList className="parameter-pane-toggle" role="tablist" aria-label="Parameter view" onKeyDown={handleTabKey}>
+          <TabList className="parameter-pane-toggle" role="tablist" aria-label="Parameter view">
             <TooltipButton
+              id="dsl-param-view-tab-details"
               type="button"
               role="tab"
               aria-selected={!parameterPaneShowAuto}
+              aria-controls={!parameterPaneShowAuto ? 'dsl-param-view-panel-details' : undefined}
               className={!parameterPaneShowAuto ? 'active' : ''}
               onClick={() => setParameterPaneShowAuto(false)}
               title={`Settings for ${selectedOutlineParameterName}`} tabIndex={(!parameterPaneShowAuto) ? 0 : -1}
@@ -10462,9 +10573,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               Parameters
             </TooltipButton>
             <button
+              id="dsl-param-view-tab-auto"
               type="button"
               role="tab"
               aria-selected={parameterPaneShowAuto}
+              aria-controls={parameterPaneShowAuto ? 'dsl-param-view-panel-auto' : undefined}
               className={parameterPaneShowAuto ? 'active' : ''}
               onClick={() => setParameterPaneShowAuto(true)} tabIndex={(parameterPaneShowAuto) ? 0 : -1}
             >
@@ -10476,31 +10589,32 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           const dslRanges = jsonDirty ? null : getScriptDslDocument().ranges
           return (
             <div className="parameter-pane">
-              <SelectedParameterDetails
-                parameter={selectedOutlineParameter}
-                referenceLines={selectedParameterReferenceLines}
-                usages={!dslRanges ? undefined : parameterUsages(script, selectedOutlineParameter.name).map(usage => ({ path: usage.path, label: parameterUsageLabel(script, usage.path), line: lineRangeForTargetPath(dslRanges, `script.${usage.path}`)?.startLine || 0 })).filter(usage => usage.line > 0)}
-                dataInfo={selectedParameterDataInfo}
-                onJumpToLine={(line, path) => {
-                  if (path && path !== 'Full script') {
-                    setInspectedUsageFocus({ path: `script.${path}`, focusKey: authorCodeFocus?.key || '' })
-                  }
-                  setNarrowAuthorPane('editor')
-                  setShowFullScriptJson(true)
-                  openCenterTab(SCRIPT_JSON_TAB_ID)
-                  requestJsonLineJump(line)
-                }}
-                onEditInDataTab={() => {
-                  if (selectedOutlineParameterIndex >= 0) selectParameterData(selectedOutlineParameterIndex)
-                  openEditorSection('parameter-data')
-                }}
-              />
+              {parameterPaneToggle}
+              <div id="dsl-param-view-panel-details" role="tabpanel" aria-labelledby="dsl-param-view-tab-details">
+                <SelectedParameterDetails
+                  parameter={selectedOutlineParameter}
+                  referenceLines={selectedParameterReferenceLines}
+                  usages={!dslRanges ? undefined : parameterUsages(script, selectedOutlineParameter.name).map(usage => ({ path: usage.path, label: parameterUsageLabel(script, usage.path), line: lineRangeForTargetPath(dslRanges, `script.${usage.path}`)?.startLine || 0 })).filter(usage => usage.line > 0)}
+                  dataInfo={selectedParameterDataInfo}
+                  onJumpToLine={(line, path) => {
+                    if (path && path !== 'Full script') {
+                      setInspectedUsageFocus({ path: `script.${path}`, focusKey: authorCodeFocus?.key || '' })
+                    }
+                    setNarrowAuthorPane('editor')
+                    setShowFullScriptJson(true)
+                    openCenterTab(SCRIPT_JSON_TAB_ID)
+                    requestJsonLineJump(line)
+                  }}
+                  onEditInDataTab={() => {
+                    if (selectedOutlineParameterIndex >= 0) selectParameterData(selectedOutlineParameterIndex)
+                    openEditorSection('parameter-data')
+                  }}
+                />
+              </div>
             </div>
           )
         }
-        return (
-          <div className="parameter-pane">
-            {parameterPaneToggle}
+        const autoParamsBody = (
           <AutoParameterizationSidebar
             activeCandidateId={activeAutoParameterCandidate?.id || null}
             activeOccurrenceIndex={normalizedAutoParameterOccurrenceIndex}
@@ -10515,6 +10629,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             seedRows={autoParamSeedRows}
             onSeedRowsChange={setAutoParamSeedRows}
           />
+        )
+        return (
+          <div className="parameter-pane">
+            {parameterPaneToggle}
+            {parameterPaneToggle ? (
+              <div id="dsl-param-view-panel-auto" role="tabpanel" aria-labelledby="dsl-param-view-tab-auto">
+                {autoParamsBody}
+              </div>
+            ) : autoParamsBody}
           </div>
         )
       }
@@ -10607,13 +10730,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           <LazyLoadBoundary title="Runtime companion could not be loaded.">
             <Suspense fallback={<LoadingState what="runtime companion" />}>
               <ScriptRuntimeSettingsSidebar
+                key={companionResetKey}
                 session={companionAgentSession}
                 activeGroupId={runtimeCompanion.authorActiveGroupId}
                 activeHTTPTransportTab={activeHTTPTransportTab}
                 activeSection={activeRuntimeSettingsSection}
                 activeTab={runtimeCompanion.activeTab}
                 onAskAgentAboutSetting={runtimeCompanion.askAgentAboutSetting}
-                onClearSelection={runtimeCompanion.clearAuthorSelectedField}
+                onClearSelection={() => {
+                  runtimeCompanion.clearAuthorSelectedField()
+                  setHelpFocusCue(null)
+                }}
+                onSelectField={runtimeCompanion.setAuthorSelectedFieldPath}
                 onSelectTab={runtimeCompanion.setActiveTab}
                 onUpdateField={agentDraftBlockedReason ? undefined : updateField}
                 draftEditBlockedReason={agentDraftBlockedReason}
@@ -10651,6 +10779,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 focusedActionTypeHint={focusedActionField?.actionType ?? null}
                 bodyTemplateToken={bodyTemplateToken}
                 onClearFieldSelection={() => {
+                  setHelpFocusCue(null)
                   if (authorHelpSurface === 'source') {
                     setDslCursorContext(null)
                   } else if (authorHelpSurface === 'parameter-data') {
@@ -10665,7 +10794,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 onAskAgent={promptText => runtimeCompanion.askAgentAboutItem(
                   promptText,
                   effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
-                    ? { onSelectTab: () => setScriptJsonSidebarTab('agent') }
+                    ? { onSelectTab: () => handleScriptJsonSidebarChange('agent') }
                     : { authorTabId: effectiveActiveCenterTabId },
                 )}
               />
@@ -11030,21 +11159,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             </div>
           </div>
           <div className="script-ide-command-bar" aria-label="Script IDE command bar">
-            <TabList className="script-ide-tabs" role="tablist" aria-label="Script workspace" onKeyDown={handleTabKey}>
-              <button type="button" role="tab" aria-selected={workspaceTab === 'author'} className={workspaceTab === 'author' ? 'active' : ''} onClick={() => activateWorkspaceTab('author')} tabIndex={(workspaceTab === 'author') ? 0 : -1}>
+            <div className="script-ide-tabs" role="group" aria-label="Script workspace">
+              <button type="button" aria-pressed={workspaceTab === 'author'} className={workspaceTab === 'author' ? 'active' : ''} onClick={() => activateWorkspaceTab('author')}>
                 Author
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={workspaceTab === 'debug'}
+                aria-pressed={workspaceTab === 'debug'}
                 className={workspaceTab === 'debug' ? 'active' : ''}
                 data-debug-status={debugWorkspaceStatusLabel || undefined}
-                onClick={() => activateWorkspaceTab('debug')} tabIndex={(workspaceTab === 'debug') ? 0 : -1}
+                onClick={() => activateWorkspaceTab('debug')}
               >
                 Debug
               </button>
-            </TabList>
+            </div>
             <div className="script-ide-quick-actions" role="group" aria-label="Quick actions">
               <TooltipButton type="button" className={`debugger-icon-btn${replayGateButton.intent === 'resolve' ? ' danger' : ''}`} title={replayGateButton.title} aria-label={replayGateButton.ariaLabel} onClick={() => void handleReplay()} disabled={replaying || nativeReplayBusy || replayGateButton.disabled}>
                 <span className="debugger-icon" aria-hidden="true">{replayGateButton.intent === 'resolve' ? '⊘' : <>&#9654;</>}</span>
@@ -11085,7 +11213,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     aria-pressed={effectiveActiveCenterTabId === 'runtime-settings'}
                     onClick={() => {
                       activateWorkspaceTab('debug')
-                      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' ? prev : 'request'))
+                      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' || prev === 'run-config' ? prev : 'variables'))
                       setDebuggerSettingsOpen(false)
                       openCenterTab('runtime-settings')
                     }}
@@ -11226,6 +11354,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             onSwitchToHTTP3Upgrade={switchReplayEventToHTTP3Upgrade}
             onActivateDebug={() => activateWorkspaceTab('debug')}
             onOpenRequestResponse={() => { if (!isBrowserScript) openCenterTab(ACTION_LIST_TAB_ID) }}
+            onOpenRuntimeSettings={() => openCenterTab('runtime-settings')}
             onCompareWithRecording={recordingDiff ? openRecordingDiff : undefined}
             onSelectProblemAction={row => {
               activateWorkspaceTab('author')
@@ -11303,6 +11432,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 <Suspense fallback={<LoadingState what="contextual help" />}>
                   {effectiveActiveCenterTabId === 'runtime-settings' ? (
                     <DebugRuntimeConfigHelpPanel
+                      key={companionResetKey}
                       script={script}
                       replayOptions={replayOptions}
                       selectedFieldPath={runtimeCompanion.debugSelectedFieldPath}
@@ -11310,6 +11440,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       activeSection={activeRuntimeSettingsSection}
                       activeHTTPTransportTab={activeHTTPTransportTab}
                       onClearSelection={runtimeCompanion.clearDebugSelectedField}
+                      onSelectField={runtimeCompanion.setDebugSelectedFieldPath}
                       onAskAgent={askDebugAgent}
                       parityEntries={importSummary.runtimeSettingsParity}
                       paritySummary={runtimeSettingParitySummary}
@@ -11727,7 +11858,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           onSelectHTTPTransportTab={setActiveHTTPTransportTab}
                           onSelectSection={selectRuntimeSettingsSection}
                           onActiveGroupChange={runtimeCompanion.setAuthorActiveGroupId}
-                          onSelectField={runtimeCompanion.setAuthorSelectedFieldPath}
+                          onSelectField={handleAuthorRuntimeFieldSelect}
                           onOpenDataAlias={alias => {
                             setDataWorkspaceSection('shared')
                             setSelectedSharedAlias(alias)
@@ -11751,7 +11882,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
           {/* Actions List + Detail */}
           {workspaceTab === 'author' && (
-          <div className="actions-layout" role="tabpanel" aria-label="Authoring workspace">
+          <div className="actions-layout" role="region" aria-label="Authoring workspace">
             <div
               className={`actions-content-grid ${authorOutlineCollapsed ? 'author-outline-collapsed' : ''} ${authorRightSidebarCollapsed ? 'author-right-sidebar-collapsed' : ''} ${authorRightSidebarContext.wide ? 'author-right-sidebar-wide' : ''}`}
               style={{
@@ -11839,7 +11970,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 onPointerDown={startAuthorUtilityDrag}
                 onKeyDownCapture={handleAuthorUtilityResizeKey}
               />}
-              <div ref={authorUtilityRef} id="script-details-panel" className={`editor-utility-sidebar context-${authorRightSidebarContext.kind} ${authorRightSidebarContext.wide ? 'wide' : ''} ${authorRightSidebarCollapsed ? 'collapsed' : ''}`}>
+              <aside ref={authorUtilityRef} id="script-details-panel" aria-label="Author companion" className={`editor-utility-sidebar context-${authorRightSidebarContext.kind} ${authorRightSidebarContext.wide ? 'wide' : ''} ${authorRightSidebarCollapsed ? 'collapsed' : ''}`}>
                 {authorRightSidebarCollapsed ? (
                   <PanelToggle className="utility-sidebar-restore ux-panel-rail" side="end" expanded={false} panelName="right sidebar" collapsedLabel={authorRightSidebarContext.railLabel} controls="script-details-panel" onToggle={() => setAuthorRightSidebarCollapsed(false)} />
                 ) : (
@@ -11851,7 +11982,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       activeTab={activeScriptJsonSidebarTab}
                       hasDetailsTab={hasScriptJsonDetailsTab}
                       title={authorRightSidebarContext.title}
-                      onChange={setScriptJsonSidebarTab}
+                      onChange={handleScriptJsonSidebarChange}
                     />
                   ) : effectiveActiveCenterTabId === 'runtime-settings' ? (
                     <RuntimeSettingsCompanionHeader
@@ -11864,67 +11995,115 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       primaryTab={{ label: authorPrimaryTabLabel }}
                       activeTab={authorCompanionMode}
                       title={authorRightSidebarContext.title}
-                      onChange={(mode: AuthorCompanionMode) => runtimeCompanion.setAuthorMode(effectiveActiveCenterTabId, mode)}
+                      onChange={(mode: AuthorCompanionMode) => runtimeCompanion.setAuthorMode(mode)}
                     />
                   )}
                   <PanelToggle side="end" expanded={true} panelName="right sidebar" collapsedLabel={authorRightSidebarContext.railLabel} controls="script-details-panel" onToggle={() => setAuthorRightSidebarCollapsed(true)} />
                 </div>
-                {authorRightSidebarContext.kind !== 'signals' ? renderContextualRightSidebarContent() : (
-                <ScriptJsonInsightsView
-                  actionProblems={actionProblemRows}
-                  dataSourceInspectorItems={dataSourceInspectorItems}
-                  errorCount={problemErrorCount}
-                  extractorInspectorItems={extractorInspectorItems}
-                  importReview={importMetadata ? (
-                    <ImportReviewCommitPanel
-                      assistantChangeLog={assistantChangeLog}
-                      controller={importReviewController}
-                      editorHistoryPastCount={editorHistory.past.length}
-                      jsonTextLength={jsonText.length}
-                      migrationSuggestions={migrationSuggestions}
-                      onApplyMigrationSuggestion={applyMigrationSuggestion}
-                      onSelectAction={selectAuthorAction}
-                      script={script}
-                    />
-                  ) : null}
-                  importedParameterFileMappings={importedParameterFileMappings}
-                  onApplyRepairSuggestion={applyRepairSuggestion}
-                  onOpenParameterData={() => openCenterTab('parameter-data')}
-                  onOpenErrorDetails={() => setIssueDialog({
-                    title: 'Script errors',
-                    issues: editorIssueDetails.filter(issue => issue.severity === 'error' || issue.severity === 'blocker'),
-                  })}
-                  onOpenWarningDetails={() => setIssueDialog({
-                    title: 'Script warnings',
-                    issues: editorIssueDetails.filter(issue => issue.severity === 'warning'),
-                  })}
-                  onSelectActionProblem={selectAuthorPhaseAction}
-                  onSelectExtractor={(item) => {
-                    const row = scriptPhaseActionRows.find(candidate => candidate.phase === item.phase && candidate.actionIndex === item.actionIndex)
-                    if (row) {
-                      selectAuthorPhaseAction(row, { section: 'checks' })
-                      return
-                    }
-                    setAuthorOverview(false)
-                    openCenterTab(ACTION_LIST_TAB_ID)
-                    setInspectorFocusSection('checks')
-                    setNarrowAuthorPane('editor')
-                    setAuthorRightSidebarCollapsed(false)
-                    setSelectedOutlineParameterName(null)
-                    selectJsonDetailsTab()
-                    selectAuthorPhaseIndex(item.phase, item.actionIndex)
-                  }}
-                  parameterInspectorItems={parameterInspectorItems}
-                  readiness={renderReadyToRunCard({ showChecklist: true })}
-                  repairSuggestions={repairSuggestions}
-                  scriptLevelIssues={scriptLevelIssues}
-                  warningCount={problemWarningCount}
-                  additionalIssues={railAdditionalIssues}
-                />
+                {helpFocusCueLabel && !helpCompanionVisible && (
+                  <div className="companion-help-updated-cue" data-testid="companion-help-updated-cue" role="status">
+                    <span>Help updated for {helpFocusCueLabel}</span>
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => {
+                        setHelpFocusCue(null)
+                        if (effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID) {
+                          handleScriptJsonSidebarChange('help')
+                        } else if (effectiveActiveCenterTabId === 'runtime-settings') {
+                          runtimeCompanion.setActiveTab('help')
+                        } else {
+                          runtimeCompanion.setAuthorMode('help')
+                        }
+                      }}
+                    >
+                      Open Help
+                    </button>
+                  </div>
                 )}
+                {(() => {
+                  const companionBody = authorRightSidebarContext.kind !== 'signals' ? renderContextualRightSidebarContent() : (
+                    <ScriptJsonInsightsView
+                      actionProblems={actionProblemRows}
+                      dataSourceInspectorItems={dataSourceInspectorItems}
+                      errorCount={problemErrorCount}
+                      extractorInspectorItems={extractorInspectorItems}
+                      importReview={importMetadata ? (
+                        <ImportReviewCommitPanel
+                          assistantChangeLog={assistantChangeLog}
+                          controller={importReviewController}
+                          editorHistoryPastCount={editorHistory.past.length}
+                          jsonTextLength={jsonText.length}
+                          migrationSuggestions={migrationSuggestions}
+                          onApplyMigrationSuggestion={applyMigrationSuggestion}
+                          onSelectAction={selectAuthorAction}
+                          script={script}
+                        />
+                      ) : null}
+                      importedParameterFileMappings={importedParameterFileMappings}
+                      onApplyRepairSuggestion={applyRepairSuggestion}
+                      onOpenParameterData={() => openCenterTab('parameter-data')}
+                      onOpenErrorDetails={() => setIssueDialog({
+                        title: 'Script errors',
+                        issues: editorIssueDetails.filter(issue => issue.severity === 'error' || issue.severity === 'blocker'),
+                      })}
+                      onOpenWarningDetails={() => setIssueDialog({
+                        title: 'Script warnings',
+                        issues: editorIssueDetails.filter(issue => issue.severity === 'warning'),
+                      })}
+                      onSelectActionProblem={selectAuthorPhaseAction}
+                      onSelectExtractor={(item) => {
+                        const row = scriptPhaseActionRows.find(candidate => candidate.phase === item.phase && candidate.actionIndex === item.actionIndex)
+                        if (row) {
+                          selectAuthorPhaseAction(row, { section: 'checks' })
+                          return
+                        }
+                        setAuthorOverview(false)
+                        openCenterTab(ACTION_LIST_TAB_ID)
+                        setInspectorFocusSection('checks')
+                        setNarrowAuthorPane('editor')
+                        setAuthorRightSidebarCollapsed(false)
+                        setSelectedOutlineParameterName(null)
+                        selectJsonDetailsTab()
+                        selectAuthorPhaseIndex(item.phase, item.actionIndex)
+                      }}
+                      parameterInspectorItems={parameterInspectorItems}
+                      readiness={renderReadyToRunCard({ showChecklist: true })}
+                      repairSuggestions={repairSuggestions}
+                      scriptLevelIssues={scriptLevelIssues}
+                      warningCount={problemWarningCount}
+                      additionalIssues={railAdditionalIssues}
+                    />
+                  )
+                  if (effectiveActiveCenterTabId === 'runtime-settings') {
+                    return companionBody
+                  }
+                  if (effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID) {
+                    return (
+                      <div
+                        id={`script-json-companion-panel-${activeScriptJsonSidebarTab}`}
+                        role="tabpanel"
+                        aria-labelledby={`script-json-companion-tab-${activeScriptJsonSidebarTab}`}
+                        className="author-companion-tabpanel"
+                      >
+                        {companionBody}
+                      </div>
+                    )
+                  }
+                  return (
+                    <div
+                      id={`author-companion-panel-${authorCompanionMode}`}
+                      role="tabpanel"
+                      aria-labelledby={`author-companion-tab-${authorCompanionMode}`}
+                      className="author-companion-tabpanel"
+                    >
+                      {companionBody}
+                    </div>
+                  )
+                })()}
                 </>
                 )}
-              </div>
+              </aside>
             </div>
           </div>
           )}
@@ -12071,6 +12250,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       setAuthorCodeFocus({ phase, actionIndex: Number(match[2]), key: focusKey })
                     }
                     const resolvedParameterName = parameterName || (selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx]?.name : null) || null
+                    setAuthorCompanionMode('primary')
                     if (resolvedParameterName) {
                       setSelectedOutlineParameterName(resolvedParameterName)
                       setParameterPaneShowAuto(false)

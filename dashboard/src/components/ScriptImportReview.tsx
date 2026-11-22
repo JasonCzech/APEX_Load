@@ -402,11 +402,16 @@ export default function ScriptImportReview({
   const showPreview = requestedPreview && (!tabbed || activeReviewTab === 'dsl')
   const showPreviewAside = requestedSource && (!tabbed || activeReviewTab === 'source')
   const reviewSummaryRef = useRef<HTMLDivElement>(null)
+  const hadScriptRef = useRef(false)
   useEffect(() => {
-    reviewSummaryRef.current?.focus()
-    reviewSummaryRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    const hasScript = Boolean(script)
+    if (hasScript && !hadScriptRef.current) {
+      reviewSummaryRef.current?.focus()
+      reviewSummaryRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    }
+    hadScriptRef.current = hasScript
     setSourceIssueFocus(null)
-  }, [reviewGeneration])
+  }, [reviewGeneration, script])
   const hasUnresolvedSecretBindings = secretBindingRequirements.length > 0
   const allRemainingRequirementsPreserveValues = requirementsPreserveDestinationValues(secretBindingRequirements)
   const internalBindingReviewRef = useRef<SecretBindingReviewHandle | null>(null)
@@ -912,7 +917,7 @@ export default function ScriptImportReview({
 
       {tabbed && <div className="import-review-readiness" role="status">
         {normalizedDiagnostics
-          ? <span aria-label="JMeter review summary">{reviewSummary.blocking_behaviors} blocking behaviors · {reviewSummary.review_behaviors} behaviors requiring review · {reviewSummary.unsupported_behaviors} unsupported behaviors · {reviewSummary.warnings} warnings · {reviewSummary.informational} informational findings</span>
+          ? <span role="group" aria-label="JMeter review summary">{reviewSummary.blocking_behaviors} blocking behaviors · {reviewSummary.review_behaviors} behaviors requiring review · {reviewSummary.unsupported_behaviors} unsupported behaviors · {reviewSummary.warnings} warnings · {reviewSummary.informational} informational findings</span>
           : <span><strong>{groupedReviewIssueCount}</strong> finding{groupedReviewIssueCount === 1 ? '' : 's'} · {blockingIssueCount} blocking · {warningIssueCount} warning{warningIssueCount === 1 ? '' : 's'} · {noteIssueCount} note{noteIssueCount === 1 ? '' : 's'}</span>}
         {credentialSetupCount > 0 && credentialLink(<><strong>{credentialSetupCount}</strong> credential binding{credentialSetupCount === 1 ? '' : 's'} to configure</>)}
         {preservedCredentialCount > 0 && credentialLink(<><strong>{preservedCredentialCount}</strong> preserved credential{preservedCredentialCount === 1 ? '' : 's'} to review</>)}

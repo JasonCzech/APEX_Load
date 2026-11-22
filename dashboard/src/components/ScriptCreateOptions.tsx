@@ -1,5 +1,4 @@
 import TabList from './ux/TabList'
-import { handleTabKey } from './tabKeyboard'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { type AuthoringComponent, type AuthoringTemplate, type StoredScript } from '../types'
 import { type AuthoringImportSurface } from '../types/scriptImports'
@@ -757,7 +756,7 @@ export default function ScriptCreateOptions({
                 role="tab"
                 id={`${idPrefix}-tab-${tab.id}`}
                 aria-selected={activeWorkflow === tab.id}
-                aria-controls={`${idPrefix}-panel-${tab.id}`}
+                aria-controls={activeWorkflow === tab.id ? `${idPrefix}-panel-${tab.id}` : undefined}
                 aria-describedby={`${idPrefix}-tab-${tab.id}-detail`}
                 tabIndex={activeWorkflow === tab.id ? 0 : -1}
                 className={`script-workflow-card ${activeWorkflow === tab.id ? 'active' : ''}`}
@@ -908,24 +907,31 @@ export default function ScriptCreateOptions({
               <h2>Create a script</h2>
               <p>Choose a starter template, compose a reusable block, or open a blank protocol editor for a new draft.</p>
             </div>
-            <TabList className="script-create-category-tabs" role="tablist" aria-label="Start new script categories" onKeyDown={handleTabKey}>
+            <TabList className="script-create-category-tabs" role="tablist" aria-label="Start new script categories">
               {startNewCategoryTabs.map(tab => (
                 <button
                   key={tab.id}
+                  id={`${idPrefix}-start-cat-tab-${tab.id}`}
                   type="button"
                   role="tab"
                   aria-selected={startNewCategory === tab.id}
+                  aria-controls={startNewCategory === tab.id ? `${idPrefix}-start-cat-panel-${tab.id}` : undefined}
                   className={startNewCategory === tab.id ? 'active' : ''}
                   onClick={() => setStartNewCategory(tab.id)} tabIndex={(startNewCategory === tab.id) ? 0 : -1}
                 >
-                  <span>{tab.label}</span>
+                  <span id={`${idPrefix}-start-cat-tab-${tab.id}-label`}>{tab.label}</span>
                   {tab.count !== null && <strong>{tab.count}</strong>}
                 </button>
               ))}
             </TabList>
             <div className="script-create-choice-groups">
               {startNewCategory === 'templates' && (
-              <div className="script-create-choice-group" role="tabpanel" aria-label="Starter templates">
+              <div
+                id={`${idPrefix}-start-cat-panel-templates`}
+                className="script-create-choice-group"
+                role="tabpanel"
+                aria-labelledby={`${idPrefix}-start-cat-tab-templates-label`}
+              >
                 <h3>Starter templates</h3>
                 {authoringCatalog.status !== 'ready' ? authoringCatalogState : templates.length > 0 ? (
                   <div className="script-create-table-list">
@@ -999,7 +1005,12 @@ export default function ScriptCreateOptions({
               )}
 
               {startNewCategory === 'editors' && (
-              <div className="script-create-choice-group" role="tabpanel" aria-label="Blank & assisted editors">
+              <div
+                id={`${idPrefix}-start-cat-panel-editors`}
+                className="script-create-choice-group"
+                role="tabpanel"
+                aria-labelledby={`${idPrefix}-start-cat-tab-editors-label`}
+              >
                 <h3>Blank & assisted editors</h3>
                 <div className="script-create-table-list">
                   <table>
@@ -1040,7 +1051,12 @@ export default function ScriptCreateOptions({
               )}
 
               {startNewCategory === 'blocks' && (
-              <div className="script-create-choice-group" role="tabpanel" aria-label="Reusable blocks">
+              <div
+                id={`${idPrefix}-start-cat-panel-blocks`}
+                className="script-create-choice-group"
+                role="tabpanel"
+                aria-labelledby={`${idPrefix}-start-cat-tab-blocks-label`}
+              >
                 <h3>Reusable blocks</h3>
                 {authoringCatalog.status !== 'ready' ? authoringCatalogState : components.length > 0 ? (
                   <div className="script-create-table-list">
