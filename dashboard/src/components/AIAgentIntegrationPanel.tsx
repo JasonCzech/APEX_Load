@@ -1,8 +1,10 @@
-import { useId, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 
 import { useAIAgentApi } from '../hooks/api/useAIAgentApi'
+import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import type { AIAgentTestConnectionResponse, DashboardAIAgentSettings } from '../types/settings'
 import { getErrorMessage } from '../utils/errorUtils'
+import { confirmAction } from './ux/confirmAction'
 import {
   AI_AGENT_DEFAULT_BASE_URLS,
   defaultAIAgentBaseUrlForProvider,
@@ -88,9 +90,11 @@ export default function AIAgentIntegrationPanel({
     }
   }
 
-  const saveAPIKey = async () => {
+  const keyStorageUnavailable = value.key_storage_available === false
+
+  const saveAPIKey = async (): Promise<boolean> => {
     const trimmed = apiKeyInput.trim()
-    if (!trimmed) return
+    if (!trimmed || !canEdit || keyStorageUnavailable || hasUnsavedChanges) return false
     setSavingKey(true)
     setCredMessage('')
     setCredError('')
@@ -101,14 +105,21 @@ export default function AIAgentIntegrationPanel({
       setApiKeyInput('')
       notifyCredentialsChanged(response.has_stored_api_key)
       setCredMessage('Stored API key saved.')
+      return true
     } catch (error) {
       setCredError(getErrorMessage(error, 'Failed to save API key'))
+      return false
     } finally {
       setSavingKey(false)
     }
   }
 
   const removeAPIKey = async () => {
+    const confirmed = await confirmAction(
+      'Remove the stored API key for the AI agent? Active guidance falls back to any configured controller environment variable.',
+      { title: 'Remove stored API key', confirmLabel: 'Remove key', destructive: true },
+    )
+    if (!confirmed) return
     setDeletingKey(true)
     setCredMessage('')
     setCredError('')
@@ -125,6 +136,20 @@ export default function AIAgentIntegrationPanel({
     }
   }
 
+  const apiKeyDirty = Boolean(canEdit && !keyStorageUnavailable && apiKeyInput.trim())
+  const canSaveApiKey = Boolean(apiKeyDirty && !hasUnsavedChanges)
+  const keyGuardState = useRef({ dirty: apiKeyDirty, save: saveAPIKey, discard: () => setApiKeyInput('') })
+  keyGuardState.current = { dirty: apiKeyDirty, save: saveAPIKey, discard: () => setApiKeyInput('') }
+  const keyGuard = useMemo<NavigationGuard>(() => ({
+    id: 'ai-agent-api-key-draft',
+    label: 'AI agent API key draft',
+    isDirty: () => keyGuardState.current.dirty,
+    save: () => keyGuardState.current.save(),
+    discard: () => keyGuardState.current.discard(),
+    canSave: canSaveApiKey,
+  }), [canSaveApiKey])
+  useNavigationGuard(keyGuard, apiKeyDirty)
+
   const testConnection = async () => {
     setTesting(true)
     setTestError('')
@@ -138,7 +163,6 @@ export default function AIAgentIntegrationPanel({
     }
   }
 
-  const keyStorageUnavailable = value.key_storage_available === false
   const storedKeySummary = value.has_stored_api_key
     ? 'Stored API key configured (encrypted at rest and bound to the saved provider and base URL).'
     : keyStorageUnavailable
@@ -204,7 +228,7 @@ export default function AIAgentIntegrationPanel({
         <select
           id={domId('provider')}
           {...providerField.props}
-          className="settings-input"
+          className="settings-select"
           aria-label="AI agent provider"
           value={normalizedProvider}
           disabled={!canEdit}
@@ -321,7 +345,7 @@ export default function AIAgentIntegrationPanel({
           )}
         </div>
       </div>
-      {credError && <div className="settings-error" role="alert">{credError}</div>}
+      {credError && <div className="settings-inline-error" role="alert">{credError}</div>}
       {credMessage && <div className="settings-notice" role="status">{credMessage}</div>}
 
       <div className="setting-row" data-setting-field="ai_agent.ca_cert_file">
@@ -461,7 +485,7 @@ export default function AIAgentIntegrationPanel({
           </button>
         </div>
       </div>
-      {testError && <div className="settings-error" role="alert">{testError}</div>}
+      {testError && <div className="settings-inline-error" role="alert">{testError}</div>}
       {testResult && (
         <div className="settings-manager-summary" data-testid="ai-agent-test-result">
           <div>

@@ -123,3 +123,35 @@ it('does not render an empty discovery table during verify checks and reports em
   expect(container.querySelector('[role="region"][aria-label="Dynatrace discovery results"]')).toBeNull()
   expect(container.textContent).toContain('No discovery results returned.')
 })
+
+it('preserves untouched custom numeric fields when focused and blurred without editing', async () => {
+  api.listDynatraceConnections.mockResolvedValue({
+    connections: [{ ...saved, requests_per_minute: 20, poll_interval_seconds: 30 }],
+  })
+  await render()
+  await click('Edit')
+
+  const rpmInput = [...container.querySelectorAll('label')]
+    .find(node => node.textContent?.startsWith('Environment requests per minute'))!
+    .querySelector('input')!
+  const pollInput = [...container.querySelectorAll('label')]
+    .find(node => node.textContent?.startsWith('Legacy capture poll interval'))!
+    .querySelector('input')!
+
+  expect(rpmInput.value).toBe('20')
+  expect(pollInput.value).toBe('30')
+
+  await act(async () => {
+    rpmInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    pollInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+  })
+
+  expect(rpmInput.value).toBe('20')
+  expect(pollInput.value).toBe('30')
+  await click('Save draft')
+  expect(api.updateDynatraceConnection).toHaveBeenCalledWith(
+    'p',
+    'a',
+    expect.objectContaining({ requests_per_minute: 20, poll_interval_seconds: 30 }),
+  )
+})

@@ -9002,6 +9002,397 @@ describe('SettingsPage', () => {
     ) as HTMLButtonElement | undefined
     expect(saveBtn === undefined || saveBtn.disabled).toBe(true)
   })
+
+  it('gives Return to Fleet monitoring type="button", dedupes #/fleet returnTo, and keeps library/dashboards enabled for non-system-admins', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="pools" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    const fleetBtn = findButton('Return to Fleet monitoring')
+    expect(fleetBtn).toBeTruthy()
+    expect(fleetBtn?.getAttribute('type')).toBe('button')
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="pools" returnTo="#/fleet" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    expect(findButton('Return to Fleet monitoring')).toBeUndefined()
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: false, grant_source: 'none' },
+          ],
+        },
+      ],
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="federation" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+    const libraryPanel = container.querySelector('#settings-integrations-panel-library')!
+    expect(libraryPanel.closest('fieldset[disabled]')).toBeNull()
+    expect(libraryPanel.textContent).toContain('System administrator permission is required')
+    const libraryButtons = Array.from(libraryPanel.querySelectorAll('button'))
+    expect(libraryButtons.find(btn => btn.textContent?.trim() === 'Refresh')?.disabled).toBe(false)
+    expect(libraryButtons.find(btn => btn.textContent?.trim() === 'New Remote')?.disabled).toBe(true)
+    expect(libraryButtons.find(btn => /Add Remote|Save Remote/.test(btn.textContent?.trim() || ''))?.disabled).toBe(true)
+    const remoteNameInput = Array.from(libraryPanel.querySelectorAll('label')).find(label => label.querySelector('span')?.textContent?.trim() === 'Remote Name')?.querySelector('input')
+    expect(remoteNameInput?.disabled).toBe(true)
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="dashboards" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    const dashboardsPanel = container.querySelector('#settings-integrations-panel-dashboards')!
+    expect(dashboardsPanel.closest('fieldset[disabled]')).toBeNull()
+    expect(dashboardsPanel.textContent).toContain('can view and test imported dashboards, but cannot import or change them')
+    const dashboardButtons = Array.from(dashboardsPanel.querySelectorAll('button')).map(btn => btn.textContent?.trim())
+    expect(dashboardButtons).not.toContain('Fetch')
+    expect(dashboardButtons).not.toContain('Delete')
+  })
+
+  it('disables all four project limit inputs without manage_projects and clears Entra auth drafts on mode switch', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: true, grant_source: 'global' },
+          ],
+        },
+        {
+          id: 'projects_and_governance',
+          name: 'Projects and Governance',
+          description: '',
+          operations: [
+            { id: 'manage_projects', label: 'Manage projects', allowed: false, grant_source: 'none' },
+          ],
+        },
+      ],
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="limits" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Project Max Concurrent Tests"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Project Max VUsers"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Project Max VUsers Per Test"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Project Max Test Duration (minutes)"]')?.disabled).toBe(true)
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+
+    const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Access Control Mode"]')!
+    await setFieldValue(modeSelect, 'oidc')
+    const entraBtn = findButton('Microsoft Entra ID OIDC')
+    expect(entraBtn).toBeTruthy()
+    await act(async () => entraBtn?.click())
+    const sessionInput = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Session lifetime (seconds)'))!
+      .querySelector('input')!
+    await setFieldValue(sessionInput, '')
+    expect(container.textContent).toContain('Session lifetime (seconds) is required.')
+
+    await act(async () => findButton('Generic OIDC')?.click())
+    expect(container.textContent).not.toContain('Session lifetime (seconds) is required.')
+
+    await act(async () => findButton('Microsoft Entra ID OIDC')?.click())
+    const sessionInputAgain = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Session lifetime (seconds)'))!
+      .querySelector('input')!
+    await setFieldValue(sessionInputAgain, '')
+    expect(container.textContent).toContain('Session lifetime (seconds) is required.')
+
+    await setFieldValue(modeSelect, 'trusted_headers')
+    expect(container.textContent).not.toContain('Session lifetime (seconds) is required.')
+  })
+
+  it('disables global GitHub config on loadFailed for sysadmins and surfaces Unavailable in AccessRightRail for view_system', async () => {
+    apiMock.getSystemSettings.mockRejectedValue(new Error('Service unavailable'))
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="github" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const githubPanel = container.querySelector('#settings-integrations-panel-github')!
+    const enableGithub = githubPanel.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    expect(enableGithub.disabled).toBe(true)
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: false, grant_source: 'none' },
+          ],
+        },
+      ],
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const accessRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const configuredTab = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => configuredTab.click())
+    expect(accessRail.textContent).toContain('Deployment settings could not be loaded')
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    let resolveAccess!: (value: unknown) => void
+    apiMock.getAuthEffectiveAccess.mockReturnValue(new Promise(resolve => { resolveAccess = resolve }))
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    const pendingRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const pendingConfiguredTab = Array.from(pendingRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => pendingConfiguredTab.click())
+    expect(pendingRail.textContent).toContain('Loading deployment settings')
+    expect(pendingRail.textContent).not.toContain('System admin required for policy edit')
+
+    await act(async () => {
+      resolveAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: '',
+            operations: [
+              { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+              { id: 'manage_system', label: 'Manage system settings', allowed: true, grant_source: 'global' },
+            ],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+  })
+
+  it('validates Entra Graph refresh interval bounds and restores valid interval when Graph is disabled', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+
+    const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Access Control Mode"]')!
+    await setFieldValue(modeSelect, 'oidc')
+    await act(async () => findButton('Microsoft Entra ID OIDC')?.click())
+
+    const graphToggle = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Enable Microsoft Graph'))!
+      .querySelector('input[type="checkbox"]') as HTMLInputElement
+    await act(async () => graphToggle.click())
+
+    const intervalInput = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Graph refresh interval (seconds)'))!
+      .querySelector('input')!
+    await setFieldValue(intervalInput, '100')
+    expect(container.textContent).toContain('Graph refresh interval must be 0 to disable or an integer between 300 and 7200 seconds.')
+
+    await act(async () => graphToggle.click())
+    expect(container.textContent).not.toContain('Graph refresh interval must be 0 to disable or an integer between 300 and 7200 seconds.')
+  })
+
+  it('hides monitor-source adoption from project editors on dashboards and re-evaluates permissions on project switch', async () => {
+    const project1: Project = { id: 'project-1', name: 'Customer Portal', created_at: '', updated_at: '' }
+    const project2: Project = { id: 'project-2', name: 'Billing API', created_at: '', updated_at: '' }
+    seedProjectCatalog([project1, project2])
+    projectContextMock.activeProject = project1
+
+    apiMock.getAuthEffectiveAccess.mockImplementation(async (projectId?: string) => ({
+      enabled: true,
+      authenticated: true,
+      project_id: projectId,
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: false, grant_source: 'none' },
+          ],
+        },
+        {
+          id: 'scripts_and_assets',
+          name: 'Scripts and Assets',
+          description: '',
+          operations: [
+            { id: 'manage_scripts', label: 'Manage scripts', allowed: projectId === 'project-1', grant_source: projectId === 'project-1' ? 'project' : 'none' },
+          ],
+        },
+        {
+          id: 'projects_and_governance',
+          name: 'Projects and Governance',
+          description: '',
+          operations: [
+            { id: 'manage_projects', label: 'Manage projects', allowed: false, grant_source: 'none' },
+          ],
+        },
+      ],
+    }))
+
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String((input as { url?: string })?.url ?? input)
+      const body = url.includes('/monitoring/dashboards')
+        ? {
+            dashboards: [
+              { id: 'dash-1', project_id: url.includes('project-2') ? 'project-2' : 'project-1', name: 'Traffic', enabled: true, panels: [], bindings: { env: 'prod' } },
+            ],
+            count: 1,
+          }
+        : {}
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      } as unknown as Response
+    }))
+
+    try {
+      await act(async () => {
+        renderWithSettingsTopbar(
+          root,
+          <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="dashboards" onDestinationChange={vi.fn()} />,
+        )
+      })
+      await flushPromises()
+      await flushPromises()
+
+      const dashboardsPanel = container.querySelector('#settings-integrations-panel-dashboards')!
+      let buttonLabels = Array.from(dashboardsPanel.querySelectorAll('button')).map(btn => btn.textContent?.trim())
+      expect(buttonLabels).toContain('Fetch')
+      expect(buttonLabels).toContain('Edit bindings')
+      expect(buttonLabels).toContain('Delete')
+      expect(buttonLabels).not.toContain('Create Prometheus monitor source')
+
+      const projectSelect = dashboardsPanel.querySelector<HTMLSelectElement>('select[aria-label="Dashboard import project"]')!
+      await setFieldValue(projectSelect, 'project-2')
+      await flushPromises()
+      await flushPromises()
+
+      expect(apiMock.getAuthEffectiveAccess).toHaveBeenCalledWith('project-2', expect.anything())
+      expect(dashboardsPanel.textContent).toContain('can view and test imported dashboards, but cannot import or change them')
+      buttonLabels = Array.from(dashboardsPanel.querySelectorAll('button')).map(btn => btn.textContent?.trim())
+      expect(buttonLabels).not.toContain('Fetch')
+      expect(buttonLabels).not.toContain('Edit bindings')
+      expect(buttonLabels).not.toContain('Delete')
+      expect(buttonLabels).not.toContain('Create Prometheus monitor source')
+      expect(buttonLabels).toContain('Test now')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps LibraryFederationPanel editable for system admins even when system settings fail to load', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: true, grant_source: 'global' },
+          ],
+        },
+      ],
+    })
+    apiMock.getSystemSettings.mockRejectedValue(new ApiError('settings unavailable', 503))
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="federation" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const libraryPanel = container.querySelector('#settings-integrations-panel-library')!
+    expect(libraryPanel.textContent).not.toContain('System administrator permission is required')
+    const newRemoteBtn = Array.from(libraryPanel.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'New Remote') as HTMLButtonElement | undefined
+    expect(newRemoteBtn?.disabled).toBe(false)
+  })
 })
 
 function findButton(label: string) {

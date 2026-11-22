@@ -115,3 +115,29 @@ it('omits the discovery table region when entities are empty or absent', async (
   expect(container.querySelector('[role="region"][aria-label="Prometheus discovery entities"]')).toBeNull()
   expect(container.querySelector('table')).toBeNull()
 })
+
+it('applies .btn classes and preserves whitespace and newlines in Approved private CIDRs while typing', async () => {
+  await act(async () => root.render(<PrometheusConnectionsCard projectId="p" canManage canApprovePrivateNetworks />))
+  const addBtn = Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Add Prometheus connection')!
+  expect(addBtn.className).toContain('btn')
+  await act(async () => addBtn.click())
+
+  const saveBtn = Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Save connection')!
+  const cancelBtn = Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Cancel')!
+  expect(saveBtn.className).toContain('btn')
+  expect(cancelBtn.className).toContain('btn')
+
+  const cidrArea = Array.from(container.querySelectorAll('label')).find(item => item.textContent?.startsWith('Approved private CIDRs'))!.querySelector('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(cidrArea, '10.0.0.0/8\n  192.168.0.0/16 ')
+    cidrArea.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(cidrArea.value).toBe('10.0.0.0/8\n  192.168.0.0/16 ')
+
+  await input('Name (required)', 'Prod metrics')
+  await click('Save connection')
+  expect(api.createPrometheusConnection).toHaveBeenCalledWith('p', expect.objectContaining({
+    name: 'Prod metrics',
+    config: expect.objectContaining({ approved_cidrs: ['10.0.0.0/8', '192.168.0.0/16'] }),
+  }))
+})

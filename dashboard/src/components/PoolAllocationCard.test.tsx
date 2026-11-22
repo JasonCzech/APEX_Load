@@ -311,4 +311,25 @@ describe('PoolAllocationCard', () => {
     await flush()
     expect((container.querySelector('select') as HTMLSelectElement).value).toBe('')
   })
+
+  it('uses dedicated selector and toleration grid rows with explicit aria-labels', async () => {
+    await renderAndSelectPool()
+    await act(async () => {
+      buttonByText('Add selector')?.click()
+      buttonByText('Add toleration')?.click()
+    })
+    await flush()
+
+    const selectorRow = container.querySelector('.pp-entry.pp-selector-row')
+    expect(selectorRow).not.toBeNull()
+    selectorRow?.querySelectorAll('input, button').forEach(control => {
+      expect(control.getAttribute('aria-label')?.trim().length).toBeGreaterThan(0)
+    })
+
+    const tolerationRow = container.querySelector('.pp-entry.pp-toleration-row')
+    expect(tolerationRow).not.toBeNull()
+    tolerationRow?.querySelectorAll('input, select, button').forEach(control => {
+      expect(control.getAttribute('aria-label')?.trim().length).toBeGreaterThan(0)
+    })
+  })
 })

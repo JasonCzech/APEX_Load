@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useGitHubApi } from "../hooks/api/useGitHubApi";
 import {
@@ -42,6 +42,22 @@ export default function GitHubIntegrationPanel({
   const [connectionNotice, setConnectionNotice] = useState("");
   const [diagnosticsError, setDiagnosticsError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [appIdDraft, setAppIdDraft] = useState<string | null>(null);
+  const [scopesDraft, setScopesDraft] = useState<string | null>(null);
+  const emittedAppIdRef = useRef(value.app_id);
+  const emittedScopesKeyRef = useRef(value.scopes.join("\u0000"));
+
+  useEffect(() => {
+    if (value.app_id !== emittedAppIdRef.current) {
+      emittedAppIdRef.current = value.app_id;
+      setAppIdDraft(null);
+    }
+    const scopesKey = value.scopes.join("\u0000");
+    if (scopesKey !== emittedScopesKeyRef.current) {
+      emittedScopesKeyRef.current = scopesKey;
+      setScopesDraft(null);
+    }
+  }, [value.app_id, value.scopes]);
 
   const refreshConnection = useCallback(async () => {
     try {
@@ -131,7 +147,7 @@ export default function GitHubIntegrationPanel({
     }
   }
 
-  const scopesText = value.scopes.join(", ");
+  const scopesText = scopesDraft ?? value.scopes.join(", ");
 
   return (
     <div className="settings-subsection github-integration-panel">
@@ -164,7 +180,7 @@ export default function GitHubIntegrationPanel({
               type="button"
               onClick={() => void disconnect()}
               disabled={loading}
-              style={{ color: "var(--danger)" }}
+              style={{ color: "var(--danger-text)" }}
             >
               Disconnect
             </button>
@@ -202,7 +218,7 @@ export default function GitHubIntegrationPanel({
         </p>
       )}
       {connectionError && (
-        <p className="settings-error-inline">{connectionError}</p>
+        <p className="settings-error-inline" role="alert">{connectionError}</p>
       )}
       {connectionNotice && (
         <p className="setting-desc" role="status">
@@ -271,7 +287,7 @@ export default function GitHubIntegrationPanel({
           </p>
         )}
         {diagnosticsError && (
-          <p className="settings-error-inline">{diagnosticsError}</p>
+          <p className="settings-error-inline" role="alert">{diagnosticsError}</p>
         )}
       </div>}
 
@@ -318,19 +334,28 @@ export default function GitHubIntegrationPanel({
             placeholder="APEXLOAD_GITHUB_CLIENT_SECRET"
           />
         </label>
-        <details className="project-redaction-rule-field"><summary>GitHub App automation credentials</summary><p>Required for installation-based automation. Interactive OAuth uses the client settings above. Values are provided in the controller environment or mounted key file.</p>
+        <details className="project-redaction-rule-field project-redaction-rule-field-wide"><summary>GitHub App automation credentials</summary><p>Required for installation-based automation. Interactive OAuth uses the client settings above. Values are provided in the controller environment or mounted key file.</p>
         <label className="project-redaction-rule-field" data-setting-field="github.app_id">
           <span>GitHub App ID</span>
           <input
             className="settings-input"
             type="number"
-            value={value.app_id || 0}
+            value={appIdDraft ?? (value.app_id ? String(value.app_id) : "")}
             disabled={!canEdit}
-            onChange={(event) =>
-              onChange(
-                updateField(value, "app_id", Number(event.target.value || 0)),
-              )
-            }
+            onChange={(event) => {
+              const raw = event.target.value;
+              setAppIdDraft(raw);
+              const trimmed = raw.trim();
+              if (trimmed === "") {
+                emittedAppIdRef.current = 0;
+                onChange(updateField(value, "app_id", 0));
+              } else if (/^\d+$/.test(trimmed)) {
+                const parsed = Number(trimmed);
+                emittedAppIdRef.current = parsed;
+                onChange(updateField(value, "app_id", parsed));
+              }
+            }}
+            onBlur={() => setAppIdDraft(null)}
             placeholder="123456"
           />
         </label>
@@ -412,7 +437,7 @@ export default function GitHubIntegrationPanel({
         <label className="project-redaction-rule-field" data-setting-field="github.automation_mode">
           <span>Automation Mode</span>
           <select
-            className="settings-input"
+            className="settings-select"
             value={value.automation_mode}
             disabled={!canEdit}
             onChange={(event) =>
@@ -448,6 +473,7 @@ export default function GitHubIntegrationPanel({
           <span>API Base URL</span>
           <input
             className="settings-input"
+            type="url"
             value={value.api_base_url}
             disabled={!canEdit}
             onChange={(event) =>
@@ -460,6 +486,7 @@ export default function GitHubIntegrationPanel({
           <span>Web Base URL</span>
           <input
             className="settings-input"
+            type="url"
             value={value.web_base_url}
             disabled={!canEdit}
             onChange={(event) =>
@@ -474,18 +501,17 @@ export default function GitHubIntegrationPanel({
             className="settings-input"
             value={scopesText}
             disabled={!canEdit}
-            onChange={(event) =>
-              onChange(
-                updateField(
-                  value,
-                  "scopes",
-                  event.target.value
-                    .split(",")
-                    .map((scope) => scope.trim())
-                    .filter(Boolean),
-                ),
-              )
-            }
+            onChange={(event) => {
+              const raw = event.target.value;
+              setScopesDraft(raw);
+              const nextScopes = raw
+                .split(",")
+                .map((scope) => scope.trim())
+                .filter(Boolean);
+              emittedScopesKeyRef.current = nextScopes.join("\u0000");
+              onChange(updateField(value, "scopes", nextScopes));
+            }}
+            onBlur={() => setScopesDraft(null)}
             placeholder="repo"
           />
         </label>

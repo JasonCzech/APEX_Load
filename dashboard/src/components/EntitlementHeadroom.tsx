@@ -5,6 +5,7 @@ import { ApiError } from '../hooks/apiClient'
 import { EntitlementsUsageResponse } from '../types'
 import './parityPanels.css'
 import { headroomTone } from './resourceHeadroomModel'
+import LoadingState from './ux/LoadingState'
 
 // Compact, read-only "active tests vs concurrency limit" headroom strip.
 // Surfaced inline with usage data so operators see remaining concurrency at a glance.
@@ -50,7 +51,9 @@ export default function EntitlementHeadroom() {
         </button>
       </div>
       {error ? (
-        <div className="pp-error">{error}</div>
+        <div className="pp-error" role="alert">{error}</div>
+      ) : loading && !usage ? (
+        <LoadingState what="entitlement headroom" inline />
       ) : (
         <div className="pp-stat pp-stat-wide">
           <span className="pp-stat-label">Concurrent tests (used / limit · {concurrent.remaining} free)</span>

@@ -242,4 +242,33 @@ describe('AnalysisPoliciesPanel (BI-4)', () => {
     await click('Delete')
     expect(api.remove).toHaveBeenCalledWith('p1', 'policy-1', 3)
   })
+
+  it('guards Cancel while dirty and wraps tables in focusable scroll regions', async () => {
+    let dirty = false
+    const guarded = vi.fn()
+    await act(async () => root.render(
+      <NavigationGuardRegisterContext.Provider value={(_guard, isDirty) => { dirty = isDirty; return () => undefined }}>
+        <NavigationGuardRunnerContext.Provider value={{ runGuarded: (proceed: () => void) => { guarded(); if (!dirty) proceed() } } as never}>
+          <AnalysisPoliciesPanel projectId="p1" canEdit />
+        </NavigationGuardRunnerContext.Provider>
+      </NavigationGuardRegisterContext.Provider>,
+    ))
+    await flush()
+
+    const listRegion = container.querySelector('.analysis-policy-table-wrap[role="region"][tabindex="0"]')
+    expect(listRegion?.getAttribute('aria-label')).toBe('Browser policies')
+
+    await click('Edit')
+    const scoredRegion = Array.from(container.querySelectorAll('.analysis-policy-table-wrap[role="region"][tabindex="0"]'))
+      .find(node => node.getAttribute('aria-label') === 'Scored metrics')
+    expect(scoredRegion).toBeTruthy()
+
+    await type(input('LCP weight'), '9')
+    expect(dirty).toBe(true)
+
+    guarded.mockClear()
+    await click('Cancel')
+    expect(guarded).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('form.analysis-policy-editor')).not.toBeNull()
+  })
 })

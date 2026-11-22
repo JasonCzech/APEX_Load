@@ -1,5 +1,5 @@
 import { settingsHref } from './settingsNavigation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { useClustersApi } from '../hooks/api/useClustersApi'
 import { useFleetApi } from '../hooks/api/useFleetApi'
@@ -43,6 +43,9 @@ const nextRowId = () => `alloc-row-${(rowIdCounter += 1)}`
  */
 export default function PoolAllocationCard({ canManage = false, resourceId = '' }: Props) {
   const { runGuarded } = useNavigationGuardRunner()
+  const datalistIdPrefix = useId()
+  const agentPoolsListId = `${datalistIdPrefix}-agentpools`
+  const zonesListId = `${datalistIdPrefix}-zones`
   const clustersApi = useClustersApi()
   const fleetApi = useFleetApi()
 
@@ -328,7 +331,7 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
                   <label className="pp-field">
                     <span>Node pool</span>
                     <input
-                      list="cluster-agentpools"
+                      list={agentPoolsListId}
                       value={draft.nodePool}
                       onChange={e => {
                         const name = e.target.value
@@ -340,14 +343,14 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
                         updateDraft({ nodePool: name, nodePoolLabel: match?.label ?? '' })
                       }}
                     />
-                    <datalist id="cluster-agentpools">
+                    <datalist id={agentPoolsListId}>
 					  {nodePoolOptions.map(name => <option key={name} value={name}>{name}</option>)}
                     </datalist>
                   </label>
                   <label className="pp-field">
                     <span>Zone</span>
-                    <input list="cluster-zones" value={draft.zone} onChange={e => updateDraft({ zone: e.target.value })} />
-                    <datalist id="cluster-zones">
+                    <input list={zonesListId} value={draft.zone} onChange={e => updateDraft({ zone: e.target.value })} />
+                    <datalist id={zonesListId}>
 					  {zoneOptions.map(zone => <option key={zone} value={zone}>{zone}</option>)}
                     </datalist>
                   </label>
@@ -355,8 +358,9 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
 
                 <div className="pp-entry-list">
                   {draft.selectors.map((row, index) => (
-                    <div className="pp-entry" key={row.id}>
+                    <div className="pp-entry pp-selector-row" key={row.id}>
                       <input
+                        aria-label={`Selector ${index + 1} key`}
                         placeholder="key"
                         value={row.key}
                         onChange={e => {
@@ -366,6 +370,7 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
                         }}
                       />
                       <input
+                        aria-label={`Selector ${index + 1} value`}
                         placeholder="value"
                         value={row.value}
                         onChange={e => {
@@ -376,6 +381,7 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
                       />
                       <button
                         type="button"
+                        aria-label={`Remove selector ${index + 1}`}
                         className="btn btn-ghost btn-sm"
                         onClick={() => updateDraft({ selectors: draft.selectors.filter(entry => entry.id !== row.id) })}
                       >
@@ -399,8 +405,9 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
                 <div className="pp-section-header"><span>Tolerations</span></div>
                 <div className="pp-entry-list">
                   {draft.tolerations.map((row, index) => (
-                    <div className="pp-entry" key={row.id}>
+                    <div className="pp-entry pp-toleration-row" key={row.id}>
                       <input
+                        aria-label={`Toleration ${index + 1} key`}
                         placeholder="key"
                         value={row.key}
                         onChange={e => {
@@ -410,6 +417,7 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
                         }}
                       />
                       <select
+                        aria-label={`Toleration ${index + 1} operator`}
                         value={row.operator}
                         onChange={e => {
                           const tolerations = [...draft.tolerations]
@@ -424,6 +432,7 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
                         <option value="Exists">Exists</option>
                       </select>
                       <input
+                        aria-label={`Toleration ${index + 1} value`}
                         placeholder="value"
                         value={row.value}
                         disabled={row.operator === 'Exists'}
@@ -434,6 +443,7 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
                         }}
                       />
                       <select
+                        aria-label={`Toleration ${index + 1} effect`}
                         value={row.effect}
                         onChange={e => {
                           const tolerations = [...draft.tolerations]
@@ -447,6 +457,7 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
                       </select>
                       <button
                         type="button"
+                        aria-label={`Remove toleration ${index + 1}`}
                         className="btn btn-ghost btn-sm"
                         onClick={() => updateDraft({ tolerations: draft.tolerations.filter(entry => entry.id !== row.id) })}
                       >

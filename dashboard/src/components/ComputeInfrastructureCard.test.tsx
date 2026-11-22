@@ -107,4 +107,28 @@ describe('ComputeInfrastructureCard', () => {
     expect(proceed).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[aria-label="Cloud connection editor"]')).toBeNull()
   })
+
+  it('closes the Terraform manifest editor when toggling closed and choosing Discard', async () => {
+    await act(async () => root.render(<NavigationGuardProvider><ComputeInfrastructureCard canManage /></NavigationGuardProvider>))
+    await flush()
+
+    const manifestBtn = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent === 'Import Terraform Manifest')!
+    await act(async () => manifestBtn().click())
+    const textarea = container.querySelector('textarea')!
+    await act(async () => {
+      const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')
+      proto?.set?.call(textarea, '{"cloud_connection":{}}')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    await act(async () => manifestBtn().click())
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    await act(async () => {
+      const discardBtn = Array.from(document.querySelectorAll('[role="dialog"] button'))
+        .find(b => b.textContent === 'Discard changes') as HTMLButtonElement | undefined
+      discardBtn?.click()
+    })
+    expect(container.querySelector('textarea')).toBeNull()
+  })
 })

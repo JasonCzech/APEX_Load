@@ -1,0 +1,122 @@
+.analysis-policy-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.analysis-policy-editor .settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.analysis-policy-editor .settings-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.analysis-policy-editor .settings-checkbox input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.analysis-policy-fieldset {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  padding: 14px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.analysis-policy-fieldset > legend {
+  padding: 0 6px;
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+
+.analysis-policy-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+}
+
+.analysis-policy-table-wrap:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.analysis-policy-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.analysis-policy-table th {
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 2px solid var(--border);
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-transform: var(--label-case, uppercase);
+  font-size: 11px;
+  letter-spacing: var(--label-tracking, 0.05em);
+}
+
+.analysis-policy-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  vertical-align: top;
+}
+
+.analysis-policy-table tr:last-child td {
+  border-bottom: none;
+}
+
+.analysis-policy-table tr:hover td {
+  background: var(--bg-hover);
+}
+
+.analysis-policy-table td > .settings-input + .settings-input,
+.analysis-policy-table td > select + .settings-input,
+.analysis-policy-table td > .settings-input + select,
+.analysis-policy-table td > select + select {
+  margin-top: 6px;
+}
+
+.analysis-policy-json {
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-tertiary, var(--bg-secondary));
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.analysis-policy-note {
+  margin: 4px 0 0;
+  color: var(--text-muted, var(--text-secondary));
+  font-size: 13px;
+}

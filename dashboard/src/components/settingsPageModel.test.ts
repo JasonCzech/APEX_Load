@@ -607,4 +607,35 @@ describe('settingsPageModel', () => {
     expect(invalidIssues.filter(i => i.field?.startsWith('notifications.webhooks.'))).toHaveLength(4)
     expect(invalidIssues[0].message).toContain('redacted placeholder')
   })
+
+  it('validates Entra Graph sync interval to allow 0 or integers between 300 and 7200', () => {
+    const entraBase = {
+      ...DEFAULT_SETTINGS,
+      auth: {
+        ...DEFAULT_SETTINGS.auth,
+        mode: 'oidc' as const,
+        provider: 'entra' as const,
+        entra_tenant_id: '11111111-1111-1111-1111-111111111111',
+        client_id: '22222222-2222-2222-2222-222222222222',
+        redirect_url: 'https://apex.example.com/api/v1/auth/callback',
+        logout_url: 'https://apex.example.com/?signed_out=1',
+      },
+    }
+
+    for (const validInterval of [0, 300, 1800, 7200]) {
+      const issues = validateSettingsDetailed({
+        ...entraBase,
+        auth: { ...entraBase.auth, graph_sync_interval_seconds: validInterval },
+      })
+      expect(issues.filter(i => i.field === 'auth.graph_sync_interval_seconds')).toEqual([])
+    }
+
+    for (const invalidInterval of [-1, 100, 299, 300.5, 7201]) {
+      const issues = validateSettingsDetailed({
+        ...entraBase,
+        auth: { ...entraBase.auth, graph_sync_interval_seconds: invalidInterval },
+      })
+      expect(issues.filter(i => i.field === 'auth.graph_sync_interval_seconds')).toHaveLength(1)
+    }
+  })
 })

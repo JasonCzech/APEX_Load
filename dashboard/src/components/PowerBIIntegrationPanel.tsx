@@ -8,6 +8,7 @@ type PowerBIIntegrationPanelProps = {
   value: DashboardPowerBISettings
   onChange: (next: DashboardPowerBISettings) => void
   canEdit?: boolean
+  hasUnsavedChanges?: boolean
   /** Validation messages for a field key (powerbi.workspace_id …), shown under it. */
   fieldIssues?: (field: string) => string[]
   onFieldBlur?: (field: string) => void
@@ -17,7 +18,7 @@ const DEFAULT_AUTH_BASE_URL = 'https://login.microsoftonline.com'
 const DEFAULT_API_BASE_URL = 'https://api.powerbi.com/v1.0/myorg'
 const DEFAULT_DATASET_NAME = 'APEX Load Performance Runs'
 
-export default function PowerBIIntegrationPanel({ value, onChange, canEdit = true, fieldIssues, onFieldBlur }: PowerBIIntegrationPanelProps) {
+export default function PowerBIIntegrationPanel({ value, onChange, canEdit = true, hasUnsavedChanges = false, fieldIssues, onFieldBlur }: PowerBIIntegrationPanelProps) {
   const idPrefix = useId()
   const domId = (name: string) => `${idPrefix}-${name}`
   const descId = (name: string) => `${domId(name)}-desc`
@@ -119,13 +120,14 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         </div>
         <input
           id={domId('tenant-id')}
-          aria-describedby={descId('tenant-id')}
+          aria-invalid={credentialsField.props['aria-invalid']}
+          aria-describedby={[descId('tenant-id'), credentialsField.props['aria-describedby']].filter(Boolean).join(' ')}
           className="settings-input cell-mono"
           aria-label="Power BI tenant ID"
           value={value.tenant_id || ''}
           disabled={!canEdit}
           onChange={event => update({ tenant_id: event.target.value })}
-          onBlur={() => onFieldBlur?.('powerbi.credentials')}
+          onBlur={credentialsField.props.onBlur}
           placeholder="00000000-0000-0000-0000-000000000000"
         />
       </div>
@@ -137,13 +139,14 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         </div>
         <input
           id={domId('client-id')}
-          aria-describedby={descId('client-id')}
+          aria-invalid={credentialsField.props['aria-invalid']}
+          aria-describedby={[descId('client-id'), credentialsField.props['aria-describedby']].filter(Boolean).join(' ')}
           className="settings-input cell-mono"
           aria-label="Power BI client ID"
           value={value.client_id || ''}
           disabled={!canEdit}
           onChange={event => update({ client_id: event.target.value })}
-          onBlur={() => onFieldBlur?.('powerbi.credentials')}
+          onBlur={credentialsField.props.onBlur}
         />
       </div>
 
@@ -154,13 +157,14 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         </div>
         <input
           id={domId('client-secret-env')}
-          aria-describedby={descId('client-secret-env')}
+          aria-invalid={credentialsField.props['aria-invalid']}
+          aria-describedby={[descId('client-secret-env'), credentialsField.props['aria-describedby']].filter(Boolean).join(' ')}
           className="settings-input cell-mono"
           aria-label="Power BI client secret environment variable"
           value={value.client_secret_env_var || ''}
           disabled={!canEdit}
           onChange={event => update({ client_secret_env_var: event.target.value })}
-          onBlur={() => onFieldBlur?.('powerbi.credentials')}
+          onBlur={credentialsField.props.onBlur}
           placeholder="APEXLOAD_POWERBI_CLIENT_SECRET"
         />
       </div>
@@ -179,8 +183,8 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
           disabled={!canEdit}
           onChange={event => update({ workspace_id: event.target.value })}
           onBlur={() => {
-            onFieldBlur?.('powerbi.credentials')
-            onFieldBlur?.('powerbi.workspace_id')
+            credentialsField.props.onBlur()
+            workspaceField.props.onBlur()
           }}
           placeholder="00000000-0000-0000-0000-000000000000"
         />
@@ -288,12 +292,12 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
           <span className="setting-desc">Save settings first — the test uses the stored configuration.</span>
         </div>
         <div className="settings-inline-actions">
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void testConnection()} disabled={testing}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void testConnection()} disabled={testing || !canEdit || hasUnsavedChanges}>
             {testing ? 'Testing…' : 'Test connection'}
           </button>
         </div>
       </div>
-      {testError && <div className="settings-error" role="alert">{testError}</div>}
+      {testError && <div className="settings-inline-error" role="alert">{testError}</div>}
       {testResult && (
         <div className="settings-manager-summary" data-testid="powerbi-test-result">
           <div>
@@ -318,12 +322,12 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         </div>
         <div className="settings-inline-actions">
           {!confirmRecreate ? (
-            <button type="button" className="btn btn-danger-outline btn-sm" onClick={() => setConfirmRecreate(true)} disabled={recreating || !value.enabled}>
+            <button type="button" className="btn btn-danger-outline btn-sm" onClick={() => setConfirmRecreate(true)} disabled={recreating || !canEdit || hasUnsavedChanges || !value.enabled}>
               Recreate dataset…
             </button>
           ) : (
             <>
-              <button type="button" className="btn btn-danger-outline btn-sm" onClick={() => void recreateDataset()} disabled={recreating || !value.enabled}>
+              <button type="button" className="btn btn-danger-outline btn-sm" onClick={() => void recreateDataset()} disabled={recreating || !canEdit || hasUnsavedChanges || !value.enabled}>
                 {recreating ? 'Recreating…' : 'Confirm: delete Power BI rows and recreate'}
               </button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirmRecreate(false)} disabled={recreating}>

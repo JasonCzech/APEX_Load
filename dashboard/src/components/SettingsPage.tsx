@@ -264,6 +264,12 @@ function settingsDraftFieldValue(settings: DashboardSystemSettings, field: strin
   if (field === 'general.usage_snapshot_interval_seconds') {
     return String(settings.general.usage_snapshot_interval_seconds ?? 0)
   }
+  if (field === 'auth.session_max_age_seconds') {
+    return String(settings.auth?.session_max_age_seconds ?? 28800)
+  }
+  if (field === 'auth.graph_sync_interval_seconds') {
+    return String(settings.auth?.graph_sync_interval_seconds ?? 1800)
+  }
   if (field === 'prometheus.timeout_seconds') {
     return String(settings.prometheus?.timeout_seconds ?? DEFAULT_SETTINGS.prometheus.timeout_seconds)
   }
@@ -2068,6 +2074,9 @@ export default function SettingsPage({
         ...(key === 'mode' && value !== 'oidc' ? { provider: undefined } : {}),
       },
     }))
+    if ((key === 'mode' && value !== 'oidc') || (key === 'provider' && value !== 'entra')) {
+      clearCapacityDraftPrefix('auth.')
+    }
     setSaveMessage('')
     setRequestError('')
   }
@@ -2213,6 +2222,9 @@ export default function SettingsPage({
           : preset.logout_url,
       },
     }))
+    if (preset.id !== 'entra') {
+      clearCapacityDraftPrefix('auth.')
+    }
     setSaveMessage('')
     setRequestError('')
   }
@@ -3500,6 +3512,8 @@ export default function SettingsPage({
     ? 'Preferences apply immediately in this browser.'
     : currentDestination.id === 'database'
       ? 'Nothing here changes data: the browser only reads, and every table view is audited.'
+    : currentDestination.id === 'entitlements'
+      ? 'Entitlements reflect the active license and usage headroom for this deployment.'
     : persistenceMode === 'readonly'
       ? 'This view summarizes controller telemetry and exports on demand.'
       : persistenceMode === 'panel'
@@ -3754,7 +3768,9 @@ export default function SettingsPage({
         <div ref={settingsMainCallbackRef} className="settings-main">
           <header className="settings-task-heading"><p>{currentDestination.group}</p><h2 id="settings-destination-title" tabIndex={-1}>{currentDestination.title}</h2><p>Applies to: {destinationScopeLabel}</p><p className="setting-desc">{headingPersistenceHelpText}</p>{hasAnyUnsavedChanges && <p role="status">Pending: {[
         hasUnsavedChanges ? 'deployment configuration' : '',
+        domainHasUnsavedChanges ? `domain settings for ${selectedDomain?.name || 'selected domain'}` : '',
         (projectHasUnsavedChanges || poolQuotaDraftDirty) ? `governance for ${selectedProject?.name || 'selected project'}` : '',
+        featureAccessDirty ? 'feature access' : '',
       ].filter(Boolean).join('; ') || 'resource edits — review the editor’s save controls'}</p>}</header>
           {!effectiveAuthAccessLoading && !canManageSystem && currentDestination.scope === 'deployment' && (
             canReadSystemSettings ? (
@@ -3775,7 +3791,7 @@ export default function SettingsPage({
           )}
           {currentDestination.id === 'preferences' && <section aria-label="Personal preferences"><PersonalSettings theme={theme} onThemeChange={onThemeChange} authStatus={authStatus} /></section>}
           {destination?.resource && <section className="settings-resource-editor">
-{destination.resource !== 'database' && <button className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>}
+{destination.resource !== 'database' && !(returnTo && returnTo.startsWith('#/fleet')) && <button type="button" className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>}
             {destination.resource === 'cloud' && <ComputeInfrastructureCard canManage={canManageSystem} />}
             {destination.resource === 'clusters' && <ClustersCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'pools' && <FleetPoolsCard resourceId={resourceId} canManage={canManageSystem} />}
@@ -4425,11 +4441,17 @@ export default function SettingsPage({
                   {settings.auth.provider === 'entra' ? (
                     <div className="settings-subsection">
                       <label className="setting-label">Tenant ID
-                        <input className="settings-input" aria-label="Tenant ID" value={settings.auth.entra_tenant_id || ''} onChange={e => updateAuth('entra_tenant_id', e.target.value)} />
+                        <input
+                          className="settings-input"
+                          aria-label="Tenant ID"
+                          {...fieldAccessibility('auth.entra_tenant_id')}
+                          value={settings.auth.entra_tenant_id || ''}
+                          onChange={e => updateAuth('entra_tenant_id', e.target.value)}
+                        />
                       </label>
                       {renderFieldIssues('auth.entra_tenant_id')}
                       <label className="setting-label">Microsoft cloud
-                        <select className="settings-input" aria-label="Microsoft cloud" value={settings.auth.entra_cloud || 'public'} onChange={e => updateAuth('entra_cloud', e.target.value as 'public' | 'usgov' | 'china')}>
+                        <select className="settings-select" aria-label="Microsoft cloud" value={settings.auth.entra_cloud || 'public'} onChange={e => updateAuth('entra_cloud', e.target.value as 'public' | 'usgov' | 'china')}>
                           <option value="public">Public</option><option value="usgov">US Government GCC High</option><option value="china">China</option>
                         </select>
                       </label>
@@ -4438,20 +4460,56 @@ export default function SettingsPage({
                         <output className="setting-desc cell-mono" aria-label="Derived issuer">{deriveEntraIssuer(settings.auth.entra_tenant_id, settings.auth.entra_cloud) || 'Enter a valid tenant ID to see the issuer URL.'}</output>
                       </div>
                       <label className="setting-label">Session lifetime (seconds)
-                        <input className="settings-input" type="number" min={1} max={43200} value={settings.auth.session_max_age_seconds ?? 28800} onChange={e => updateAuth('session_max_age_seconds', Number(e.target.value))} />
+                        <input
+                          className="settings-input"
+                          type="number"
+                          min={1}
+                          max={43200}
+                          {...fieldAccessibility('auth.session_max_age_seconds')}
+                          value={capacityFieldDrafts['auth.session_max_age_seconds'] ?? String(settings.auth.session_max_age_seconds ?? 28800)}
+                          onChange={e => updateCapacityDraftNumber('auth.session_max_age_seconds', e.target.value, parsed => updateAuth('session_max_age_seconds', parsed))}
+                        />
                       </label>
                       {renderFieldIssues('auth.session_max_age_seconds')}
-                      <label><input type="checkbox" checked={settings.auth.auto_redirect ?? false} onChange={e => updateAuth('auto_redirect', e.target.checked)} /> Automatically open Microsoft sign-in</label>
-                      <label><input type="checkbox" checked={settings.auth.jit_provisioning ?? true} onChange={e => updateAuth('jit_provisioning', e.target.checked)} /> Provision mapped users at sign-in</label>
-                      <label><input type="checkbox" checked={settings.auth.single_sign_out ?? true} onChange={e => updateAuth('single_sign_out', e.target.checked)} /> Sign out of Microsoft</label>
-                      <label><input type="checkbox" checked={settings.auth.graph_enabled ?? false} onChange={e => updateAuth('graph_enabled', e.target.checked)} /> Enable Microsoft Graph</label>
+                      <label className="settings-checkbox-label"><input type="checkbox" checked={settings.auth.auto_redirect ?? false} onChange={e => updateAuth('auto_redirect', e.target.checked)} /><span>Automatically open Microsoft sign-in</span></label>
+                      <label className="settings-checkbox-label"><input type="checkbox" checked={settings.auth.jit_provisioning ?? true} onChange={e => updateAuth('jit_provisioning', e.target.checked)} /><span>Provision mapped users at sign-in</span></label>
+                      <label className="settings-checkbox-label"><input type="checkbox" checked={settings.auth.single_sign_out ?? true} onChange={e => updateAuth('single_sign_out', e.target.checked)} /><span>Sign out of Microsoft</span></label>
+                      <label className="settings-checkbox-label"><input type="checkbox" checked={settings.auth.graph_enabled ?? false} onChange={e => {
+                        const enabled = e.target.checked
+                        if (!enabled) {
+                          clearCapacityDraftPrefix('auth.graph_sync_interval_seconds')
+                          const savedInterval = savedSettings.auth.graph_sync_interval_seconds
+                          const fallbackInterval = savedInterval !== undefined
+                            && Number.isInteger(savedInterval)
+                            && (savedInterval === 0 || (savedInterval >= 300 && savedInterval <= 7200))
+                            ? savedInterval
+                            : undefined
+                          setSettings(prev => ({
+                            ...prev,
+                            auth: {
+                              ...prev.auth,
+                              graph_enabled: false,
+                              graph_sync_interval_seconds: fallbackInterval,
+                            },
+                          }))
+                          setSaveMessage('')
+                          setRequestError('')
+                          return
+                        }
+                        updateAuth('graph_enabled', true)
+                      }} /><span>Enable Microsoft Graph</span></label>
                       {settings.auth.graph_enabled && <>
                         <label className="setting-label">Graph application client ID
-                          <input className="settings-input" value={settings.auth.graph_client_id || ''} onChange={e => updateAuth('graph_client_id', e.target.value)} />
+                          <input
+                            className="settings-input"
+                            {...fieldAccessibility('auth.graph_client_id')}
+                            value={settings.auth.graph_client_id || ''}
+                            onChange={e => updateAuth('graph_client_id', e.target.value)}
+                          />
                         </label>
                         {renderFieldIssues('auth.graph_client_id')}
                         <label className="setting-label">Graph credential
-                          <select className="settings-input" value={settings.auth.graph_credential_type || 'client_secret'} onChange={e => updateAuth('graph_credential_type', e.target.value as 'client_secret' | 'workload_identity')}>
+                          <select className="settings-select" value={settings.auth.graph_credential_type || 'client_secret'} onChange={e => updateAuth('graph_credential_type', e.target.value as 'client_secret' | 'workload_identity')}>
                             <option value="client_secret">Application secret</option><option value="workload_identity">AKS Workload Identity</option>
                           </select>
                         </label>
@@ -4459,8 +4517,17 @@ export default function SettingsPage({
                           <input className="settings-input" value={settings.auth.graph_client_secret_env_var ?? 'APEXLOAD_ENTRA_GRAPH_CLIENT_SECRET'} onChange={e => updateAuth('graph_client_secret_env_var', e.target.value)} />
                         </label>}
                         <label className="setting-label">Graph refresh interval (seconds)
-                          <input className="settings-input" type="number" min={0} max={7200} value={settings.auth.graph_sync_interval_seconds ?? 1800} onChange={e => updateAuth('graph_sync_interval_seconds', Number(e.target.value))} />
+                          <input
+                            className="settings-input"
+                            type="number"
+                            min={0}
+                            max={7200}
+                            {...fieldAccessibility('auth.graph_sync_interval_seconds')}
+                            value={capacityFieldDrafts['auth.graph_sync_interval_seconds'] ?? String(settings.auth.graph_sync_interval_seconds ?? 1800)}
+                            onChange={e => updateCapacityDraftNumber('auth.graph_sync_interval_seconds', e.target.value, parsed => updateAuth('graph_sync_interval_seconds', parsed))}
+                          />
                         </label>
+                        {renderFieldIssues('auth.graph_sync_interval_seconds')}
                       </>}
                       <p className="setting-desc">Register a single-tenant web application. Add the HTTPS callback and sign-out return URLs and emit security group object IDs in the ID token.</p>
                     </div>
@@ -5953,7 +6020,7 @@ export default function SettingsPage({
                               Edit
                             </button>
                             {!release.archived_at && (
-                              <button className="btn btn-secondary" type="button" onClick={() => setConfirmArchiveRelease({ id: release.id, name: release.name })}>
+                              <button className="btn btn-secondary" type="button" disabled={!canManageProjects} onClick={() => setConfirmArchiveRelease({ id: release.id, name: release.name })}>
                                 Archive
                               </button>
                             )}
@@ -6097,6 +6164,7 @@ export default function SettingsPage({
                     <input id={fieldDomId('project.max_concurrent_tests')} aria-describedby={fieldDescId('project.max_concurrent_tests')} aria-label="Project Max Concurrent Tests"
                       className="settings-input"
                       inputMode="numeric"
+                      disabled={!canManageProjects}
                       value={projectDraftMaxConcurrentTests}
                       onChange={event => {
                         setProjectDraftMaxConcurrentTests(event.target.value)
@@ -6115,6 +6183,7 @@ export default function SettingsPage({
                     <input id={fieldDomId('project.max_vusers')} aria-describedby={fieldDescId('project.max_vusers')} aria-label="Project Max VUsers"
                       className="settings-input"
                       inputMode="numeric"
+                      disabled={!canManageProjects}
                       value={projectDraftMaxVUsers}
                       onChange={event => {
                         setProjectDraftMaxVUsers(event.target.value)
@@ -6133,6 +6202,7 @@ export default function SettingsPage({
                     <input id={fieldDomId('project.max_vusers_per_test')} aria-describedby={fieldDescId('project.max_vusers_per_test')} aria-label="Project Max VUsers Per Test"
                       className="settings-input"
                       inputMode="numeric"
+                      disabled={!canManageProjects}
                       value={projectDraftMaxVUsersPerTest}
                       onChange={event => {
                         setProjectDraftMaxVUsersPerTest(event.target.value)
@@ -6151,6 +6221,7 @@ export default function SettingsPage({
                     <input id={fieldDomId('project.max_test_duration_minutes')} aria-describedby={fieldDescId('project.max_test_duration_minutes')} aria-label="Project Max Test Duration (minutes)"
                       className="settings-input"
                       inputMode="numeric"
+                      disabled={!canManageProjects}
                       value={projectDraftMaxTestDurationMinutes}
                       onChange={event => {
                         setProjectDraftMaxTestDurationMinutes(event.target.value)
@@ -6379,7 +6450,7 @@ export default function SettingsPage({
                         <div key={`${selectedProject.id}-rule-${index}`} className="project-redaction-rule-card">
                           <div className="project-redaction-rule-header">
                             <strong>Rule {index + 1}</strong>
-                            <button className="btn btn-ghost" type="button" onClick={() => removeProjectRule(index)}>
+                            <button className="btn btn-ghost" type="button" disabled={!canManageProjects} onClick={() => removeProjectRule(index)}>
                               Remove
                             </button>
                           </div>
@@ -6388,6 +6459,7 @@ export default function SettingsPage({
                               <span>Name</span>
                               <input
                                 className="settings-input"
+                                disabled={!canManageProjects}
                                 value={rule.name}
                                 onChange={event => updateProjectRule(index, 'name', event.target.value)}
                                 placeholder="Optional label"
@@ -6397,6 +6469,7 @@ export default function SettingsPage({
                               <span>Replacement</span>
                               <input
                                 className="settings-input"
+                                disabled={!canManageProjects}
                                 value={rule.replacement}
                                 onChange={event => updateProjectRule(index, 'replacement', event.target.value)}
                                 placeholder="Defaults to [REDACTED]"
@@ -6408,6 +6481,7 @@ export default function SettingsPage({
                             <textarea
                               className="settings-input project-redaction-rule-pattern"
                               rows={3}
+                              disabled={!canManageProjects}
                               value={rule.pattern}
                               onChange={event => updateProjectRule(index, 'pattern', event.target.value)}
                               placeholder="customer-[0-9]+"
@@ -6442,6 +6516,7 @@ export default function SettingsPage({
                       <ProjectAnalysisSettingsPanel key={selectedProject.id} projectId={selectedProject.id} projectName={selectedProject.name} canEdit={canManageProjects || canManageSystem}
                         onSaved={analysis => commitSettingsProject({ ...selectedProject, settings: { ...selectedProject.settings, analysis } })} />
                       <ProjectTelemetryEvidenceCard
+                        key={selectedProject.id}
                         project={selectedProject}
                         canEdit={capabilityAllowed('manage_tests')}
                         onUpdated={updated => {
@@ -6509,7 +6584,6 @@ export default function SettingsPage({
             {activeSection === 'integrations' && activeIntegrationSubsection === 'dynatrace-capture' && <section aria-label="Dynatrace test capture settings"><DynatraceConnectionsCard projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} /></section>}
             {activeSection === 'integrations' && activeIntegrationSubsection === 'prometheus-capture' && <section aria-label="Prometheus test monitoring settings"><PrometheusConnectionsCard projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} canApprovePrivateNetworks={canManageSystem} /></section>}
             {activeSection === 'integrations' && activeIntegrationSubsection === 'confluence' && <section aria-label="Confluence publishing settings"><ConfluenceConnectionsCard projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} /></section>}
-            <fieldset className="settings-fieldset settings-integration-panels" disabled={formDisabled}>
             <section
               id="settings-integrations-panel-library"
               className="settings-subpanel"
@@ -6528,6 +6602,7 @@ export default function SettingsPage({
               applicationName={activeApplication?.name}
               releaseId={activeRelease?.id}
               releaseName={activeRelease?.name}
+              canEdit={canManageSystem}
             />
             )}
               </div>
@@ -6542,7 +6617,7 @@ export default function SettingsPage({
             >
               <div className="settings-group">
             <GitHubIntegrationPanel
-              canEdit={canManageSystem}
+              canEdit={!formDisabled}
               value={settings.github}
               onChange={(next) => {
                 setSettings((prev) => ({ ...prev, github: next }))
@@ -6552,6 +6627,33 @@ export default function SettingsPage({
             />
               </div>
             </section>
+
+            <section
+              id="settings-integrations-panel-dashboards"
+              className="settings-subpanel"
+              role="tabpanel"
+              aria-labelledby="settings-integrations-tab-dashboards"
+              hidden={activeIntegrationSubsection !== 'dashboards'}
+            >
+              <div className="settings-group">
+                <p>Connect a datasource before importing a dashboard.</p><div className="settings-inline-actions"><button type="button" className="btn btn-secondary" onClick={() => selectDestination('grafana')}>Configure Grafana</button><button type="button" className="btn btn-secondary" onClick={() => selectDestination('prometheus')}>Configure Prometheus</button></div>
+                <ImportedDashboardsPanel
+                  resourceId={activeSection === 'integrations' && activeIntegrationSubsection === 'dashboards' ? resourceId : undefined}
+                  projects={projects}
+                  defaultProjectId={effectiveAuthAccessProjectId}
+                  onProjectChange={(nextProjectId) => {
+                    const nextProject = projects.find(project => project.id === nextProjectId) ?? null
+                    if (!nextProject) return
+                    applyProjectSelection(nextProject)
+                    setActiveProject(nextProject)
+                  }}
+                  prometheusConfigured={(settings.grafana?.enabled && Boolean(settings.grafana.base_url.trim()) && Boolean(settings.grafana.service_account_token_env_var.trim())) || (settings.prometheus.enabled && settings.prometheus.base_url.trim() !== '')}
+                  canEdit={canManageScripts || canManageProjects || canManageSystem}
+                  canAdoptMonitorSource={canManageProjects || canManageSystem}
+                />
+              </div>
+            </section>
+            <fieldset className="settings-fieldset settings-integration-panels" disabled={formDisabled}>
 
             <section
               id="settings-integrations-panel-prometheus"
@@ -6661,24 +6763,6 @@ export default function SettingsPage({
 </div></div><ConnectionDiagnostics provider="grafana" revision={savedSettings.revision} saved={grafanaSaved} />
             </section>
             <section
-              id="settings-integrations-panel-dashboards"
-              className="settings-subpanel"
-              role="tabpanel"
-              aria-labelledby="settings-integrations-tab-dashboards"
-              hidden={activeIntegrationSubsection !== 'dashboards'}
-            >
-              <div className="settings-group">
-                <p>Connect a datasource before importing a dashboard.</p><div className="settings-inline-actions"><button type="button" className="btn btn-secondary" onClick={() => selectDestination('grafana')}>Configure Grafana</button><button type="button" className="btn btn-secondary" onClick={() => selectDestination('prometheus')}>Configure Prometheus</button></div>
-                <ImportedDashboardsPanel
-                  resourceId={activeSection === 'integrations' && activeIntegrationSubsection === 'dashboards' ? resourceId : undefined}
-                  projects={projects}
-                  defaultProjectId={selectedProjectId}
-                  prometheusConfigured={(settings.grafana?.enabled && Boolean(settings.grafana.base_url.trim()) && Boolean(settings.grafana.service_account_token_env_var.trim())) || (settings.prometheus.enabled && settings.prometheus.base_url.trim() !== '')}
-                />
-              </div>
-            </section>
-
-            <section
               id="settings-integrations-panel-powerbi"
               className="settings-subpanel"
               role="tabpanel"
@@ -6687,6 +6771,8 @@ export default function SettingsPage({
             >
               <div className="settings-group">
                 <PowerBIIntegrationPanel
+                  canEdit={!formDisabled}
+                  hasUnsavedChanges={JSON.stringify(settings.powerbi) !== JSON.stringify(savedSettings.powerbi)}
                   fieldIssues={field => (ALWAYS_VISIBLE_ISSUE_FIELDS.has(field) || touchedFields[field] || saveAttempted) ? settingsIssuesForField(validationIssues, field) : []}
                   onFieldBlur={field => markFieldsTouched(field)}
                   value={settings.powerbi || { enabled: false }}
@@ -6708,7 +6794,7 @@ export default function SettingsPage({
             >
               <div className="settings-group">
                 <AIAgentIntegrationPanel
-                  canEdit={canManageSystem}
+                  canEdit={!formDisabled}
                   hasUnsavedChanges={JSON.stringify(settings.ai_agent) !== JSON.stringify(savedSettings.ai_agent)}
                   fieldIssues={field => (isIssueAlwaysVisible(field) || touchedFields[field] || saveAttempted) ? settingsIssuesForField(validationIssues, field) : []}
                   onFieldBlur={field => markFieldsTouched(field)}
@@ -6889,7 +6975,7 @@ export default function SettingsPage({
 
                       <NotificationDiagnostics format={webhook.format} index={index} revision={savedSettings.revision} saved={notificationsSaved && webhook.enabled} eventType={webhook.events?.[0]} />
                       <div className="project-redaction-rule-field" data-setting-field="notifications.webhooks.events" data-setting-row-index={index}>
-                        <label>Event selection<select className="settings-select" value={webhook.events?.length ? 'selected' : 'all'} onChange={event => updateNotificationWebhook(index, { events: event.target.value === 'all' ? [] : ['test_failed'] })}><option value="all">All events</option><option value="selected">Selected events</option></select></label>
+                        <label className="project-redaction-rule-field"><span>Event selection</span><select className="settings-select" value={webhook.events?.length ? 'selected' : 'all'} onChange={event => updateNotificationWebhook(index, { events: event.target.value === 'all' ? [] : ['test_failed'] })}><option value="all">All events</option><option value="selected">Selected events</option></select></label>
                         <p>{webhook.events?.length ? `${webhook.events.length} selected events. Keep at least one event selected, or choose All events.` : 'All current and future event types will be delivered.'}</p>
                         <span>Webhook Event Filters</span>
                         <div className="settings-notification-webhook-events">
@@ -6913,7 +6999,7 @@ export default function SettingsPage({
                           <label className="setting-label" htmlFor={fieldDomId(`notifications.webhooks.${index}.enabled`)}>Enabled</label>
                           <span id={fieldDescId(`notifications.webhooks.${index}.enabled`)} className="setting-desc">Disable the target without removing the stored destination.</span>
                         </div>
-                        <label className="settings-toggle">
+                        <label className="settings-checkbox-label">
                           <input id={fieldDomId(`notifications.webhooks.${index}.enabled`)} aria-describedby={fieldDescId(`notifications.webhooks.${index}.enabled`)} aria-label={`Enable notification route ${index + 1}`}
                             type="checkbox"
                             checked={webhook.enabled}
@@ -7061,6 +7147,7 @@ export default function SettingsPage({
             onToggleCollapsed={toggleRightRailCollapsed}
             authStatus={authStatus}
             canManageSystem={canManageSystem}
+            canReadSystemSettings={canReadSystemSettings}
             canAccessSecurityPolicies={canViewSecurityPolicies}
             canManageProjects={canManageProjects}
             canUseUsers={canUseUsers}
@@ -7071,8 +7158,8 @@ export default function SettingsPage({
             accessCounts={accessCounts}
             settings={!effectiveAuthAccessLoading && !canManageSystem && (!canReadSystemSettings || loadFailed) ? undefined : settings}
             savedSettings={!effectiveAuthAccessLoading && !canManageSystem && (!canReadSystemSettings || loadFailed) ? undefined : savedSettings}
-            loading={effectiveAuthAccessLoading ? true : (!canManageSystem && (!canReadSystemSettings || loadFailed) ? false : loading)}
-            loadFailed={effectiveAuthAccessLoading ? false : (!canManageSystem && (!canReadSystemSettings || loadFailed) ? false : loadFailed)}
+            loading={effectiveAuthAccessLoading ? true : (!canManageSystem && !canReadSystemSettings ? false : loading)}
+            loadFailed={effectiveAuthAccessLoading ? false : (!canManageSystem && !canReadSystemSettings ? false : loadFailed)}
             selectedDomain={selectedDomain}
             selectedProject={selectedProject}
             projectDraftRules={projectDraftRules}
@@ -7104,11 +7191,11 @@ export default function SettingsPage({
             theme={theme}
             authStatus={authStatus}
             canManageSystem={canManageSystem}
-            settings={settings}
-            savedSettings={savedSettings}
+            settings={!effectiveAuthAccessLoading && !canManageSystem && (!canReadSystemSettings || loadFailed) ? undefined : settings}
+            savedSettings={!effectiveAuthAccessLoading && !canManageSystem && (!canReadSystemSettings || loadFailed) ? undefined : savedSettings}
             capacityFieldDrafts={capacityFieldDrafts}
-            loading={loading}
-            loadFailed={loadFailed}
+            loading={effectiveAuthAccessLoading ? true : (!canManageSystem && !canReadSystemSettings ? false : loading)}
+            loadFailed={effectiveAuthAccessLoading ? false : (!canManageSystem && !canReadSystemSettings ? false : loadFailed)}
             selectedDomain={selectedDomain}
             domainDraftName={domainDraftName}
             domainDraftDescription={domainDraftDescription}

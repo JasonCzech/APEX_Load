@@ -57,6 +57,7 @@ export interface ConfiguredSettingsSummary {
 export interface BuildConfiguredSettingsInput {
   mode: 'workspace' | 'personal'
   canManageSystem?: boolean
+  deploymentRestricted?: boolean
   settings?: DashboardSystemSettings
   savedSettings?: DashboardSystemSettings
   capacityFieldDrafts?: Record<string, string>
@@ -419,6 +420,8 @@ export function buildConfiguredSettingsSummary(
     deploymentState = 'loading'
   } else if (input.loadFailed) {
     deploymentState = 'unavailable'
+  } else if (input.deploymentRestricted) {
+    deploymentState = 'omitted'
   } else {
     // Platform
     const platformEntries: ConfiguredSettingEntry[] = [

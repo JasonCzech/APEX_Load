@@ -1,3 +1,4 @@
+import './AnalysisPoliciesPanel.css'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 
 import { METRIC_LABELS } from '../../metricLabels'
@@ -173,24 +174,28 @@ export default function AnalysisPoliciesPanel({ projectId, canEdit }: { projectI
       {(Object.keys(KIND_LABELS) as EditableAnalysisPolicyKind[]).map(value => <button key={value} type="button" role="tab" aria-selected={kind === value} tabIndex={kind === value ? 0 : -1} className={kind === value ? 'active' : ''} onClick={() => runGuarded(() => { setKind(value); setEditing(null); setRevisionView(null); setPolicies(null); setDeleteError('') })}>{KIND_LABELS[value].plural}</button>)}
     </TabList>
     {canEdit && !editing && <div className="settings-inline-actions"><button type="button" className="btn btn-sm btn-secondary" onClick={() => runGuarded(startNew)}>New {KIND_LABELS[kind].singular}</button></div>}
-    {!canEdit && <p className="run-report-muted">Your role in this project can view policies but not change them.</p>}
+    {!canEdit && <p className="analysis-policy-note">Your role in this project can view policies but not change them.</p>}
     {deleteError && <Notice tone="error" title="The policy was not deleted">{deleteError}</Notice>}
     {loadError && <Notice tone="error" title="Policies could not be loaded" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => setReload(value => value + 1)}>Retry</button>}>{loadError}</Notice>}
     {policies === null && !loadError && <p role="status">Loading policies…</p>}
     {policies && policies.length === 0 && <p>This project has no {KIND_LABELS[kind].plural.toLowerCase()} yet.</p>}
-    {policies && policies.length > 0 && <table className="tx-table" aria-label={KIND_LABELS[kind].plural}>
-      <thead><tr><th scope="col">Name</th><th scope="col">Revision</th><th scope="col">Default</th><th scope="col">Actions</th></tr></thead>
-      <tbody>{policies.map(policy => <tr key={policy.id}>
-        <td>{policy.name || policy.id}</td>
-        <td>{policy.revision}</td>
-        <td>{isDefault(policy) ? 'Project default' : '—'}</td>
-        <td>
-          {canEdit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => runGuarded(() => startEdit(policy))}>Edit</button>}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => runGuarded(() => { setEditing(null); setRevisionView({ policy, revision: String(policy.revision), record: null, error: '' }) })}>View a revision</button>
-          {canEdit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => void remove(policy)}>Delete</button>}
-        </td>
-      </tr>)}</tbody>
-    </table>}
+    {policies && policies.length > 0 && (
+      <div className="analysis-policy-table-wrap" tabIndex={0} role="region" aria-label={KIND_LABELS[kind].plural}>
+        <table className="analysis-policy-table" aria-label={KIND_LABELS[kind].plural}>
+          <thead><tr><th scope="col">Name</th><th scope="col">Revision</th><th scope="col">Default</th><th scope="col">Actions</th></tr></thead>
+          <tbody>{policies.map(policy => <tr key={policy.id}>
+            <td>{policy.name || policy.id}</td>
+            <td>{policy.revision}</td>
+            <td>{isDefault(policy) ? 'Project default' : '—'}</td>
+            <td>
+              {canEdit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => runGuarded(() => startEdit(policy))}>Edit</button>}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => runGuarded(() => { setEditing(null); setRevisionView({ policy, revision: String(policy.revision), record: null, error: '' }) })}>View a revision</button>
+              {canEdit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => void remove(policy)}>Delete</button>}
+            </td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    )}
 
     {revisionView && <section aria-label="Policy revision" className="settings-subsection">
       <h4>{revisionView.policy.name || revisionView.policy.id}: a past revision</h4>
@@ -220,7 +225,7 @@ export default function AnalysisPoliciesPanel({ projectId, canEdit }: { projectI
       {saveError && <Notice tone="error" title="The policy was not saved">{saveError}</Notice>}
       <div className="settings-inline-actions">
         <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save policy'}</button>
-        <button type="button" className="btn btn-secondary" onClick={() => { setEditing(null); setSaveError(''); setConflict(false) }}>Cancel</button>
+        <button type="button" className="btn btn-secondary" onClick={() => runGuarded(() => { setEditing(null); setSaveError(''); setConflict(false) })}>Cancel</button>
       </div>
     </form>}
   </section>
@@ -229,33 +234,35 @@ export default function AnalysisPoliciesPanel({ projectId, canEdit }: { projectI
 function BrowserPolicyFields({ draft, onChange }: { draft: BrowserPolicyDraft; onChange: (draft: BrowserPolicyDraft) => void }) {
   const metric = (name: typeof BROWSER_POLICY_METRICS[number], patch: Partial<BrowserPolicyDraft['metrics'][typeof name]>) => onChange({ ...draft, metrics: { ...draft.metrics, [name]: { ...draft.metrics[name], ...patch } } })
   return <>
-    <table className="tx-table" aria-label="Scored metrics">
-      <thead><tr><th scope="col">Metric</th><th scope="col">Scored</th><th scope="col">Good at or below</th><th scope="col">Poor at or above</th><th scope="col">Weight</th></tr></thead>
-      <tbody>{BROWSER_POLICY_METRICS.map(name => <tr key={name}>
-        <th scope="row">{name.toUpperCase()}{name === 'cls' ? ' (score)' : ' (ms)'}</th>
-        <td><input type="checkbox" aria-label={`Score ${name.toUpperCase()}`} checked={draft.metrics[name].include} onChange={event => metric(name, { include: event.target.checked })} /></td>
-        <td><input className="settings-input" aria-label={`${name.toUpperCase()} good bound`} inputMode="decimal" value={draft.metrics[name].good} disabled={!draft.metrics[name].include} onChange={event => metric(name, { good: event.target.value })} /></td>
-        <td><input className="settings-input" aria-label={`${name.toUpperCase()} poor bound`} inputMode="decimal" value={draft.metrics[name].poor} disabled={!draft.metrics[name].include} onChange={event => metric(name, { poor: event.target.value })} /></td>
-        <td><input className="settings-input" aria-label={`${name.toUpperCase()} weight`} inputMode="decimal" value={draft.metrics[name].weight} disabled={!draft.metrics[name].include} onChange={event => metric(name, { weight: event.target.value })} /></td>
-      </tr>)}</tbody>
-    </table>
-    <fieldset><legend>Applies to</legend>
+    <div className="analysis-policy-table-wrap" tabIndex={0} role="region" aria-label="Scored metrics">
+      <table className="analysis-policy-table" aria-label="Scored metrics">
+        <thead><tr><th scope="col">Metric</th><th scope="col">Scored</th><th scope="col">Good at or below</th><th scope="col">Poor at or above</th><th scope="col">Weight</th></tr></thead>
+        <tbody>{BROWSER_POLICY_METRICS.map(name => <tr key={name}>
+          <th scope="row">{name.toUpperCase()}{name === 'cls' ? ' (score)' : ' (ms)'}</th>
+          <td><input type="checkbox" aria-label={`Score ${name.toUpperCase()}`} checked={draft.metrics[name].include} onChange={event => metric(name, { include: event.target.checked })} /></td>
+          <td><input className="settings-input" aria-label={`${name.toUpperCase()} good bound`} inputMode="decimal" value={draft.metrics[name].good} disabled={!draft.metrics[name].include} onChange={event => metric(name, { good: event.target.value })} /></td>
+          <td><input className="settings-input" aria-label={`${name.toUpperCase()} poor bound`} inputMode="decimal" value={draft.metrics[name].poor} disabled={!draft.metrics[name].include} onChange={event => metric(name, { poor: event.target.value })} /></td>
+          <td><input className="settings-input" aria-label={`${name.toUpperCase()} weight`} inputMode="decimal" value={draft.metrics[name].weight} disabled={!draft.metrics[name].include} onChange={event => metric(name, { weight: event.target.value })} /></td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <fieldset className="analysis-policy-fieldset"><legend>Applies to</legend>
       <label className="settings-checkbox"><input type="checkbox" checked={draft.engines.chromium} onChange={event => onChange({ ...draft, engines: { ...draft.engines, chromium: event.target.checked } })} /> Chromium</label>
       <label className="settings-checkbox"><input type="checkbox" checked={draft.engines.webkit} onChange={event => onChange({ ...draft, engines: { ...draft.engines, webkit: event.target.checked } })} /> WebKit</label>
       <label className="settings-field">Device profiles (comma separated; empty applies to all) <input className="settings-input" value={draft.deviceProfiles} onChange={event => onChange({ ...draft, deviceProfiles: event.target.value })} /></label>
-      <p className="run-report-muted">With no engine selected, the policy applies to every engine.</p>
+      <p className="analysis-policy-note">With no engine selected, the policy applies to every engine.</p>
     </fieldset>
-    <fieldset><legend>Baseline comparison (root-cause analysis)</legend>
-      <label className="settings-field">Baseline <select className="settings-input" value={draft.baselineMode} onChange={event => onChange({ ...draft, baselineMode: event.target.value as BrowserPolicyDraft['baselineMode'] })}>
+    <fieldset className="analysis-policy-fieldset"><legend>Baseline comparison (root-cause analysis)</legend>
+      <label className="settings-field">Baseline <select className="settings-select" value={draft.baselineMode} onChange={event => onChange({ ...draft, baselineMode: event.target.value as BrowserPolicyDraft['baselineMode'] })}>
         <option value="latest_compatible">The analysis baseline run</option>
         <option value="pinned_run">One pinned run</option>
         <option value="none">No baseline comparison</option>
       </select></label>
       {draft.baselineMode === 'pinned_run' && <label className="settings-field">Pinned run ID <input className="settings-input" value={draft.baselineRunId} maxLength={128} onChange={event => onChange({ ...draft, baselineRunId: event.target.value })} /></label>}
-      <p className="run-report-muted">Effect floors only raise the defaults (50 ms and 10% for timings, 0.02 for CLS).</p>
+      <p className="analysis-policy-note">Effect floors only raise the defaults (50 ms and 10% for timings, 0.02 for CLS).</p>
       <label className="settings-field">Timing floor (ms) <input className="settings-input" inputMode="decimal" value={draft.floorTimingMs} onChange={event => onChange({ ...draft, floorTimingMs: event.target.value })} /></label>
       <label className="settings-field">Relative timing floor (fraction, 0.1–10) <input className="settings-input" inputMode="decimal" value={draft.floorTimingRelative} onChange={event => onChange({ ...draft, floorTimingRelative: event.target.value })} /></label>
-      <p className="run-report-muted">Set a separate timing floor when a metric needs a larger minimum change. Leave it empty to use the overall timing floors. These settings apply independently of scoring weights.</p>
+      <p className="analysis-policy-note">Set a separate timing floor when a metric needs a larger minimum change. Leave it empty to use the overall timing floors. These settings apply independently of scoring weights.</p>
       {BROWSER_TIMING_METRICS.map(name => <label key={name} className="settings-field">{METRIC_LABELS[name].label} floor ({METRIC_LABELS[name].unit}) <input className="settings-input" inputMode="decimal" value={draft.floorTimingByMetricMs[name]} onChange={event => onChange({ ...draft, floorTimingByMetricMs: { ...draft.floorTimingByMetricMs, [name]: event.target.value } })} /></label>)}
       <label className="settings-field">CLS floor <input className="settings-input" inputMode="decimal" value={draft.floorCls} onChange={event => onChange({ ...draft, floorCls: event.target.value })} /></label>
     </fieldset>
@@ -289,37 +296,41 @@ function JourneyPolicyFields({ draft, scriptSteps, onChange }: { draft: JourneyP
   }
   return <>
     <label className="settings-checkbox"><input type="checkbox" checked={draft.stepRiskEnabled} onChange={event => onChange({ ...draft, stepRiskEnabled: event.target.checked })} /> Report the step-risk index</label>
-    <table className="tx-table" aria-label="Journeys">
-      <thead><tr><th scope="col">ID</th><th scope="col">Name</th><th scope="col">Starts at</th><th scope="col">Succeeds at</th><th scope="col">Weight</th><th scope="col"><span className="sr-only">Remove</span></th></tr></thead>
-      <tbody>{draft.journeys.map((journey, index) => <tr key={index}>
-        <td><input className="settings-input" aria-label={`Journey ${index + 1} ID`} value={journey.id} onChange={event => update(index, { id: event.target.value })} /></td>
-        <td><input className="settings-input" aria-label={`Journey ${index + 1} name`} value={journey.name} onChange={event => update(index, { name: event.target.value })} /></td>
-        <td>
-          <select className="settings-input" aria-label={`Journey ${index + 1} start kind`} value={journey.startKind} onChange={event => update(index, { startKind: event.target.value as 'transaction' | 'action' })}><option value="transaction">Transaction</option><option value="action">Action</option></select>
-          <input className="settings-input" aria-label={`Journey ${index + 1} start`} value={journey.start} onChange={event => update(index, { start: event.target.value })} />
-          <input className="settings-input" aria-label={`Journey ${index + 1} start step path`} placeholder="Step path (optional, e.g. actions[0])" value={journey.startStepPath || ''} onChange={event => update(index, { startStepPath: event.target.value, startStructureSha256: '' })} />
-          {scriptSteps.length > 0 && <select className="settings-input" aria-label={`Pick journey ${index + 1} start step from script`} value="" onChange={event => applyPickedStep(index, 'start', event.target.value)}>
-            <option value="">Pick step from script…</option>
-            {scriptSteps.map(script => <optgroup key={script.script_id} label={script.script_name || script.script_id}>
-              {script.steps.map(step => <option key={`${script.script_id}:${step.kind}:${step.step_path}`} value={`${script.script_id}\n${step.step_path}\n${step.kind}`}>{step.step_path} — {step.kind}: {step.name}</option>)}
-            </optgroup>)}
-          </select>}
-        </td>
-        <td>
-          <select className="settings-input" aria-label={`Journey ${index + 1} success kind`} value={journey.successKind} onChange={event => update(index, { successKind: event.target.value as 'transaction' | 'action' })}><option value="transaction">Transaction</option><option value="action">Action</option></select>
-          <input className="settings-input" aria-label={`Journey ${index + 1} success`} value={journey.success} onChange={event => update(index, { success: event.target.value })} />
-          <input className="settings-input" aria-label={`Journey ${index + 1} success step path`} placeholder="Step path (optional, e.g. actions[0])" value={journey.successStepPath || ''} onChange={event => update(index, { successStepPath: event.target.value, successStructureSha256: '' })} />
-          {scriptSteps.length > 0 && <select className="settings-input" aria-label={`Pick journey ${index + 1} success step from script`} value="" onChange={event => applyPickedStep(index, 'success', event.target.value)}>
-            <option value="">Pick step from script…</option>
-            {scriptSteps.map(script => <optgroup key={script.script_id} label={script.script_name || script.script_id}>
-              {script.steps.map(step => <option key={`${script.script_id}:${step.kind}:${step.step_path}`} value={`${script.script_id}\n${step.step_path}\n${step.kind}`}>{step.step_path} — {step.kind}: {step.name}</option>)}
-            </optgroup>)}
-          </select>}
-        </td>
-        <td><input className="settings-input" aria-label={`Journey ${index + 1} weight`} inputMode="decimal" value={journey.weight} onChange={event => update(index, { weight: event.target.value })} /></td>
-        <td><button type="button" className="btn btn-ghost btn-sm" disabled={draft.journeys.length === 1} onClick={() => onChange({ ...draft, journeys: draft.journeys.filter((_, current) => current !== index) })}>Remove</button></td>
-      </tr>)}</tbody>
-    </table>
-    <button type="button" className="btn btn-secondary btn-sm" disabled={draft.journeys.length >= 64} onClick={() => onChange({ ...draft, journeys: [...draft.journeys, emptyJourney(draft.journeys.length)] })}>Add journey</button>
+    <div className="analysis-policy-table-wrap" tabIndex={0} role="region" aria-label="Journeys">
+      <table className="analysis-policy-table" aria-label="Journeys">
+        <thead><tr><th scope="col">ID</th><th scope="col">Name</th><th scope="col">Starts at</th><th scope="col">Succeeds at</th><th scope="col">Weight</th><th scope="col"><span className="sr-only">Remove</span></th></tr></thead>
+        <tbody>{draft.journeys.map((journey, index) => <tr key={index}>
+          <td><input className="settings-input" aria-label={`Journey ${index + 1} ID`} value={journey.id} onChange={event => update(index, { id: event.target.value })} /></td>
+          <td><input className="settings-input" aria-label={`Journey ${index + 1} name`} value={journey.name} onChange={event => update(index, { name: event.target.value })} /></td>
+          <td>
+            <select className="settings-select" aria-label={`Journey ${index + 1} start kind`} value={journey.startKind} onChange={event => update(index, { startKind: event.target.value as 'transaction' | 'action' })}><option value="transaction">Transaction</option><option value="action">Action</option></select>
+            <input className="settings-input" aria-label={`Journey ${index + 1} start`} value={journey.start} onChange={event => update(index, { start: event.target.value })} />
+            <input className="settings-input" aria-label={`Journey ${index + 1} start step path`} placeholder="Step path (optional, e.g. actions[0])" value={journey.startStepPath || ''} onChange={event => update(index, { startStepPath: event.target.value, startStructureSha256: '' })} />
+            {scriptSteps.length > 0 && <select className="settings-select" aria-label={`Pick journey ${index + 1} start step from script`} value="" onChange={event => applyPickedStep(index, 'start', event.target.value)}>
+              <option value="">Pick step from script…</option>
+              {scriptSteps.map(script => <optgroup key={script.script_id} label={script.script_name || script.script_id}>
+                {script.steps.map(step => <option key={`${script.script_id}:${step.kind}:${step.step_path}`} value={`${script.script_id}\n${step.step_path}\n${step.kind}`}>{step.step_path} — {step.kind}: {step.name}</option>)}
+              </optgroup>)}
+            </select>}
+          </td>
+          <td>
+            <select className="settings-select" aria-label={`Journey ${index + 1} success kind`} value={journey.successKind} onChange={event => update(index, { successKind: event.target.value as 'transaction' | 'action' })}><option value="transaction">Transaction</option><option value="action">Action</option></select>
+            <input className="settings-input" aria-label={`Journey ${index + 1} success`} value={journey.success} onChange={event => update(index, { success: event.target.value })} />
+            <input className="settings-input" aria-label={`Journey ${index + 1} success step path`} placeholder="Step path (optional, e.g. actions[0])" value={journey.successStepPath || ''} onChange={event => update(index, { successStepPath: event.target.value, successStructureSha256: '' })} />
+            {scriptSteps.length > 0 && <select className="settings-select" aria-label={`Pick journey ${index + 1} success step from script`} value="" onChange={event => applyPickedStep(index, 'success', event.target.value)}>
+              <option value="">Pick step from script…</option>
+              {scriptSteps.map(script => <optgroup key={script.script_id} label={script.script_name || script.script_id}>
+                {script.steps.map(step => <option key={`${script.script_id}:${step.kind}:${step.step_path}`} value={`${script.script_id}\n${step.step_path}\n${step.kind}`}>{step.step_path} — {step.kind}: {step.name}</option>)}
+              </optgroup>)}
+            </select>}
+          </td>
+          <td><input className="settings-input" aria-label={`Journey ${index + 1} weight`} inputMode="decimal" value={journey.weight} onChange={event => update(index, { weight: event.target.value })} /></td>
+          <td><button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove journey ${index + 1}`} disabled={draft.journeys.length === 1} onClick={() => onChange({ ...draft, journeys: draft.journeys.filter((_, current) => current !== index) })}>Remove</button></td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <div className="settings-inline-actions">
+      <button type="button" className="btn btn-secondary btn-sm" disabled={draft.journeys.length >= 64} onClick={() => onChange({ ...draft, journeys: [...draft.journeys, emptyJourney(draft.journeys.length)] })}>Add journey</button>
+    </div>
   </>
 }

@@ -244,4 +244,31 @@ describe("GitHubIntegrationPanel", () => {
       "authenticated dashboard is open in your system browser",
     );
   });
+
+  it("clears transient scopesDraft when external settings reset without blur", async () => {
+    const onChange = vi.fn();
+    await act(async () => {
+      root.render(<GitHubIntegrationPanel value={settings()} onChange={onChange} />);
+    });
+    await flushPromises();
+
+    const scopesInput = Array.from(container.querySelectorAll("label"))
+      .find((label) => label.textContent?.includes("Scopes (comma separated)"))!
+      .querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(scopesInput, "repo, ");
+      scopesInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(scopesInput.value).toBe("repo, ");
+
+    await act(async () => {
+      root.render(
+        <GitHubIntegrationPanel
+          value={settings({ scopes: ["workflow"] })}
+          onChange={onChange}
+        />,
+      );
+    });
+    expect(scopesInput.value).toBe("workflow");
+  });
 });

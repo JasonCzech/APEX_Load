@@ -266,7 +266,8 @@ describe('DomainDeploymentTargetCard', () => {
     expect(buttonByText('Clear constraint')?.disabled).toBe(true)
   })
 
-  it('clears the constraint on an already-configured domain', async () => {
+  it('clears the constraint on an already-configured domain after confirmation', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     deploymentTargetsApiMock.getDeploymentTarget.mockResolvedValue(
       target({ configured: true, provider: 'azure_aks', updated_at: '2026-08-06T02:00:00Z' }),
     )
@@ -278,8 +279,27 @@ describe('DomainDeploymentTargetCard', () => {
     })
     await flush()
 
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(deploymentTargetsApiMock.clearDeploymentTarget).toHaveBeenCalledWith('domain-1')
     expect(container.textContent).toContain('no longer constrained')
+    confirmSpy.mockRestore()
+  })
+
+  it('does not clear the constraint when confirmation is cancelled', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    deploymentTargetsApiMock.getDeploymentTarget.mockResolvedValue(
+      target({ configured: true, provider: 'azure_aks', updated_at: '2026-08-06T02:00:00Z' }),
+    )
+    await render()
+
+    await act(async () => {
+      buttonByText('Clear constraint')?.click()
+    })
+    await flush()
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(deploymentTargetsApiMock.clearDeploymentTarget).not.toHaveBeenCalled()
+    confirmSpy.mockRestore()
   })
 
   it('sends the concurrency token when editing a configured domain', async () => {
