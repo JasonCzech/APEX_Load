@@ -310,6 +310,45 @@ export function summarizeParameterSourceMerge(script: ScriptData): ParameterSour
   }
 }
 
+const DATA_TEMPLATE_PREFIX = /\{\{\s*data\./i
+const dataTemplateStringsCache = new WeakMap<object, readonly string[]>()
+
+function collectDataTemplateStringsUncached(value: unknown, out: string[]): void {
+  if (typeof value === 'string') {
+    if (DATA_TEMPLATE_PREFIX.test(value)) out.push(value)
+    return
+  }
+  if (!value || typeof value !== 'object') return
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    const serialized = JSON.stringify(value)
+    if (serialized && DATA_TEMPLATE_PREFIX.test(serialized)) out.push(serialized)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) collectDataTemplateStringsUncached(value[i], out)
+    return
+  }
+  const record = value as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    if (DATA_TEMPLATE_PREFIX.test(key)) out.push(key)
+    collectDataTemplateStringsUncached(record[key], out)
+  }
+}
+
+function collectDataTemplateStrings(value: unknown): readonly string[] {
+  if (value !== null && typeof value === 'object') {
+    const cached = dataTemplateStringsCache.get(value)
+    if (cached) return cached
+    const collected: string[] = []
+    collectDataTemplateStringsUncached(value, collected)
+    dataTemplateStringsCache.set(value, collected)
+    return collected
+  }
+  const collected: string[] = []
+  collectDataTemplateStringsUncached(value, collected)
+  return collected
+}
+
 function parameterSourceMergeIsLossless(
   script: ScriptData,
   candidates: ReturnType<typeof collectParameterSourceMergeCandidates>,
@@ -330,17 +369,18 @@ function parameterSourceMergeIsLossless(
     const usedColumns = new Set(sourceCandidates.map(candidate => candidate.columnIndex))
     if (usedColumns.size !== sourceCandidates[0].parsed.columns.length) return false
   }
-  const sourceNames = new Set(candidates.map(candidate => candidate.source.name).filter(Boolean))
-  const serialized = JSON.stringify({
-    config: script.config,
-    init: script.init,
-    actions: script.actions,
-    teardown: script.teardown,
-  })
-  return !Array.from(sourceNames).some(name => {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    return new RegExp(`\\{\\{\\s*data\\.${escaped}\\.`, 'i').test(serialized)
-  })
+  const sourceNames = Array.from(new Set(candidates.map(candidate => candidate.source.name).filter(Boolean)))
+  if (sourceNames.length === 0) return true
+  const patterns = sourceNames.map(name => new RegExp(`\\{\\{\\s*data\\.${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.`, 'i'))
+  const hasMatch = (strings: readonly string[]) => strings.some(text => patterns.some(pattern => pattern.test(text)))
+  if (script.config && hasMatch(collectDataTemplateStrings(script.config))) return false
+  for (const list of [script.init, script.actions, script.teardown]) {
+    if (!list) continue
+    for (let i = 0; i < list.length; i++) {
+      if (hasMatch(collectDataTemplateStrings(list[i]))) return false
+    }
+  }
+  return true
 }
 
 export function buildMergedParameterSourceScript(script: ScriptData): ParameterSourceMergeResult | null {

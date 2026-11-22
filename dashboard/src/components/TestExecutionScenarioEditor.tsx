@@ -8,6 +8,7 @@ import { dialogBackdropProps } from './dialogBackdropProps'
 import { buildScenarioDraftFromTest } from './scenarioDraftUtils'
 import { describeValidationContextChanges, scenarioValidationContextChanges } from './scriptAuthoringSession'
 import DialogLayer from './ux/DialogLayer'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
 import Notice from './ux/Notice'
 
@@ -213,22 +214,24 @@ export default function TestExecutionScenarioEditor({ open, test, onClose, onSel
           <button type="button" className="btn btn-sm btn-secondary" onClick={() => void recheckScenarioValidation()}>Recheck validation</button>
         </div>
       )}
-      <Suspense fallback={<LoadingState what="scenario editor" />}>
-        <CreateTestModal
-          mode="revise-queued-run"
-          projectId={owningProjectId}
-          scripts={scriptsLoad.scripts}
-          initialScenario={initialScenario}
-          profileManaged={test.traffic_profile?.runtime_target === 'tps' && Boolean(test.traffic_profile.mappings?.length)}
-          onClose={onClose}
-          onCreated={(createdTest) => {
-            if (createdTest?.id) {
-              onSelectTest(createdTest.id)
-            }
-            onClose()
-          }}
-        />
-      </Suspense>
+      <LazyLoadBoundary dialog title="The scenario editor dialog could not be loaded." onDismiss={onClose}>
+        <Suspense fallback={<LoadingState what="scenario editor" />}>
+          <CreateTestModal
+            mode="revise-queued-run"
+            projectId={owningProjectId}
+            scripts={scriptsLoad.scripts}
+            initialScenario={initialScenario}
+            profileManaged={test.traffic_profile?.runtime_target === 'tps' && Boolean(test.traffic_profile.mappings?.length)}
+            onClose={onClose}
+            onCreated={(createdTest) => {
+              if (createdTest?.id) {
+                onSelectTest(createdTest.id)
+              }
+              onClose()
+            }}
+          />
+        </Suspense>
+      </LazyLoadBoundary>
     </>
   )
 }

@@ -2895,7 +2895,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           )}
           {kind === 'wsdl' && (
             <label className="sample-import-field">
-              <span>SOAP Version</span>
+              <span>SOAP version</span>
               <select value={soapVersion} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setSoapVersion(event.target.value) }}>
                 <option value="1.1">SOAP 1.1</option>
                 <option value="1.2">SOAP 1.2</option>
@@ -3020,7 +3020,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 <button type="button" className="btn btn-secondary btn-sm" onClick={reinspectHARs} disabled={operationBusy || !file || projectScopeRequired} title="Conversion options changed since this review. Re-inspecting replaces the review.">Re-inspect HARs</button>
               )}
               {!savedResult && (
-                <div className="har-stage2-save" role="group" aria-label="Save reviewed draft">
+                <div className={`har-stage2-save${secretBindingRequirements.length === 0 ? ' script-import-review-actions' : ''}`} role="group" aria-label="Save reviewed draft">
                   {secretBindingRequirements.length > 0 ? (
                     <button type="button" className="btn btn-primary btn-sm" onClick={focusReviewSaveStep}>Choose credentials to save</button>
                   ) : (
@@ -3044,7 +3044,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             existingScripts={{ choices: saveChoices, labels: generatedScripts.map(script => script.name) }}
             batchControls={<> {kind === 'asyncapi' && generatedScripts.length > 1 && (
               <div className="sample-import-review-block">
-                <h4>Generated Scripts</h4>
+                <h4>Generated scripts</h4>
                 {generatedScripts.length > ASYNCAPI_SCRIPT_PAGE_SIZE && (
                   <nav className="sample-import-script-pagination" aria-label="Generated AsyncAPI script pages">
                     <button
@@ -3260,7 +3260,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 <h4>Replay Validation</h4>
                 <div className="sample-import-actions compact">
                   <button className="btn btn-secondary btn-sm" type="button" onClick={handleRunRecorderReplay} disabled={replayTask.pending || recorderReplayStatus === 'running'}>
-                    {replayTask.pending || recorderReplayStatus === 'running' ? 'Starting Replay…' : 'Run Replay Validation'}
+                    {replayTask.pending || recorderReplayStatus === 'running' ? 'Starting replay…' : 'Run Replay Validation'}
                   </button>
                   <label className="sample-toggle" title="Save the import as a draft even if replay has not passed yet.">
                     <input type="checkbox" checked={allowRecorderDraftSave} onChange={event => {

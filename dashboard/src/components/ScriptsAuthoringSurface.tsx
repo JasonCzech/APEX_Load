@@ -104,7 +104,7 @@ function createOptionsSurface(
       {hasRail ? (
         <div className={showRail ? `scripts-import-layout${rightRailCollapsed ? ' right-rail-collapsed' : ''}` : undefined}>
           {innerFieldset}
-          {showRail && <Suspense fallback={null}>{rightRail}</Suspense>}
+          {showRail && <LazyLoadBoundary title="The import companion panel could not be loaded."><Suspense fallback={null}>{rightRail}</Suspense></LazyLoadBoundary>}
         </div>
       ) : innerFieldset}
     </div>

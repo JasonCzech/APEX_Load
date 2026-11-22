@@ -1038,7 +1038,7 @@ describe('EnterpriseArchiveImport', () => {
     expect(javaCoverage?.textContent).toContain('Supported / External Runner Required')
     expect(javaCoverage?.textContent).toContain('Database: java.sql DriverManager/Connection/PreparedStatement')
     expect(javaCoverage?.textContent).toContain('Review: RMI, EJB, CORBA, SAP GUI Java, Jacada, Oracle NCA, Tuxedo')
-    expect(javaCoverage?.textContent).toContain('Supported / External Runner Required / Review Required')
+    expect(javaCoverage?.textContent).toContain('Supported / External Runner Required / Review required')
     expect(javaCoverage?.textContent).toContain('HTTP, JDBC, JMS, SOAP, and custom Java remain together')
     expect(javaCoverage?.textContent).toContain('java_vuser_persistent_lifecycle_v1')
     expect(javaCoverage?.textContent).toContain('java_vuser_session_frame_token_v1')

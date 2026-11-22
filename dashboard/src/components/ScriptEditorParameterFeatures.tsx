@@ -621,4 +621,7 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
   )
 }
 
+export { AuthorInsertDialog } from './AuthorInsertDialog'
+export { default as NativeServicesEditor } from './NativeServicesEditor'
+
 

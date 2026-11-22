@@ -477,7 +477,7 @@ export function GrpcActionFields({
           )}
           {(action.type === 'grpc_unary' || action.type === 'grpc_server_stream') && (
             <label className="full-width">
-              <span>Request Body</span>
+              <span>Request body</span>
               <ActionBodyTextarea
                 onChange={value => onUpdate(index, 'body', value)}
                 onContextMenu={onSelectionMenu}
@@ -904,7 +904,7 @@ export function HttpActionFields({
           </div>
           <div className="form-grid">
             <label>
-              <span>Body Representation</span>
+              <span>Body representation</span>
               <select
                 value={bodyEncodingSelection}
                 onChange={event => onUpdate(index, 'body_encoding', event.target.value || undefined)}

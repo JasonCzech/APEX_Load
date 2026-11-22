@@ -1,0 +1,1 @@
+.code-line-wrap-toggle[aria-pressed=true]{border-color:color-mix(in srgb, var(--accent) 45%, var(--border));background:var(--accent-soft);color:var(--accent-text)}

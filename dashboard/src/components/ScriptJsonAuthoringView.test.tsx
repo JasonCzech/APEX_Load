@@ -87,7 +87,7 @@ it('unlocks direct JSON editing in a single click on Edit in Full Script JSON wh
 
   // Return to Selected Action JSON, then click "Edit in Full Script JSON" for 1-click unlock.
   const scopeSelectedBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.script-json-scope-toggle button'))
-    .find(button => button.textContent === 'Selected Action')!
+    .find(button => button.textContent === 'Selected action')!
   await act(async () => { scopeSelectedBtn.click() })
   expect(showFull).toBe(false)
 

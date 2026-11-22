@@ -2733,7 +2733,7 @@ describe('ProtocolAssetImport', () => {
     expect(container.textContent).toContain('request reply')
     expect(container.textContent).toContain('correlations')
     expect(container.textContent).toContain('mqtt sensor update')
-    expect(container.textContent).toContain('Generated Scripts')
+    expect(container.textContent).toContain('Generated scripts')
     expect(container.textContent).toContain('kafka · Orders Kafka')
     expect(container.textContent).toContain('jms-solace · Orders JMS')
     // The review opens on one canonical group; All sections lists every configured setting.
@@ -4799,7 +4799,7 @@ describe('ProtocolAssetImport', () => {
     })
 
     expect(container.textContent).toContain('WSDL / SOAP')
-    expect(container.textContent).toContain('SOAP Version')
+    expect(container.textContent).toContain('SOAP version')
 
     const soapVersionSelect = container.querySelector('select') as HTMLSelectElement | null
     expect(soapVersionSelect).toBeTruthy()
@@ -5577,6 +5577,8 @@ describe('ProtocolAssetImport', () => {
       expect(toolbar.getAttribute('aria-label')).toBe('Import review toolbar')
       expect(toolbar.querySelector('input[aria-label="Reviewed script name"]')).not.toBeNull()
       expect(Array.from(toolbar.querySelectorAll('button')).map(button => button.textContent)).toEqual(['Salesforce-aware HTTP (Recommended)', 'Generic HAR', 'Save draft'])
+      expect(container.querySelectorAll('.script-import-review-actions')).toHaveLength(1)
+      expect(toolbar.querySelector('.har-stage2-save')?.classList.contains('script-import-review-actions')).toBe(true)
       await act(async () => { Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save draft')!.click() })
       await flushPromises()
       expect(apiMock.commitGenericImportBatch).toHaveBeenCalledTimes(1)
@@ -5589,6 +5591,8 @@ describe('ProtocolAssetImport', () => {
       await inspect()
       const toolbar = container.querySelector<HTMLElement>('.har-stage2-toolbar')!
       expect(Array.from(toolbar.querySelectorAll('button')).some(button => button.textContent === 'Save draft')).toBe(false)
+      expect(toolbar.querySelector('.har-stage2-save')?.classList.contains('script-import-review-actions')).toBe(false)
+      expect(container.querySelectorAll('.script-import-review-actions')).toHaveLength(1)
       await act(async () => { Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Choose credentials to save')!.click() })
       expect(document.activeElement?.classList.contains('script-import-review-header')).toBe(true)
     })

@@ -107,7 +107,7 @@ export default function TestExecutionInputsCard({ testId, status, canManage }: P
         </Suspense>
       </LazyLoadBoundary>
       {editing && (
-        <LazyLoadBoundary title="Run inputs editor could not be loaded.">
+        <LazyLoadBoundary dialog title="Run inputs editor could not be loaded." onDismiss={() => setEditing(false)}>
           <Suspense fallback={null}>
             <RunInputsDialog
               testId={testId}

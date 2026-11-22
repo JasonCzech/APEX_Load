@@ -371,6 +371,8 @@ export function ScriptReplayDebuggerView({
   const absoluteTargetCount = [...(script.init || []), ...(script.actions || []), ...(script.teardown || [])].filter(action => /^https?:\/\//i.test(action.target || "")).length
   const [inspectorRetryCount, setInspectorRetryCount] = useState(0)
   const [sessionVariablesResetVersion, setSessionVariablesResetVersion] = useState(0)
+  const [variableTimelineLimit, setVariableTimelineLimit] = useState(100)
+  const [problemRowsLimit, setProblemRowsLimit] = useState(100)
   const InspectorComponent = useMemo(
     () => (inspectorRetryCount === 0 ? RequestResponseInspector : lazy(() => import('./RequestResponseInspector'))),
     [inspectorRetryCount],
@@ -1225,7 +1227,7 @@ export function ScriptReplayDebuggerView({
                             {replayVariableTimeline.length > 0 && (
                               <div className="replay-variable-timeline">
                                 <h4>Variable Timeline</h4>
-                                {replayVariableTimeline.map(item => (
+                                {replayVariableTimeline.slice(0, variableTimelineLimit).map(item => (
                                   <button
                                     key={item.key}
                                     type="button"
@@ -1241,6 +1243,15 @@ export function ScriptReplayDebuggerView({
                                     <small>{item.previous ?? 'unset'} {'→'} {item.next}</small>
                                   </button>
                                 ))}
+                                {replayVariableTimeline.length > variableTimelineLimit && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-ghost"
+                                    onClick={() => setVariableTimelineLimit(limit => limit + 100)}
+                                  >
+                                    Show next {Math.min(100, replayVariableTimeline.length - variableTimelineLimit)} variable updates ({replayVariableTimeline.length - variableTimelineLimit} remaining)
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -1517,7 +1528,7 @@ export function ScriptReplayDebuggerView({
                               <strong>{issue.message}</strong>
                             </div>
                           ))}
-                          {actionProblemRows.map(({ issue, row }) => (
+                          {actionProblemRows.slice(0, problemRowsLimit).map(({ issue, row }) => (
                             <button
                               key={issue.id}
                               type="button"
@@ -1531,6 +1542,15 @@ export function ScriptReplayDebuggerView({
                               <small>{row.action.name ? issue.message : ''}</small>
                             </button>
                           ))}
+                          {actionProblemRows.length > problemRowsLimit && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => setProblemRowsLimit(limit => limit + 100)}
+                            >
+                              Show next {Math.min(100, actionProblemRows.length - problemRowsLimit)} action problems ({actionProblemRows.length - problemRowsLimit} remaining)
+                            </button>
+                          )}
                           {additionalIssues
                             .filter(issue => issue.id !== 'json-parse-error' && issue.id !== 'current-error' && !issue.id.startsWith('runtime-warning-') && !replayBlockers.some(blocker => blocker.id === issue.id))
                             .map(issue => {

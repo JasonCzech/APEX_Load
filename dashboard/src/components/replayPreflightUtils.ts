@@ -27,6 +27,41 @@ export function templateVariableNames(text: string): Set<string> {
   }
   return names
 }
+
+const actionTemplateVariableNamesCache = new WeakMap<object, ReadonlySet<string>>()
+
+function collectTemplateVariableNames(value: unknown, names: Set<string>): void {
+  if (typeof value === 'string') {
+    if (!value.includes('{{')) return
+    for (const match of value.matchAll(REPLAY_TEMPLATE_REF_PATTERN)) {
+      if (match[1] !== 'secret') names.add(match[2])
+    }
+    return
+  }
+  if (!value || typeof value !== 'object') return
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) collectTemplateVariableNames(value[i], names)
+    return
+  }
+  const record = value as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    if (key.includes('{{')) collectTemplateVariableNames(key, names)
+    collectTemplateVariableNames(record[key], names)
+  }
+}
+
+/**
+ * Extracts template variable names across `action` without full JSON serialization,
+ * memoized per action object identity for multi-thousand-step scripts.
+ */
+export function actionTemplateVariableNames(action: ScriptActionDefinition): ReadonlySet<string> {
+  const cached = actionTemplateVariableNamesCache.get(action)
+  if (cached) return cached
+  const names = new Set<string>()
+  collectTemplateVariableNames(action, names)
+  actionTemplateVariableNamesCache.set(action, names)
+  return names
+}
 const REPLAY_PREFLIGHT_MAX_CONTROL_DEPTH = 32
 const REPLAY_REVIEW_GATE_MAX_CONTROL_DEPTH = 64
 const DEDICATED_PROJECT_SECRET_FIELDS = new Set([
@@ -238,19 +273,25 @@ export function replayReviewGateIssues(script: ScriptDefinition, { enforceBrowse
   return issues.sort()
 }
 
+const controlShellActionCache = new WeakMap<ScriptActionDefinition, ScriptActionDefinition>()
+
 function controlShellAction(action: ScriptActionDefinition): ScriptActionDefinition {
   if (!action.control) return action
-  return {
+  const cached = controlShellActionCache.get(action)
+  if (cached) return cached
+  const shell: ScriptActionDefinition = {
     ...action,
     control: {
       condition: action.control.condition,
       count: action.control.count,
       max_iterations: action.control.max_iterations,
-	  for_each: action.control.for_each,
-	  do_while: action.control.do_while,
-	  cases: action.control.cases?.map(switchCase => ({ condition: switchCase.condition, steps: [] })),
+      for_each: action.control.for_each,
+      do_while: action.control.do_while,
+      cases: action.control.cases?.map(switchCase => ({ condition: switchCase.condition, steps: [] })),
     },
   }
+  controlShellActionCache.set(action, shell)
+  return shell
 }
 
 function actionDefinitionCount(actions: ScriptActionDefinition[], depth: number): number {
@@ -306,19 +347,56 @@ function sortedValues(values: Set<string>): string[] {
   return Array.from(values).sort()
 }
 
-function collectTemplateRefs(value: unknown, kind: string): string[] {
-  const payload = JSON.stringify(value)
-  const refs = new Set<string>()
-  REPLAY_TEMPLATE_REF_PATTERN.lastIndex = 0
-  let match = REPLAY_TEMPLATE_REF_PATTERN.exec(payload)
-  while (match) {
+const templateRefsCache = new WeakMap<object, Map<string, readonly string[]>>()
+const dedicatedSecretRefsCache = new WeakMap<object, readonly string[]>()
+
+function extractTemplateRefsFromString(text: string, kind: string, refs: Set<string>): void {
+  if (!text.includes('{{')) return
+  for (const match of text.matchAll(REPLAY_TEMPLATE_REF_PATTERN)) {
     if (match[1] === kind && match[2]) {
       // A bound value reference needs the bound value (NAME:field), as the
       // controller's preflight lists it, not the secret's value.
       refs.add(kind === 'secret' ? canonicalProjectSecretName(match[3] ? `${match[2]}:${match[3]}` : match[2]) : match[2])
     }
-    match = REPLAY_TEMPLATE_REF_PATTERN.exec(payload)
   }
+}
+
+function collectTemplateRefsUncached(value: unknown, kind: string, refs: Set<string>): void {
+  if (typeof value === 'string') {
+    extractTemplateRefsFromString(value, kind, refs)
+    return
+  }
+  if (!value || typeof value !== 'object') return
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    extractTemplateRefsFromString(JSON.stringify(value) || '', kind, refs)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) collectTemplateRefsUncached(value[i], kind, refs)
+    return
+  }
+  const record = value as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    if (key.includes('{{')) extractTemplateRefsFromString(key, kind, refs)
+    collectTemplateRefsUncached(record[key], kind, refs)
+  }
+}
+
+function collectTemplateRefs(value: unknown, kind: string): readonly string[] {
+  if (value !== null && typeof value === 'object') {
+    const byKind = templateRefsCache.get(value)
+    const cached = byKind?.get(kind)
+    if (cached) return cached
+    const refs = new Set<string>()
+    collectTemplateRefsUncached(value, kind, refs)
+    const sorted = sortedValues(refs)
+    const map = byKind || new Map<string, readonly string[]>()
+    map.set(kind, sorted)
+    if (!byKind) templateRefsCache.set(value, map)
+    return sorted
+  }
+  const refs = new Set<string>()
+  collectTemplateRefsUncached(value, kind, refs)
   return sortedValues(refs)
 }
 
@@ -335,6 +413,26 @@ function collectDedicatedProjectSecretRefs(value: unknown, refs: Set<string>, ro
   }
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>
+    if (!root && !dedicatedField) {
+      const cached = dedicatedSecretRefsCache.get(record)
+      if (cached) {
+        cached.forEach(name => refs.add(name))
+        return
+      }
+      if (isReviewOnlyAction(record)) {
+        dedicatedSecretRefsCache.set(record, [])
+        return
+      }
+      const localRefs = new Set<string>()
+      Object.entries(record).forEach(([key, child]) => {
+        const normalizedKey = key.trim().toLowerCase()
+        collectDedicatedProjectSecretRefs(child, localRefs, false, DEDICATED_PROJECT_SECRET_FIELDS.has(normalizedKey))
+      })
+      const collected = Array.from(localRefs)
+      dedicatedSecretRefsCache.set(record, collected)
+      collected.forEach(name => refs.add(name))
+      return
+    }
     if (isReviewOnlyAction(record)) return
     Object.entries(record).forEach(([key, child]) => {
       const normalizedKey = key.trim().toLowerCase()

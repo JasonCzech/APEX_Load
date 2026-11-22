@@ -1220,7 +1220,7 @@ export default function TestExecution({
       )}
 
       {reportProfile && (
-        <LazyLoadBoundary title="The report composer could not be loaded.">
+        <LazyLoadBoundary dialog title="The report composer could not be loaded." onDismiss={() => setReportProfile(null)}>
           <Suspense fallback={<LoadingState what="report composer" />}>
             <ReportComposer
               testId={testId}

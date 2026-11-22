@@ -9,6 +9,7 @@ import {
   type SecretBindingSelection,
 } from '../../types/scriptImports'
 import { API_ORIGIN, apiFetch, request, trimTrailingSlash } from '../apiClient'
+import { canonicalImportURL, restoreImportAliases } from './importResponse'
 import {
   bridgeFetch,
   bridgeRequest,
@@ -390,28 +391,28 @@ export function useBrowserRecorderApi() {
 
   const previewBrowserRecordingConversion = useCallback(
     (id: string, req: BrowserRecorderConvertRequest = {}) =>
-      recorderRequest<RecorderImportResult>(`/browser-recorder/sessions/${id}/convert/preview`, {
+      recorderRequest<RecorderImportResult>(canonicalImportURL(`/browser-recorder/sessions/${id}/convert/preview`), {
         method: 'POST',
         body: JSON.stringify(req),
-      }),
+      }).then(restoreImportAliases),
     [recorderRequest],
   )
 
   const convertBrowserRecording = useCallback(
     (id: string, req: BrowserRecorderConvertRequest = {}) =>
       recorderRequest<BrowserRecorderConvertResponse>(
-        `/browser-recorder/sessions/${id}/convert`,
+        canonicalImportURL(`/browser-recorder/sessions/${id}/convert`),
         { method: 'POST', body: JSON.stringify(req) },
-      ),
+      ).then(restoreImportAliases),
     [recorderRequest],
   )
 
   const attestBridgedBrowserRecordingImport = useCallback(
     (scripts: RecorderImportResult['scripts'], projectId?: string) =>
-      request<RecorderImportResult>('/scripts/import/browser-recorder/attest', {
+      request<RecorderImportResult>(canonicalImportURL('/scripts/import/browser-recorder/attest'), {
         method: 'POST',
         body: JSON.stringify({ scripts, project_id: projectId }),
-      }),
+      }).then(restoreImportAliases),
     [],
   )
 

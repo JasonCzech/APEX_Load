@@ -302,15 +302,6 @@
   overflow: visible;
 }
 
-.source-map-approve-button {
-  min-height: 0;
-  height: auto;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
 .source-map-panels {
   display: flex;
   flex: 1 1 auto;
@@ -388,29 +379,6 @@
 .source-map-dsl {
   padding: 12px;
   white-space: pre-wrap;
-}
-
-.source-map-code-line {
-  display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
-  gap: 10px;
-  padding: 0 12px;
-}
-
-.source-map-code-line.highlighted {
-  background: var(--accent-soft);
-  color: var(--text-primary);
-}
-
-.source-map-line-number {
-  color: var(--text-muted);
-  text-align: right;
-  user-select: none;
-}
-
-.source-map-code-line code {
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .source-map-empty {
@@ -595,7 +563,7 @@
   .source-map-panel { flex: none; height: 360px; }
   .source-map-status-help { margin-left: 0; }
 }
-.source-map-filter-summary { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--text-secondary); flex-wrap: wrap; justify-content: space-between; }
+
 .with-navigator .source-map-table tbody tr.source-map-virtual-spacer { padding: 0; border: 0; gap: 0; }
 .source-map-review .lr-mapping-navigation button:disabled { display: none; }
 .mapping-review-details-dialog .source-map-selected-details {
@@ -613,7 +581,7 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(15, 23, 42, 0.55);
+  background: var(--modal-backdrop);
 }
 
 .source-map-modal-dialog {

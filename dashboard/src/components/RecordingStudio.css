@@ -656,12 +656,6 @@
   font-size: 14px;
 }
 
-.rec-session-count {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .rec-session-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1406,13 +1400,6 @@
 .rec-bridge-help code {
   color: var(--accent-text);
   font-family: 'SF Mono', 'Fira Code', monospace;
-}
-
-.rec-bridge-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .rec-bridge-status {

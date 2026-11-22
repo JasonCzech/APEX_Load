@@ -283,20 +283,74 @@ function cloneActionForInsertion(action: ScriptActionDefinition, phase?: 'init' 
   }
 }
 
+interface ActionRepairSummary {
+  dataRefs: ReadonlyArray<readonly [string, string]>
+  missingAssertions: boolean
+  tokenLiterals: boolean
+  missingBrowserWaits: boolean
+  unstableBrowserSelector: boolean
+}
+
+const actionRepairSummaryCache = new WeakMap<ScriptActionDefinition, ActionRepairSummary>()
+
+function summarizeActionForRepair(action: ScriptActionDefinition): ActionRepairSummary {
+  const cached = actionRepairSummaryCache.get(action)
+  if (cached) return cached
+  const dataRefs: Array<readonly [string, string]> = []
+  for (const value of collectActionStrings(action)) {
+    for (const match of value.matchAll(DATA_TOKEN)) {
+      const sourceName = match[1] || ''
+      const columnName = match[2] || ''
+      if (sourceName) dataRefs.push([sourceName, columnName])
+    }
+  }
+  const missingAssertions = isHttpLikeAction(action) && (!action.assertions || action.assertions.length === 0)
+  let tokenLiterals = false
+  for (const [key, value] of Object.entries(action.headers || {})) {
+    const text = String(value || '')
+    if ((TOKENISH_KEY.test(key) && text.trim() && !text.includes('{{')) || (/^Bearer\s+\S+/i.test(text) && !text.includes('{{'))) {
+      tokenLiterals = true
+      break
+    }
+  }
+  if (!tokenLiterals && action.header_list) {
+    for (const header of action.header_list) {
+      const text = String(header.value || '')
+      if ((TOKENISH_KEY.test(header.name) && text.trim() && !text.includes('{{')) || (/^Bearer\s+\S+/i.test(text) && !text.includes('{{'))) {
+        tokenLiterals = true
+        break
+      }
+    }
+  }
+  if (!tokenLiterals && action.body) {
+    tokenLiterals = hasHardCodedSensitiveJSONField(action.body)
+  }
+  const actionType = action.type || ''
+  const missingBrowserWaits = actionType.startsWith('browser_')
+    && (actionType === 'browser_click' || actionType === 'browser_fill' || actionType === 'browser_navigate')
+    && !action.wait_for
+  const unstableBrowserSelector = actionType.startsWith('browser_') && isUnstableSelector(action.selector || action.target)
+  const summary: ActionRepairSummary = {
+    dataRefs,
+    missingAssertions,
+    tokenLiterals,
+    missingBrowserWaits,
+    unstableBrowserSelector,
+  }
+  actionRepairSummaryCache.set(action, summary)
+  return summary
+}
+
 function collectMissingDataReferences(script: ScriptDefinition): Map<string, Set<string>> {
   const knownSources = normalizedNames(script.data_sources || [])
   const missing = new Map<string, Set<string>>()
 
   scriptActionEntries(script).forEach(({ action }) => {
-    collectActionStrings(action).forEach(value => {
-      for (const match of value.matchAll(DATA_TOKEN)) {
-        const sourceName = match[1] || ''
-        const columnName = match[2] || ''
-        if (!sourceName || knownSources.has(normalizeTokenName(sourceName))) continue
-        if (!missing.has(sourceName)) missing.set(sourceName, new Set())
-        if (columnName) missing.get(sourceName)?.add(columnName)
-      }
-    })
+    for (const [sourceName, columnName] of summarizeActionForRepair(action).dataRefs) {
+      if (knownSources.has(normalizeTokenName(sourceName))) continue
+      if (!missing.has(sourceName)) missing.set(sourceName, new Set())
+      if (columnName) missing.get(sourceName)?.add(columnName)
+    }
   })
 
   return missing
@@ -306,7 +360,7 @@ function isHttpLikeAction(action: ScriptActionDefinition): boolean {
   return Boolean(action.method || ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'request'].includes(action.type))
 }
 
-function isUnstableSelector(selector?: string): boolean {
+export function isUnstableSelector(selector?: string): boolean {
   const value = selector?.trim()
   if (!value) return false
   return /nth-child|nth-of-type|>\s*[^>]+>|#[a-z]+_[a-z0-9]{8,}|#[a-z]+-\d{5,}/i.test(value)
@@ -322,23 +376,43 @@ function sanitizeRepairName(value: string, fallback: string): string {
   return normalized || fallback
 }
 
+interface RelativeAuthoringIssue {
+  idSuffix: string
+  severity: AuthoringIssueSeverity
+  message: string
+  stepPath?: string[]
+}
+
+interface ActionTemplateTokenRef {
+  kind: 'param' | 'data'
+  rawName: string
+  normalized: string
+}
+
+interface CachedActionIssueFacts {
+  catalog: ReturnType<typeof getCachedDslActionCatalog>
+  intrinsicIssues: RelativeAuthoringIssue[]
+  tokenRefs: ActionTemplateTokenRef[]
+}
+
+const actionIssueFactsCache = new WeakMap<ScriptActionDefinition, CachedActionIssueFacts>()
+
 // collectControlFlowIssues mirrors the server control-flow rules (validate.go):
 // a control_loop needs a positive count, a condition, or a for_each source; a
 // control_if needs then-steps or else-steps, while control_switch requires
 // ordered, conditioned, non-empty cases. Nested control blocks are checked
 // recursively and reported against the enclosing top-level action.
-function collectControlFlowIssues(action: ScriptActionDefinition, phase: AuthoringIssuePhase, actionIndex: number, issues: AuthoringIssue[]): void {
+function collectRelativeControlFlowIssues(action: ScriptActionDefinition, issues: RelativeAuthoringIssue[]): void {
   const conditionPresent = (condition?: ScriptCondition): boolean =>
     !!condition && (!!(condition.expr || '').trim() || !!(condition.left || '').trim())
-  const phasePrefix = actionIssuePhasePrefix(phase)
 
   const recurse = (node: ScriptActionDefinition, pathKey: string, pathLabel: string, stepPath: string[] = []): void => {
-    const emit = (issue: AuthoringIssue) => pushIssue(issues, { ...issue, ...(stepPath.length ? { stepPath } : {}) })
-    if (stepPath.length > 32) { emit({ id: `${phasePrefix}:${actionIndex}:depth`, severity: 'error', phase, actionIndex, message: 'Control nesting exceeds the authoring limit of 32 levels.' }); return }
+    const emit = (issue: RelativeAuthoringIssue) => issues.push({ ...issue, ...(stepPath.length ? { stepPath } : {}) })
+    if (stepPath.length > 32) { emit({ idSuffix: 'depth', severity: 'error', message: 'Control nesting exceeds the authoring limit of 32 levels.' }); return }
     if (stepPath.length) {
-      if (!node.name?.trim()) emit({ id: `${phasePrefix}:${actionIndex}:${pathKey}:name`, severity: 'error', phase, actionIndex, message: 'Action name is required.' })
-      if (actionNeedsExplicitTarget(node) && !node.target?.trim()) emit({ id: `${phasePrefix}:${actionIndex}:${pathKey}:target`, severity: 'error', phase, actionIndex, message: 'Action target is required for this protocol step.' })
-      if (browserActionMissingLocator(node)) emit({ id: `${phasePrefix}:${actionIndex}:${pathKey}:selector`, severity: 'error', phase, actionIndex, message: browserLocatorIssueMessage(node.type || '') })
+      if (!node.name?.trim()) emit({ idSuffix: `${pathKey}:name`, severity: 'error', message: 'Action name is required.' })
+      if (actionNeedsExplicitTarget(node) && !node.target?.trim()) emit({ idSuffix: `${pathKey}:target`, severity: 'error', message: 'Action target is required for this protocol step.' })
+      if (browserActionMissingLocator(node)) emit({ idSuffix: `${pathKey}:selector`, severity: 'error', message: browserLocatorIssueMessage(node.type || '') })
     }
     const control = node.control || {}
     if (node.type === 'control_loop') {
@@ -346,19 +420,15 @@ function collectControlFlowIssues(action: ScriptActionDefinition, phase: Authori
       const hasCount = (control.count ?? 0) > 0
       if (!hasForEachSource && !hasCount && !conditionPresent(control.condition)) {
         emit({
-          id: `${phasePrefix}:${actionIndex}:control:${pathKey}:loop-mode`,
+          idSuffix: `control:${pathKey}:loop-mode`,
           severity: 'error',
-          phase,
-          actionIndex,
           message: `${pathLabel}control_loop needs a count, a condition, or a for-each data source.`,
         })
       }
       if (control.for_each && !(control.for_each.source || '').trim()) {
         emit({
-          id: `${phasePrefix}:${actionIndex}:control:${pathKey}:foreach-source`,
+          idSuffix: `control:${pathKey}:foreach-source`,
           severity: 'error',
-          phase,
-          actionIndex,
           message: `${pathLabel}for-each loop requires a data source.`,
         })
       }
@@ -367,59 +437,57 @@ function collectControlFlowIssues(action: ScriptActionDefinition, phase: Authori
       const elseCount = (control.else || []).length
       if (stepCount === 0 && elseCount === 0) {
         emit({
-          id: `${phasePrefix}:${actionIndex}:control:${pathKey}:if-empty`,
+          idSuffix: `control:${pathKey}:if-empty`,
           severity: 'error',
-          phase,
-          actionIndex,
           message: `${pathLabel}control_if needs then-steps or else-steps.`,
         })
       }
-	} else if (node.type === 'control_switch') {
-		const cases = control.cases || []
-		if (cases.length === 0) {
-			emit({
-				id: `${phasePrefix}:${actionIndex}:control:${pathKey}:switch-empty`,
-				severity: 'error', phase, actionIndex,
-				message: `${pathLabel}control_switch needs at least one case.`,
-			})
-		}
-		cases.forEach((switchCase, caseIndex) => {
-			if (!conditionPresent(switchCase.condition)) {
-				emit({
-					id: `${phasePrefix}:${actionIndex}:control:${pathKey}:case-${caseIndex}-condition`,
-					severity: 'error', phase, actionIndex,
-					message: `${pathLabel}control_switch case ${caseIndex + 1} needs a condition.`,
-				})
-			}
-			if ((switchCase.steps || []).length === 0) {
-				emit({
-					id: `${phasePrefix}:${actionIndex}:control:${pathKey}:case-${caseIndex}-steps`,
-					severity: 'error', phase, actionIndex,
-					message: `${pathLabel}control_switch case ${caseIndex + 1} needs at least one step.`,
-				})
-			}
-		})
-	} else if (node.type === 'control_parallel') {
-		const branches = control.branches || []
-		if (branches.length < 2) {
-			emit({
-				id: `${phasePrefix}:${actionIndex}:control:${pathKey}:parallel-branches`,
-				severity: 'error', phase, actionIndex,
-				message: `${pathLabel}control_parallel needs at least two named branches.`,
-			})
-		}
-		const names = new Set<string>()
-		branches.forEach((branch, branchIndex) => {
-			const name = (branch.name || '').trim()
-			if (!name || names.has(name) || (branch.steps || []).length === 0) {
-				emit({
-					id: `${phasePrefix}:${actionIndex}:control:${pathKey}:parallel-${branchIndex}`,
-					severity: 'error', phase, actionIndex,
-					message: `${pathLabel}parallel branch ${branchIndex + 1} needs a unique name and at least one step.`,
-				})
-			}
-			names.add(name)
-		})
+    } else if (node.type === 'control_switch') {
+      const cases = control.cases || []
+      if (cases.length === 0) {
+        emit({
+          idSuffix: `control:${pathKey}:switch-empty`,
+          severity: 'error',
+          message: `${pathLabel}control_switch needs at least one case.`,
+        })
+      }
+      cases.forEach((switchCase, caseIndex) => {
+        if (!conditionPresent(switchCase.condition)) {
+          emit({
+            idSuffix: `control:${pathKey}:case-${caseIndex}-condition`,
+            severity: 'error',
+            message: `${pathLabel}control_switch case ${caseIndex + 1} needs a condition.`,
+          })
+        }
+        if ((switchCase.steps || []).length === 0) {
+          emit({
+            idSuffix: `control:${pathKey}:case-${caseIndex}-steps`,
+            severity: 'error',
+            message: `${pathLabel}control_switch case ${caseIndex + 1} needs at least one step.`,
+          })
+        }
+      })
+    } else if (node.type === 'control_parallel') {
+      const branches = control.branches || []
+      if (branches.length < 2) {
+        emit({
+          idSuffix: `control:${pathKey}:parallel-branches`,
+          severity: 'error',
+          message: `${pathLabel}control_parallel needs at least two named branches.`,
+        })
+      }
+      const names = new Set<string>()
+      branches.forEach((branch, branchIndex) => {
+        const name = (branch.name || '').trim()
+        if (!name || names.has(name) || (branch.steps || []).length === 0) {
+          emit({
+            idSuffix: `control:${pathKey}:parallel-${branchIndex}`,
+            severity: 'error',
+            message: `${pathLabel}parallel branch ${branchIndex + 1} needs a unique name and at least one step.`,
+          })
+        }
+        names.add(name)
+      })
     }
     const children: Array<{ action: ScriptActionDefinition; segment: string }> = [
       ...(control.steps || []).map((action, index) => ({ action, segment: `${node.type === 'control_loop' ? 'loop' : 'then'}[${index}]` })),
@@ -433,9 +501,81 @@ function collectControlFlowIssues(action: ScriptActionDefinition, phase: Authori
     })
   }
 
-	if (action.type === 'control_if' || action.type === 'control_switch' || action.type === 'control_loop' || action.type === 'control_parallel') {
+  if (action.type === 'control_if' || action.type === 'control_switch' || action.type === 'control_loop' || action.type === 'control_parallel') {
     recurse(action, '0', '')
   }
+}
+
+function getActionIssueFacts(action: ScriptActionDefinition): CachedActionIssueFacts {
+  const catalog = getCachedDslActionCatalog()
+  const cached = actionIssueFactsCache.get(action)
+  if (cached && cached.catalog === catalog) return cached
+
+  const intrinsicIssues: RelativeAuthoringIssue[] = []
+  const actionName = action.name || ''
+  const actionTarget = action.target || ''
+  const actionType = action.type || ''
+  if (!actionName.trim()) {
+    intrinsicIssues.push({
+      idSuffix: 'name',
+      severity: 'error',
+      message: 'Action name is required.',
+    })
+  }
+
+  if (actionNeedsExplicitTarget(action) && !actionTarget.trim()) {
+    intrinsicIssues.push({
+      idSuffix: 'target',
+      severity: 'error',
+      message: 'Action target is required for this protocol step.',
+    })
+  }
+
+  if (actionType === 'browser_fill' || actionType === 'browser_select') {
+    if (!String(action.value || '').trim()) {
+      intrinsicIssues.push({
+        idSuffix: 'value',
+        severity: 'warning',
+        message: `${actionType} is missing a value.`,
+      })
+    }
+  }
+
+  if (browserActionMissingLocator(action)) {
+    intrinsicIssues.push({
+      idSuffix: 'selector',
+      severity: 'error',
+      message: browserLocatorIssueMessage(actionType),
+    })
+  }
+
+  ;(action.extractors || []).forEach((extractor, extractorIndex) => {
+    if (!extractor.name.trim() || !extractor.expression.trim()) {
+      intrinsicIssues.push({
+        idSuffix: `extractor:${extractorIndex}`,
+        severity: 'warning',
+        message: `Extractor ${extractorIndex + 1} is missing a name or expression.`,
+      })
+    }
+  })
+
+  collectRelativeControlFlowIssues(action, intrinsicIssues)
+
+  const tokenRefs: ActionTemplateTokenRef[] = []
+  for (const value of collectActionStrings(action)) {
+    for (const match of value.matchAll(PARAM_TOKEN)) {
+      const rawName = match[1] || ''
+      tokenRefs.push({ kind: 'param', rawName, normalized: normalizeTokenName(rawName) })
+    }
+    for (const match of value.matchAll(DATA_TOKEN)) {
+      const rawName = match[1] || ''
+      tokenRefs.push({ kind: 'data', rawName, normalized: normalizeTokenName(rawName) })
+    }
+  }
+
+  const facts: CachedActionIssueFacts = { catalog, intrinsicIssues, tokenRefs }
+  actionIssueFactsCache.set(action, facts)
+  return facts
 }
 
 /** Mirrors the controller's protocolAllowsEmptyBaseURL contract. */
@@ -499,94 +639,49 @@ export function collectAuthoringIssues(script: ScriptDefinition): AuthoringIssue
   actionEntries.forEach(({ phase, actionIndex, action }) => {
     const normalizedName = normalizeTokenName(action.name || '')
     if (normalizedName) {
-      seenActionNames.set(normalizedName, [...(seenActionNames.get(normalizedName) || []), { phase, actionIndex, action }])
+      let existing = seenActionNames.get(normalizedName)
+      if (!existing) {
+        existing = []
+        seenActionNames.set(normalizedName, existing)
+      }
+      existing.push({ phase, actionIndex, action })
     }
   })
 
   actionEntries.forEach(({ phase, actionIndex, action }) => {
     const phasePrefix = actionIssuePhasePrefix(phase)
-    const actionName = action.name || ''
-    const actionTarget = action.target || ''
-    const actionType = action.type || ''
-    if (!actionName.trim()) {
+    const facts = getActionIssueFacts(action)
+
+    for (const item of facts.intrinsicIssues) {
       pushIssue(issues, {
-        id: `${phasePrefix}:${actionIndex}:name`,
-        severity: 'error',
+        id: `${phasePrefix}:${actionIndex}:${item.idSuffix}`,
+        severity: item.severity,
         phase,
         actionIndex,
-        message: 'Action name is required.',
+        message: item.message,
+        ...(item.stepPath ? { stepPath: item.stepPath } : {}),
       })
     }
 
-    if (actionNeedsExplicitTarget(action) && !actionTarget.trim()) {
-      pushIssue(issues, {
-        id: `${phasePrefix}:${actionIndex}:target`,
-        severity: 'error',
-        phase,
-        actionIndex,
-        message: 'Action target is required for this protocol step.',
-      })
-    }
-
-    if (actionType === 'browser_fill' || actionType === 'browser_select') {
-      if (!String(action.value || '').trim()) {
-        pushIssue(issues, {
-          id: `${phasePrefix}:${actionIndex}:value`,
-          severity: 'warning',
-          phase,
-          actionIndex,
-          message: `${actionType} is missing a value.`,
-        })
-      }
-    }
-
-    if (browserActionMissingLocator(action)) {
-      pushIssue(issues, {
-        id: `${phasePrefix}:${actionIndex}:selector`,
-        severity: 'error',
-        phase,
-        actionIndex,
-        message: browserLocatorIssueMessage(actionType),
-      })
-    }
-
-    ;(action.extractors || []).forEach((extractor, extractorIndex) => {
-      if (!extractor.name.trim() || !extractor.expression.trim()) {
-        pushIssue(issues, {
-          id: `${phasePrefix}:${actionIndex}:extractor:${extractorIndex}`,
-          severity: 'warning',
-          phase,
-          actionIndex,
-          message: `Extractor ${extractorIndex + 1} is missing a name or expression.`,
-        })
-      }
-    })
-
-    collectControlFlowIssues(action, phase, actionIndex, issues)
-
-    for (const value of collectActionStrings(action)) {
-      for (const match of value.matchAll(PARAM_TOKEN)) {
-        if (!parameterNames.has(normalizeTokenName(match[1] || ''))) {
+    for (const ref of facts.tokenRefs) {
+      if (ref.kind === 'param') {
+        if (!parameterNames.has(ref.normalized)) {
           pushIssue(issues, {
-            id: `${phasePrefix}:${actionIndex}:param:${match[1]}`,
+            id: `${phasePrefix}:${actionIndex}:param:${ref.rawName}`,
             severity: 'error',
             phase,
             actionIndex,
-            message: `Referenced parameter "${match[1]}" is not defined.`,
+            message: `Referenced parameter "${ref.rawName}" is not defined.`,
           })
         }
-      }
-
-      for (const match of value.matchAll(DATA_TOKEN)) {
-        if (!dataSources.has(normalizeTokenName(match[1] || ''))) {
-          pushIssue(issues, {
-            id: `${phasePrefix}:${actionIndex}:data:${match[1]}`,
-            severity: 'warning',
-            phase,
-            actionIndex,
-            message: `"${match[1]}" is not a data source of this script. Bind it in a scenario before running.`,
-          })
-        }
+      } else if (!dataSources.has(ref.normalized)) {
+        pushIssue(issues, {
+          id: `${phasePrefix}:${actionIndex}:data:${ref.rawName}`,
+          severity: 'warning',
+          phase,
+          actionIndex,
+          message: `"${ref.rawName}" is not a data source of this script. Bind it in a scenario before running.`,
+        })
       }
     }
   })
@@ -606,6 +701,40 @@ export function collectAuthoringIssues(script: ScriptDefinition): AuthoringIssue
   }
 
   return issues
+}
+
+/**
+ * Computes immediate validation issues for a single root action using the same
+ * rules as `collectAuthoringIssues`, keeping large-script typing responsive.
+ */
+export function collectSingleActionAuthoringIssues(
+  script: ScriptDefinition,
+  phase: AuthoringIssuePhase,
+  actionIndex: number,
+): AuthoringIssue[] {
+  const sourceList = phase === 'init'
+    ? (script.init || [])
+    : phase === 'teardown'
+      ? (script.teardown || [])
+      : (script.actions || [])
+  const action = sourceList[actionIndex]
+  if (!action) return []
+  const slice: ScriptDefinition = {
+    ...script,
+    init: phase === 'init' ? [action] : [],
+    actions: phase === 'action' ? [action] : [],
+    teardown: phase === 'teardown' ? [action] : [],
+  }
+  const phasePrefix = actionIssuePhasePrefix(phase)
+  const slicePrefix = `${phasePrefix}:0:`
+  const targetPrefix = `${phasePrefix}:${actionIndex}:`
+  return collectAuthoringIssues(slice).flatMap(issue => {
+    if (issue.phase !== phase || issue.actionIndex !== 0) return []
+    const rewrittenId = issue.id.startsWith(slicePrefix)
+      ? `${targetPrefix}${issue.id.slice(slicePrefix.length)}`
+      : issue.id
+    return [{ ...issue, id: rewrittenId, actionIndex }]
+  })
 }
 
 export function applyAuthoringComponentToScript(
@@ -949,22 +1078,18 @@ export function buildMigrationAssistantSuggestions(script: ScriptDefinition): Mi
 export function buildScriptRepairSuggestions(script: ScriptDefinition, issues: AuthoringIssue[] = collectAuthoringIssues(script)): ScriptRepairSuggestion[] {
   const suggestions: ScriptRepairSuggestion[] = []
   const hasMissingData = collectMissingDataReferences(script).size > 0 || issues.some(issue => issue.id.includes(':data:'))
-  const hasMissingAssertions = script.actions.some(action => isHttpLikeAction(action) && (!action.assertions || action.assertions.length === 0))
-  const hasTokenLiterals = script.actions.some(action => {
-    const headerValues = [
-      ...Object.entries(action.headers || {}),
-      ...(action.header_list || []).map(header => [header.name, header.value] as const),
-    ]
-    if (headerValues.some(([key, value]) => TOKENISH_KEY.test(key) && String(value || '').trim() && !String(value).includes('{{'))) return true
-    if (headerValues.some(([, value]) => /^Bearer\s+\S+/i.test(String(value || '')) && !String(value).includes('{{'))) return true
-    return hasHardCodedSensitiveJSONField(action.body || '')
-  })
-  const hasMissingBrowserWaits = script.actions.some(action =>
-    action.type.startsWith('browser_')
-    && (action.type === 'browser_click' || action.type === 'browser_fill' || action.type === 'browser_navigate')
-    && !action.wait_for,
-  )
-  const hasUnstableBrowserSelectors = script.actions.some(action => action.type.startsWith('browser_') && isUnstableSelector(action.selector || action.target))
+  let hasMissingAssertions = false
+  let hasTokenLiterals = false
+  let hasMissingBrowserWaits = false
+  let hasUnstableBrowserSelectors = false
+  for (const action of script.actions) {
+    const summary = summarizeActionForRepair(action)
+    if (summary.missingAssertions) hasMissingAssertions = true
+    if (summary.tokenLiterals) hasTokenLiterals = true
+    if (summary.missingBrowserWaits) hasMissingBrowserWaits = true
+    if (summary.unstableBrowserSelector) hasUnstableBrowserSelectors = true
+    if (hasMissingAssertions && hasTokenLiterals && hasMissingBrowserWaits && hasUnstableBrowserSelectors) break
+  }
 
   if (hasMissingData) {
     suggestions.push({

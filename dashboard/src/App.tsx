@@ -119,7 +119,6 @@ import {
   openImportFilesFromDisk,
 } from "./desktop/desktopFiles";
 import { useDesktopRoutePersistence } from "./desktop/useDesktopRoutePersistence";
-import AboutDialog from "./components/AboutDialog";
 import LazyLoadBoundary from "./components/LazyLoadBoundary";
 import type { DesktopQuickAction } from "./components/DesktopHome";
 import {
@@ -194,7 +193,7 @@ const TestHub = lazy(() => import("./components/TestHub"));
 const TestExecution = lazy(() => import("./components/TestExecution"));
 const RunReportPage = lazy(() => import("./components/RunReportPage"));
 import ActivityWarning from "./components/ActivityWarning";
-import DesktopStatusMenu from "./components/DesktopStatusMenu";
+const DesktopStatusMenu = lazy(() => import("./components/DesktopStatusMenu"));
 import LoadingState from "./components/ux/LoadingState";
 import { isLegacyApplicationId, isLegacyReleaseId } from "./utils/legacyPlacement";
 const ActivityPage = lazy(() => import("./components/ActivityPage"));
@@ -213,6 +212,7 @@ const SettingsPage = lazy(() => import("./components/SettingsPage"));
 const BrowserRecorderControlPanel = lazy(
   () => import("./components/BrowserRecorderControlPanel"),
 );
+const AboutDialog = lazy(() => import("./components/AboutDialog"));
 
 const getWailsDesktopBridge = getDesktopBridge;
 const NO_EFFECTIVE_ACCESS_RESOURCES: import("./types").DashboardAuthEffectiveAccessResource[] = [];
@@ -3580,9 +3580,11 @@ function AppShell({
         projectValue={scopedProjectContextValue}
         applicationValue={scopedApplicationContextValue}
       >
-        <Suspense fallback={<LoadingState what="page" />}>
-          <BrowserRecorderControlPanel sessionId={view.sessionId} folderId={view.folderId} standalone />
-        </Suspense>
+        <LazyLoadBoundary title="The recording control panel could not be loaded.">
+          <Suspense fallback={<LoadingState what="page" />}>
+            <BrowserRecorderControlPanel sessionId={view.sessionId} folderId={view.folderId} standalone />
+          </Suspense>
+        </LazyLoadBoundary>
       </ScopedAppContextProviders>
     );
   }
@@ -3761,12 +3763,16 @@ function AppShell({
                 </div>
               )}
               {showDesktopStatus && (
-                <DesktopStatusMenu
-                  status={desktopStatus}
-                  onOpenBrowser={desktopBridge?.OpenInBrowser ? () => void handleOpenDesktopBrowser() : undefined}
-                  onOpenLogs={desktopBridge?.OpenLogsFolder ? () => void desktopBridge.OpenLogsFolder?.() : undefined}
-                  onOpenAppData={desktopBridge?.OpenAppDataFolder ? () => void desktopBridge.OpenAppDataFolder?.() : undefined}
-                />
+                <LazyLoadBoundary title="The desktop status menu could not be loaded.">
+                  <Suspense fallback={null}>
+                    <DesktopStatusMenu
+                      status={desktopStatus}
+                      onOpenBrowser={desktopBridge?.OpenInBrowser ? () => void handleOpenDesktopBrowser() : undefined}
+                      onOpenLogs={desktopBridge?.OpenLogsFolder ? () => void desktopBridge.OpenLogsFolder?.() : undefined}
+                      onOpenAppData={desktopBridge?.OpenAppDataFolder ? () => void desktopBridge.OpenAppDataFolder?.() : undefined}
+                    />
+                  </Suspense>
+                </LazyLoadBoundary>
               )}
               {showTopbarClientDownloads && <ClientDownloadsMenu />}
               <DeploymentBanner />
@@ -4346,7 +4352,13 @@ function AppContent() {
           </ApplicationProvider>
         </ProjectProvider>
       </AuthGate>
-      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      {aboutOpen && (
+        <LazyLoadBoundary dialog title="The application version dialog could not be loaded." onDismiss={() => setAboutOpen(false)}>
+          <Suspense fallback={null}>
+            <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
     </>
   );
 }

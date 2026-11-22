@@ -1,6 +1,7 @@
 import DialogLayer from './ux/DialogLayer'
 import { ReplayExtractions } from './ReplayExtractions'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 
 import {
   BrowserReplayEvent,
@@ -286,6 +287,45 @@ export default function BrowserReplayDebugger({
     })
   }
 
+  const timelineListRef = useRef<HTMLDivElement | null>(null)
+  const [timelineHasViewport, setTimelineHasViewport] = useState(false)
+  const hasTimelineEvents = events.length > 0
+  useLayoutEffect(() => {
+    const element = timelineListRef.current
+    if (!element) {
+      setTimelineHasViewport(false)
+      return undefined
+    }
+    const updateViewport = () => {
+      const hasHeight = element.offsetHeight > 0
+      setTimelineHasViewport(prev => (prev === hasHeight ? prev : hasHeight))
+    }
+    updateViewport()
+    const cleanups: Array<() => void> = []
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateViewport)
+      observer.observe(element)
+      cleanups.push(() => observer.disconnect())
+    }
+    for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (ancestor instanceof HTMLDetailsElement) {
+        ancestor.addEventListener('toggle', updateViewport)
+        const target = ancestor
+        cleanups.push(() => target.removeEventListener('toggle', updateViewport))
+      }
+    }
+    return () => {
+      cleanups.forEach(cleanup => cleanup())
+    }
+  }, [hasTimelineEvents])
+  const virtualizeTimeline = events.length > 50 && timelineHasViewport
+  const timelineVirtualizer = useVirtualizer({
+    count: virtualizeTimeline ? events.length : 0,
+    getScrollElement: () => (virtualizeTimeline ? timelineListRef.current : null),
+    estimateSize: () => 56,
+    overscan: 6,
+  })
+
   return (
     <div className={`browser-debugger${mainVariant ? ' browser-debugger-main' : ''}`}>
       {mainVariant && (
@@ -311,7 +351,7 @@ export default function BrowserReplayDebugger({
         <div className="browser-debugger-state-strip">
           {currentAction && (
             <div className="browser-debugger-current-action">
-              <span>Selected Action</span>
+              <span>Selected action</span>
               <strong>{currentAction.action_name || `${currentAction.phase} ${currentAction.action_index + 1}`}</strong>
               <small>{currentAction.action_type} {currentAction.target || currentAction.selector || ''}</small>
             </div>
@@ -383,7 +423,7 @@ export default function BrowserReplayDebugger({
           <div className="browser-debugger-details">
             <div className="browser-debugger-details-header">
               <div>
-                <span className="browser-debugger-section-label">Selected Event</span>
+                <span className="browser-debugger-section-label">Selected event</span>
                 <strong>{selectedEvent ? eventLabel(selectedEvent, events.indexOf(selectedEvent)) : 'No event selected'}</strong>
               </div>
               <div className="browser-debugger-detail-actions">
@@ -424,8 +464,50 @@ export default function BrowserReplayDebugger({
                   <span className="browser-debugger-section-label">Action Timeline</span>
                   <strong>Network waterfall, console, screenshots, Core Web Vitals, and DOM snapshots</strong>
                 </div>
-                <div className="browser-debugger-timeline-list">
-                  {events.map((event, index) => {
+                <div className="browser-debugger-timeline-list" ref={timelineListRef}>
+                  {virtualizeTimeline ? (
+                    <div
+                      className="browser-debugger-timeline-virtual"
+                      style={{ height: `${timelineVirtualizer.getTotalSize()}px` }}
+                    >
+                      {timelineVirtualizer.getVirtualItems().map(virtualRow => {
+                        const index = virtualRow.index
+                        const event = events[index]
+                        if (!event) return null
+                        const metrics = eventClientMetrics(event)
+                        const sourceLabel = sourceStepLabel(event)
+                        return (
+                          <button
+                            key={`${event.phase}-${event.action_name}-${index}-timeline`}
+                            data-index={index}
+                            ref={timelineVirtualizer.measureElement}
+                            type="button"
+                            className={`browser-debugger-timeline-row ${(selectedEvent === event) ? 'active' : ''} ${event.success ? 'success' : 'error'}`}
+                            style={{
+                              position: 'absolute',
+                              top: 0,
+                              left: 0,
+                              width: '100%',
+                              transform: `translateY(${virtualRow.start}px)`,
+                            }}
+                            onClick={() => onSelectEvent?.(index)}
+                          >
+                            <span className="browser-debugger-timeline-index">{index + 1}</span>
+                            <span className="browser-debugger-timeline-action">
+                              <strong>{eventLabel(event, index)}</strong>
+                              <small>{sourceLabel || `${event.action_type} ${formatDuration(event.duration_ms)}`}</small>
+                              {sourceLabel && <small>{event.action_type} {formatDuration(event.duration_ms)}</small>}
+                            </span>
+                            <span>{timelineNetworkSummary(event)}</span>
+                            <span>{timelineConsoleSummary(event)}</span>
+                            <span>{timelineVitalsSummary(metrics)}</span>
+                            <span>{timelineSnapshotSummary(event)}</span>
+                            <span>{timelineDOMSummary(event)}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : events.map((event, index) => {
                     const metrics = eventClientMetrics(event)
                     const sourceLabel = sourceStepLabel(event)
                     return (
@@ -630,24 +712,11 @@ export default function BrowserReplayDebugger({
             )}
           </div>
 
-          <div className="browser-debugger-events">
-            {events.length === 0 ? (
+          {events.length === 0 && (
+            <div className="browser-debugger-events">
               <div className="browser-debugger-empty">No browser events streamed yet.</div>
-            ) : events.map((event, index) => (
-              <button
-                key={`${event.phase}-${event.action_name}-${index}`}
-                type="button"
-                className={`browser-debugger-event ${(selectedEvent === event) ? 'active' : ''} ${event.success ? 'success' : 'error'}`}
-                onClick={() => onSelectEvent?.(index)}
-              >
-                <span>{index + 1}</span>
-                <div>
-                  <strong>{eventLabel(event, index)}</strong>
-                  <small>{event.action_type} {event.target || event.selector || ''}</small>
-                </div>
-              </button>
-            ))}
-          </div>
+            </div>
+          )}
         </div>
       </div>
 

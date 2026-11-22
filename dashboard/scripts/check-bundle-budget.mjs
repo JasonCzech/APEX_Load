@@ -351,26 +351,28 @@ const mib = (value) => value * 1024 * 1024
 // stay inside their existing guards. Recalibrate only the aggregate CSS ceiling
 // to 1190 KiB raw / 221 KiB gzip (~1.16% headroom).
 //
-// 2026-11-21 Scripts UX (feat/scripts-ux stacked PRs after origin/main #407 and
-// #419-#423): measured totals are 11.22 MiB raw / 3.27 MiB gzip JS and CSS
-// 1.15 MiB raw / 218.83 KiB gzip (Initial shell 206.23 KiB <= 208.00 KiB,
-// Scripts library 198.24 KiB <= 238.00 KiB). Keep per-asset, CSS, and route
-// ceilings unchanged while recalibrating aggregate JS totals to 11.35 MiB raw /
-// 3.31 MiB gzip (~1.15% headroom for lazy Scripts UX chunks across PR 1-4).
+// 2026-11-22 Scripts UX PR 4 (feat/scripts-ux-4-p2-scale after S-19 lazy chunk
+// split, S-20 canonical-v1 wire rollout, S-25 dead-CSS purge & token cleanup,
+// S-26 sentence-case normalization, and merging origin/main 7cce5b9ce Entra
+// sign-in and offline recovery UI): keep per-asset, CSS (ratcheted down from
+// 221 KiB to 215 KiB, ~214.10 KiB measured after lazy AboutDialog split),
+// Initial shell (<= 208 KiB), and route ceilings strict while calibrating
+// aggregate JS inventory for the merged Entra directory and sign-in recovery
+// chunks (~11.35 MiB raw / ~3.33 MiB gzip measured).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.35),
-    maxTotalGzipBytes: mib(3.31),
+    maxTotalBytes: mib(11.45),
+    maxTotalGzipBytes: mib(3.36),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1190),
-    maxTotalGzipBytes: kib(221),
+    maxTotalBytes: kib(1145),
+    maxTotalGzipBytes: kib(215),
   }),
 })
 
