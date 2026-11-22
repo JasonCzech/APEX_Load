@@ -2,6 +2,40 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entra": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "tenantId": { "type": "string" },
+            "clientId": { "type": "string" },
+            "cloud": { "enum": ["public", "usgov", "china"] },
+            "redirectUrl": { "type": "string" },
+            "logoutUrl": { "type": "string" },
+            "adminGroupId": { "type": "string" },
+            "existingSecret": { "type": "string" },
+            "clientSecretKey": { "type": "string", "minLength": 1 },
+            "sessionSecretKey": { "type": "string", "minLength": 1 },
+            "graphClientSecretKey": { "type": "string", "minLength": 1 }
+          },
+          "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+          "then": {
+            "required": ["tenantId", "clientId", "redirectUrl", "logoutUrl", "existingSecret"],
+            "properties": {
+              "tenantId": { "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" },
+              "clientId": { "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" },
+              "redirectUrl": { "pattern": "^https://[^/]+/api/v1/auth/callback$" },
+              "logoutUrl": { "pattern": "^https://[^/]+/[?]signed_out=1$" },
+              "existingSecret": { "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
     "image": {
       "type": "object",
       "properties": {

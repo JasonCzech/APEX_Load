@@ -477,6 +477,8 @@ func TestTableBrowserNeverShowsSecretShapedColumns(t *testing.T) {
 		"cloud_connections.aws_secret_key_ciphertext", "business_key_project_keys.wrapped_key",
 		"github_connections.access_token_enc", "github_connections.refresh_token_enc",
 		"local_auth_credentials.password_hash", "local_auth_sessions.token_hash", "service_accounts.key_hash",
+		"entra_login_attempts.state_hash", "entra_login_attempts.browser_hash", "entra_login_attempts.nonce", "entra_login_attempts.verifier",
+		"entra_sessions.token_hash", "user_directory_memberships.external_id",
 		"monitoring_collectors.token_hash", "deployment_leases.token_hash", "execution_targets.reverse_token_hash",
 		"tests.continuity_checkpoint_json", "app_settings.value", "live_tables.seed_metadata",
 		"live_tables.checkpoint_payload", "project_live_table_journal.payload", "script_recordings.correlation_observations_json",

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   ReactNode,
   FormEvent,
   useCallback,
@@ -106,15 +107,27 @@ export default function AuthGate({
   // Once the app has loaded for a signed-in user, losing the session (expiry,
   // revocation) or a failed re-check must not unmount it: unsaved work would be
   // lost. Keep it mounted and recover in place instead.
-  const signedInSubjectRef = useRef<string | null>(null);
-  if (state.status === "ready" && state.auth.enabled && state.auth.authenticated) {
-    signedInSubjectRef.current = state.auth.user?.subject || "";
+  const signedInIdentityRef = useRef<{ subject: string; workspaceKey?: string } | null>(null);
+  let signedInIdentity = signedInIdentityRef.current;
+  if (state.status === "ready") {
+    if (state.auth.enabled && state.auth.authenticated) {
+      const subject = state.auth.user?.subject || "";
+      signedInIdentity = { subject, workspaceKey: state.auth.provider === "entra" ? subject : undefined };
+    } else if (!state.auth.enabled && signedInIdentity?.workspaceKey !== undefined) {
+      signedInIdentity = null;
+    }
   }
-  const appWasSignedIn = signedInSubjectRef.current !== null;
+  useLayoutEffect(() => {
+    signedInIdentityRef.current = signedInIdentity;
+  }, [signedInIdentity]);
+  const appWasSignedIn = signedInIdentity !== null;
+  // Status polling can see another account without first seeing a signed-out
+  // response. A different Entra identity must get a fresh workspace tree.
+  const workspace = <Fragment key={signedInIdentity?.workspaceKey}>{children}</Fragment>;
   // Resume the kept page once signed in again, unless a different identity
   // signed in: it must not inherit the previous user's page state.
   const resumeSignedInSession = (current: { user?: { subject?: string } } | null) => {
-    if (current && (current.user?.subject || "") !== signedInSubjectRef.current) {
+    if (current && (current.user?.subject || "") !== signedInIdentityRef.current?.subject) {
       window.location.reload();
       return;
     }
@@ -130,6 +143,7 @@ export default function AuthGate({
     resumeSignedInSession(await getAuthStatus().catch(() => null));
   };
   const checkSessionAgain = async () => {
+    setLoginError("");
     const current = await getAuthStatus();
     if (current.enabled && !current.authenticated) {
       throw new Error("Still signed out. Finish signing in, then check again.");
@@ -142,6 +156,16 @@ export default function AuthGate({
       : state.status === "ready" && state.auth.mode === "oidc"
         ? "identity provider"
         : "access gateway";
+
+  const microsoft = state.status === "ready" && state.auth.provider === "entra";
+  const signedOut = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("signed_out") === "1";
+  const entraAccessMessage = microsoft && state.status === "ready"
+    ? state.auth.session_status === "group_access_unavailable"
+      ? "Microsoft group membership is unavailable. Contact your APEX Load administrator."
+      : ["not_onboarded", "no_effective_access"].includes(state.auth.session_status ?? "")
+        ? "Your Microsoft account has no APEX Load access. Contact an administrator."
+        : ""
+    : "";
 
   const blockedMessage =
     state.status === "ready" && state.auth.mode === "oidc"
@@ -164,12 +188,14 @@ export default function AuthGate({
     if (
       state.status !== "ready" ||
       !state.auth.logout_url ||
-      !state.auth.logout_csrf_token
+      !state.auth.logout_csrf_token ||
+      logoutPending
     )
       return;
     const loginUrl = state.auth.login_url
       ? resolveApiResourceUrl(state.auth.login_url)
       : "/";
+    const localLogin = state.auth.mode === "local";
     setLoginError("");
     setLogoutPending(true);
     try {
@@ -194,10 +220,10 @@ export default function AuthGate({
         );
       }
       clearPoolSessionNotes();
-      if (state.auth.mode === "local") reloadAuthentication();
-      else window.location.assign(payload?.redirect_url ? resolveApiResourceUrl(payload.redirect_url) : loginUrl);
+      if (localLogin) reloadAuthentication();
+      else window.location.assign(payload?.redirect_url ? resolveApiResourceUrl(payload.redirect_url) : microsoft ? "/?signed_out=1" : loginUrl);
     } catch (cause: unknown) {
-      if (state.auth.mode === "local") {
+      if (localLogin || microsoft) {
         const detail = cause instanceof Error && cause.message
           ? cause.message
           : "The controller did not return an error detail.";
@@ -209,7 +235,7 @@ export default function AuthGate({
         window.location.assign(loginUrl);
       }
     } finally {
-      if (state.status === "ready" && state.auth.mode === "local") {
+      if (localLogin || microsoft) {
         setLogoutPending(false);
       }
     }
@@ -286,14 +312,16 @@ export default function AuthGate({
     onDesktopHandlersChange,
   ]);
 
-  const beginOIDCLogin = async () => {
+  const beginOIDCLogin = useCallback(async () => {
     if (state.status !== "ready" || !state.auth.login_url) return;
     setLoginPending(true);
     setLoginError("");
     try {
       const loginURL = new URL(resolveApiResourceUrl(state.auth.login_url));
       if (typeof window !== "undefined") {
-        const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        const returnURL = new URL(window.location.href);
+        returnURL.searchParams.delete("signed_out");
+        const returnTo = `${returnURL.pathname}${returnURL.search}${returnURL.hash}`;
         loginURL.searchParams.set("return_to", returnTo || "/");
       }
       const redirectURL = await requestApiNavigation(loginURL.toString());
@@ -307,7 +335,16 @@ export default function AuthGate({
     } finally {
       setLoginPending(false);
     }
-  };
+  }, [state]);
+
+  const entraLandingChecked = useRef(false);
+  useEffect(() => {
+    if (!microsoft || state.status !== "ready" || entraLandingChecked.current) return;
+    entraLandingChecked.current = true;
+    if (!desktopSurface && !appWasSignedIn && state.auth.auto_redirect && state.auth.session_status === "missing" && !signedOut) {
+      void beginOIDCLogin();
+    }
+  }, [microsoft, state, desktopSurface, appWasSignedIn, signedOut, beginOIDCLogin]);
 
   const submitLocalLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -364,7 +401,7 @@ export default function AuthGate({
   }
 
   if (state.status === "error" && appWasSignedIn) {
-    return <>{children}<SessionCheckFailedNotice message={state.message} onRetry={requestAuthStatusRefresh} /></>;
+    return <>{workspace}<SessionCheckFailedNotice message={state.message} onRetry={requestAuthStatusRefresh} /></>;
   }
 
   if (state.status === "error") {
@@ -440,6 +477,7 @@ export default function AuthGate({
 
   if (state.auth.enabled && !state.auth.authenticated && appWasSignedIn && !desktopSurface) {
     const auth = state.auth;
+    const accessInterruption = entraAccessMessage || (microsoft && ["disabled", "revoked"].includes(auth.session_status ?? "") ? blockedMessage : "");
     const continueToProvider = auth.mode === "oidc" && auth.login_url
       ? () => { void beginOIDCLogin(); }
       : auth.login_url
@@ -447,8 +485,10 @@ export default function AuthGate({
         : undefined;
     return (
       <>
-        {children}
-        <SessionExpiredDialog mode={auth.mode} providerLabel={providerLabel} onLocalSignIn={signInAgainLocally} onContinueToProvider={continueToProvider} onCheckAgain={checkSessionAgain} providerPending={loginPending} providerError={loginError} />
+        {workspace}
+        <SessionExpiredDialog mode={auth.mode} providerLabel={providerLabel} onLocalSignIn={signInAgainLocally} onContinueToProvider={continueToProvider} onCheckAgain={checkSessionAgain}
+          accessInterruption={accessInterruption} onSignOut={microsoft && auth.logout_url && auth.logout_csrf_token ? signOutLocalSession : undefined}
+          signOutPending={logoutPending} providerPending={loginPending} providerError={loginError} />
       </>
     );
   }
@@ -545,7 +585,11 @@ export default function AuthGate({
             <p className="auth-gate-kicker">APEX Load Access</p>
           </div>
           <h1>Sign-in required</h1>
-          <p>{blockedMessage}</p>
+          <p>{microsoft && signedOut
+            ? "You signed out of APEX Load."
+            : entraAccessMessage || (microsoft && state.auth.session_status === "missing"
+              ? "Use your Microsoft account to access APEX Load."
+              : blockedMessage)}</p>
           {state.auth.login_url && state.auth.mode === "oidc" && (
             <p>
               <button
@@ -558,7 +602,7 @@ export default function AuthGate({
               >
                 {loginPending
                   ? "Opening sign-in…"
-                  : `Continue to ${providerLabel}`}
+                  : microsoft ? "Sign in with Microsoft" : `Continue to ${providerLabel}`}
               </button>
             </p>
           )}
@@ -583,7 +627,7 @@ export default function AuthGate({
                 onClick={signOutLocalSession}
                 disabled={logoutPending}
               >
-                {logoutPending ? "Signing out…" : "Sign out local session"}
+                {logoutPending ? "Signing out…" : microsoft ? "Sign out" : "Sign out local session"}
               </button>
             </p>
           )}
@@ -597,7 +641,7 @@ export default function AuthGate({
 
   return (
     <>
-      {children}
+      {workspace}
       {state.auth.enabled && state.auth.authenticated && <SessionExpiryNotice expiresAt={state.auth.session_expires_at} />}
     </>
   );

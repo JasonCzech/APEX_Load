@@ -6,7 +6,7 @@ This runbook covers the self-hosted operational paths for APEX Load auth, RBAC, 
 
 APEX Load supports four auth modes:
 
-- `dev`: local development bypass. Rejected whenever production posture (`APEXLOAD_ENV=production` or `APEXLOAD_REQUIRE_AUTH=true`) is active; use only for local development or an isolated non-production maintenance pod during total-lockout recovery.
+- `dev`: local development bypass. Production posture (`APEXLOAD_ENV=production` or `APEXLOAD_REQUIRE_AUTH=true`) rejects this mode. Use [Break-Glass Recovery](#break-glass-recovery) for production lockouts.
 - `local`: fixed-credential, database-backed test personas for non-production browser and packaged desktop testing.
 - `trusted_headers`: production mode for an upstream gateway that owns browser sign-in and forwards identity or role headers.
 - `oidc`: native APEX Load OIDC login, callback, signed local session, logout, and claim mapping.
@@ -14,9 +14,62 @@ APEX Load supports four auth modes:
 Recommended default:
 
 - Use `trusted_headers` when Microsoft Entra ID, SAML, or another identity gateway already protects the ingress.
-- Use `oidc` when APEX Load should own the browser login redirect and local dashboard session.
+- Use `oidc` with `auth.provider = "entra"` for native Microsoft sign-in and directory grants. Use the Generic OIDC preset for a different OIDC provider.
 - Use `local` only on non-production controllers when persona switching and authorization testing are required. The controller rejects it whenever production posture is enabled.
 - Production controllers (`APEXLOAD_ENV=production` or `APEXLOAD_REQUIRE_AUTH=true`) reject `auth.mode = dev` both at startup and through the settings API; use the procedures in [Break-Glass Recovery](#break-glass-recovery) for emergency access recovery.
+
+## Microsoft Entra ID
+
+For a new production deployment, register a single-tenant Web application.
+Register `https://<host>/api/v1/auth/callback` and
+`https://<host>/?signed_out=1` as redirect URLs. Configure security-group
+object IDs in the ID token and optionally define application roles. Use the
+transitive security-group mode for consistent Graph and token behavior. This
+deployment supports sign-out initiated from APEX Load.
+
+Set the controller environment or the equivalent `auth.entra` Helm values.
+
+| Variable | Value |
+| --- | --- |
+| `APEXLOAD_ENTRA_TENANT_ID` | Microsoft Entra tenant GUID |
+| `APEXLOAD_ENTRA_CLIENT_ID` | Web application's client GUID |
+| `APEXLOAD_ENTRA_REDIRECT_URL` | Registered controller callback |
+| `APEXLOAD_ENTRA_LOGOUT_URL` | Registered HTTPS sign-out return URL |
+| `APEXLOAD_ENTRA_CLIENT_SECRET` | Client secret, from the controller Secret |
+| `APEXLOAD_AUTH_SESSION_SECRET` | Shared signing secret of at least 32 bytes |
+| `APEXLOAD_ENTRA_CLOUD` | Optional `public`, `usgov` for GCC High, or `china` |
+| `APEXLOAD_ENTRA_ADMIN_GROUP_ID` | Optional security group GUID for the initial administrator mapping |
+
+With Kustomize, supply an `apexload-entra-auth` ConfigMap for non-secret values
+and a Secret with the same name for credentials. The production base manifests
+and their HA overlays share these references. The initial seed runs once.
+Check Access → Directory mappings and confirm sign-in with two administrators.
+With just-in-time provisioning enabled, a mapped user with an effective grant
+can register through Microsoft sign-in. For direct onboarding, use the user's
+object ID in the configured tenant and assign their initial role bindings.
+
+With Graph disabled, use security group object IDs and exact app-role values.
+Directory changes take effect at the next verified login or when directory
+evidence expires, up to the configured application session length. APEX Load
+mapping and account changes apply independently. For Graph, configure a
+tenant-bound application credential, then enable it in Authentication. Grant
+admin consent for `User.ReadBasic.All` and `GroupMember.Read.All` for membership
+sync. `GroupMember.Read.All` also covers the group picker. To use the user picker,
+grant `User.Read.All` in place of `User.ReadBasic.All`. [Membership permissions](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0#group-memberships-for-a-user) · [Group picker permissions](https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0#permissions) · [User picker permissions](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#permissions)
+For AKS Workload Identity, configure the Graph application client ID and
+configure the controller's federated token and credential.
+
+Before migrating an existing deployment, back up the database, verify a
+break-glass service-account key with `system:read`, `settings:manage`,
+`service_accounts:manage`, and `audit:read` scopes, and
+drain old replicas. Switch the provider explicitly. Link legacy subjects using
+the verified tenant object ID and the legacy subject. Verify reachable
+administrators before re-enabling ingress. To recover, restore the previous
+provider with a [break-glass API key](#path-a-pre-provisioned-system_admin-api-key-preferred-zero-downtime)
+or use [offline recovery](#path-b-offline-recovery-for-an-entra-deployment) when
+administrator credentials are unavailable. For a binary rollback to an earlier
+schema, [restore the matching database backup](#path-c-database-backup-restoration).
+
 
 ## Local Test Login
 
@@ -31,9 +84,10 @@ Select **Local Test Login** in [Access → Authentication](#/access?setting=auth
 
 Use [Access](#/access) to disable identities or alter their bindings; startup seeding does not overwrite those edits. Add more domain bindings to make `domainadmin` responsible for a domain list. Deleting a fixture recreates it on the next Local Test Login startup. Every controller startup while Local Test Login is active invalidates all of its sessions, so the next dashboard load returns to the persona login even if the browser still has an old cookie. Logout for any persona, including `dev`, requires the CSRF token returned by `/api/v1/auth/me`, deletes the persisted session, clears the browser cookie or desktop capability binding, and returns to the persona login.
 
-## Native OIDC Bootstrap Checklist
+## Generic OIDC Bootstrap Checklist
 
-Before switching `auth.mode` to `oidc`:
+Before switching to Generic OIDC, follow these steps. For Microsoft Entra ID,
+use the [Entra registration and configuration steps](#microsoft-entra-id).
 
 1. Register the APEX Load dashboard as an OIDC client in the identity provider.
 2. Register the callback URL exactly as served by the controller, usually `https://apexload.example.com/api/v1/auth/callback`.
@@ -42,7 +96,8 @@ Before switching `auth.mode` to `oidc`:
 5. Configure `issuer_url`, `client_id`, `redirect_url`, scopes, and claim names in [Access → Authentication](#/access?setting=authentication).
 6. Open [Access → Authentication](#/access?setting=authentication) and confirm the Auth Diagnostics checks pass.
 
-The dashboard includes Microsoft Entra ID and Generic OIDC presets. Presets intentionally do not fill issuer URL, client ID, or redirect URL because those values are deployment-specific.
+The Generic OIDC preset supplies provider defaults. Enter the issuer URL,
+client ID, and callback URL for your deployment.
 
 ## Trusted Header Gateway Contract
 
@@ -88,22 +143,34 @@ header so first-admin bootstrap can succeed.
 
 ## Local User And Role Binding Model
 
-After bootstrap, APEX Load's local users and role bindings are the authorization source of truth for human users in both `trusted_headers` and `oidc` modes. The identity provider or gateway authenticates the subject; APEX Load decides access from persisted local bindings.
+After bootstrap, APEX Load uses persisted direct role bindings for human users
+in `trusted_headers` and Generic OIDC modes. With Microsoft Entra ID, APEX Load
+combines direct role bindings with current directory grants from security-group
+and app-role mappings. Domain and application-repository grants extend to
+current and future child projects.
 
 Operational rules:
 
 - Onboard users from [Access](#/access) or `POST /api/v1/auth/users/onboard`, which creates the user and initial bindings atomically.
-- A user that authenticates successfully but has no local user record is blocked as not onboarded.
+- In Entra mode, a previously unknown identity can sign in with a current mapped grant when just-in-time provisioning is enabled. Direct onboarding creates a tenant and object ID-bound user and assigns direct grants.
+- Generic OIDC and trusted-header users need a local user record after first-administrator bootstrap.
 - Disabled users and revoked OIDC session epochs are rejected by `/api/v1/auth/me` and protected routes.
-- Scoped admins can only see and manage users whose bindings fall inside their manageable scopes.
+- Scoped admins can see users with direct or directory grants in their manageable scopes. Edit direct grants on the user and directory-derived grants through Directory mappings.
 - Binding scopes must already exist; nonexistent project, domain, or application-repository scopes are rejected.
 
-Groups, SCIM provisioning, time-bound grants, custom roles, and short-lived client-credentials tokens are roadmap items, not part of the current RBAC ownership model.
+SCIM provisioning, time-bound grants, custom roles, and short-lived client-credentials tokens remain outside the current RBAC model.
 
 ## First-Administrator Bootstrap
 
-When the user table is empty there is no admin to onboard anyone, so the first authenticated subject
-must be granted access to break the chicken-and-egg. How that works depends on the environment:
+For Entra, prefer seeding the first administrator group mapping with
+`APEXLOAD_ENTRA_ADMIN_GROUP_ID`. To grant the first administrator on an empty
+production database without a directory mapping, set
+`APEXLOAD_ALLOW_BOOTSTRAP_ADMIN=true` and set
+`APEXLOAD_BOOTSTRAP_SUBJECT` to the intended administrator's user object GUID
+in the configured tenant. The pinned user must sign in successfully through
+Entra. Disable the bootstrap setting after confirming administrator access.
+
+Generic OIDC and trusted-header bootstrap depend on the environment:
 
 - **Non-production** (`APEXLOAD_ENV` unset/not `production`): the first authenticated subject on an
   empty store is admitted with the roles the gateway/IdP asserts (convenient for local/staging
@@ -140,28 +207,95 @@ Use break-glass only when normal browser administrator sign-in is unavailable be
 
 **Do not set `auth.mode` to `dev` (or `local`) via the API, Helm values, or database rows while `APEXLOAD_ENV=production` or `APEXLOAD_REQUIRE_AUTH=true`.** Production posture strictly rejects auth-bypass modes in `validateAuthSettings` and at controller startup, so writing `dev` into a production controller's settings store will either be refused with `400` or cause controller pods to crash-loop on boot.
 
-Use one of the two supported production recovery paths instead:
+Use one of these production recovery paths.
 
 ### Path A: Pre-provisioned `system_admin` API key (preferred, zero-downtime)
 
 Service-account API keys remain active in `oidc` and `trusted_headers` modes even when human IdP or gateway login is broken. Keep a dedicated break-glass `system_admin` service-account key sealed in your operator secret vault ahead of time.
 
-1. Retrieve the vaulted break-glass `system_admin` API key (scoped with `settings:manage` and user-management authority) and connect over an operator-restricted network path.
-2. Authenticate with `Authorization: Bearer <key>` (or `X-APEXLoad-API-Key: <key>`) to inspect and repair OIDC or trusted-header configuration via `GET /api/v1/system/settings` and `PUT /api/v1/system/settings`, or repair local administrator accounts and bindings via `GET /api/v1/auth/users`, `POST /api/v1/auth/users/onboard`, `POST /api/v1/auth/users/{id}/enable`, and `POST /api/v1/auth/users/{id}/bindings`.
-3. Confirm `GET /api/v1/auth/diagnostics` reports the production mode (`oidc` or `trusted_headers`) as ready and verify normal administrator sign-in.
+1. Retrieve the vaulted `system_admin` API key with `system:read`, `settings:manage`, `service_accounts:manage`, and `audit:read`. Connect over an operator-restricted network path.
+2. Authenticate with `Authorization: Bearer <key>` (or `X-APEXLoad-API-Key: <key>`). Read the current provider with `GET /api/v1/system/settings`. To restore the provider, send `PUT /api/v1/system/settings` with the returned `ETag` in `If-Match` or the `revision` value as `expected_revision` in the body. In Entra mode, inspect directory mappings under `/api/v1/auth/directory-mappings`, or use `POST /api/v1/auth/users/onboard` with the verified tenant object ID and an initial global `system_admin` binding. Inspect existing accounts through `GET /api/v1/auth/users` and re-enable an administrator through `POST /api/v1/auth/users/{id}/enable` when appropriate.
+3. Verify normal administrator sign-in. From that browser session, open Auth Diagnostics and confirm the production mode (`oidc` or `trusted_headers`) is ready.
 4. Rotate the break-glass service-account key immediately after recovery, re-seal the new key in the vault, and export audit events (`GET /api/v1/auth/audit-events/export`).
 
-### Path B: Total lockout with zero valid admin credentials (isolated maintenance pod)
+### Path B: Offline recovery for an Entra deployment
 
-If no valid `system_admin` session or API key exists:
+Use the controller binary for the deployed database schema. The command connects
+directly to the existing SQLite or PostgreSQL database. It opens no listener and
+runs no migrations. It preserves application data, user bindings, directory
+mappings, and the one-time seed marker. Each successful recovery retires the
+previous Entra sessions and writes an `auth.entra.offline_recovery` audit event.
 
-1. Disconnect public ingress (or isolate the service behind a temporary NetworkPolicy / port-forward-only maintenance pod) so untrusted network traffic cannot reach the controller while authentication is relaxed.
-2. Scale down the production controller Deployment (or launch a single isolated maintenance controller pod detached from the public Service selector) configured with `APEXLOAD_ENV=development` and `APEXLOAD_REQUIRE_AUTH=false` against the controller database.
-3. Through a local `kubectl port-forward` to that isolated maintenance pod, temporarily bootstrap or re-enable a local `system_admin` user/service account via [Access](#/access) (`POST /api/v1/auth/users/onboard`), or repair the broken `oidc` / `trusted_headers` settings in [Access → Authentication](#/access?setting=authentication) (`PUT /api/v1/system/settings`).
-4. Ensure `auth.mode` is set back to `oidc` or `trusted_headers` before exiting the maintenance window.
-5. Terminate the isolated maintenance pod, restore `APEXLOAD_ENV=production` (and `APEXLOAD_REQUIRE_AUTH=true` if used) on the production Deployment, and wait for all production controller replicas to pass readiness.
-6. Confirm `GET /api/v1/auth/diagnostics` reports the production mode as ready before re-enabling ingress traffic.
-7. Export audit events from [Access → Governance audit](#/access?setting=audit) or `GET /api/v1/auth/audit-events/export` for the recovery window and record the incident in your change-management system.
+1. Disconnect public ingress, stop every controller replica, and back up the
+   current database. For Kubernetes, run the command from an operator-controlled
+   maintenance environment using the installed controller image and the existing
+   PVC or database Secret references.
+2. Set `APEXLOAD_ENV=production` and explicitly select `APEXLOAD_STORE`. For
+   SQLite, set `APEXLOAD_STORE=sqlite` and `APEXLOAD_DB` to the absolute path of
+   the existing database file. For PostgreSQL, set `APEXLOAD_STORE=postgres` and
+   supply the existing `APEXLOAD_DATABASE_URL` through the deployment's secret
+   mechanism.
+3. In a private operator directory, run:
+
+   ```sh
+   controller recover-auth --controllers-stopped --incident INC-1234 \
+     --key-file ./apexload-recovery.key
+   ```
+
+   The controller image already uses `/usr/local/bin/app` as its entrypoint.
+   For a Kubernetes maintenance Job, pass these container arguments and mount
+   a writable, operator-only recovery volume at `/recovery` for UID 65532:
+
+   ```yaml
+   args: [recover-auth, --controllers-stopped, --incident, INC-1234, --key-file, /recovery/apexload-recovery.key]
+   ```
+
+   The command creates a new owner-only file and prints the account ID, expiry,
+   and auth generation. The key expires after one hour and has the four scopes
+   in Path A. Its plaintext appears only in the key file. If the command cannot
+   confirm the database commit, it retains the key file. Check the audit event
+   and key before retrying. Retrieve a Kubernetes key through the private volume
+   without printing it to container logs.
+
+   If missing Entra secrets or invalid settings prevent production startup,
+   pass `--auth-settings ./recovery-auth.json`. The file contains the replacement
+   `auth` object itself, using secret environment variable names. Supply the
+   replacement secrets to both the maintenance command and the controller.
+   Use corrected Entra settings or an explicitly configured production OIDC or
+   trusted-header provider. The command validates the provider and commits the
+   settings change, temporary account, generation and audit together.
+   Before restarting Kubernetes replicas, repair any required Secret references
+   for the chosen provider. In Helm, `auth.entra.enabled=false` removes the Entra
+   Secret references when the replacement uses a legacy provider. The production
+   Kustomize deployments use optional Entra Secret references. Restore the Secret
+   and its keys when recovering to Entra.
+4. Start one production controller on the operator-restricted network path.
+   Use the key to restore normal administrator access as in Path A. Verify two
+   independent administrator sign-ins, then delete the temporary service account
+   and remove the key file. Restart the remaining replicas and verify readiness
+   before restoring public ingress.
+
+### Path C: Database backup restoration
+
+Use a known-good database backup with working administrator access when the
+active database is unavailable or a binary rollback requires an earlier schema.
+
+1. Disconnect public ingress, stop all controller replicas, and retain a
+   separate backup of the current database. Restoring an earlier backup
+   reverts writes made after that backup.
+2. Restore the known-good database using the deployment's database restore
+   procedure. If reverting controller binaries, use a backup compatible with
+   the selected binary.
+3. Restore the corresponding authentication environment and Secret
+   references, including any Entra seed settings. Verify that the restored
+   provider and credentials match the selected backup.
+4. Start one controller with production authentication and keep it on an
+   operator-restricted network path. Verify readiness and administrator sign-in
+   through the restored provider or verify the restored break-glass key.
+5. Start the remaining controllers and confirm their readiness. Verify two
+   administrator sign-ins before re-enabling public ingress.
+6. Record the incident and export available audit events from
+   [Access → Governance audit](#/access?setting=audit).
 
 ## Service Accounts
 
@@ -217,6 +351,6 @@ Keep exported audit CSV files with the external incident, change, or release rec
 
 - Missing OIDC secret: confirm `APEXLOAD_OIDC_CLIENT_SECRET` or the configured secret env var is present on the controller pod.
 - Invalid session secret: rotate `APEXLOAD_AUTH_SESSION_SECRET` only during a planned session invalidation window.
-- Issuer discovery failure: confirm controller egress to the issuer and that `issuer_url` points at the provider metadata root.
+- Issuer discovery failure: confirm controller egress to the issuer. Verify the tenant ID and selected Microsoft cloud in Entra mode. Confirm the configured `issuer_url` in Generic OIDC mode.
 - Missing trusted-header identity: open the dashboard through the protected ingress, not the raw controller origin.
-- Missing RBAC roles: verify the subject has local APEX Load role bindings in [Access](#/access). Upstream role claims/headers do not grant access after first-admin bootstrap.
+- Missing RBAC roles: inspect direct and directory grants in [Access](#/access). For directory grants, verify the mapped group object ID or exact app-role value and check directory evidence freshness.

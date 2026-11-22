@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +34,9 @@ type AuthUserSummary struct {
 }
 
 type AuthStatusResponse struct {
+	Provider          string           `json:"provider,omitempty"`
+	GraphEnabled      bool             `json:"graph_enabled,omitempty"`
+	AutoRedirect      bool             `json:"auto_redirect,omitempty"`
 	Enabled           bool             `json:"enabled"`
 	Mode              string           `json:"mode"`
 	ProviderName      string           `json:"provider_name,omitempty"`
@@ -107,10 +112,11 @@ type AuthAccessMatrixResponse struct {
 }
 
 type AuthEffectiveAccessOperation struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Allowed     bool   `json:"allowed"`
-	GrantSource string `json:"grant_source,omitempty"`
+	ID                 string   `json:"id"`
+	Label              string   `json:"label"`
+	Allowed            bool     `json:"allowed"`
+	GrantSource        string   `json:"grant_source,omitempty"`
+	GrantSourceDetails []string `json:"grant_source_details,omitempty"`
 }
 
 type AuthEffectiveAccessResource struct {
@@ -192,6 +198,13 @@ type AuthUserRequest struct {
 	Active      *bool  `json:"active,omitempty"`
 }
 
+type AuthUserPatchRequest struct {
+	Subject     string  `json:"subject,omitempty"`
+	Email       *string `json:"email,omitempty"`
+	DisplayName *string `json:"display_name,omitempty"`
+	Active      *bool   `json:"active,omitempty"`
+}
+
 type AuthUserBindingRequest struct {
 	ScopeType string `json:"scope_type"`
 	ScopeID   string `json:"scope_id,omitempty"`
@@ -199,11 +212,13 @@ type AuthUserBindingRequest struct {
 }
 
 type AuthUserOnboardRequest struct {
-	Subject     string                   `json:"subject"`
-	Email       string                   `json:"email,omitempty"`
-	DisplayName string                   `json:"display_name,omitempty"`
-	Active      *bool                    `json:"active,omitempty"`
-	Bindings    []AuthUserBindingRequest `json:"bindings"`
+	EntraObjectID     string                   `json:"entra_object_id,omitempty"`
+	RestoreOffboarded bool                     `json:"restore_offboarded,omitempty"`
+	Subject           string                   `json:"subject"`
+	Email             string                   `json:"email,omitempty"`
+	DisplayName       string                   `json:"display_name,omitempty"`
+	Active            *bool                    `json:"active,omitempty"`
+	Bindings          []AuthUserBindingRequest `json:"bindings"`
 }
 
 type AuthUserListResponse struct {
@@ -390,7 +405,11 @@ var authAccessMatrix = []AuthAccessResource{
 
 func (s *Server) handleGetAuthStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	settings := s.authSettingsForRequest()
+	settings, generation, authorityErr := resolveEntraAuthority(r.Context(), s.authSettingsForRequest(), s.store)
+	if authorityErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "authentication is unavailable")
+		return
+	}
 	loginURL, logoutURL := authStatusURLs(settings)
 	response := AuthStatusResponse{
 		Enabled:      !isAuthBypassMode(settings.Mode),
@@ -398,6 +417,34 @@ func (s *Server) handleGetAuthStatus(w http.ResponseWriter, r *http.Request) {
 		ProviderName: settings.ProviderName,
 		LoginURL:     loginURL,
 		LogoutURL:    logoutURL,
+	}
+
+	if isEntraAuth(settings) {
+		response.Provider, response.AutoRedirect, response.GraphEnabled = authProviderEntra, settings.AutoRedirect, settings.GraphEnabled
+		resolution, handle, err := resolveEntraSession(r, settings, generation, s.store)
+		if err != nil {
+			response.SessionStatus = "unavailable"
+			writeJSON(w, http.StatusOK, response)
+			return
+		}
+		response.SessionStatus = resolution.Status
+		if user := authenticatedEntraUser(resolution); user != nil {
+			response.Authenticated = true
+			response.User = authUserSummary(user)
+		}
+		if callbackStatus := s.consumeEntraCallbackStatus(w, r, settings); callbackStatus != "" && !response.Authenticated {
+			response.SessionStatus = callbackStatus
+		}
+		if !resolution.ExpiresAt.IsZero() {
+			response.SessionExpiresAt = resolution.ExpiresAt.Format(time.RFC3339)
+			response.SessionTTLSeconds = max(0, int64(time.Until(resolution.ExpiresAt).Seconds()))
+		}
+		if handle != "" {
+			csrfIdentity := &AuthenticatedUser{Subject: "entra-session:" + entraTokenHash(handle)}
+			response.LogoutCSRF, _ = issueOIDCLogoutCSRFToken(csrfIdentity, settings)
+		}
+		writeJSON(w, http.StatusOK, response)
+		return
 	}
 
 	if isAuthBypassMode(settings.Mode) {
@@ -437,7 +484,7 @@ func (s *Server) handleGetAuthStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if settings.Mode == authModeOIDC {
-		sessionResolution := resolveOIDCSession(r, settings)
+		sessionResolution := resolveOIDCSession(r, settings, generation)
 		response.SessionStatus = sessionResolution.Status
 		if !sessionResolution.Session.ExpiresAt.IsZero() {
 			response.SessionExpiresAt = sessionResolution.Session.ExpiresAt.Format(time.RFC3339)
@@ -446,10 +493,14 @@ func (s *Server) handleGetAuthStatus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if sessionResolution.User == nil {
+			if sessionResolution.Status == "revoked" {
+				logoutIdentity := &AuthenticatedUser{Subject: sessionResolution.Session.Subject}
+				response.LogoutCSRF, _ = issueOIDCLogoutCSRFToken(logoutIdentity, settings)
+			}
 			writeJSON(w, http.StatusOK, response)
 			return
 		}
-		localUser, err := applyLocalUserBindings(sessionResolution.User, s.store)
+		localUser, err := applyLocalUserBindingsAtGeneration(r.Context(), sessionResolution.User, s.store, &generation)
 		if err != nil {
 			response.SessionStatus = oidcLocalAuthStatus(err)
 			if csrfToken, csrfErr := issueOIDCLogoutCSRFToken(sessionResolution.User, settings); csrfErr == nil {
@@ -496,7 +547,11 @@ func oidcLocalAuthStatus(err error) string {
 }
 
 func (s *Server) handleGetAuthDiagnostics(w http.ResponseWriter, r *http.Request) {
-	settings := s.authSettingsForRequest()
+	settings, generation, authorityErr := resolveEntraAuthority(r.Context(), s.authSettingsForRequest(), s.store)
+	if authorityErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "authentication is unavailable")
+		return
+	}
 	// Require a system admin in every non-bypass mode (OIDC and trusted-headers).
 	// Previously only trusted-headers was gated, so OIDC/dev callers could read
 	// the diagnostics (issuer/redirect URLs, scopes, secret env-var names) and
@@ -515,7 +570,7 @@ func (s *Server) handleGetAuthDiagnostics(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, buildAuthDiagnosticsResponse(r, settings, s.store))
+	writeJSON(w, http.StatusOK, buildAuthDiagnosticsResponse(r, settings, generation, s.store))
 }
 
 func (s *Server) handleGetAuthRoleCatalog(w http.ResponseWriter, _ *http.Request) {
@@ -526,7 +581,7 @@ func (s *Server) handleGetAuthRoleCatalog(w http.ResponseWriter, _ *http.Request
 	})
 }
 
-func buildAuthDiagnosticsResponse(r *http.Request, settings AuthSettings, store storage.Store) AuthDiagnosticsResponse {
+func buildAuthDiagnosticsResponse(r *http.Request, settings AuthSettings, generation int64, store storage.Store) AuthDiagnosticsResponse {
 	response := AuthDiagnosticsResponse{
 		Enabled:       !isAuthBypassMode(settings.Mode),
 		Mode:          settings.Mode,
@@ -585,7 +640,11 @@ func buildAuthDiagnosticsResponse(r *http.Request, settings AuthSettings, store 
 			buildOptionalOperatorCheck("provider_label", "Provider Label", settings.ProviderName, "Add a provider label so the dashboard sign-in flow names the IdP clearly for operators."),
 		)
 		response.Checks = append(response.Checks, buildOIDCDiscoveryCheck(r.Context(), settings))
-		sessionResolution := resolveOIDCSession(r, settings)
+		if isEntraAuth(settings) {
+			response.Checks = append(response.Checks, buildEntraDiagnosticsChecks(r, settings, store)...)
+			break
+		}
+		sessionResolution := resolveOIDCSession(r, settings, generation)
 		if sessionResolution.User != nil {
 			response.Checks = append(response.Checks, AuthDiagnosticsCheck{
 				ID:      "current_session",
@@ -676,7 +735,8 @@ func (s *Server) handleGetAuthPolicy(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleGetAuthEffectiveAccess(w http.ResponseWriter, r *http.Request) {
 	settings := s.authSettingsForRequest()
 	projectID := normalizeProjectID(strings.TrimSpace(r.URL.Query().Get("project_id")))
-	domainID := normalizeDomainID(strings.TrimSpace(r.URL.Query().Get("domain_id")))
+	requestedDomainID := strings.TrimSpace(r.URL.Query().Get("domain_id"))
+	domainID := normalizeDomainID(requestedDomainID)
 	repositoryID := strings.TrimSpace(r.URL.Query().Get("application_repository_id"))
 	response := AuthEffectiveAccessResponse{
 		Enabled:      !isAuthBypassMode(settings.Mode),
@@ -709,7 +769,8 @@ func (s *Server) handleGetAuthEffectiveAccess(w http.ResponseWriter, r *http.Req
 	}
 
 	response.Authenticated = true
-	response.Resources = buildUserEffectiveAccess(s.store, authAccessMatrix, resolution.User, projectID, domainID, repositoryID)
+	response.DomainID = effectiveAccessDomainID(s.store, resolution.User, requestedDomainID, repositoryID)
+	response.Resources = buildUserEffectiveAccess(s.store, authAccessMatrix, resolution.User, projectID, response.DomainID, repositoryID)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -728,6 +789,12 @@ func (s *Server) handleGetAuthEffectiveAccessForPrincipal(w http.ResponseWriter,
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	visibility := s.newUserVisibilityResolver(r)
+	directory, err := visibility.activeDirectory()
+	if err != nil {
+		writeAdmittedAuthAuthorityError(w, err)
+		return
+	}
 	principalType := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("principal_type")))
 	principalID := strings.TrimSpace(r.URL.Query().Get("principal_id"))
 	if principalID == "" {
@@ -735,7 +802,7 @@ func (s *Server) handleGetAuthEffectiveAccessForPrincipal(w http.ResponseWriter,
 		return
 	}
 	projectID := normalizeProjectID(strings.TrimSpace(r.URL.Query().Get("project_id")))
-	domainID := normalizeDomainID(strings.TrimSpace(r.URL.Query().Get("domain_id")))
+	requestedDomainID := strings.TrimSpace(r.URL.Query().Get("domain_id"))
 	repositoryID := strings.TrimSpace(r.URL.Query().Get("application_repository_id"))
 
 	response := AuthEffectiveAccessResponse{
@@ -743,7 +810,6 @@ func (s *Server) handleGetAuthEffectiveAccessForPrincipal(w http.ResponseWriter,
 		Authenticated: true,
 		Simulated:     true,
 		ProjectID:     projectID,
-		DomainID:      domainID,
 		RepositoryID:  repositoryID,
 		PrincipalType: principalType,
 		PrincipalID:   principalID,
@@ -756,6 +822,13 @@ func (s *Server) handleGetAuthEffectiveAccessForPrincipal(w http.ResponseWriter,
 		if err != nil || user == nil {
 			writeError(w, http.StatusNotFound, "user not found")
 			return
+		}
+		if user.IdentityProvider == authProviderEntra || directory.Generation != 0 {
+			if user.Active && entraUserMatchesDirectory(user, directory) {
+				user.Bindings = append(user.Bindings, visibility.directoryBindings(user)...)
+			} else {
+				user.Bindings = nil
+			}
 		}
 		principal = authenticatedUserFromStoredUser(user)
 		principal.LocalScopeBoundViewer = strings.HasPrefix(strings.ToLower(strings.TrimSpace(user.Subject)), reservedLocalAuthSubjectPrefix)
@@ -774,8 +847,22 @@ func (s *Server) handleGetAuthEffectiveAccessForPrincipal(w http.ResponseWriter,
 		return
 	}
 
-	response.Resources = buildUserEffectiveAccess(s.store, authAccessMatrix, principal, projectID, domainID, repositoryID)
+	response.DomainID = effectiveAccessDomainID(s.store, principal, requestedDomainID, repositoryID)
+	response.Resources = buildUserEffectiveAccess(s.store, authAccessMatrix, principal, projectID, response.DomainID, repositoryID)
 	writeJSON(w, http.StatusOK, response)
+}
+
+func effectiveAccessDomainID(store storage.Store, user *AuthenticatedUser, domainID, repositoryID string) string {
+	if user == nil || !user.EntraIdentity || domainID != "" || repositoryID == "" {
+		return normalizeDomainID(domainID)
+	}
+	if store != nil {
+		if repository, err := findApplicationRepositoryByID(store, repositoryID); err == nil && repository != nil {
+			return normalizeDomainID(repository.DomainID)
+		}
+	}
+	// An unknown repository does not refer to the default domain.
+	return ""
 }
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
@@ -801,6 +888,10 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	users, total, err := s.listVisibleUsersForRequest(r, filter)
 	if err != nil {
+		if errors.Is(err, storage.ErrEntraGenerationChanged) {
+			writeAdmittedAuthAuthorityError(w, err)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -826,6 +917,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subject := strings.TrimSpace(req.Subject)
+	if isReservedEntraSubject(subject) {
+		writeError(w, http.StatusBadRequest, "Entra identities must be onboarded by object ID")
+		return
+	}
+
 	if subject == "" {
 		writeError(w, http.StatusBadRequest, "subject is required")
 		return
@@ -836,6 +932,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
+		return
+	}
+	settings, generation, err := s.authAuthorityForAdmittedRequest(r)
+	if err != nil {
+		writeAdmittedAuthAuthorityError(w, err)
 		return
 	}
 	if existing, err := s.store.GetUserBySubject(subject); err == nil && existing != nil {
@@ -851,7 +952,15 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	if !active {
 		user.DisabledAt = &now
 	}
-	if err := s.store.SaveUser(user); err != nil {
+	if store, ok := s.store.(legacyUserMutationStore); ok {
+		err = store.SaveUserAtAuthGeneration(r.Context(), generation, isEntraAuth(settings), user)
+	} else {
+		err = s.store.SaveUser(user)
+	}
+	if err != nil {
+		if rejectChangedUserAuthority(w, err) {
+			return
+		}
 		if s.writeUserSubjectPersistenceError(w, subject, user.ID, err) {
 			return
 		}
@@ -864,6 +973,25 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 
 type userOnboardingStore interface {
 	SaveUserWithRoleBindings(user *storage.User, bindings []*storage.UserRoleBinding) error
+}
+
+type legacyUserMutationStore interface {
+	SaveUserAtAuthGeneration(context.Context, int64, bool, *storage.User) error
+	SaveLegacyUserWithRoleBindings(context.Context, int64, *storage.User, []*storage.UserRoleBinding) error
+	UpdateLegacyUserIfUnchanged(context.Context, int64, *storage.User, *storage.User) (bool, error)
+	UpdateLegacyUserActive(context.Context, int64, string, bool, time.Time) (bool, error)
+	DeleteLegacyUser(context.Context, int64, string) (bool, error)
+	BumpLegacyUserSessionEpoch(context.Context, int64, string, time.Time) (int, error)
+	SaveLegacyUserRoleBinding(context.Context, int64, *storage.UserRoleBinding) error
+	DeleteLegacyUserRoleBinding(context.Context, int64, string) (bool, error)
+}
+
+func rejectChangedUserAuthority(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, storage.ErrEntraGenerationChanged) {
+		return false
+	}
+	writeAdmittedAuthAuthorityError(w, err)
+	return true
 }
 
 type guardedAuthMutationStore interface {
@@ -930,11 +1058,33 @@ func (s *Server) handleOnboardUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "transactional user onboarding is not supported by this storage backend")
 		return
 	}
+	settings, generation, authorityErr := s.authAuthorityForAdmittedRequest(r)
+	if authorityErr != nil {
+		writeAdmittedAuthAuthorityError(w, authorityErr)
+		return
+	}
 	var req AuthUserOnboardRequest
+	if isEntraAuth(settings) {
+		if !decodeEntraMutationJSON(w, r, &req) {
+			return
+		}
+		s.onboardEntraUser(w, r, settings, generation, req)
+		return
+	}
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	if req.EntraObjectID != "" || req.RestoreOffboarded {
+		writeError(w, http.StatusBadRequest, "Entra onboarding requires Entra authentication")
+		return
+	}
+
 	subject := strings.TrimSpace(req.Subject)
+	if isReservedEntraSubject(subject) {
+		writeError(w, http.StatusBadRequest, "Entra identities must be onboarded by object ID")
+		return
+	}
+
 	if subject == "" {
 		writeError(w, http.StatusBadRequest, "subject is required")
 		return
@@ -980,7 +1130,16 @@ func (s *Server) handleOnboardUser(w http.ResponseWriter, r *http.Request) {
 		binding.UpdatedAt = now
 		bindings = append(bindings, binding)
 	}
-	if err := onboardingStore.SaveUserWithRoleBindings(user, bindings); err != nil {
+	var err error
+	if store, ok := s.store.(legacyUserMutationStore); ok {
+		err = store.SaveLegacyUserWithRoleBindings(r.Context(), generation, user, bindings)
+	} else {
+		err = onboardingStore.SaveUserWithRoleBindings(user, bindings)
+	}
+	if err != nil {
+		if rejectChangedUserAuthority(w, err) {
+			return
+		}
 		if errors.Is(err, storage.ErrRoleScopeNotFound) {
 			writeError(w, http.StatusConflict, "a requested role scope was deleted while the user was being onboarded; reload and retry")
 			return
@@ -1004,15 +1163,20 @@ func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	visibility := s.newUserVisibilityResolver(r)
+	if _, err := visibility.activeDirectory(); err != nil {
+		writeAdmittedAuthAuthorityError(w, err)
+		return
+	}
 	user, ok := s.loadUserForRequest(w, r)
 	if !ok {
 		return
 	}
-	if !s.userVisibleToRequest(r, user) {
+	if !visibility.userVisible(user) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.visibleUserForRequest(r, user))
+	writeJSON(w, http.StatusOK, visibility.visibleUser(user))
 }
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
@@ -1024,14 +1188,18 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	var req AuthUserRequest
+	var req AuthUserPatchRequest
 	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	authority, ok := s.userWriteAuthority(w, r)
+	if !ok {
 		return
 	}
 	expected := *user
 	expected.DisabledAt = cloneTimePtr(user.DisabledAt)
 	deactivating := req.Active != nil && !*req.Active && user.Active
-	if deactivating && !s.guardSystemAdminLockout(w, r, user, "disable") {
+	if deactivating && !s.guardSystemAdminLockout(w, r, user, "disable", authority.entra()) {
 		return
 	}
 	// Run ALL validation (including the subject-change checks) BEFORE persisting
@@ -1040,11 +1208,16 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	// {active:false, subject:"taken"} request disabled the user and then returned
 	// 409 for the subject conflict.
 	if nextSubject := strings.TrimSpace(req.Subject); nextSubject != "" && nextSubject != strings.TrimSpace(user.Subject) {
+		if isReservedEntraSubject(nextSubject) || user.IdentityProvider == authProviderEntra {
+			writeError(w, http.StatusBadRequest, "Entra identity subjects are immutable")
+			return
+		}
+
 		if s.isSelfRequest(r, user) {
 			writeError(w, http.StatusConflict, "you cannot rename your own account subject")
 			return
 		}
-		if userHasActiveGlobalSystemAdmin(user) && s.wouldOrphanSystemAdmins(user) {
+		if !authority.entra() && userHasActiveGlobalSystemAdmin(user) && s.wouldOrphanSystemAdmins(user) {
 			writeError(w, http.StatusConflict, "cannot rename the last active system administrator subject")
 			return
 		}
@@ -1054,8 +1227,16 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		}
 		user.Subject = nextSubject
 	}
-	user.Email = strings.TrimSpace(req.Email)
-	user.DisplayName = strings.TrimSpace(req.DisplayName)
+	if req.Email != nil {
+		user.Email = strings.TrimSpace(*req.Email)
+	} else if !authority.entra() && user.IdentityProvider != authProviderEntra {
+		user.Email = ""
+	}
+	if req.DisplayName != nil {
+		user.DisplayName = strings.TrimSpace(*req.DisplayName)
+	} else if !authority.entra() && user.IdentityProvider != authProviderEntra {
+		user.DisplayName = ""
+	}
 	user.UpdatedAt = time.Now().UTC()
 	if req.Active != nil {
 		user.Active = *req.Active
@@ -1066,15 +1247,28 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			user.DisabledAt = nil
 		}
 	}
-	updater, supported := s.store.(interface {
-		UpdateUserGuardLastAdminIfUnchanged(user *storage.User, expected *storage.User) (bool, error)
-	})
-	if !supported {
+	if authority.entra() {
+		s.writeEntraUserLifecycle(w, r, authority, storage.EntraUserLifecycleMutation{
+			Action: storage.EntraUserUpdate, UserID: user.ID, Profile: user, Expected: &expected,
+		})
+		return
+	}
+	var updated bool
+	var err error
+	if store, ok := s.store.(legacyUserMutationStore); ok {
+		updated, err = store.UpdateLegacyUserIfUnchanged(r.Context(), authority.directory.Generation, user, &expected)
+	} else if updater, ok := s.store.(interface {
+		UpdateUserGuardLastAdminIfUnchanged(*storage.User, *storage.User) (bool, error)
+	}); ok {
+		updated, err = updater.UpdateUserGuardLastAdminIfUnchanged(user, &expected)
+	} else {
 		writeError(w, http.StatusNotImplemented, "optimistic user updates are not supported by this storage backend")
 		return
 	}
-	updated, err := updater.UpdateUserGuardLastAdminIfUnchanged(user, &expected)
 	if err != nil {
+		if rejectChangedUserAuthority(w, err) {
+			return
+		}
 		if errors.Is(err, storage.ErrUserConcurrentChange) {
 			writeError(w, http.StatusConflict, "user changed while the update was in flight; reload and retry")
 			return
@@ -1119,6 +1313,44 @@ func (s *Server) handleCreateUserBinding(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	authority, ok := s.userWriteAuthority(w, r)
+	if !ok {
+		return
+	}
+	if authority.entra() {
+		store, ok := s.store.(entraUserWriteStore)
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "Entra binding storage unavailable")
+			return
+		}
+		grants, ok := normalizeDirectoryGrants(w, []directoryGrantRequest{directoryGrantRequest(req)})
+		if !ok {
+			return
+		}
+		result, err := s.mutateEntraDirectBindings(r, store, authority.settings, authority.directory, user.ID, grants, nil)
+		if err != nil {
+			writeDirectoryMutationError(w, err)
+			return
+		}
+		for _, grant := range result {
+			if grant.ScopeType == binding.ScopeType && grant.ScopeID == binding.ScopeID && grant.Role == binding.Role {
+				binding.ID = grant.ID
+				status := http.StatusCreated
+				if grant.ID != grants[0].ID {
+					status = http.StatusOK
+				}
+				writeJSON(w, status, binding)
+				return
+			}
+		}
+		writeError(w, http.StatusServiceUnavailable, "saved binding could not be read")
+		return
+	}
+	if user.IdentityProvider == authProviderEntra {
+		writeError(w, http.StatusConflict, "Entra directory is not configured")
+		return
+	}
+
 	// The storage upsert keys on (user_id, scope_type, scope_id, role) and does NOT
 	// change an existing row's id/created_at. So preserve the existing identity when the
 	// grant already exists (a no-op re-grant), mint a fresh one otherwise, and report
@@ -1133,7 +1365,16 @@ func (s *Server) handleCreateUserBinding(w http.ResponseWriter, r *http.Request)
 		binding.CreatedAt = now
 	}
 	binding.UpdatedAt = now
-	if err := s.store.SaveUserRoleBinding(binding); err != nil {
+	var err error
+	if store, ok := s.store.(legacyUserMutationStore); ok {
+		err = store.SaveLegacyUserRoleBinding(r.Context(), authority.directory.Generation, binding)
+	} else {
+		err = s.store.SaveUserRoleBinding(binding)
+	}
+	if err != nil {
+		if rejectChangedUserAuthority(w, err) {
+			return
+		}
 		if errors.Is(err, storage.ErrUserNotFound) {
 			writeError(w, http.StatusConflict, "user was deleted while the binding was being saved")
 			return
@@ -1197,13 +1438,46 @@ func (s *Server) handleDeleteUserBinding(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	if binding.ScopeType == "global" && strings.EqualFold(strings.TrimSpace(binding.Role), RoleSystemAdmin) &&
-		!s.guardSystemAdminLockout(w, r, user, "revoke") {
+	authority, ok := s.userWriteAuthority(w, r)
+	if !ok {
 		return
 	}
-	if guardedStore, ok := s.store.(guardedAuthMutationStore); ok {
-		deleted, err := guardedStore.DeleteUserRoleBindingGuardLastAdmin(bindingID)
+	if authority.entra() {
+		store, ok := s.store.(entraUserWriteStore)
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "Entra binding storage unavailable")
+			return
+		}
+		if _, err := s.mutateEntraDirectBindings(r, store, authority.settings, authority.directory, user.ID, nil, []string{bindingID}); err != nil {
+			writeDirectoryMutationError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"deleted": bindingID})
+		return
+	}
+	if user.IdentityProvider == authProviderEntra {
+		writeError(w, http.StatusConflict, "Entra directory is not configured")
+		return
+	}
+
+	if binding.ScopeType == "global" && strings.EqualFold(strings.TrimSpace(binding.Role), RoleSystemAdmin) &&
+		!s.guardSystemAdminLockout(w, r, user, "revoke", false) {
+		return
+	}
+	legacyStore, fenced := s.store.(legacyUserMutationStore)
+	guardedStore, guarded := s.store.(guardedAuthMutationStore)
+	if fenced || guarded {
+		var deleted bool
+		var err error
+		if fenced {
+			deleted, err = legacyStore.DeleteLegacyUserRoleBinding(r.Context(), authority.directory.Generation, bindingID)
+		} else {
+			deleted, err = guardedStore.DeleteUserRoleBindingGuardLastAdmin(bindingID)
+		}
 		if err != nil {
+			if rejectChangedUserAuthority(w, err) {
+				return
+			}
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -1232,9 +1506,26 @@ func (s *Server) handleRevokeUserSessions(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	authority, ok := s.userWriteAuthority(w, r)
+	if !ok {
+		return
+	}
+	if authority.entra() {
+		s.writeEntraUserLifecycle(w, r, authority, storage.EntraUserLifecycleMutation{Action: storage.EntraUserRevokeSessions, UserID: user.ID})
+		return
+	}
 	updatedAt := time.Now().UTC()
-	epoch, err := s.store.BumpUserSessionEpoch(user.ID, updatedAt)
+	var epoch int
+	var err error
+	if store, ok := s.store.(legacyUserMutationStore); ok {
+		epoch, err = store.BumpLegacyUserSessionEpoch(r.Context(), authority.directory.Generation, user.ID, updatedAt)
+	} else {
+		epoch, err = s.store.BumpUserSessionEpoch(user.ID, updatedAt)
+	}
 	if err != nil {
+		if rejectChangedUserAuthority(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1253,15 +1544,34 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	authority, ok := s.userWriteAuthority(w, r)
+	if !ok {
+		return
+	}
 	// Hard delete removes the user and (explicitly) their role bindings. Guard against
 	// self-deletion and deleting the last system administrator, same as disable. For an
 	// audit-trail-preserving lifecycle, prefer disable; this is the GDPR/offboarding path.
-	if !s.guardSystemAdminLockout(w, r, user, "delete") {
+	if !s.guardSystemAdminLockout(w, r, user, "delete", authority.entra()) {
 		return
 	}
-	if guardedStore, ok := s.store.(guardedAuthMutationStore); ok {
-		deleted, err := guardedStore.DeleteUserGuardLastAdmin(user.ID)
+	if authority.entra() {
+		s.writeEntraUserLifecycle(w, r, authority, storage.EntraUserLifecycleMutation{Action: storage.EntraUserDelete, UserID: user.ID})
+		return
+	}
+	legacyStore, fenced := s.store.(legacyUserMutationStore)
+	guardedStore, guarded := s.store.(guardedAuthMutationStore)
+	if fenced || guarded {
+		var deleted bool
+		var err error
+		if fenced {
+			deleted, err = legacyStore.DeleteLegacyUser(r.Context(), authority.directory.Generation, user.ID)
+		} else {
+			deleted, err = guardedStore.DeleteUserGuardLastAdmin(user.ID)
+		}
 		if err != nil {
+			if rejectChangedUserAuthority(w, err) {
+				return
+			}
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -1315,13 +1625,36 @@ func (s *Server) setUserActive(w http.ResponseWriter, r *http.Request, active bo
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	if !active && !s.guardSystemAdminLockout(w, r, user, "disable") {
+	authority, ok := s.userWriteAuthority(w, r)
+	if !ok {
+		return
+	}
+	if !active && !s.guardSystemAdminLockout(w, r, user, "disable", authority.entra()) {
+		return
+	}
+	if authority.entra() {
+		action := storage.EntraUserDisable
+		if active {
+			action = storage.EntraUserEnable
+		}
+		s.writeEntraUserLifecycle(w, r, authority, storage.EntraUserLifecycleMutation{Action: action, UserID: user.ID})
 		return
 	}
 	updatedAt := time.Now().UTC()
-	if guardedStore, ok := s.store.(guardedAuthMutationStore); ok && !active {
-		updated, err := guardedStore.UpdateUserActiveGuardLastAdmin(user.ID, active, updatedAt)
+	legacyStore, fenced := s.store.(legacyUserMutationStore)
+	guardedStore, guarded := s.store.(guardedAuthMutationStore)
+	if fenced || (guarded && !active) {
+		var updated bool
+		var err error
+		if fenced {
+			updated, err = legacyStore.UpdateLegacyUserActive(r.Context(), authority.directory.Generation, user.ID, active, updatedAt)
+		} else {
+			updated, err = guardedStore.UpdateUserActiveGuardLastAdmin(user.ID, active, updatedAt)
+		}
 		if err != nil {
+			if rejectChangedUserAuthority(w, err) {
+				return
+			}
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -1351,7 +1684,7 @@ func (s *Server) setUserActive(w http.ResponseWriter, r *http.Request, active bo
 // guardSystemAdminLockout blocks a destructive change (action is "disable" or "revoke")
 // that would either (a) target the caller's own account/grant, or (b) leave the platform
 // with zero active system administrators. It writes a 409 and returns false when blocked.
-func (s *Server) guardSystemAdminLockout(w http.ResponseWriter, r *http.Request, target *storage.User, action string) bool {
+func (s *Server) guardSystemAdminLockout(w http.ResponseWriter, r *http.Request, target *storage.User, action string, entra bool) bool {
 	// noun describes what the destructive action removes, for the 409 messages.
 	selfMsg, orphanMsg := "you cannot disable your own account", "cannot disable the last active system administrator"
 	switch action {
@@ -1364,11 +1697,64 @@ func (s *Server) guardSystemAdminLockout(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusConflict, selfMsg)
 		return false
 	}
-	if s.wouldOrphanSystemAdmins(target) {
+	if !entra && s.wouldOrphanSystemAdmins(target) {
 		writeError(w, http.StatusConflict, orphanMsg)
 		return false
 	}
 	return true
+}
+
+type authUserWriteAuthority struct {
+	settings  AuthSettings
+	directory storage.EntraDirectory
+}
+
+func (a authUserWriteAuthority) entra() bool {
+	return isEntraAuth(a.settings)
+}
+
+func (s *Server) userWriteAuthority(w http.ResponseWriter, r *http.Request) (authUserWriteAuthority, bool) {
+	settings, generation, err := s.authAuthorityForAdmittedRequest(r)
+	if err != nil {
+		writeAdmittedAuthAuthorityError(w, err)
+		return authUserWriteAuthority{}, false
+	}
+	return authUserWriteAuthority{settings: settings, directory: entraDirectory(settings, generation)}, true
+}
+
+func (s *Server) writeEntraUserLifecycle(w http.ResponseWriter, r *http.Request, authority authUserWriteAuthority, mutation storage.EntraUserLifecycleMutation) {
+	store, ok := s.store.(interface {
+		MutateEntraUserLifecycle(context.Context, storage.EntraUserLifecycleMutation) error
+	})
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "Entra lifecycle storage unavailable")
+		return
+	}
+	now := time.Now().UTC()
+	mutation.Directory = authority.directory
+	mutation.Actor = s.directoryActor(r, authority.settings, now)
+	mutation.Event = directoryAuditEvent(r, "auth.user."+string(mutation.Action), "user", mutation.UserID, now)
+	if err := store.MutateEntraUserLifecycle(r.Context(), mutation); err != nil {
+		switch {
+		case errors.Is(err, storage.ErrUserConcurrentChange):
+			writeError(w, http.StatusConflict, "user changed while the update was in flight; reload and retry")
+		case errors.Is(err, storage.ErrReservedEntraIdentity):
+			writeError(w, http.StatusBadRequest, "Entra identity subjects are immutable")
+		default:
+			writeDirectoryMutationError(w, err)
+		}
+		return
+	}
+	if mutation.Action == storage.EntraUserDelete {
+		writeJSON(w, http.StatusOK, map[string]string{"deleted": mutation.UserID})
+		return
+	}
+	user, err := s.store.GetUser(mutation.UserID)
+	if err != nil {
+		writeDirectoryMutationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, user)
 }
 
 func (s *Server) isSelfRequest(r *http.Request, target *storage.User) bool {
@@ -1523,10 +1909,18 @@ func validateUserBindingScope(store storage.Store, req AuthUserBindingRequest, b
 }
 
 func applicationRepositoryScopeExists(store storage.Store, repositoryID string) (bool, int, string) {
+	repository, err := findApplicationRepositoryByID(store, repositoryID)
+	if err != nil {
+		return false, http.StatusInternalServerError, err.Error()
+	}
+	return repository != nil, 0, ""
+}
+
+func findApplicationRepositoryByID(store storage.Store, repositoryID string) (*storage.ApplicationRepository, error) {
 	repositoryID = strings.TrimSpace(repositoryID)
 	domains, err := store.ListDomains()
 	if err != nil {
-		return false, http.StatusInternalServerError, err.Error()
+		return nil, err
 	}
 	for _, domain := range domains {
 		if domain == nil {
@@ -1537,13 +1931,13 @@ func applicationRepositoryScopeExists(store storage.Store, repositoryID string) 
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
-			return false, http.StatusInternalServerError, err.Error()
+			return nil, err
 		}
 		if repository != nil && strings.TrimSpace(repository.ID) == repositoryID {
-			return true, 0, ""
+			return repository, nil
 		}
 	}
-	return false, 0, ""
+	return nil, nil
 }
 
 func (s *Server) currentRequestCanManageUserLifecycle(r *http.Request) bool {
@@ -1599,6 +1993,10 @@ func currentUserCanManageUserBindings(r *http.Request, store storage.Store) bool
 }
 
 func canManageBinding(r *http.Request, store storage.Store, binding *storage.UserRoleBinding) bool {
+	return canManageBindingWithProjectScopes(r, store, binding, nil)
+}
+
+func canManageBindingWithProjectScopes(r *http.Request, store storage.Store, binding *storage.UserRoleBinding, scopes map[string]storage.EntraUserProjectScope) bool {
 	user, ok := AuthenticatedUserFromContext(r.Context())
 	if !ok || user == nil || binding == nil {
 		return false
@@ -1616,6 +2014,10 @@ func canManageBinding(r *http.Request, store storage.Store, binding *storage.Use
 	case "project":
 		if user.hasProjectRole(binding.ScopeID, RoleProjectAdmin) {
 			return true
+		}
+		if scopes != nil {
+			scope, found := scopes[binding.ScopeID]
+			return found && (user.hasDomainRole(scope.DomainID, RoleProjectAdmin) || user.hasRepositoryRole(scope.RepositoryID, RoleProjectAdmin))
 		}
 		if store != nil {
 			if project, err := store.GetProject(binding.ScopeID); err == nil && project != nil {
@@ -1765,6 +2167,14 @@ type userVisibilityResolver struct {
 	unrestricted      bool
 
 	bindingDecisions map[userBindingScopeKey]bool
+	directoryKnown   bool
+	directory        storage.EntraDirectory
+	directoryErr     error
+	directoryTime    time.Time
+	directoryByUser  map[string][]*storage.UserRoleBinding
+	// A non-nil map means the current page includes grants and project scopes
+	// read together. Use those values without opening another store query.
+	projectScopes map[string]storage.EntraUserProjectScope
 }
 
 func (s *Server) newUserVisibilityResolver(r *http.Request) *userVisibilityResolver {
@@ -1790,7 +2200,7 @@ func (v *userVisibilityResolver) canManageBinding(binding *storage.UserRoleBindi
 	if decision, cached := v.bindingDecisions[key]; cached {
 		return decision
 	}
-	decision := canManageBinding(v.request, v.server.store, binding)
+	decision := canManageBindingWithProjectScopes(v.request, v.server.store, binding, v.projectScopes)
 	if v.bindingDecisions == nil {
 		v.bindingDecisions = make(map[userBindingScopeKey]bool)
 	}
@@ -1832,7 +2242,7 @@ func (v *userVisibilityResolver) userVisible(user *storage.User) bool {
 	if v.unrestrictedVisibility() {
 		return true
 	}
-	for _, binding := range user.Bindings {
+	for _, binding := range append(slices.Clone(user.Bindings), v.directoryBindings(user)...) {
 		if v.canManageBinding(binding) {
 			return true
 		}
@@ -1845,12 +2255,94 @@ func (v *userVisibilityResolver) visibleUser(user *storage.User) *storage.User {
 		return nil
 	}
 	clone := *user
+	clone.DirectoryBindings = v.visibleBindings(v.directoryBindings(user))
 	if v.canManageUserLifecycle() {
 		clone.Bindings = append([]*storage.UserRoleBinding(nil), user.Bindings...)
 		return &clone
 	}
 	clone.Bindings = v.visibleBindings(user.Bindings)
 	return &clone
+}
+
+func (v *userVisibilityResolver) directoryBindings(user *storage.User) []*storage.UserRoleBinding {
+	if user.IdentityProvider != authProviderEntra {
+		return nil
+	}
+	if v.projectScopes != nil {
+		return user.DirectoryBindings
+	}
+	if bindings, found := v.directoryByUser[user.ID]; found {
+		return bindings
+	}
+	directory, err := v.activeDirectory()
+	store, ok := v.server.store.(interface {
+		EntraUserBindings(context.Context, storage.EntraDirectory, string, time.Time) ([]*storage.UserRoleBinding, error)
+	})
+	if err != nil || !ok || !entraUserMatchesDirectory(user, directory) {
+		return nil
+	}
+	grants, err := store.EntraUserBindings(v.request.Context(), directory, user.ID, v.directoryTime)
+	if err != nil {
+		return nil
+	}
+	if v.directoryByUser == nil {
+		v.directoryByUser = make(map[string][]*storage.UserRoleBinding)
+	}
+	v.directoryByUser[user.ID] = nil
+	for _, grant := range grants {
+		if grant.MappingID != "" {
+			v.directoryByUser[user.ID] = append(v.directoryByUser[user.ID], grant)
+		}
+	}
+	return v.directoryByUser[user.ID]
+}
+
+func (v *userVisibilityResolver) activeDirectory() (storage.EntraDirectory, error) {
+	if !v.directoryKnown {
+		v.directoryKnown = true
+		settings, generation, err := v.server.authAuthorityForAdmittedRequest(v.request)
+		v.directoryErr = err
+		if err == nil && isEntraAuth(settings) {
+			v.directory = entraDirectory(settings, generation)
+			v.directoryTime = time.Now().UTC()
+		}
+	}
+	return v.directory, v.directoryErr
+}
+
+func entraUserMatchesDirectory(user *storage.User, directory storage.EntraDirectory) bool {
+	return user != nil && directory.Generation != 0 && user.IdentityProvider == authProviderEntra &&
+		user.EntraTenantID == directory.TenantID && user.EntraCloud == directory.Cloud
+}
+
+func (v *userVisibilityResolver) loadDirectoryBindings(users []*storage.User, directory storage.EntraDirectory) error {
+	if directory.Generation == 0 {
+		return nil
+	}
+	v.directoryByUser = nil
+	var ids []string
+	for _, user := range users {
+		if entraUserMatchesDirectory(user, directory) {
+			ids = append(ids, user.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	store, ok := v.server.store.(interface {
+		EntraDirectoryBindingsForUsers(context.Context, storage.EntraDirectory, []string, time.Time) (map[string][]*storage.UserRoleBinding, error)
+	})
+	if !ok {
+		return errors.New("Entra directory storage is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(v.request.Context(), defaultCacheWriteTimeout)
+	defer cancel()
+	bindings, err := store.EntraDirectoryBindingsForUsers(ctx, directory, ids, v.directoryTime)
+	if err != nil {
+		return errors.New("Entra directory grants are unavailable")
+	}
+	v.directoryByUser = bindings
+	return nil
 }
 
 func (v *userVisibilityResolver) visibleBindings(bindings []*storage.UserRoleBinding) []*storage.UserRoleBinding {
@@ -1877,9 +2369,20 @@ func (v *userVisibilityResolver) visibleUsers(users []*storage.User) []*storage.
 
 func (s *Server) listVisibleUsersForRequest(r *http.Request, filter storage.UserFilter) ([]*storage.User, int, error) {
 	resolver := s.newUserVisibilityResolver(r)
-	if resolver.unrestrictedVisibility() {
+	directory, err := resolver.activeDirectory()
+	if err != nil {
+		if errors.Is(err, storage.ErrEntraGenerationChanged) {
+			return nil, 0, err
+		}
+		return nil, 0, errors.New("Entra directory is unavailable")
+	}
+	filterVisibleGrants := directory.Generation != 0 && (filter.Query != "" || filter.Role != "" || filter.DomainID != "" || filter.ProjectID != "")
+	if resolver.unrestrictedVisibility() && !filterVisibleGrants {
 		users, err := s.store.ListUsers(filter)
 		if err != nil {
+			return nil, 0, err
+		}
+		if err := resolver.loadDirectoryBindings(users, directory); err != nil {
 			return nil, 0, err
 		}
 		total, err := s.store.CountUsers(filter)
@@ -1901,27 +2404,69 @@ func (s *Server) listVisibleUsersForRequest(r *http.Request, filter storage.User
 	pageFilter := filter
 	pageFilter.Limit = 200
 	pageFilter.Offset = 0
-
-	total := 0
-	visible := make([]*storage.User, 0, limit)
-	for {
-		page, err := s.store.ListUsers(pageFilter)
+	var matchesVisibleGrants func(*storage.User) bool
+	if filterVisibleGrants {
+		matchesVisibleGrants, err = entraVisibleUserSearch(filter, func(projectID string) string {
+			return resolver.projectScopes[projectID].DomainID
+		})
 		if err != nil {
 			return nil, 0, err
 		}
-		if len(page) == 0 {
-			break
-		}
+	}
+
+	total := 0
+	visible := make([]*storage.User, 0, min(limit, pageFilter.Limit))
+	processPage := func(page []*storage.User) {
 		for _, user := range page {
 			if !resolver.userVisible(user) {
 				continue
+			}
+			var projected *storage.User
+			if matchesVisibleGrants != nil {
+				projected = resolver.visibleUser(user)
+				if !matchesVisibleGrants(projected) {
+					continue
+				}
 			}
 			total++
 			if total <= offset || len(visible) >= limit {
 				continue
 			}
-			visible = append(visible, resolver.visibleUser(user))
+			if projected == nil {
+				projected = resolver.visibleUser(user)
+			}
+			visible = append(visible, projected)
 		}
+	}
+	if directory.Generation != 0 {
+		store, ok := s.store.(interface {
+			VisitEntraUserPages(context.Context, storage.EntraDirectory, time.Time, *bool, func(storage.EntraUserPage) error) error
+		})
+		if !ok {
+			return nil, 0, errors.New("Entra directory storage is unavailable")
+		}
+		// A stable snapshot keeps logins and directory grant changes from moving
+		// matches across internal pages while calculating the visible total.
+		ctx, cancel := context.WithTimeout(r.Context(), apiServerWriteTimeout)
+		defer cancel()
+		if err := store.VisitEntraUserPages(ctx, directory, resolver.directoryTime, filter.Active, func(page storage.EntraUserPage) error {
+			resolver.projectScopes = page.ProjectScopes
+			processPage(page.Users)
+			return ctx.Err()
+		}); err != nil {
+			return nil, 0, err
+		}
+		return visible, total, nil
+	}
+	for {
+		if err := r.Context().Err(); err != nil {
+			return nil, 0, err
+		}
+		page, err := s.store.ListUsers(pageFilter)
+		if err != nil {
+			return nil, 0, err
+		}
+		processPage(page)
 		if len(page) < pageFilter.Limit {
 			break
 		}
@@ -1930,16 +2475,36 @@ func (s *Server) listVisibleUsersForRequest(r *http.Request, filter storage.User
 	return visible, total, nil
 }
 
+func entraVisibleUserSearch(filter storage.UserFilter, projectDomain func(string) string) (func(*storage.User) bool, error) {
+	var query *regexp.Regexp
+	if filter.Query != "" {
+		// Match the SQL LIKE substring search, including its two wildcards.
+		pattern := strings.NewReplacer("%", ".*", "_", ".").Replace(regexp.QuoteMeta(strings.ToLower(filter.Query)))
+		var err error
+		query, err = regexp.Compile("(?s)" + pattern)
+		if err != nil {
+			return nil, errors.New("invalid user search query")
+		}
+	}
+	matchesQuery := func(value string) bool { return query == nil || query.MatchString(strings.ToLower(value)) }
+	return func(user *storage.User) bool {
+		textMatch := matchesQuery(user.Subject) || matchesQuery(user.Email) || matchesQuery(user.DisplayName)
+		roleMatch, projectMatch, domainMatch := filter.Role == "", filter.ProjectID == "", filter.DomainID == ""
+		for _, bindings := range [2][]*storage.UserRoleBinding{user.Bindings, user.DirectoryBindings} {
+			for _, binding := range bindings {
+				scopeType := strings.ToLower(strings.TrimSpace(binding.ScopeType))
+				textMatch = textMatch || matchesQuery(binding.Role) || matchesQuery(binding.ScopeType) || matchesQuery(binding.ScopeID)
+				roleMatch = roleMatch || strings.ToLower(strings.TrimSpace(binding.Role)) == filter.Role
+				projectMatch = projectMatch || scopeType == "project" && binding.ScopeID == filter.ProjectID
+				domainMatch = domainMatch || scopeType == "domain" && binding.ScopeID == filter.DomainID || scopeType == "project" && projectDomain(binding.ScopeID) == filter.DomainID
+			}
+		}
+		return textMatch && roleMatch && projectMatch && domainMatch
+	}, nil
+}
+
 func (s *Server) requestHasUnrestrictedUserVisibility(r *http.Request) bool {
 	return s.newUserVisibilityResolver(r).unrestrictedVisibility()
-}
-
-func (s *Server) userVisibleToRequest(r *http.Request, user *storage.User) bool {
-	return s.newUserVisibilityResolver(r).userVisible(user)
-}
-
-func (s *Server) visibleUserForRequest(r *http.Request, user *storage.User) *storage.User {
-	return s.newUserVisibilityResolver(r).visibleUser(user)
 }
 
 func (s *Server) visibleUserBindingsForRequest(r *http.Request, bindings []*storage.UserRoleBinding) []*storage.UserRoleBinding {
@@ -2765,6 +3330,17 @@ func buildDeniedEffectiveAccess(resources []AuthAccessResource) []AuthEffectiveA
 }
 
 func buildUserEffectiveAccess(store storage.Store, resources []AuthAccessResource, user *AuthenticatedUser, projectID string, domainID string, repositoryID string) []AuthEffectiveAccessResource {
+	var projectDomain, projectRepository string
+	if user.EntraIdentity && projectID != "" && store != nil {
+		if project, err := store.GetProject(projectID); err == nil && project != nil {
+			projectDomain = normalizeDomainID(project.DomainID)
+			projectRepository = repositoryIDForProject(store, project)
+		}
+	}
+	var containerScope, containerScopeID string
+	if user.EntraIdentity {
+		containerScope, containerScopeID = entraDomainContainerGrantSource(store, user, domainID)
+	}
 	out := make([]AuthEffectiveAccessResource, 0, len(resources))
 	for _, resource := range resources {
 		entry := AuthEffectiveAccessResource{
@@ -2776,12 +3352,16 @@ func buildUserEffectiveAccess(store storage.Store, resources []AuthAccessResourc
 		for _, operation := range resource.Operations {
 			allowed := false
 			grantSource := ""
+			entraContainerRead := user.EntraIdentity && (operation.ID == "view_domains" || operation.ID == "view_application_repository")
 			scopedLocalViewer := user.LocalScopeBoundViewer && (operation.RequireUnrestrictedViewer || (projectID != "" && len(operation.ProjectRoles) > 0) ||
 				(domainID != "" && len(operation.DomainRoles) > 0) ||
 				(repositoryID != "" && len(operation.RepositoryRoles) > 0))
 			if len(operation.GlobalRoles) > 0 && userHasEffectiveGlobalRole(user, operation.GlobalRoles, scopedLocalViewer) {
 				allowed = true
 				grantSource = "global"
+			} else if entraContainerRead {
+				allowed = containerScope != ""
+				grantSource = containerScope
 			} else if projectGrantSource, ok := userProjectRoleGrantSource(store, user, projectID, operation.ProjectRoles...); projectID != "" && len(operation.ProjectRoles) > 0 && ok {
 				allowed = true
 				grantSource = projectGrantSource
@@ -2792,16 +3372,58 @@ func buildUserEffectiveAccess(store storage.Store, resources []AuthAccessResourc
 				allowed = true
 				grantSource = "application_repository"
 			}
+			var details []string
+			switch {
+			case grantSource == "global":
+				details = entraGrantSourceDetails(user, grantSource, "", operation.GlobalRoles)
+			case entraContainerRead && allowed:
+				details = entraGrantSourceDetails(user, grantSource, containerScopeID, []string{RoleViewer, RoleEditor, RoleProjectAdmin})
+			case grantSource == "project":
+				details = entraGrantSourceDetails(user, grantSource, projectID, operation.ProjectRoles)
+			case grantSource == "domain":
+				if projectDomain != "" && user.hasDomainRole(projectDomain, operation.ProjectRoles...) {
+					details = entraGrantSourceDetails(user, grantSource, projectDomain, operation.ProjectRoles)
+				} else {
+					details = entraGrantSourceDetails(user, grantSource, domainID, operation.DomainRoles)
+				}
+			case grantSource == "application_repository":
+				if projectRepository != "" && user.hasRepositoryRole(projectRepository, operation.ProjectRoles...) {
+					details = entraGrantSourceDetails(user, grantSource, projectRepository, operation.ProjectRoles)
+				} else {
+					details = entraGrantSourceDetails(user, grantSource, repositoryID, operation.RepositoryRoles)
+				}
+			}
 			entry.Operations = append(entry.Operations, AuthEffectiveAccessOperation{
-				ID:          operation.ID,
-				Label:       operation.Label,
-				Allowed:     allowed,
-				GrantSource: grantSource,
+				ID:                 operation.ID,
+				Label:              operation.Label,
+				Allowed:            allowed,
+				GrantSource:        grantSource,
+				GrantSourceDetails: details,
 			})
 		}
 		out = append(out, entry)
 	}
 	return out
+}
+
+func entraGrantSourceDetails(user *AuthenticatedUser, scope, id string, roles []string) []string {
+	var details []string
+	for _, grant := range user.EntraGrants {
+		if grant == nil || grant.ScopeType != scope || grant.ScopeID != id || !slices.Contains(roles, grant.Role) {
+			continue
+		}
+		label := "Direct binding"
+		if grant.MappingID != "" {
+			kind := "security group"
+			if grant.SourceType == "app_role" {
+				kind = "app role"
+			}
+			label = "Entra " + kind + " " + firstNonEmpty(grant.SourceName, grant.ExternalID)
+		}
+		details = append(details, label)
+	}
+	slices.Sort(details)
+	return slices.Compact(details)
 }
 
 // userHasEffectiveGlobalRole mirrors request authorization's treatment of the
@@ -2868,6 +3490,9 @@ func sortedRoles(roles map[string]struct{}) []string {
 }
 
 func authProviderModel(settings AuthSettings) string {
+	if isEntraAuth(settings) {
+		return "microsoft_entra"
+	}
 	if settings.Mode == authModeLocal {
 		return "local_test_accounts"
 	}

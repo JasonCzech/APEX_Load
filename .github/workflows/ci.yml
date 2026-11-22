@@ -671,7 +671,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [dev-admin, local-auth]
+        profile: [dev-admin, local-auth, oidc-entra]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -757,11 +757,11 @@ jobs:
       # The native browser panel workflow executes scripts in the Go controller.
       # Its driver/runtime is distinct from the Node UI automation runtime above.
       - name: Install controller browser runtimes and hosted-runner dependencies
-        if: github.server_url == 'https://github.com'
+        if: github.server_url == 'https://github.com' && matrix.profile != 'oidc-entra'
         run: go run github.com/mxschmitt/playwright-go/cmd/playwright@v0.6100.0 install --with-deps chromium webkit
 
       - name: Install controller browser runtimes from the GHES mirror
-        if: github.server_url != 'https://github.com'
+        if: github.server_url != 'https://github.com' && matrix.profile != 'oidc-entra'
         run: go run github.com/mxschmitt/playwright-go/cmd/playwright@v0.6100.0 install chromium webkit
 
       - name: User workflow regressions against the embedded controller dashboard

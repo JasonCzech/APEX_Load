@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { Project } from '../types'
 import { useProjectApi } from './api/useProjectApi'
@@ -19,12 +19,19 @@ function deleteResponseFromError(cause: unknown): { deleted?: string } | null {
 	return payload && typeof payload === 'object' ? payload as { deleted?: string } : null
 }
 
-export function ProjectProvider({ children }: { children: ReactNode }) {
+export function ProjectProvider({ children, authorityKey, authorityUnavailable = false }: {
+  children: ReactNode
+  authorityKey?: string
+  authorityUnavailable?: boolean
+}) {
   const api = useProjectApi()
   const [projects, setProjects] = useState<Project[]>([])
   const [projectsLoading, setProjectsLoading] = useState(true)
   const [projectsError, setProjectsError] = useState('')
   const [activeProject, setActiveProjectState] = useState<Project | null>(null)
+  const authority = useRef({ key: authorityKey, unavailable: authorityUnavailable })
+  const [loadedAuthority, setLoadedAuthority] = useState(authority.current)
+  const loadedAuthorityRef = useRef(loadedAuthority)
   const refreshGenerationRef = useRef(0)
   const projectMutationGenerationRef = useRef(0)
 	const projectsRef = useRef<Project[]>([])
@@ -33,7 +40,16 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 	const projectTombstonesRef = useRef(new Set<string>())
 	projectsRef.current = projects
 
+  useLayoutEffect(() => {
+    if (!authorityKey || (authority.current.key === authorityKey && authority.current.unavailable === authorityUnavailable)) return
+    authority.current = { key: authorityKey, unavailable: authorityUnavailable }
+    refreshGenerationRef.current += 1
+    committedProjectsRef.current.clear()
+    projectTombstonesRef.current.clear()
+  }, [authorityKey, authorityUnavailable])
+
 	const applyAuthoritativeProject = useCallback((project: Project, select: boolean) => {
+    if (authority.current !== loadedAuthorityRef.current) return
     // An object returned by a successful project mutation is authoritative.
 		// Keep it over later stale successful reads until storage catches up.
     projectMutationGenerationRef.current += 1
@@ -66,6 +82,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 	}, [applyAuthoritativeProject])
 
 	const removeProject = useCallback((projectId: string) => {
+		if (authority.current !== loadedAuthorityRef.current) return
 		projectMutationGenerationRef.current += 1
 		refreshGenerationRef.current += 1
 		projectTombstonesRef.current.add(projectId)
@@ -87,10 +104,13 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   const refreshProjects = useCallback(async () => {
     const refreshGeneration = ++refreshGenerationRef.current
+    if (authority.current.unavailable) return
     const mutationGeneration = projectMutationGenerationRef.current
+    const requestAuthority = authority.current
     const requestIsCurrent = () => (
       refreshGenerationRef.current === refreshGeneration
       && projectMutationGenerationRef.current === mutationGeneration
+      && authority.current === requestAuthority
     )
     setProjectsLoading(true)
     setProjectsError('')
@@ -108,6 +128,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 			nextProjects.sort((left, right) => left.name.localeCompare(right.name))
 			projectsRef.current = nextProjects
       setProjects(nextProjects)
+      loadedAuthorityRef.current = requestAuthority
+      setLoadedAuthority(requestAuthority)
 
       const storedId = readStoredString(STORAGE_KEY)
 			const selected = nextProjects.find(project => project.id === activeProjectIdRef.current)
@@ -133,39 +155,44 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   }, [api])
 
 	const createAndSelectProject = useCallback(async (project: ProjectMutation | string) => {
+    const requestAuthority = authority.current
     const payload = typeof project === 'string' ? { name: project } : project
     const created = await api.createProject(payload)
-    setActiveProject(created)
+    if (authority.current === requestAuthority) setActiveProject(created)
     return created
   }, [api, setActiveProject])
 
 	const updateProject = useCallback(async (projectId: string, project: ProjectMutation) => {
+		const requestAuthority = authority.current
 		const updated = await api.updateProject(projectId, project)
-		applyAuthoritativeProject(updated, activeProjectIdRef.current === projectId)
+		if (authority.current === requestAuthority) applyAuthoritativeProject(updated, activeProjectIdRef.current === projectId)
 		return updated
 	}, [api, applyAuthoritativeProject])
 
 	const deleteProject = useCallback(async (projectId: string) => {
+		const requestAuthority = authority.current
 		try {
 			const result = await api.deleteProject(projectId)
-			removeProject(result.deleted || projectId)
+			if (authority.current === requestAuthority) removeProject(result.deleted || projectId)
 			return result
 		} catch (cause) {
-			if (deleteResponseFromError(cause)?.deleted === projectId) removeProject(projectId)
+			if (authority.current === requestAuthority && deleteResponseFromError(cause)?.deleted === projectId) removeProject(projectId)
 			throw cause
 		}
 	}, [api, removeProject])
 
   useEffect(() => {
+    if (!authorityKey && authority.current.key) return
     void refreshProjects().catch(() => undefined)
     return () => {
       refreshGenerationRef.current += 1
     }
-  }, [refreshProjects])
+  }, [authorityKey, authorityUnavailable, refreshProjects])
 
+  const projectsAuthorized = !authorityUnavailable && (!authorityKey || (loadedAuthority === authority.current && loadedAuthority.key === authorityKey))
   const value = useMemo(
-		() => ({ projects, projectsLoading, projectsError, activeProject, setActiveProject, removeProject, refreshProjects, createAndSelectProject, updateProject, deleteProject }),
-		[projects, projectsLoading, projectsError, activeProject, setActiveProject, removeProject, refreshProjects, createAndSelectProject, updateProject, deleteProject],
+		() => ({ projects, projectsAuthorized, projectsLoading, projectsError, activeProject, setActiveProject, removeProject, refreshProjects, createAndSelectProject, updateProject, deleteProject }),
+		[projectsAuthorized, projects, projectsLoading, projectsError, activeProject, setActiveProject, removeProject, refreshProjects, createAndSelectProject, updateProject, deleteProject],
   )
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>

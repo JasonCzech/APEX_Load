@@ -203,6 +203,41 @@ spec:
 {{- end }}
             - name: APEXLOAD_ENV
               value: production
+{{- $authValues := default (dict) .Values.auth }}
+{{- with $authValues.entra }}
+{{- if .enabled }}
+            - name: APEXLOAD_ENTRA_TENANT_ID
+              value: {{ required "auth.entra.tenantId is required" .tenantId | quote }}
+            - name: APEXLOAD_ENTRA_CLIENT_ID
+              value: {{ required "auth.entra.clientId is required" .clientId | quote }}
+            - name: APEXLOAD_ENTRA_CLOUD
+              value: {{ .cloud | quote }}
+            - name: APEXLOAD_ENTRA_REDIRECT_URL
+              value: {{ required "auth.entra.redirectUrl is required" .redirectUrl | quote }}
+            - name: APEXLOAD_ENTRA_LOGOUT_URL
+              value: {{ required "auth.entra.logoutUrl is required" .logoutUrl | quote }}
+{{- if .adminGroupId }}
+            - name: APEXLOAD_ENTRA_ADMIN_GROUP_ID
+              value: {{ .adminGroupId | quote }}
+{{- end }}
+            - name: APEXLOAD_ENTRA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "auth.entra.existingSecret is required" .existingSecret | quote }}
+                  key: {{ .clientSecretKey | quote }}
+            - name: APEXLOAD_AUTH_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret | quote }}
+                  key: {{ .sessionSecretKey | quote }}
+            - name: APEXLOAD_ENTRA_GRAPH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret | quote }}
+                  key: {{ .graphClientSecretKey | quote }}
+                  optional: true
+{{- end }}
+{{- end }}
             - name: APEXLOAD_ADDR
               value: ":{{ $controllerHTTPPort }}"
             - name: APEXLOAD_PUBLIC_URL

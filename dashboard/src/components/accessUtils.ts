@@ -1,3 +1,4 @@
+import type { DirectoryGrantInput } from '../types/auth'
 // Shared constants, pure helpers, and SortHeader for the Access page workspaces
 // (extracted from AccessPage.tsx, A16).
 import { formatTimeLong } from '../utils/timeUtils'
@@ -166,16 +167,19 @@ export function normalizePermittedAccessView(
   view: AccessView,
   {
     canUseUsers,
+    canManageDirectory = false,
     canManageUserLifecycle,
     canManageServiceAccounts,
     canViewUserActivity,
   }: {
     canUseUsers: boolean
+    canManageDirectory?: boolean
     canManageUserLifecycle: boolean
     canManageServiceAccounts: boolean
     canViewUserActivity: boolean
   },
 ): AccessView {
+  if (view === 'directory-mappings' && canManageDirectory) return view
   if (view === 'users') {
     if (canUseUsers) return 'users'
   } else if (view === 'onboard') {
@@ -355,6 +359,9 @@ export function formatRoleList(roles?: string[]): string {
   return roles.map(role => ROLE_LABELS[role] || role).join(', ')
 }
 
+export const emptyEntraGrant: DirectoryGrantInput = { scope_type: 'project', scope_id: '', role: 'viewer' }
+export const maxEntraGrantOperations = 100
+
 export function roleOptionsForScope(scopeType: DashboardUserRoleScopeType) {
   return scopeType === 'global' ? GLOBAL_ROLE_OPTIONS : SCOPED_ROLE_OPTIONS
 }
@@ -518,16 +525,31 @@ export function bindingLabel(binding: DashboardUserRoleBinding, projects: Projec
   return binding.scope_id || 'Repository'
 }
 
+function userAccessBindings(user: DashboardUser): DashboardUserRoleBinding[] {
+  return [...(user.bindings || []), ...(user.directory_bindings || [])]
+}
+
+export function directoryBindingSource(binding: DashboardUserRoleBinding): string {
+  const type = binding.source_type === 'group' ? 'Entra security group'
+    : binding.source_type === 'app_role' ? 'Entra app role' : 'Entra directory mapping'
+  const name = binding.source_name || binding.external_id
+  return name ? `${type} ${name}` : type
+}
+
 export function userRoleList(user: DashboardUser): string[] {
-  return uniqueValues((user.bindings || []).map(binding => binding.role))
+  return uniqueValues(userAccessBindings(user).map(binding => binding.role))
 }
 
 export function userAccessLabels(user: DashboardUser, projects: Project[], domains: Domain[], applicationRepository?: ApplicationRepository | null): string[] {
-  return (user.bindings || []).map(binding => {
+  const labelForBinding = (binding: DashboardUserRoleBinding) => {
     const scope = SCOPE_LABELS[binding.scope_type] || binding.scope_type
     const label = bindingLabel(binding, projects, domains, applicationRepository)
     return `${scope}: ${label} (${ROLE_LABELS[binding.role] || binding.role})`
-  })
+  }
+  return [
+    ...(user.bindings || []).map(labelForBinding),
+    ...(user.directory_bindings || []).map(binding => `${labelForBinding(binding)} via ${directoryBindingSource(binding)}`),
+  ]
 }
 
 export function projectDomainID(projects: Project[], projectID?: string): string {
@@ -536,7 +558,7 @@ export function projectDomainID(projects: Project[], projectID?: string): string
 
 export function userMatchesDomain(user: DashboardUser, domainID: string, projects: Project[]): boolean {
   if (!domainID) return true
-  return (user.bindings || []).some(binding => {
+  return userAccessBindings(user).some(binding => {
     if (binding.scope_type === 'domain') return binding.scope_id === domainID
     if (binding.scope_type === 'project') return projectDomainID(projects, binding.scope_id) === domainID
     return false
@@ -545,7 +567,7 @@ export function userMatchesDomain(user: DashboardUser, domainID: string, project
 
 export function userMatchesProject(user: DashboardUser, projectID: string): boolean {
   if (!projectID) return true
-  return (user.bindings || []).some(binding => binding.scope_type === 'project' && binding.scope_id === projectID)
+  return userAccessBindings(user).some(binding => binding.scope_type === 'project' && binding.scope_id === projectID)
 }
 
 export function accountRoleList(account: DashboardServiceAccount): string[] {
