@@ -499,4 +499,50 @@ describe('DeviceCapturePanel', () => {
     expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
+
+  it('announces device counts in a polite status region only when counts or hosts change across 2s polls (R-19)', async () => {
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture() })
+    await act(async () => root.render(
+      <DeviceCapturePanel connection={connection} projectId="p1" commitGenericImportBatch={vi.fn()} />,
+    ))
+
+    const liveStatus = container.querySelector('[data-testid="device-capture-live-status"]')!
+    expect(liveStatus.getAttribute('role')).toBe('status')
+    expect(liveStatus.getAttribute('aria-live')).toBe('polite')
+    expect(liveStatus.getAttribute('aria-atomic')).toBe('true')
+    expect(liveStatus.textContent).toBe(
+      '3 requests recorded from the device (latest: acme.my.salesforce.com); 2 left out by the host filter (latest: apple.com)',
+    )
+    expect(container.querySelector('[data-testid="device-capture-count"]')?.getAttribute('role')).toBeNull()
+
+    const mutations: MutationRecord[] = []
+    const observer = new MutationObserver(records => {
+      mutations.push(...records)
+    })
+    observer.observe(liveStatus, { childList: true, characterData: true, subtree: true })
+
+    try {
+      // Unchanged counts/hosts across repeated 2s polls (even with a new object/open_transactions) emit zero mutations
+      agent.getState.mockResolvedValue({
+        interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+        capture: capture({ open_transactions: ['Login'] }),
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(mutations).toHaveLength(0)
+
+      // Changing request_count emits a live-region update once
+      agent.getState.mockResolvedValue({
+        interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+        capture: capture({ request_count: 5, last_host: 'checkout.example.com' }),
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(mutations.length).toBeGreaterThan(0)
+      expect(liveStatus.textContent).toBe(
+        '5 requests recorded from the device (latest: checkout.example.com); 2 left out by the host filter (latest: apple.com)',
+      )
+    } finally {
+      observer.disconnect()
+    }
+  })
 })

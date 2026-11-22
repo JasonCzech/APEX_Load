@@ -1264,6 +1264,14 @@ export default function RecordingStudio({
     recordingAgentPlatform,
   ]);
 
+  const dismissFeedback = useCallback(() => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    setFeedback("");
+  }, []);
+
   const handleCopyCAPath = async () => {
     if (!caCertPath) return;
     try {
@@ -1304,7 +1312,7 @@ export default function RecordingStudio({
       );
       return;
     }
-    setFeedback("");
+    dismissFeedback();
     try {
       const resourcePath = `${DEFAULT_RECORDING_AGENT_DOWNLOAD_PATH}?platform=${encodeURIComponent(recordingAgentPlatform)}`;
       const filename =
@@ -1515,12 +1523,16 @@ export default function RecordingStudio({
     (msg: string, type: "success" | "error" = "success") => {
       setFeedback(msg);
       setFeedbackType(type);
-      if (feedbackTimerRef.current !== null)
+      if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current);
-      feedbackTimerRef.current = window.setTimeout(() => {
         feedbackTimerRef.current = null;
-        setFeedback("");
-      }, 4000);
+      }
+      if (type !== "error") {
+        feedbackTimerRef.current = window.setTimeout(() => {
+          feedbackTimerRef.current = null;
+          setFeedback("");
+        }, 4000);
+      }
     },
     [],
   );
@@ -1573,6 +1585,7 @@ export default function RecordingStudio({
               setBrowserAvailability(bridgeRes.bridge.availability);
               setInstallState(null);
               liveBrowser = bridgeRes.bridge.active || null;
+              setBridgeStatusTone("success");
               setBridgeStatus(
                 `Connected to ${api.browserRecorderBridge.origin}`,
               );
@@ -1601,6 +1614,7 @@ export default function RecordingStudio({
               return;
             }
             setBrowserAvailability({ available: false, reason: message });
+            setBridgeStatusTone("error");
             setBridgeStatus("The Recording Agent is not responding");
           }
         } else if (recorderStatus.browser) {
@@ -2450,7 +2464,7 @@ export default function RecordingStudio({
   };
 
   const handleExportHAR = async (session: RecordingSession) => {
-    setFeedback("");
+    dismissFeedback();
     try {
       const safeName = safeRecordingFileName(session.name);
       const filename = `${safeName}.har`;
@@ -4621,7 +4635,22 @@ export default function RecordingStudio({
       </div>
 
       {feedback && (
-        <div className={`rec-feedback ${feedbackType}`}>{feedback}</div>
+        <div
+          className={`rec-feedback ${feedbackType}${feedbackType === "error" ? " rec-feedback-dismissible" : ""}`}
+          role={feedbackType === "error" ? "alert" : "status"}
+        >
+          <span className="rec-feedback-text">{feedback}</span>
+          {feedbackType === "error" && (
+            <button
+              type="button"
+              className="rec-inline-action rec-feedback-dismiss"
+              aria-label="Dismiss error"
+              onClick={dismissFeedback}
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
       )}
 
       {proxyCanRecord ? (
@@ -4657,6 +4686,23 @@ export default function RecordingStudio({
             <h3 className="rec-section-title">Record a browser session</h3>
             <p>{browserLaunchDescription}</p>
           </div>
+          {browserPanelSessionId && (
+            <BrowserRecorderControlPanel
+              destinationControl={destinationInBrowserPanel ? destinationControl : undefined}
+              sessionId={browserPanelSessionId}
+              recordingProfileId={recordingProfileId || undefined}
+              recordingProfileHTTPScriptLevel={recordingProfileLevel}
+              folderId={folderId}
+              onImported={onImported}
+              onEdit={onEdit}
+              onOperationBusyChange={setBrowserPanelOperationBusy}
+              onDismiss={() => {
+                setBrowserPanelOperationBusy(false);
+                setBrowserPanelSessionId(null);
+                refresh();
+              }}
+            />
+          )}
           {!browserAvailability ? (
             <p className="rec-browser-note" role="status">
               Checking how this controller can record…
@@ -4741,8 +4787,11 @@ export default function RecordingStudio({
                       </div>
                       {agentDownload.managed && (
                         <div className="rec-form-row rec-agent-platform-row">
-                          <div className="rec-label">Platform</div>
+                          <label className="rec-label" htmlFor="rec-agent-platform">
+                            Platform
+                          </label>
                           <select
+                            id="rec-agent-platform"
                             className="rec-input"
                             value={recordingAgentPlatform}
                             onChange={(event) =>
@@ -4935,7 +4984,10 @@ export default function RecordingStudio({
                   </div>
                 </div>
                 {bridgeStatus && (
-                  <div className={`rec-bridge-status ${bridgeStatusTone}`}>
+                  <div
+                    className={`rec-bridge-status ${bridgeStatusTone}`}
+                    role={bridgeStatusTone === "error" ? "alert" : "status"}
+                  >
                     {bridgeStatus}
                   </div>
                 )}
@@ -4974,7 +5026,7 @@ export default function RecordingStudio({
               )}
             </div>
           ) : (
-            <div className="rec-start-form">
+            <div className="rec-start-form" hidden={!!browserPanelSessionId}>
               {api.browserRecorderBridge && (
                 <div
                   className="rec-bridge-connected"
@@ -4996,7 +5048,9 @@ export default function RecordingStudio({
                 </div>
               )}
               <div className="rec-form-row">
-                <div className="rec-label">Start URL</div>
+                <label className="rec-label" htmlFor="rec-browser-start-url">
+                  Start URL
+                </label>
                 <div className="rec-url-input-group">
                   <select
                     className="rec-input rec-url-scheme-select"
@@ -5010,6 +5064,7 @@ export default function RecordingStudio({
                     <option value="http://">http://</option>
                   </select>
                   <input
+                    id="rec-browser-start-url"
                     className="rec-input"
                     value={browserStartAddress}
                     onChange={(e) =>
@@ -5035,8 +5090,11 @@ export default function RecordingStudio({
                 />
               </div>
               <div className="rec-form-row">
-                <div className="rec-label">Emulated device preset</div>
+                <label className="rec-label" htmlFor="rec-browser-device-preset">
+                  Emulated device preset
+                </label>
                 <select
+                  id="rec-browser-device-preset"
                   className="rec-input"
                   value={browserDevice}
                   onChange={(e) => setBrowserDevice(e.target.value)}
@@ -5148,13 +5206,16 @@ export default function RecordingStudio({
                     <span>Disable HTTP/3 (QUIC) in the recorded browser</span>
                   </label>
                   <div className="rec-form-row">
-                    <div className="rec-label">
-                      Exclude hosts{" "}
+                    <div>
+                      <label className="rec-label" htmlFor="rec-browser-exclude-hosts">
+                        Exclude hosts
+                      </label>{" "}
                       <span className="rec-hint">
                         (comma-separated; each also covers its subdomains)
                       </span>
                     </div>
                     <input
+                      id="rec-browser-exclude-hosts"
                       className="rec-input"
                       aria-label="Exclude hosts"
                       aria-describedby={profileBrowserHostsNote ? "rec-profile-browser-hosts" : undefined}
@@ -5224,28 +5285,10 @@ export default function RecordingStudio({
                 {browserSidebar
                   ? "; its ⋯ button opens sections, transactions, notes and recent steps"
                   : ""}
-                . Manage the session from there or from the control panel
-                docked below.
+                . Manage the session from there or from the control panel that
+                opens here.
               </p>
             </div>
-          )}
-
-          {browserPanelSessionId && (
-            <BrowserRecorderControlPanel
-              destinationControl={destinationInBrowserPanel ? destinationControl : undefined}
-              sessionId={browserPanelSessionId}
-              recordingProfileId={recordingProfileId || undefined}
-              recordingProfileHTTPScriptLevel={recordingProfileLevel}
-              folderId={folderId}
-              onImported={onImported}
-              onEdit={onEdit}
-              onOperationBusyChange={setBrowserPanelOperationBusy}
-              onDismiss={() => {
-                setBrowserPanelOperationBusy(false);
-                setBrowserPanelSessionId(null);
-                refresh();
-              }}
-            />
           )}
 
         </div>
@@ -5305,7 +5348,6 @@ export default function RecordingStudio({
           {/* Proxy setup */}
           <div className="rec-setup-section">
             <button
-              aria-label="Toggle proxy recorder setup"
               type="button"
               className="rec-setup-toggle"
               aria-expanded={showSetup}
@@ -5314,6 +5356,7 @@ export default function RecordingStudio({
             >
               <div className="rec-proxy-header">
                 <svg
+                  aria-hidden="true"
                   width="18"
                   height="18"
                   viewBox="0 0 24 24"
@@ -5330,6 +5373,7 @@ export default function RecordingStudio({
                 <span>Proxy setup</span>
               </div>
               <svg
+                aria-hidden="true"
                 className={`rec-chevron ${showSetup ? "open" : ""}`}
                 width="16"
                 height="16"
@@ -6166,18 +6210,18 @@ export default function RecordingStudio({
             </span>
           </h3>
           <div ref={requestTableRef} className="rec-detail-table-wrap">
-            <table className="rec-detail-table">
+            <table className="rec-detail-table" aria-label="Captured HTTP requests">
               <thead>
                 <tr>
-                  <th>#</th>
-                  <th>Method</th>
-                  <th>Path</th>
-                  <th>Status</th>
-                  <th>Time</th>
-                  <th>Think</th>
-                  <th>Type</th>
-                  <th>Size</th>
-                  <th>Use</th>
+                  <th scope="col">#</th>
+                  <th scope="col">Method</th>
+                  <th scope="col">Path</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Time</th>
+                  <th scope="col">Think</th>
+                  <th scope="col">Type</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">Use</th>
                 </tr>
               </thead>
               <tbody>
@@ -6187,7 +6231,9 @@ export default function RecordingStudio({
                 {(virtualizeSelectedRequests
                   ? selectedRequestVirtualRows.map(item => selectedRequests[item.index])
                   : selectedRequests
-                ).map((req) => (
+                ).map((req) => {
+                  const visibleLabel = `${req.step_name || req.path || ""}${req.query_string ? `?${req.query_string}` : ""}`;
+                  return (
                   <tr
                     key={req.seq}
                     className={`${req.is_static ? "static" : ""} ${req.excluded ? "static" : ""} ${selectedRequest?.seq === req.seq ? "selected" : ""}`}
@@ -6202,14 +6248,13 @@ export default function RecordingStudio({
                     </td>
                     <td className="cell-path" title={req.url}>
                       <button
-                        aria-label={`Select request ${req.seq}`}
+                        aria-label={visibleLabel ? `Select request ${req.seq} — ${visibleLabel}` : `Select request ${req.seq}`}
                         type="button"
                         className="rec-request-select"
                         aria-pressed={selectedRequest?.seq === req.seq}
                         onClick={() => selectRequest(req)}
                       >
-                        {req.step_name || req.path}
-                        {req.query_string ? `?${req.query_string}` : ""}
+                        {visibleLabel}
                       </button>
                     </td>
                     <td className={req.status_code >= 400 ? "text-danger" : ""}>
@@ -6249,7 +6294,8 @@ export default function RecordingStudio({
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {virtualizeSelectedRequests && selectedRequestPaddingBottom > 0 && (
                   <tr aria-hidden="true"><td aria-label="Virtualized rows omitted" colSpan={9} style={{ height: selectedRequestPaddingBottom, padding: 0, border: 0 }} /></tr>
                 )}
@@ -6522,14 +6568,14 @@ export default function RecordingStudio({
               <table className="rec-detail-table" aria-label="Converted steps">
                 <thead>
                   <tr>
-                    <th>#</th>
-                    <th>Step</th>
-                    <th>Method</th>
-                    <th>Target</th>
-                    <th>Transaction</th>
-                    <th>Think time</th>
-                    <th>Checks</th>
-                    <th>Extracts</th>
+                    <th scope="col">#</th>
+                    <th scope="col">Step</th>
+                    <th scope="col">Method</th>
+                    <th scope="col">Target</th>
+                    <th scope="col">Transaction</th>
+                    <th scope="col">Think time</th>
+                    <th scope="col">Checks</th>
+                    <th scope="col">Extracts</th>
                   </tr>
                 </thead>
                 <tbody>

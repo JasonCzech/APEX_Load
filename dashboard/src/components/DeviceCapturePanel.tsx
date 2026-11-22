@@ -60,6 +60,19 @@ function hostList(value: string): string[] {
   return value.split(/[\s,]+/).map(host => host.trim()).filter(Boolean)
 }
 
+function formatDeviceCaptureCountSummary(capture: DeviceCapture): string {
+  const parts = [
+    `${capture.request_count} ${capture.request_count === 1 ? 'request' : 'requests'} recorded from the device${capture.last_host ? ` (latest: ${capture.last_host})` : ''}`,
+  ]
+  if ((capture.filtered_requests || 0) > 0) {
+    parts.push(`${capture.filtered_requests} left out by the host filter (latest: ${capture.last_filtered_host})`)
+  }
+  if ((capture.rejected_requests || 0) > 0) {
+    parts.push(`${capture.rejected_requests} refused for a private address (latest: ${capture.last_rejected_host})`)
+  }
+  return parts.join('; ')
+}
+
 /**
  * Captures a phone or tablet through the Recording Agent: the agent's proxy
  * listens on the workstation's network address with a fresh password, the
@@ -149,6 +162,15 @@ export default function DeviceCapturePanel({
   }, [refresh])
 
   const recording = capture?.status === 'recording' || capture?.status === 'paused'
+  const deviceCountSummary = recording && capture ? formatDeviceCaptureCountSummary(capture) : ''
+  const [announcedDeviceStatus, setAnnouncedDeviceStatus] = useState('')
+  const lastAnnouncedDeviceStatusRef = useRef('')
+  useEffect(() => {
+    if (deviceCountSummary === lastAnnouncedDeviceStatusRef.current) return
+    lastAnnouncedDeviceStatusRef.current = deviceCountSummary
+    setAnnouncedDeviceStatus(deviceCountSummary)
+  }, [deviceCountSummary])
+
   useEffect(() => {
     if (!recording) return
     const timer = window.setInterval(() => {
@@ -373,6 +395,9 @@ export default function DeviceCapturePanel({
 
   return (
     <div className="rec-controls-card rec-device-capture" data-testid="device-capture-panel">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="device-capture-live-status">
+        {announcedDeviceStatus}
+      </div>
       <div className="rec-option-heading">
         <h3 className="rec-section-title">Capture a phone or tablet</h3>
         <p>
@@ -460,7 +485,7 @@ export default function DeviceCapturePanel({
               The Recording Agent stopped answering; these counts may be out of date. Check that the agent is still running.
             </p>
           )}
-          <p className="rec-device-count" role="status" aria-live="polite" data-testid="device-capture-count">
+          <p className="rec-device-count" data-testid="device-capture-count">
             <strong>{capture.request_count}</strong> {capture.request_count === 1 ? 'request' : 'requests'} recorded from the device
             {capture.last_host ? ` (latest: ${capture.last_host})` : ''}
             {(capture.filtered_requests || 0) > 0 && `; ${capture.filtered_requests} left out by the host filter (latest: ${capture.last_filtered_host})`}
@@ -524,7 +549,7 @@ export default function DeviceCapturePanel({
             <div className="rec-detail-table-wrap rec-review-steps">
               <table className="rec-detail-table" aria-label="Converted steps">
                 <thead>
-                  <tr><th>#</th><th>Step</th><th>Method</th><th>Target</th><th>Transaction</th></tr>
+                  <tr><th scope="col">#</th><th scope="col">Step</th><th scope="col">Method</th><th scope="col">Target</th><th scope="col">Transaction</th></tr>
                 </thead>
                 <tbody>
                   {steps.slice(0, RECORDING_REVIEW_STEP_LIMIT).map(step => (

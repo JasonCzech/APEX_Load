@@ -3115,9 +3115,10 @@ describe("RecordingStudio", () => {
       save.click();
     });
     await flushPromises();
-    expect(container.querySelector(".rec-feedback.error")?.textContent).toBe(
+    expect(container.querySelector(".rec-feedback.error .rec-feedback-text")?.textContent).toBe(
       "The recorder could not keep this login state, so it cannot be reused.",
     );
+    expect(container.querySelector(".rec-feedback.error button")?.textContent).toBe("Dismiss");
     // A recorder that refuses the save says the same, not its raw message.
     apiMock.saveBrowserRecordingStorageState.mockRejectedValueOnce(
       Object.assign(new Error("the login state could not be kept on this recorder"), { status: 500 }),
@@ -3126,7 +3127,7 @@ describe("RecordingStudio", () => {
       save.click();
     });
     await flushPromises();
-    expect(container.querySelector(".rec-feedback.error")?.textContent).toBe(
+    expect(container.querySelector(".rec-feedback.error .rec-feedback-text")?.textContent).toBe(
       "The recorder could not keep this login state, so it cannot be reused.",
     );
 
@@ -6020,7 +6021,12 @@ describe("RecordingStudio", () => {
     ).toBe(false);
   });
   const clickRecordingControl = async (label: string) => {
-    const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    const button =
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ??
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-label]")).find(
+        (candidate) => candidate.getAttribute("aria-label")?.startsWith(`${label} — `),
+      ) ??
+      null;
     expect(button).not.toBeNull();
     await act(async () => button!.click());
   };
@@ -10427,7 +10433,7 @@ describe("RecordingStudio", () => {
     await flushPromises();
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
-        .find((b) => b.getAttribute("aria-label") === "Select request 1")!
+        .find((b) => b.getAttribute("aria-label") === "Select request 1 — Home")!
         .click();
     });
     const stepInput = () => container.querySelector<HTMLInputElement>(".rec-request-editor input")!;
@@ -10518,6 +10524,319 @@ describe("RecordingStudio", () => {
       "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
     );
     expect(busyStates[busyStates.length - 1]).toBe(false);
+  });
+
+  it("places BrowserRecorderControlPanel ahead of hidden start form in DOM order without 'docked below' copy (R-17)", async () => {
+    apiMock.listBrowserRecordings.mockResolvedValue({
+      sessions: [
+        {
+          id: "brec-order",
+          name: "Order Check",
+          status: "stopped",
+          start_url: "https://shop.example/cart",
+          capture_har: true,
+          started_at: "2026-05-12T20:00:00Z",
+          stopped_at: "2026-05-12T20:01:00Z",
+          step_count: 1,
+          navigation_count: 1,
+          network_request_count: 2,
+          websocket_count: 0,
+          warning_count: 0,
+          har_available: true,
+        },
+      ],
+      count: 1,
+    });
+    apiMock.getBrowserRecording.mockResolvedValue({
+      session: {
+        id: "brec-order",
+        name: "Order Check",
+        status: "stopped",
+        start_url: "https://shop.example/cart",
+        capture_har: true,
+        started_at: "2026-05-12T20:00:00Z",
+        stopped_at: "2026-05-12T20:01:00Z",
+        step_count: 1,
+        navigation_count: 1,
+        network_request_count: 2,
+        websocket_count: 0,
+        warning_count: 0,
+        har_available: true,
+        steps: [],
+      },
+    });
+
+    await act(async () => {
+      root.render(<RecordingStudio activeProject={{ id: "proj-1", name: "Web" } as any} />);
+    });
+    await flushPromises();
+
+    expect(container.textContent).not.toContain("docked below");
+    expect(container.textContent).toContain("from the control panel that opens here.");
+
+    const launcher = container.querySelector(".rec-browser-launcher")!;
+    const startFormBefore = launcher.querySelector(".rec-start-form")!;
+    expect(startFormBefore.hasAttribute("hidden")).toBe(false);
+
+    const openBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open browser recording Order Check"]',
+    )!;
+    await act(async () => {
+      openBtn.click();
+    });
+    await flushPromises();
+
+    const panel = launcher.querySelector('[data-testid="browser-recorder-panel"]')!;
+    const startFormAfter = launcher.querySelector(".rec-start-form")!;
+    expect(panel).not.toBeNull();
+    expect(startFormAfter.hasAttribute("hidden")).toBe(true);
+    expect(
+      Boolean(panel.compareDocumentPosition(startFormAfter) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+  });
+
+  it("associates browser/bridge labels via htmlFor, aligns Proxy setup & request row accessible names, and names request table (R-18, R-19)", async () => {
+    apiMock.listRecordings.mockResolvedValue({
+      sessions: [
+        {
+          id: "rec-a11y",
+          name: "A11y Capture",
+          status: "stopped",
+          started_at: "2026-05-12T20:00:00Z",
+          base_url: "https://shop.example.com",
+          filters: { exclude_static: true },
+          requests: [
+            {
+              seq: 1,
+              timestamp: "2026-05-12T20:00:01Z",
+              method: "GET",
+              url: "https://shop.example.com/checkout?step=2",
+              path: "/checkout",
+              query_string: "step=2",
+              host: "shop.example.com",
+              status_code: 200,
+              response_time_ms: 42,
+              content_type: "text/html",
+              body: "",
+              think_time_ms: 0,
+              is_static: false,
+            },
+          ],
+        },
+      ],
+    });
+    apiMock.getRecording.mockResolvedValue({
+      id: "rec-a11y",
+      name: "A11y Capture",
+      status: "stopped",
+      started_at: "2026-05-12T20:00:00Z",
+      base_url: "https://shop.example.com",
+      filters: { exclude_static: true },
+      requests: [
+        {
+          seq: 1,
+          timestamp: "2026-05-12T20:00:01Z",
+          method: "GET",
+          url: "https://shop.example.com/checkout?step=2",
+          path: "/checkout",
+          query_string: "step=2",
+          host: "shop.example.com",
+          status_code: 200,
+          response_time_ms: 42,
+          content_type: "text/html",
+          body: "",
+          think_time_ms: 0,
+          is_static: false,
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(<RecordingStudio activeProject={{ id: "proj-1", name: "Web" } as any} />);
+    });
+    await flushPromises();
+
+    // Open Advanced options to verify Exclude hosts <label htmlFor>
+    const advBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Advanced options",
+    )!;
+    await act(async () => {
+      advBtn.click();
+    });
+
+    for (const [id, expectedLabel] of [
+      ["rec-browser-start-url", "Start URL"],
+      ["rec-browser-device-preset", "Emulated device preset"],
+      ["rec-browser-exclude-hosts", "Exclude hosts"],
+    ] as const) {
+      const control = container.querySelector<HTMLInputElement | HTMLSelectElement>(`#${id}`);
+      expect(control, id).not.toBeNull();
+      expect(control!.labels?.[0]?.textContent?.trim()).toBe(expectedLabel);
+    }
+
+    // Proxy setup button accessible name matches visible text
+    const setupToggle = container.querySelector<HTMLButtonElement>(".rec-setup-toggle")!;
+    expect(setupToggle.getAttribute("aria-label")).toBeNull();
+    expect(setupToggle.textContent?.trim()).toBe("Proxy setup");
+
+    // Captured HTTP requests table has accessible name, column scopes, and WCAG 2.5.3 request button label
+    await clickRecordingControl("Select recording session A11y Capture");
+    const reqTable = container.querySelector('table[aria-label="Captured HTTP requests"]');
+    expect(reqTable).not.toBeNull();
+    expect(Array.from(reqTable!.querySelectorAll("thead th")).every((th) => th.getAttribute("scope") === "col")).toBe(true);
+    const reqBtn = reqTable!.querySelector<HTMLButtonElement>("button.rec-request-select")!;
+    expect(reqBtn.textContent?.trim()).toBe("/checkout?step=2");
+    expect(reqBtn.getAttribute("aria-label")).toBe("Select request 1 — /checkout?step=2");
+
+    // Bridge view: Platform <label htmlFor> & .rec-bridge-status alert/status role
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: ":8081",
+      ca_cert_path: "artifacts/recorder/ca-cert.pem",
+      active: null,
+      browser: {
+        availability: { available: false, reason: "no display" },
+        active: null,
+      },
+    });
+    apiMock.pairBrowserRecorderBridge.mockRejectedValueOnce(
+      Object.assign(new Error("connection refused"), { status: 503 }),
+    );
+    await act(async () => {
+      root.render(<RecordingStudio key="bridge-a11y" activeProject={{ id: "proj-1", name: "Web" } as any} />);
+    });
+    await flushPromises();
+    const platformSelect = container.querySelector<HTMLSelectElement>("#rec-agent-platform");
+    expect(platformSelect).not.toBeNull();
+    expect(platformSelect!.labels?.[0]?.textContent?.trim()).toBe("Platform");
+
+    const connectBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Connect")!;
+    await act(async () => {
+      connectBtn.click();
+    });
+    await flushPromises();
+    const bridgeStatus = container.querySelector(".rec-bridge-status");
+    expect(bridgeStatus).not.toBeNull();
+    expect(bridgeStatus!.getAttribute("role")).toBe("alert");
+  });
+
+  it("flips .rec-bridge-status between role='alert'/error on bridge drop and role='status'/success on recovery (R-19)", async () => {
+    vi.useFakeTimers();
+    try {
+      apiMock.browserRecorderBridge = {
+        origin: "http://127.0.0.1:27777",
+        token: "tok",
+        session_id: "s-drop",
+      };
+      apiMock.browserRecorderRequestScope = "bridge:http://127.0.0.1:27777:s-drop";
+      apiMock.getRecorderStatus.mockResolvedValue({
+        proxy_addr: ":8081",
+        ca_cert_path: "artifacts/recorder/ca-cert.pem",
+        active: null,
+        browser: {
+          availability: { available: false, reason: "production mode" },
+          active: null,
+        },
+      });
+      apiMock.getBrowserRecorderBridgeStatus
+        .mockRejectedValueOnce(new Error("Failed to fetch"))
+        .mockResolvedValueOnce({
+          bridge: {
+            availability: { available: false, reason: "browser not ready yet" },
+            active: null,
+          },
+        });
+
+      await act(async () => {
+        root.render(<RecordingStudio activeProject={{ id: "proj-1", name: "Web" } as any} />);
+      });
+      await flushPromises();
+
+      const dropped = container.querySelector(".rec-bridge-status");
+      expect(dropped).not.toBeNull();
+      expect(dropped!.className).toContain("error");
+      expect(dropped!.getAttribute("role")).toBe("alert");
+      expect(dropped!.textContent).toBe("The Recording Agent is not responding");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      await flushPromises();
+
+      const recovered = container.querySelector(".rec-bridge-status");
+      expect(recovered).not.toBeNull();
+      expect(recovered!.className).toContain("success");
+      expect(recovered!.getAttribute("role")).toBe("status");
+      expect(recovered!.textContent).toBe("Connected to http://127.0.0.1:27777");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps error banners persistent with role='alert' and Dismiss button while auto-clearing success banners at 4000ms (R-19)", async () => {
+    vi.useFakeTimers();
+    try {
+      apiMock.listRecordings.mockResolvedValue({ sessions: [] });
+      apiMock.startBrowserRecording.mockRejectedValueOnce(new Error("Browser launch blocked"));
+
+      await act(async () => {
+        root.render(<RecordingStudio activeProject={{ id: "proj-1", name: "Web" } as any} />);
+      });
+      await flushPromises();
+
+      // Trigger error feedback
+      const urlInput = container.querySelector<HTMLInputElement>("#rec-browser-start-url")!;
+      await act(async () => {
+        setInput(urlInput, "shop.example/login");
+      });
+      const startBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Start browser recording"),
+      )!;
+      await act(async () => {
+        startBtn.click();
+      });
+      await flushPromises();
+
+      const errorBanner = container.querySelector(".rec-feedback.error");
+      expect(errorBanner).not.toBeNull();
+      expect(errorBanner!.getAttribute("role")).toBe("alert");
+      expect(errorBanner!.querySelector(".rec-feedback-text")?.textContent).toBe("Browser launch blocked");
+
+      // Persists past 4000ms
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(container.querySelector(".rec-feedback.error")).not.toBeNull();
+
+      // Dismisses explicitly
+      const dismissBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Dismiss error"]')!;
+      expect(dismissBtn.textContent).toBe("Dismiss");
+      await act(async () => {
+        dismissBtn.click();
+      });
+      expect(container.querySelector(".rec-feedback.error")).toBeNull();
+
+      // Success feedback still auto-clears at 4000ms with role="status" and no Dismiss button
+      await openProxyAdvanced(container);
+      const copyCaBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Copy path"),
+      )!;
+      await act(async () => {
+        copyCaBtn.click();
+      });
+      await flushPromises();
+
+      const successBanner = container.querySelector(".rec-feedback.success");
+      expect(successBanner).not.toBeNull();
+      expect(successBanner!.getAttribute("role")).toBe("status");
+      expect(successBanner!.querySelector('button[aria-label="Dismiss error"]')).toBeNull();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(container.querySelector(".rec-feedback")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
 });

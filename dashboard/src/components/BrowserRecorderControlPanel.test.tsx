@@ -2733,6 +2733,9 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Fail Replay')
     const status = container.querySelector('[aria-label^="Output 1:"] .brp-output-status')
     expect(status?.textContent).toBe('Verification failed — Open home: the site refused the page: https://shop.example/ answered HTTP 403 ("Access Denied")')
+    const replayErrorBanner = Array.from(container.querySelectorAll('.rec-feedback.error[role="alert"]'))
+      .find(el => el.textContent?.includes('Latest replay verification found issues'))
+    expect(replayErrorBanner).toBeDefined()
     // The report sits with the output it verified.
     expect(container.querySelector('[aria-label^="Output 1:"] [data-testid="replay-progress"]')).not.toBeNull()
     expect(container.textContent).not.toContain('Replay verification has not completed for this recording.')
@@ -7934,6 +7937,80 @@ describe('BrowserRecorderControlPanel', () => {
     expect(container.textContent).not.toContain('Should Not Replace Preview')
     expect(container.querySelector('.paramize-review')!.textContent).toContain('Applied 1 change(s)')
     expect(container.textContent).not.toContain('Should Not Replace SF')
+  })
+
+  it('exposes aria-pressed on Pick verification and section buttons, labels mark actions without aria-pressed, and sets role="alert" on session.error (R-18, R-19)', async () => {
+    apiMock.getBrowserRecording.mockResolvedValue({
+      session: {
+        ...recordingSession,
+        picking: true,
+        section: 'init',
+        error: 'Target tab navigated away',
+      },
+    })
+    await renderPanel()
+
+    const sessionError = Array.from(container.querySelectorAll('.rec-feedback.error[role="alert"]'))
+      .find(el => el.textContent?.includes('Target tab navigated away'))
+    expect(sessionError).toBeDefined()
+
+    const pickBtn = container.querySelector<HTMLButtonElement>('[data-testid="pick-mode-toggle"]')!
+    expect(pickBtn.getAttribute('aria-pressed')).toBe('true')
+
+    expect(container.querySelector('[data-testid="section-init"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('[data-testid="section-actions"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(container.querySelector('[data-testid="section-teardown"]')?.getAttribute('aria-pressed')).toBe('false')
+
+    const markSecretBtn = container.querySelector<HTMLButtonElement>('button[title="Mark as secret"]')!
+    const markParamBtn = container.querySelector<HTMLButtonElement>('button[title="Mark as data parameter"]')!
+    expect(markSecretBtn.getAttribute('aria-label')).toBe('Mark step #1 as secret')
+    expect(markSecretBtn.hasAttribute('aria-pressed')).toBe(false)
+    expect(markParamBtn.getAttribute('aria-label')).toBe('Mark step #1 as data parameter')
+    expect(markParamBtn.hasAttribute('aria-pressed')).toBe(false)
+  })
+
+  it('persists error feedback past 4000ms with Dismiss button while auto-clearing success feedback at 4000ms (R-19)', async () => {
+    vi.useFakeTimers()
+    try {
+      await renderPanel()
+
+      // Empty navigate URL triggers error feedback
+      await clickButton('Go')
+      const errorBanner = container.querySelector('.brp-panel > .rec-feedback.error')
+      expect(errorBanner).not.toBeNull()
+      expect(errorBanner!.getAttribute('role')).toBe('alert')
+      expect(errorBanner!.querySelector('.rec-feedback-text')?.textContent).toBe('Enter an http(s) URL to navigate to')
+
+      // Error persists past 4000ms
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(container.querySelector('.brp-panel > .rec-feedback.error')).not.toBeNull()
+
+      // Explicit Dismiss clears it
+      const dismissBtn = errorBanner!.querySelector<HTMLButtonElement>('button[aria-label="Dismiss error"]')!
+      expect(dismissBtn.textContent).toBe('Dismiss')
+      await act(async () => {
+        dismissBtn.click()
+      })
+      expect(container.querySelector('.brp-panel > .rec-feedback.error')).toBeNull()
+
+      // Success feedback auto-clears at 4000ms with role="status" and no Dismiss button
+      apiMock.focusBrowserRecording.mockResolvedValueOnce({})
+      await clickButton('Focus browser')
+      await flushPromises()
+      const successBanner = container.querySelector('.brp-panel > .rec-feedback.success')
+      expect(successBanner).not.toBeNull()
+      expect(successBanner!.getAttribute('role')).toBe('status')
+      expect(successBanner!.querySelector('button[aria-label="Dismiss error"]')).toBeNull()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000)
+      })
+      expect(container.querySelector('.brp-panel > .rec-feedback')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
 })

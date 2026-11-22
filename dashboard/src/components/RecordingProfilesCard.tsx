@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { useApi } from '../hooks/useApi'
@@ -99,34 +99,62 @@ function UserRulesEditor({ rules, onChange, disabled }: {
   onChange: (rules: RecordingProfileUserRule[]) => void
   disabled?: boolean
 }) {
+  const idPrefix = useId()
   const update = (index: number, patch: Partial<RecordingProfileUserRule>) =>
     onChange(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)))
   return (
     <div className="rec-profile-rules" data-testid="recording-profile-user-rules">
       {rules.length === 0 && <p className="rec-hint">No project rules. Automatic detection still runs unless it is turned off above.</p>}
-      {rules.map((rule, index) => (
-        <div key={`${index}-${rules.length}`} className="rec-profile-rule">
-          <input className="rec-input" aria-label={`Rule ${index + 1} parameter name`} value={rule.name} disabled={disabled} placeholder="ParameterName" onChange={event => update(index, { name: event.target.value })} />
-          <select className="rec-input" aria-label={`Rule ${index + 1} type`} value={rule.type} disabled={disabled} onChange={event => update(index, { type: event.target.value === 'regex' ? 'regex' : 'boundary' })}>
-            <option value="boundary">Boundaries</option>
-            <option value="regex">Regular expression</option>
-          </select>
-          {rule.type === 'regex' ? (
-            <input className="rec-input rec-profile-rule-wide" aria-label={`Rule ${index + 1} regex`} value={rule.regex || ''} disabled={disabled} placeholder="id=(\d+)" onChange={event => update(index, { regex: event.target.value })} />
-          ) : (
-            <>
-              <input className="rec-input" aria-label={`Rule ${index + 1} left boundary`} value={rule.left || ''} disabled={disabled} placeholder="Left boundary" onChange={event => update(index, { left: event.target.value })} />
-              <input className="rec-input" aria-label={`Rule ${index + 1} right boundary`} value={rule.right || ''} disabled={disabled} placeholder="Right boundary" onChange={event => update(index, { right: event.target.value })} />
-            </>
-          )}
-          <input className="rec-input" aria-label={`Rule ${index + 1} hosts`} defaultValue={(rule.hosts || []).join(', ')} disabled={disabled} placeholder="Hosts (all)" onChange={event => update(index, { hosts: splitList(event.target.value) })} />
-          <label className="rec-checkbox-row">
-            <input type="checkbox" aria-label={`Rule ${index + 1} enabled`} checked={!rule.disabled} disabled={disabled} onChange={event => update(index, { disabled: !event.target.checked || undefined })} />
-            <span>Enabled</span>
-          </label>
-          <button type="button" className="btn btn-sm btn-secondary" disabled={disabled} onClick={() => onChange(rules.filter((_, i) => i !== index))}>Remove</button>
-        </div>
-      ))}
+      {rules.map((rule, index) => {
+        const nameId = `${idPrefix}-rule-${index}-name`
+        const typeId = `${idPrefix}-rule-${index}-type`
+        const regexId = `${idPrefix}-rule-${index}-regex`
+        const leftId = `${idPrefix}-rule-${index}-left`
+        const rightId = `${idPrefix}-rule-${index}-right`
+        const hostsId = `${idPrefix}-rule-${index}-hosts`
+        const enabledId = `${idPrefix}-rule-${index}-enabled`
+        return (
+          <div key={`${index}-${rules.length}`} className="rec-profile-rule">
+            <div className="rec-profile-field">
+              <label className="rec-label" htmlFor={nameId}>Parameter name</label>
+              <input id={nameId} className="rec-input" aria-label={`Rule ${index + 1} parameter name`} value={rule.name} disabled={disabled} placeholder="ParameterName" onChange={event => update(index, { name: event.target.value })} />
+            </div>
+            <div className="rec-profile-field">
+              <label className="rec-label" htmlFor={typeId}>Match type</label>
+              <select id={typeId} className="rec-input" aria-label={`Rule ${index + 1} match type`} value={rule.type} disabled={disabled} onChange={event => update(index, { type: event.target.value === 'regex' ? 'regex' : 'boundary' })}>
+                <option value="boundary">Boundaries</option>
+                <option value="regex">Regular expression</option>
+              </select>
+            </div>
+            {rule.type === 'regex' ? (
+              <div className="rec-profile-field">
+                <label className="rec-label" htmlFor={regexId}>Regex</label>
+                <input id={regexId} className="rec-input rec-profile-rule-wide" aria-label={`Rule ${index + 1} regex`} value={rule.regex || ''} disabled={disabled} placeholder="id=(\d+)" onChange={event => update(index, { regex: event.target.value })} />
+              </div>
+            ) : (
+              <>
+                <div className="rec-profile-field">
+                  <label className="rec-label" htmlFor={leftId}>Left boundary</label>
+                  <input id={leftId} className="rec-input" aria-label={`Rule ${index + 1} left boundary`} value={rule.left || ''} disabled={disabled} placeholder="Left boundary" onChange={event => update(index, { left: event.target.value })} />
+                </div>
+                <div className="rec-profile-field">
+                  <label className="rec-label" htmlFor={rightId}>Right boundary</label>
+                  <input id={rightId} className="rec-input" aria-label={`Rule ${index + 1} right boundary`} value={rule.right || ''} disabled={disabled} placeholder="Right boundary" onChange={event => update(index, { right: event.target.value })} />
+                </div>
+              </>
+            )}
+            <div className="rec-profile-field">
+              <label className="rec-label" htmlFor={hostsId}>Hosts</label>
+              <input id={hostsId} className="rec-input" aria-label={`Rule ${index + 1} hosts`} defaultValue={(rule.hosts || []).join(', ')} disabled={disabled} placeholder="Hosts (all)" onChange={event => update(index, { hosts: splitList(event.target.value) })} />
+            </div>
+            <label className="rec-checkbox-row" htmlFor={enabledId}>
+              <input id={enabledId} type="checkbox" aria-label={`Rule ${index + 1} enabled`} checked={!rule.disabled} disabled={disabled} onChange={event => update(index, { disabled: !event.target.checked || undefined })} />
+              <span>Enabled</span>
+            </label>
+            <button type="button" className="btn btn-sm btn-secondary" aria-label={`Remove rule ${index + 1}`} disabled={disabled} onClick={() => onChange(rules.filter((_, i) => i !== index))}>Remove</button>
+          </div>
+        )
+      })}
       <button type="button" className="btn btn-sm btn-secondary" disabled={disabled} onClick={() => onChange([...rules, { name: '', type: 'boundary' }])}>Add rule</button>
     </div>
   )

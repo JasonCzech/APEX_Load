@@ -650,7 +650,16 @@ export default function BrowserRecorderControlPanel({
   const [salesforceSaveFeedback, setSalesforceSaveFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
   const invalidateVerification = useCallback(() => {
     verificationRevisionRef.current += 1
-    setFeedback(current => /^(Replay verification|Verifying)/.test(current) ? '' : current)
+    setFeedback(current => {
+      if (/^(Replay verification|Verifying)/.test(current)) {
+        if (feedbackTimerRef.current !== null) {
+          window.clearTimeout(feedbackTimerRef.current)
+          feedbackTimerRef.current = null
+        }
+        return ''
+      }
+      return current
+    })
     lastVerifyReportRef.current = null
     setLastVerifyReport(null)
     setReplaySessionId(null)
@@ -1049,11 +1058,24 @@ export default function BrowserRecorderControlPanel({
   const showFeedback = (msg: string, type: 'success' | 'error' = 'success') => {
     setFeedback(msg)
     setFeedbackType(type)
-    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current)
-    feedbackTimerRef.current = window.setTimeout(() => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current)
       feedbackTimerRef.current = null
-      setFeedback('')
-    }, 4000)
+    }
+    if (type !== 'error') {
+      feedbackTimerRef.current = window.setTimeout(() => {
+        feedbackTimerRef.current = null
+        setFeedback('')
+      }, 4000)
+    }
+  }
+
+  const dismissFeedback = () => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current)
+      feedbackTimerRef.current = null
+    }
+    setFeedback('')
   }
 
   const agentReported = !!api.browserRecorderBridge
@@ -2703,7 +2725,7 @@ export default function BrowserRecorderControlPanel({
   }
 
   const handleDownloadHAR = async () => {
-    setFeedback('')
+    dismissFeedback()
     try {
       const safeName = safeRecordingFileName(session?.name)
       const filename = `${safeName || 'browser-recording'}.har`
@@ -3293,7 +3315,7 @@ export default function BrowserRecorderControlPanel({
   if (loadError && !session) {
     return (
       <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`}>
-        <div className="rec-feedback error">{loadError}</div>
+        <div className="rec-feedback error" role="alert">{loadError}</div>
       </div>
     )
   }
@@ -3491,9 +3513,26 @@ export default function BrowserRecorderControlPanel({
         )}
       </div>
 
-      {feedback && <div className={`rec-feedback ${feedbackType}`}>{feedback}</div>}
+      {feedback && (
+        <div
+          className={`rec-feedback ${feedbackType}${feedbackType === 'error' ? ' rec-feedback-dismissible' : ''}`}
+          role={feedbackType === 'error' ? 'alert' : 'status'}
+        >
+          <span className="rec-feedback-text">{feedback}</span>
+          {feedbackType === 'error' && (
+            <button
+              type="button"
+              className="rec-inline-action rec-feedback-dismiss"
+              aria-label="Dismiss error"
+              onClick={dismissFeedback}
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
       {loadError && <div className="rec-feedback error" role="alert">{loadError}</div>}
-      {session.error && <div className="rec-feedback error">{session.error}</div>}
+      {session.error && <div className="rec-feedback error" role="alert">{session.error}</div>}
 
       {session.current_url && (
         <div className="brp-url" title={session.current_url}>
@@ -3562,6 +3601,7 @@ export default function BrowserRecorderControlPanel({
         {controllable && (
           <button
             className={`btn btn-secondary ${session.picking ? 'brp-pick-active' : ''}`}
+            aria-pressed={!!session.picking}
             onClick={handleTogglePick}
             disabled={busy}
             data-testid="pick-mode-toggle"
@@ -3582,6 +3622,7 @@ export default function BrowserRecorderControlPanel({
               key={sec.value}
               type="button"
               className={`brp-section-btn ${(session.section || 'actions') === sec.value ? 'active' : ''}`}
+              aria-pressed={(session.section || 'actions') === sec.value}
               data-testid={`section-${sec.value}`}
               onClick={() => handleSection(sec.value)}
             >
@@ -3714,10 +3755,10 @@ export default function BrowserRecorderControlPanel({
                         {step.excluded ? '+' : '−'}
                       </button>
                       {controllable && step.kind === 'fill' && !step.mark_secret && (
-                        <button type="button" className="brp-step-action" title="Mark as secret" onClick={() => handleMarkStep(step.seq, 'secret')}>🔒</button>
+                        <button type="button" className="brp-step-action" title="Mark as secret" aria-label={`Mark step #${step.seq} as secret`} onClick={() => handleMarkStep(step.seq, 'secret')}>🔒</button>
                       )}
                       {controllable && step.kind === 'fill' && !step.mark_param && (
-                        <button type="button" className="brp-step-action" title="Mark as data parameter" onClick={() => handleMarkStep(step.seq, 'param')}>≈</button>
+                        <button type="button" className="brp-step-action" title="Mark as data parameter" aria-label={`Mark step #${step.seq} as data parameter`} onClick={() => handleMarkStep(step.seq, 'param')}>≈</button>
                       )}
                     </span>
                   )}
@@ -3961,7 +4002,7 @@ export default function BrowserRecorderControlPanel({
             <div className="brp-hint">Replay verification has not completed for this recording.</div>
           )}
           {lastVerifyReport && !lastVerifyReport.success && (
-            <div className="rec-feedback error">Latest replay verification found issues. Save is still available as an explicit draft decision.</div>
+            <div className="rec-feedback error" role="alert">Latest replay verification found issues. Save is still available as an explicit draft decision.</div>
           )}
           {showSalesforceHandoff && (
             <div className="brp-hint">

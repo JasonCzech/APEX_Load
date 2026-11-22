@@ -438,4 +438,50 @@ describe('RecordingProfilesCard', () => {
       'Reloaded Proj 1',
     ])
   })
+
+  it('labels UserRulesEditor fields with htmlFor and gives Remove buttons accessible rule numbers (R-18)', async () => {
+    apiMock.getRecordingProfiles.mockResolvedValue({
+      profiles: [{ id: 'p1', name: 'Rule Profile' }],
+      rules,
+      updated_at: '2026-10-09T01:00:00Z',
+    })
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="p1" onSelect={vi.fn()} />))
+    await flush()
+
+    await act(async () => button(container, 'Manage profiles').click())
+    await act(async () => button(container, 'Add rule').click())
+    await act(async () => button(container, 'Add rule').click())
+
+    const rulesBox = container.querySelector('[data-testid="recording-profile-user-rules"]')!
+    const ruleRows = rulesBox.querySelectorAll('.rec-profile-rule')
+    expect(ruleRows).toHaveLength(2)
+
+    const firstRow = ruleRows[0]!
+    const labelFor = (text: string) =>
+      Array.from(firstRow.querySelectorAll('label')).find(label => label.textContent?.trim() === text)!
+    for (const labelText of ['Parameter name', 'Match type', 'Left boundary', 'Right boundary', 'Hosts']) {
+      const label = labelFor(labelText)
+      expect(label, labelText).toBeDefined()
+      const controlId = label.getAttribute('for')
+      expect(controlId, labelText).toBeTruthy()
+      const control = firstRow.querySelector<HTMLInputElement | HTMLSelectElement>(`#${CSS.escape(controlId!)}`)
+      expect(control, labelText).not.toBeNull()
+      expect(control!.labels?.[0]).toBe(label)
+    }
+
+    // Switching Match type to regex exposes a labeled Regex input
+    const typeSelect = firstRow.querySelector<HTMLSelectElement>('select')!
+    await act(async () => setValue(typeSelect, 'regex'))
+    const regexLabel = labelFor('Regex')
+    expect(regexLabel).toBeDefined()
+    const regexInput = firstRow.querySelector<HTMLInputElement>(`#${CSS.escape(regexLabel.getAttribute('for')!)}`)
+    expect(regexInput).not.toBeNull()
+    expect(regexInput!.labels?.[0]).toBe(regexLabel)
+
+    // Remove buttons satisfy WCAG 2.5.3 while distinguishing each rule
+    const removeButtons = Array.from(rulesBox.querySelectorAll<HTMLButtonElement>('button')).filter(
+      b => b.textContent?.trim() === 'Remove',
+    )
+    expect(removeButtons.map(b => b.getAttribute('aria-label'))).toEqual(['Remove rule 1', 'Remove rule 2'])
+  })
 })
