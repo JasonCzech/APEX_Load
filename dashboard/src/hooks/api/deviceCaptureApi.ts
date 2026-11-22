@@ -54,6 +54,12 @@ export type DeviceCaptureStartRequest = {
   recording_profile?: RecordingProfile
 }
 
+export type DeviceCaptureConversionOptions = {
+  name?: string
+  parameterize?: boolean
+  http_version_mode?: string
+}
+
 // The device capture calls go to the paired Recording Agent; saving a
 // reviewed script goes to this dashboard's controller.
 export function deviceCaptureApi(connection: BrowserRecorderBridgeConnection) {
@@ -76,8 +82,12 @@ export function deviceCaptureApi(connection: BrowserRecorderBridgeConnection) {
       bridgeRequest(connection, `/recorder/${encodeURIComponent(sessionId)}/transactions/end`, { method: 'POST', body: JSON.stringify({ name }) }),
     addNote: (sessionId: string, text: string) =>
       bridgeRequest(connection, `/recorder/${encodeURIComponent(sessionId)}/notes`, { method: 'POST', body: JSON.stringify({ text }) }),
-    previewConversion: (sessionId: string, name: string) =>
-      bridgeRequest<RecorderImportResult>(connection, `/recorder/${encodeURIComponent(sessionId)}/convert/preview`, { method: 'POST', body: JSON.stringify({ name }) }),
+    previewConversion: (sessionId: string, nameOrOptions?: string | DeviceCaptureConversionOptions) => {
+      const body = typeof nameOrOptions === 'string'
+        ? { name: nameOrOptions }
+        : (nameOrOptions ?? {})
+      return bridgeRequest<RecorderImportResult>(connection, `/recorder/${encodeURIComponent(sessionId)}/convert/preview`, { method: 'POST', body: JSON.stringify(body) })
+    },
     exportHAR: (sessionId: string) => bridgeFetch(connection, `/recorder/${encodeURIComponent(sessionId)}/export`),
   }
 }

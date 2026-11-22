@@ -350,13 +350,22 @@ const mib = (value) => value * 1024 * 1024
 // execution route (486.35 KiB), and Initial shell (207.66 KiB <= 208.00 KiB)
 // stay inside their existing guards. Recalibrate only the aggregate CSS ceiling
 // to 1190 KiB raw / 221 KiB gzip (~1.16% headroom).
+//
+// 2026-11-22 Recording UX (Slices 1-5 on feat/recording-ux): deferred
+// RecordingStudio, RecordingReviewWorkspace, BrowserRecorderControlPanel,
+// DeviceCapturePanel, and RecordingProfilesCard UI grows aggregate JS to
+// 11.31 MiB raw / 3.29 MiB gzip while Initial shell (207.99 KiB <= 208.00 KiB),
+// Scripts route (197.70 KiB <= 238.00 KiB), Test execution route (486.39 KiB <=
+// 520.00 KiB), per-asset JS/CSS, and aggregate CSS (1.16 MiB / 220.15 KiB <=
+// 1190 KiB / 221 KiB) remain within their existing guards. Recalibrate only the
+// aggregate JS ceiling to 11.42 MiB raw / 3.33 MiB gzip (~1% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.22),
-    maxTotalGzipBytes: mib(3.28),
+    maxTotalBytes: mib(11.42),
+    maxTotalGzipBytes: mib(3.33),
   }),
   '.css': Object.freeze({
     label: 'CSS',

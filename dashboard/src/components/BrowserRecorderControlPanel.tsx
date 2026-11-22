@@ -30,6 +30,8 @@ import { type ImportedSaveResult } from './useScriptsAuthoringState'
 import AuraOutcomeReview from './AuraOutcomeReview'
 import RecordingEnvironmentReview from './RecordingEnvironmentReview'
 import RecordingMarkerControls from './RecordingMarkerControls'
+import RecordingReviewWorkspace from './RecordingReviewWorkspace'
+import { useBrowserRecordingReview } from './useBrowserRecordingReview'
 import { recordingEnvironmentFingerprint } from './recordingEnvironmentModel'
 import BrowserReplayProgress, { type BrowserReplayProgressProps, type BrowserReplayProgressSummary } from './BrowserReplayProgress'
 import { withFallbackPersistedScript } from './importSaveUtils'
@@ -458,8 +460,19 @@ export default function BrowserRecorderControlPanel({
   // The running verification's progress, shown beside the output it verifies.
   const [verifyProgress, setVerifyProgress] = useState<BrowserReplayProgressSummary | null>(null)
   const [stepSearch, setStepSearch] = useState('')
+  const [stepSectionFilter, setStepSectionFilter] = useState<'all' | 'init' | 'actions' | 'teardown'>('all')
   const [showAllSteps, setShowAllSteps] = useState(false)
   const [showAllIssues, setShowAllIssues] = useState(false)
+  const {
+    activeTab: activeReviewTab,
+    setActiveTab: setActiveReviewTab,
+    notifyPreviewArrived,
+    notifySalesforceArrived,
+    resetReviewTabs,
+  } = useBrowserRecordingReview({
+    hasPreview: Boolean(preview),
+    hasSalesforceDraft: Boolean(salesforceDraft && (salesforceDraft.script || salesforceDraft.scripts?.[0])),
+  })
   // On the Recording Agent, verify can replay in a visible browser, which a
   // site's bot wall may let through when it refuses a headless one.
   const [verifyVisibleBrowser, setVerifyVisibleBrowser] = useState(false)
@@ -478,6 +491,7 @@ export default function BrowserRecorderControlPanel({
   const emptyStepsReasonId = useId()
   const stepSearchQuery = stepSearch.trim().toLowerCase()
   const visibleSteps = useMemo(() => [...steps].sort((a, b) => session?.status === 'stopped' ? a.seq - b.seq : b.seq - a.seq).filter(step => {
+    if (stepSectionFilter !== 'all' && (step.section || 'actions') !== stepSectionFilter) return false
     if (!stepSearchQuery) return true
     const detail = stepDetail(step)
     return [
@@ -489,7 +503,7 @@ export default function BrowserRecorderControlPanel({
       step.section,
       step.candidates?.[0]?.value,
     ].filter(Boolean).join(' ').toLowerCase().includes(stepSearchQuery)
-  }), [stepSearchQuery, steps, session?.status])
+  }), [stepSearchQuery, stepSectionFilter, steps, session?.status])
   const renderedSteps = useMemo(
     () => showAllSteps ? visibleSteps : visibleSteps.slice(0, 25),
     [showAllSteps, visibleSteps],
@@ -1030,6 +1044,9 @@ export default function BrowserRecorderControlPanel({
     }
     setUnappliedParamPrompt(null)
     setPendingPostParamSaveTarget(null)
+    if (!previewRef.current && !salesforceDraftRef.current) {
+      resetReviewTabs('steps')
+    }
     reviewUnsavedLiveRef.current = false
   }, [
     advancePreviewReviewGeneration,
@@ -1042,6 +1059,7 @@ export default function BrowserRecorderControlPanel({
     handleSalesforceSecretDestStateChange,
     publishPreview,
     publishSalesforceDraft,
+    resetReviewTabs,
     savedScript,
     scriptName,
     session?.name,
@@ -1276,6 +1294,8 @@ export default function BrowserRecorderControlPanel({
     setSaveFeedback(null)
     setSalesforceSaveFeedback(null)
     setStepSearch('')
+    setStepSectionFilter('all')
+    resetReviewTabs('steps')
     setStepThumbnails({})
     setStepThumbnailsLoading(false)
     setBusy(false)
@@ -1299,6 +1319,7 @@ export default function BrowserRecorderControlPanel({
     publishSalesforceDraft,
     recorderRequestScope,
     refresh,
+    resetReviewTabs,
     sessionId,
     updateSavedPreviewGeneration,
     updateSavedPreviewRecord,
@@ -1648,6 +1669,7 @@ export default function BrowserRecorderControlPanel({
     setPreviewBaseName(baseNameAtPreview)
     publishPreview(result)
     previewRequestKeyRef.current = requestKey
+    notifyPreviewArrived()
     return result
   }
 
@@ -2872,6 +2894,7 @@ export default function BrowserRecorderControlPanel({
       salesforceConfiguredSecretsSeqRef.current = 0
       setSalesforceConfiguredSecretsSeq(0)
       publishSalesforceDraft(result)
+      notifySalesforceArrived()
       const script = result.script || result.scripts?.[0]
       showFeedback(`Salesforce HTTP draft ready with ${script?.actions?.length || 0} actions`)
     } catch (e: any) {
@@ -3525,240 +3548,96 @@ export default function BrowserRecorderControlPanel({
     )
   }
   const sessionWarnings = new Set(session.warnings || [])
+  const previewOnlyWarnings = (preview?.warnings || []).filter(warning => !sessionWarnings.has(warning))
+  const salesforceActive = Boolean(salesforceDraft && salesforceScript)
+  const previousVerificationIds = verificationHistory.filter(id => id !== replaySessionId)
+  const previewSaveCredentialsBlocked = hasCurrentPreview
+    && !hasSavedCredentialPreservingPreview
+    && previewPreparedSecrets?.valid === false
+  const previewBlockingCredentialCount = previewSaveCredentialsBlocked
+    ? Math.max(1, previewDeferredSecretCount || previewSecretRequirements.length)
+    : 0
+  const previewCredentialsBadgeCount = previewSaveCredentialsBlocked
+    ? previewBlockingCredentialCount
+    : previewDeferredSecretCount
+  const salesforceBlockingCredentials = salesforceActive
+    && !hasSavedCredentialPreservingSalesforce
+    && salesforcePreparedSecrets?.valid === false
+  const saveDraftDisabled = busy
+    || previewParameterizationApplying
+    || (hasCurrentPreview && !hasSavedCredentialPreservingPreview && (
+      (!previewUncertainRetryPending && Boolean(previewImportDraftExpiry?.expired))
+      || previewPreparedSecrets?.valid === false
+    ))
+  const dataParametersCount =
+    previewParameterizationPanels.reduce((sum, panel) => sum + (panel.parameterization.suggestions?.length ?? 0), 0)
+    + (httpOutputCorrelations?.length ?? 0)
+  const diagnosticsIssueCount =
+    (session.annotations?.length ?? 0)
+    + (session.warnings?.length ?? 0)
+    + previewOnlyWarnings.length
+    + (preview?.diagnostics?.length ?? 0)
+    + (preview?.unsupported_elements?.length ?? 0)
+    + (session.error ? 1 : 0)
 
-  return (
-    <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`} data-testid="browser-recorder-panel" hidden={hidden || undefined}>
-      <div className="brp-header">
-        <div className="brp-title">
-          {live && <span className="rec-live-dot" />}
-          <span className="brp-name">{session.name}</span>
-          <span className={`brp-status brp-status-${session.status}`}>{statusLabel(session)}</span>
-        </div>
-        {(onDismiss || onDiscard) && !live && (
-          <div className="brp-header-actions">
-            {onDiscard && (
-              <button type="button" className="rec-inline-action" disabled={operationBusy} onClick={async () => {
-                if (operationBusy) return
-                if (!(await confirmAction('Discard unsaved review changes and close this recording?', { title: 'Discard recording', confirmLabel: 'Discard recording', destructive: true }))) return
-                panelActiveRef.current = false
-                previewReviewGenerationRef.current += 1
-                salesforceReviewGenerationRef.current += 1
-                void discardSourceSecretSession(
-                  previewRef.current?.source_secret_session_id,
-                  session.project_id,
-                  previewCredentialReviewRef.current,
-                ).catch(() => {})
-                void discardSourceSecretSession(
-                  salesforceDraftRef.current?.source_secret_session_id,
-                  session.project_id,
-                  salesforceCredentialReviewRef.current,
-                ).catch(() => {})
-                discardBrowserReviewUnsavedWork()
-                navigationGuardRunner.markClean('BrowserRecorderControlPanel')
-                onDiscard()
-              }}>Discard recording</button>
-            )}
-            {onDismiss && (
-              <button type="button" className="rec-inline-action" disabled={operationBusy} onClick={async () => {
-                if (operationBusy) return
-                // Dismissing is leaving: an unsaved review asks first, as the
-                // navigation guard does.
-                if (reviewUnsaved && !(await confirmAction('Its unsaved conversion is discarded.', { title: 'Dismiss recording review?', confirmLabel: 'Dismiss', destructive: true }))) return
-                panelActiveRef.current = false
-                previewReviewGenerationRef.current += 1
-                salesforceReviewGenerationRef.current += 1
-                void discardSourceSecretSession(
-                  previewRef.current?.source_secret_session_id,
-                  session.project_id,
-                  previewCredentialReviewRef.current,
-                ).catch(() => {})
-                void discardSourceSecretSession(
-                  salesforceDraftRef.current?.source_secret_session_id,
-                  session.project_id,
-                  salesforceCredentialReviewRef.current,
-                ).catch(() => {})
-                onDismiss()
-              }}>Dismiss</button>
-            )}
-          </div>
-        )}
-      </div>
+  const handleHeaderDiscard = async () => {
+    if (operationBusy || !onDiscard) return
+    if (!(await confirmAction('Discard unsaved review changes and close this recording?', { title: 'Discard recording', confirmLabel: 'Discard recording', destructive: true }))) return
+    panelActiveRef.current = false
+    previewReviewGenerationRef.current += 1
+    salesforceReviewGenerationRef.current += 1
+    void discardSourceSecretSession(
+      previewRef.current?.source_secret_session_id,
+      session.project_id,
+      previewCredentialReviewRef.current,
+    ).catch(() => {})
+    void discardSourceSecretSession(
+      salesforceDraftRef.current?.source_secret_session_id,
+      session.project_id,
+      salesforceCredentialReviewRef.current,
+    ).catch(() => {})
+    discardBrowserReviewUnsavedWork()
+    navigationGuardRunner.markClean('BrowserRecorderControlPanel')
+    onDiscard()
+  }
 
-      {feedback && (
-        <div
-          className={`rec-feedback ${feedbackType}${feedbackType === 'error' ? ' rec-feedback-dismissible' : ''}`}
-          role={feedbackType === 'error' ? 'alert' : 'status'}
-        >
-          <span className="rec-feedback-text">{feedback}</span>
-          {feedbackType === 'error' && (
-            <button
-              type="button"
-              className="rec-inline-action rec-feedback-dismiss"
-              aria-label="Dismiss error"
-              onClick={dismissFeedback}
-            >
-              Dismiss
-            </button>
-          )}
-        </div>
-      )}
-      {loadError && <div className="rec-feedback error" role="alert">{loadError}</div>}
-      {session.error && <div className="rec-feedback error" role="alert">{session.error}</div>}
+  const handleHeaderDismiss = async () => {
+    if (operationBusy || !onDismiss) return
+    // Dismissing is leaving: an unsaved review asks first, as the
+    // navigation guard does.
+    if (reviewUnsaved && !(await confirmAction('Its unsaved conversion is discarded.', { title: 'Dismiss recording review?', confirmLabel: 'Dismiss', destructive: true }))) return
+    panelActiveRef.current = false
+    previewReviewGenerationRef.current += 1
+    salesforceReviewGenerationRef.current += 1
+    void discardSourceSecretSession(
+      previewRef.current?.source_secret_session_id,
+      session.project_id,
+      previewCredentialReviewRef.current,
+    ).catch(() => {})
+    void discardSourceSecretSession(
+      salesforceDraftRef.current?.source_secret_session_id,
+      session.project_id,
+      salesforceCredentialReviewRef.current,
+    ).catch(() => {})
+    onDismiss()
+  }
 
-      {session.current_url && (
-        <div className="brp-url" title={session.current_url}>
-          <span className="brp-url-label">Current URL</span>
-          <code>{session.current_url}</code>
-        </div>
-      )}
+  const stepSearchField = steps.length > 10 ? (
+    <div className="brp-step-search">
+      <input
+        className="rec-input"
+        type="search" autoComplete="off"
+        value={stepSearch}
+        onChange={event => setStepSearch(event.target.value)}
+        placeholder="Search recorded steps"
+        aria-label="Search recorded steps"
+      />
+      {stepSearchQuery && <span>{visibleSteps.length} match{visibleSteps.length === 1 ? '' : 'es'}</span>}
+    </div>
+  ) : null
 
-      <div className="rec-active-stats brp-stats">
-        <div className="rec-stat">
-          <span className="rec-stat-value">{session.step_count}</span>
-          <span className="rec-stat-label">Steps</span>
-        </div>
-        <div className="rec-stat">
-          <span className="rec-stat-value">{session.navigation_count}</span>
-          <span className="rec-stat-label">Pages</span>
-        </div>
-        <div className="rec-stat">
-          <span className="rec-stat-value">{session.network_request_count}</span>
-          <span className="rec-stat-label">Requests</span>
-        </div>
-        <div className="rec-stat">
-          <span className="rec-stat-value">{session.websocket_count}</span>
-          <span className="rec-stat-label">WebSockets</span>
-        </div>
-        <div className="rec-stat" title={harStatTitle(session)}>
-          <span className="rec-stat-value">{harStatLabel(session)}</span>
-          <span className="rec-stat-label">HAR</span>
-        </div>
-        {/* An older controller sends no capture_hovers: it always recorded hovers, so say nothing rather than "Not recorded". */}
-        {session.capture_hovers !== undefined && (
-          <div className="rec-stat" title="Chosen before the recording started">
-            <span className="rec-stat-value">{session.capture_hovers ? 'Recorded' : 'Not recorded'}</span>
-            <span className="rec-stat-label">Hovers</span>
-          </div>
-        )}
-      </div>
-
-      <RecordingEnvironmentReview environment={session.recording_environment} declaredPreset={session.device_profile} agentReported={!!api.browserRecorderBridge} live showUnavailable />
-
-      <div className="brp-actions">
-        {controllable && (
-          <button className="btn btn-danger" onClick={handleStop} disabled={busy}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>
-            Stop recording
-          </button>
-        )}
-        {session.status === 'stopping' && (
-          <button
-            className="btn btn-danger"
-            onClick={handleForceStop}
-            disabled={busy}
-            title="Force-finish a stuck stop. Captured browser steps are preserved, but HAR and storage-state cleanup may be incomplete."
-          >
-            Force finish
-          </button>
-        )}
-        {controllable && (
-          <button className="btn btn-secondary" onClick={handlePauseResume} disabled={busy}>
-            {session.status === 'paused' ? 'Resume recording' : 'Pause recording'}
-          </button>
-        )}
-        {controllable && (
-          <button className="btn btn-secondary" onClick={handleFocus} disabled={busy}>Focus browser</button>
-        )}
-        {controllable && (
-          <button
-            className={`btn btn-secondary ${session.picking ? 'brp-pick-active' : ''}`}
-            aria-pressed={!!session.picking}
-            onClick={handleTogglePick}
-            disabled={busy}
-            data-testid="pick-mode-toggle"
-          >
-            {session.picking ? 'Picking… (click an element)' : 'Pick verification'}
-          </button>
-        )}
-        {session.har_available && (
-          <button className="btn btn-secondary" onClick={handleDownloadHAR} disabled={busy}>Download HAR</button>
-        )}
-      </div>
-
-      {controllable && (
-        <div className="brp-section-row">
-          <span className="brp-section-label">Recording into</span>
-          {SECTIONS.map(sec => (
-            <button
-              key={sec.value}
-              type="button"
-              className={`brp-section-btn ${(session.section || 'actions') === sec.value ? 'active' : ''}`}
-              aria-pressed={(session.section || 'actions') === sec.value}
-              data-testid={`section-${sec.value}`}
-              onClick={() => handleSection(sec.value)}
-            >
-              {sec.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {controllable && (
-        <div className="brp-row">
-          <div className="rec-url-input-group brp-url-input-group">
-            <select
-              className="rec-input rec-url-scheme-select"
-              value={navigateScheme}
-              onChange={e => setNavigateScheme(e.target.value as HttpURLScheme)}
-              aria-label="Navigate URL scheme"
-            >
-              <option value="https://">https://</option>
-              <option value="http://">http://</option>
-            </select>
-            <input
-              className="rec-input"
-              aria-label="Navigate the recording browser"
-              value={navigateAddress}
-              onChange={e => handleNavigateAddressChange(e.target.value)}
-              placeholder="app.example.com/path"
-            />
-          </div>
-          <button className="btn btn-secondary btn-sm" onClick={handleNavigate} disabled={busy}>Go</button>
-        </div>
-      )}
-
-      {controllable && suggestions.length > 0 && (
-        <div className="brp-suggestions" data-testid="transaction-suggestions">
-          <div className="brp-suggestions-title">Suggested transactions</div>
-          {suggestions.map(s => (
-            <div key={s.name + s.at_step_seq} className="brp-suggestion">
-              <span className="brp-suggestion-name">{s.name}</span>
-              <span className="brp-suggestion-detail">at step #{s.at_step_seq}</span>
-              <button type="button" className="rec-inline-action" onClick={() => handleAcceptSuggestion(s)}>Add</button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {controllable && (
-        <RecordingMarkerControls
-          key={sessionId}
-          openTransactions={openTransactions}
-          onStartTransaction={handleStartTransaction}
-          onEndTransaction={handleEndTransaction}
-          onAddNote={handleAddNote}
-          onInvalid={message => showFeedback(message, 'error')}
-        />
-      )}
-
-      {live && (
-        <div className="brp-hint">
-          {session.status === 'paused'
-            ? 'Capture is paused — interactions, navigations, and elapsed think time are not recorded until you resume.'
-            : 'Interact with the recording browser window — every click, fill, and navigation is captured here. Use the in-page toolbar to pause capture or pick verification elements.'}
-        </div>
-      )}
-
+  const stepsFeedPanel = (
+    <>
       {steps.length > 0 && (
         <div className="rec-live-feed brp-feed">
           <div className="rec-feed-header">
@@ -3779,18 +3658,25 @@ export default function BrowserRecorderControlPanel({
               <span className="rec-feed-count">{session.step_count}</span>
             </span>
           </div>
-          {steps.some(step => step.candidates?.length) && <p className="brp-hint">Selector quality is a heuristic ranking of captured locators, not a measured replay success rate. Open Step details for the locator and its capture reason; verify the generated script to test it.</p>}
-          {steps.length > 10 && (
-            <div className="brp-step-search">
-              <input
-                className="rec-input"
-                type="search" autoComplete="off"
-                value={stepSearch}
-                onChange={event => setStepSearch(event.target.value)}
-                placeholder="Search recorded steps"
-                aria-label="Search recorded steps"
-              />
-              {stepSearchQuery && <span>{visibleSteps.length} match{visibleSteps.length === 1 ? '' : 'es'}</span>}
+          {steps.some(step => step.candidates?.length) && (
+            <p className="brp-hint">Selector quality is a heuristic ranking of captured locators, not a measured replay success rate. Open Step details for the locator and its capture reason; verify the generated script to test it.</p>
+          )}
+          {live ? stepSearchField : (
+            <div className="brp-step-filters">
+              {stepSearchField}
+              <div className="brp-step-section-filter" role="group" aria-label="Filter recorded steps by section">
+                {(['all', 'init', 'actions', 'teardown'] as const).map(sec => (
+                  <button
+                    key={sec}
+                    type="button"
+                    className={`brp-section-btn ${stepSectionFilter === sec ? 'active' : ''}`}
+                    aria-pressed={stepSectionFilter === sec}
+                    onClick={() => { setStepSectionFilter(sec); setShowAllSteps(false) }}
+                  >
+                    {sec === 'all' ? 'All sections' : sec === 'actions' ? 'Main' : sec === 'init' ? 'Init' : 'Teardown'}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
           <p className="brp-hint">Selector strength is a locator heuristic, not a measured replay success rate.</p>
@@ -3850,166 +3736,296 @@ export default function BrowserRecorderControlPanel({
           )}
         </div>
       )}
-
-      {verificationHistory.some(id => id !== replaySessionId) && (
-        <details className="brp-verification-history">
-          <summary>Previous recording verification</summary>
-          <p>Historical evidence only. Conversion settings or recorded steps may have changed. Verify each current output again before relying on these results.</p>
-          {verificationHistory.filter(id => id !== replaySessionId).map(id => <HistoricalVerification key={id} replaySessionId={id} projectId={session.project_id} bridge={api.browserRecorderBridge} />)}
-        </details>
+      {!live && steps.length === 0 && (
+        <div className="brp-hint">No browser steps were captured in this recording.</div>
       )}
-      {(session.annotations?.length ?? 0) > 0 && (
-        <div className="brp-warnings" data-testid="recording-annotations">
-          <div className="brp-warnings-title">Console & network issues ({session.annotation_count ?? session.annotations!.length})</div>
-          {(showAllIssues ? issueSummary.groups : issueSummary.groups.slice(0, 6)).map(group => (
-            <div key={group.key} className={group.firstParty ? 'brp-warning' : 'brp-warning brp-warning-third-party'}>
-              <div className="brp-issue-heading">
-                [{group.kind}] {group.host || 'this page'} · {group.error}
-                {group.count > 1 && ` · ${group.count} times`}
-                {!group.firstParty && ' · third party'}
-              </div>
-              <div className="brp-issue-sample">{group.sample}</div>
-            </div>
-          ))}
-          {issueSummary.groups.length > 6 && (
-            <button type="button" className="rec-inline-action" onClick={() => setShowAllIssues(current => !current)}>
-              {showAllIssues ? 'Show fewer' : `Show all ${issueSummary.groups.length} kinds of issue`}
+    </>
+  )
+
+  const feedbackBanner = feedback ? (
+    <div
+      className={`rec-feedback ${feedbackType}${feedbackType === 'error' ? ' rec-feedback-dismissible' : ''}`}
+      role={feedbackType === 'error' ? 'alert' : 'status'}
+    >
+      <span className="rec-feedback-text">{feedback}</span>
+      {feedbackType === 'error' && (
+        <button
+          type="button"
+          className="rec-inline-action rec-feedback-dismiss"
+          aria-label="Dismiss error"
+          onClick={dismissFeedback}
+        >
+          Dismiss
+        </button>
+      )}
+    </div>
+  ) : null
+
+  const previousVerificationDetails = previousVerificationIds.length > 0 ? (
+    <details className="brp-verification-history">
+      <summary>Previous recording verification</summary>
+      <p>Historical evidence only. Conversion settings or recorded steps may have changed. Verify each current output again before relying on these results.</p>
+      {previousVerificationIds.map(id => (
+        <HistoricalVerification key={id} replaySessionId={id} projectId={session.project_id} bridge={api.browserRecorderBridge} />
+      ))}
+    </details>
+  ) : null
+
+  const reviewHeader = (
+    <div className="rec-review-header-bar">
+      <div className="brp-header rec-review-title-row">
+        <div className="brp-title rec-review-title-meta">
+          <span className="brp-name rec-review-title-name">{session.name}</span>
+          <span className={`brp-status brp-status-${session.status}`}>{statusLabel(session)}</span>
+          {stopped && <span className="brp-convert-title">Save as script</span>}
+        </div>
+        <div className="brp-header-actions rec-review-header-actions">
+          {stopped && !replaySessionId && !preview && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setActiveReviewTab('review')
+                void handleVerify()
+              }}
+              disabled={busy || previewParameterizationApplying}
+              data-testid="verify-recording"
+            >
+              Verify primary output
             </button>
           )}
-          {issueSummary.cancelled.count > 0 && (
-            <details className="brp-issues-cancelled">
-              <summary>
-                {issueSummary.cancelled.count === 1 ? '1 request' : `${issueSummary.cancelled.count} requests`} cancelled as the page moved on (net::ERR_ABORTED), usually analytics beacons
-              </summary>
-              <div>
-                {issueSummary.cancelled.hosts.slice(0, 12).join(', ')}
-                {issueSummary.cancelled.hosts.length > 12 && ` and ${issueSummary.cancelled.hosts.length - 12} more hosts`}
-              </div>
-            </details>
+          {stopped && showSalesforceHandoff && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleReviewSalesforceHTTP}
+              disabled={busy || previewParameterizationApplying || salesforceParameterizationApplying}
+            >
+              Review Salesforce HTTP draft
+            </button>
+          )}
+          {stopped && onEdit && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-describedby={!canOpenEditor ? emptyStepsReasonId : undefined}
+              onClick={() => { void handleOpenEditor() }}
+              disabled={openEditorDisabled}
+            >
+              {openEditorRequiresSave ? 'Save and open in Visual Editor' : 'Open in Visual Editor'}
+            </button>
+          )}
+          {session.har_available && (
+            <button type="button" className="btn btn-secondary" onClick={handleDownloadHAR} disabled={busy}>Download HAR</button>
+          )}
+          {onDiscard && (
+            <button type="button" className="rec-inline-action" disabled={operationBusy} onClick={() => { void handleHeaderDiscard() }}>
+              Discard recording
+            </button>
+          )}
+          {onDismiss && (
+            <button type="button" className="rec-inline-action" disabled={operationBusy} onClick={() => { void handleHeaderDismiss() }}>
+              Dismiss
+            </button>
           )}
         </div>
-      )}
-
-      {(session.warnings?.length ?? 0) > 0 && (
-        <div className="brp-warnings">
-          <div className="brp-warnings-title">Warnings</div>
-          {session.warnings!.map((warning, idx) => (
-            <div key={idx} className="brp-warning">{warning}</div>
-          ))}
-        </div>
-      )}
-
+      </div>
 
       {stopped && (
-        <div className="brp-convert">
-          <div className="brp-convert-title">Save as script</div>
-          {previewSecretRequirements.length > 0 && (
-            <SecretBindingReview
-              ref={previewCredentialReviewRef}
-              requirements={previewSecretRequirements}
-              reviewGeneration={previewCredentialReviewIdentity}
-              projectId={session.project_id}
-              sourceSecretSessionId={preview?.source_secret_session_id}
-              sourceSecretSessionExpiresAt={preview?.source_secret_session_expires_at}
-              sourceMigrationAllowed={preview?.source_secret_migration_allowed}
-              disabled={previewImportDraftExpiry?.expired || busy || previewParameterizationApplying || hasSavedCredentialPreservingPreview}
-              onApply={handleApplyPreviewSecretBindings}
-              onPreparedChange={handlePreviewPreparedSecretsChange}
-              onRequirementDestinationStateChange={handlePreviewSecretDestStateChange}
-              onProjectSecretsConfigured={handlePreviewProjectSecretsConfigured}
-              onSourceSessionSettled={settledSessionId => {
-                markSourceSecretSessionSettled(settledSessionId, session.project_id)
-              }}
-            />
-          )}
-          {previewProjectSecretsConfiguredForReview && (
-            <div className="rec-feedback" role="status">
-              Project-secret values configured during this review remain in Project Secrets independently of script saving.
-              {' '}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
+        <div className="rec-review-header-main rec-review-header-controls">
+          <div className="rec-review-header-fields">
+            <div className="rec-form-row rec-review-name-field">
+              <label className="rec-label" htmlFor="browser-recording-script-name">Script name</label>
+              <input
+                id="browser-recording-script-name"
+                className="rec-input"
+                value={scriptName}
+                onChange={e => { setSaveFeedback(null); setScriptName(e.target.value) }}
+                disabled={busy || previewParameterizationApplying || scriptNameLocked}
+                placeholder="e.g. Login & Checkout Flow"
+              />
+            </div>
+            {destinationControl}
+          </div>
+          <div className="rec-review-header-actions rec-review-header-cta">
+            {!hasCurrentPreview ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handlePreview}
+                  disabled={busy || previewParameterizationApplying}
+                >
+                  Preview conversion
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => { void handleSave() }}
+                  disabled={saveDraftDisabled}
+                >
+                  {previewSaveLabel}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => { void handleSave() }}
+                disabled={saveDraftDisabled}
+              >
+                {previewSaveLabel}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {feedbackBanner}
+      {loadError && <div className="rec-feedback error" role="alert">{loadError}</div>}
+      {session.error && <div className="rec-feedback error" role="alert">{session.error}</div>}
+      {stopped && hasSavedCredentialPreservingPreview && (
+        <p className="brp-hint" data-testid="browser-script-name-locked-note">
+          Saved — open in Visual Editor to rename or edit, or change conversion options to create a new draft.
+        </p>
+      )}
+      {stopped && !hasSavedCredentialPreservingPreview && controllerSaveLocked && (
+        <p className="brp-hint" data-testid="browser-script-name-locked-note">
+          Saved — rename the script in Visual Editor or change conversion options to create a new draft.
+        </p>
+      )}
+      {stopped && !previewNameLocked && pendingBridgeBatchSave && (
+        <p className="brp-hint" data-testid="browser-script-name-locked-note">
+          A previous save has not been confirmed. Retry saving before renaming, or preview conversion again to start a new draft.
+        </p>
+      )}
+      {stopped && onEdit && !canOpenEditor && (
+        <p id={emptyStepsReasonId} className="brp-hint" role="status" data-testid="recording-empty-steps-reason">
+          {steps.some(step => step.excluded)
+            ? 'All recorded steps are excluded. Include at least one step before opening in the Visual Editor.'
+            : 'This recording has no browser steps to convert. Start a new recording to capture steps.'}
+        </p>
+      )}
+      {stopped && saveFeedback && (
+        <div className={`rec-feedback ${saveFeedback.type === 'error' ? 'error' : ''}`} role={saveFeedback.type === 'error' ? 'alert' : 'status'} data-testid="recording-save-feedback">
+          {saveFeedback.message}
+        </div>
+      )}
+      {stopped && previewImportDraftExpiry && (
+        <div className={`rec-feedback ${previewImportDraftExpiry.expired ? 'error' : ''}`} role={previewImportDraftExpiry.expired ? 'alert' : 'status'}>
+          {previewImportDraftExpiry.label}
+        </div>
+      )}
+      {stopped && savedScript && (
+        <div className="brp-saved-note">
+          Saved as “{savedScript.name}”{standalone ? ' — find it in the script library.' : '.'}
+        </div>
+      )}
+      {stopped && showSalesforceHandoff && !salesforceDraft && (
+        <div className="brp-hint">
+          Salesforce-family traffic was detected in the recorded HAR. Review a native HTTP draft before saving when Aura, Lightning, Mulesoft, or Agentforce calls are part of the flow.
+        </div>
+      )}
+      {!preview && previousVerificationDetails}
+    </div>
+  )
+
+  const reviewOptionsStrip = stopped ? (
+    <div className="rec-review-options-group" aria-label="Browser conversion options">
+      {session.har_available && (
+        <label className="rec-checkbox-row">
+          <input type="checkbox" checked={alsoCreateHTTP} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setAlsoCreateHTTP(e.target.checked) }} />
+          <span>Also create a protocol-level HTTP script from the recorded HAR</span>
+        </label>
+      )}
+      {session.har_available && alsoCreateHTTP && (
+        <label className="rec-checkbox-row">
+          <span>HTTP script level</span>
+          <select aria-label="HTTP script level" value={httpScriptLevel} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
+            <option value="url">URL-based: replay recorded requests</option>
+            <option value="html">HTML-based: follow links and submit forms on the page</option>
+          </select>
+        </label>
+      )}
+      {session.har_available && alsoCreateHTTP && (
+        <HTTPVersionModeField className="rec-checkbox-row rec-http-version-mode" value={httpVersionMode} disabled={busy || previewParameterizationApplying}
+          onChange={mode => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPVersionMode(mode) }} />
+      )}
+      <label className="rec-checkbox-row">
+        <input type="checkbox" checked={splitAtTransactions} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
+        <span>Split into one script per transaction</span>
+      </label>
+      <label className="rec-checkbox-row">
+        <input type="checkbox" checked={parameterizeInputs} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setParameterizeInputs(e.target.checked) }} />
+        <span>Parameterize inputs</span>
+      </label>
+      {visibleVerifyOffered && (
+        <label className="rec-checkbox-row">
+          <input
+            type="checkbox"
+            checked={verifyVisibleBrowser}
+            disabled={busy}
+            onChange={event => setVerifyVisibleBrowser(event.target.checked)}
+          />
+          <span>Verify in a visible browser on your computer (some sites refuse a headless one)</span>
+        </label>
+      )}
+      {hasCurrentPreview && (
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={handlePreview}
+          disabled={busy || previewParameterizationApplying}
+        >
+          Preview conversion
+        </button>
+      )}
+    </div>
+  ) : undefined
+
+  const reviewTabs = [
+    {
+      id: 'review' as const,
+      label: 'Review',
+      count: preview ? previewScripts.length : undefined,
+      panel: (
+        <div className="brp-review-panel">
+          {session.current_url && (
+            <div className="brp-url" title={session.current_url}>
+              <span className="brp-url-label">Current URL</span>
+              <code>{session.current_url}</code>
             </div>
           )}
-          {previewParameterizationPanels.map(({ parameterization, rawScript, script, scriptIndex }) => (
-            <ParameterizationReview
-              key={`${sessionId}:${scriptIndex}`}
-              ref={handle => {
-                if (handle) previewParamReviewRefs.current.set(scriptIndex, handle)
-                else previewParamReviewRefs.current.delete(scriptIndex)
-              }}
-              parameterization={parameterization}
-              script={script}
-              scriptName={rawScript.name}
-              reviewGeneration={`${paramResetEpoch}:${paramReviewGenerations[scriptIndex] ?? 0}:${sessionId}`}
-              disabled={previewImportDraftExpiry?.expired || busy || previewParameterizationApplying || hasSavedCredentialPreservingPreview}
-              onApplyingChange={applying => setPreviewParamApplyingByOutput(prev => (
-                Boolean(prev[scriptIndex]) === applying ? prev : { ...prev, [scriptIndex]: applying }
-              ))}
-              applyParameterization={api.applyBrowserRecordingImportParameterization}
-              onApplied={handleApplyPreviewParameterization(scriptIndex)}
-            />
-          ))}
-          <div className="rec-form-row">
-            <label className="rec-label" htmlFor="browser-recording-script-name">Script name</label>
-            <input
-              id="browser-recording-script-name"
-              className="rec-input"
-              value={scriptName}
-              onChange={e => { setSaveFeedback(null); setScriptName(e.target.value) }}
-              disabled={busy || previewParameterizationApplying || scriptNameLocked}
-              placeholder="e.g. Login & Checkout Flow"
-            />
+          <div className="rec-active-stats brp-stats">
+            <div className="rec-stat">
+              <span className="rec-stat-value">{session.step_count}</span>
+              <span className="rec-stat-label">Steps</span>
+            </div>
+            <div className="rec-stat">
+              <span className="rec-stat-value">{session.navigation_count}</span>
+              <span className="rec-stat-label">Pages</span>
+            </div>
+            <div className="rec-stat">
+              <span className="rec-stat-value">{session.network_request_count}</span>
+              <span className="rec-stat-label">Requests</span>
+            </div>
+            <div className="rec-stat">
+              <span className="rec-stat-value">{session.websocket_count}</span>
+              <span className="rec-stat-label">WebSockets</span>
+            </div>
+            <div className="rec-stat" title={harStatTitle(session)}>
+              <span className="rec-stat-value">{harStatLabel(session)}</span>
+              <span className="rec-stat-label">HAR</span>
+            </div>
+            {session.capture_hovers !== undefined && (
+              <div className="rec-stat" title="Chosen before the recording started">
+                <span className="rec-stat-value">{session.capture_hovers ? 'Recorded' : 'Not recorded'}</span>
+                <span className="rec-stat-label">Hovers</span>
+              </div>
+            )}
           </div>
-          {hasSavedCredentialPreservingPreview && (
-            <p className="brp-hint" data-testid="browser-script-name-locked-note">
-              Saved — open in Visual Editor to rename or edit, or change conversion options to create a new draft.
-            </p>
-          )}
-          {!hasSavedCredentialPreservingPreview && controllerSaveLocked && (
-            <p className="brp-hint" data-testid="browser-script-name-locked-note">
-              Saved — rename the script in Visual Editor or change conversion options to create a new draft.
-            </p>
-          )}
-          {!previewNameLocked && pendingBridgeBatchSave && (
-            <p className="brp-hint" data-testid="browser-script-name-locked-note">
-              A previous save has not been confirmed. Retry saving before renaming, or preview conversion again to start a new draft.
-            </p>
-          )}
-          <label className="rec-checkbox-row">
-            <input type="checkbox" checked={splitAtTransactions} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
-            <span>Split into one script per transaction</span>
-          </label>
-          {session.har_available && (
-            <label className="rec-checkbox-row">
-              <input type="checkbox" checked={alsoCreateHTTP} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setAlsoCreateHTTP(e.target.checked) }} />
-              <span>Also create a protocol-level HTTP script from the recorded HAR</span>
-            </label>
-          )}
-          {session.har_available && alsoCreateHTTP && (
-            <label className="rec-checkbox-row">
-              <span>HTTP script level</span>
-              <select aria-label="HTTP script level" value={httpScriptLevel} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
-                <option value="url">URL-based: replay recorded requests</option>
-                <option value="html">HTML-based: follow links and submit forms on the page</option>
-              </select>
-            </label>
-          )}
-          {session.har_available && alsoCreateHTTP && (
-            <HTTPVersionModeField className="rec-checkbox-row rec-http-version-mode" value={httpVersionMode} disabled={busy || previewParameterizationApplying}
-              onChange={mode => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPVersionMode(mode) }} />
-          )}
-          <label className="rec-checkbox-row">
-            <input type="checkbox" checked={parameterizeInputs} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setParameterizeInputs(e.target.checked) }} />
-            <span>Parameterize inputs</span>
-          </label>
-          {visibleVerifyOffered && (
-            <label className="rec-checkbox-row">
-              <input
-                type="checkbox"
-                checked={verifyVisibleBrowser}
-                disabled={busy}
-                onChange={event => setVerifyVisibleBrowser(event.target.checked)}
-              />
-              <span>Verify in a visible browser on your computer (some sites refuse a headless one)</span>
-            </label>
+          {!preview && (
+            <RecordingEnvironmentReview environment={session.recording_environment} declaredPreset={session.device_profile} agentReported={!!api.browserRecorderBridge} showUnavailable />
           )}
           {preview && (
             <div className="brp-preview-summary">
@@ -4023,10 +4039,12 @@ export default function BrowserRecorderControlPanel({
               {previewScripts.map((script, index, scripts) => (
                 <section key={index} className="brp-output-review" aria-label={`Output ${index + 1}: ${script.name}`}>
                   <strong>{script.name} · {script.protocol}</strong>
-                  <RecordingEnvironmentReview script={script} agentReported={!!api.browserRecorderBridge} showUnavailable />
+                  {script.protocol === 'browser' && (
+                    <RecordingEnvironmentReview script={script} agentReported={!!api.browserRecorderBridge} showUnavailable />
+                  )}
                   <p>
                     {script.protocol !== 'browser'
-                      ? `${script.actions?.length || 0} main actions (HTTP scripts run in a single main sequence)`
+                      ? `${script.actions?.length || 0} main actions (HTTP scripts replay as a single main sequence)`
                       : `${script.init?.length || 0} init · ${script.actions?.length || 0} main · ${script.teardown?.length || 0} teardown actions`}
                   </p>
                   <p className="brp-output-status" role="status">{outputStatus(index, script)}</p>
@@ -4059,72 +4077,223 @@ export default function BrowserRecorderControlPanel({
                   {verificationOutputRef.current === index && replayProgress}
                 </section>
               ))}
-              {/* Recording warnings already show above; list only the conversion's own. */}
-              {(preview.warnings || []).some(warning => !sessionWarnings.has(warning)) && (
+              {previewOnlyWarnings.length > 0 && (
                 <div className="brp-warnings">
-                  {preview.warnings.filter(warning => !sessionWarnings.has(warning)).map((warning, idx) => (
+                  {previewOnlyWarnings.map((warning, idx) => (
                     <div key={idx} className="brp-warning">{warning}</div>
                   ))}
                 </div>
               )}
             </div>
           )}
+          {preview && previousVerificationDetails}
           {!lastVerifyReport && Object.keys(outputReports).length === 0 && (
             <div className="brp-hint">Replay verification has not completed for this recording.</div>
           )}
           {lastVerifyReport && !lastVerifyReport.success && (
             <div className="rec-feedback error" role="alert">Latest replay verification found issues. Save is still available as an explicit draft decision.</div>
           )}
-          {showSalesforceHandoff && (
-            <div className="brp-hint">
-              Salesforce-family traffic was detected in the recorded HAR. Review a native HTTP draft before saving when Aura, Lightning, Mulesoft, or Agentforce calls are part of the flow.
-            </div>
-          )}
-          {destinationControl}
-          {/* Without a preview there are no output cards; verification shows here. */}
           {!preview && renderStartError(0)}
           {!preview && replayProgress}
-          <div className="brp-actions">
-            {/* A previewed conversion verifies per output, in its card. */}
-            {!replaySessionId && !preview && (
-              <button className="btn btn-secondary" onClick={handleVerify} disabled={busy || previewParameterizationApplying} data-testid="verify-recording">Verify primary output</button>
-            )}
-            <button className="btn btn-secondary" onClick={handlePreview} disabled={busy || previewParameterizationApplying}>Preview conversion</button>
-            {showSalesforceHandoff && (
-              <button className="btn btn-secondary" onClick={handleReviewSalesforceHTTP} disabled={busy || previewParameterizationApplying || salesforceParameterizationApplying}>Review Salesforce HTTP draft</button>
-            )}
-            <button className="btn btn-primary" onClick={() => { void handleSave() }} disabled={busy || previewParameterizationApplying || (hasCurrentPreview && !hasSavedCredentialPreservingPreview && ((!previewUncertainRetryPending && Boolean(previewImportDraftExpiry?.expired)) || previewPreparedSecrets?.valid === false))}>{previewSaveLabel}</button>
-            {onEdit && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                aria-describedby={!canOpenEditor ? emptyStepsReasonId : undefined}
-                onClick={() => { void handleOpenEditor() }}
-                disabled={openEditorDisabled}
-              >
-                {openEditorRequiresSave ? 'Save and open in Visual Editor' : 'Open in Visual Editor'}
-              </button>
-            )}
-          </div>
-          {onEdit && !canOpenEditor && (
-            <p id={emptyStepsReasonId} className="brp-hint" role="status" data-testid="recording-empty-steps-reason">
-              {steps.some(step => step.excluded)
-                ? 'All recorded steps are excluded. Include at least one step before opening in the Visual Editor.'
-                : 'This recording has no browser steps to convert. Start a new recording to capture steps.'}
+        </div>
+      ),
+    },
+    {
+      id: 'steps' as const,
+      label: 'Captured steps',
+      count: steps.length > 0 ? steps.length : undefined,
+      panel: stepsFeedPanel,
+    },
+    {
+      id: 'credentials' as const,
+      label: 'Credentials',
+      count: previewCredentialsBadgeCount > 0 ? previewCredentialsBadgeCount : undefined,
+      panel: (
+        <div className="brp-credentials-panel">
+          {previewSecretRequirements.length > 0 ? (
+            <SecretBindingReview
+              ref={previewCredentialReviewRef}
+              requirements={previewSecretRequirements}
+              reviewGeneration={previewCredentialReviewIdentity}
+              projectId={session.project_id}
+              sourceSecretSessionId={preview?.source_secret_session_id}
+              sourceSecretSessionExpiresAt={preview?.source_secret_session_expires_at}
+              sourceMigrationAllowed={preview?.source_secret_migration_allowed}
+              disabled={previewImportDraftExpiry?.expired || busy || previewParameterizationApplying || hasSavedCredentialPreservingPreview}
+              onApply={handleApplyPreviewSecretBindings}
+              onPreparedChange={handlePreviewPreparedSecretsChange}
+              onRequirementDestinationStateChange={handlePreviewSecretDestStateChange}
+              onProjectSecretsConfigured={handlePreviewProjectSecretsConfigured}
+              onSourceSessionSettled={settledSessionId => {
+                markSourceSecretSessionSettled(settledSessionId, session.project_id)
+              }}
+            />
+          ) : (
+            <p className="brp-hint">
+              {preview
+                ? 'No credentials were detected in this recording conversion.'
+                : 'Preview conversion to inspect and configure credential bindings.'}
             </p>
           )}
-          {saveFeedback && (
-            <div className={`rec-feedback ${saveFeedback.type === 'error' ? 'error' : ''}`} role={saveFeedback.type === 'error' ? 'alert' : 'status'} data-testid="recording-save-feedback">
-              {saveFeedback.message}
+          {previewProjectSecretsConfiguredForReview && (
+            <div className="rec-feedback" role="status">
+              Project-secret values configured during this review remain in Project Secrets independently of script saving.
+              {' '}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
             </div>
           )}
-          {previewImportDraftExpiry && (
-            <div className={`rec-feedback ${previewImportDraftExpiry.expired ? 'error' : ''}`} role={previewImportDraftExpiry.expired ? 'alert' : 'status'}>
-              {previewImportDraftExpiry.label}
+        </div>
+      ),
+    },
+    {
+      id: 'data' as const,
+      label: 'Data & parameters',
+      count: dataParametersCount > 0 ? dataParametersCount : undefined,
+      panel: (
+        <div className="brp-data-panel">
+          {previewParameterizationPanels.map(({ parameterization, rawScript, script, scriptIndex }) => (
+            <ParameterizationReview
+              key={`${sessionId}:${scriptIndex}`}
+              ref={handle => {
+                if (handle) previewParamReviewRefs.current.set(scriptIndex, handle)
+                else previewParamReviewRefs.current.delete(scriptIndex)
+              }}
+              parameterization={parameterization}
+              script={script}
+              scriptName={rawScript.name}
+              reviewGeneration={`${paramResetEpoch}:${paramReviewGenerations[scriptIndex] ?? 0}:${sessionId}`}
+              disabled={previewImportDraftExpiry?.expired || busy || previewParameterizationApplying || hasSavedCredentialPreservingPreview}
+              onApplyingChange={applying => setPreviewParamApplyingByOutput(prev => (
+                Boolean(prev[scriptIndex]) === applying ? prev : { ...prev, [scriptIndex]: applying }
+              ))}
+              applyParameterization={api.applyBrowserRecordingImportParameterization}
+              onApplied={handleApplyPreviewParameterization(scriptIndex)}
+            />
+          ))}
+          {httpOutputCorrelations && httpOutputCorrelations.length > 0 && (
+            <div className="brp-correlations-review">
+              <div className="brp-warnings-title">HTTP correlations ({correlationSummary(httpOutputCorrelations)})</div>
+              <ul className="rec-correlation-list" aria-label="HTTP correlation findings">
+                {httpOutputCorrelations.map((correlation, correlationIndex) => (
+                  <li key={correlationIndex} className="rec-correlation-item">
+                    <code>{`{{var.${correlation.name}}}`}</code>
+                    <span className={`rec-corr-status ${correlation.applied ? 'rec-corr-status-applied' : 'rec-corr-status-review'}`}>
+                      {correlation.applied ? 'Auto-applied' : 'Manual review required'}
+                    </span>
+                    {correlation.foundIn ? ` · from request ${correlation.foundIn}` : ''}
+                    {correlation.usedIn.length > 0 ? ` · used in ${correlation.usedIn.join(', ')}` : ''}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
+          {previewParameterizationPanels.length === 0 && (!httpOutputCorrelations || httpOutputCorrelations.length === 0) && (
+            <p className="brp-hint">
+              {preview
+                ? 'No parameterization suggestions or HTTP correlations detected for this conversion.'
+                : 'Preview conversion to review parameterization suggestions and correlations.'}
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: 'diagnostics' as const,
+      label: 'Diagnostics',
+      count: diagnosticsIssueCount > 0 ? diagnosticsIssueCount : undefined,
+      panel: (
+        <div className="brp-diagnostics-panel">
+          {(session.annotations?.length ?? 0) > 0 && (
+            <div className="brp-warnings" data-testid="recording-annotations">
+              <div className="brp-warnings-title">Console & network issues ({session.annotation_count ?? session.annotations!.length})</div>
+              {(showAllIssues ? issueSummary.groups : issueSummary.groups.slice(0, 6)).map(group => (
+                <div key={group.key} className={group.firstParty ? 'brp-warning' : 'brp-warning brp-warning-third-party'}>
+                  <div className="brp-issue-heading">
+                    [{group.kind}] {group.host || 'this page'} · {group.error}
+                    {group.count > 1 && ` · ${group.count} times`}
+                    {!group.firstParty && ' · third party'}
+                  </div>
+                  <div className="brp-issue-sample">{group.sample}</div>
+                </div>
+              ))}
+              {issueSummary.groups.length > 6 && (
+                <button type="button" className="rec-inline-action" onClick={() => setShowAllIssues(current => !current)}>
+                  {showAllIssues ? 'Show fewer' : `Show all ${issueSummary.groups.length} kinds of issue`}
+                </button>
+              )}
+              {issueSummary.cancelled.count > 0 && (
+                <details className="brp-issues-cancelled">
+                  <summary>
+                    {issueSummary.cancelled.count === 1 ? '1 request' : `${issueSummary.cancelled.count} requests`} cancelled as the page moved on (net::ERR_ABORTED), usually analytics beacons
+                  </summary>
+                  <div>
+                    {issueSummary.cancelled.hosts.slice(0, 12).join(', ')}
+                    {issueSummary.cancelled.hosts.length > 12 && ` and ${issueSummary.cancelled.hosts.length - 12} more hosts`}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
+          {session.websocket_count > 0 && (
+            <div className="brp-hint">
+              WebSocket traffic captured ({session.websocket_count} {session.websocket_count === 1 ? 'message/event' : 'messages/events'}).
+            </div>
+          )}
+          {(session.warnings?.length ?? 0) > 0 && (
+            <div className="brp-warnings">
+              <div className="brp-warnings-title">Warnings</div>
+              {session.warnings!.map((warning, idx) => (
+                <div key={idx} className="brp-warning">{warning}</div>
+              ))}
+            </div>
+          )}
+          {session.error && (
+            <div className="brp-warnings">
+              <div className="brp-warnings-title">Session error</div>
+              <div className="brp-warning">{session.error}</div>
+            </div>
+          )}
+          {previewOnlyWarnings.length > 0 && (
+            <div className="brp-warnings">
+              <div className="brp-warnings-title">Conversion warnings</div>
+              {previewOnlyWarnings.map((warning, idx) => (
+                <div key={idx} className="brp-warning">{warning}</div>
+              ))}
+            </div>
+          )}
+          {(preview?.diagnostics?.length ?? 0) > 0 && (
+            <div className="brp-warnings">
+              <div className="brp-warnings-title">Conversion diagnostics</div>
+              {preview!.diagnostics!.map((diag, idx) => (
+                <div key={idx} className="brp-warning">
+                  {diag.severity ? `[${diag.severity}] ` : ''}{diag.element}{diag.location ? ` (${diag.location})` : ''}: {diag.detail}
+                </div>
+              ))}
+            </div>
+          )}
+          {(preview?.unsupported_elements?.length ?? 0) > 0 && (
+            <div className="brp-warnings">
+              <div className="brp-warnings-title">Unsupported items</div>
+              {preview!.unsupported_elements!.map((item, idx) => (
+                <div key={idx} className="brp-warning">
+                  {typeof item === 'string' ? item : String(item)}
+                </div>
+              ))}
+            </div>
+          )}
+          {diagnosticsIssueCount === 0 && session.websocket_count === 0 && (
+            <p className="brp-hint">No console errors, network issues, WebSocket messages, or warnings captured.</p>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: 'salesforce' as const,
+      label: 'Salesforce HTTP draft',
+      hidden: !salesforceActive,
+      panel: (
+        <div className="brp-preview-summary">
           {salesforceDraft && salesforceScript && (
-            <div className="brp-preview-summary">
+            <>
               {salesforceSecretRequirements.length > 0 && (
                 <SecretBindingReview
                   ref={salesforceCredentialReviewRef}
@@ -4192,13 +4361,247 @@ export default function BrowserRecorderControlPanel({
                   {salesforceImportDraftExpiry.label}
                 </div>
               )}
+            </>
+          )}
+        </div>
+      ),
+    },
+  ]
+
+  return (
+    <div
+      className={`brp-panel ${standalone ? (live ? 'brp-standalone' : 'brp-standalone brp-standalone-review') : ''}`}
+      data-testid="browser-recorder-panel"
+      hidden={hidden || undefined}
+    >
+      {live ? (
+        <>
+          <div className="brp-header">
+            <div className="brp-title">
+              <span className="rec-live-dot" />
+              <span className="brp-name">{session.name}</span>
+              <span className={`brp-status brp-status-${session.status}`}>{statusLabel(session)}</span>
+            </div>
+          </div>
+
+          {feedbackBanner}
+          {loadError && <div className="rec-feedback error" role="alert">{loadError}</div>}
+          {session.error && <div className="rec-feedback error" role="alert">{session.error}</div>}
+
+          {session.current_url && (
+            <div className="brp-url" title={session.current_url}>
+              <span className="brp-url-label">Current URL</span>
+              <code>{session.current_url}</code>
             </div>
           )}
-          {savedScript && (
-            <div className="brp-saved-note">
-              Saved as “{savedScript.name}”{standalone ? ' — find it in the script library.' : '.'}
+
+          <div className="rec-active-stats brp-stats">
+            <div className="rec-stat">
+              <span className="rec-stat-value">{session.step_count}</span>
+              <span className="rec-stat-label">Steps</span>
+            </div>
+            <div className="rec-stat">
+              <span className="rec-stat-value">{session.navigation_count}</span>
+              <span className="rec-stat-label">Pages</span>
+            </div>
+            <div className="rec-stat">
+              <span className="rec-stat-value">{session.network_request_count}</span>
+              <span className="rec-stat-label">Requests</span>
+            </div>
+            <div className="rec-stat">
+              <span className="rec-stat-value">{session.websocket_count}</span>
+              <span className="rec-stat-label">WebSockets</span>
+            </div>
+            <div className="rec-stat" title={harStatTitle(session)}>
+              <span className="rec-stat-value">{harStatLabel(session)}</span>
+              <span className="rec-stat-label">HAR</span>
+            </div>
+            {/* An older controller sends no capture_hovers: it always recorded hovers, so say nothing rather than "Not recorded". */}
+            {session.capture_hovers !== undefined && (
+              <div className="rec-stat" title="Chosen before the recording started">
+                <span className="rec-stat-value">{session.capture_hovers ? 'Recorded' : 'Not recorded'}</span>
+                <span className="rec-stat-label">Hovers</span>
+              </div>
+            )}
+          </div>
+
+          <RecordingEnvironmentReview environment={session.recording_environment} declaredPreset={session.device_profile} agentReported={!!api.browserRecorderBridge} live showUnavailable />
+
+          <div className="brp-actions">
+            {controllable && (
+              <button className="btn btn-danger" onClick={handleStop} disabled={busy}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>
+                Stop recording
+              </button>
+            )}
+            {session.status === 'stopping' && (
+              <button
+                className="btn btn-danger"
+                onClick={handleForceStop}
+                disabled={busy}
+                title="Force-finish a stuck stop. Captured browser steps are preserved, but HAR and storage-state cleanup may be incomplete."
+              >
+                Force finish
+              </button>
+            )}
+            {controllable && (
+              <button className="btn btn-secondary" onClick={handlePauseResume} disabled={busy}>
+                {session.status === 'paused' ? 'Resume recording' : 'Pause recording'}
+              </button>
+            )}
+            {controllable && (
+              <button className="btn btn-secondary" onClick={handleFocus} disabled={busy}>Focus browser</button>
+            )}
+            {controllable && (
+              <button
+                className={`btn btn-secondary ${session.picking ? 'brp-pick-active' : ''}`}
+                aria-pressed={!!session.picking}
+                onClick={handleTogglePick}
+                disabled={busy}
+                data-testid="pick-mode-toggle"
+              >
+                {session.picking ? 'Picking… (click an element)' : 'Pick verification'}
+              </button>
+            )}
+            {session.har_available && (
+              <button className="btn btn-secondary" onClick={handleDownloadHAR} disabled={busy}>Download HAR</button>
+            )}
+          </div>
+
+          {controllable && (
+            <div className="brp-section-row">
+              <span className="brp-section-label">Recording into</span>
+              {SECTIONS.map(sec => (
+                <button
+                  key={sec.value}
+                  type="button"
+                  className={`brp-section-btn ${(session.section || 'actions') === sec.value ? 'active' : ''}`}
+                  aria-pressed={(session.section || 'actions') === sec.value}
+                  data-testid={`section-${sec.value}`}
+                  onClick={() => handleSection(sec.value)}
+                >
+                  {sec.label}
+                </button>
+              ))}
             </div>
           )}
+
+          {controllable && (
+            <div className="brp-row">
+              <div className="rec-url-input-group brp-url-input-group">
+                <select
+                  className="rec-input rec-url-scheme-select"
+                  value={navigateScheme}
+                  onChange={e => setNavigateScheme(e.target.value as HttpURLScheme)}
+                  aria-label="Navigate URL scheme"
+                >
+                  <option value="https://">https://</option>
+                  <option value="http://">http://</option>
+                </select>
+                <input
+                  className="rec-input"
+                  aria-label="Navigate the recording browser"
+                  value={navigateAddress}
+                  onChange={e => handleNavigateAddressChange(e.target.value)}
+                  placeholder="app.example.com/path"
+                />
+              </div>
+              <button className="btn btn-secondary btn-sm" onClick={handleNavigate} disabled={busy}>Go</button>
+            </div>
+          )}
+
+          {controllable && suggestions.length > 0 && (
+            <div className="brp-suggestions" data-testid="transaction-suggestions">
+              <div className="brp-suggestions-title">Suggested transactions</div>
+              {suggestions.map(s => (
+                <div key={s.name + s.at_step_seq} className="brp-suggestion">
+                  <span className="brp-suggestion-name">{s.name}</span>
+                  <span className="brp-suggestion-detail">at step #{s.at_step_seq}</span>
+                  <button type="button" className="rec-inline-action" onClick={() => handleAcceptSuggestion(s)}>Add</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {controllable && (
+            <RecordingMarkerControls
+              key={sessionId}
+              openTransactions={openTransactions}
+              onStartTransaction={handleStartTransaction}
+              onEndTransaction={handleEndTransaction}
+              onAddNote={handleAddNote}
+              onInvalid={message => showFeedback(message, 'error')}
+            />
+          )}
+
+          <div className="brp-hint">
+            {session.status === 'paused'
+              ? 'Capture is paused — interactions, navigations, and elapsed think time are not recorded until you resume.'
+              : 'Interact with the recording browser window — every click, fill, and navigation is captured here. Use the in-page toolbar to pause capture or pick verification elements.'}
+          </div>
+
+          {stepsFeedPanel}
+
+          {(session.annotations?.length ?? 0) > 0 && (
+            <div className="brp-warnings" data-testid="recording-annotations">
+              <div className="brp-warnings-title">Console & network issues ({session.annotation_count ?? session.annotations!.length})</div>
+              {(showAllIssues ? issueSummary.groups : issueSummary.groups.slice(0, 6)).map(group => (
+                <div key={group.key} className={group.firstParty ? 'brp-warning' : 'brp-warning brp-warning-third-party'}>
+                  <div className="brp-issue-heading">
+                    [{group.kind}] {group.host || 'this page'} · {group.error}
+                    {group.count > 1 && ` · ${group.count} times`}
+                    {!group.firstParty && ' · third party'}
+                  </div>
+                  <div className="brp-issue-sample">{group.sample}</div>
+                </div>
+              ))}
+              {issueSummary.groups.length > 6 && (
+                <button type="button" className="rec-inline-action" onClick={() => setShowAllIssues(current => !current)}>
+                  {showAllIssues ? 'Show fewer' : `Show all ${issueSummary.groups.length} kinds of issue`}
+                </button>
+              )}
+              {issueSummary.cancelled.count > 0 && (
+                <details className="brp-issues-cancelled">
+                  <summary>
+                    {issueSummary.cancelled.count === 1 ? '1 request' : `${issueSummary.cancelled.count} requests`} cancelled as the page moved on (net::ERR_ABORTED), usually analytics beacons
+                  </summary>
+                  <div>
+                    {issueSummary.cancelled.hosts.slice(0, 12).join(', ')}
+                    {issueSummary.cancelled.hosts.length > 12 && ` and ${issueSummary.cancelled.hosts.length - 12} more hosts`}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
+
+          {(session.warnings?.length ?? 0) > 0 && (
+            <div className="brp-warnings">
+              <div className="brp-warnings-title">Warnings</div>
+              {session.warnings!.map((warning, idx) => (
+                <div key={idx} className="brp-warning">{warning}</div>
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className={stopped ? 'brp-convert' : 'brp-failed-review'}>
+          <RecordingReviewWorkspace
+            header={reviewHeader}
+            optionsStrip={reviewOptionsStrip}
+            blockingNotice={previewBlockingCredentialCount > 0 ? {
+              count: previewBlockingCredentialCount,
+              targetTabId: 'credentials',
+            } : (salesforceBlockingCredentials ? {
+              count: Math.max(1, salesforceDeferredSecretCount || salesforceSecretRequirements.length),
+              targetTabId: 'salesforce',
+              label: 'Salesforce draft credential bindings need attention before saving.',
+            } : null)}
+            tabs={reviewTabs}
+            activeTab={activeReviewTab}
+            onTabChange={setActiveReviewTab}
+            ariaLabel="Browser recording review"
+            idPrefix={`browser-review-${sessionId}`}
+          />
         </div>
       )}
       {unappliedParamPrompt && (

@@ -119,10 +119,15 @@ export function useRecordingRequestSelection(scopeKey: string) {
     return true
   }
 
+  const getSelectedSessionId = useCallback(
+    () => (current.current.scope === scope.current ? (current.current.session?.id ?? null) : null),
+    [],
+  )
   const visible = state.scope === scope.current
   return {
     selectedSession: visible ? state.session : null, selectedRequest: visible ? state.request : null,
     requestDraft: state.draft, setRequestDraft, selectSession, selectRequest, clearSelection,
+    getSelectedSessionId,
     beginRequestUpdate, acceptRequestUpdate, isRequestUpdateCurrent, isRequestUpdating, finishRequestUpdate,
   }
 }

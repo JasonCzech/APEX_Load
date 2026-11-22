@@ -15,8 +15,16 @@ import type { CommitGenericImportBatchRequest, CommitGenericImportBatchResponse,
 import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { getErrorMessage } from '../utils/errorUtils'
 import { downloadBlob } from '../utils/fileUtils'
+import { HTTPVersionModeField } from './HTTPVersionModeField'
+import type { HTTPVersionImportMode } from './httpVersionModel'
 import RecordingMarkerControls from './RecordingMarkerControls'
-import { RECORDING_REVIEW_STEP_LIMIT, recordedScriptSteps } from './recordingReviewModel'
+import RecordingReviewWorkspace, { type RecordingReviewTabItem } from './RecordingReviewWorkspace'
+import {
+  RECORDING_REVIEW_STEP_LIMIT,
+  normalizeRecordingCorrelations,
+  recordedScriptSteps,
+  sentenceCaseNote,
+} from './recordingReviewModel'
 import { createReplaySessionId } from './scriptEditorUtils'
 import { requirementsPreserveDestinationValues } from './secretBindingUtils'
 import { importWarningsText } from './importSaveWarnings'
@@ -47,6 +55,8 @@ interface DeviceCaptureSaveOperation {
   request: CommitGenericImportBatchRequest
   uncertain: boolean
 }
+
+type DeviceReviewTab = 'review' | 'credentials' | 'data' | 'diagnostics'
 
 // A receipt is replayed before draft validation. After an uncertain response,
 // only this definite rejection permits a fresh conversion; other conflicts
@@ -113,7 +123,11 @@ export default function DeviceCapturePanel({
   // the server's idempotency digest and cannot be reissued for a retry.
   const saveOperation = useRef<DeviceCaptureSaveOperation | null>(null)
   const [pendingSave, setPendingSave] = useState<DeviceCaptureSaveOperation | null>(null)
-  const [needsConversion, setNeedsConversion] = useState(false)
+  const [staleReason, setStaleReason] = useState<'options' | 'rejected' | null>(null)
+  const needsConversion = staleReason !== null
+  const [parameterizeInputs, setParameterizeInputs] = useState(false)
+  const [httpVersionMode, setHTTPVersionMode] = useState<HTTPVersionImportMode>('upgrade')
+  const [activeReviewTab, setActiveReviewTab] = useState<DeviceReviewTab>('review')
   const busyRef = useRef(false)
   const reviewGenerationRef = useRef(0)
   const previewScripts = preview?.scripts?.length ? preview.scripts : preview?.script ? [preview.script] : []
@@ -126,7 +140,8 @@ export default function DeviceCapturePanel({
     setPendingSave(null)
     setPreview(null)
     setSaved(null)
-    setNeedsConversion(false)
+    setStaleReason(null)
+    setActiveReviewTab('review')
     setMessage(null)
     deviceDirtyLiveRef.current = false
   }, [])
@@ -164,7 +179,7 @@ export default function DeviceCapturePanel({
       reviewGenerationRef.current += 1
       setPreview(null)
       setSaved(null)
-      setNeedsConversion(false)
+      setStaleReason(null)
       setMessage(null)
     }
   }, [scope])
@@ -187,9 +202,11 @@ export default function DeviceCapturePanel({
   }, [refresh])
 
   const recording = capture?.status === 'recording' || capture?.status === 'paused'
+  const hasStoppedCapture = capture?.status === 'stopped'
+  const showReviewWorkspace = !recording && (hasStoppedCapture || preview !== null)
   const deviceStage: 'setup' | 'capture' | 'review' = recording
     ? 'capture'
-    : (capture?.status === 'stopped' || preview !== null)
+    : showReviewWorkspace
       ? 'review'
       : 'setup'
   useEffect(() => {
@@ -207,6 +224,9 @@ export default function DeviceCapturePanel({
   useEffect(() => {
     setPasswordRevealed(false)
   }, [captureSessionId, capturePassword, recording])
+  useEffect(() => {
+    setActiveReviewTab('review')
+  }, [captureSessionId])
   const deviceCountSummary = recording && capture ? formatDeviceCaptureCountSummary(capture) : ''
   const [announcedDeviceStatus, setAnnouncedDeviceStatus] = useState('')
   const lastAnnouncedDeviceStatusRef = useRef('')
@@ -283,7 +303,7 @@ export default function DeviceCapturePanel({
     setCapture(res.capture)
     setPreview(null)
     setSaved(null)
-    setNeedsConversion(false)
+    setStaleReason(null)
   }, 'The device capture did not start')
 
   const stop = () => run(async () => {
@@ -301,7 +321,11 @@ export default function DeviceCapturePanel({
     const isCurrent = () => scopeRef.current === startedScope && reviewGenerationRef.current === startedGeneration
     let converted: RecorderImportResult
     try {
-      converted = await api.previewConversion(capture.session_id, capture.name)
+      converted = await api.previewConversion(capture.session_id, {
+        name: capture.name,
+        parameterize: parameterizeInputs,
+        http_version_mode: httpVersionMode,
+      })
     } catch (error) {
       if (!isCurrent()) return
       throw error
@@ -309,7 +333,7 @@ export default function DeviceCapturePanel({
     if (!isCurrent()) return
     setSaved(null)
     setPreview(converted)
-    setNeedsConversion(false)
+    setStaleReason(null)
   }, 'The capture did not convert')
 
   const save = () => run(async () => {
@@ -360,7 +384,7 @@ export default function DeviceCapturePanel({
       if (draftWasRejected(error)) {
         if (saveOperation.current === operation) saveOperation.current = null
         setPendingSave(null)
-        setNeedsConversion(true)
+        setStaleReason('rejected')
         throw new Error('The controller rejected this expired or invalid draft. Convert to script again before saving.')
       }
       // A first definitive validation refusal has no earlier accepted request
@@ -369,7 +393,7 @@ export default function DeviceCapturePanel({
       if (!operation.uncertain && error instanceof ApiError && [400, 403, 404, 422].includes(error.status)) {
         if (saveOperation.current === operation) saveOperation.current = null
         setPendingSave(null)
-        setNeedsConversion(true)
+        setStaleReason('rejected')
         throw new Error(`${error.message}. Correct the save destination or capture, then convert to script again.`)
       }
       operation.uncertain = true
@@ -447,6 +471,215 @@ export default function DeviceCapturePanel({
   }, [preview])
   // Credentials the conversion found keep their recorded values unless scrub_sensitive replaced them with {{secret.*}}.
   const credentials = preview?.secret_binding_requirements || []
+  const correlations = useMemo(() => normalizeRecordingCorrelations(preview?.correlations), [preview?.correlations])
+  const paramSummary = preview?.parameterization?.summary
+  const paramSuggestions = preview?.parameterization?.suggestions || []
+  const captureWarnings = capture?.warnings || []
+  const previewWarnings = preview?.warnings || []
+  const previewDiagnostics = preview?.diagnostics || []
+  const unsupportedElements = preview?.unsupported_elements || []
+  const diagnosticsCount = captureWarnings.length + previewWarnings.length + previewDiagnostics.length + unsupportedElements.length
+  const showConvertPrimary = !preview || needsConversion
+
+  const stoppedReviewTabs: readonly RecordingReviewTabItem<DeviceReviewTab>[] = showReviewWorkspace
+    ? [
+        {
+          id: 'review',
+          label: 'Review',
+          panel: preview ? (
+            <div className="rec-device-review" data-testid="device-capture-review">
+              {previewWarnings.length > 0 && (
+                <ul className="rec-device-warnings">
+                  {previewWarnings.map(warning => <li key={warning}>{sentenceCaseNote(warning)}</li>)}
+                </ul>
+              )}
+              {steps.length > 0 ? (
+                <div className="rec-detail-table-wrap rec-review-steps">
+                  <table className="rec-detail-table" aria-label="Converted steps">
+                    <thead>
+                      <tr><th scope="col">#</th><th scope="col">Step</th><th scope="col">Method</th><th scope="col">Target</th><th scope="col">Transaction</th></tr>
+                    </thead>
+                    <tbody>
+                      {steps.slice(0, RECORDING_REVIEW_STEP_LIMIT).map(step => (
+                        <tr key={step.index}>
+                          <td className="cell-mono">{step.index}</td>
+                          <td>{step.name}</td>
+                          <td className="cell-mono">{step.method}</td>
+                          <td className="cell-mono rec-review-target" title={step.target}>{step.target}</td>
+                          <td>{step.transaction}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {steps.length > RECORDING_REVIEW_STEP_LIMIT && (
+                    <p className="rec-hint">And {steps.length - RECORDING_REVIEW_STEP_LIMIT} more steps; open the script in the editor to see them all.</p>
+                  )}
+                </div>
+              ) : (
+                <p className="import-review-empty">The converted script contains no request actions.</p>
+              )}
+            </div>
+          ) : (
+            <p className="import-review-empty">
+              Select Convert to script to preview converted HTTP actions, detected correlations, and credentials.
+            </p>
+          ),
+        },
+        {
+          id: 'credentials',
+          label: 'Credentials',
+          count: credentials.length,
+          panel: credentials.length > 0 ? (() => {
+            const credentialLabels = Array.from(new Set(credentials.map(requirement => requirement.label))).join(', ')
+            const scrubbedCount = credentials.filter(requirement => requirement.destination_value_preserved !== true).length
+            return (
+              <p className="rec-hint" data-testid="device-capture-credentials">
+                {requirementsPreserveDestinationValues(credentials)
+                  ? `The script keeps ${credentials.length === 1 ? 'a recorded credential' : `${credentials.length} recorded credentials`} as recorded (${credentialLabels}). To keep them in project secrets instead, change them in the script editor after saving.`
+                  : scrubbedCount === credentials.length
+                    ? `The script replaced ${scrubbedCount === 1 ? 'a recorded credential' : `${scrubbedCount} recorded credentials`} with project secret placeholders (${credentialLabels}). Configure those secrets under Project secrets or edit the script after saving.`
+                    : `The script replaced ${scrubbedCount === 1 ? 'a recorded credential' : `${scrubbedCount} recorded credentials`} with project secret placeholders and kept ${credentials.length - scrubbedCount} as recorded (${credentialLabels}). Configure the referenced secrets under Project secrets or edit the script after saving.`}
+              </p>
+            )
+          })() : (
+            <p className="import-review-empty">
+              {preview
+                ? 'No credentials requiring secret review were detected in this conversion.'
+                : 'Convert the capture to inspect detected credentials.'}
+            </p>
+          ),
+        },
+        {
+          id: 'data',
+          label: 'Data & parameters',
+          count: correlations.length + paramSuggestions.length,
+          panel: correlations.length > 0 || paramSuggestions.length > 0 ? (
+            <>
+              {correlations.length > 0 && (
+                <div className="rec-correlations">
+                  <h4 className="rec-subsection-title">Detected correlations ({correlations.length})</h4>
+                  <div className="rec-corr-list">
+                    {correlations.map((c, index) => {
+                      const needsManualReview = c.reviewAction === 'manual_review_required' || !c.preApplied
+                      return (
+                        <div key={`${c.name}-${index}`} className="rec-corr-item">
+                          <div className="rec-corr-header">
+                            <code className="rec-corr-name">{`{{var.${c.name}}}`}</code>
+                            <span
+                              className={`rec-corr-status ${c.preApplied ? 'rec-corr-status-applied' : 'rec-corr-status-review'}`}
+                            >
+                              {c.preApplied
+                                ? 'Auto-applied'
+                                : c.reviewAction === 'manual_review_required'
+                                  ? 'Manual review required'
+                                  : 'Needs review'}
+                            </span>
+                            {(c.extractType || c.source) && (
+                              <span className="rec-corr-type">
+                                {[c.extractType, c.source].filter(Boolean).join(' / ')}
+                              </span>
+                            )}
+                          </div>
+                          {(c.foundInSeq !== undefined || c.usedInSeqs.length > 0) && (
+                            <div className="rec-corr-detail">
+                              {c.foundInSeq !== undefined && <span>Extracted from request #{c.foundInSeq}</span>}
+                              {c.usedInSeqs.length > 0 && <span>Used in #{c.usedInSeqs.join(', #')}</span>}
+                            </div>
+                          )}
+                          {c.reasons.length > 0 && (
+                            <div className="rec-corr-reasons">Why: {c.reasons.join('; ')}</div>
+                          )}
+                          {c.sampleValue && (
+                            <div className="rec-corr-sample">Sample: <code>{c.sampleValue}</code></div>
+                          )}
+                          {needsManualReview && !c.preApplied && (
+                            <div className="rec-corr-reasons">Confirm or bind this value in the Visual Editor after saving.</div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+              {paramSuggestions.length > 0 && (
+                <div className="rec-correlations" data-testid="device-capture-parameterization">
+                  <h4 className="rec-subsection-title">
+                    Parameterization suggestions ({paramSummary?.total ?? paramSuggestions.length})
+                  </h4>
+                  {paramSummary && (
+                    <p className="rec-hint">
+                      {paramSummary.pre_applied_count} pre-applied · {paramSummary.auto_apply_count} auto-apply eligible · {paramSummary.review_count} for manual review
+                    </p>
+                  )}
+                  <ul className="rec-diagnostics-list">
+                    {paramSuggestions.map(suggestion => (
+                      <li key={suggestion.id} className="rec-diagnostic-item">
+                        <strong>{suggestion.var_name}</strong> → <code>{suggestion.replacement}</code>{' '}
+                        <span className={`rec-corr-status ${suggestion.pre_applied ? 'rec-corr-status-applied' : 'rec-corr-status-review'}`}>
+                          {suggestion.pre_applied ? 'Auto-applied' : 'Review in editor'}
+                        </span>
+                        {suggestion.rationale && <div className="rec-corr-reasons">{suggestion.rationale}</div>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="import-review-empty">
+              {preview
+                ? 'No correlations or parameterization suggestions were detected.'
+                : 'Convert the capture to inspect correlations and parameterization suggestions.'}
+            </p>
+          ),
+        },
+        {
+          id: 'diagnostics',
+          label: 'Diagnostics',
+          count: diagnosticsCount,
+          panel: diagnosticsCount > 0 ? (
+            <>
+              {captureWarnings.length > 0 && (
+                <div className="brp-warnings">
+                  <div className="brp-warnings-title">Capture warnings</div>
+                  <ul className="rec-device-warnings">
+                    {captureWarnings.map(warning => <li key={warning}>{warning}</li>)}
+                  </ul>
+                </div>
+              )}
+              {previewWarnings.length > 0 && (
+                <div className="brp-warnings">
+                  <div className="brp-warnings-title">Conversion warnings</div>
+                  <ul className="rec-device-warnings">
+                    {previewWarnings.map(warning => <li key={warning}>{sentenceCaseNote(warning)}</li>)}
+                  </ul>
+                </div>
+              )}
+              {previewDiagnostics.length > 0 && (
+                <ul className="rec-diagnostics-list" aria-label="Conversion diagnostics">
+                  {previewDiagnostics.map((item, index) => (
+                    <li key={`${item.code || item.element}-${index}`} className="rec-diagnostic-item">
+                      <strong>[{item.severity}] {item.element}</strong>: {item.detail}
+                      {item.resolution && <div>{item.resolution}</div>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {unsupportedElements.length > 0 && (
+                <div className="brp-warnings">
+                  <div className="brp-warnings-title">Unsupported elements</div>
+                  <ul className="rec-device-warnings">
+                    {unsupportedElements.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
+                  </ul>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="import-review-empty">No capture warnings or conversion diagnostics were reported.</p>
+          ),
+        },
+      ]
+    : []
 
   return (
     <div className="rec-controls-card rec-device-capture" data-testid="device-capture-panel" hidden={hidden || undefined}>
@@ -584,78 +817,98 @@ export default function DeviceCapturePanel({
         </div>
       )}
 
-      {capture?.status === 'stopped' && (
+      {showReviewWorkspace && (
         <div className="rec-device-stopped">
-          <p>
-            <strong>{capture.name}</strong>: {capture.request_count} {capture.request_count === 1 ? 'request' : 'requests'} recorded.
-          </p>
-          {(capture.warnings || []).length > 0 && (
-            <ul className="rec-device-warnings">
-              {(capture.warnings || []).map(warning => <li key={warning}>{warning}</li>)}
-            </ul>
-          )}
-          <div className="rec-result-actions">
-            <button type="button" className="btn btn-primary" onClick={() => void convert()} disabled={busy || !!pendingSave || capture.request_count === 0}>
-              Convert to script
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={() => void exportHAR()} disabled={busy}>
-              Export HAR
-            </button>
-          </div>
-        </div>
-      )}
-
-      {preview && (
-        <div className="rec-device-review" data-testid="device-capture-review">
-          {(preview.warnings || []).length > 0 && (
-            <ul className="rec-device-warnings">
-              {preview.warnings.map(warning => <li key={warning}>{warning}</li>)}
-            </ul>
-          )}
-          {credentials.length > 0 && (() => {
-            const credentialLabels = Array.from(new Set(credentials.map(requirement => requirement.label))).join(', ')
-            const scrubbedCount = credentials.filter(requirement => requirement.destination_value_preserved !== true).length
-            return (
-              <p className="rec-hint" data-testid="device-capture-credentials">
-                {requirementsPreserveDestinationValues(credentials)
-                  ? `The script keeps ${credentials.length === 1 ? 'a recorded credential' : `${credentials.length} recorded credentials`} as recorded (${credentialLabels}). To keep them in project secrets instead, change them in the script editor after saving.`
-                  : scrubbedCount === credentials.length
-                    ? `The script replaced ${scrubbedCount === 1 ? 'a recorded credential' : `${scrubbedCount} recorded credentials`} with project secret placeholders (${credentialLabels}). Configure those secrets under Project secrets or edit the script after saving.`
-                    : `The script replaced ${scrubbedCount === 1 ? 'a recorded credential' : `${scrubbedCount} recorded credentials`} with project secret placeholders and kept ${credentials.length - scrubbedCount} as recorded (${credentialLabels}). Configure the referenced secrets under Project secrets or edit the script after saving.`}
-              </p>
-            )
-          })()}
-          {steps.length > 0 && (
-            <div className="rec-detail-table-wrap rec-review-steps">
-              <table className="rec-detail-table" aria-label="Converted steps">
-                <thead>
-                  <tr><th scope="col">#</th><th scope="col">Step</th><th scope="col">Method</th><th scope="col">Target</th><th scope="col">Transaction</th></tr>
-                </thead>
-                <tbody>
-                  {steps.slice(0, RECORDING_REVIEW_STEP_LIMIT).map(step => (
-                    <tr key={step.index}>
-                      <td className="cell-mono">{step.index}</td>
-                      <td>{step.name}</td>
-                      <td className="cell-mono">{step.method}</td>
-                      <td className="cell-mono rec-review-target" title={step.target}>{step.target}</td>
-                      <td>{step.transaction}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {steps.length > RECORDING_REVIEW_STEP_LIMIT && (
-                <p className="rec-hint">And {steps.length - RECORDING_REVIEW_STEP_LIMIT} more steps; open the script in the editor to see them all.</p>
-              )}
-            </div>
-          )}
-          {previewDraftExpired && (
-            <div className="rec-feedback error" role="alert">
-              This converted script draft has expired. Run Convert to script again before saving.
-            </div>
-          )}
-          <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={busy || !!saved || needsConversion || previewDraftExpired || !saveScopeMatches}>
-            {saved ? 'Saved' : 'Save to script library'}
-          </button>
+          <RecordingReviewWorkspace
+            idPrefix="device-capture-review"
+            ariaLabel="Device capture review sections"
+            activeTab={activeReviewTab}
+            onTabChange={setActiveReviewTab}
+            tabs={stoppedReviewTabs}
+            header={(
+              <div className="rec-review-header-bar">
+                <div className="rec-review-header-main">
+                  <div className="rec-review-header-fields">
+                    <p className="rec-review-title-meta">
+                      <strong className="rec-review-title-name">
+                        {capture?.name || preview?.scripts?.[0]?.name || preview?.script?.name || 'Device capture'}
+                      </strong>
+                      {hasStoppedCapture && capture && (
+                        <span className="rec-detail-count">
+                          {capture.request_count} {capture.request_count === 1 ? 'request' : 'requests'} recorded.
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div className="rec-review-header-actions">
+                    <button
+                      type="button"
+                      className={`btn ${showConvertPrimary ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => void convert()}
+                      disabled={busy || !!pendingSave || !hasStoppedCapture || (capture?.request_count ?? 0) === 0}
+                    >
+                      Convert to script
+                    </button>
+                    {preview && (
+                      <button
+                        type="button"
+                        className={`btn ${showConvertPrimary ? 'btn-secondary' : 'btn-primary'}`}
+                        onClick={() => void save()}
+                        disabled={busy || !!saved || needsConversion || previewDraftExpired || !saveScopeMatches}
+                      >
+                        {saved ? 'Saved' : 'Save to script library'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => void exportHAR()}
+                      disabled={busy || !hasStoppedCapture}
+                    >
+                      Export HAR
+                    </button>
+                  </div>
+                </div>
+                {needsConversion && (
+                  <div className="rec-feedback" role="status" data-testid="device-capture-stale">
+                    {staleReason === 'rejected'
+                      ? 'This draft cannot be saved as-is. Run Convert to script again before saving.'
+                      : 'Conversion options changed. Run Convert to script again before saving.'}
+                  </div>
+                )}
+                {previewDraftExpired && (
+                  <div className="rec-feedback error" role="alert" data-testid="device-capture-expired">
+                    This converted script draft has expired. Run Convert to script again before saving.
+                  </div>
+                )}
+              </div>
+            )}
+            optionsStrip={hasStoppedCapture ? (
+              <div className="rec-review-options-group" aria-label="Device capture conversion options">
+                <HTTPVersionModeField
+                  className="rec-checkbox-row rec-http-version-mode"
+                  value={httpVersionMode}
+                  disabled={busy || !!pendingSave}
+                  onChange={mode => {
+                    setHTTPVersionMode(mode)
+                    if (preview) setStaleReason('options')
+                  }}
+                />
+                <label className="rec-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={parameterizeInputs}
+                    disabled={busy || !!pendingSave}
+                    onChange={event => {
+                      setParameterizeInputs(event.target.checked)
+                      if (preview) setStaleReason('options')
+                    }}
+                  />
+                  <span>Parameterize inputs</span>
+                </label>
+              </div>
+            ) : undefined}
+          />
         </div>
       )}
     </div>

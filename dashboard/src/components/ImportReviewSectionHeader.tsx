@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import './ImportReviewWorkspace.css'
+import './ScriptImportReview.css'
 
 export default function ImportReviewSectionHeader({ title, description, actions }: {
   title: string

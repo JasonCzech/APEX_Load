@@ -187,3 +187,55 @@ export function isPreClaimValidationError(error: unknown): boolean {
   const status = (error as { status?: unknown }).status
   return typeof status === 'number' && [400, 403, 404, 422].includes(status)
 }
+
+export interface NormalizedRecordingCorrelation {
+  name: string
+  extractType?: string
+  source?: string
+  foundInSeq?: number
+  usedInSeqs: number[]
+  confidence?: number
+  ruleId?: string
+  reasons: string[]
+  sampleValue?: string
+  preApplied: boolean
+  reviewAction?: string
+}
+
+/**
+ * Normalizes conversion correlations across proxy (`found_in_seq`/`used_in_seqs`),
+ * device capture, and Salesforce rewrite responses where fields like
+ * `used_in_seqs`, `extract_type`, or `sample_value` may be omitted or null.
+ */
+export function normalizeRecordingCorrelations(items: unknown): NormalizedRecordingCorrelation[] {
+  if (!Array.isArray(items)) return []
+  return items.flatMap((item): NormalizedRecordingCorrelation[] => {
+    if (!item || typeof item !== 'object') return []
+    const record = item as Record<string, unknown>
+    if (typeof record.name !== 'string' || !record.name) return []
+    const usedRaw = Array.isArray(record.used_in_seqs)
+      ? record.used_in_seqs
+      : Array.isArray(record.used_in_steps)
+        ? record.used_in_steps
+        : []
+    return [{
+      name: record.name,
+      extractType: typeof record.extract_type === 'string' && record.extract_type ? record.extract_type : undefined,
+      source: typeof record.source === 'string' && record.source ? record.source : undefined,
+      foundInSeq: typeof record.found_in_seq === 'number' && Number.isFinite(record.found_in_seq)
+        ? record.found_in_seq
+        : typeof record.found_in_step === 'number' && Number.isFinite(record.found_in_step)
+          ? record.found_in_step
+          : undefined,
+      usedInSeqs: usedRaw.filter((seq): seq is number => typeof seq === 'number' && Number.isFinite(seq)),
+      confidence: typeof record.confidence === 'number' && Number.isFinite(record.confidence) ? record.confidence : undefined,
+      ruleId: typeof record.rule_id === 'string' && record.rule_id ? record.rule_id : undefined,
+      reasons: Array.isArray(record.reasons)
+        ? record.reasons.filter((reason): reason is string => typeof reason === 'string' && reason.length > 0)
+        : [],
+      sampleValue: typeof record.sample_value === 'string' && record.sample_value ? record.sample_value : undefined,
+      preApplied: record.pre_applied === true,
+      reviewAction: typeof record.review_action === 'string' && record.review_action ? record.review_action : undefined,
+    }]
+  })
+}

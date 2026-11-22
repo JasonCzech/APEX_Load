@@ -26,7 +26,7 @@ const agent = vi.hoisted(() => ({
 }))
 
 vi.mock('../hooks/api/deviceCaptureApi', () => ({
-  deviceCaptureApi: () => agent,
+  deviceCaptureApi: () => ({ ...agent }),
   attestDeviceCaptureImport: (...args: unknown[]) => agent.attest(...args),
 }))
 
@@ -158,6 +158,10 @@ describe('DeviceCapturePanel', () => {
       : 'folder not found', rejection === 'expired' ? 409 : 404))
     await act(async () => button('Save to script library').click())
     const originalId = commit.mock.calls[0][0].operation_id
+    const staleNotice = container.querySelector<HTMLElement>('[data-testid="device-capture-stale"]')
+    expect(staleNotice).not.toBeNull()
+    expect(staleNotice!.textContent).toBe('This draft cannot be saved as-is. Run Convert to script again before saving.')
+    expect(staleNotice!.textContent).not.toContain('Conversion options changed.')
     expect(button('Save to script library').disabled).toBe(true)
     expect(button('Convert to script').disabled).toBe(false)
     await act(async () => button('Convert to script').click())
@@ -214,7 +218,11 @@ describe('DeviceCapturePanel', () => {
 
     agent.previewConversion.mockResolvedValue({ scripts: [script], warnings: ['The Salesforce sign-in runs in init (13 steps)'] })
     await act(async () => button('Convert to script').click())
-    expect(agent.previewConversion).toHaveBeenCalledWith('cap-1', 'iPad')
+    expect(agent.previewConversion).toHaveBeenCalledWith('cap-1', {
+      name: 'iPad',
+      parameterize: false,
+      http_version_mode: 'upgrade',
+    })
     expect(container.querySelector('[data-testid="device-capture-review"]')?.textContent).toContain('/services/data/v66.0/limits')
 
     // A save whose response is lost is retried with the same batch id.
@@ -289,6 +297,12 @@ describe('DeviceCapturePanel', () => {
       ],
     })
     await act(async () => button('Convert to script').click())
+    const credentialsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes('Credentials'))!
+    await act(async () => credentialsTab.click())
+    expect(credentialsTab.getAttribute('aria-selected')).toBe('true')
+    const credsPanel = document.getElementById(credentialsTab.getAttribute('aria-controls')!)
+    expect(credsPanel?.hidden).toBe(false)
     expect(container.querySelector('[data-testid="device-capture-credentials"]')?.textContent)
       .toContain('3 recorded credentials as recorded (Authorization request header, Request body)')
   })
@@ -320,6 +334,12 @@ describe('DeviceCapturePanel', () => {
       ],
     })
     await act(async () => button('Convert to script').click())
+    const credentialsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes('Credentials'))!
+    await act(async () => credentialsTab.click())
+    expect(credentialsTab.getAttribute('aria-selected')).toBe('true')
+    const credsPanel = document.getElementById(credentialsTab.getAttribute('aria-controls')!)
+    expect(credsPanel?.hidden).toBe(false)
     const credentialNotice = container.querySelector('[data-testid="device-capture-credentials"]')?.textContent || ''
     expect(credentialNotice).toContain('The script replaced 2 recorded credentials with project secret placeholders (Authorization request header, Request body)')
     expect(credentialNotice).not.toContain('keeps 2 recorded credentials as recorded')
@@ -641,11 +661,154 @@ describe('DeviceCapturePanel', () => {
       ))
       expect(container.querySelector<HTMLElement>('[data-testid="device-capture-panel"]')!.hidden).toBe(false)
       expect(button('Save to script library').disabled).toBe(true)
-      expect(container.querySelector('[data-testid="device-capture-review"] [role="alert"]')?.textContent).toContain(
+      expect(container.querySelector('.rec-review-header [role="alert"]')?.textContent).toContain(
         'This converted script draft has expired. Run Convert to script again before saving.',
       )
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('threads HTTPVersionModeField and Parameterize inputs, marks stale conversion on option change, surfaces correlation badges, and renders stale notice above active tabs', async () => {
+    const commit = vi.fn().mockResolvedValue({ scripts: [{ id: 's-opt', name: 'iPad' }], count: 1 })
+    agent.getState.mockResolvedValue({
+      interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+      capture: capture({ status: 'stopped', request_count: 3 }),
+    })
+    agent.previewConversion
+      .mockResolvedValueOnce({
+        scripts: [script],
+        warnings: ['Check correlation before running'],
+        correlations: [
+          { name: 'csrf_token', found_in_seq: 1, used_in_seqs: [2], pre_applied: true },
+          { name: 'order_id', found_in_seq: 2, used_in_seqs: [3], review_action: 'manual_review_required' },
+        ],
+        secret_binding_requirements: [{
+          id: 'dev-sec-1',
+          kind: 'bearer_token',
+          path: '/actions/0/headers/Authorization',
+          label: 'Device bearer token',
+          suggested_name: 'DEVICE_TOKEN',
+          required: true,
+        }],
+      })
+      .mockResolvedValueOnce({
+        scripts: [{ ...script, actions: [...script.actions] }],
+        warnings: [],
+        correlations: [],
+        secret_binding_requirements: [],
+      })
+
+    await act(async () => root.render(
+      <DeviceCapturePanel connection={connection} projectId="p1" hidden={false} commitGenericImportBatch={commit} />,
+    ))
+
+    const httpSelect = container.querySelector<HTMLSelectElement>('select[aria-labelledby]')!
+    expect(httpSelect).not.toBeNull()
+    const paramCheckbox = Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(l => l.textContent?.includes('Parameterize inputs'))!
+      .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+      setter.call(httpSelect, 'exact')
+      httpSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      paramCheckbox.click()
+    })
+
+    await act(async () => button('Convert to script').click())
+    expect(agent.previewConversion).toHaveBeenNthCalledWith(1, 'cap-1', {
+      name: 'iPad',
+      parameterize: true,
+      http_version_mode: 'exact',
+    })
+
+    // Credentials tab surfaces detected credential count badge and kept-secret guidance without leaving stale state.
+    const tabByLabel = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(t => t.textContent?.includes(label))!
+    const credentialsTab = tabByLabel('Credentials')
+    expect(credentialsTab.textContent).toContain('1')
+    await act(async () => credentialsTab.click())
+    expect(credentialsTab.getAttribute('aria-selected')).toBe('true')
+    const credentialsPanel = document.getElementById(credentialsTab.getAttribute('aria-controls')!)
+    expect(credentialsPanel).not.toBeNull()
+    expect(credentialsPanel!.hidden).toBe(false)
+    expect(credentialsPanel!.querySelector('[data-testid="device-capture-credentials"]')?.textContent).toContain('Device bearer token')
+
+    // Click Data & parameters tab first and assert server pre_applied and manual_review_required correlation badges visibly.
+    const dataTab = tabByLabel('Data & parameters')
+    await act(async () => dataTab.click())
+    expect(dataTab.getAttribute('aria-selected')).toBe('true')
+    const dataPanel = document.getElementById(dataTab.getAttribute('aria-controls')!)
+    expect(dataPanel).not.toBeNull()
+    expect(dataPanel!.hidden).toBe(false)
+    const dataText = dataPanel!.querySelector('.rec-correlations')?.textContent || ''
+    expect(dataText).toContain('Auto-applied')
+    expect(dataText).toContain('Manual review required')
+
+    // Diagnostics tab surfaces preview warnings count and details.
+    const diagnosticsTab = tabByLabel('Diagnostics')
+    await act(async () => diagnosticsTab.click())
+    expect(diagnosticsTab.getAttribute('aria-selected')).toBe('true')
+    const diagnosticsPanel = document.getElementById(diagnosticsTab.getAttribute('aria-controls')!)
+    expect(diagnosticsPanel).not.toBeNull()
+    expect(diagnosticsPanel!.hidden).toBe(false)
+    expect(diagnosticsPanel!.textContent).toContain('Check correlation before running')
+
+    // Changing option when preview already exists marks conversion stale inside the header (outside [hidden] panels) even when Diagnostics tab is active.
+    await act(async () => {
+      paramCheckbox.click()
+    })
+    const staleNotice = container.querySelector<HTMLElement>('[data-testid="device-capture-stale"]')
+    expect(staleNotice).not.toBeNull()
+    expect(staleNotice!.closest('[hidden]')).toBeNull()
+    expect(staleNotice!.textContent).toContain('Conversion options changed. Run Convert to script again before saving.')
+    expect(button('Convert to script').className).toContain('btn-primary')
+    expect(button('Save to script library').disabled).toBe(true)
+    await act(async () => button('Convert to script').click())
+    expect(agent.previewConversion).toHaveBeenNthCalledWith(2, 'cap-1', {
+      name: 'iPad',
+      parameterize: false,
+      http_version_mode: 'exact',
+    })
+  })
+
+  it('keeps the review workspace and Save to script library retry available if capture becomes null after an uncertain save', async () => {
+    const commit = vi.fn().mockRejectedValueOnce(new Error('network timeout'))
+    const onImported = vi.fn()
+    await prepare(commit, onImported)
+
+    await act(async () => button('Save to script library').click())
+    expect(button('Save to script library').disabled).toBe(false)
+    const originalPayload = JSON.parse(JSON.stringify(commit.mock.calls[0][0]))
+
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: null })
+    await act(async () => root.render(
+      <DeviceCapturePanel
+        connection={{ ...connection, session_id: 'repaired', token: 'new-token' }}
+        projectId="p1"
+        folderId="f1"
+        commitGenericImportBatch={commit}
+        onImported={onImported}
+      />,
+    ))
+
+    expect(container.querySelector('.rec-review-workspace')).not.toBeNull()
+    expect(container.querySelector('[data-testid="device-capture-review"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Device capture conversion options"]')).toBeNull()
+    expect(button('Convert to script').disabled).toBe(true)
+    expect(button('Export HAR').disabled).toBe(true)
+    expect(button('Save to script library').disabled).toBe(false)
+
+    commit.mockResolvedValueOnce({ scripts: [{ id: 's-retried', name: 'iPad' }], count: 1 })
+    await act(async () => button('Save to script library').click())
+
+    expect(commit).toHaveBeenCalledTimes(2)
+    expect(commit.mock.calls[1][0]).toEqual(originalPayload)
+    expect(agent.attest).toHaveBeenCalledTimes(1)
+    expect(button('Saved').disabled).toBe(true)
+    expect(onImported).toHaveBeenCalledWith({ scripts: [{ id: 's-retried', name: 'iPad' }] })
   })
 })

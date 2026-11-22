@@ -1106,6 +1106,7 @@ describe("RecordingStudio", () => {
       "rec-1",
       "Checkout Capture",
       false,
+      { http_version_mode: "upgrade" },
     );
     expect(container.textContent).toContain(
       'Converted "Checkout Capture": 1 step, 1 correlation. Review them below, then save.',
@@ -1182,7 +1183,7 @@ describe("RecordingStudio", () => {
     ).find((button) => button.textContent?.trim() === "Saving…");
     expect(pendingSave?.disabled).toBe(true);
     const parameterizeInputs = container.querySelector<HTMLInputElement>(
-      ".rec-convert-option input[type='checkbox']",
+      ".rec-proxy-review .rec-checkbox-row input[type='checkbox']",
     );
     expect(parameterizeInputs?.disabled).toBe(true);
     expect(reviewButton.disabled).toBe(true);
@@ -1330,10 +1331,11 @@ describe("RecordingStudio", () => {
     await act(async () => reviewButton?.click());
     await flushPromises();
 
-    expect(container.textContent).toContain("Parameterization review (1)");
+    await openProxyTab(container, "Data & parameters");
+    expect(container.querySelector(".rec-proxy-review .rec-data-panel")?.textContent).toContain("Parameterization review (1)");
     await act(async () => {
       container
-        .querySelector<HTMLButtonElement>(".paramize-review-header button")
+        .querySelector<HTMLButtonElement>(".rec-proxy-review .rec-data-panel .paramize-review-header button")
         ?.click();
       await Promise.resolve();
       await Promise.resolve();
@@ -1436,8 +1438,9 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
 
-    expect(container.textContent).toContain("Credential groups (1)");
-    expect(container.textContent).toContain("Configure later");
+    await openProxyTab(container, "Credentials");
+    expect(container.querySelector(".rec-proxy-review .rec-credentials-panel")?.textContent).toContain("Credential groups (1)");
+    expect(container.querySelector(".rec-proxy-review .rec-credentials-panel")?.textContent).toContain("Configure later");
     expect(container.textContent).toContain("Save with 1 secret to configure");
     const saveButton = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button"),
@@ -1449,7 +1452,7 @@ describe("RecordingStudio", () => {
       container.querySelectorAll<HTMLButtonElement>("button"),
     ).find((button) => button.textContent?.trim() === "Open in Visual Editor");
     const bindingInput = container.querySelector<HTMLInputElement>(
-      '.secret-binding-review input[type="text"]',
+      '.rec-proxy-review .rec-credentials-panel .secret-binding-review input[type="text"]',
     )!;
     act(() => setInput(bindingInput, "INVALID/NAME"));
     expect(saveButton?.disabled).toBe(true);
@@ -1550,9 +1553,9 @@ describe("RecordingStudio", () => {
       'input[aria-label="Secret value for LOGIN_TOKEN"]',
     )!;
     act(() => setInput(valueInput, "write-only-recorder-value"));
-    let saveButton = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".rec-result-actions button"),
-    ).find((button) => button.classList.contains("btn-primary"));
+    let saveButton = container.querySelector<HTMLButtonElement>(
+      ".rec-proxy-review .rec-review-header-cta .btn-primary",
+    ) ?? undefined;
     await act(async () => {
       saveButton?.click();
     });
@@ -1573,9 +1576,9 @@ describe("RecordingStudio", () => {
     );
     expect(container.textContent).toContain("temporary recorder script-store failure");
 
-    saveButton = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".rec-result-actions button"),
-    ).find((button) => button.classList.contains("btn-primary"));
+    saveButton = container.querySelector<HTMLButtonElement>(
+      ".rec-proxy-review .rec-review-header-cta .btn-primary",
+    ) ?? undefined;
     await act(async () => {
       saveButton?.click();
     });
@@ -1777,9 +1780,10 @@ describe("RecordingStudio", () => {
       await Promise.resolve();
     });
 
+    await openProxyTab(container, "Data & parameters");
     expect(
       container.querySelector<HTMLButtonElement>(
-        ".paramize-review-header button",
+        ".rec-proxy-review .rec-data-panel .paramize-review-header button",
       )?.disabled,
     ).toBe(true);
     expect(container.textContent).toContain("Preparing editor…");
@@ -2392,7 +2396,7 @@ describe("RecordingStudio", () => {
     );
 
     const saveButton = container.querySelector<HTMLButtonElement>(
-      ".rec-convert-result .rec-result-actions .btn-primary",
+      ".rec-salesforce-panel .rec-result-actions .btn-primary",
     );
     expect(saveButton).toBeTruthy();
     expect(saveButton?.disabled).toBe(false);
@@ -2406,12 +2410,12 @@ describe("RecordingStudio", () => {
     expect(apiMock.createScript).toHaveBeenCalledTimes(1);
     expect(
       container.querySelector<HTMLButtonElement>(
-        ".rec-convert-result .rec-result-actions .btn-primary",
+        ".rec-salesforce-panel .rec-result-actions .btn-primary",
       )?.textContent,
     ).toBe("Saving…");
     expect(
       container.querySelector<HTMLButtonElement>(
-        ".rec-convert-result .rec-result-actions .btn-primary",
+        ".rec-salesforce-panel .rec-result-actions .btn-primary",
       )?.disabled,
     ).toBe(true);
     // The Salesforce-analyzed draft is not a verbatim conversion of the
@@ -2622,16 +2626,20 @@ describe("RecordingStudio", () => {
       "rec-1",
       "Checkout Capture",
       true,
+      { http_version_mode: "upgrade" },
     );
     expect(apiMock.convertRecording).not.toHaveBeenCalled();
     expect(
       container.querySelector(".rec-convert-result")?.textContent,
     ).toContain("Checkout Preview");
 
+    const reviewParamToggle = container.querySelector<HTMLInputElement>(
+      ".rec-proxy-review .rec-checkbox-row input[type='checkbox']",
+    )!;
     await act(async () => {
-      toggle.click();
+      reviewParamToggle.click();
     });
-    expect(container.querySelector(".rec-convert-result")).toBeNull();
+    expect(container.querySelector('[data-testid="proxy-conversion-stale"]')).not.toBeNull();
   });
 
   it("threads the capture cookies option into the start request", async () => {
@@ -6167,8 +6175,9 @@ describe("RecordingStudio", () => {
     await act(async () => convertBtn.click());
     await flushPromises();
 
+    await openProxyTab(container, "Credentials");
     const secretNameInput = container.querySelector<HTMLInputElement>(
-      '.secret-binding-review input[type="text"]',
+      '.rec-proxy-review .rec-credentials-panel .secret-binding-review input[type="text"]',
     )!;
     await act(async () => setInput(secretNameInput, "CUSTOM_PROXY_SECRET"));
 
@@ -6184,10 +6193,12 @@ describe("RecordingStudio", () => {
     expect(apiMock.previewRecordingConversion).toHaveBeenCalledTimes(1);
     expect(
       container.querySelector<HTMLInputElement>(
-        '.secret-binding-review input[type="text"]',
+        '.rec-proxy-review .rec-credentials-panel .secret-binding-review input[type="text"]',
       )?.value,
     ).toBe("CUSTOM_PROXY_SECRET");
-    expect(container.querySelector(".paramize-review")).not.toBeNull();
+    await openProxyTab(container, "Data & parameters");
+    expect(container.querySelector(".rec-proxy-review .rec-data-panel .paramize-review")).not.toBeNull();
+    await openProxyTab(container, "Review");
     expect(container.querySelector(".rec-convert-result")?.textContent).toContain(
       "Renamed Proxy Flow",
     );
@@ -6202,7 +6213,7 @@ describe("RecordingStudio", () => {
     );
 
     const saveBtn = container.querySelector<HTMLButtonElement>(
-      ".rec-convert-result .rec-result-actions .btn-primary",
+      ".rec-proxy-review .rec-review-header-cta .btn-primary",
     )!;
     await act(async () => saveBtn.click());
     await flushPromises();
@@ -6260,8 +6271,9 @@ describe("RecordingStudio", () => {
     await act(async () => convertBtn().click());
     await flushPromises();
 
+    await openProxyTab(container, "Data & parameters");
     const checkbox = () =>
-      container.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
+      container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-data-panel .paramize-item input[type="checkbox"]')!;
     await act(async () => checkbox().click());
     expect(checkbox().checked).toBe(true);
 
@@ -6386,17 +6398,17 @@ describe("RecordingStudio", () => {
     }
 
     const proxySaveBtn = () =>
-      container.querySelector<HTMLButtonElement>(
-        ".rec-convert-result .rec-result-actions .btn-primary",
-      )!;
+      Array.from(
+        container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta button"),
+      ).find((b) => b.textContent?.includes("Save to script library"))!;
     const proxyEditBtn = () =>
       Array.from(
-        container.querySelectorAll<HTMLButtonElement>(".rec-convert-result button"),
+        container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"),
       ).find((b) => b.textContent?.includes("Open in Visual Editor"))!;
     expect(proxySaveBtn().disabled).toBe(false);
     expect(proxyEditBtn().disabled).toBe(false);
 
-    // Mutate request via Exclude button -> marks conversion stale, renders role=status notice, disables Save & Edit
+    // Mutate request via Exclude button -> marks conversion stale, renders role=status notice, switches CTA to Convert to script & disables Edit
     const excludeBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Exclude",
     )!;
@@ -6411,7 +6423,7 @@ describe("RecordingStudio", () => {
     expect(staleNotice.textContent).toContain(
       "Recorded requests changed since this conversion. Refresh conversion before saving.",
     );
-    expect(proxySaveBtn().disabled).toBe(true);
+    expect(proxySaveBtn()).toBeUndefined();
     expect(proxyEditBtn().disabled).toBe(true);
 
     // Clicking Refresh conversion re-runs conversion and clears stale state
@@ -6877,7 +6889,12 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
     expect(shellAction).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".rec-convert-result .rec-result-summary")).toBeNull();
     expect(container.querySelector(".rec-convert-result")).toBeNull();
+    expect(container.querySelector(".rec-proxy-review .rec-convert-empty")).not.toBeNull();
+    expect(
+      container.querySelector('.rec-proxy-review [role="tab"][aria-selected="true"]')?.textContent,
+    ).toContain("Captured requests");
     expect(stepInput().value).toBe("Home");
     expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
       project_id: "proj-1",
@@ -6951,7 +6968,7 @@ describe("RecordingStudio", () => {
       container.querySelector<HTMLInputElement>("#rec-proxy-script-name")!;
     const saveBtn = () =>
       container.querySelector<HTMLButtonElement>(
-        ".rec-convert-result .rec-result-actions .btn-primary",
+        ".rec-proxy-review .rec-review-header-cta .btn-primary",
       )!;
 
     // 1) Definitive pre-claim 400 validation failure does NOT lock #rec-proxy-script-name
@@ -7057,7 +7074,7 @@ describe("RecordingStudio", () => {
 
     const openEditorBtn = () =>
       Array.from(
-        container.querySelectorAll<HTMLButtonElement>(".rec-convert-result .rec-result-actions button"),
+        container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"),
       ).find((b) => b.textContent?.trim() === "Open in Visual Editor")!;
 
     const confirmSpy = vi
@@ -7162,7 +7179,7 @@ describe("RecordingStudio", () => {
     await flushPromises();
 
     const saveBtn = container.querySelector<HTMLButtonElement>(
-      ".rec-convert-result .rec-result-actions .btn-primary",
+      ".rec-proxy-review .rec-review-header-cta .btn-primary",
     )!;
     await act(async () => saveBtn.click());
     await flushPromises();
@@ -7353,7 +7370,7 @@ describe("RecordingStudio", () => {
     await flushPromises();
 
     const openEditorBtn = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".rec-convert-result .rec-result-actions button"),
+      container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"),
     ).find((b) => b.textContent?.trim() === "Open in Visual Editor")!;
     await act(async () => openEditorBtn.click());
     await flushPromises();
@@ -7471,7 +7488,7 @@ describe("RecordingStudio", () => {
 
     const saveAndOpenBtn = () =>
       Array.from(
-        container.querySelectorAll<HTMLButtonElement>(".rec-convert-result .rec-result-actions button"),
+        container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"),
       ).find((b) => b.textContent?.trim() === "Save and open in Visual Editor")!;
     await act(async () => saveAndOpenBtn().click());
     await flushPromises();
@@ -7490,6 +7507,7 @@ describe("RecordingStudio", () => {
     );
 
     // Revert requestDraft back to "Home" and click Save and open in Visual Editor -> reuses saved-preserved-1 WITHOUT re-POSTing!
+    await openProxyTab(container, "Captured requests");
     await act(async () => setInput(stepInput(), "Home"));
     await act(async () => saveAndOpenBtn().click());
     await flushPromises();
@@ -7507,9 +7525,8 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn.click());
     await flushPromises();
 
-    const sfCards = () => container.querySelectorAll<HTMLElement>(".rec-convert-result");
     const sfSaveBtn = () =>
-      sfCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
+      container.querySelector<HTMLButtonElement>(".rec-salesforce-panel .rec-result-actions .btn-primary")!;
     await act(async () => sfSaveBtn().click());
     await flushPromises();
 
@@ -7521,7 +7538,9 @@ describe("RecordingStudio", () => {
       }),
     );
 
+    await openProxyTab(container, "Captured requests");
     await act(async () => setInput(stepInput(), "Home"));
+    await openProxyTab(container, "Salesforce HTTP");
     await act(async () => sfSaveBtn().click());
     await flushPromises();
 
@@ -7595,7 +7614,7 @@ describe("RecordingStudio", () => {
 
     const openEditorBtn = () =>
       Array.from(
-        container.querySelectorAll<HTMLButtonElement>(".rec-convert-result .rec-result-actions button"),
+        container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"),
       ).find((b) => b.textContent?.trim() === "Open in Visual Editor")!;
 
     const confirmSpy = vi
@@ -7625,6 +7644,7 @@ describe("RecordingStudio", () => {
       expect(apiMock.applySecretBindings).toHaveBeenCalledTimes(1);
 
       // Mutate session revision while applySecretBindings is in flight
+      await openProxyTab(container, "Captured requests");
       const excludeBtn = Array.from(
         container.querySelectorAll<HTMLButtonElement>(".rec-detail-table button"),
       ).find((b) => b.textContent?.trim() === "Exclude")!;
@@ -7740,7 +7760,7 @@ describe("RecordingStudio", () => {
     });
     const saveBtn = () =>
       Array.from(
-        container.querySelectorAll<HTMLButtonElement>(".rec-convert-result .rec-result-actions button"),
+        container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta button"),
       ).find((b) => b.textContent?.includes("Save to script library"))!;
     await act(async () => saveBtn().click());
     await flushPromises();
@@ -7750,6 +7770,7 @@ describe("RecordingStudio", () => {
     );
 
     // Revert requestDraft so guard is clean
+    await openProxyTab(container, "Captured requests");
     await act(async () => setInput(stepInput(), "Home"));
     await flushPromises();
     expect(capturedRunner!.hasDirtyGuard()).toBe(false);
@@ -7798,7 +7819,8 @@ describe("RecordingStudio", () => {
 
     // (b) Discard changes while UnappliedParameterizationModal applySelected() is in flight!
     await act(async () => setInput(nameInput(), "Proxy Draft v2"));
-    const paramCheckbox = container.querySelector<HTMLInputElement>(".rec-convert-result .paramize-item input[type=\"checkbox\"]")!;
+    await openProxyTab(container, "Data & parameters");
+    const paramCheckbox = container.querySelector<HTMLInputElement>(".rec-data-panel .paramize-item input[type=\"checkbox\"]")!;
     await act(async () => paramCheckbox.click());
     expect(paramCheckbox.checked).toBe(true);
 
@@ -7977,24 +7999,31 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn().click());
     await flushPromises();
 
-    const resultCards = () => container.querySelectorAll<HTMLElement>(".rec-convert-result");
+    const proxyHeaderEl = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-review-header")!;
+    const proxyDataEl = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-data-panel")!;
+    const proxyCredsEl = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-credentials-panel")!;
+    const sfPanelEl = () => container.querySelector<HTMLElement>(".rec-salesforce-panel")!;
     await act(async () => {
-      resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.click();
+      proxyHeaderEl().querySelector<HTMLButtonElement>(".rec-review-header-cta .btn-primary")!.click();
     });
     await flushPromises();
+    await openProxyTab(container, "Salesforce HTTP draft");
     await act(async () => {
-      resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.click();
+      sfPanelEl().querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.click();
     });
     await flushPromises();
 
     // Both converted and Salesforce SecretBindingReview & ParameterizationReview are disabled after saving credential-preserving drafts!
-    expect(resultCards()[0]!.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.disabled).toBe(true);
+    await openProxyTab(container, "Data & parameters");
+    expect(proxyDataEl().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.disabled).toBe(true);
+    await openProxyTab(container, "Credentials");
     expect(
-      Array.from(resultCards()[0]!.querySelectorAll<HTMLInputElement>(".secret-binding-review input")).every((i) => i.disabled),
+      Array.from(proxyCredsEl().querySelectorAll<HTMLInputElement>(".secret-binding-review input")).every((i) => i.disabled),
     ).toBe(true);
-    expect(resultCards()[1]!.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.disabled).toBe(true);
+    await openProxyTab(container, "Salesforce HTTP draft");
+    expect(sfPanelEl().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.disabled).toBe(true);
     expect(
-      Array.from(resultCards()[1]!.querySelectorAll<HTMLInputElement>(".secret-binding-review input")).every((i) => i.disabled),
+      Array.from(sfPanelEl().querySelectorAll<HTMLInputElement>(".secret-binding-review input")).every((i) => i.disabled),
     ).toBe(true);
 
     // 2) Non-credential stayInImportReview save:
@@ -8063,7 +8092,7 @@ describe("RecordingStudio", () => {
 
     // Save first time while requestDraft is dirty -> stays in review
     await act(async () => {
-      resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.click();
+      proxyHeaderEl().querySelector<HTMLButtonElement>(".rec-review-header-cta .btn-primary")!.click();
     });
     await flushPromises();
     expect(onImported).toHaveBeenLastCalledWith(
@@ -8074,8 +8103,9 @@ describe("RecordingStudio", () => {
     );
 
     // Edit SecretBindingReview secret name -> invalidates savedConvertedRecord so clicking Save re-runs applySecretBindings & commitGenericImportBatch!
+    await openProxyTab(container, "Credentials");
     const secretNameInput = Array.from(
-      resultCards()[0]!.querySelectorAll<HTMLInputElement>(".secret-binding-review input[type=\"text\"]"),
+      proxyCredsEl().querySelectorAll<HTMLInputElement>(".secret-binding-review input[type=\"text\"]"),
     ).find((input) => input.value === "API_TOKEN")!;
     expect(secretNameInput.disabled).toBe(false);
     await act(async () => setInput(secretNameInput, "RENAMED_API_TOKEN"));
@@ -8084,7 +8114,7 @@ describe("RecordingStudio", () => {
     apiMock.applySecretBindings.mockClear();
     apiMock.commitGenericImportBatch.mockClear();
     await act(async () => {
-      resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.click();
+      proxyHeaderEl().querySelector<HTMLButtonElement>(".rec-review-header-cta .btn-primary")!.click();
     });
     await flushPromises();
     expect(apiMock.applySecretBindings).toHaveBeenCalledTimes(1);
@@ -8097,13 +8127,14 @@ describe("RecordingStudio", () => {
     );
 
     // Now modify ParameterizationReview checkbox after save -> clicking Save MUST open UnappliedParameterizationModal!
-    const nonCredParamBox = resultCards()[0]!.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
+    await openProxyTab(container, "Data & parameters");
+    const nonCredParamBox = proxyDataEl().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
     expect(nonCredParamBox.disabled).toBe(false);
     await act(async () => nonCredParamBox.click());
     expect(nonCredParamBox.checked).toBe(true);
 
     await act(async () => {
-      resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.click();
+      proxyHeaderEl().querySelector<HTMLButtonElement>(".rec-review-header-cta .btn-primary")!.click();
     });
     await flushPromises();
     expect(document.body.textContent).toContain("Unapplied parameterization");
@@ -8210,7 +8241,7 @@ describe("RecordingStudio", () => {
     await flushPromises();
 
     const saveBtn = () =>
-      container.querySelector<HTMLButtonElement>(".rec-convert-result .rec-result-actions .btn-primary")!;
+      container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
     expect(saveBtn().textContent).toContain("Save with 1 secret to configure");
 
     // Attempt 1: applySecretBindings strips bound requirement to [], commitGenericImportBatch fails 504
@@ -8233,6 +8264,7 @@ describe("RecordingStudio", () => {
     );
 
     // Revert requestDraft -> guard is clean, and dispatching window focus keeps guard clean and reuses savedConvertedRecord
+    await openProxyTab(container, "Captured requests");
     await act(async () => setInput(stepInput(), "Home"));
     await flushPromises();
     expect(capturedRunner!.hasDirtyGuard()).toBe(false);
@@ -8387,11 +8419,12 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn.click());
     await flushPromises();
 
-    const resultCards = () => container.querySelectorAll<HTMLElement>(".rec-convert-result");
+    const proxyCredsEl = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-credentials-panel")!;
+    const sfPanelEl = () => container.querySelector<HTMLElement>(".rec-salesforce-panel")!;
     const proxySaveBtn = () =>
-      resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
+      container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
     const sfSaveBtn = () =>
-      resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
+      sfPanelEl().querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
 
     // --- Part A: Converted Proxy Draft ([proxy-req-bound, proxy-req-preserved] -> [proxy-req-preserved]) ---
     apiMock.commitGenericImportBatch
@@ -8413,8 +8446,9 @@ describe("RecordingStudio", () => {
     expect(apiMock.commitGenericImportBatch.mock.calls[1][0].operation_id).toBe(proxyOp1);
 
     // Switch remaining proxy-req-preserved to Use project secret -> mints fresh proxyOp2 and clears pendingProxyBatchSave!
+    await openProxyTab(container, "Credentials");
     const proxyUseProjectSecretRadio = Array.from(
-      resultCards()[0]!.querySelectorAll<HTMLInputElement>('.secret-binding-review input[type="radio"]'),
+      proxyCredsEl().querySelectorAll<HTMLInputElement>('.secret-binding-review input[type="radio"]'),
     ).find((r) => r.id.endsWith("-project-secret"))!;
     await act(async () => proxyUseProjectSecretRadio.click());
     await flushPromises();
@@ -8436,6 +8470,7 @@ describe("RecordingStudio", () => {
         scripts: [{ id: "saved-sf-token-b", name: "Salesforce Batch Retry", protocol: "http", version: "1" }],
       });
 
+    await openProxyTab(container, "Salesforce HTTP draft");
     await act(async () => sfSaveBtn().click());
     await flushPromises();
     const sfOp400 = apiMock.commitGenericImportBatch.mock.calls[0][0].operation_id;
@@ -8452,7 +8487,7 @@ describe("RecordingStudio", () => {
 
     // Switch remaining sf-req-preserved to Use project secret -> mints fresh sfOpRebound !== sfOp500!
     const sfUseProjectSecretRadio = Array.from(
-      resultCards()[1]!.querySelectorAll<HTMLInputElement>('.secret-binding-review input[type="radio"]'),
+      sfPanelEl().querySelectorAll<HTMLInputElement>('.secret-binding-review input[type="radio"]'),
     ).find((r) => r.id.endsWith("-project-secret"))!;
     await act(async () => sfUseProjectSecretRadio.click());
     await flushPromises();
@@ -8592,27 +8627,28 @@ describe("RecordingStudio", () => {
     // Trigger uncertain 502 batch save -> locks #rec-proxy-script-name and renders retry hint
     apiMock.commitGenericImportBatch.mockRejectedValueOnce(Object.assign(new Error("502 Bad Gateway"), { status: 502 }));
     const saveBtn = () =>
-      container.querySelector<HTMLButtonElement>(".rec-convert-result .rec-result-actions .btn-primary")!;
+      container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
     await act(async () => saveBtn().click());
     await flushPromises();
 
     const scriptNameInput = () => container.querySelector<HTMLInputElement>("#rec-proxy-script-name")!;
     expect(scriptNameInput().disabled).toBe(true);
-    expect(container.querySelector(".rec-convert-result")?.textContent).toContain(
+    expect(container.querySelector(".rec-proxy-review .rec-review-header")?.textContent).toContain(
       "A previous save has not been confirmed.",
     );
 
     // Apply parameterization -> advances convertedReviewGeneration, clearing pendingProxyBatchSave and unlocking Script Name!
-    const paramCheckbox = container.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
+    await openProxyTab(container, "Data & parameters");
+    const paramCheckbox = container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-data-panel .paramize-item input[type="checkbox"]')!;
     await act(async () => paramCheckbox.click());
-    const applyParamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+    const applyParamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-data-panel button")).find(
       (b) => b.textContent?.trim() === "Apply Selected (1)",
     )!;
     await act(async () => applyParamBtn.click());
     await flushPromises();
 
     expect(scriptNameInput().disabled).toBe(false);
-    expect(container.querySelector(".rec-convert-result")?.textContent).not.toContain(
+    expect(container.querySelector(".rec-proxy-review .rec-review-header")?.textContent).not.toContain(
       "A previous save has not been confirmed.",
     );
   });
@@ -8705,15 +8741,17 @@ describe("RecordingStudio", () => {
       await renderStudio();
       await openProxyAdvanced(container);
 
-      const resultCards = () => container.querySelectorAll<HTMLElement>(".rec-convert-result");
+      const sfPanelEl = () => container.querySelector<HTMLElement>(".rec-salesforce-panel")!;
       const proxySaveBtn = () =>
-        resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
+        container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
       const proxyEditBtn = () =>
-        resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!;
+        Array.from(
+          container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"),
+        ).find((b) => b.textContent?.includes("Open in Visual Editor") || b.textContent?.includes("Save and open"))!;
       const sfSaveBtn = () =>
-        resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
+        sfPanelEl().querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
       const sfEditBtn = () =>
-        resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!;
+        sfPanelEl().querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!;
 
       const convertBtn = () =>
         Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
@@ -8949,36 +8987,39 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn.click());
     await flushPromises();
 
-    const resultCards = () => container.querySelectorAll<HTMLElement>(".rec-convert-result");
-    expect(resultCards().length).toBe(2);
-    expect(resultCards()[0]!.textContent).toContain("This import review expires at ");
-    expect(resultCards()[0]!.textContent).toContain("Save and open in Visual Editor");
-    expect(resultCards()[1]!.textContent).toContain("This import review expires at ");
-    expect(resultCards()[1]!.textContent).toContain("Save and open in Visual Editor");
+    const proxyHeader = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-review-header")!;
+    const proxyDataPanel = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-data-panel")!;
+    const sfPanel = () => container.querySelector<HTMLElement>(".rec-salesforce-panel")!;
+    expect(proxyHeader().textContent).toContain("This import review expires at ");
+    expect(proxyHeader().textContent).toContain("Save and open in Visual Editor");
+    expect(sfPanel().textContent).toContain("This import review expires at ");
+    expect(sfPanel().textContent).toContain("Save and open in Visual Editor");
 
     // Apply parameterization on Proxy draft (response omits import_draft_expires_at)
-    const proxyCheckbox = resultCards()[0]!.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
+    await openProxyTab(container, "Data & parameters");
+    const proxyCheckbox = proxyDataPanel().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
     await act(async () => proxyCheckbox.click());
-    const proxyApplyBtn = Array.from(resultCards()[0]!.querySelectorAll<HTMLButtonElement>("button")).find(
+    const proxyApplyBtn = Array.from(proxyDataPanel().querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => b.textContent?.trim() === "Apply Selected (1)",
     )!;
     await act(async () => proxyApplyBtn.click());
     await flushPromises();
 
-    expect(resultCards()[0]!.textContent).toContain("This import review expires at ");
-    expect(resultCards()[0]!.textContent).toContain("Save and open in Visual Editor");
+    expect(proxyHeader().textContent).toContain("This import review expires at ");
+    expect(proxyHeader().textContent).toContain("Save and open in Visual Editor");
 
     // Apply parameterization on Salesforce draft (response omits import_draft_expires_at)
-    const sfCheckbox = resultCards()[1]!.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
+    await openProxyTab(container, "Salesforce HTTP draft");
+    const sfCheckbox = sfPanel().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
     await act(async () => sfCheckbox.click());
-    const sfApplyBtn = Array.from(resultCards()[1]!.querySelectorAll<HTMLButtonElement>("button")).find(
+    const sfApplyBtn = Array.from(sfPanel().querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => b.textContent?.trim() === "Apply Selected (1)",
     )!;
     await act(async () => sfApplyBtn.click());
     await flushPromises();
 
-    expect(resultCards()[1]!.textContent).toContain("This import review expires at ");
-    expect(resultCards()[1]!.textContent).toContain("Save and open in Visual Editor");
+    expect(sfPanel().textContent).toContain("This import review expires at ");
+    expect(sfPanel().textContent).toContain("Save and open in Visual Editor");
   });
 
   it("keeps migration failure notice visible and calls discardImportSecretSession only once after an uncertain migrateImportSecrets error (Round 13 Finding #2)", async () => {
@@ -9046,7 +9087,7 @@ describe("RecordingStudio", () => {
 
     apiMock.discardImportSecretSession.mockClear();
 
-    const saveBtn = container.querySelector<HTMLButtonElement>(".rec-convert-result .rec-result-actions .btn-primary")!;
+    const saveBtn = container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
     await act(async () => saveBtn.click());
     await flushPromises();
     await flushPromises();
@@ -9160,16 +9201,20 @@ describe("RecordingStudio", () => {
     await act(async () => convertBtn().click());
     await flushPromises();
 
-    const suggestionCheckbox = container.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
+    await openProxyTab(container, "Data & parameters");
+    const suggestionCheckbox = container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-data-panel .paramize-item input[type="checkbox"]')!;
     await act(async () => suggestionCheckbox.click());
 
-    const applyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+    const applyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-data-panel button")).find(
       (b) => b.textContent?.trim() === "Apply Selected (1)",
     )!;
     await act(async () => applyBtn.click());
     await flushPromises();
 
-    const paramInputsToggle = () => container.querySelector<HTMLInputElement>(".rec-convert-option input[type='checkbox']")!;
+    const paramInputsToggle = () => (
+      container.querySelector<HTMLInputElement>(".rec-proxy-review .rec-checkbox-row input[type='checkbox']") ??
+      container.querySelector<HTMLInputElement>(".rec-convert-option input[type='checkbox']")
+    )!;
     const outerDestProbe = () => container.querySelector<HTMLButtonElement>('[data-testid="outer-dest-probe"]')!;
     const innerDestBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="dest-folder-btn"]');
     expect(paramInputsToggle().disabled).toBe(true);
@@ -9330,8 +9375,8 @@ describe("RecordingStudio", () => {
     await act(async () => convertBtn.click());
     await flushPromises();
 
-    const proxyCard = () => container.querySelectorAll<HTMLElement>(".rec-convert-result")[0]!;
-    const proxyOpenBtn = Array.from(proxyCard().querySelectorAll<HTMLButtonElement>("button")).find(
+    const proxyHeaderEl = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-review-header")!;
+    const proxyOpenBtn = Array.from(proxyHeaderEl().querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => b.textContent?.trim() === "Open in Visual Editor",
     )!;
     await act(async () => proxyOpenBtn.click());
@@ -9372,7 +9417,7 @@ describe("RecordingStudio", () => {
         .click();
     });
     await flushPromises();
-    const saveProxyBtn = Array.from(proxyCard().querySelectorAll<HTMLButtonElement>("button")).find(
+    const saveProxyBtn = Array.from(proxyHeaderEl().querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => b.textContent?.trim() === "Save to script library",
     )!;
     await act(async () => saveProxyBtn.click());
@@ -9393,7 +9438,7 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn.click());
     await flushPromises();
 
-    const sfCard = () => container.querySelectorAll<HTMLElement>(".rec-convert-result")[1]!;
+    const sfCard = () => container.querySelector<HTMLElement>(".rec-salesforce-panel")!;
     const sfOpenBtn = Array.from(sfCard().querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => b.textContent?.trim() === "Open in Visual Editor",
     )!;
@@ -9586,28 +9631,28 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn.click());
     await flushPromises();
 
-    const resultCards = () => container.querySelectorAll<HTMLElement>(".rec-convert-result");
-    expect(resultCards().length).toBe(2);
-    expect(resultCards()[0]!.textContent).toContain("This import review expires at ");
-    expect(resultCards()[1]!.textContent).toContain("This import review expires at ");
+    const proxyHeader = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-review-header")!;
+    const sfPanel = () => container.querySelector<HTMLElement>(".rec-salesforce-panel")!;
+    expect(proxyHeader().textContent).toContain("This import review expires at ");
+    expect(sfPanel().textContent).toContain("This import review expires at ");
 
     // Trigger applySecretBindings on Proxy draft
-    const proxySaveBtn = resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
+    const proxySaveBtn = proxyHeader().querySelector<HTMLButtonElement>(".rec-review-header-cta .btn-primary")!;
     await act(async () => proxySaveBtn.click());
     await flushPromises();
     await flushPromises();
 
     expect(apiMock.applySecretBindings).toHaveBeenCalledTimes(1);
-    expect(resultCards()[0]!.textContent).toContain("This import review expires at ");
+    expect(proxyHeader().textContent).toContain("This import review expires at ");
 
     // Trigger applySecretBindings on Salesforce HTTP draft
-    const sfSaveBtn = resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
+    const sfSaveBtn = sfPanel().querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
     await act(async () => sfSaveBtn.click());
     await flushPromises();
     await flushPromises();
 
     expect(apiMock.applySecretBindings).toHaveBeenCalledTimes(2);
-    expect(resultCards()[1]!.textContent).toContain("This import review expires at ");
+    expect(sfPanel().textContent).toContain("This import review expires at ");
   });
 
   it("clears stale import_draft_expires_at when parameterization or secret binding strips server_import_attestation_v1 and omits import_draft_expires_at on Proxy and Salesforce HTTP drafts (Round 15 Finding #2)", async () => {
@@ -9739,33 +9784,37 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn().click());
     await flushPromises();
 
-    const resultCards = () => container.querySelectorAll<HTMLElement>(".rec-convert-result");
-    expect(resultCards()[0]!.textContent).toContain("This import review expires at ");
-    expect(resultCards()[1]!.textContent).toContain("This import review expires at ");
+    const proxyHeader = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-review-header")!;
+    const proxyDataPanel = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-data-panel")!;
+    const sfPanel = () => container.querySelector<HTMLElement>(".rec-salesforce-panel")!;
+    expect(proxyHeader().textContent).toContain("This import review expires at ");
+    expect(sfPanel().textContent).toContain("This import review expires at ");
 
     // Apply parameterization on both cards (stripping server_import_attestation_v1 & omitting expiry)
+    await openProxyTab(container, "Data & parameters");
     await act(async () => {
-      resultCards()[0]!.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.click();
+      proxyDataPanel().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.click();
     });
     await act(async () => {
-      Array.from(resultCards()[0]!.querySelectorAll<HTMLButtonElement>("button"))
+      Array.from(proxyDataPanel().querySelectorAll<HTMLButtonElement>("button"))
         .find((b) => b.textContent?.trim() === "Apply Selected (1)")!
         .click();
     });
     await flushPromises();
 
+    await openProxyTab(container, "Salesforce HTTP draft");
     await act(async () => {
-      resultCards()[1]!.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.click();
+      sfPanel().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.click();
     });
     await act(async () => {
-      Array.from(resultCards()[1]!.querySelectorAll<HTMLButtonElement>("button"))
+      Array.from(sfPanel().querySelectorAll<HTMLButtonElement>("button"))
         .find((b) => b.textContent?.trim() === "Apply Selected (1)")!
         .click();
     });
     await flushPromises();
 
-    expect(resultCards()[0]!.textContent).not.toContain("This import review expires at ");
-    expect(resultCards()[1]!.textContent).not.toContain("This import review expires at ");
+    expect(proxyHeader().textContent).not.toContain("This import review expires at ");
+    expect(sfPanel().textContent).not.toContain("This import review expires at ");
 
     // Advance clock well past shortExpiry: both cards MUST stay interactive!
     await act(async () => {
@@ -9774,10 +9823,11 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
 
-    const proxySaveBtnA = resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
-    const proxyOpenBtnA = resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!;
-    const sfSaveBtnA = resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
-    const sfOpenBtnA = resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!;
+    const proxySaveBtnA = proxyHeader().querySelector<HTMLButtonElement>(".rec-review-header-cta .btn-primary")!;
+    const proxyOpenBtnA = Array.from(proxyHeader().querySelectorAll<HTMLButtonElement>(".rec-review-header-actions button"))
+      .find((b) => b.textContent?.includes("Open in Visual Editor") || b.textContent?.includes("Save and open"))!;
+    const sfSaveBtnA = sfPanel().querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
+    const sfOpenBtnA = sfPanel().querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!;
     expect(proxySaveBtnA.disabled).toBe(false);
     expect(proxyOpenBtnA.disabled).toBe(false);
     expect(sfSaveBtnA.disabled).toBe(false);
@@ -9855,23 +9905,23 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn().click());
     await flushPromises();
 
-    expect(resultCards()[0]!.textContent).toContain("This import review expires at ");
-    expect(resultCards()[1]!.textContent).toContain("This import review expires at ");
+    expect(proxyHeader().textContent).toContain("This import review expires at ");
+    expect(sfPanel().textContent).toContain("This import review expires at ");
 
     await act(async () => {
-      resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.click();
+      proxyHeader().querySelector<HTMLButtonElement>(".rec-review-header-cta .btn-primary")!.click();
     });
     await flushPromises();
     await flushPromises();
 
     await act(async () => {
-      resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.click();
+      sfPanel().querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.click();
     });
     await flushPromises();
     await flushPromises();
 
-    expect(resultCards()[0]!.textContent).not.toContain("This import review expires at ");
-    expect(resultCards()[1]!.textContent).not.toContain("This import review expires at ");
+    expect(proxyHeader().textContent).not.toContain("This import review expires at ");
+    expect(sfPanel().textContent).not.toContain("This import review expires at ");
 
     await act(async () => {
       vi.setSystemTime(new Date(Date.now() + 60_000));
@@ -9879,10 +9929,13 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
 
-    expect(resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.disabled).toBe(false);
-    expect(resultCards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.disabled).toBe(false);
-    expect(resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.disabled).toBe(false);
-    expect(resultCards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.disabled).toBe(false);
+    expect(proxyHeader().querySelector<HTMLButtonElement>(".rec-review-header-cta .btn-primary")!.disabled).toBe(false);
+    expect(
+      Array.from(proxyHeader().querySelectorAll<HTMLButtonElement>(".rec-review-header-actions button"))
+        .find((b) => b.textContent?.includes("Open in Visual Editor") || b.textContent?.includes("Save and open"))!.disabled,
+    ).toBe(false);
+    expect(sfPanel().querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!.disabled).toBe(false);
+    expect(sfPanel().querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.disabled).toBe(false);
   });
 
   it("gates proxy parameterizeInputs checkbox during converting, convertedSaveInProgress, and convertedCredentialActionInProgress (Round 15 Finding #3)", async () => {
@@ -9924,7 +9977,10 @@ describe("RecordingStudio", () => {
     await flushPromises();
     await openProxyAdvanced(container);
 
-    const paramInputsToggle = () => container.querySelector<HTMLInputElement>(".rec-convert-option input[type='checkbox']")!;
+    const paramInputsToggle = () => (
+      container.querySelector<HTMLInputElement>(".rec-proxy-review .rec-checkbox-row input[type='checkbox']") ??
+      container.querySelector<HTMLInputElement>(".rec-convert-option input[type='checkbox']")
+    )!;
     expect(paramInputsToggle().disabled).toBe(false);
 
     // 1) Gated during converting
@@ -9961,7 +10017,9 @@ describe("RecordingStudio", () => {
     expect(paramInputsToggle().disabled).toBe(false);
 
     // 2) Gated during convertedCredentialActionInProgress (Open in Visual Editor preparing secret bindings)
-    const openEditorBtn = container.querySelector<HTMLButtonElement>(".rec-convert-result .rec-result-actions .btn-secondary")!;
+    const openEditorBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"),
+    ).find((b) => b.textContent?.trim() === "Open in Visual Editor")!;
     await act(async () => openEditorBtn.click());
     await flushPromises();
     expect(paramInputsToggle().disabled).toBe(true);
@@ -9982,7 +10040,7 @@ describe("RecordingStudio", () => {
     expect(paramInputsToggle().disabled).toBe(false);
 
     // 3) Gated during convertedSaveInProgress
-    const saveBtn = container.querySelector<HTMLButtonElement>(".rec-convert-result .rec-result-actions .btn-primary")!;
+    const saveBtn = container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
     await act(async () => saveBtn.click());
     await flushPromises();
     expect(paramInputsToggle().disabled).toBe(true);
@@ -10144,8 +10202,11 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn().click());
     await flushPromises();
 
-    const cards = () => container.querySelectorAll<HTMLElement>(".rec-convert-result");
-    expect(cards()).toHaveLength(2);
+    const proxyDataPanel = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-data-panel")!;
+    const proxyOpenBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"))
+        .find((b) => b.textContent?.includes("Open in Visual Editor") || b.textContent?.includes("Save and open") || b.textContent?.includes("Preparing editor"))!;
+    const sfPanel = () => container.querySelector<HTMLElement>(".rec-salesforce-panel")!;
 
     // 1) Parameterization apply gates Convert to script (proxy) and Review Salesforce HTTP + stale Refresh conversion (Salesforce)
     let resolveProxyParam!: (value: unknown) => void;
@@ -10154,12 +10215,12 @@ describe("RecordingStudio", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveProxyParam = resolve; }))
       .mockImplementationOnce(() => new Promise((resolve) => { resolveSfParam = resolve; }));
 
+    await openProxyTab(container, "Data & parameters");
     await act(async () => {
-      cards()[0]!.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.click();
-      cards()[1]!.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.click();
+      proxyDataPanel().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.click();
     });
     await act(async () => {
-      Array.from(cards()[0]!.querySelectorAll<HTMLButtonElement>("button"))
+      Array.from(proxyDataPanel().querySelectorAll<HTMLButtonElement>("button"))
         .find((b) => b.textContent?.trim() === "Apply Selected (1)")!
         .click();
     });
@@ -10174,6 +10235,7 @@ describe("RecordingStudio", () => {
         .click();
     });
     await flushPromises();
+    await openProxyTab(container, "Captured requests");
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
         .find((b) => b.textContent?.trim() === "Exclude")!
@@ -10181,11 +10243,16 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
 
+    await openProxyTab(container, "Salesforce HTTP draft");
     const sfStaleRefreshBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="salesforce-conversion-stale"] button')!;
     expect(sfStaleRefreshBtn().disabled).toBe(false);
 
     await act(async () => {
-      Array.from(cards()[1]!.querySelectorAll<HTMLButtonElement>("button"))
+      sfPanel().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!.click();
+    });
+
+    await act(async () => {
+      Array.from(sfPanel().querySelectorAll<HTMLButtonElement>("button"))
         .find((b) => b.textContent?.trim() === "Apply Selected (1)")!
         .click();
     });
@@ -10230,8 +10297,8 @@ describe("RecordingStudio", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveSfSec2 = resolve; }));
 
     await act(async () => {
-      cards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
-      cards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
+      proxyOpenBtn().click();
+      sfPanel().querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
     });
     await flushPromises();
     expect(convertBtn().disabled).toBe(true);
@@ -10256,7 +10323,7 @@ describe("RecordingStudio", () => {
     await flushPromises();
 
     await act(async () => {
-      cards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
+      proxyOpenBtn().click();
     });
     await flushPromises();
     expect(convertBtn().disabled).toBe(true);
@@ -10299,7 +10366,7 @@ describe("RecordingStudio", () => {
     await flushPromises();
 
     await act(async () => {
-      cards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
+      sfPanel().querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
     });
     await flushPromises();
     expect(reviewSfBtn().disabled).toBe(true);
@@ -10493,8 +10560,13 @@ describe("RecordingStudio", () => {
     await act(async () => reviewSfBtn().click());
     await flushPromises();
 
-    const cards = () => container.querySelectorAll<HTMLElement>(".rec-convert-result");
-    expect(cards()).toHaveLength(2);
+    const proxyOpenBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"))
+        .find((b) => b.textContent?.includes("Open in Visual Editor") || b.textContent?.includes("Save and open"))!;
+    const sfOpenBtn = () =>
+      container.querySelector<HTMLButtonElement>(".rec-salesforce-panel .rec-result-actions .btn-secondary")!;
+    expect(proxyOpenBtn()).toBeTruthy();
+    expect(sfOpenBtn()).toBeTruthy();
 
     // Part A: Direct uncaught exception inside handleEditConvertedScript / handleEditSalesforceScript try block
     const confirmSpy = vi.spyOn(window, "confirm");
@@ -10506,7 +10578,7 @@ describe("RecordingStudio", () => {
     });
 
     await act(async () => {
-      cards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
+      proxyOpenBtn().click();
     });
     await flushPromises();
     await flushPromises();
@@ -10525,7 +10597,7 @@ describe("RecordingStudio", () => {
     });
 
     await act(async () => {
-      cards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
+      sfOpenBtn().click();
     });
     await flushPromises();
     await flushPromises();
@@ -10548,7 +10620,7 @@ describe("RecordingStudio", () => {
     vi.setSystemTime(new Date(baseNow.getTime() + 10_000));
 
     await act(async () => {
-      cards()[0]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
+      proxyOpenBtn().click();
     });
     await flushPromises();
     expect(unhandled).toEqual([]);
@@ -10558,7 +10630,7 @@ describe("RecordingStudio", () => {
     expect(busyStates[busyStates.length - 1]).toBe(false);
 
     await act(async () => {
-      cards()[1]!.querySelector<HTMLButtonElement>(".rec-result-actions .btn-secondary")!.click();
+      sfOpenBtn().click();
     });
     await flushPromises();
     expect(unhandled).toEqual([]);
@@ -11805,7 +11877,8 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
     expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
-    expect(container.querySelector<HTMLElement>(".rec-detail-section")!.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>(".rec-proxy-review")!.hidden).toBe(false);
+    expect(container.querySelector(".rec-detail-section")).not.toBeNull();
 
     const convertBtns = () =>
       Array.from(container.querySelectorAll<HTMLButtonElement>("button")).filter(
@@ -11815,9 +11888,10 @@ describe("RecordingStudio", () => {
       convertBtns()[0]!.click();
     });
     await flushPromises();
-    expect(container.querySelector<HTMLElement>(".rec-convert-result")!.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>(".rec-proxy-review")!.hidden).toBe(false);
+    expect(container.querySelector(".rec-convert-result")).not.toBeNull();
 
-    // 2) Switching to Browser pill hides proxy detail + convert result panels instead of leaking across methods
+    // 2) Switching to Browser pill hides proxy review workspace instead of leaking across methods
     const browserPill = () =>
       Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Recording method"] button')).find(
         (b) => b.textContent?.trim() === "Browser actions",
@@ -11826,8 +11900,7 @@ describe("RecordingStudio", () => {
       browserPill().click();
     });
     await flushPromises();
-    expect(container.querySelector<HTMLElement>(".rec-detail-section")!.hidden).toBe(true);
-    expect(container.querySelector<HTMLElement>(".rec-convert-result")!.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".rec-proxy-review")!.hidden).toBe(true);
 
     // 3) Re-clicking already-selected rec-proxy-a from Browser returns directly to Proxy review without toggling it off
     await act(async () => {
@@ -11835,7 +11908,7 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
     expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review proxy recording");
-    expect(container.querySelector<HTMLElement>(".rec-detail-section")!.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>(".rec-proxy-review")!.hidden).toBe(false);
 
     // 4) Clicking Convert to script from Browser while proxy.available === false switches to Proxy and does NOT bounce back to Browser while pending
     await act(async () => {
@@ -11868,7 +11941,7 @@ describe("RecordingStudio", () => {
       });
     });
     await flushPromises();
-    expect(container.querySelector<HTMLElement>(".rec-convert-result")!.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>(".rec-proxy-review")!.hidden).toBe(false);
 
     // 5) Clicking Review Salesforce HTTP from Browser while proxy.available === false also enters Proxy review cleanly
     await act(async () => {
@@ -11898,10 +11971,9 @@ describe("RecordingStudio", () => {
       });
     });
     await flushPromises();
-    const sfResultCard = Array.from(container.querySelectorAll<HTMLElement>(".rec-convert-result")).find((el) =>
-      el.textContent?.includes("Salesforce HTTP draft"),
-    )!;
-    expect(sfResultCard.hidden).toBe(false);
+    const sfResultCard = container.querySelector<HTMLElement>(".rec-salesforce-panel")!;
+    expect(sfResultCard.textContent).toContain("Salesforce HTTP draft");
+    expect(container.querySelector<HTMLElement>(".rec-proxy-review")!.hidden).toBe(false);
 
     // 6) Active proxy capture hides proxy review panels too (stage === "capture")
     apiMock.getRecorderStatus.mockResolvedValue({
@@ -11924,8 +11996,7 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
     expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Live proxy capture");
-    expect(container.querySelector<HTMLElement>(".rec-detail-section")!.hidden).toBe(true);
-    expect(sfResultCard.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".rec-proxy-review")!.hidden).toBe(true);
     } finally {
       vi.useRealTimers();
     }
@@ -12108,8 +12179,9 @@ describe("RecordingStudio", () => {
         )!;
       expect(discardBtn().disabled).toBe(false);
 
+      await openProxyTab(container, "Data & parameters");
       await act(async () => {
-        container.querySelector<HTMLButtonElement>(".paramize-review-header button")!.click();
+        container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-data-panel .paramize-review-header button")!.click();
       });
       expect(discardBtn().disabled).toBe(true);
       await act(async () => {
@@ -12329,7 +12401,2004 @@ describe("RecordingStudio", () => {
     }
   });
 
+  it("wires Proxy Review workspace: default requests tab, one-shot transitions, HTTPVersionModeField staleness, correlation badges, AuraOutcomeReview, blocking jump, and exact header CTAs", async () => {
+    const sfSession = {
+      id: "rec-s5-proxy",
+      name: "SF Checkout",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 2,
+      filters: { exclude_static: true },
+      requests: [
+        recordedSelectionRequest("One"),
+        { ...recordedSelectionRequest("Two"), seq: 2, path: "/aura", url: "https://acme.my.salesforce.com/aura" },
+      ],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sfSession] });
+    apiMock.getRecording.mockResolvedValue(sfSession);
+    apiMock.previewRecordingConversion
+      .mockResolvedValueOnce({
+        script: {
+          name: "SF Checkout Preview",
+          protocol: "http",
+          actions: [{ name: "01 - GET /One", type: "request", method: "GET", target: "/One" }],
+        },
+        correlations: [
+          {
+            name: "csrf",
+            source: "response",
+            expression: "$.csrf",
+            extract_type: "jsonpath",
+            found_in_seq: 1,
+            used_in_seqs: [2],
+            sample_value: "tok",
+            pre_applied: true,
+          },
+          {
+            name: "order_id",
+            source: "response",
+            expression: "$.id",
+            extract_type: "jsonpath",
+            found_in_seq: 1,
+            used_in_seqs: [2],
+            sample_value: "42",
+            review_action: "manual_review_required",
+          },
+        ],
+        warnings: [],
+        secret_binding_requirements: [{
+          id: "proxy-sec-s5",
+          kind: "bearer_token",
+          path: "/actions/0/headers/Authorization",
+          label: "Bearer token",
+          suggested_name: "SF_TOKEN",
+          required: true,
+        }],
+      })
+      .mockResolvedValueOnce({
+        script: {
+          name: "SF Checkout Preview",
+          protocol: "http",
+          actions: [{ name: "01 - GET /One", type: "request", method: "GET", target: "/One" }],
+        },
+        correlations: [],
+        warnings: [],
+        secret_binding_requirements: [],
+      });
+
+    await act(async () => root.render(<RecordingStudio />));
+    await flushPromises();
+    await clickRecordingControl("Select recording session SF Checkout");
+    await flushPromises();
+
+    // Recent recordings cards carry session-disambiguated aria-labels while Proxy Review header carries exact labels.
+    expect(container.querySelector('button[aria-label="Convert to script (SF Checkout)"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Export HAR (SF Checkout)"]')).not.toBeNull();
+    const reviewHeader = () => container.querySelector<HTMLElement>(".rec-proxy-review .rec-review-header")!;
+    expect(reviewHeader().querySelectorAll(".btn-primary")).toHaveLength(1);
+    expect(reviewHeader().querySelector(".btn-primary")!.textContent).toBe("Convert to script");
+
+    const tabs = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"));
+    const tabByLabel = (label: string) => tabs().find((t) => t.textContent?.includes(label))!;
+    expect(tabByLabel("Captured requests").getAttribute("aria-selected")).toBe("true");
+    // Before conversion, Review tab uses neutral .rec-convert-empty (never green .rec-convert-result).
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).toBeNull();
+    expect(container.querySelector(".rec-proxy-review .rec-convert-empty")).not.toBeNull();
+
+    const convertHeaderBtn = Array.from(reviewHeader().querySelectorAll<HTMLButtonElement>("button"))
+      .find((b) => b.textContent?.trim() === "Convert to script")!;
+    await act(async () => convertHeaderBtn.click());
+    await flushPromises();
+
+    expect(apiMock.previewRecordingConversion).toHaveBeenNthCalledWith(1, "rec-s5-proxy", "SF Checkout", false, {
+      http_version_mode: "upgrade",
+    });
+    expect(tabByLabel("Review").getAttribute("aria-selected")).toBe("true");
+    expect(reviewHeader().querySelectorAll(".btn-primary")).toHaveLength(1);
+    expect(reviewHeader().querySelector(".btn-primary")!.textContent).toContain("Save");
+
+    // Server correlation pre_applied vs manual_review_required badges render inside Data & parameters.
+    await openProxyTab(container, "Data & parameters");
+    const dataText = container.querySelector(".rec-proxy-review .rec-data-panel")?.textContent || "";
+    expect(dataText).toContain("Auto-applied");
+    expect(dataText).toContain("Manual review required");
+
+    // Edit secret inside Credentials tab, switch back to Review, then verify blocking jump returns to Credentials and focuses tab.
+    await openProxyTab(container, "Credentials");
+    const secretInput = container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-credentials-panel input[type="text"]')!;
+    await act(async () => setInput(secretInput, "BAD/NAME"));
+    await openProxyTab(container, "Review");
+    const jumpBtn = container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-blocking-jump")!;
+    expect(jumpBtn).not.toBeNull();
+    await act(async () => jumpBtn.click());
+    expect(tabByLabel("Credentials").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabByLabel("Credentials"));
+
+    // Changing HTTPVersionModeField marks conversion stale instead of wiping convertResult and switches CTA back to Convert to script.
+    const httpSelect = container.querySelector<HTMLSelectElement>(".rec-proxy-review select[aria-labelledby]")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!;
+      setter.call(httpSelect, "exact");
+      httpSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="proxy-conversion-stale"]')).not.toBeNull();
+    expect(container.querySelector(".rec-convert-result")?.textContent).toContain("SF Checkout Preview");
+    expect(reviewHeader().querySelector(".btn-primary")!.textContent).toBe("Convert to script");
+
+    const staleRefreshBtn = container.querySelector<HTMLButtonElement>('[data-testid="proxy-conversion-stale"] button')!;
+    await act(async () => staleRefreshBtn.click());
+    await flushPromises();
+    expect(apiMock.previewRecordingConversion).toHaveBeenNthCalledWith(2, "rec-s5-proxy", "SF Checkout Preview", false, {
+      http_version_mode: "exact",
+    });
+
+    // Opening Salesforce HTTP draft renders AuraOutcomeReview when aura_outcomes exists and switches ONCE to Salesforce tab.
+    apiMock.importSalesforce.mockResolvedValueOnce({
+      script: {
+        name: "SF HTTP Draft",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "Aura", type: "request", method: "POST", target: "/aura" }],
+      },
+      warnings: [],
+      summary: {
+        salesforce_review: {
+          detected: true,
+          har_match_coverage: { har_provided: true, imported_requests: 1, matched_requests: 1, coverage_pct: 100 },
+          aura_outcomes: {
+            version: "1",
+            total_requests: 1,
+            decoded_requests: 1,
+            encoded_requests: 0,
+            opaque_requests: 0,
+            partial_requests: 0,
+            outcomes: [],
+          },
+        },
+      },
+    });
+    const reviewSfHeaderBtn = Array.from(reviewHeader().querySelectorAll<HTMLButtonElement>("button"))
+      .find((b) => b.textContent?.trim() === "Review Salesforce HTTP")!;
+    await act(async () => reviewSfHeaderBtn.click());
+    await flushPromises();
+    const sfTab = tabByLabel("Salesforce HTTP draft");
+    expect(sfTab.getAttribute("aria-selected")).toBe("true");
+    const sfPanel = document.getElementById(sfTab.getAttribute("aria-controls")!);
+    expect(sfPanel).not.toBeNull();
+    expect(sfPanel!.hidden).toBe(false);
+    expect(sfPanel!.querySelector(".rec-salesforce-panel")?.textContent).toContain("Aura");
+  });
+
+  it("scopes Proxy Review strictly to selectedSession and preserves per-session Script name across session switches (A -> B -> A)", async () => {
+    const sessionA = {
+      id: "rec-scope-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      warnings: ["Session A warning"],
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-scope-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      request_count: 0,
+      filters: { exclude_static: true },
+      requests: [],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-scope-a" ? sessionA : sessionB,
+    );
+    apiMock.previewRecordingConversion.mockResolvedValueOnce({
+      script: {
+        name: "Session A Script",
+        protocol: "http",
+        actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+      },
+      correlations: [{ name: "sid_a", source: "response", expression: "$.a", extract_type: "jsonpath", found_in_seq: 1, used_in_seqs: [1], sample_value: "va", pre_applied: true }],
+      warnings: ["Conversion A warning"],
+      secret_binding_requirements: [{
+        id: "sec-a",
+        kind: "bearer_token",
+        path: "/actions/0/headers/Authorization",
+        label: "Token A",
+        suggested_name: "TOKEN_A",
+        required: true,
+      }],
+    });
+
+    await act(async () => root.render(<RecordingStudio />));
+    await flushPromises();
+
+    // 1. Convert Session A and customize Script name
+    await clickRecordingControl("Select recording session Session A");
+    await flushPromises();
+    const nameInput = () => container.querySelector<HTMLInputElement>("#rec-proxy-script-name")!;
+    await act(async () => setInput(nameInput(), "Custom Name A"));
+    const headerPrimaryBtn = () => container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
+    await act(async () => headerPrimaryBtn().click());
+    await flushPromises();
+
+    expect(apiMock.previewRecordingConversion).toHaveBeenCalledWith("rec-scope-a", "Custom Name A", false, { http_version_mode: "upgrade" });
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")?.textContent).toContain("Custom Name A");
+
+    // 2. Switch to Session B (0 requests): no Session A draft, Review, Credentials, Data, or Save leaks into B; Convert targets B and is disabled because request_count === 0.
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+
+    const tabs = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"));
+    const tabByLabel = (label: string) => tabs().find((t) => t.textContent?.includes(label))!;
+    expect(tabByLabel("Captured requests").getAttribute("aria-selected")).toBe("true");
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-row")?.textContent).toContain("Session B");
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-row")?.textContent).toContain("0 requests");
+    expect(nameInput().value).toBe("");
+    expect(headerPrimaryBtn().textContent).toBe("Convert to script");
+    expect(headerPrimaryBtn().disabled).toBe(true);
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).toBeNull();
+    await openProxyTab(container, "Data & parameters");
+    expect(container.querySelector(".rec-proxy-review .rec-data-panel")?.textContent).not.toContain("sid_a");
+    await openProxyTab(container, "Credentials");
+    expect(container.querySelector(".rec-proxy-review .rec-credentials-panel")?.textContent).not.toContain("Token A");
+    await openProxyTab(container, "Diagnostics");
+    expect(container.querySelector(".rec-proxy-review .rec-diagnostics-panel")?.textContent).not.toContain("Conversion A warning");
+
+    // 3. Switch back to Session A: Session A's converted draft, Review tab, and Custom Name A are intact!
+    await clickRecordingControl("Select recording session Session A");
+    await flushPromises();
+    expect(tabByLabel("Review").getAttribute("aria-selected")).toBe("true");
+    expect(nameInput().value).toBe("Custom Name A");
+    expect(headerPrimaryBtn().textContent).toContain("Save");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")?.textContent).toContain("Custom Name A");
+  });
+
+  it("clears per-session Script name and source metadata on Discard recording after pre-conversion edits and saved conversions", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+    const session = {
+      ...recordingSelectionFixture("rec-discard-name"),
+      name: "Discard Capture",
+      requests: [recordedSelectionRequest("Home")],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [session] });
+    apiMock.getRecording.mockResolvedValue(session);
+    apiMock.previewRecordingConversion.mockResolvedValue({
+      script: {
+        name: "Discard Capture",
+        protocol: "http",
+        actions: [{ name: "01 - GET /Home", type: "request", method: "GET", target: "/Home" }],
+      },
+      correlations: [],
+      warnings: [],
+    });
+    apiMock.commitGenericImportBatch.mockResolvedValue({
+      count: 1,
+      scripts: [{ id: "saved-discard-1", name: "Saved Custom Name", protocol: "http", version: "1" }],
+    });
+
+    const onImported = vi.fn();
+    await act(async () => root.render(<RecordingStudio onImported={onImported} />));
+    await flushPromises();
+
+    // 1) Pre-conversion rename -> Discard recording -> re-selecting session starts with empty Script name
+    await clickRecordingControl("Select recording session Discard Capture");
+    await flushPromises();
+    const nameInput = () => container.querySelector<HTMLInputElement>("#rec-proxy-script-name")!;
+    await act(async () => setInput(nameInput(), "Pre-conversion Custom"));
+    const discardBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review button")).find(
+        (b) => b.textContent?.trim() === "Discard recording",
+      )!;
+    await act(async () => discardBtn().click());
+    await flushPromises();
+    expect(container.querySelector(".rec-proxy-review")).toBeNull();
+
+    await clickRecordingControl("Select recording session Discard Capture");
+    await flushPromises();
+    expect(nameInput().value).toBe("");
+
+    // 2) Saved conversion -> Discard recording -> re-selecting session clears saved name & draft cleanly
+    await act(async () => setInput(nameInput(), "Saved Custom Name"));
+    const headerPrimaryBtn = () => container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
+    await act(async () => headerPrimaryBtn().click());
+    await flushPromises();
+    await act(async () => headerPrimaryBtn().click());
+    await flushPromises();
+    expect(apiMock.commitGenericImportBatch).toHaveBeenCalledTimes(1);
+    expect(onImported).toHaveBeenCalledTimes(1);
+
+    await act(async () => discardBtn().click());
+    await flushPromises();
+
+    await clickRecordingControl("Select recording session Discard Capture");
+    await flushPromises();
+    expect(nameInput().value).toBe("");
+    expect(headerPrimaryBtn().textContent).toBe("Convert to script");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).toBeNull();
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it("retargets unselected proxy review (selectedSession === null) from Card A convert to Card B Salesforce HTTP without mixing drafts", async () => {
+    const sessionA = {
+      id: "rec-nosel-a",
+      name: "Card A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      warnings: ["Card A session warning"],
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-nosel-b",
+      name: "Card B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      warnings: ["Card B session warning"],
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("TwoB"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.previewRecordingConversion.mockResolvedValueOnce({
+      script: {
+        name: "Card A Preview",
+        protocol: "http",
+        actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+      },
+      correlations: [],
+      warnings: ["Conversion A warning"],
+    });
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+    apiMock.importSalesforce.mockResolvedValueOnce({
+      script: {
+        name: "Card B Salesforce",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "Aura B", type: "request", method: "POST", target: "/aura" }],
+      },
+      warnings: [],
+    });
+
+    await act(async () => root.render(<RecordingStudio />));
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    // Click Convert directly on Card A without selecting a session -> proxyReviewSession resolves to Card A.
+    const cardAConvertBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Convert to script (Card A)"]')!;
+    await act(async () => cardAConvertBtn.click());
+    await flushPromises();
+
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Card A");
+    await openProxyTab(container, "Diagnostics");
+    expect(container.querySelector(".rec-proxy-review .rec-diagnostics-panel")?.textContent).toContain("Card A session warning");
+    expect(container.querySelector(".rec-proxy-review .rec-diagnostics-panel")?.textContent).toContain("Conversion A warning");
+
+    // Now trigger Review Salesforce HTTP directly on Card B (while selectedSession is still null):
+    // Workspace cleanly retargets to Card B, hides Card A's conversion, and opens Card B's Salesforce HTTP draft tab!
+    const cardBSfBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-session-card button"))
+      .filter((b) => b.closest(".rec-session-card")?.textContent?.includes("Card B"))
+      .find((b) => b.textContent?.trim() === "Review Salesforce HTTP")!;
+    await act(async () => cardBSfBtn.click());
+    await flushPromises();
+
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Card B");
+    const sfTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"))
+      .find((t) => t.textContent?.includes("Salesforce HTTP draft"));
+    expect(sfTab).toBeDefined();
+    expect(sfTab!.getAttribute("aria-selected")).toBe("true");
+    const sfPanel = document.getElementById(sfTab!.getAttribute("aria-controls")!)!;
+    expect(sfPanel.hidden).toBe(false);
+    expect(sfPanel.textContent).toContain("Card B Salesforce");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).toBeNull();
+    await openProxyTab(container, "Diagnostics");
+    expect(container.querySelector(".rec-proxy-review .rec-diagnostics-panel")?.textContent).toContain("Card B session warning");
+    expect(container.querySelector(".rec-proxy-review .rec-diagnostics-panel")?.textContent).not.toContain("Card A session warning");
+    expect(container.querySelector(".rec-proxy-review .rec-diagnostics-panel")?.textContent).not.toContain("Conversion A warning");
+  });
+
+  it("renders Salesforce-style proxy correlations cleanly when used_in_seqs, extract_type, and sample_value are omitted or null", async () => {
+    const sfSession = {
+      id: "rec-sf-corr",
+      name: "SF Correlation Session",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 2,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("Login"), { ...recordedSelectionRequest("Aura"), seq: 2 }],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sfSession] });
+    apiMock.getRecording.mockResolvedValue({ session: sfSession });
+    apiMock.previewRecordingConversion.mockResolvedValueOnce({
+      script: {
+        name: "SF Correlation Script",
+        protocol: "http",
+        actions: [{ name: "01 - GET /Login", type: "request", method: "GET", target: "/Login" }],
+      },
+      correlations: [
+        {
+          name: "auraToken",
+          expression: "aura.token",
+          found_in_seq: 1,
+          review_action: "manual_review_required",
+        },
+        {
+          name: "viewState",
+          source: "body",
+          expression: "vs",
+          extract_type: "regex",
+          found_in_seq: 2,
+          used_in_seqs: null,
+          pre_applied: true,
+        },
+      ],
+      warnings: [],
+    });
+
+    await act(async () => root.render(<RecordingStudio />));
+    await flushPromises();
+    await openProxyAdvanced(container);
+    await clickRecordingControl("Select recording session SF Correlation Session");
+    await flushPromises();
+
+    const convertBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "Convert to script",
+    )!;
+    await act(async () => convertBtn.click());
+    await flushPromises();
+
+    const dataTab = await openProxyTab(container, "Data & parameters");
+    const dataPanel = document.getElementById(dataTab.getAttribute("aria-controls")!)!;
+    expect(dataPanel.hidden).toBe(false);
+    const listText = dataPanel.querySelector(".rec-corr-list")?.textContent || "";
+    expect(listText).toContain("{{var.auraToken}}");
+    expect(listText).toContain("Manual review required");
+    expect(listText).toContain("Extracted from request #1");
+    expect(listText).toContain("{{var.viewState}}");
+    expect(listText).toContain("Auto-applied");
+    expect(listText).toContain("regex / body");
+    expect(listText).toContain("Extracted from request #2");
+    expect(listText).not.toContain("Used in #");
+    expect(listText).not.toContain("Sample:");
+  });
+
+  it("does not open an orphaned workspace or displace an existing Card A review when unselected card actions fail", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+    const sessionA = {
+      id: "rec-fail-a",
+      name: "Card A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("OneA"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    const sessionB = {
+      id: "rec-fail-b",
+      name: "Card B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("TwoB"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.previewRecordingConversion
+      .mockRejectedValueOnce(new Error("card A convert failed"))
+      .mockResolvedValueOnce({
+        script: {
+          name: "Card A Script",
+          protocol: "http",
+          actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+        },
+        source_secret_session_id: "card-a-sec-conv",
+        correlations: [],
+        warnings: [],
+      })
+      .mockRejectedValueOnce(new Error("card B convert failed"));
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+    apiMock.importSalesforce
+      .mockRejectedValueOnce(new Error("card B salesforce failed"))
+      .mockResolvedValueOnce({
+        script: {
+          name: "Card A Salesforce",
+          version: "1.0.0",
+          protocol: "http",
+          actions: [{ name: "Aura A", type: "request", method: "POST", target: "/aura" }],
+        },
+        source_secret_session_id: "card-a-sec-sf",
+        warnings: [],
+      })
+      .mockRejectedValueOnce(new Error("card B second salesforce failed"))
+      .mockRejectedValueOnce(new Error("card A retry salesforce failed"));
+
+    await act(async () => root.render(<RecordingStudio />));
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    // (a) Initial card Convert failure while selectedSession === null opens zero orphaned workspace.
+    const cardAConvertBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Convert to script (Card A)"]')!;
+    const cardBConvertBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Convert to script (Card B)"]')!;
+    const cardSfBtn = (cardName: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-session-card button"))
+        .filter((b) => b.closest(".rec-session-card")?.textContent?.includes(cardName))
+        .find((b) => b.textContent?.trim() === "Review Salesforce HTTP")!;
+    await act(async () => cardAConvertBtn().click());
+    await flushPromises();
+
+    expect(container.querySelector(".rec-feedback.error")?.textContent).toContain("card A convert failed");
+    expect(container.querySelector(".rec-proxy-review")).toBeNull();
+
+    // (b) After Card A converts cleanly, failed Card B Review Salesforce HTTP leaves Card A's workspace intact.
+    await act(async () => cardAConvertBtn().click());
+    await flushPromises();
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Card A");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).not.toBeNull();
+
+    await act(async () => cardSfBtn("Card B").click());
+    await flushPromises();
+
+    expect(container.querySelector(".rec-feedback.error")?.textContent).toContain("card B salesforce failed");
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Card A");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).not.toBeNull();
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']")).some((t) =>
+        t.textContent?.includes("Salesforce HTTP draft"),
+      ),
+    ).toBe(false);
+
+    // (c) Card B Convert failure while Card A holds an active converted workspace preserves Card A's draft & secret session intact.
+    apiMock.discardImportSecretSession.mockClear();
+    await act(async () => cardBConvertBtn().click());
+    await flushPromises();
+
+    expect(container.querySelector(".rec-feedback.error")?.textContent).toContain("card B convert failed");
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Card A");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).not.toBeNull();
+    expect(apiMock.discardImportSecretSession).not.toHaveBeenCalled();
+
+    // (d) Card A Review Salesforce HTTP succeeds, then failed Card B Review Salesforce HTTP preserves Card A's Salesforce draft intact;
+    //     subsequent Discard -> clean slate, and failed Card A retry after clearing converted leaves zero orphaned workspace.
+    await act(async () => cardSfBtn("Card A").click());
+    await flushPromises();
+    const sfTabA = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"))
+      .find((t) => t.textContent?.includes("Salesforce HTTP draft"))!;
+    expect(sfTabA.getAttribute("aria-selected")).toBe("true");
+    const sfPanelA = document.getElementById(sfTabA.getAttribute("aria-controls")!)!;
+    expect(sfPanelA.hidden).toBe(false);
+    expect(sfPanelA.textContent).toContain("Card A Salesforce");
+
+    await act(async () => cardSfBtn("Card B").click());
+    await flushPromises();
+
+    expect(container.querySelector(".rec-feedback.error")?.textContent).toContain("card B second salesforce failed");
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Card A");
+    expect(sfPanelA.hidden).toBe(false);
+    expect(sfPanelA.textContent).toContain("Card A Salesforce");
+    expect(apiMock.discardImportSecretSession).not.toHaveBeenCalled();
+
+    // Discard Card A's drafts and confirm failed initial Review Salesforce HTTP leaves zero orphaned workspace.
+    const discardHeaderBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"))
+      .find((b) => b.textContent?.trim() === "Discard recording")!;
+    await act(async () => discardHeaderBtn.click());
+    await flushPromises();
+    expect(container.querySelector(".rec-proxy-review")).toBeNull();
+
+    await act(async () => cardSfBtn("Card A").click());
+    await flushPromises();
+    expect(container.querySelector(".rec-feedback.error")?.textContent).toContain("card A retry salesforce failed");
+    expect(container.querySelector(".rec-proxy-review")).toBeNull();
+
+    // Same-card Salesforce retry failure when only Card A Salesforce is active also clears orphaned workspace cleanly.
+    apiMock.importSalesforce
+      .mockResolvedValueOnce({
+        script: {
+          name: "Card A Salesforce Retry",
+          version: "1.0.0",
+          protocol: "http",
+          actions: [{ name: "Aura A", type: "request", method: "POST", target: "/aura" }],
+        },
+        warnings: [],
+      })
+      .mockRejectedValueOnce(new Error("same-card retry salesforce failed"));
+    await act(async () => cardSfBtn("Card A").click());
+    await flushPromises();
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Card A");
+
+    await act(async () => cardSfBtn("Card A").click());
+    await flushPromises();
+    expect(container.querySelector(".rec-feedback.error")?.textContent).toContain("same-card retry salesforce failed");
+    expect(container.querySelector(".rec-proxy-review")).toBeNull();
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it("preserves the active Salesforce HTTP draft tab when toggle-deselecting the owning proxy session in Recent recordings", async () => {
+    const sfSession = {
+      id: "rec-toggle-sf",
+      name: "Toggle SF Session",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("Aura"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sfSession] });
+    apiMock.getRecording.mockResolvedValue({ session: sfSession });
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+    apiMock.importSalesforce.mockResolvedValueOnce({
+      script: {
+        name: "Toggle SF Draft",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "Aura Action", type: "request", method: "POST", target: "/aura" }],
+      },
+      warnings: [],
+    });
+
+    await act(async () => root.render(<RecordingStudio />));
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    await clickRecordingControl("Select recording session Toggle SF Session");
+    await flushPromises();
+
+    const sfHeaderBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"))
+      .find((b) => b.textContent?.trim() === "Review Salesforce HTTP")!;
+    await act(async () => sfHeaderBtn.click());
+    await flushPromises();
+
+    const sfTabBefore = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"))
+      .find((t) => t.textContent?.includes("Salesforce HTTP draft"))!;
+    expect(sfTabBefore.getAttribute("aria-selected")).toBe("true");
+    const sfPanelBefore = document.getElementById(sfTabBefore.getAttribute("aria-controls")!)!;
+    expect(sfPanelBefore.hidden).toBe(false);
+
+    // Click the same session card again to toggle-deselect (clearSelection): Salesforce HTTP draft must remain active & visible.
+    await clickRecordingControl("Select recording session Toggle SF Session");
+    await flushPromises();
+
+    const sfTabAfter = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"))
+      .find((t) => t.textContent?.includes("Salesforce HTTP draft"))!;
+    expect(sfTabAfter.getAttribute("aria-selected")).toBe("true");
+    const sfPanelAfter = document.getElementById(sfTabAfter.getAttribute("aria-controls")!)!;
+    expect(sfPanelAfter.hidden).toBe(false);
+    expect(sfPanelAfter.textContent).toContain("Toggle SF Draft");
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Toggle SF Session");
+  });
+
+  it("clears off-session A converted draft when B Review Salesforce HTTP succeeds so toggle-deselecting B stays on B with a clean guard after saving B", async () => {
+    let capturedRunner: ReturnType<typeof useNavigationGuardRunner> | null = null;
+    function GuardWatcher() {
+      capturedRunner = useNavigationGuardRunner();
+      return null;
+    }
+    const sessionA = {
+      id: "rec-dual-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-dual-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("TwoB"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-dual-a" ? sessionA : sessionB,
+    );
+    apiMock.previewRecordingConversion.mockResolvedValueOnce({
+      script: {
+        name: "Session A Draft",
+        protocol: "http",
+        actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+      },
+      source_secret_session_id: "sec-dual-a",
+      correlations: [],
+      warnings: [],
+    });
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+    apiMock.importSalesforce.mockResolvedValueOnce({
+      script: {
+        name: "Session B Salesforce",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "Aura B", type: "request", method: "POST", target: "/aura" }],
+      },
+      source_secret_session_id: "sec-dual-b",
+      warnings: [],
+    });
+    apiMock.commitGenericImportBatch.mockResolvedValueOnce({
+      count: 1,
+      scripts: [{ id: "saved-b-sf", name: "Session B Salesforce", protocol: "http", version: "1" }],
+    });
+
+    await act(async () =>
+      root.render(
+        <NavigationGuardProvider>
+          <GuardWatcher />
+          <RecordingStudio activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }} />
+        </NavigationGuardProvider>,
+      ),
+    );
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    // 1) Select Session A and Convert to script
+    await clickRecordingControl("Select recording session Session A");
+    await flushPromises();
+    const convertHeaderBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta button"))
+      .find((b) => b.textContent?.trim() === "Convert to script")!;
+    await act(async () => convertHeaderBtn.click());
+    await flushPromises();
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).not.toBeNull();
+
+    // 2) Select Session B and Review Salesforce HTTP -> clears off-session A converted draft & secret session
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+    const sfHeaderBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"))
+      .find((b) => b.textContent?.trim() === "Review Salesforce HTTP")!;
+    await act(async () => sfHeaderBtn.click());
+    await flushPromises();
+    expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+      project_id: "proj-1",
+      source_secret_session_id: "sec-dual-a",
+    });
+
+    // 3) Toggle-deselect Session B in Recent recordings -> must stay on Session B's Salesforce draft (NOT jump back to A!)
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+    const activeProxyTabLabel = container.querySelector(".rec-proxy-review [role='tab'][aria-selected='true']")?.textContent;
+    expect(activeProxyTabLabel).toContain("Salesforce HTTP draft");
+    const sfTabB = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"))
+      .find((t) => t.textContent?.includes("Salesforce HTTP draft"))!;
+    expect(sfTabB.getAttribute("aria-selected")).toBe("true");
+    const sfPanelB = document.getElementById(sfTabB.getAttribute("aria-controls")!)!;
+    expect(sfPanelB.hidden).toBe(false);
+    expect(sfPanelB.textContent).toContain("Session B Salesforce");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).toBeNull();
+
+    // 4) Save Session B's Salesforce draft -> navigation guard is completely clean (no false dirty prompt from hidden A)
+    const saveSfBtn = sfPanelB.querySelector<HTMLButtonElement>(".rec-result-actions .btn-primary")!;
+    expect(saveSfBtn).not.toBeNull();
+    await act(async () => saveSfBtn.click());
+    await flushPromises();
+    expect(apiMock.commitGenericImportBatch).toHaveBeenCalledTimes(1);
+    expect(capturedRunner!.hasDirtyGuard()).toBe(false);
+  });
+
+  it("discards in-flight Session A conversion when switching selection to Session B and blocks off-session A conversion from overwriting B's Salesforce draft", async () => {
+    let capturedRunner: ReturnType<typeof useNavigationGuardRunner> | null = null;
+    function GuardWatcher() {
+      capturedRunner = useNavigationGuardRunner();
+      return null;
+    }
+    const sessionA = {
+      id: "rec-race-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-race-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("TwoB"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-race-a" ? sessionA : sessionB,
+    );
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+
+    let resolveConvA1!: (value: unknown) => void;
+    let resolveConvA2!: (value: unknown) => void;
+    apiMock.previewRecordingConversion
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveConvA1 = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveConvA2 = resolve; }));
+    apiMock.importSalesforce.mockResolvedValueOnce({
+      script: {
+        name: "Session B Salesforce",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "Aura B", type: "request", method: "POST", target: "/aura" }],
+      },
+      source_secret_session_id: "sec-race-sf-b",
+      warnings: [],
+    });
+
+    await act(async () =>
+      root.render(
+        <NavigationGuardProvider>
+          <GuardWatcher />
+          <RecordingStudio activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }} />
+        </NavigationGuardProvider>,
+      ),
+    );
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    // Part 1: Start conversion on selected Session A, switch selection to B before A resolves -> A is discarded
+    await clickRecordingControl("Select recording session Session A");
+    await flushPromises();
+    const convertHeaderBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta button"))
+      .find((b) => b.textContent?.trim() === "Convert to script")!;
+    await act(async () => convertHeaderBtn.click());
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+    await act(async () => {
+      resolveConvA1({
+        script: {
+          name: "Stale A Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+        },
+        source_secret_session_id: "sec-race-a1",
+        correlations: [],
+        warnings: [],
+      });
+    });
+    await flushPromises();
+
+    expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+      project_id: "proj-1",
+      source_secret_session_id: "sec-race-a1",
+    });
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).toBeNull();
+    expect(capturedRunner!.hasDirtyGuard()).toBe(false);
+
+    // Toggle-deselect Session B so both cards operate unselected for Part 2
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+
+    // Part 2: Start unselected Convert on Card A, then Review Salesforce HTTP on Card B finishes first -> late A resolves and is discarded without overwriting B
+    await clickRecordingControl("Convert to script (Session A)");
+    await clickRecordingControl("Review Salesforce HTTP (Session B)");
+    await flushPromises();
+
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+    const activeProxyTabLabel = container.querySelector(".rec-proxy-review [role='tab'][aria-selected='true']")?.textContent;
+    expect(activeProxyTabLabel).toContain("Salesforce HTTP draft");
+    const sfTabB = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"))
+      .find((t) => t.textContent?.includes("Salesforce HTTP draft"))!;
+    expect(sfTabB.getAttribute("aria-selected")).toBe("true");
+    expect(document.getElementById(sfTabB.getAttribute("aria-controls")!)?.textContent).toContain("Session B Salesforce");
+
+    await act(async () => {
+      resolveConvA2({
+        script: {
+          name: "Late A Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+        },
+        source_secret_session_id: "sec-race-a2",
+        correlations: [],
+        warnings: [],
+      });
+    });
+    await flushPromises();
+
+    expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+      project_id: "proj-1",
+      source_secret_session_id: "sec-race-a2",
+    });
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).toBeNull();
+    expect(document.getElementById(sfTabB.getAttribute("aria-controls")!)?.textContent).toContain("Session B Salesforce");
+  });
+
+  it("closes the review workspace, clears dirty guard and route session, and discards secret session when deleting a converted recording", async () => {
+    let capturedRunner: ReturnType<typeof useNavigationGuardRunner> | null = null;
+    function GuardWatcher() {
+      capturedRunner = useNavigationGuardRunner();
+      return null;
+    }
+    const sessionA = {
+      id: "rec-del-a",
+      name: "Session Delete A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const onSessionChange = vi.fn();
+    apiMock.listRecordings
+      .mockResolvedValueOnce({ sessions: [sessionA] })
+      .mockResolvedValue({ sessions: [] });
+    apiMock.getRecording.mockResolvedValue(sessionA);
+    apiMock.deleteRecording.mockResolvedValueOnce(undefined);
+    apiMock.previewRecordingConversion.mockResolvedValueOnce({
+      script: {
+        name: "Delete A Draft",
+        protocol: "http",
+        actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+      },
+      source_secret_session_id: "sec-del-a",
+      correlations: [],
+      warnings: [],
+    });
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      await act(async () =>
+        root.render(
+          <NavigationGuardProvider>
+            <GuardWatcher />
+            <RecordingStudio
+              activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }}
+              method="proxy"
+              sessionId="rec-del-a"
+              onSessionChange={onSessionChange}
+            />
+          </NavigationGuardProvider>,
+        ),
+      );
+      await flushPromises();
+      await openProxyAdvanced(container);
+
+      const convertHeaderBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta button"))
+        .find((b) => b.textContent?.trim() === "Convert to script")!;
+      await act(async () => convertHeaderBtn.click());
+      await flushPromises();
+      expect(container.querySelector(".rec-proxy-review .rec-convert-result")).not.toBeNull();
+      expect(capturedRunner!.hasDirtyGuard()).toBe(true);
+
+      const cardA = Array.from(container.querySelectorAll<HTMLElement>(".rec-session-card"))
+        .find((c) => c.textContent?.includes("Session Delete A"))!;
+      const deleteBtn = Array.from(cardA.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "Delete")!;
+      await act(async () => deleteBtn.click());
+      await flushPromises();
+
+      expect(apiMock.deleteRecording).toHaveBeenCalledWith("rec-del-a");
+      expect(container.querySelector(".rec-proxy-review")).toBeNull();
+      expect(capturedRunner!.hasDirtyGuard()).toBe(false);
+      expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+        project_id: "proj-1",
+        source_secret_session_id: "sec-del-a",
+      });
+      expect(onSessionChange).toHaveBeenCalledWith(null);
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it("disables preserved Draft A controls while off-session B conversion runs and closes Draft A's UnappliedParameterizationModal when B arrives", async () => {
+    const onEdit = vi.fn();
+    const sessionA = {
+      id: "rec-off-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-off-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("TwoB")],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-off-a" ? sessionA : sessionB,
+    );
+
+    let resolveConvB!: (value: unknown) => void;
+    apiMock.previewRecordingConversion
+      .mockResolvedValueOnce({
+        script: {
+          name: "Session A Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA?id=99", headers: { Authorization: "Bearer secret" } }],
+        },
+        scripts: [
+          {
+            name: "Session A Draft",
+            protocol: "http",
+            actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA?id=99", headers: { Authorization: "Bearer secret" } }],
+          },
+        ],
+        source_secret_session_id: "sec-off-a",
+        correlations: [],
+        warnings: [],
+        secret_binding_requirements: [
+          {
+            id: "tok-off-a",
+            path: "/actions/0/headers/Authorization",
+            occurrence: 0,
+            label: "API Token",
+            context: "OneA",
+            suggested_name: "TOK_OFF_A",
+            replacement: "Bearer {{secret.TOK_OFF_A}}",
+          },
+        ],
+        parameterization: {
+          suggestions: [
+            {
+              id: "pz_off_a",
+              kind: "data_param",
+              var_name: "order_id",
+              replacement: "{{var.order_id}}",
+              confidence: 0.7,
+              rule_id: "data_param.query",
+              rationale: "query param",
+              auto_apply: false,
+              high_risk: false,
+            },
+          ],
+          summary: { total: 1 },
+        },
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveConvB = resolve; }));
+
+    await act(async () =>
+      root.render(
+        <NavigationGuardProvider>
+          <RecordingStudio
+            activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }}
+            onEdit={onEdit}
+          />
+        </NavigationGuardProvider>,
+      ),
+    );
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    // 1) Unselected Convert on Session A -> controls enabled
+    await clickRecordingControl("Convert to script (Session A)");
+    await flushPromises();
+
+    const nameInput = () => container.querySelector<HTMLInputElement>("#rec-proxy-script-name")!;
+    const saveHeaderBtn = () => container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
+    const editHeaderBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"))
+        .find((b) => b.textContent?.includes("Open in Visual Editor"))!;
+    const credInput = () =>
+      container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-credentials-panel .secret-binding-review input[type="text"]')!;
+    const paramCheckbox = () =>
+      container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-data-panel .paramize-item input[type="checkbox"]')!;
+
+    expect(nameInput().disabled).toBe(false);
+    expect(saveHeaderBtn().disabled).toBe(false);
+    expect(editHeaderBtn().disabled).toBe(false);
+    expect(credInput().disabled).toBe(false);
+    expect(paramCheckbox().disabled).toBe(false);
+
+    // Check parameterization suggestion and trigger Save -> opens UnappliedParameterizationModal
+    await openProxyTab(container, "Data & parameters");
+    await act(async () => paramCheckbox().click());
+    await act(async () => saveHeaderBtn().click());
+    await flushPromises();
+    const modal = () =>
+      document.body.querySelector<HTMLElement>('[role="dialog"][data-testid="unapplied-parameterization-modal"]');
+    expect(modal()).not.toBeNull();
+
+    // 2) Start unselected Convert on Card B while Draft A + modal are open -> all Draft A controls lock while B runs
+    await clickRecordingControl("Convert to script (Session B)");
+    expect(nameInput().disabled).toBe(true);
+    expect(saveHeaderBtn().disabled).toBe(true);
+    expect(editHeaderBtn().disabled).toBe(true);
+    expect(credInput().disabled).toBe(true);
+    expect(paramCheckbox().disabled).toBe(true);
+
+    // Trying to click "Save without applying" while B is converting does NOT fire A's save
+    const saveWithoutApplyingBtn = Array.from(modal()!.querySelectorAll<HTMLButtonElement>("button"))
+      .find((b) => b.textContent?.includes("Save without applying"))!;
+    await act(async () => saveWithoutApplyingBtn.click());
+    await flushPromises();
+    expect(apiMock.applySecretBindings).not.toHaveBeenCalled();
+    expect(apiMock.commitGenericImportBatch).not.toHaveBeenCalled();
+
+    // 3) Resolve B -> closes Draft A's modal and renders Session B cleanly
+    await act(async () => {
+      resolveConvB({
+        script: {
+          name: "Session B Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /TwoB", type: "request", method: "GET", target: "/TwoB" }],
+        },
+        source_secret_session_id: "sec-off-b",
+        correlations: [],
+        warnings: [],
+      });
+    });
+    await flushPromises();
+
+    expect(modal()).toBeNull();
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")?.textContent).toContain("Session B Draft");
+    expect(apiMock.applySecretBindings).not.toHaveBeenCalled();
+    expect(apiMock.commitGenericImportBatch).not.toHaveBeenCalled();
+    expect(nameInput().disabled).toBe(false);
+    expect(saveHeaderBtn().disabled).toBe(false);
+  });
+
+  it("clears operationBusy and pending indicators immediately when deleting an in-flight recording without wiping preserved drafts", async () => {
+    const busyStates: boolean[] = [];
+    const sessionA = {
+      id: "rec-del-fly-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-del-fly-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("TwoB"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings
+      .mockResolvedValueOnce({ sessions: [sessionA, sessionB] })
+      .mockResolvedValueOnce({ sessions: [sessionA] })
+      .mockResolvedValue({ sessions: [] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-del-fly-a" ? sessionA : sessionB,
+    );
+    apiMock.deleteRecording.mockResolvedValue(undefined);
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+
+    let resolveSfB!: (value: unknown) => void;
+    let resolveConvA2!: (value: unknown) => void;
+    apiMock.previewRecordingConversion
+      .mockImplementationOnce(() => Promise.resolve({
+        script: {
+          name: "Session A Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+        },
+        source_secret_session_id: "sec-fly-a1",
+        correlations: [],
+        warnings: [],
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveConvA2 = resolve; }));
+    apiMock.importSalesforce.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSfB = resolve; }),
+    );
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      await act(async () =>
+        root.render(
+          <NavigationGuardProvider>
+            <RecordingStudio
+              activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }}
+              onOperationBusyChange={(busy) => busyStates.push(busy)}
+            />
+          </NavigationGuardProvider>,
+        ),
+      );
+      await flushPromises();
+      await openProxyAdvanced(container);
+
+      // Part 1: Preserved Draft A active; start off-session Review Salesforce HTTP on Card B (hangs) -> delete B -> busy clears immediately and Draft A survives!
+      await clickRecordingControl("Convert to script (Session A)");
+      await flushPromises();
+      expect(container.querySelector(".rec-proxy-review .rec-convert-result")?.textContent).toContain("Session A Draft");
+
+      await clickRecordingControl("Review Salesforce HTTP (Session B)");
+      await flushPromises();
+      expect(busyStates[busyStates.length - 1]).toBe(true);
+      expect(container.textContent).toContain("Reviewing…");
+
+      const cardB = Array.from(container.querySelectorAll<HTMLElement>(".rec-session-card"))
+        .find((c) => c.textContent?.includes("Session B"))!;
+      const deleteB = Array.from(cardB.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "Delete")!;
+      await act(async () => deleteB.click());
+      await flushPromises();
+
+      expect(apiMock.deleteRecording).toHaveBeenCalledWith("rec-del-fly-b");
+      expect(busyStates[busyStates.length - 1]).toBe(false);
+      expect(container.textContent).not.toContain("Reviewing…");
+      expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session A");
+      expect(container.querySelector(".rec-proxy-review .rec-convert-result")?.textContent).toContain("Session A Draft");
+
+      // Dead Salesforce promise settles later -> secret session discarded and Draft A untouched
+      await act(async () => {
+        resolveSfB({
+          script: { name: "Dead B", version: "1", protocol: "http", actions: [{ name: "Aura", type: "request", method: "POST", target: "/aura" }] },
+          source_secret_session_id: "sec-dead-sf-b",
+          warnings: [],
+        });
+      });
+      await flushPromises();
+      expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+        project_id: "proj-1",
+        source_secret_session_id: "sec-dead-sf-b",
+      });
+      expect(container.querySelector(".rec-proxy-review .rec-convert-result")?.textContent).toContain("Session A Draft");
+
+      // Part 2: Select Session A, start Refresh conversion (hangs), delete Session A -> busy clears & workspace closes immediately
+      await clickRecordingControl("Select recording session Session A");
+      await flushPromises();
+      const refreshBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review button"))
+        .find((b) => b.textContent?.trim() === "Refresh conversion")!;
+      expect(refreshBtn).not.toBeUndefined();
+      await act(async () => refreshBtn.click());
+      expect(busyStates[busyStates.length - 1]).toBe(true);
+      expect(container.textContent).toContain("Converting…");
+
+      const cardA = Array.from(container.querySelectorAll<HTMLElement>(".rec-session-card"))
+        .find((c) => c.textContent?.includes("Session A"))!;
+      const deleteA = Array.from(cardA.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "Delete")!;
+      await act(async () => deleteA.click());
+      await flushPromises();
+
+      expect(apiMock.deleteRecording).toHaveBeenCalledWith("rec-del-fly-a");
+      expect(busyStates[busyStates.length - 1]).toBe(false);
+      expect(container.querySelector(".rec-proxy-review")).toBeNull();
+
+      await act(async () => {
+        resolveConvA2({
+          script: { name: "Dead A2", protocol: "http", actions: [{ name: "01", type: "request", method: "GET", target: "/OneA" }] },
+          source_secret_session_id: "sec-dead-a2",
+          correlations: [],
+          warnings: [],
+        });
+      });
+      await flushPromises();
+      expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+        project_id: "proj-1",
+        source_secret_session_id: "sec-dead-a2",
+      });
+      expect(container.querySelector(".rec-proxy-review")).toBeNull();
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it("cancels an abandoned in-flight Session A conversion when switching to Session B and deselecting Session B before A resolves", async () => {
+    const busyStates: boolean[] = [];
+    const sessionA = {
+      id: "rec-aban-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-aban-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("TwoB"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-aban-a" ? sessionA : sessionB,
+    );
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+    apiMock.importSalesforce.mockResolvedValueOnce({
+      script: {
+        name: "Session B Salesforce",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "Aura B", type: "request", method: "POST", target: "/aura" }],
+      },
+      source_secret_session_id: "sec-aban-sf-b",
+      warnings: [],
+    });
+    let resolveConvA!: (value: unknown) => void;
+    apiMock.previewRecordingConversion.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveConvA = resolve; }),
+    );
+
+    await act(async () =>
+      root.render(
+        <NavigationGuardProvider>
+          <RecordingStudio
+            activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }}
+            onOperationBusyChange={(busy) => busyStates.push(busy)}
+          />
+        </NavigationGuardProvider>,
+      ),
+    );
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    // 1) Open Session B Salesforce HTTP draft
+    await clickRecordingControl("Review Salesforce HTTP (Session B)");
+    await flushPromises();
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+
+    // 2) Select Session A and start Convert to script (pending)
+    await clickRecordingControl("Select recording session Session A");
+    await flushPromises();
+    const convertHeaderBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta button"))
+      .find((b) => b.textContent?.trim() === "Convert to script")!;
+    await act(async () => convertHeaderBtn.click());
+    expect(busyStates[busyStates.length - 1]).toBe(true);
+
+    // 3) Switch to Session B -> clears in-flight A immediately -> toggle-deselect Session B before A resolves
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+    expect(busyStates[busyStates.length - 1]).toBe(false);
+
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+
+    // 4) Late Session A resolves while selectedSession === null -> still cancelled/discarded!
+    await act(async () => {
+      resolveConvA({
+        script: {
+          name: "Stale Abandoned A",
+          protocol: "http",
+          actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+        },
+        source_secret_session_id: "sec-aban-late-a",
+        correlations: [],
+        warnings: [],
+      });
+    });
+    await flushPromises();
+
+    expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+      project_id: "proj-1",
+      source_secret_session_id: "sec-aban-late-a",
+    });
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+    expect(container.querySelector(".rec-proxy-review .rec-convert-result")).toBeNull();
+    const sfTabB = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"))
+      .find((t) => t.textContent?.includes("Salesforce HTTP draft"))!;
+    expect(sfTabB.getAttribute("aria-selected")).toBe("true");
+    expect(document.getElementById(sfTabB.getAttribute("aria-controls")!)?.textContent).toContain("Session B Salesforce");
+  });
+
+  it("locks preserved converted Draft A controls while off-session Salesforce B runs and blocks card Review Salesforce HTTP while Draft A save runs", async () => {
+    const onEdit = vi.fn();
+    const sessionA = {
+      id: "rec-xlane-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-xlane-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("TwoB"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-xlane-a" ? sessionA : sessionB,
+    );
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+    apiMock.previewRecordingConversion.mockResolvedValueOnce({
+      script: {
+        name: "Session A Draft",
+        protocol: "http",
+        actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA?id=99", headers: { Authorization: "Bearer secret" } }],
+      },
+      scripts: [
+        {
+          name: "Session A Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA?id=99", headers: { Authorization: "Bearer secret" } }],
+        },
+      ],
+      source_secret_session_id: "sec-xlane-a",
+      correlations: [],
+      warnings: [],
+      secret_binding_requirements: [
+        {
+          id: "tok-xlane-a",
+          path: "/actions/0/headers/Authorization",
+          occurrence: 0,
+          label: "API Token",
+          context: "OneA",
+          suggested_name: "TOK_XLANE_A",
+          replacement: "Bearer {{secret.TOK_XLANE_A}}",
+        },
+      ],
+      parameterization: {
+        suggestions: [
+          {
+            id: "pz_xlane_a",
+            kind: "data_param",
+            var_name: "order_id",
+            replacement: "{{var.order_id}}",
+            confidence: 0.7,
+            rule_id: "data_param.query",
+            rationale: "query param",
+            auto_apply: false,
+            high_risk: false,
+          },
+        ],
+        summary: { total: 1 },
+      },
+    });
+    let resolveSfB!: (value: unknown) => void;
+    apiMock.importSalesforce.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSfB = resolve; }),
+    );
+    let resolveSaveA!: (value: unknown) => void;
+    apiMock.commitGenericImportBatch.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSaveA = resolve; }),
+    );
+
+    await act(async () =>
+      root.render(
+        <NavigationGuardProvider>
+          <RecordingStudio
+            activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }}
+            onEdit={onEdit}
+          />
+        </NavigationGuardProvider>,
+      ),
+    );
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    // 1) Open unselected Draft A -> verify controls start enabled
+    await clickRecordingControl("Convert to script (Session A)");
+    await flushPromises();
+
+    const nameInput = () => container.querySelector<HTMLInputElement>("#rec-proxy-script-name")!;
+    const saveHeaderBtn = () => container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
+    const editHeaderBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"))
+        .find((b) => b.textContent?.includes("Open in Visual Editor"))!;
+    const credInput = () =>
+      container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-credentials-panel .secret-binding-review input[type="text"]')!;
+    const paramCheckbox = () =>
+      container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-data-panel .paramize-item input[type="checkbox"]')!;
+    const refreshOptBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-options-group button"))
+        .find((b) => b.textContent?.trim() === "Refresh conversion")!;
+
+    expect(nameInput().disabled).toBe(false);
+    expect(saveHeaderBtn().disabled).toBe(false);
+    expect(editHeaderBtn().disabled).toBe(false);
+    expect(credInput().disabled).toBe(false);
+    expect(paramCheckbox().disabled).toBe(false);
+    expect(refreshOptBtn().disabled).toBe(false);
+
+    // 2) Start off-session Review Salesforce HTTP on Session B -> all Draft A controls lock while B runs
+    await clickRecordingControl("Review Salesforce HTTP (Session B)");
+    await flushPromises();
+
+    expect(nameInput().disabled).toBe(true);
+    expect(saveHeaderBtn().disabled).toBe(true);
+    expect(editHeaderBtn().disabled).toBe(true);
+    expect(credInput().disabled).toBe(true);
+    expect(paramCheckbox().disabled).toBe(true);
+    expect(refreshOptBtn().disabled).toBe(true);
+
+    // Resolve Salesforce B cleanly, then test the opposite direction: re-convert A and start saving A -> Card B Review Salesforce HTTP disabled
+    await act(async () => {
+      resolveSfB({
+        script: {
+          name: "Session B Salesforce",
+          version: "1.0.0",
+          protocol: "http",
+          actions: [{ name: "Aura B", type: "request", method: "POST", target: "/aura" }],
+        },
+        source_secret_session_id: "sec-xlane-sf-b",
+        warnings: [],
+      });
+    });
+    await flushPromises();
+
+    apiMock.previewRecordingConversion.mockResolvedValueOnce({
+      script: {
+        name: "Session A Draft 2",
+        protocol: "http",
+        actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+      },
+      correlations: [],
+      warnings: [],
+    });
+    await clickRecordingControl("Convert to script (Session A)");
+    await flushPromises();
+    await act(async () => saveHeaderBtn().click());
+
+    const cardBSfBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Review Salesforce HTTP (Session B)"]')!;
+    expect(cardBSfBtn.disabled).toBe(true);
+
+    await act(async () => {
+      resolveSaveA({
+        count: 1,
+        scripts: [{ id: "saved-xlane-a", name: "Session A Draft 2", protocol: "http", version: "1" }],
+      });
+    });
+    await flushPromises();
+    expect(cardBSfBtn.disabled).toBe(false);
+  });
+
+  it("clears doomed preserveExisting Convert(B) immediately on same-session Salesforce(B) completion and on deleting preserved Session A", async () => {
+    const busyStates: boolean[] = [];
+    const sessionA = {
+      id: "rec-doom-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-doom-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("TwoB"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings
+      .mockResolvedValueOnce({ sessions: [sessionA, sessionB] })
+      .mockResolvedValue({ sessions: [sessionB] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-doom-a" ? sessionA : sessionB,
+    );
+    apiMock.deleteRecording.mockResolvedValue(undefined);
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+
+    let resolveDoomConvB1!: (value: unknown) => void;
+    let resolveDoomConvB2!: (value: unknown) => void;
+    apiMock.previewRecordingConversion
+      .mockResolvedValueOnce({
+        script: {
+          name: "Session A Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+        },
+        source_secret_session_id: "sec-doom-a1",
+        correlations: [],
+        warnings: [],
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveDoomConvB1 = resolve; }))
+      .mockResolvedValueOnce({
+        script: {
+          name: "Session A Draft 2",
+          protocol: "http",
+          actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA" }],
+        },
+        source_secret_session_id: "sec-doom-a2",
+        correlations: [],
+        warnings: [],
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveDoomConvB2 = resolve; }));
+    apiMock.importSalesforce.mockResolvedValueOnce({
+      script: {
+        name: "Session B Salesforce",
+        version: "1.0.0",
+        protocol: "http",
+        actions: [{ name: "Aura B", type: "request", method: "POST", target: "/aura" }],
+      },
+      source_secret_session_id: "sec-doom-sf-b",
+      warnings: [],
+    });
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      await act(async () =>
+        root.render(
+          <NavigationGuardProvider>
+            <RecordingStudio
+              activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }}
+              onOperationBusyChange={(busy) => busyStates.push(busy)}
+            />
+          </NavigationGuardProvider>,
+        ),
+      );
+      await flushPromises();
+      await openProxyAdvanced(container);
+
+      // Path B: Preserved Draft A active; start Convert(B) (pending) + Review Salesforce HTTP(B) -> SF(B) resolves first and immediately clears Convert(B)
+      await clickRecordingControl("Convert to script (Session A)");
+      await flushPromises();
+      await clickRecordingControl("Convert to script (Session B)");
+      expect(busyStates[busyStates.length - 1]).toBe(true);
+      await clickRecordingControl("Review Salesforce HTTP (Session B)");
+      await flushPromises();
+
+      expect(busyStates[busyStates.length - 1]).toBe(false);
+      expect(container.textContent).not.toContain("Converting…");
+      expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+
+      await act(async () => {
+        resolveDoomConvB1({
+          script: { name: "Doomed B1", protocol: "http", actions: [{ name: "01", type: "request", method: "GET", target: "/TwoB" }] },
+          source_secret_session_id: "sec-doomed-b1",
+          correlations: [],
+          warnings: [],
+        });
+      });
+      await flushPromises();
+      expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+        project_id: "proj-1",
+        source_secret_session_id: "sec-doomed-b1",
+      });
+
+      // Path A: Re-establish preserved Draft A; start off-session Convert(B) (pending) -> delete preserved Session A -> Convert(B) clears immediately!
+      await clickRecordingControl("Convert to script (Session A)");
+      await flushPromises();
+      await clickRecordingControl("Convert to script (Session B)");
+      expect(busyStates[busyStates.length - 1]).toBe(true);
+      expect(container.textContent).toContain("Converting…");
+
+      const cardA = Array.from(container.querySelectorAll<HTMLElement>(".rec-session-card"))
+        .find((c) => c.textContent?.includes("Session A"))!;
+      const deleteA = Array.from(cardA.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "Delete")!;
+      await act(async () => deleteA.click());
+      await flushPromises();
+
+      expect(busyStates[busyStates.length - 1]).toBe(false);
+      expect(container.textContent).not.toContain("Converting…");
+      expect(container.querySelector(".rec-proxy-review")).toBeNull();
+
+      await act(async () => {
+        resolveDoomConvB2({
+          script: { name: "Doomed B2", protocol: "http", actions: [{ name: "01", type: "request", method: "GET", target: "/TwoB" }] },
+          source_secret_session_id: "sec-doomed-b2",
+          correlations: [],
+          warnings: [],
+        });
+      });
+      await flushPromises();
+      expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+        project_id: "proj-1",
+        source_secret_session_id: "sec-doomed-b2",
+      });
+      expect(container.querySelector(".rec-proxy-review")).toBeNull();
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it("closes UnappliedParameterizationModal and does not save when switching effectiveProxySessionId to another session", async () => {
+    const sessionA = {
+      id: "rec-modal-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("OneA")],
+    };
+    const sessionB = {
+      id: "rec-modal-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("TwoB")],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-modal-a" ? sessionA : sessionB,
+    );
+    apiMock.previewRecordingConversion.mockResolvedValueOnce({
+      script: {
+        name: "Session A Modal Draft",
+        protocol: "http",
+        actions: [{ name: "01 - GET /OneA", type: "request", method: "GET", target: "/OneA?id=99" }],
+      },
+      correlations: [],
+      warnings: [],
+      parameterization: {
+        suggestions: [
+          {
+            id: "pz_modal_a",
+            kind: "data_param",
+            var_name: "order_id",
+            replacement: "{{var.order_id}}",
+            confidence: 0.7,
+            rule_id: "data_param.query",
+            rationale: "query param",
+            auto_apply: false,
+            high_risk: false,
+          },
+        ],
+        summary: { total: 1 },
+      },
+    });
+
+    await act(async () =>
+      root.render(
+        <NavigationGuardProvider>
+          <RecordingStudio activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }} />
+        </NavigationGuardProvider>,
+      ),
+    );
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    await clickRecordingControl("Select recording session Session A");
+    await flushPromises();
+    const convertBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta button"))
+      .find((b) => b.textContent?.trim() === "Convert to script")!;
+    await act(async () => convertBtn.click());
+    await flushPromises();
+
+    await openProxyTab(container, "Data & parameters");
+    const checkbox = container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-data-panel .paramize-item input[type="checkbox"]')!;
+    await act(async () => checkbox.click());
+    const saveBtn = container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
+    await act(async () => saveBtn.click());
+    await flushPromises();
+
+    const modal = () =>
+      document.body.querySelector<HTMLElement>('[role="dialog"][data-testid="unapplied-parameterization-modal"]');
+    expect(modal()).not.toBeNull();
+
+    // Switch effectiveProxySessionId to Session B -> modal closes immediately without saving Draft A
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+
+    expect(modal()).toBeNull();
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+    expect(apiMock.applyImportParameterization).not.toHaveBeenCalled();
+    expect(apiMock.commitGenericImportBatch).not.toHaveBeenCalled();
+  });
+
+  it("locks header and card Convert / Review Salesforce HTTP buttons across sessions during active saves and cross-lane off-session pending attempts", async () => {
+    const sessionA = {
+      id: "rec-btnlock-a",
+      name: "Session A",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("OneA"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    const sessionB = {
+      id: "rec-btnlock-b",
+      name: "Session B",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:01:00Z",
+      base_url: "https://acme.my.salesforce.com",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [{ ...recordedSelectionRequest("TwoB"), path: "/aura", url: "https://acme.my.salesforce.com/aura" }],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sessionA, sessionB] });
+    apiMock.getRecording.mockImplementation(async (id: string) =>
+      id === "rec-btnlock-a" ? sessionA : sessionB,
+    );
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([JSON.stringify({ log: { entries: [] } })], { type: "application/json" }),
+    });
+
+    let resolveSaveA!: (value: unknown) => void;
+    let resolveSfB!: (value: unknown) => void;
+    let resolveConvB!: (value: unknown) => void;
+    apiMock.previewRecordingConversion
+      .mockResolvedValueOnce({
+        script: {
+          name: "Session A Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /aura", type: "request", method: "GET", target: "/aura" }],
+        },
+        correlations: [],
+        warnings: [],
+      })
+      .mockResolvedValueOnce({
+        script: {
+          name: "Session A Stale Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /aura", type: "request", method: "GET", target: "/aura" }],
+        },
+        correlations: [],
+        warnings: [],
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveConvB = resolve; }));
+    apiMock.commitGenericImportBatch.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSaveA = resolve; }),
+    );
+    apiMock.importSalesforce
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSfB = resolve; }))
+      .mockResolvedValueOnce({
+        script: {
+          name: "Session A Salesforce",
+          version: "1.0.0",
+          protocol: "http",
+          actions: [{ name: "Aura A", type: "request", method: "POST", target: "/aura" }],
+        },
+        warnings: [],
+      });
+
+    await act(async () =>
+      root.render(
+        <NavigationGuardProvider>
+          <RecordingStudio activeProject={{ id: "proj-1", name: "Proj 1", created_at: "", updated_at: "" }} />
+        </NavigationGuardProvider>,
+      ),
+    );
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    // 1) Convert Session A, start saving Draft A (pending save), switch selection to Session B -> Header "Convert to script" is disabled on B
+    await clickRecordingControl("Select recording session Session A");
+    await flushPromises();
+    const headerConvertBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta button"))
+        .find((b) => b.textContent?.trim() === "Convert to script")!;
+    await act(async () => headerConvertBtn().click());
+    await flushPromises();
+    const headerSaveBtn = container.querySelector<HTMLButtonElement>(".rec-proxy-review .rec-review-header-cta .btn-primary")!;
+    await act(async () => headerSaveBtn.click());
+
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+    expect(headerConvertBtn().disabled).toBe(true);
+    expect(apiMock.previewRecordingConversion).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSaveA({ count: 1, scripts: [{ id: "saved-btnlock-a", name: "Session A Draft", protocol: "http", version: "1" }] });
+    });
+    await flushPromises();
+    expect(headerConvertBtn().disabled).toBe(false);
+
+    // 2) Stale Draft A + off-session Review Salesforce HTTP(B) pending -> Header & Card A "Convert to script" disabled until B settles
+    await clickRecordingControl("Select recording session Session B");
+    await flushPromises();
+    await clickRecordingControl("Convert to script (Session A)");
+    await flushPromises();
+    const paramCheckbox = container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-review-options-group input[type="checkbox"]')!;
+    await act(async () => paramCheckbox.click());
+    expect(container.querySelector('[data-testid="proxy-conversion-stale"]')).not.toBeNull();
+    expect(headerConvertBtn().disabled).toBe(false);
+
+    const cardAConvertBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Convert to script (Session A)"]')!;
+    expect(cardAConvertBtn().disabled).toBe(false);
+
+    await clickRecordingControl("Review Salesforce HTTP (Session B)");
+    await flushPromises();
+    expect(headerConvertBtn().disabled).toBe(true);
+    expect(cardAConvertBtn().disabled).toBe(true);
+
+    await act(async () => {
+      resolveSfB({
+        script: {
+          name: "Session B Salesforce",
+          version: "1.0.0",
+          protocol: "http",
+          actions: [{ name: "Aura B", type: "request", method: "POST", target: "/aura" }],
+        },
+        warnings: [],
+      });
+    });
+    await flushPromises();
+
+    // 3) Preserved Salesforce Draft A + off-session Convert(B) pending -> Header & Card A "Review Salesforce HTTP" disabled until B settles
+    await clickRecordingControl("Review Salesforce HTTP (Session A)");
+    await flushPromises();
+    const headerSfBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-review-header-actions button"))
+        .find((b) => b.textContent?.includes("Review Salesforce HTTP"))!;
+    const cardASfBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Review Salesforce HTTP (Session A)"]')!;
+    expect(headerSfBtn().disabled).toBe(false);
+    expect(cardASfBtn().disabled).toBe(false);
+
+    await clickRecordingControl("Convert to script (Session B)");
+    expect(headerSfBtn().disabled).toBe(true);
+    expect(cardASfBtn().disabled).toBe(true);
+
+    await act(async () => {
+      resolveConvB({
+        script: {
+          name: "Session B Draft",
+          protocol: "http",
+          actions: [{ name: "01 - GET /aura", type: "request", method: "GET", target: "/aura" }],
+        },
+        correlations: [],
+        warnings: [],
+      });
+    });
+    await flushPromises();
+    expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
+    expect(cardASfBtn().disabled).toBe(false);
+  });
+
 });
+
+async function openProxyTab(container: HTMLElement, label: string) {
+  const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review [role='tab']"))
+    .find((t) => t.textContent?.includes(label));
+  expect(tab, `proxy tab "${label}"`).toBeDefined();
+  await act(async () => {
+    tab!.click();
+  });
+  expect(tab!.getAttribute("aria-selected")).toBe("true");
+  const panelId = tab!.getAttribute("aria-controls");
+  if (panelId) {
+    const panel = document.getElementById(panelId);
+    expect(panel, `panel #${panelId}`).not.toBeNull();
+    expect(panel!.hidden).toBe(false);
+  }
+  return tab!;
+}
 
 function setInput(input: HTMLInputElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(

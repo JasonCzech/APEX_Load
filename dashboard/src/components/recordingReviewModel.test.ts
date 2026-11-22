@@ -9,6 +9,7 @@ import {
   formatStepThinkTime,
   isDraftAttestationRejectedError,
   isPreClaimValidationError,
+  normalizeRecordingCorrelations,
   recordedScriptSteps,
   sentenceCaseNote,
 } from './recordingReviewModel'
@@ -250,5 +251,58 @@ describe('batch error classification helpers', () => {
     }
     expect(isPreClaimValidationError(new Error('network reset'))).toBe(false)
     expect(isPreClaimValidationError(undefined)).toBe(false)
+  })
+})
+
+describe('normalizeRecordingCorrelations', () => {
+  it('handles omitted, null, and step-indexed correlation fields safely', () => {
+    expect(normalizeRecordingCorrelations(null)).toEqual([])
+    expect(normalizeRecordingCorrelations([
+      null,
+      { name: '' },
+      { name: 'auraToken', found_in_seq: 1, review_action: 'manual_review_required' },
+      { name: 'stepToken', source: 'header', extract_type: 'json', found_in_step: 3, used_in_steps: [4, 'bad', 5], pre_applied: true, sample_value: 'abc' },
+      { name: 'nullSeqs', used_in_seqs: null, reasons: ['matched', ''] },
+    ])).toEqual([
+      {
+        name: 'auraToken',
+        extractType: undefined,
+        source: undefined,
+        foundInSeq: 1,
+        usedInSeqs: [],
+        confidence: undefined,
+        ruleId: undefined,
+        reasons: [],
+        sampleValue: undefined,
+        preApplied: false,
+        reviewAction: 'manual_review_required',
+      },
+      {
+        name: 'stepToken',
+        extractType: 'json',
+        source: 'header',
+        foundInSeq: 3,
+        usedInSeqs: [4, 5],
+        confidence: undefined,
+        ruleId: undefined,
+        reasons: [],
+        sampleValue: 'abc',
+        preApplied: true,
+        reviewAction: undefined,
+      },
+      {
+        name: 'nullSeqs',
+        extractType: undefined,
+        source: undefined,
+        foundInSeq: undefined,
+        usedInSeqs: [],
+        confidence: undefined,
+        ruleId: undefined,
+        reasons: ['matched'],
+        sampleValue: undefined,
+        preApplied: false,
+        reviewAction: undefined,
+      },
+    ])
   })
 })

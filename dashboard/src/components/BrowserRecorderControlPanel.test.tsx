@@ -353,6 +353,23 @@ describe('BrowserRecorderControlPanel', () => {
     })
   }
 
+  async function openReviewTab(label: string) {
+    const tab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes(label))
+    expect(tab, `tab "${label}"`).toBeDefined()
+    await act(async () => {
+      tab!.click()
+    })
+    expect(tab!.getAttribute('aria-selected')).toBe('true')
+    const panelId = tab!.getAttribute('aria-controls')
+    if (panelId) {
+      const panel = document.getElementById(panelId)
+      expect(panel, `panel #${panelId}`).not.toBeNull()
+      expect(panel!.hidden).toBe(false)
+    }
+    return tab!
+  }
+
   async function setInputValue(input: HTMLInputElement, value: string) {
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
@@ -373,7 +390,7 @@ describe('BrowserRecorderControlPanel', () => {
     const browser = container.querySelector('[aria-label="Output 1: Browser"]')!
     const http = container.querySelector('[aria-label="Output 2: HTTP"]')!
     expect(browser.querySelector('[aria-label="Recording environment"]')!.textContent).toContain('differs')
-    expect(http.querySelector('[aria-label="Recording environment"]')!.textContent).toContain('Not applicable (HTTP output)')
+    expect(http.querySelector('[aria-label="Recording environment"]')).toBeNull()
     expect(container.textContent).not.toContain('not-rendered')
   })
 
@@ -826,8 +843,12 @@ describe('BrowserRecorderControlPanel', () => {
     expect(container.textContent).toContain('Stopped')
     expect(container.textContent).toContain('Save as script')
     expect(container.textContent).toContain('Save unverified draft')
-    // The capture-time masking warning surfaces to the user.
-    expect(container.textContent).toContain('{{env.PW}}')
+    // The capture-time masking warning surfaces in the Diagnostics panel.
+    const diagnosticsTab = await openReviewTab('Diagnostics')
+    const diagnosticsPanel = document.getElementById(diagnosticsTab.getAttribute('aria-controls')!)
+    expect(diagnosticsPanel).not.toBeNull()
+    expect(diagnosticsPanel!.hidden).toBe(false)
+    expect(diagnosticsPanel!.textContent).toContain('{{env.PW}}')
   })
 
   it('shows force finish when graceful stop is still finalizing', async () => {
@@ -949,16 +970,17 @@ describe('BrowserRecorderControlPanel', () => {
     await renderPanel({ folderId: 'browser-script-folder' })
     await clickButton('Preview conversion')
     await flushPromises()
-    expect(container.textContent).toContain('Parameterization review — Checkout Flow (1)')
+    await openReviewTab('Data & parameters')
+    expect(container.querySelector('.brp-data-panel')?.textContent).toContain('Parameterization review — Checkout Flow (1)')
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.click()
+      container.querySelector<HTMLButtonElement>('.brp-data-panel .paramize-review-header button')?.click()
       await Promise.resolve()
       await Promise.resolve()
     })
     await vi.waitFor(() => expect(apiMock.applyBrowserRecordingImportParameterization).toHaveBeenCalledTimes(1))
     await flushPromises()
-    expect(container.querySelector('.paramize-applied-badge')?.textContent).toContain('Applied 1 change')
-    expect(container.querySelector<HTMLInputElement>('.paramize-item input')?.checked).toBe(true)
+    expect(container.querySelector('.brp-data-panel .paramize-applied-badge')?.textContent).toContain('Applied 1 change')
+    expect(container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-item input')?.checked).toBe(true)
     await clickButton('Save unverified draft')
     await flushPromises()
     await vi.waitFor(() => expect(apiMock.convertBrowserRecording).toHaveBeenCalledTimes(1))
@@ -1091,7 +1113,8 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Preview conversion')
     await flushPromises()
 
-    const reviews = Array.from(container.querySelectorAll<HTMLElement>('.paramize-review'))
+    await openReviewTab('Data & parameters')
+    const reviews = Array.from(container.querySelectorAll<HTMLElement>('.brp-data-panel .paramize-review'))
     expect(reviews).toHaveLength(2)
     expect(reviews[0].textContent).toContain('Checkout')
     expect(reviews[0].textContent).toContain('order_id')
@@ -1143,8 +1166,9 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Save unverified draft')
     await flushPromises()
 
-    expect(container.textContent).toContain('Credential groups (1)')
-    expect(container.textContent).toContain('Configure later')
+    await openReviewTab('Credentials')
+    expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('Credential groups (1)')
+    expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('Configure later')
     expect(container.textContent).toContain('Save unverified draft · 1 secret to configure')
     expect(apiMock.createScript).not.toHaveBeenCalled()
 
@@ -1257,13 +1281,15 @@ describe('BrowserRecorderControlPanel', () => {
         .find(button => button.textContent?.includes('Save unverified draft'))!
       const edit = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
         .find(button => button.textContent?.includes('Save and open in Visual Editor'))!
-      const applyParameterization = container.querySelector<HTMLButtonElement>('.paramize-review-header button')!
-      const useProjectSecret = container.querySelector<HTMLInputElement>('input[id$="-project-secret"]')!
+      await openReviewTab('Data & parameters')
+      const applyParameterization = container.querySelector<HTMLButtonElement>('.brp-data-panel .paramize-review-header button')!
+      expect(applyParameterization.disabled).toBe(false)
+      await openReviewTab('Credentials')
+      const useProjectSecret = container.querySelector<HTMLInputElement>('.brp-credentials-panel input[id$="-project-secret"]')!
       expect(save.disabled).toBe(false)
       expect(edit.disabled).toBe(false)
-      expect(applyParameterization.disabled).toBe(false)
       expect(useProjectSecret.disabled).toBe(false)
-      expect(container.textContent).toContain('0 bindings need setup')
+      expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('0 bindings need setup')
 
       await act(async () => {
         vi.advanceTimersByTime(1_011)
@@ -1276,7 +1302,7 @@ describe('BrowserRecorderControlPanel', () => {
       expect(applyParameterization.disabled).toBe(true)
       expect(useProjectSecret.disabled).toBe(true)
       expect(Array.from(container.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
-        '.secret-binding-review input, .secret-binding-review button',
+        '.brp-credentials-panel .secret-binding-review input, .brp-credentials-panel .secret-binding-review button',
       )).every(control => control.disabled)).toBe(true)
       const refreshPreview = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
         .find(button => button.textContent?.includes('Preview conversion'))!
@@ -1330,10 +1356,11 @@ describe('BrowserRecorderControlPanel', () => {
     await renderPanel({ onImported })
     await clickButton('Save unverified draft')
     await flushPromises()
-    expect(container.textContent).toContain('Preserved in script')
+    await openReviewTab('Credentials')
+    expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('Preserved in script')
 
     await act(async () => {
-      container.querySelector<HTMLInputElement>('input[id$="-project-secret"]')?.click()
+      container.querySelector<HTMLInputElement>('.brp-credentials-panel input[id$="-project-secret"]')?.click()
       await Promise.resolve()
     })
     expect(container.textContent).toContain('Save unverified draft · 1 secret to configure')
@@ -1418,8 +1445,9 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Preview conversion')
     await flushPromises()
 
+    await openReviewTab('Credentials')
     const valueInput = container.querySelector<HTMLInputElement>(
-      'input[aria-label="Secret value for LOGIN_PASSWORD"]',
+      '.brp-credentials-panel input[aria-label="Secret value for LOGIN_PASSWORD"]',
     )!
     await setInputValue(valueInput, 'write-only-browser-value')
     await clickButton('Save unverified draft')
@@ -1429,11 +1457,11 @@ describe('BrowserRecorderControlPanel', () => {
       name: 'LOGIN_PASSWORD',
       value: 'write-only-browser-value',
     }])
-    expect(container.textContent).toContain(
+    expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain(
       'Project-secret values configured during this review remain in Project Secrets independently of script saving',
     )
-    expect(container.textContent).toContain('retrying this save reuses those configured values')
-    expect(container.textContent).toContain('applies to scripts, not external secret-store writes')
+    expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('retrying this save reuses those configured values')
+    expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('applies to scripts, not external secret-store writes')
     expect(container.textContent).toContain('temporary headed script-store failure')
 
     await clickButton('Save unverified draft')
@@ -1477,7 +1505,8 @@ describe('BrowserRecorderControlPanel', () => {
     await renderPanel()
     await clickButton('Preview conversion')
     await flushPromises()
-    expect(container.textContent).toContain('Credential groups (2)')
+    await openReviewTab('Credentials')
+    expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('Credential groups (2)')
     expect(container.textContent).toContain('Save unverified draft · 2 secrets to configure')
 
     await clickButton('Save unverified draft · 2 secrets to configure')
@@ -1813,8 +1842,9 @@ describe('BrowserRecorderControlPanel', () => {
     await renderPanel({ onImported })
     await clickButton('Preview conversion')
     await flushPromises()
+    await openReviewTab('Data & parameters')
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.click()
+      container.querySelector<HTMLButtonElement>('.brp-data-panel .paramize-review-header button')?.click()
       await Promise.resolve()
       await Promise.resolve()
     })
@@ -3203,6 +3233,7 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Review Salesforce HTTP draft')
     await flushPromises()
 
+    await openReviewTab('Captured steps')
     const excludeBtn = container.querySelector<HTMLButtonElement>('.brp-step-actions button[title="Exclude"]')!
     await act(async () => {
       excludeBtn.click()
@@ -3454,7 +3485,7 @@ describe('BrowserRecorderControlPanel', () => {
 
     // HTTP output card shows single-sequence summary instead of 0 init · N main · 0 teardown (R-13)
     const httpCard = container.querySelector('[aria-label="Output 2: Checkout Flow (HTTP)"]')!
-    expect(httpCard.textContent).toContain('2 main actions (HTTP scripts run in a single main sequence)')
+    expect(httpCard.textContent).toContain('2 main actions (HTTP scripts replay as a single main sequence)')
     expect(httpCard.textContent).not.toContain('0 init')
 
     // Verify output 1 — partial verification message for multi-output preview (R-13)
@@ -3555,11 +3586,13 @@ describe('BrowserRecorderControlPanel', () => {
     await flushPromises()
 
     // User toggles the parameterization checkbox without clicking Apply Selected
-    const suggestionCheckbox = container.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!
+    await openReviewTab('Data & parameters')
+    const suggestionCheckbox = container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-item input[type="checkbox"]')!
     await act(async () => { suggestionCheckbox.click() })
     expect(suggestionCheckbox.checked).toBe(true)
 
     // Verify replay first so we can test the verified-draft branch!
+    await openReviewTab('Review')
     await clickButton('Verify output 1')
     await flushPromises()
     await clickButton('Complete Replay')
@@ -3598,7 +3631,8 @@ describe('BrowserRecorderControlPanel', () => {
     // 3) Re-preview fresh unverified draft, toggle checkbox, and test Save without applying + Apply selected changes (auto-saves unverified draft)
     await clickButton('Preview conversion')
     await flushPromises()
-    const suggestionCheckbox2 = container.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!
+    await openReviewTab('Data & parameters')
+    const suggestionCheckbox2 = container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-item input[type="checkbox"]')!
     await act(async () => { suggestionCheckbox2.click() })
 
     await clickButton('Save unverified draft')
@@ -3614,7 +3648,8 @@ describe('BrowserRecorderControlPanel', () => {
     // Now preview once more, toggle checkbox, and choose Apply selected changes on unverified draft -> applies AND saves!
     await clickButton('Preview conversion')
     await flushPromises()
-    const suggestionCheckbox3 = container.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!
+    await openReviewTab('Data & parameters')
+    const suggestionCheckbox3 = container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-item input[type="checkbox"]')!
     await act(async () => { suggestionCheckbox3.click() })
     await clickButton('Save unverified draft')
     await flushPromises()
@@ -3783,7 +3818,8 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Preview conversion')
     await flushPromises()
 
-    const panels = Array.from(container.querySelectorAll<HTMLElement>('.paramize-review'))
+    await openReviewTab('Data & parameters')
+    const panels = Array.from(container.querySelectorAll<HTMLElement>('.brp-data-panel .paramize-review'))
     expect(panels).toHaveLength(2)
 
     // Toggle checkboxes on BOTH Output 0 and Output 1 without clicking individual Apply Selected buttons
@@ -4103,6 +4139,7 @@ describe('BrowserRecorderControlPanel', () => {
     expect(leave).toHaveBeenCalledTimes(1)
 
     // 2) Exclude step #1 -> advances previewReviewGeneration, unlocks #browser-recording-script-name, and marks review dirty
+    await openReviewTab('Captured steps')
     const excludeBtn = container.querySelector<HTMLButtonElement>('.brp-step-actions button[title="Exclude"]')!
     await act(async () => { excludeBtn.click() })
     await flushPromises()
@@ -4119,6 +4156,7 @@ describe('BrowserRecorderControlPanel', () => {
     // 3) Preview, verify, and save again -> locked; then promote replay selector -> unlocks and marks review dirty again!
     await clickButton('Preview conversion')
     await flushPromises()
+    await openReviewTab('Review')
     await clickButton('Verify output 1')
     await flushPromises()
     await clickButton('Save unverified draft')
@@ -4266,7 +4304,8 @@ describe('BrowserRecorderControlPanel', () => {
     // 1) Preview with credentials, click Save while applyBrowserRecordingSecretBindings is held in flight, then Discard changes!
     await clickButton('Preview conversion')
     await flushPromises()
-    expect(container.textContent).toContain('Credential groups (1)')
+    await openReviewTab('Credentials')
+    expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('Credential groups (1)')
 
     let resolveSaveBindings!: (value: unknown) => void
     apiMock.applyBrowserRecordingSecretBindings.mockImplementationOnce(
@@ -4634,7 +4673,8 @@ describe('BrowserRecorderControlPanel', () => {
 
     // (b) Discard changes while UnappliedParameterizationModal applySelected() is in flight!
     await setInputValue(container.querySelector<HTMLInputElement>('#browser-recording-script-name')!, 'Checkout Flow v2')
-    const suggestionCheckbox = container.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!
+    await openReviewTab('Data & parameters')
+    const suggestionCheckbox = container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-item input[type="checkbox"]')!
     await act(async () => { suggestionCheckbox.click() })
     expect(suggestionCheckbox.checked).toBe(true)
 
@@ -4793,9 +4833,11 @@ describe('BrowserRecorderControlPanel', () => {
       'Saved — open in Visual Editor to rename or edit',
     )
     const previewConvertSection = container.querySelector('.brp-convert')!
-    const previewParamCheckbox = previewConvertSection.querySelector<HTMLInputElement>(':scope > .paramize-review .paramize-item input[type="checkbox"]')!
+    await openReviewTab('Data & parameters')
+    const previewParamCheckbox = previewConvertSection.querySelector<HTMLInputElement>('.brp-data-panel .paramize-review .paramize-item input[type="checkbox"]')!
     expect(previewParamCheckbox.disabled).toBe(true)
-    const previewSecretReview = previewConvertSection.querySelector(':scope > .secret-binding-review')!
+    await openReviewTab('Credentials')
+    const previewSecretReview = previewConvertSection.querySelector('.brp-credentials-panel .secret-binding-review')!
     const previewSecretInputs = Array.from(previewSecretReview.querySelectorAll<HTMLInputElement>('input'))
     expect(previewSecretInputs.length).toBeGreaterThan(0)
     expect(previewSecretInputs.every(input => input.disabled)).toBe(true)
@@ -4951,7 +4993,8 @@ describe('BrowserRecorderControlPanel', () => {
     }))
 
     // Modify ParameterizationReview checkbox AFTER saving -> remains enabled for non-credential draft and prompts modal on Save!
-    const plainCheckbox = container.querySelector('.brp-convert .paramize-item input[type="checkbox"]') as HTMLInputElement
+    await openReviewTab('Data & parameters')
+    const plainCheckbox = container.querySelector('.brp-data-panel .paramize-item input[type="checkbox"]') as HTMLInputElement
     expect(plainCheckbox.disabled).toBe(false)
     await act(async () => { plainCheckbox.click() })
     expect(plainCheckbox.checked).toBe(true)
@@ -5231,7 +5274,8 @@ describe('BrowserRecorderControlPanel', () => {
     expect(JSON.stringify(apiMock.commitGenericImportBatch.mock.calls[1][0])).toBe(previewCall0)
 
     // Attempt 3: switch remaining reqPreserved to Use project secret -> calls attest #2 and mints fresh previewOp2!
-    const previewSecretReview = container.querySelector<HTMLElement>('.brp-convert > .secret-binding-review')!
+    await openReviewTab('Credentials')
+    const previewSecretReview = container.querySelector<HTMLElement>('.brp-credentials-panel .secret-binding-review')!
     const useProjectSecretRadio = Array.from(previewSecretReview.querySelectorAll<HTMLInputElement>('input[type="radio"]'))
       .find(radio => radio.id.endsWith('-project-secret'))!
     await act(async () => { useProjectSecretRadio.click() })
@@ -5253,6 +5297,7 @@ describe('BrowserRecorderControlPanel', () => {
         scripts: [{ id: 'stored-mixed-sf', name: 'Checkout Salesforce HTTP', protocol: 'http', version: '1' }],
       })
 
+    await openReviewTab('Salesforce HTTP draft')
     await clickButton('Save Salesforce HTTP')
     await flushPromises()
     const sfOp1 = apiMock.commitGenericImportBatch.mock.calls[0][0].operation_id
@@ -5325,7 +5370,8 @@ describe('BrowserRecorderControlPanel', () => {
     expect(nameInput().disabled).toBe(true)
     expect(container.querySelector('[data-testid="browser-script-name-locked-note"]')).not.toBeNull()
 
-    const paramCheckbox = container.querySelector<HTMLInputElement>('.brp-convert > .paramize-review .paramize-item input[type="checkbox"]')!
+    await openReviewTab('Data & parameters')
+    const paramCheckbox = container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-review .paramize-item input[type="checkbox"]')!
     await act(async () => { paramCheckbox.click() })
     await clickButton('Apply Selected (1)')
     await flushPromises()
@@ -5420,8 +5466,9 @@ describe('BrowserRecorderControlPanel', () => {
     ])
 
     // Attempt 3: switch remaining ctrl-req-preserved to Use project secret -> merges BOTH bindings!
+    await openReviewTab('Credentials')
     const useProjectSecretRadio = Array.from(
-      container.querySelectorAll<HTMLInputElement>('.brp-convert > .secret-binding-review input[type="radio"]'),
+      container.querySelectorAll<HTMLInputElement>('.brp-credentials-panel .secret-binding-review input[type="radio"]'),
     ).find(radio => radio.id.endsWith('-project-secret'))!
     await act(async () => { useProjectSecretRadio.click() })
     await flushPromises()
@@ -5912,7 +5959,8 @@ describe('BrowserRecorderControlPanel', () => {
     // Output 1 verification MUST be invalidated immediately because script 0 mutated
     expect(output1Status()).toBe('Unverified draft')
     // Preview published script 0's stripped requirements -> only req1 ('HTTP token') remains in SecretBindingReview
-    const secretReview = container.querySelector<HTMLElement>('.brp-convert > .secret-binding-review')!
+    await openReviewTab('Credentials')
+    const secretReview = container.querySelector<HTMLElement>('.brp-credentials-panel .secret-binding-review')!
     expect(secretReview.textContent).toContain('HTTP token')
     expect(secretReview.textContent).not.toContain('Browser password')
 
@@ -6054,9 +6102,10 @@ describe('BrowserRecorderControlPanel', () => {
     expect(output1Status()).toBe('Verification passed for this conversion')
 
     // Switch script 0's preserved req0 ('Browser API key') to Use project secret
+    await openReviewTab('Credentials')
     const selectProjectSecretForBrowserKey = async () => {
       const item = Array.from(
-        container.querySelectorAll<HTMLElement>('.brp-convert > .secret-binding-review .secret-binding-review-item'),
+        container.querySelectorAll<HTMLElement>('.brp-credentials-panel .secret-binding-review .secret-binding-review-item'),
       ).find(el => el.textContent?.includes('Browser API key'))!
       const radio = Array.from(item.querySelectorAll<HTMLInputElement>('input[type="radio"]'))
         .find(input => input.id.endsWith('-project-secret'))!
@@ -6097,7 +6146,8 @@ describe('BrowserRecorderControlPanel', () => {
     expect(output1Status()).toBe('Unverified draft')
     expect(apiMock.convertBrowserRecording).not.toHaveBeenCalled()
     // Preview published script 0 bound + stripped req0Preserved -> no ghost/duplicate req0 in UI
-    const secretReviewAfter500 = container.querySelector<HTMLElement>('.brp-convert > .secret-binding-review')!
+    await openReviewTab('Credentials')
+    const secretReviewAfter500 = container.querySelector<HTMLElement>('.brp-credentials-panel .secret-binding-review')!
     expect(secretReviewAfter500.textContent).not.toContain('Browser API key')
     expect(secretReviewAfter500.textContent).toContain('HTTP bearer')
 
@@ -6237,8 +6287,9 @@ describe('BrowserRecorderControlPanel', () => {
     await flushPromises()
 
     // Before Save Attempt 1: flip req1Preserved ('HTTP API key') to Use project secret and set CUSTOM_HTTP_TOKEN
+    await openReviewTab('Credentials')
     const httpItem = () => Array.from(
-      container.querySelectorAll<HTMLElement>('.brp-convert > .secret-binding-review .secret-binding-review-item'),
+      container.querySelectorAll<HTMLElement>('.brp-credentials-panel .secret-binding-review .secret-binding-review-item'),
     ).find(el => el.textContent?.includes('HTTP API key'))!
     const httpProjectSecretRadio = Array.from(httpItem().querySelectorAll<HTMLInputElement>('input[type="radio"]'))
       .find(r => r.id.endsWith('-project-secret'))!
@@ -6405,7 +6456,8 @@ describe('BrowserRecorderControlPanel', () => {
       await flushPromises()
 
       // publishPreview MUST still have published script 0's stripped dualReq0 + rotated dual-tok-v2!
-      const secretReview = container.querySelector<HTMLElement>('.brp-convert > .secret-binding-review')!
+      await openReviewTab('Credentials')
+      const secretReview = container.querySelector<HTMLElement>('.brp-credentials-panel .secret-binding-review')!
       expect(secretReview.textContent).not.toContain('Dual browser password')
       expect(secretReview.textContent).toContain('Dual HTTP token')
     } finally {
@@ -6742,7 +6794,8 @@ describe('BrowserRecorderControlPanel', () => {
       await clickButton('Preview conversion')
       await flushPromises()
 
-      const paramCheckbox = container.querySelector<HTMLInputElement>('.brp-convert > .paramize-review .paramize-item input[type="checkbox"]')!
+      await openReviewTab('Data & parameters')
+      const paramCheckbox = container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-review .paramize-item input[type="checkbox"]')!
       await act(async () => { paramCheckbox.click() })
       await clickButton('Apply Selected (1)')
       await flushPromises()
@@ -6876,8 +6929,9 @@ describe('BrowserRecorderControlPanel', () => {
       await clickButton('Preview conversion')
       await flushPromises()
 
+      await openReviewTab('Data & parameters')
       const previewParamCheckbox = container.querySelector<HTMLInputElement>(
-        '.brp-convert > .paramize-review .paramize-item input[type="checkbox"]',
+        '.brp-data-panel .paramize-review .paramize-item input[type="checkbox"]',
       )!
       await act(async () => { previewParamCheckbox.click() })
       await clickButton('Apply Selected (1)')
@@ -7254,7 +7308,8 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Complete Replay')
     await flushPromises()
 
-    const panels = Array.from(container.querySelectorAll<HTMLElement>('.paramize-review'))
+    await openReviewTab('Data & parameters')
+    const panels = Array.from(container.querySelectorAll<HTMLElement>('.brp-data-panel .paramize-review'))
     expect(panels).toHaveLength(2)
     await act(async () => {
       panels[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
@@ -7356,11 +7411,12 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Preview conversion')
     await flushPromises()
 
-    const suggestionCheckbox = container.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!
+    await openReviewTab('Data & parameters')
+    const suggestionCheckbox = container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-item input[type="checkbox"]')!
     await act(async () => suggestionCheckbox.click())
 
     await act(async () => {
-      Array.from(container.querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.brp-data-panel .paramize-review-header button'))
         .find(b => b.textContent?.includes('Apply Selected'))!
         .click()
     })
@@ -7476,15 +7532,18 @@ describe('BrowserRecorderControlPanel', () => {
     const dismissBtn = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find(b => b.textContent?.trim() === 'Dismiss')!
 
-    const paramPanels = () => Array.from(container.querySelectorAll<HTMLElement>('.paramize-review'))
-    expect(paramPanels()).toHaveLength(2)
+    const previewParamPanel = () => container.querySelector<HTMLElement>('.brp-data-panel .paramize-review')!
+    const sfParamPanel = () => container.querySelector<HTMLElement>('.brp-preview-summary .paramize-review')!
+    expect(previewParamPanel()).not.toBeNull()
+    expect(sfParamPanel()).not.toBeNull()
 
     // 1) Start preview parameterization apply -> Preview conversion, Review Salesforce HTTP draft, and Dismiss are all disabled!
+    await openReviewTab('Data & parameters')
     await act(async () => {
-      paramPanels()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+      previewParamPanel().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
     })
     await act(async () => {
-      Array.from(paramPanels()[0]!.querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
+      Array.from(previewParamPanel().querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
         .find(b => b.textContent?.includes('Apply Selected'))!
         .click()
     })
@@ -7509,11 +7568,12 @@ describe('BrowserRecorderControlPanel', () => {
     expect(dismissBtn().disabled).toBe(false)
 
     // 2) Start Salesforce parameterization apply -> Review Salesforce HTTP draft and Dismiss are disabled!
+    await openReviewTab('Salesforce HTTP draft')
     await act(async () => {
-      paramPanels()[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+      sfParamPanel().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
     })
     await act(async () => {
-      Array.from(paramPanels()[1]!.querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
+      Array.from(sfParamPanel().querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
         .find(b => b.textContent?.includes('Apply Selected'))!
         .click()
     })
@@ -7540,7 +7600,8 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Preview conversion')
     await flushPromises()
 
-    expect(paramPanels()[0]!.textContent).toContain('Applied 1 change(s)')
+    await openReviewTab('Data & parameters')
+    expect(previewParamPanel().textContent).toContain('Applied 1 change(s)')
     expect(previewBtn().disabled).toBe(false)
   })
 
@@ -7645,33 +7706,37 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Review Salesforce HTTP draft')
     await flushPromises()
 
-    const paramPanels = () => Array.from(container.querySelectorAll<HTMLElement>('.paramize-review'))
-    expect(paramPanels()).toHaveLength(2)
+    const previewParamPanel = () => container.querySelector<HTMLElement>('.brp-data-panel .paramize-review')!
+    const sfParamPanel = () => container.querySelector<HTMLElement>('.brp-preview-summary .paramize-review')!
+    expect(previewParamPanel()).not.toBeNull()
+    expect(sfParamPanel()).not.toBeNull()
 
+    await openReviewTab('Data & parameters')
     await act(async () => {
-      paramPanels()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+      previewParamPanel().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
     })
     await act(async () => {
-      Array.from(paramPanels()[0]!.querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
+      Array.from(previewParamPanel().querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
         .find(b => b.textContent?.includes('Apply Selected'))!
         .click()
     })
     await flushPromises()
+    expect(previewParamPanel().textContent).toContain('Applied 1 change(s)')
 
+    await openReviewTab('Salesforce HTTP draft')
     await act(async () => {
-      paramPanels()[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+      sfParamPanel().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
     })
     await act(async () => {
-      Array.from(paramPanels()[1]!.querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
+      Array.from(sfParamPanel().querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
         .find(b => b.textContent?.includes('Apply Selected'))!
         .click()
     })
     await flushPromises()
-
-    expect(paramPanels()[0]!.textContent).toContain('Applied 1 change(s)')
-    expect(paramPanels()[1]!.textContent).toContain('Applied 1 change(s)')
+    expect(sfParamPanel().textContent).toContain('Applied 1 change(s)')
 
     // Verify Preview Output 1 -> "Save verified draft"
+    await openReviewTab('Review')
     await clickButton('Verify output 1')
     await flushPromises()
     await clickButton('Complete Replay')
@@ -7686,6 +7751,7 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Save verified draft')
     await flushPromises()
     await flushPromises()
+    await openReviewTab('Salesforce HTTP draft')
     await clickButton('Save Salesforce HTTP script')
     await flushPromises()
     await flushPromises()
@@ -7708,8 +7774,10 @@ describe('BrowserRecorderControlPanel', () => {
 
     // Verification ("Save verified draft"), BOTH "Applied 1 change(s)", script-name lock, and BOTH uncertain operation_ids MUST remain intact!
     expect(container.textContent).toContain('Save verified draft')
-    expect(paramPanels()[0]!.textContent).toContain('Applied 1 change(s)')
-    expect(paramPanels()[1]!.textContent).toContain('Applied 1 change(s)')
+    await openReviewTab('Data & parameters')
+    expect(previewParamPanel().textContent).toContain('Applied 1 change(s)')
+    await openReviewTab('Salesforce HTTP draft')
+    expect(sfParamPanel().textContent).toContain('Applied 1 change(s)')
     expect(container.querySelector<HTMLInputElement>('#browser-recording-script-name')!.disabled).toBe(true)
 
     apiMock.commitGenericImportBatch.mockClear()
@@ -7733,6 +7801,7 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Save verified draft')
     await flushPromises()
     await flushPromises()
+    await openReviewTab('Salesforce HTTP draft')
     await clickButton('Save Salesforce HTTP script')
     await flushPromises()
     await flushPromises()
@@ -7792,6 +7861,7 @@ describe('BrowserRecorderControlPanel', () => {
     await clickButton('Save unverified draft')
     await flushPromises()
     await flushPromises()
+    await openReviewTab('Salesforce HTTP draft')
     await clickButton('Save Salesforce HTTP script')
     await flushPromises()
     await flushPromises()
@@ -7813,9 +7883,14 @@ describe('BrowserRecorderControlPanel', () => {
 
     // Credential lock note, disabled SecretBindingReview inputs, clean navigation guard, and cached saved-record reuse MUST all survive!
     expect(container.querySelector('[data-testid="browser-script-name-locked-note"]')?.textContent).toContain('Saved — open in Visual Editor')
-    const secretRadios = Array.from(container.querySelectorAll<HTMLInputElement>('.secret-binding-review input[type="radio"]'))
-    expect(secretRadios.length).toBeGreaterThan(0)
-    expect(secretRadios.every(r => r.disabled)).toBe(true)
+    await openReviewTab('Credentials')
+    const previewSecretRadios = Array.from(container.querySelectorAll<HTMLInputElement>('.brp-credentials-panel .secret-binding-review input[type="radio"]'))
+    expect(previewSecretRadios.length).toBeGreaterThan(0)
+    expect(previewSecretRadios.every(r => r.disabled)).toBe(true)
+    await openReviewTab('Salesforce HTTP draft')
+    const sfSecretRadios = Array.from(container.querySelectorAll<HTMLInputElement>('.brp-preview-summary .secret-binding-review input[type="radio"]'))
+    expect(sfSecretRadios.length).toBeGreaterThan(0)
+    expect(sfSecretRadios.every(r => r.disabled)).toBe(true)
 
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="r17-leave"]')!.click()
@@ -8216,6 +8291,128 @@ describe('BrowserRecorderControlPanel', () => {
     // Returning from ScriptEditor (hidden={false}) restores dirty guard for the un-persisted review draft
     await renderTree(false)
     expect(guardRunner!.hasDirtyGuard()).toBe(true)
+  })
+
+  it('provides Slice 5 container review workspace: standalone review width, initial steps tab with history, section filter, one-shot auto-switch, HTTP single-sequence copy, and credential jump', async () => {
+    apiMock.getBrowserRecording.mockResolvedValueOnce({ session: recordingSession })
+    await renderPanel({ standalone: true })
+    const panel = () => container.querySelector<HTMLElement>('[data-testid="browser-recorder-panel"]')!
+    expect(panel().className).toContain('brp-standalone')
+    expect(panel().className).not.toContain('brp-standalone-review')
+
+    const sectionalStopped = {
+      ...salesforceStoppedSession,
+      id: 'brec-sf-s5',
+      steps: [
+        { seq: 1, kind: 'navigate', url: 'https://acme.my.salesforce.com/login', section: 'init', timestamp: '2026-05-12T20:00:01Z' },
+        { seq: 2, kind: 'click', title: 'Open case', section: 'actions', timestamp: '2026-05-12T20:00:02Z', url: 'https://acme.my.salesforce.com/case' },
+        { seq: 3, kind: 'click', title: 'Sign out', section: 'teardown', timestamp: '2026-05-12T20:00:03Z', url: 'https://acme.my.salesforce.com/logout' },
+      ],
+      step_count: 3,
+    }
+    sessionStorage.setItem('browser-verification-history:api:http://controller.test:brec-sf-s5', JSON.stringify(['rpl-prev']))
+    apiMock.getBrowserRecording.mockResolvedValue({ session: sectionalStopped })
+    await renderPanel({ standalone: true, sessionId: 'brec-sf-s5' })
+    expect(panel().className).toContain('brp-standalone-review')
+
+    // Starts on Captured steps before preview AND Previous recording verification is immediately visible without switching tabs.
+    const tabs = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    const tabByLabel = (label: string) => tabs().find(t => t.textContent?.includes(label))!
+    expect(tabByLabel('Captured steps').getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('.brp-verification-history')?.textContent).toContain('Previous recording verification')
+
+    // Section filter filters steps by init / actions / teardown.
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.brp-step-section-filter button'))
+        .find(b => b.textContent === 'Init')!.click()
+    })
+    expect(Array.from(container.querySelectorAll('.brp-step')).map(el => el.textContent)).toHaveLength(1)
+    expect(container.querySelector('.brp-step')!.textContent).toContain('#1')
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.brp-step-section-filter button'))
+        .find(b => b.textContent === 'All sections')!.click()
+    })
+    expect(container.querySelectorAll('.brp-step')).toHaveLength(3)
+
+    // Single .btn-primary before preview is Preview conversion; preview switches ONCE to Review.
+    expect(container.querySelectorAll('.rec-review-header .btn-primary')).toHaveLength(1)
+    expect(container.querySelector('.rec-review-header .btn-primary')!.textContent).toBe('Preview conversion')
+
+    const browserScript = { name: 'Checkout Flow', protocol: 'browser' as const, actions: [{ name: 'Open', type: 'navigate', target: '/' }] }
+    const httpScript = { name: 'Checkout Flow (HTTP)', protocol: 'http' as const, actions: [{ name: 'GET /case', type: 'request', method: 'GET', target: '/case' }] }
+    apiMock.previewBrowserRecordingConversion.mockResolvedValueOnce({
+      script: browserScript,
+      scripts: [browserScript, httpScript],
+      http_script: httpScript,
+      warnings: [],
+      stats: {},
+      correlations: [{ name: 'csrf', found_in_seq: 1, used_in_seqs: [2], pre_applied: true }],
+      secret_binding_requirements: [{
+        id: 'req-jump',
+        kind: 'password',
+        path: '/actions/0/value',
+        label: 'Login password',
+        suggested_name: 'SF_PASSWORD',
+        required: true,
+        script_index: 0,
+      }],
+    })
+
+    await clickButton('Preview conversion')
+    await flushPromises()
+
+    expect(tabByLabel('Review').getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelectorAll('.rec-review-header .btn-primary')).toHaveLength(1)
+    expect(container.querySelector('.rec-review-header .btn-primary')!.textContent).toContain('Save unverified draft')
+    const httpCard = container.querySelector('[aria-label="Output 2: Checkout Flow (HTTP)"]')!
+    expect(httpCard.querySelector('[aria-label="Recording environment"]')).toBeNull()
+    expect(httpCard.textContent).toContain('1 main actions (HTTP scripts replay as a single main sequence)')
+    await openReviewTab('Data & parameters')
+    expect(container.querySelector('.brp-data-panel')?.textContent).toContain('Auto-applied')
+
+    // Edit secret on Credentials tab, return manually to Captured steps (un-overridden), then verify blocking jump returns to Credentials and focuses tab.
+    await openReviewTab('Credentials')
+    const credInput = container.querySelector<HTMLInputElement>('.brp-credentials-panel .secret-binding-review input[type="text"]')!
+    await setInputValue(credInput, 'INVALID/NAME')
+    await openReviewTab('Captured steps')
+    const jumpBtn = container.querySelector<HTMLButtonElement>('.rec-review-blocking-jump')!
+    expect(jumpBtn).not.toBeNull()
+    await act(async () => jumpBtn.click())
+    expect(tabByLabel('Credentials').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tabByLabel('Credentials'))
+
+    // Salesforce HTTP draft switches ONCE to Salesforce HTTP draft tab.
+    await clickButton('Review Salesforce HTTP draft')
+    await flushPromises()
+    expect(tabByLabel('Salesforce HTTP draft').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('keeps Diagnostics badge count strictly consistent with session errors and preview-only warnings rendered in the panel', async () => {
+    const failedWithDiagnostics = {
+      ...salesforceStoppedSession,
+      id: 'brec-diag-consistency',
+      status: 'failed' as const,
+      error: 'Browser exited unexpectedly',
+      warnings: ['Session warning one'],
+      annotations: [],
+      annotation_count: 0,
+      websocket_count: 0,
+    }
+    apiMock.getBrowserRecording.mockResolvedValue({ session: failedWithDiagnostics })
+    await renderPanel({ sessionId: 'brec-diag-consistency' })
+
+    const diagTab = await openReviewTab('Diagnostics')
+    // session.error (1) + session.warnings (1) = 2
+    expect(diagTab.textContent).toContain('2')
+    const diagTabPanel = document.getElementById(diagTab.getAttribute('aria-controls')!)
+    expect(diagTabPanel).not.toBeNull()
+    expect(diagTabPanel!.hidden).toBe(false)
+    const diagPanel = diagTabPanel!.querySelector<HTMLElement>('.brp-diagnostics-panel')!
+    expect(diagPanel.textContent).toContain('Session error')
+    expect(diagPanel.textContent).toContain('Browser exited unexpectedly')
+    expect(diagPanel.textContent).toContain('Session warning one')
+    expect(diagPanel.textContent).not.toContain('No console errors')
   })
 
 })
