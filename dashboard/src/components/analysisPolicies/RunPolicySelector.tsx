@@ -35,9 +35,9 @@ export default function RunPolicySelector({ projectId, value, onChange, disabled
     <div className="run-policy-selector-body">
     <p>Use project defaults at start, or choose an exact revision for this run. Later policy edits do not change a selected revision. A deleted or unavailable selection prevents the run from starting.</p>
     {!projectId ? <p>Choose a project to select policies.</p> : open && !current?.error && !records ? <LoadingState what="analysis policies" inline /> : null}
-    {current?.error && <p role="alert">{current.error} <button type="button" onClick={() => setRetry(count => count + 1)}>Retry</button></p>}
+    {current?.error && <p role="alert" className="settings-error-inline">{current.error} <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRetry(count => count + 1)}>Retry</button></p>}
     {records?.length === 0 && <EmptyState title="No analysis policies yet." hint="Create a browser or journey policy in Settings to select a revision. This run can use the project defaults." compact />}
-    {runPolicySelectionProblem(value) && <p role="alert">{runPolicySelectionProblem(value)}</p>}
+    {runPolicySelectionProblem(value) && <p role="alert" className="settings-error-inline">{runPolicySelectionProblem(value)}</p>}
     {kinds.map(item => {
       const selection = value?.[item.key]
       const policies = records?.filter(record => record.kind === item.kind) ?? []
@@ -45,7 +45,7 @@ export default function RunPolicySelector({ projectId, value, onChange, disabled
       const unavailable = selection && records && !chosen
       return <fieldset key={item.key} disabled={disabled || !records || Boolean(current?.error)}>
         <label htmlFor={`${id}-${item.key}`}>{item.label}</label>
-        <select className="settings-input" id={`${id}-${item.key}`} value={selection?.id ?? ''} onChange={event => {
+        <select className="settings-select" id={`${id}-${item.key}`} value={selection?.id ?? ''} onChange={event => {
           const next = { ...value }
           const selected = policies.find(record => record.id === event.target.value)
           if (selected) next[item.key] = { id: selected.id, revision: selected.revision }

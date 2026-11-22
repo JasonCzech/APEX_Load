@@ -9,7 +9,7 @@ export default function ElasticInspectionResult({ operation, onCancel }: { opera
   const health = elasticCapabilityHealth(result?.capabilities)
   return <section className="elastic-evidence" aria-label="Elastic inspection result"><h4>Elastic inspection · {operation.kind}</h4>
     <p role="status">{operation.status} · connection revision {operation.connection_revision}{operation.message ? ` · ${operation.message}` : ''}</p>
-    {['pending', 'queued', 'running'].includes(operation.status) && onCancel && <button type="button" onClick={onCancel}>Cancel Elastic inspection</button>}
+    {['pending', 'queued', 'running'].includes(operation.status) && onCancel && <button type="button" className="btn btn-secondary btn-sm" onClick={onCancel}>Cancel Elastic inspection</button>}
     {result?.capabilities && <p>Detected {result.capabilities.product} {result.capabilities.version || ''}{result.capabilities.serverless ? ' · serverless' : ''}. ES|QL: {result.capabilities.esql ? 'supported' : 'unavailable'}.</p>}
     {health && <ul>{Object.entries(health).map(([name, capability]) => <li key={name}>{name}: {capability.status}</li>)}</ul>}
     {(result?.truncated || Object.values(preview?.coverage || {}).some(capability => capability.truncated)) && <p role="status">The preview was bounded or truncated. Inspect coverage before treating the returned records or metrics as complete.</p>}

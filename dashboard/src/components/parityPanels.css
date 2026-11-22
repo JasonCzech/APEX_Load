@@ -421,6 +421,31 @@
 .pp-entry > input:not([type]) {
   min-width: 0;
 }
+.pp-entry.pp-selector-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.pp-entry.pp-toleration-row {
+  grid-template-columns: minmax(0, 1.2fr) minmax(110px, 0.8fr) minmax(0, 1.2fr) minmax(130px, 0.9fr) auto;
+}
+.pp-entry.pp-selector-row > input,
+.pp-entry.pp-toleration-row > input,
+.pp-entry.pp-toleration-row > select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary, var(--bg-secondary));
+  color: var(--text-primary);
+  padding: 7px 10px;
+  font-size: 13px;
+  outline: none;
+}
+.pp-entry.pp-selector-row > input:focus,
+.pp-entry.pp-toleration-row > input:focus,
+.pp-entry.pp-toleration-row > select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft, rgba(var(--accent-rgb), 0.25));
+}
 .pp-entry-order {
   display: inline-flex;
   gap: 2px;
@@ -430,7 +455,41 @@
   display: none;
 }
 /* The form's full-width input rule is for text fields, not this checkbox. */
-.pp-field .pp-entry-enabled input[type='checkbox'] {
+.pp-field .pp-entry-enabled input[type='checkbox'],
+.pp-field.pp-entry-enabled input[type='checkbox'] {
+  width: auto;
+  padding: 0;
+}
+.pp-field.pp-entry-enabled {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.pp-checkbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 0;
+}
+.pp-checkbox-group > legend {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.04em);
+  color: var(--text-secondary);
+}
+.pp-checkbox-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.pp-checkbox-option input[type='checkbox'] {
   width: auto;
   padding: 0;
 }
@@ -441,8 +500,16 @@
   .pp-entry {
     grid-template-columns: 28px minmax(0, 1fr);
   }
+  .pp-entry.pp-selector-row,
+  .pp-entry.pp-toleration-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .pp-entry > :not(.pp-entry-index) {
     grid-column: 2;
+  }
+  .pp-entry.pp-selector-row > *,
+  .pp-entry.pp-toleration-row > * {
+    grid-column: auto;
   }
   .pp-entry-order {
     justify-content: flex-start;

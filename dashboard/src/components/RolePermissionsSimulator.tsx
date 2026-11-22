@@ -11,6 +11,7 @@ import type {
 } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import { formatGrantSource } from './settingsPageFormatters'
+import LoadingState from './ux/LoadingState'
 
 export interface RolePermissionsSimulatorProps {
   projects: Project[]
@@ -251,13 +252,14 @@ export default function RolePermissionsSimulator({
             )}
 
             {directoryLoading && (
-              <p role="status">
-                {principal.type === 'user' ? 'Loading user choices…' : 'Loading service-account choices…'}
-              </p>
+              <LoadingState
+                inline
+                what={principal.type === 'user' ? 'user choices' : 'service-account choices'}
+              />
             )}
             {directoryError && (
-              <p role="alert">
-                {directoryError}{' '}
+              <div className="settings-inline-actions" role="alert">
+                <span className="settings-error-inline">{directoryError}</span>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -265,7 +267,7 @@ export default function RolePermissionsSimulator({
                 >
                   {principal.type === 'user' ? 'Retry user search' : 'Retry service accounts'}
                 </button>
-              </p>
+              </div>
             )}
 
             <div className="access-form-grid">

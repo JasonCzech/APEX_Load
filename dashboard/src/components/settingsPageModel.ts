@@ -601,6 +601,8 @@ const CAPACITY_DRAFT_FIELDS: Record<string, { label: string; section: SettingsSe
   'general.max_concurrent_tests': { label: 'Max concurrent tests', section: 'general', subsection: 'platform' },
   'general.metrics_interval_seconds': { label: 'Metrics Interval (seconds)', section: 'general', subsection: 'platform' },
   'general.usage_snapshot_interval_seconds': { label: 'Usage Snapshot Cadence (seconds)', section: 'general', subsection: 'platform' },
+  'auth.session_max_age_seconds': { label: 'Session lifetime (seconds)', section: 'general', subsection: 'authentication' },
+  'auth.graph_sync_interval_seconds': { label: 'Graph refresh interval (seconds)', section: 'general', subsection: 'authentication' },
   'capacity_planning.headroom_pct': { label: 'Headroom (%)', section: 'capacity', subsection: 'generator' },
   'capacity_planning.generator.cpu_cores': { label: 'Generator CPU (cores)', section: 'capacity', subsection: 'generator' },
   'capacity_planning.generator.memory_mb': { label: 'Generator memory (MB)', section: 'capacity', subsection: 'generator' },
@@ -896,6 +898,10 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
       }
       if (settings.auth.graph_enabled && !canonicalEntraGUID(settings.auth.graph_client_id)) {
         push('general', 'authentication', 'auth.graph_client_id', 'Enter the Graph application client GUID.')
+      }
+      const graphSyncInterval = settings.auth.graph_sync_interval_seconds ?? 1800
+      if (!Number.isInteger(graphSyncInterval) || (graphSyncInterval !== 0 && (graphSyncInterval < 300 || graphSyncInterval > 7200))) {
+        push('general', 'authentication', 'auth.graph_sync_interval_seconds', 'Graph refresh interval must be 0 to disable or an integer between 300 and 7200 seconds.')
       }
     }
     // Each URL error names its field, so it is shown on (and announced for) that input.

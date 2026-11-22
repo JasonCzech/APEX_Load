@@ -119,10 +119,18 @@ describe('AIAgentIntegrationPanel', () => {
       )
     })
 
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
     const removeBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Remove key')) as HTMLButtonElement
     await act(async () => {
       removeBtn.click()
     })
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(mocks.deleteAIAgentCredentials).not.toHaveBeenCalled()
+
+    await act(async () => {
+      removeBtn.click()
+    })
+    confirmSpy.mockRestore()
     expect(mocks.deleteAIAgentCredentials).toHaveBeenCalledTimes(1)
     expect(onCredentialsChanged).toHaveBeenCalledWith(false)
   })

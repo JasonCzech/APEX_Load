@@ -13,6 +13,18 @@ import { elasticCapabilityHealth, elasticConnectionVerified, safeElasticDashboar
 import { useElasticInspection } from './useElasticInspection'
 import ElasticInspectionResult from './ElasticInspectionResult'
 import { request } from '../hooks/apiClient'
+import './CaptureConnections.css'
+
+const ELK_COMPONENT_LABELS = { kibana: 'Kibana', logstash: 'Logstash' } as const
+const ELK_AUTH_LABELS: Record<string, string> = { api_key: 'API key', basic: 'Basic auth', bearer: 'Bearer token', mtls: 'mTLS' }
+const ELK_LIMIT_LABELS: Record<'timeout_seconds' | 'requests_per_minute' | 'max_response_bytes' | 'max_points' | 'max_evidence' | 'max_series', string> = {
+  timeout_seconds: 'Timeout (seconds)',
+  requests_per_minute: 'Requests per minute',
+  max_response_bytes: 'Max response bytes',
+  max_points: 'Max points',
+  max_evidence: 'Max evidence',
+  max_series: 'Max series',
+}
 
 // canView says the session may list the project's connections (its editors
 // and administrators); others are not asked for a list the controller refuses.
@@ -60,6 +72,7 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
   const [connections, setConnections] = useState<ELKConnection[]>([])
   const [editing, setEditing] = useState<ELKConnection | null>(null)
   const [draft, setDraft] = useState<ELKConnectionInput>(emptyDraft)
+  const [cidrDrafts, setCidrDrafts] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -74,7 +87,7 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const missing = elkMissing(draft, editing)
   const canEnable = elkCanEnable(draft, editing)
-  const resetDraft = () => { setEditing(null); setDraft(emptyDraft()); setEditorOpen(false) }
+  const resetDraft = () => { setEditing(null); setDraft(emptyDraft()); setCidrDrafts({}); setEditorOpen(false) }
 
   const load = useCallback(async () => {
     if (!projectId || !canView) { setConnections([]); setError(''); setLoading(false); return }
@@ -154,7 +167,7 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
         {canManage && connection.capabilities && <p>{connection.capabilities.product} {connection.capabilities.version || ''}{connection.capabilities.serverless ? ' · serverless' : ''}</p>}
         {canManage && elasticConnectionVerified(connection) && safeElasticDashboardsLink(connection.config?.dashboards_url) && <a href={safeElasticDashboardsLink(connection.config?.dashboards_url)} target="_blank" rel="noopener noreferrer">Open approved Kibana / OpenSearch Dashboards</a>}</div>
       {canManage && !summaryOnly && <div className="capture-actions">
-        <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen} onClick={() => { setEditing(connection); setDraft(draftFrom(connection)); setEditorOpen(true); setNotice('') }}>Edit</button>
+        <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen} onClick={() => { setEditing(connection); setDraft(draftFrom(connection)); setCidrDrafts({}); setEditorOpen(true); setNotice('') }}>Edit</button>
         <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen || elkMissing(draftFrom(connection), connection).length > 0} onClick={async () => {
           setBusy(true); setError('')
           let failure = ''
@@ -164,10 +177,10 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
         }}>Test saved connection</button>
         <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen || inspection.busy || !connection.revision} onClick={() => void inspection.start(connection.id, { kind: 'discover_indices', expected_revision: connection.revision, limit: 100 })}>Discover indices</button>
         <button className="btn btn-danger btn-sm" type="button" disabled={busy || editorOpen} onClick={() => setDeleting(connection.id)}>Delete</button>
-        {deleting === connection.id && <div role="group" aria-label="Confirm connection deletion"><p>Delete {connection.name}? It will no longer be available for new tests. Existing run snapshots are unchanged.</p><button type="button" className="btn btn-danger" disabled={busy} onClick={async () => { setBusy(true); try { await api.deleteELKConnection(projectId, connection.id); if (!mounted.current) return; setDeleting(null); if (editing?.id === connection.id) resetDraft(); await load() } catch (err) { setError(getErrorMessage(err, 'Delete failed')) } finally { setBusy(false) } }}>Confirm delete</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setDeleting(null)}>Keep connection</button></div>}
+        {deleting === connection.id && <div role="group" aria-label="Confirm connection deletion"><p>Delete {connection.name}? It will no longer be available for new tests. Existing run snapshots are unchanged.</p><button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={async () => { setBusy(true); try { await api.deleteELKConnection(projectId, connection.id); if (!mounted.current) return; setDeleting(null); if (editing?.id === connection.id) resetDraft(); await load() } catch (err) { setError(getErrorMessage(err, 'Delete failed')) } finally { setBusy(false) } }}>Confirm delete</button><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setDeleting(null)}>Keep connection</button></div>}
       </div>}
     </div>)}
-    {inspection.error && <p role="alert">{inspection.error}</p>}
+    {inspection.error && <p className="form-error" role="alert">{inspection.error}</p>}
     <ElasticInspectionResult operation={inspection.operation} onCancel={() => void inspection.cancel()} />
     {summaryOnly && canManage && <a className="btn btn-secondary" href={settingsHref('elk-capture', currentHash)}>Manage Elastic connections</a>}
     {canManage && !summaryOnly && !editorOpen && <button type="button" className="btn btn-primary" onClick={() => { resetDraft(); setEditorOpen(true); setNotice('') }}>Add ELK connection</button>}
@@ -185,21 +198,22 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
         {draft.auth_type === 'basic' && <><label><span>Username project-secret reference</span><input type="text" autoComplete="off" spellCheck={false} value={draft.username_secret_name || ''} onChange={e => setDraft({ ...draft, username_secret_name: e.target.value })} /></label><label><span>Password project-secret reference</span><input type="text" autoComplete="off" spellCheck={false} value={draft.password_secret_name || ''} onChange={e => setDraft({ ...draft, password_secret_name: e.target.value })} /></label></>}
         {draft.auth_type === 'bearer' && <label><span>Bearer token project-secret reference</span><input type="text" autoComplete="off" spellCheck={false} value={draft.bearer_token_secret_name || ''} onChange={event => setDraft({ ...draft, bearer_token_secret_name: event.target.value })} /></label>}
         {draft.auth_type && <><label><span>Client certificate project-secret reference (optional with other authentication)</span><input type="text" autoComplete="off" spellCheck={false} value={draft.client_certificate_secret_name || ''} onChange={event => setDraft({ ...draft, client_certificate_secret_name: event.target.value })} /></label><label><span>Client key project-secret reference (optional with other authentication)</span><input type="text" autoComplete="off" spellCheck={false} value={draft.client_key_secret_name || ''} onChange={event => setDraft({ ...draft, client_key_secret_name: event.target.value })} /></label></>}
-        <label><span>Approved private CIDRs (one per line)</span><textarea disabled={!canApprovePrivateNetworks} placeholder={editing?.has_approved_private_networks ? 'Saved network approvals are retained unless replaced' : 'System-approved private network ranges'} value={(config.approved_cidrs || []).join('\n')} onChange={event => changeConfig({ approved_cidrs: event.target.value.split(/\s+/).filter(Boolean) })} /></label>
-        {!canApprovePrivateNetworks && <p>System administrators approve private network changes.</p>}
+        <label><span>Approved private CIDRs (one per line)</span><textarea disabled={!canApprovePrivateNetworks} placeholder={editing?.has_approved_private_networks ? 'Saved network approvals are retained unless replaced' : 'System-approved private network ranges'} value={cidrDrafts.main ?? (config.approved_cidrs || []).join('\n')} onChange={event => { setCidrDrafts(prev => ({ ...prev, main: event.target.value })); changeConfig({ approved_cidrs: event.target.value.split(/\s+/).filter(Boolean) }) }} /></label>
+        {!canApprovePrivateNetworks && <p className="capture-help">System administrators approve private network changes.</p>}
         <label><span>Trusted CA PEM</span><textarea placeholder={editing?.has_custom_ca ? 'Saved CA retained unless replaced' : 'Optional custom CA certificate'} value={config.ca_pem || ''} onChange={event => changeConfig({ ca_pem: event.target.value })} /></label>
         <label><span>Kibana HTTPS endpoint (optional)</span><input type="url" value={config.kibana_endpoint || ''} onChange={event => changeConfig({ kibana_endpoint: event.target.value || undefined })} /></label>
         <label><span>Logstash HTTPS endpoint (optional)</span><input type="url" value={config.logstash_endpoint || ''} onChange={event => changeConfig({ logstash_endpoint: event.target.value || undefined })} /></label>
         <label><span>Approved Kibana / OpenSearch Dashboards URL (optional)</span><input type="url" placeholder="https://dashboards.example.com" value={config.dashboards_url || ''} onChange={event => changeConfig({ dashboards_url: event.target.value || undefined })} /><small>Save an explicit HTTPS navigation destination without credentials, query parameters or fragments. This is separate from component health endpoints.</small></label>
         {(['kibana', 'logstash'] as const).filter(component => config[`${component}_endpoint`]).map(component => {
           const auth = draft[`${component}_auth_type`] || ''
+          const componentLabel = ELK_COMPONENT_LABELS[component]
           const fields = auth === 'api_key' ? ['api_key'] : auth === 'basic' ? ['username', 'password'] : auth === 'bearer' ? ['bearer_token'] : auth === 'mtls' ? ['client_certificate', 'client_key'] : []
-          return <fieldset key={component}><legend>{component === 'kibana' ? 'Kibana' : 'Logstash'} separate credentials</legend><p>{editing?.[`has_${component}_credentials`] ? 'Saved component credentials retained unless replaced.' : 'Select credentials for this component endpoint.'}</p><label>{component} authentication<select value={auth} onChange={event => setDraft({ ...draft, [`${component}_auth_type`]: event.target.value })}><option value="">Not configured</option>{['api_key', 'basic', 'bearer', 'mtls'].map(method => <option value={method} key={method}>{method}</option>)}</select></label>{fields.map(field => {
+          return <fieldset key={component}><legend>{componentLabel} separate credentials</legend><p>{editing?.[`has_${component}_credentials`] ? 'Saved component credentials retained unless replaced.' : 'Select credentials for this component endpoint.'}</p><label><span>{componentLabel} authentication</span><select value={auth} onChange={event => setDraft({ ...draft, [`${component}_auth_type`]: event.target.value })}><option value="">Not configured</option>{['api_key', 'basic', 'bearer', 'mtls'].map(method => <option value={method} key={method}>{ELK_AUTH_LABELS[method] || method}</option>)}</select></label>{fields.map(field => {
             const key = `${component}_${field}_secret_name` as keyof ELKConnectionInput
-            return <label key={field}>{component} {field.replace(/_/g, ' ')} project-secret reference<input type="text" autoComplete="off" spellCheck={false} value={typeof draft[key] === 'string' ? draft[key] as string : ''} onChange={event => setDraft({ ...draft, [key]: event.target.value || undefined })} /></label>
-          })}<label>{component} approved private CIDRs<textarea disabled={!canApprovePrivateNetworks} value={(config[`${component}_approved_cidrs`] || []).join('\n')} onChange={event => changeConfig({ [`${component}_approved_cidrs`]: event.target.value.split(/\s+/).filter(Boolean) })} /></label><label>{component} trusted CA PEM<textarea value={config[`${component}_ca_pem`] || ''} placeholder="Saved trust is retained for the same endpoint unless replaced" onChange={event => changeConfig({ [`${component}_ca_pem`]: event.target.value })} /></label></fieldset>
+            return <label key={field}><span>{componentLabel} {field.replace(/_/g, ' ')} project-secret reference</span><input type="text" autoComplete="off" spellCheck={false} value={typeof draft[key] === 'string' ? draft[key] as string : ''} onChange={event => setDraft({ ...draft, [key]: event.target.value || undefined })} /></label>
+          })}<label><span>{componentLabel} approved private CIDRs</span><textarea disabled={!canApprovePrivateNetworks} value={cidrDrafts[component] ?? (config[`${component}_approved_cidrs`] || []).join('\n')} onChange={event => { setCidrDrafts(prev => ({ ...prev, [component]: event.target.value })); changeConfig({ [`${component}_approved_cidrs`]: event.target.value.split(/\s+/).filter(Boolean) }) }} /></label><label><span>{componentLabel} trusted CA PEM</span><textarea value={config[`${component}_ca_pem`] || ''} placeholder="Saved trust is retained for the same endpoint unless replaced" onChange={event => changeConfig({ [`${component}_ca_pem`]: event.target.value })} /></label></fieldset>
         })}
-        {(['timeout_seconds', 'requests_per_minute', 'max_response_bytes', 'max_points', 'max_evidence', 'max_series'] as const).map(field => <label key={field}><span>{field.replace(/_/g, ' ')}</span><input type="number" min={1} value={config[field] || ''} onChange={event => changeConfig({ [field]: event.target.value ? Number(event.target.value) : undefined })} /></label>)}
+        {(['timeout_seconds', 'requests_per_minute', 'max_response_bytes', 'max_points', 'max_evidence', 'max_series'] as const).map(field => <label key={field}><span>{ELK_LIMIT_LABELS[field]}</span><input type="number" min={1} value={config[field] || ''} onChange={event => changeConfig({ [field]: event.target.value ? Number(event.target.value) : undefined })} /></label>)}
         <h4 className="capture-section-title">Legacy capture defaults and correlation (optional)</h4><label><span>Timestamp field</span><input value={draft.timestamp_field} onChange={e => setDraft({ ...draft, timestamp_field: e.target.value })} /></label>
         <label><span>Level field</span><input value={draft.level_field} onChange={e => setDraft({ ...draft, level_field: e.target.value })} /></label>
         <label><span>Message field</span><input value={draft.message_field} onChange={e => setDraft({ ...draft, message_field: e.target.value })} /></label>

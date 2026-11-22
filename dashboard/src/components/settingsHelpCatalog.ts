@@ -72,7 +72,8 @@ export interface ResolvedSettingValueDetails {
 }
 
 export interface SettingsValueResolutionContext {
-  deploymentState?: 'loading' | 'unavailable'
+  deploymentState?: 'loading' | 'unavailable' | 'restricted'
+  deploymentRestricted?: boolean
   settings?: DashboardSystemSettings
   savedSettings?: DashboardSystemSettings
   capacityFieldDrafts?: Record<string, string>
@@ -2701,10 +2702,10 @@ export function describeSelectedSettingValues(
     }
   }
 
-  if (context.deploymentState === 'loading' || context.deploymentState === 'unavailable') {
+  if (context.deploymentState === 'loading' || context.deploymentState === 'unavailable' || context.deploymentState === 'restricted' || context.deploymentRestricted) {
     const def = resolveFieldRawForSystem(target.key, DEFAULT_SETTINGS, {}, target.rowIndex)
     return {
-      currentValueText: context.deploymentState === 'loading' ? 'Loading…' : 'Unavailable',
+      currentValueText: context.deploymentState === 'loading' ? 'Loading…' : context.deploymentState === 'unavailable' ? 'Unavailable' : 'Restricted',
       savedValueText: undefined,
       defaultValueText: sensitive ? undefined : def.valueText,
       activeOptionValue: undefined,

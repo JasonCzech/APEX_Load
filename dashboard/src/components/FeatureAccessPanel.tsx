@@ -57,6 +57,7 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
 
   const dirty = policy !== null && JSON.stringify([...disabledIds].sort()) !== JSON.stringify([...(policy?.disabled_feature_ids || [])].sort())
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
+  useEffect(() => () => { onDirtyChange?.(false) }, [onDirtyChange])
 
   useEffect(() => {
     setDomainId(current => {
@@ -237,14 +238,14 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
           </label>
           <label>
             <span>Category</span>
-            <select aria-label="Filter feature category" value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
+            <select className="settings-select" aria-label="Filter feature category" value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
               <option value="">All categories</option>
               {policy?.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
             </select>
           </label>
           <label>
             <span>Status</span>
-            <select aria-label="Filter domain features" value={filter} onChange={event => setFilter(event.target.value as FeatureFilter)}>
+            <select className="settings-select" aria-label="Filter domain features" value={filter} onChange={event => setFilter(event.target.value as FeatureFilter)}>
               <option value="all">All statuses</option>
               <option value="enabled">Enabled</option>
               <option value="disabled">Disabled</option>

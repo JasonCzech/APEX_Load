@@ -384,4 +384,40 @@ describe('SettingsRightRail', () => {
     expect(getFilterBtn('Unsaved')?.getAttribute('aria-pressed')).toBe('false')
     expect(host.querySelector('[data-setting-entry="general.api_endpoint"]')).toBeTruthy()
   })
+
+  it('omits deployment groups and shows Restricted in Help when system settings are restricted for non-sysadmin', () => {
+    window.localStorage.setItem('apexload.settings.rightRailTab', 'help')
+    act(() => {
+      root.render(
+        <SettingsRightRail
+          mode="workspace"
+          destinationId="limits"
+          scopeLabel="Project: Checkout"
+          persistenceText="Saved in panel"
+          accessText="Editable (project manager)"
+          selectedField={{ key: 'auth.mode' }}
+          onClearSelection={vi.fn()}
+          onJumpToSetting={vi.fn()}
+          collapsed={false}
+          onToggleCollapsed={vi.fn()}
+          theme="dark"
+          canManageSystem={false}
+          loading={false}
+          loadFailed={false}
+        />,
+      )
+    })
+
+    expect(host.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('Restricted')
+    expect(host.querySelector('.settings-help-option.current')).toBeNull()
+
+    const configuredTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    act(() => configuredTab.click())
+
+    const configuredPanel = host.querySelector('[data-testid="settings-configured-panel"]')!
+    expect(configuredPanel.textContent).toContain('Deployment settings require global read access')
+    expect(configuredPanel.querySelector('[data-setting-entry="general.api_endpoint"]')).toBeNull()
+    expect(configuredPanel.querySelector('[data-setting-entry="auth.mode"]')).toBeNull()
+  })
 })
