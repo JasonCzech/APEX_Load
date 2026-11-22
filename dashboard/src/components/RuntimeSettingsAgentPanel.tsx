@@ -13,6 +13,7 @@ import {
   type AIAgentPageContext,
   type AIAgentTokenUsage,
 } from '../hooks/api/useAIAgentApi'
+import { useAdminSupport } from '../hooks/AdminSupportContext'
 import { runtimeConfigField, runtimeConfigFieldDisplayLabel, type RuntimeConfigFieldMeta } from '../types/generated/runtimeConfigCatalog'
 import type { ScriptDefinition } from '../types/scripts'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
@@ -45,6 +46,16 @@ export type { AgentChatTurn, AgentTurnProposal }
 const IME_POST_COMPOSITION_GUARD_MS = 50
 const BULLET_LINE_RE = /^[-*]\s+(.*)$/
 const ORDERED_LINE_RE = /^\d+[.)]\s+(.*)$/
+
+function truncateSafeText(text: string, maxUnits: number): string {
+  if (text.length <= maxUnits) return text
+  let end = 0
+  for (const ch of text) {
+    if (end + ch.length > maxUnits) break
+    end += ch.length
+  }
+  return text.slice(0, end)
+}
 
 function renderInlineCode(text: string, keyPrefix: string): ReactNode[] {
   const parts = text.split(/(`[^`]+`)/g)
@@ -687,6 +698,53 @@ export function RuntimeSettingsAgentPanel({
     status?.status_reason === 'provider_not_allowed' ||
     status?.status_reason === 'missing_credential'
 
+  const { supportStatus, activeReplaySessionId, openSupportDialog } = useAdminSupport()
+  const canAskAdmin = Boolean(supportStatus?.enabled && supportStatus?.configured)
+  const readySurfaceVisible = Boolean(accessLoaded && canEditScript && status?.enabled && status.status_reason === 'ready')
+  const readonlyNoticeVisible = Boolean(accessLoaded && !canEditScript)
+  const statusBannerVisible = Boolean((!accessLoaded || canEditScript) && status && status.status_reason !== 'ready')
+
+  const showAskAdminInComposer = canAskAdmin && readySurfaceVisible
+  const showAskAdminInReadonly = canAskAdmin && !showAskAdminInComposer && readonlyNoticeVisible
+  const showAskAdminInBanner = canAskAdmin && !showAskAdminInComposer && !showAskAdminInReadonly && statusBannerVisible
+  const showAskAdminInStatusError = canAskAdmin && !showAskAdminInComposer && !showAskAdminInReadonly && !showAskAdminInBanner && Boolean(statusError)
+
+  const handleAskAdministrator = () => {
+    const trimmedComposer = composerText.trim()
+    const lastUserTurn = [...turns].reverse().find(turn => turn.role === 'user')?.content.trim() || ''
+    const trimmedScriptId = (scriptId ?? '').trim()
+    const normalizedScriptId = trimmedScriptId && trimmedScriptId !== 'draft'
+      ? trimmedScriptId
+      : undefined
+    const normalizedProjectId = projectId?.trim() || script.project_id?.trim() || undefined
+    const prefillTitle = trimmedComposer
+      ? truncateSafeText(trimmedComposer.replace(/\s+/g, ' '), 160)
+      : selectedFieldPath
+        ? truncateSafeText(`Help with ${resolvedSelectedFieldTitle || selectedFieldPath}`, 160)
+        : lastUserTurn
+          ? truncateSafeText(lastUserTurn.replace(/\s+/g, ' '), 160)
+          : ''
+    const prefillDescription = trimmedComposer
+      ? truncateSafeText(trimmedComposer, 4000)
+      : lastUserTurn
+        ? truncateSafeText(lastUserTurn, 4000)
+        : ''
+
+    openSupportDialog({
+      source: 'ai_companion',
+      category: 'assistance',
+      projectId: normalizedProjectId,
+      scriptId: normalizedScriptId,
+      replaySessionId: activeReplaySessionId || undefined,
+      title: prefillTitle,
+      description: prefillDescription,
+      aiCompanionTurns: turns.slice(-6).map(turn => ({
+        role: turn.role,
+        content: truncateSafeText(turn.content, 1500),
+      })),
+    })
+  }
+
   return (
     <>
       <div className="utility-card runtime-help-card">
@@ -727,6 +785,16 @@ export function RuntimeSettingsAgentPanel({
             >
               Retry status check
             </button>
+            {showAskAdminInStatusError && (
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                data-testid="runtime-agent-ask-admin"
+                onClick={handleAskAdministrator}
+              >
+                Ask administrator
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -737,6 +805,18 @@ export function RuntimeSettingsAgentPanel({
           <p className="runtime-help-copy">
             Project editor permission is required to send {isAuthorRuntimeSettingsSurface ? 'Runtime settings questions' : 'script questions'} to the AI agent.
           </p>
+          {showAskAdminInReadonly && (
+            <div className="utility-inline-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                data-testid="runtime-agent-ask-admin"
+                onClick={handleAskAdministrator}
+              >
+                Ask administrator
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -747,11 +827,23 @@ export function RuntimeSettingsAgentPanel({
             <span className="ux-type-chip">{status.status_reason}</span>
           </div>
           <p className="runtime-help-copy">{statusDescription(status.status_reason)}</p>
-          {accessLoaded && canManageSystem && adminCanConfigureReason && (
+          {((accessLoaded && canManageSystem && adminCanConfigureReason) || showAskAdminInBanner) && (
             <div className="utility-inline-actions">
-              <a href={settingsLink} className="btn btn-sm btn-secondary">
-                Configure AI agent
-              </a>
+              {accessLoaded && canManageSystem && adminCanConfigureReason && (
+                <a href={settingsLink} className="btn btn-sm btn-secondary">
+                  Configure AI agent
+                </a>
+              )}
+              {showAskAdminInBanner && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  data-testid="runtime-agent-ask-admin"
+                  onClick={handleAskAdministrator}
+                >
+                  Ask administrator
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -867,6 +959,16 @@ export function RuntimeSettingsAgentPanel({
                   onClick={cancelInFlight}
                 >
                   Cancel
+                </button>
+              )}
+              {showAskAdminInComposer && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  data-testid="runtime-agent-ask-admin"
+                  onClick={handleAskAdministrator}
+                >
+                  Ask administrator
                 </button>
               )}
             </div>

@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { type AddressInfo } from 'node:net'
-import { test, expect, login } from './support/workflow'
+import { test, expect, idOf, json, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 
 test.beforeEach(async ({ page }) => {
@@ -171,6 +171,48 @@ test('Admin support channel Entra setup, floating launcher, native dialog, and t
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, 'admin-support-inbox.png') })
     }
+
+    // 6. Verify AI companion "Ask administrator" handoff in Script Editor (prefills field context + saved scriptId, allowed even while Allow AI and MCP agent requests is off).
+    const scriptId = idOf(await json(await page.context().request.post('/api/v1/scripts', {
+      data: {
+        project_id: workspace.projectId,
+        script: {
+          name: 'Support_Companion_Handoff',
+          version: '1.0',
+          protocol: 'http',
+          config: { base_url: 'http://127.0.0.1:8080' },
+          actions: [{ name: 'HealthCheck', type: 'request', method: 'GET', target: '/health' }],
+        },
+      },
+    })))
+    await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+    await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true }).click()
+    await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+    await page.getByTestId('runtime-settings-canonical-group-security_proxy_auth').click()
+    const tlsTab = page.getByRole('tab', { name: 'HTTP TLS', exact: true })
+    if (await tlsTab.isVisible()) await tlsTab.click()
+    const minTlsSelect = page.locator('[data-catalog-path="config.http.tls.min_version"] select')
+    await minTlsSelect.scrollIntoViewIfNeeded()
+    await minTlsSelect.focus()
+
+    const sidebar = page.locator('#script-details-panel')
+    await sidebar.getByRole('tab', { name: 'Agent', exact: true }).click()
+    const askAdminBtn = sidebar.getByTestId('runtime-agent-ask-admin')
+    await expect(askAdminBtn).toBeVisible()
+    await askAdminBtn.click()
+
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByLabel('Summary *')).toHaveValue(/Help with Minimum TLS version/i)
+    await dialog.getByLabel('Details *').fill('Escalating TLS handshake configuration question for production target.')
+    await dialog.getByRole('button', { name: 'Send request', exact: true }).click()
+    await expect(dialog.getByTestId('admin-support-confirmation')).toContainText('Request handed off to Microsoft Teams')
+    expect(webhookCalls).toBe(3)
+    const parsedCard = JSON.parse(lastCardBody) as {
+      attachments?: Array<{ content?: { body?: Array<{ type?: string; facts?: Array<{ title?: string; value?: string }> }> } }>
+    }
+    const cardFacts = parsedCard.attachments?.[0]?.content?.body?.find(item => item.type === 'FactSet')?.facts ?? []
+    expect(cardFacts.find(f => f.title === 'Source')?.value).toBe('AI Companion escalation \\(web\\)')
+    expect(cardFacts.find(f => f.title === 'Verified context')?.value).toContain(`Script: ${scriptId}`)
   } finally {
     await new Promise<void>(resolve => mockServer.close(() => resolve()))
   }
