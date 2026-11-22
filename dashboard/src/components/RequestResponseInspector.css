@@ -347,12 +347,6 @@
 }
 
 /* Correlation: references the request still carried unresolved. */
-.rr-inspector-unset {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 13px;
-  overflow-wrap: break-word;
-}
 
 /* Correlation: a failing extractor the tester cannot try as defined. */
 .rr-inspector-tester-note {

@@ -416,7 +416,8 @@ describe('JMeterImport', () => {
     const trigger = container.querySelector<HTMLButtonElement>('.lr-dropzone-empty-trigger')
     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')
     expect(dropzone?.getAttribute('role')).toBeNull()
-    expect(trigger?.getAttribute('aria-label')).toBe('Choose a JMeter test plan')
+    expect(trigger?.getAttribute('aria-label')).toBeNull()
+    expect(trigger?.textContent).toContain('Drop a JMeter')
     const clickSpy = fileInput ? vi.spyOn(fileInput, 'click') : null
 
     await act(async () => {
@@ -2365,5 +2366,22 @@ describe('JMeterImport runtime settings for each generated script', () => {
     await flushPromises()
     expect(container.textContent).not.toContain('slow.xml')
     expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('rejects JMeter files exceeding 50 MiB before validating or uploading', async () => {
+    await act(async () => {
+      root.render(<JMeterImport projectId="project-1" />)
+    })
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    const hugeJmx = new File(['<jmeterTestPlan/>'], 'huge.jmx', { type: 'application/xml' })
+    Object.defineProperty(hugeJmx, 'size', { configurable: true, value: 50 * 1024 * 1024 + 1 })
+
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [hugeJmx] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('50.0 MB')
+    expect(apiMock.importJMeter).not.toHaveBeenCalled()
+    expect(apiMock.validateJMeterImport).not.toHaveBeenCalled()
   })
 })

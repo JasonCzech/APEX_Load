@@ -185,7 +185,7 @@ describe('EnterpriseArchiveImport review derivations', () => {
     await act(async () => {
       root.render(<EnterpriseArchiveImport />)
     })
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,

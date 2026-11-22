@@ -29,11 +29,12 @@ import { nativeReviewGuidance } from './brunoNativeReviewGuidance';
 import { brunoSecretPresentation } from './brunoSecretPresentation';
 import { aggregateBrunoSecretRequirements } from './brunoSecretRequirements';
 import { importFileLogicalPath } from '../importLogicalPath';
+import { importJunkReason } from '../utils/importJunkFiles';
 import SharedAssetsDialog from './SharedAssetsDialog';
 import BrunoGeneratedValues from './BrunoGeneratedValues';
 import { brunoGeneratedValueGroups, brunoGeneratedValueSelections } from './brunoGeneratedValueGroups';
 import { useImportScenario } from './useImportScenario';
-import { useImportDestination } from './importDestinationContext';
+import { useImportDestination, useImportDestinationLabel } from './importDestinationContext';
 import { isDesktopSurface } from '../desktop/desktopBridge';
 import { BRUNO_DROP_ARCHIVE_EXTENSIONS, filesFromDroppedEntries, nativeFileReadErrorMessage } from '../desktop/desktopFiles';
 import { useDesktopFileDrop } from '../desktop/useDesktopFileDrop';
@@ -41,9 +42,11 @@ import { readDroppedImportSources } from './droppedImportSources';
 import DropIngestOverlay from './DropIngestOverlay';
 import { describeAccepted, describeWorking, useDropIngestFeedback } from './dropIngestFeedback';
 import { ImportSettingsProvider, type SettingChange } from './ImportSettingsContext';
+import { usePublishReviewedImportScript } from './importRightRailState';
 import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable';
 import './BrunoImport.css';
 import { importWarningsText } from './importSaveWarnings';
+import { validateImportFilesTotalSize } from '../utils/importSizeLimits';
 interface Props {
     initialFiles?: File[] | null;
     initialOutputMode?: OutputMode | null;
@@ -53,6 +56,7 @@ interface Props {
     /** The authoring shell renders and owns the only visible destination control. */
     destinationFolderManagedExternally?: boolean;
     onImported?: (result: ImportedSaveResult) => void;
+    onEdit?: (script: ScriptDefinition) => void;
     onClose?: () => void;
     onOperationBusyChange?: (busy: boolean) => void;
 }
@@ -89,10 +93,31 @@ function expectedErrorStatuses(candidate: BrunoNativeScriptCandidate): number[] 
         .map(assertion => Number(assertion.expected))
         .filter(status => Number.isInteger(status) && status >= 400));
 }
+function safeBrunoLogicalPath(file: File): string {
+    try {
+        return importFileLogicalPath(file);
+    }
+    catch {
+        return (file.webkitRelativePath || file.name || '').replace(/\\/g, '/');
+    }
+}
+function filterUsableBrunoFiles(incoming: File[]): File[] {
+    return incoming.filter(file => {
+        if (!file || importJunkReason(file.webkitRelativePath || file.name))
+            return false;
+        try {
+            importFileLogicalPath(file);
+            return true;
+        }
+        catch {
+            return false;
+        }
+    });
+}
 function suggestedBrunoFolderName(files: File[]) {
     if (files.length === 0)
         return 'Imported Bruno APIs';
-    const sourcePath = importFileLogicalPath(files[0]);
+    const sourcePath = safeBrunoLogicalPath(files[0]);
     const firstSegment = sourcePath.split('/').filter(Boolean)[0] || files[0].name;
     const withoutSuffix = firstSegment
         .replace(/\.bruno\.(?:tar\.gz|tar|zip)$/i, '')
@@ -234,12 +259,13 @@ function nativeSecretRequirementNoImportedValueMessage(requirement: BrunoSecretR
         : 'a project-secret reference whose name is still required';
     return `No value${sourceReference} was included in the collection, so there is no imported value to preserve. The generated script uses ${destinationReference}; execution requires a configured value for that project secret.`;
 }
-function BrunoNativeReviewDialog({ candidate, candidateSelected, requirementDestinationState, onSource, onRepair, onClose, }: {
+function BrunoNativeReviewDialog({ candidate, candidateSelected, requirementDestinationState, onSource, onRepair, onEdit, onClose, }: {
     candidate: BrunoNativeScriptCandidate;
     candidateSelected: boolean;
     requirementDestinationState: Readonly<Record<string, RequirementDestinationState>>;
     onSource: () => void;
     onRepair: (tab: BrunoInspectionTab) => void;
+    onEdit?: () => void;
     onClose: () => void;
 }) {
     const dialogRef = useRef<HTMLElement | null>(null);
@@ -329,6 +355,11 @@ function BrunoNativeReviewDialog({ candidate, candidateSelected, requirementDest
           </section>
         </div>
         <footer className="bruno-native-review-dialog-footer">
+          {onEdit && (
+            <button type="button" className="btn btn-primary" onClick={() => { onClose(); onEdit(); }}>
+              Open in Visual Editor
+            </button>
+          )}
           <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
         </footer>
       </section>
@@ -528,10 +559,15 @@ function CollectionTree({ items }: {
         </nav>)}
     </>);
 }
-export default function BrunoImport({ initialFiles, initialOutputMode, projectId, folderId, onFolderChange, destinationFolderManagedExternally = false, onImported, onClose, onOperationBusyChange }: Props) {
+function sameInitialFileList(left: readonly File[], right: readonly File[]): boolean {
+    return left.length === right.length && left.every((file, index) => file === right[index]);
+}
+export default function BrunoImport({ initialFiles, initialOutputMode, projectId, folderId, onFolderChange, destinationFolderManagedExternally = false, onImported, onEdit, onClose, onOperationBusyChange }: Props) {
     const api = useApi();
     // The surface's destination, shown here when the surface manages it.
     const externalDestination = useImportDestination();
+    const externalDestinationLabel = useImportDestinationLabel();
+    const externalDestinationRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const directoryInputRef = useRef<HTMLInputElement>(null);
     const folderCreateRequestRef = useRef(0);
@@ -680,12 +716,28 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
             return;
         setActiveInspectionTab('review');
     }, [inspection?.import_session_id, outputMode]);
+    const appliedInitialSourceRef = useRef<{ files: File[]; outputMode: OutputMode | null | undefined } | null>(null);
     useEffect(() => {
-        const nextFiles = initialFiles || [];
+        if (!initialFiles || initialFiles.length === 0) {
+            return;
+        }
+        const previous = appliedInitialSourceRef.current;
+        if (
+            previous
+            && previous.outputMode === initialOutputMode
+            && sameInitialFileList(previous.files, initialFiles)
+        ) {
+            return;
+        }
+        appliedInitialSourceRef.current = { files: initialFiles, outputMode: initialOutputMode };
+        const nextFiles = filterUsableBrunoFiles(initialFiles);
+        const sizeCheck = nextFiles.length > 0
+            ? validateImportFilesTotalSize('bruno', nextFiles, 'Bruno source bundle')
+            : ({ ok: true } as const);
         advanceSourceGeneration();
-        setFiles(nextFiles);
+        setFiles(sizeCheck.ok ? nextFiles : []);
         folderNameEditedRef.current = false;
-        setNewFolderName(suggestedBrunoFolderName(nextFiles));
+        setNewFolderName(suggestedBrunoFolderName(sizeCheck.ok ? nextFiles : []));
         setFolderCreateError('');
         setCreatingFolder(false);
         setInspection(null);
@@ -695,6 +747,12 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         secretBindingsRef.current = {};
         setLoading(false);
         setError('');
+        if (!sizeCheck.ok) {
+            setSourceDropError(sizeCheck.message);
+        }
+        else if (nextFiles.length === 0) {
+            setSourceDropError('Nothing to import was found there. Drop a collection folder with its files, an archive or a request file.');
+        }
         setNotice('');
         setSelectedCandidateIds([]);
         setNativeNameOverrides({});
@@ -803,6 +861,10 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const reviewedRuntime = runtimeEdits.sessionId && runtimeEdits.sessionId === inspection?.import_session_id ? runtimeEdits.candidates : {};
     // The evidence tabs show the request as its applied runtime edits leave it.
     const evidenceScript = evidenceCandidate ? reviewedRuntime[evidenceCandidate.candidate_id]?.script ?? evidenceCandidate.script : null;
+    usePublishReviewedImportScript(
+        evidenceScript ?? evidenceCandidate?.script ?? nativeCandidates[0]?.script ?? null,
+        activeInspectionTab === 'data' ? 'parameter-data' : 'imported-metadata',
+    );
     const recordRuntimeEdit = (sessionId: string, candidateId: string, changes: SettingChange[], script?: ScriptDefinition) => setRuntimeEdits(previous => {
         const candidates = previous.sessionId === sessionId ? previous.candidates : {};
         const current = candidates[candidateId];
@@ -846,8 +908,9 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const nativeReviewCandidate = useMemo(() => nativeCandidates.find(candidate => candidate.candidate_id === nativeReviewCandidateId) || null, [nativeCandidates, nativeReviewCandidateId]);
     const nativeSourceCandidate = useMemo(() => nativeCandidates.find(candidate => candidate.candidate_id === nativeSourceCandidateId) || null, [nativeCandidates, nativeSourceCandidateId]);
     const destinationFolderOptions = useMemo(() => brunoDestinationFolderOptions(folders), [folders]);
-    const selectedDestinationFolderLabel = destinationFolderOptions
-        .find(option => option.folder.id === destinationFolderId)?.label || '';
+    const selectedDestinationFolderLabel = destinationFolderManagedExternally
+        ? externalDestinationLabel
+        : (destinationFolderOptions.find(option => option.folder.id === destinationFolderId)?.label || '');
     const selectedNativeCandidates = useMemo(() => nativeCandidates.filter(candidate => selectedCandidateIdSet.has(candidate.candidate_id)), [nativeCandidates, selectedCandidateIdSet]);
     const requirements = useMemo(() => {
         const selectedRequirements = selectedNativeCandidates
@@ -1206,11 +1269,23 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         const timeout = window.setTimeout(() => setProtectedSessionNow(Date.now()), Math.min(remaining, 2147483647));
         return () => window.clearTimeout(timeout);
     }, [inspection?.import_session_id, protectedSessionExpiry]);
-    const selectFiles = (next: File[]) => {
+    const selectFiles = (next: File[]): boolean => {
+        const usable = filterUsableBrunoFiles(next);
+        if (next.length > 0 && usable.length === 0) {
+            setSourceDropError('Nothing to import was found there. Drop a collection folder with its files, an archive or a request file.');
+            return false;
+        }
+        if (usable.length > 0) {
+            const sizeCheck = validateImportFilesTotalSize('bruno', usable, 'Bruno source bundle');
+            if (!sizeCheck.ok) {
+                setSourceDropError(sizeCheck.message);
+                return false;
+            }
+        }
         advanceSourceGeneration();
-        setFiles(next);
+        setFiles(usable);
         folderNameEditedRef.current = false;
-        setNewFolderName(suggestedBrunoFolderName(next));
+        setNewFolderName(suggestedBrunoFolderName(usable));
         setFolderCreateError('');
         setInspection(null);
         setCommitted(null);
@@ -1224,6 +1299,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         setAcknowledgedFindingIds([]);
         setNativeSaveModes({});
         setHeaderRepairs({});
+        return true;
     };
     // In the desktop app the shell turns off the page's own drops, so a folder,
     // archive or request file dropped on the source card arrives as native
@@ -1264,8 +1340,13 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
             if (!current())
                 return;
             if (dropped.length > 0) {
-                selectFilesRef.current(dropped);
-                succeedSourceDrop(describeAccepted(dropped.length));
+                const usableCount = filterUsableBrunoFiles(dropped).length;
+                if (selectFilesRef.current(dropped)) {
+                    succeedSourceDrop(describeAccepted(usableCount));
+                }
+                else {
+                    failSourceDrop();
+                }
                 return;
             }
             failSourceDrop();
@@ -1640,7 +1721,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
           <button className="btn btn-secondary" disabled={loading} onClick={() => directoryInputRef.current?.click()}>Choose collection directory</button>
           {files.length > 0 && <button className="btn btn-ghost" disabled={loading} onClick={() => selectFiles([])}>Clear</button>}
         </div>
-        <input ref={fileInputRef} hidden disabled={loading} multiple type="file" accept=".bru,.yml,.yaml,.json,.env,.js,.ts,.zip,.tar,.gz,.tgz,application/zip,application/gzip,text/yaml,application/yaml,application/json,text/plain" onChange={event => selectFiles(Array.from(event.target.files || []))}/>
+        <input ref={fileInputRef} hidden disabled={loading} multiple type="file" accept=".bru,.BRU,.yml,.YML,.yaml,.YAML,.json,.JSON,.env,.ENV,.js,.JS,.ts,.TS,.zip,.ZIP,.tar,.TAR,.gz,.GZ,.tgz,.TGZ,application/zip,application/gzip,text/yaml,application/yaml,application/json,text/plain" onChange={event => selectFiles(Array.from(event.target.files || []))}/>
         <input ref={directoryInputRef} hidden disabled={loading} multiple type="file" onChange={event => selectFiles(Array.from(event.target.files || []))}/>
         {inspection
             ? (<div className="bruno-source-requests">
@@ -1649,7 +1730,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                 <SkippedFilesList files={skippedFiles} total={skippedFileTotal}/>
               </div>)
             : files.length > 0 && (<div className="bruno-file-list">
-            {files.slice(0, 12).map((file, index) => (<span key={`${importFileLogicalPath(file)}-${index}`}>{importFileLogicalPath(file)}</span>))}
+            {files.slice(0, 12).map((file, index) => (<span key={`${safeBrunoLogicalPath(file)}-${index}`}>{safeBrunoLogicalPath(file)}</span>))}
             {files.length > 12 && <span>+ {files.length - 12} more</span>}
           </div>)}
       </section>
@@ -1661,7 +1742,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
             <p>{'Create one native HTTP script per API and save the selected batch to one destination.'}</p>
           </div>
         </div>
-        {destinationFolderManagedExternally && externalDestination}
+        {destinationFolderManagedExternally && <div ref={externalDestinationRef}>{externalDestination}</div>}
         {!destinationFolderManagedExternally && (<>
             <div className="bruno-options-grid">
               <label>
@@ -1735,7 +1816,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                             : selectedNativeCandidates.length > 0 ? 'Selected APIs are saved as new scripts' : '',
                         editedNativeUpdateCount > 0 ? `${editedNativeUpdateCount} changed since import` : '',
                     ].filter(Boolean).join(' · ')}</span>}</div>
-                <div className="bruno-readiness-actions" aria-label="Review actions"><button type="button" className="btn btn-secondary" onClick={() => { setSetupOpen(true); requestAnimationFrame(() => document.getElementById('bruno-destination-folder')?.focus()); }}>Choose destination</button><button type="button" className="btn btn-secondary" onClick={() => goToReviewTab('source_apis')}>Select APIs</button>{readiness.findingsToResolve > 0 && <button type="button" className="btn btn-secondary" onClick={() => goToReviewTab('import')}>Review {countLabel(readiness.findingsToResolve, 'conversion')}</button>}{(readiness.secretsNotConfigured > 0 || readiness.credentialsPending || readiness.secretsUnknown) && <button type="button" className="btn btn-secondary" onClick={() => goToReviewTab('credentials')}>Credentials: {readiness.credentialsPending ? 'review pending' : readiness.secretsUnknown ? 'check project secrets' : `${readiness.secretsNotConfigured} not configured`}</button>}{readiness.inputsUnresolved > 0 && <button type="button" className="btn btn-secondary" onClick={() => goToReviewTab('data')}>Inputs: {readiness.inputsUnresolved} unresolved</button>}</div>
+                <div className="bruno-readiness-actions" aria-label="Review actions"><button type="button" className="btn btn-secondary" onClick={() => { setSetupOpen(true); requestAnimationFrame(() => (destinationFolderManagedExternally ? externalDestinationRef.current?.querySelector<HTMLElement>('select, input, button') : document.getElementById('bruno-destination-folder'))?.focus()); }}>Choose destination</button><button type="button" className="btn btn-secondary" onClick={() => goToReviewTab('source_apis')}>Select APIs</button>{readiness.findingsToResolve > 0 && <button type="button" className="btn btn-secondary" onClick={() => goToReviewTab('import')}>Review {countLabel(readiness.findingsToResolve, 'conversion')}</button>}{(readiness.secretsNotConfigured > 0 || readiness.credentialsPending || readiness.secretsUnknown) && <button type="button" className="btn btn-secondary" onClick={() => goToReviewTab('credentials')}>Credentials: {readiness.credentialsPending ? 'review pending' : readiness.secretsUnknown ? 'check project secrets' : `${readiness.secretsNotConfigured} not configured`}</button>}{readiness.inputsUnresolved > 0 && <button type="button" className="btn btn-secondary" onClick={() => goToReviewTab('data')}>Inputs: {readiness.inputsUnresolved} unresolved</button>}</div>
               </section>
               <button type="button" className="btn btn-secondary" id="bruno-api-selection-toggle" aria-expanded={apiSelectionOpen} aria-controls="bruno-api-selection" onClick={() => setAPISelectionOpen(value => !value)}>APIs ({selectedNativeCandidates.length} selected) — {apiSelectionOpen ? 'hide selection' : 'change selection'}</button>
               <section className="bruno-tab-panel" id="bruno-api-selection" tabIndex={-1} aria-label="API selection" hidden={!apiSelectionOpen}>
@@ -2114,7 +2195,14 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                 {(activeInspectionTab === section || (section === 'runtime' && runtimeSettingsEditing)) && (evidenceCandidate
                     ? <>
                       {/* The runtime editor is keyed by the API, so changing it while an edit is held would drop the edit. */}
-                      <label className="bruno-evidence-picker">API<select value={evidenceCandidate.candidate_id} disabled={runtimeSettingsEditing} aria-describedby={runtimeSettingsEditing ? `bruno-evidence-picker-held-${section}` : undefined} onChange={event => setEvidenceCandidateId(event.target.value)}>{nativeCandidates.map(candidate => <option key={candidate.candidate_id} value={candidate.candidate_id}>{candidate.source_path}</option>)}</select></label>
+                      <div className="bruno-review-toolbar">
+                        <label className="bruno-evidence-picker">API<select value={evidenceCandidate.candidate_id} disabled={runtimeSettingsEditing} aria-describedby={runtimeSettingsEditing ? `bruno-evidence-picker-held-${section}` : undefined} onChange={event => setEvidenceCandidateId(event.target.value)}>{nativeCandidates.map(candidate => <option key={candidate.candidate_id} value={candidate.candidate_id}>{candidate.source_path}</option>)}</select></label>
+                        {onEdit && !committed && (section === 'runtime' || section === 'dsl') && (
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={loading || runtimeSettingsEditing} onClick={() => onEdit(evidenceScript ?? evidenceCandidate.script)}>
+                            Open in Visual Editor
+                          </button>
+                        )}
+                      </div>
                       {runtimeSettingsEditing && <p className="form-hint" id={`bruno-evidence-picker-held-${section}`}>Apply or cancel the runtime settings edit before choosing another API.</p>}
                       {section === 'runtime'
                         ? <>
@@ -2132,7 +2220,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
               </ImportReviewTabs>
             </>)}
 
-          {nativeReviewCandidate && (<BrunoNativeReviewDialog candidate={{ ...nativeReviewCandidate, missing_variables: brunoMissingVariables([nativeReviewCandidate], inspection.shared_values, selectedCandidateIdSet.has(nativeReviewCandidate.candidate_id) ? sharedValueSelections : {}, selectedCandidateIdSet.has(nativeReviewCandidate.candidate_id) ? inputBindings : {}) }} candidateSelected={selectedCandidateIdSet.has(nativeReviewCandidate.candidate_id)} requirementDestinationState={credentialDestinationState} onSource={() => { setNativeReviewCandidateId(null); setNativeSourceCandidateId(nativeReviewCandidate.candidate_id); }} onRepair={tab => { setNativeReviewCandidateId(null); goToReviewTab(tab); }} onClose={() => setNativeReviewCandidateId(null)}/>)}
+          {nativeReviewCandidate && (<BrunoNativeReviewDialog candidate={{ ...nativeReviewCandidate, missing_variables: brunoMissingVariables([nativeReviewCandidate], inspection.shared_values, selectedCandidateIdSet.has(nativeReviewCandidate.candidate_id) ? sharedValueSelections : {}, selectedCandidateIdSet.has(nativeReviewCandidate.candidate_id) ? inputBindings : {}) }} candidateSelected={selectedCandidateIdSet.has(nativeReviewCandidate.candidate_id)} requirementDestinationState={credentialDestinationState} onSource={() => { setNativeReviewCandidateId(null); setNativeSourceCandidateId(nativeReviewCandidate.candidate_id); }} onRepair={tab => { setNativeReviewCandidateId(null); goToReviewTab(tab); }} onEdit={onEdit && !committed ? () => onEdit(reviewedRuntime[nativeReviewCandidate.candidate_id]?.script ?? nativeReviewCandidate.script) : undefined} onClose={() => setNativeReviewCandidateId(null)}/>)}
           {nativeSourceCandidate && (<BrunoNativeSourceDialog candidate={nativeSourceCandidate} importSessionId={inspection.import_session_id || ''} projectId={projectId || ''} loadSource={api.getBrunoImportSessionSource} onClose={() => setNativeSourceCandidateId(null)}/>)}
         </>)}
 

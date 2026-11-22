@@ -1,0 +1,1 @@
+.about-dialog .about-grid{grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;margin:16px 0 0;display:grid}.about-dialog .about-grid dt{color:var(--text-muted)}.about-dialog .about-grid dd{overflow-wrap:anywhere;margin:0}

@@ -5,7 +5,8 @@ import type { ScriptAuthoringBaseline } from '../types/storedContent'
 import { ApiError } from '../hooks/apiClient'
 import { getErrorMessage } from '../utils/errorUtils'
 import { admitScriptAuthoringBaseline, reapplyScriptDraft } from '../utils/scriptAuthoringRevision'
-import { formatScriptJson } from './scriptEditorJsonModel'
+import { formatScriptJsonCached } from './scriptEditorJsonModel'
+import { scriptsEqual } from './scriptEditorState'
 import { admitValidationResponse, draftFingerprint, sameValidationBinding, validationContextChanges, validationRequestStillCurrent, type ValidationAdmission, type ValidationBinding, type ValidationEcho, type ValidationRequest, type ValidationStaleCause } from './scriptAuthoringSession'
 import type { ScriptValidationContext } from '../types/scripts'
 
@@ -35,6 +36,8 @@ interface BaselineOptions {
   mountedRef: { readonly current: boolean }
   // The editor's current document key (save updates it as well).
   documentKeyRef: { readonly current: string | null }
+  // Lazy reader used when eager full-document serialization is deferred.
+  readDocumentKey?: () => string | null
   hasPendingEdits: () => boolean
   // A loaded baseline becomes the editor's document.
   onHydrate: (script: ScriptDefinition) => void
@@ -50,6 +53,9 @@ interface DocumentOptions {
   pendingEditCount: number
   formattedDocument: string
   savedDocumentKey: string
+  // Structural comparison inputs so typing avoids eager full-document serialization.
+  currentScript?: ScriptDefinition
+  baselineScript?: ScriptDefinition | null
 }
 
 // NavigationOptions guard leaving the editor while it holds unsaved work.
@@ -83,8 +89,13 @@ interface CommonOptions {
   resolveCurrentScript: () => ScriptDefinition
   // Applies and commits pending data-cell edits, returning the edit generation.
   flushPendingEdits: (script: ScriptDefinition) => { script: ScriptDefinition; editGeneration: number }
-  // The current document's canonical JSON, or null while the JSON pane is invalid.
+  // The current document's canonical JSON, or null while the JSON pane is invalid
+  // or full-document hashing is deferred until a binding is needed.
   documentKey: string | null
+  // Deferred reader used only when an active binding requires the document key.
+  lazyDocumentKey?: () => string | null
+  // Forces binding computation even while documentKey is deferred.
+  needsCurrentBinding?: boolean
   // Everything else a validation result depends on.
   context: string
   document?: DocumentOptions
@@ -117,7 +128,7 @@ export const VALIDATION_CONTEXT_PROBE_INTERVAL_MS = 60_000
 export const VALIDATION_CONTEXT_PROBE_SPACING_MS = 5_000
 export const VALIDATION_CONTEXT_PROBE_MAX_BACKOFF_MS = 10 * 60_000
 
-export function useScriptAuthoringSession({ initialScript, initiallyDirty: givenInitiallyDirty, resolveCurrentScript, flushPendingEdits, documentKey, contentRevision: givenRevision = '', context, baseline: baselineOptions, document: documentOptions, navigation: navigationOptions, probeValidationContext: probeValidationContextOption }: Options) {
+export function useScriptAuthoringSession({ initialScript, initiallyDirty: givenInitiallyDirty, resolveCurrentScript, flushPendingEdits, documentKey, lazyDocumentKey, needsCurrentBinding, contentRevision: givenRevision = '', context, baseline: baselineOptions, document: documentOptions, navigation: navigationOptions, probeValidationContext: probeValidationContextOption }: Options) {
   // ---- Paired baseline ----------------------------------------------------
   const [authoringBaseline, setAuthoringBaseline] = useState<ScriptAuthoringBaseline | null>(null)
   const [authoringRevisionState, setAuthoringRevisionState] = useState<AuthoringRevisionState>(baselineOptions ? 'loading' : 'ready')
@@ -155,7 +166,7 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
       return () => abort.abort()
     }
     setAuthoringRevisionState('loading')
-    const initialKey = options.documentKeyRef.current
+    const initialKey = options.readDocumentKey ? options.readDocumentKey() : options.documentKeyRef.current
     const load = async () => {
       try {
         const loaded = initialAuthoring
@@ -163,7 +174,8 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
           : await getScriptAuthoring(scriptId, projectId, abort.signal)
         if (!current()) return
         const latest = baselineOptionsRef.current ?? options
-        if (initialRetainedNeedsReview || (!initialAuthoring && (initiallyDirty || latest.documentKeyRef.current !== initialKey || latest.hasPendingEdits()))) {
+        const latestKey = latest.readDocumentKey ? latest.readDocumentKey() : latest.documentKeyRef.current
+        if (initialRetainedNeedsReview || (!initialAuthoring && (initiallyDirty || latestKey !== initialKey || latest.hasPendingEdits()))) {
           setReviewedAuthoringBaseline(loaded)
           setAuthoringRevisionState('blocked')
           setAuthoringRevisionReason('The server baseline loaded after this draft was edited. Review and explicitly reapply the draft before saving.')
@@ -230,20 +242,61 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
   }, [initialScript, initiallyDirty, initialRetainedDraft])
   // The one dirty calculation: navigation guards, save, download, validation
   // and the evidence summary all read it.
-  const hasDocumentChanges = Boolean(documentOptions) && (Boolean(initialRetainedDraft) || documentOptions!.jsonDirty || documentOptions!.pendingEditCount > 0 || documentOptions!.formattedDocument !== documentOptions!.savedDocumentKey)
+  const hasDocumentOptions = Boolean(documentOptions)
+  const docCurrentScript = documentOptions?.currentScript
+  const docBaselineScript = documentOptions?.baselineScript
+  const docFormatted = documentOptions?.formattedDocument
+  const docSavedKey = documentOptions?.savedDocumentKey
+  const hasStructuredDocumentChanges = useMemo(() => {
+    if (!hasDocumentOptions) return false
+    if (docCurrentScript !== undefined) {
+      if (docBaselineScript && docCurrentScript === docBaselineScript) return false
+      if (docBaselineScript && !scriptsEqual(docCurrentScript, docBaselineScript)) return true
+      return formatScriptJsonCached(docCurrentScript) !== docSavedKey
+    }
+    return docFormatted !== docSavedKey
+  }, [docBaselineScript, docCurrentScript, docFormatted, docSavedKey, hasDocumentOptions])
+  const hasDocumentChanges = hasDocumentOptions && (
+    Boolean(initialRetainedDraft)
+    || documentOptions!.jsonDirty
+    || documentOptions!.pendingEditCount > 0
+    || hasStructuredDocumentChanges
+  )
   const dirty = Boolean(documentOptions) && (initialSaveRequired || hasDocumentChanges)
   // markSaved records that the editor's document was saved to the library.
   const markSaved = useCallback(() => setInitialSaveRequired(false), [])
 
   // ---- Validation binding -------------------------------------------------
   const contentRevision = ownsBaseline ? authoringBaseline?.projection.content_revision ?? '' : givenRevision
+  const [validatedBinding, setValidatedBinding] = useState<ValidationBinding | null>(null)
+  const shouldComputeBinding = documentKey !== null || validatedBinding !== null || Boolean(needsCurrentBinding)
+  const effectiveDocumentKey = useMemo(
+    () => (documentKey !== null ? documentKey : (shouldComputeBinding && lazyDocumentKey ? lazyDocumentKey() : null)),
+    [documentKey, lazyDocumentKey, shouldComputeBinding],
+  )
   const currentBinding = useMemo<ValidationBinding | null>(
-    () => documentKey === null ? null : { fingerprint: draftFingerprint(documentKey), contentRevision, context },
-    [contentRevision, context, documentKey],
+    () => effectiveDocumentKey === null ? null : { fingerprint: draftFingerprint(effectiveDocumentKey), contentRevision, context },
+    [contentRevision, context, effectiveDocumentKey],
   )
   const currentBindingRef = useRef(currentBinding)
   currentBindingRef.current = currentBinding
-  const [validatedBinding, setValidatedBinding] = useState<ValidationBinding | null>(null)
+  const documentKeyValueRef = useRef(documentKey)
+  documentKeyValueRef.current = documentKey
+  const lazyDocumentKeyRef = useRef(lazyDocumentKey)
+  lazyDocumentKeyRef.current = lazyDocumentKey
+  const contentRevisionRef = useRef(contentRevision)
+  contentRevisionRef.current = contentRevision
+  const contextRef = useRef(context)
+  contextRef.current = context
+  const readCurrentBinding = useCallback((): ValidationBinding | null => {
+    if (currentBindingRef.current !== null) return currentBindingRef.current
+    const key = documentKeyValueRef.current !== null
+      ? documentKeyValueRef.current
+      : (lazyDocumentKeyRef.current ? lazyDocumentKeyRef.current() : null)
+    return key === null
+      ? null
+      : { fingerprint: draftFingerprint(key), contentRevision: contentRevisionRef.current, context: contextRef.current }
+  }, [])
   const latestRequestRef = useRef(0)
   // The controller context the current result was validated under, and the
   // one a later probe observed (AUTH-B). A result from a controller that
@@ -260,7 +313,7 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
 
   const resolveDraft = useCallback((): ResolvedScriptDraft => {
     const { script, editGeneration } = flushPendingEdits(resolveCurrentScript())
-    const key = formatScriptJson(script)
+    const key = formatScriptJsonCached(script)
     return { script, documentKey: key, fingerprint: draftFingerprint(key), editGeneration }
   }, [flushPendingEdits, resolveCurrentScript])
 
@@ -291,19 +344,19 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
     setObservedContext(null)
     setStoredRevisionChanged(false)
     probeFailuresRef.current = 0
-    const current = currentBindingRef.current
+    const current = readCurrentBinding()
     return {
       requestId: latestRequestRef.current,
       stored,
       sent: { fingerprint: draft.fingerprint, contentRevision: current?.contentRevision ?? '', context: current?.context ?? '' },
       issuedAgainst: current,
     }
-  }, [])
+  }, [readCurrentBinding])
 
   // admitValidation decides a response against the document current now.
-  const admitValidation = useCallback((request: ValidationRequest, echo: ValidationEcho | null | undefined, current: ValidationBinding | null = currentBindingRef.current): ValidationAdmission => (
+  const admitValidation = useCallback((request: ValidationRequest, echo: ValidationEcho | null | undefined, current: ValidationBinding | null = readCurrentBinding()): ValidationAdmission => (
     admitValidationResponse(latestRequestRef.current, request, echo, current)
-  ), [])
+  ), [readCurrentBinding])
 
   // adoptValidated binds an admitted result to the document the editor holds
   // after applying it (validation may add runtime-settings metadata).
@@ -331,7 +384,7 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
   const probeValidationContext = useCallback(async () => {
     const probe = probeRef.current
     const binding = validatedBindingRef.current
-    if (!probe || !binding || !sameValidationBinding(binding, currentBindingRef.current)) return
+    if (!probe || !binding || !sameValidationBinding(binding, readCurrentBinding())) return
     const spacing = Math.min(VALIDATION_CONTEXT_PROBE_SPACING_MS * 2 ** probeFailuresRef.current, VALIDATION_CONTEXT_PROBE_MAX_BACKOFF_MS)
     if (probeInFlightRef.current || Date.now() - lastProbeAtRef.current < spacing) return
     probeInFlightRef.current = true
@@ -353,7 +406,7 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
     } finally {
       probeInFlightRef.current = false
     }
-  }, [])
+  }, [readCurrentBinding])
   useEffect(() => {
     if (!validatedBinding || !validatedContext || !probeRef.current) return undefined
     const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
@@ -375,8 +428,8 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
 
   // validationRequestIsCurrent: the latest request, for the document current now.
   const validationRequestIsCurrent = useCallback((request: ValidationRequest) => (
-    validationRequestStillCurrent(latestRequestRef.current, request, currentBindingRef.current)
-  ), [])
+    validationRequestStillCurrent(latestRequestRef.current, request, readCurrentBinding())
+  ), [readCurrentBinding])
 
   // invalidateValidation drops every in-flight request and the current result.
   const invalidateValidation = useCallback(() => {

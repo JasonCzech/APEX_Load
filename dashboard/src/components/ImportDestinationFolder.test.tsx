@@ -410,4 +410,21 @@ describe('ImportDestinationFolder', () => {
     expect(container.querySelector('.import-destination-folder-create')).toBeNull()
     expect(container.textContent).toContain('Your current role can import scripts but cannot create project folders')
   })
+
+  it('reports the resolved hierarchical label when the selected folder changes', async () => {
+    const onSelectedLabelChange = vi.fn()
+    apiMock.listFolders.mockResolvedValue({
+      folders: [
+        { id: 'folder-parent', name: 'API', parent_id: null },
+        { id: 'folder-child', name: 'Payments', parent_id: 'folder-parent' },
+      ],
+      count: 2,
+    })
+
+    await render({ value: 'folder-child', onSelectedLabelChange })
+
+    expect(onSelectedLabelChange).toHaveBeenLastCalledWith('API / Payments')
+    await render({ value: '', onSelectedLabelChange })
+    expect(onSelectedLabelChange).toHaveBeenLastCalledWith('')
+  })
 })

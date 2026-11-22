@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../hooks/apiClient'
 import EnterpriseArchiveImport from './EnterpriseArchiveImport'
+import { storedZipFixture } from '../test/zipFixture'
 import { setCachedDslParameterCatalog } from './dslParameterCatalog'
 import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 
@@ -613,7 +614,7 @@ describe('EnterpriseArchiveImport', () => {
     }))
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" folderId="folder-1" onImported={onImported} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[accept*=".usz"]')!
     const add = async (names: string[]) => {
       await act(async () => {
         Object.defineProperty(fileInput, 'files', { configurable: true, value: names.map(name => new File(['zip'], name)) })
@@ -661,7 +662,7 @@ describe('EnterpriseArchiveImport', () => {
     expect(container.textContent).toContain('Web.USZ')
     expect(container.textContent).toContain('Broken.USZ')
     expect(container.textContent).toContain('from collection.zip')
-    expect(container.textContent).toContain('1.0 KB')
+    expect(container.textContent).toContain('1.00 KB')
     expect(container.querySelectorAll('.lr-file-row.failed')).toHaveLength(1)
     apiMock.validateEnterpriseArchiveImport.mockClear()
     await clickImportAction(container, 'Validate Only')
@@ -716,7 +717,7 @@ describe('EnterpriseArchiveImport', () => {
     apiMock.validateEnterpriseArchiveImport.mockResolvedValue(executableEnterpriseResult({ name: 'Direct', protocol: 'http', actions: [{ name: 'Home' }] }))
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" initialFiles={[archive]} />))
     await flushPromises()
-    expect(container.querySelector('input[accept=".zip,.usz"]')).not.toBeNull()
+    expect(container.querySelector('input[accept=".zip,.ZIP,.usz,.USZ,application/zip"]')).not.toBeNull()
     await clickImportAction(container, 'Validate Only')
     expect(apiMock.validateEnterpriseArchiveImport).toHaveBeenCalledWith(archive, expect.objectContaining({ project_id: 'project-1' }))
   })
@@ -776,7 +777,7 @@ describe('EnterpriseArchiveImport', () => {
     expect(expirationInput?.checked).toBe(false)
     await act(async () => expirationInput?.click())
 
-    const fileInput = container.querySelector<HTMLInputElement>('input[accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -827,7 +828,7 @@ describe('EnterpriseArchiveImport', () => {
     await act(async () => {
       root.render(<EnterpriseArchiveImport projectId="project-1" />)
     })
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -890,7 +891,7 @@ describe('EnterpriseArchiveImport', () => {
     })
 
     const dropzone = container.querySelector<HTMLElement>('.lr-dropzone')
-    const archiveInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')
+    const archiveInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')
     const folderInput = container.querySelector<HTMLInputElement>('input[type="file"][webkitdirectory]')
     expect(dropzone?.getAttribute('role')).toBe('group')
     const archiveClick = archiveInput ? vi.spyOn(archiveInput, 'click') : null
@@ -1037,7 +1038,7 @@ describe('EnterpriseArchiveImport', () => {
     expect(javaCoverage?.textContent).toContain('Supported / External Runner Required')
     expect(javaCoverage?.textContent).toContain('Database: java.sql DriverManager/Connection/PreparedStatement')
     expect(javaCoverage?.textContent).toContain('Review: RMI, EJB, CORBA, SAP GUI Java, Jacada, Oracle NCA, Tuxedo')
-    expect(javaCoverage?.textContent).toContain('Supported / External Runner Required / Review Required')
+    expect(javaCoverage?.textContent).toContain('Supported / External Runner Required / Review required')
     expect(javaCoverage?.textContent).toContain('HTTP, JDBC, JMS, SOAP, and custom Java remain together')
     expect(javaCoverage?.textContent).toContain('java_vuser_persistent_lifecycle_v1')
     expect(javaCoverage?.textContent).toContain('java_vuser_session_frame_token_v1')
@@ -1059,7 +1060,7 @@ describe('EnterpriseArchiveImport', () => {
     }))
     await act(async () => root.render(<EnterpriseArchiveImport />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['zip'], 'demo.zip', { type: 'application/zip' })] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1355,7 +1356,7 @@ describe('EnterpriseArchiveImport', () => {
       root.render(<EnterpriseArchiveImport projectId="project-1" />)
     })
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     const file = new File(['zip-content'], 'parameterized.zip', { type: 'application/zip' })
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
@@ -1381,7 +1382,7 @@ describe('EnterpriseArchiveImport', () => {
     apiMock.validateEnterpriseArchiveImport.mockResolvedValueOnce(executableEnterpriseResult(script, { preflight: { valid: false, action_count: 1, expected_action_count: 1, data_source_count: 0, parameter_count: 0, missing_secrets: ['API_TOKEN', 'API_USER'], checks: [] } }))
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(input, 'files', { configurable: true, value: [new File(['test'], 'missing.zip', { type: 'application/zip' })] })
       input.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1405,7 +1406,7 @@ describe('EnterpriseArchiveImport', () => {
     apiMock.applySecretBindings.mockResolvedValueOnce({ script: resolved, secret_binding_requirements: [] })
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(input, 'files', { configurable: true, value: [new File(['test'], 'inline.zip', { type: 'application/zip' })] })
       input.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1437,7 +1438,7 @@ describe('EnterpriseArchiveImport', () => {
     apiMock.applySecretBindings.mockResolvedValueOnce({ script: resolved, secret_binding_requirements: [] })
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(input, 'files', { configurable: true, value: [new File(['test'], 'one-click.zip', { type: 'application/zip' })] })
       input.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1474,7 +1475,7 @@ describe('EnterpriseArchiveImport', () => {
     const onImported = vi.fn()
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onEdit={vi.fn()} onImported={onImported} />))
     await flushPromises()
-    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(input, 'files', { configurable: true, value: [new File(['test'], 'one-click-editor.zip', { type: 'application/zip' })] })
       input.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1510,7 +1511,7 @@ describe('EnterpriseArchiveImport', () => {
     apiMock.applySecretBindings.mockResolvedValueOnce({ script: resolved, secret_binding_requirements: [] })
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onImported={vi.fn()} />))
     await flushPromises()
-    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     const credentialedFile = new File(['zip'], 'credentialed.zip', { type: 'application/zip' })
     const readyFile = new File(['zip'], 'ready.zip', { type: 'application/zip' })
     await act(async () => {
@@ -1552,7 +1553,7 @@ describe('EnterpriseArchiveImport', () => {
     }))
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onImported={vi.fn()} />))
     await flushPromises()
-    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(input, 'files', { configurable: true, value: [new File(['zip'], 'closed-credentialed.zip'), new File(['zip'], 'closed-ready.zip')] })
       input.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1592,7 +1593,7 @@ describe('EnterpriseArchiveImport', () => {
     try {
       await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
       await flushPromises()
-      const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+      const input = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
       await act(async () => {
         Object.defineProperty(input, 'files', { configurable: true, value: [new File(['zip'], 'first.zip'), new File(['zip'], 'second.zip')] })
         input.dispatchEvent(new Event('change', { bubbles: true }))
@@ -3238,7 +3239,7 @@ describe('EnterpriseArchiveImport', () => {
       .mockResolvedValueOnce({ script: resolved, secret_binding_requirements: [] })
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(input, 'files', { configurable: true, value: [new File(['test'], 'reviewed-failure.zip', { type: 'application/zip' })] })
       input.dispatchEvent(new Event('change', { bubbles: true }))
@@ -3330,7 +3331,7 @@ describe('EnterpriseArchiveImport', () => {
       root.render(<EnterpriseArchiveImport projectId="project-1" />)
     })
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')
     expect(fileInput).not.toBeNull()
     const file = new File(['zip-content'], 'login.zip', { type: 'application/zip' })
     await act(async () => {
@@ -3442,7 +3443,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -3515,7 +3516,7 @@ describe('EnterpriseArchiveImport', () => {
       />,
     ))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -3612,7 +3613,7 @@ describe('EnterpriseArchiveImport', () => {
       <EnterpriseArchiveImport projectId="project-1" onImported={onImported} onClose={onClose} />,
     ))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -3665,7 +3666,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: files })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -3746,7 +3747,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: files })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -3784,7 +3785,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -3822,7 +3823,7 @@ describe('EnterpriseArchiveImport', () => {
       <EnterpriseArchiveImport projectId="project-1" onClose={onClose} />,
     ))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -3988,7 +3989,7 @@ describe('EnterpriseArchiveImport', () => {
       <EnterpriseArchiveImport projectId="project-1" onClose={onClose} />,
     ))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -4051,7 +4052,7 @@ describe('EnterpriseArchiveImport', () => {
       <EnterpriseArchiveImport projectId="project-1" onImported={onImported} />,
     ))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -4128,7 +4129,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -4190,7 +4191,7 @@ describe('EnterpriseArchiveImport', () => {
       />,
     ))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -4243,7 +4244,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['zip'], 'multi.zip', { type: 'application/zip' })] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -4354,7 +4355,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['zip'], 'credentialed.zip', { type: 'application/zip' })] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -4517,7 +4518,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['zip'], 'race.zip', { type: 'application/zip' })] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -4578,7 +4579,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onEdit={onEdit} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['zip'], 'validation-login.zip')] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -5268,7 +5269,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport onImported={onImported} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -5347,7 +5348,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -6008,7 +6009,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -6397,7 +6398,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: files })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -6457,7 +6458,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onEdit={onEdit} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: files })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -6538,7 +6539,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: files })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -6600,7 +6601,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport onImported={onImported} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -6671,7 +6672,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport onImported={onImported} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -6748,7 +6749,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -6788,7 +6789,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onEdit={onEdit} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -6827,7 +6828,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onEdit={onEdit} onImported={onImported} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['lanes'], 'lanes.zip', { type: 'application/zip' })] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -6896,7 +6897,7 @@ describe('EnterpriseArchiveImport', () => {
       container.querySelectorAll<HTMLInputElement>('.lr-advanced-policy input')[0].click()
       container.querySelectorAll<HTMLInputElement>('.lr-advanced-policy input')[1].click()
     })
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -6968,7 +6969,7 @@ describe('EnterpriseArchiveImport', () => {
       container.querySelectorAll<HTMLInputElement>('.lr-advanced-policy input')[0].click()
       container.querySelectorAll<HTMLInputElement>('.lr-advanced-policy input')[1].click()
     })
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['blocked'], 'blocked.zip', { type: 'application/zip' })] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -7006,7 +7007,7 @@ describe('EnterpriseArchiveImport', () => {
     const render = (projectId: string) => root.render(<EnterpriseArchiveImport projectId={projectId} onEdit={onEdit} onImported={onImported} />)
     await act(async () => render('project-1'))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['lanes'], 'lanes.zip', { type: 'application/zip' })] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -7053,7 +7054,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onEdit={onEdit} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -7092,7 +7093,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onEdit={onEdit} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -7133,7 +7134,7 @@ describe('EnterpriseArchiveImport', () => {
     apiMock.importEnterpriseArchive.mockResolvedValue(twoDrafts)
     await act(async () => root.render(<EnterpriseArchiveImport projectId={projectId} folderId="folder-1" onEdit={onEdit} onImported={onImported} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['lanes'], 'lanes.zip', { type: 'application/zip' }), new File(['other'], 'other.zip', { type: 'application/zip' })] })
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
@@ -7195,7 +7196,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" onEdit={onEdit} onImported={onImported} />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -8929,7 +8930,7 @@ describe('EnterpriseArchiveImport', () => {
 
     await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
     await flushPromises()
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
     await act(async () => {
       Object.defineProperty(fileInput, 'files', {
         configurable: true,
@@ -10094,6 +10095,265 @@ describe('EnterpriseArchiveImport', () => {
       protocol: 'browser',
     }), undefined, expect.any(Function), expect.any(Function))
   })
+
+  it('rejects oversized archives (>100 MiB) and oversized folders before validation requests', async () => {
+    await act(async () => root.render(<EnterpriseArchiveImport />))
+    const archiveInput = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
+    const hugeArchive = new File(['zip'], 'huge-vugen.zip', { type: 'application/zip' })
+    Object.defineProperty(hugeArchive, 'size', { configurable: true, value: 100 * 1024 * 1024 + 1 })
+
+    await act(async () => {
+      Object.defineProperty(archiveInput, 'files', { configurable: true, value: [hugeArchive] })
+      archiveInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('100.0 MB')
+    expect(apiMock.validateEnterpriseArchiveImport).not.toHaveBeenCalled()
+
+    const hugeFolderFile = new File(['Action(){}'], 'Action.c')
+    Object.defineProperty(hugeFolderFile, 'size', { configurable: true, value: 100 * 1024 * 1024 + 1 })
+    Object.defineProperty(hugeFolderFile, 'webkitRelativePath', { configurable: true, value: 'HugeFolder/Action.c' })
+    const usrFile = new File(['[General]\nType=Multi'], 'HugeFolder.usr')
+    Object.defineProperty(usrFile, 'webkitRelativePath', { configurable: true, value: 'HugeFolder/HugeFolder.usr' })
+    const folderInput = container.querySelector<HTMLInputElement>('input[type="file"][webkitdirectory]')!
+
+    await act(async () => {
+      Object.defineProperty(folderInput, 'files', { configurable: true, value: [usrFile, hugeFolderFile] })
+      folderInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('100.0 MB')
+  })
+
+  it('queues folder initialFiles cleanly and surfaces 1-click cross-importer handoffs and replay-log diagnostics', async () => {
+    const folderUsr = new File(['[General]\nType=Multi'], 'BB_BuyFlow.usr')
+    Object.defineProperty(folderUsr, 'webkitRelativePath', { configurable: true, value: 'BB_BuyFlow_21OctRel/BB_BuyFlow.usr' })
+    const folderAction = new File(['Action(){}'], 'Action.c')
+    Object.defineProperty(folderAction, 'webkitRelativePath', { configurable: true, value: 'BB_BuyFlow_21OctRel/Action.c' })
+
+    const onHandoff = vi.fn()
+    await act(async () => {
+      root.render(<EnterpriseArchiveImport initialFiles={[folderUsr, folderAction]} onHandoffFilesToImporter={onHandoff} />)
+    })
+    await flushPromises()
+    expect(container.textContent).toContain('1 source queued')
+    expect(container.textContent).toContain('BB_BuyFlow_21OctRel')
+
+    const ramlZip = new File([storedZipFixture(['api.raml', 'exchange.json'])], 'billing-raml.zip', { type: 'application/zip' })
+    const handoffView = document.createElement('div')
+    document.body.appendChild(handoffView)
+    const handoffRoot = createRoot(handoffView)
+    try {
+      await act(async () => {
+        handoffRoot.render(<EnterpriseArchiveImport initialFiles={[ramlZip]} onHandoffFilesToImporter={onHandoff} />)
+      })
+      await settle(() => Boolean(handoffView.querySelector('.lr-cross-importer-handoff')))
+      const ramlBtn = Array.from(handoffView.querySelectorAll<HTMLButtonElement>('.lr-cross-importer-handoff button'))
+        .find(button => button.textContent?.includes('Open in RAML Importer'))
+      expect(ramlBtn).toBeTruthy()
+      await act(async () => { ramlBtn!.click() })
+      expect(onHandoff).toHaveBeenCalledWith('raml', [ramlZip], undefined)
+
+      const logOnlyZip = new File([storedZipFixture(['S02_iPad_WirelessCRP_V0.5.txt'])], 'S02_iPad_WirelessCRP_V0.5.zip', { type: 'application/zip' })
+      const logView = document.createElement('div')
+      document.body.appendChild(logView)
+      const logRoot = createRoot(logView)
+      try {
+        await act(async () => {
+          logRoot.render(<EnterpriseArchiveImport initialFiles={[logOnlyZip]} onHandoffFilesToImporter={onHandoff} />)
+        })
+        await settle(() => Boolean(logView.querySelector('.lr-replay-log-only-notice')))
+        expect(logView.querySelector('.lr-replay-log-only-notice')?.textContent).toContain('Replay log only')
+        expect(logView.querySelector('.lr-replay-log-only-notice')?.textContent).toContain('S02_iPad_WirelessCRP_V0.5.txt')
+        const validateBtn = Array.from(logView.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Validate'))
+        await settle(() => validateBtn?.disabled === true)
+        expect(validateBtn?.disabled).toBe(true)
+      } finally {
+        await act(async () => logRoot.unmount())
+        logView.remove()
+      }
+    } finally {
+      await act(async () => handoffRoot.unmount())
+      handoffView.remove()
+    }
+  })
+
+  it('enforces 100 MiB archive-HAR, 64 MiB supplemental, and 100 MiB combined archive upload limits', async () => {
+    const MiB = 1024 * 1024
+    const view = document.createElement('div')
+    document.body.appendChild(view)
+    const viewRoot = createRoot(view)
+    try {
+      const archive = new File([storedZipFixture(['Shop.usr', 'Action.c'])], 'Shop.zip', { type: 'application/zip' })
+      Object.defineProperty(archive, 'size', { configurable: true, value: 60 * MiB })
+      await act(async () => {
+        viewRoot.render(<EnterpriseArchiveImport initialFiles={[archive]} />)
+      })
+      await settle(() => view.querySelectorAll('.lr-file-row').length === 1)
+
+      const harInput = view.querySelector<HTMLInputElement>('input[accept*=".har"]')!
+      const oversizeHar = new File(['{}'], 'huge-replay.har', { type: 'application/json' })
+      Object.defineProperty(oversizeHar, 'size', { configurable: true, value: 120 * MiB })
+      await act(async () => {
+        Object.defineProperty(harInput, 'files', { configurable: true, value: [oversizeHar] })
+        harInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(view.querySelector('[role="alert"]')?.textContent).toContain('100.0 MB')
+
+      const suppInput = view.querySelector<HTMLInputElement>('input[accept*=".jar"]')!
+      const oversizeSupp = new File(['jar'], 'huge-lib.jar', { type: 'application/java-archive' })
+      Object.defineProperty(oversizeSupp, 'size', { configurable: true, value: 65 * MiB })
+      await act(async () => {
+        Object.defineProperty(suppInput, 'files', { configurable: true, value: [oversizeSupp] })
+        suppInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(view.querySelector('[role="alert"]')?.textContent).toContain('64.0 MB')
+
+      const combinedOverSupp = new File(['jar'], 'extra-deps.jar', { type: 'application/java-archive' })
+      Object.defineProperty(combinedOverSupp, 'size', { configurable: true, value: 45 * MiB })
+      await act(async () => {
+        Object.defineProperty(suppInput, 'files', { configurable: true, value: [combinedOverSupp] })
+        suppInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      const alertText = view.querySelector('[role="alert"]')?.textContent || ''
+      expect(alertText).toContain('100.0 MB')
+      expect(alertText).toContain('combined')
+    } finally {
+      await act(async () => viewRoot.unmount())
+      view.remove()
+    }
+  })
+
+  it('splits mixed initialFiles into separate unpacked folder sources and standalone ZIP archives, and suppresses handoff banners on archive_collection members', async () => {
+    const view = document.createElement('div')
+    document.body.appendChild(view)
+    const viewRoot = createRoot(view)
+    const withRelPath = (content: string, name: string, relPath: string) => {
+      const file = new File([content], name)
+      Object.defineProperty(file, 'webkitRelativePath', { configurable: true, value: relPath })
+      return file
+    }
+    try {
+      const mixedInitial = [
+        withRelPath('[General]\nType=Multi', 'ScriptA.usr', 'FolderA/ScriptA.usr'),
+        withRelPath('Action(){return 0;}', 'Action.c', 'FolderA/Action.c'),
+        withRelPath('[General]\nType=Multi', 'ScriptB.usr', 'FolderB/ScriptB.usr'),
+        withRelPath('Action(){return 0;}', 'Action.c', 'FolderB/Action.c'),
+        new File([storedZipFixture(['Third.usr', 'Action.c'])], 'Third.zip', { type: 'application/zip' }),
+      ]
+      await act(async () => {
+        viewRoot.render(<EnterpriseArchiveImport initialFiles={mixedInitial} />)
+      })
+      await settle(() => view.querySelectorAll('.lr-file-row').length === 3)
+      expect(view.textContent).toContain('3 sources queued')
+
+      const collectionZip = new File([storedZipFixture(['FolderA/Plan.jmx', 'FolderB/Other.usr'])], 'collection.zip', { type: 'application/zip' })
+      apiMock.validateEnterpriseArchiveImport.mockResolvedValueOnce({
+        archive_collection: true,
+        archives: [
+          {
+            source_name: 'JMeterSub.USZ',
+            source_size: 1024,
+            response: {
+              ...executableEnterpriseResult({ name: 'JMeterSub', protocol: 'http', actions: [{ name: 'Home' }] }),
+              canonical_source_protocol: 'jmeter',
+            },
+          },
+          {
+            source_name: 'Web.USZ',
+            source_size: 1024,
+            response: executableEnterpriseResult({ name: 'Web', protocol: 'http', actions: [{ name: 'Home' }] }),
+          },
+        ],
+      })
+      await act(async () => {
+        viewRoot.render(<EnterpriseArchiveImport key="collection" initialFiles={[collectionZip]} onHandoffFilesToImporter={vi.fn()} />)
+      })
+      await settle(() => view.querySelectorAll('.lr-file-row').length === 1)
+      await clickImportAction(view, 'Validate Only')
+      await settle(() => view.querySelectorAll('.lr-file-row').length === 2)
+      expect(view.querySelector('.lr-cross-importer-handoff')).toBeNull()
+    } finally {
+      await act(async () => viewRoot.unmount())
+      view.remove()
+    }
+  })
+
+  it('preserves an oversized archive error when a mixed initialFiles batch also queues a valid folder', async () => {
+    const MiB = 1024 * 1024
+    const view = document.createElement('div')
+    document.body.appendChild(view)
+    const viewRoot = createRoot(view)
+    const withRelPath = (content: string, name: string, relPath: string) => {
+      const file = new File([content], name)
+      Object.defineProperty(file, 'webkitRelativePath', { configurable: true, value: relPath })
+      return file
+    }
+    try {
+      const oversizeZip = new File([storedZipFixture(['TooBig.usr', 'Action.c'])], 'Oversize.zip', { type: 'application/zip' })
+      Object.defineProperty(oversizeZip, 'size', { configurable: true, value: 105 * MiB })
+      const validFolder = [
+        withRelPath('[General]\nType=Multi', 'ScriptA.usr', 'FolderA/ScriptA.usr'),
+        withRelPath('Action(){return 0;}', 'Action.c', 'FolderA/Action.c'),
+      ]
+
+      await act(async () => {
+        viewRoot.render(<EnterpriseArchiveImport key="mixed-error" initialFiles={[oversizeZip, ...validFolder]} />)
+      })
+      await settle(() => view.querySelectorAll('.lr-file-row').length === 1)
+      expect(view.textContent).toContain('FolderA')
+      expect(view.querySelector('[role="alert"]')?.textContent).toContain('100.0 MB')
+    } finally {
+      await act(async () => viewRoot.unmount())
+      view.remove()
+    }
+  })
+
+  it('counts the full parent archiveFile size when rejecting an oversized supplemental attachment on an archiveMember', async () => {
+    const MiB = 1024 * 1024
+    const view = document.createElement('div')
+    document.body.appendChild(view)
+    const viewRoot = createRoot(view)
+    try {
+      const largeCollectionZip = new File([storedZipFixture(['FolderA/First.usr', 'FolderB/Second.usr'])], 'collection.zip', { type: 'application/zip' })
+      Object.defineProperty(largeCollectionZip, 'size', { configurable: true, value: 70 * MiB })
+      apiMock.validateEnterpriseArchiveImport.mockResolvedValueOnce({
+        archive_collection: true,
+        archives: [
+          {
+            source_name: 'First.USZ',
+            source_size: 1024,
+            response: executableEnterpriseResult({ name: 'First', protocol: 'http', actions: [{ name: 'Home' }] }),
+          },
+          {
+            source_name: 'Second.USZ',
+            source_size: 1024,
+            response: executableEnterpriseResult({ name: 'Second', protocol: 'http', actions: [{ name: 'Home' }] }),
+          },
+        ],
+      })
+
+      await act(async () => {
+        viewRoot.render(<EnterpriseArchiveImport key="member-size" initialFiles={[largeCollectionZip]} />)
+      })
+      await settle(() => view.querySelectorAll('.lr-file-row').length === 1)
+      await clickImportAction(view, 'Validate Only')
+      await settle(() => view.querySelectorAll('.lr-file-row').length === 2)
+
+      const suppInput = view.querySelector<HTMLInputElement>('input[accept*=".jar"]')!
+      const extraJar = new File(['jar'], 'deps.jar', { type: 'application/java-archive' })
+      Object.defineProperty(extraJar, 'size', { configurable: true, value: 40 * MiB })
+      await act(async () => {
+        Object.defineProperty(suppInput, 'files', { configurable: true, value: [extraJar] })
+        suppInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+
+      const alertText = view.querySelector('[role="alert"]')?.textContent || ''
+      expect(alertText).toContain('100.0 MB')
+      expect(alertText).toContain('combined')
+    } finally {
+      await act(async () => viewRoot.unmount())
+      view.remove()
+    }
+  })
 })
 
 async function flushPromises() {
@@ -10158,7 +10418,7 @@ async function clickImportAction(container: HTMLElement, label: string) {
 }
 
 async function addArchiveFiles(container: HTMLElement, files: File[]) {
-  const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".zip,.usz"]')!
+  const input = container.querySelector<HTMLInputElement>('input[type="file"][accept*=".usz"]')!
   await act(async () => {
     Object.defineProperty(input, 'files', { configurable: true, value: files })
     input.dispatchEvent(new Event('change', { bubbles: true }))

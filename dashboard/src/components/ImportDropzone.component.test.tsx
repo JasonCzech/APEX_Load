@@ -79,12 +79,16 @@ describe('ImportDropzone', () => {
     expect(onFile).not.toHaveBeenCalled()
   })
 
-  it('prevents space from scrolling when opening the keyboard picker', () => {
+  it('prevents space from scrolling when opening the keyboard picker on keyup', () => {
     render()
     const browse = vi.spyOn(container.querySelector('input')!, 'click')
-    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
-    act(() => container.querySelector('.import-dropzone')!.dispatchEvent(event))
-    expect(event.defaultPrevented).toBe(true)
+    const zone = container.querySelector('.import-dropzone')!
+    const downEvent = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    act(() => zone.dispatchEvent(downEvent))
+    expect(downEvent.defaultPrevented).toBe(true)
+    expect(browse).not.toHaveBeenCalled()
+    const upEvent = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
+    act(() => zone.dispatchEvent(upEvent))
     expect(browse).toHaveBeenCalledTimes(1)
   })
 

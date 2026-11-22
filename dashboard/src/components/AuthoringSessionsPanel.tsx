@@ -35,6 +35,8 @@ export default function AuthoringSessionsPanel({
   onApplyCorrelation,
 }: Props) {
   const [forms, setForms] = useState<Record<string, CorrelationFormState>>({})
+  const [consumerFilters, setConsumerFilters] = useState<Record<string, string>>({})
+  const [consumerLimits, setConsumerLimits] = useState<Record<string, number>>({})
   const openSessions = sessions.filter(session => session.status !== 'approved')
   if (openSessions.length === 0) {
     return null
@@ -170,25 +172,72 @@ export default function AuthoringSessionsPanel({
                 </div>
                 <fieldset className="authoring-correlation-consumers">
                   <legend>Used by actions</legend>
-                  {(session.draft.actions || []).map((action, index) => {
-                    const actionIndex = index + 1
-                    if (form.foundActionIndex === null || actionIndex <= form.foundActionIndex) return null
+                  {(() => {
+                    const draftActions = session.draft.actions || []
+                    const consumerCandidates = form.foundActionIndex === null
+                      ? []
+                      : draftActions
+                        .map((action, index) => ({ action, actionIndex: index + 1 }))
+                        .filter(entry => entry.actionIndex > form.foundActionIndex!)
+                    const isLargeConsumerList = consumerCandidates.length > 100
+                    const rawFilter = isLargeConsumerList ? (consumerFilters[session.id] || '') : ''
+                    const needle = rawFilter.trim().toLowerCase()
+                    const filteredCandidates = needle
+                      ? consumerCandidates.filter(({ action, actionIndex }) =>
+                        `${actionIndex}. ${action.name || `Action ${actionIndex}`}`.toLowerCase().includes(needle))
+                      : consumerCandidates
+                    const visibleLimit = consumerLimits[session.id] ?? 100
+                    const visibleCandidates = isLargeConsumerList
+                      ? filteredCandidates.slice(0, visibleLimit)
+                      : filteredCandidates
+                    const remainingCount = Math.max(0, filteredCandidates.length - visibleCandidates.length)
                     return (
-                      <label key={`${session.id}-consumer-${actionIndex}`}>
-                        <input
-                          type="checkbox"
-                          checked={usedActionIndexes.has(actionIndex)}
-                          onChange={event => {
-                            const next = event.target.checked
-                              ? [...form.usedActionIndexes, actionIndex].sort((left, right) => left - right)
-                              : form.usedActionIndexes.filter(value => value !== actionIndex)
-                            setFormValue(session, setForms, 'usedActionIndexes', next)
-                          }}
-                        />
-                        {actionIndex}. {action.name || `Action ${actionIndex}`}
-                      </label>
+                      <>
+                        {isLargeConsumerList && (
+                          <div className="authoring-correlation-consumer-filter">
+                            <input
+                              type="search"
+                              autoComplete="off"
+                              aria-label={`Filter consumer actions for ${session.name}`}
+                              value={rawFilter}
+                              onChange={event => {
+                                const value = event.target.value
+                                setConsumerFilters(prev => ({ ...prev, [session.id]: value }))
+                                setConsumerLimits(prev => ({ ...prev, [session.id]: 100 }))
+                              }}
+                              placeholder={`Filter ${consumerCandidates.length} actions`}
+                            />
+                          </div>
+                        )}
+                        {visibleCandidates.map(({ action, actionIndex }) => (
+                          <label key={`${session.id}-consumer-${actionIndex}`}>
+                            <input
+                              type="checkbox"
+                              checked={usedActionIndexes.has(actionIndex)}
+                              onChange={event => {
+                                const next = event.target.checked
+                                  ? [...form.usedActionIndexes, actionIndex].sort((left, right) => left - right)
+                                  : form.usedActionIndexes.filter(value => value !== actionIndex)
+                                setFormValue(session, setForms, 'usedActionIndexes', next)
+                              }}
+                            />
+                            {actionIndex}. {action.name || `Action ${actionIndex}`}
+                          </label>
+                        ))}
+                        {remainingCount > 0 && (
+                          <div className="authoring-correlation-consumer-more">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => setConsumerLimits(prev => ({ ...prev, [session.id]: (prev[session.id] ?? 100) + 100 }))}
+                            >
+                              Show next {Math.min(100, remainingCount)} actions ({remainingCount} remaining)
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )
-                  })}
+                  })()}
                 </fieldset>
                 <label className="authoring-correlation-toggle">
                   <input

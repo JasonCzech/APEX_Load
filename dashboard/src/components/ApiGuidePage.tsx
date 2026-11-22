@@ -8,6 +8,7 @@ import { ApiGuideTopbarToggle } from './ApiGuideTopbarToggle'
 import GuideMarkdownArticle from './GuideMarkdownArticle'
 import { buildArticleOutline } from './helpArticleOutline'
 import HelpWorkspace from './HelpWorkspace'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import { useHelpRightRailState } from './helpRightRailModel'
 import { helpAreaLabel, helpRouteKey, WORKSPACE_SCOPE_PARAMS } from './helpRouteKey'
 import LoadingState from './ux/LoadingState'
@@ -170,31 +171,33 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
   ) : undefined
 
   const rightRail = !accessPending ? (
-    <Suspense fallback={null}>
-      <HelpRightRail
-        collapsed={railCollapsed}
-        onToggleCollapsed={toggleRailCollapsed}
-        isDesktopWide={isDesktopWide}
-        mode={{
-          kind: 'article',
-          article: displayArticle,
-          headings: articleOutline.headings,
-          outline: articleOutline.outline,
-          sectioned: articleOutline.sectioned,
-          activeSection: resolvedSection,
-          sectionHref: id => helpArticleHash(displayArticle, id),
-          onCopyLink: handleCopyArticleLink,
-          copyStatus: copied,
-          isAdmin,
-          canOpenSettings,
-          canManageSystem,
-          canAccessSecurityPolicies,
-          canUseAccessWorkspace,
-          currentHash: hash,
-          quickActionSlot: rightRailQuickAction,
-        }}
-      />
-    </Suspense>
+    <LazyLoadBoundary title="The help companion panel could not be loaded.">
+      <Suspense fallback={null}>
+        <HelpRightRail
+          collapsed={railCollapsed}
+          onToggleCollapsed={toggleRailCollapsed}
+          isDesktopWide={isDesktopWide}
+          mode={{
+            kind: 'article',
+            article: displayArticle,
+            headings: articleOutline.headings,
+            outline: articleOutline.outline,
+            sectioned: articleOutline.sectioned,
+            activeSection: resolvedSection,
+            sectionHref: id => helpArticleHash(displayArticle, id),
+            onCopyLink: handleCopyArticleLink,
+            copyStatus: copied,
+            isAdmin,
+            canOpenSettings,
+            canManageSystem,
+            canAccessSecurityPolicies,
+            canUseAccessWorkspace,
+            currentHash: hash,
+            quickActionSlot: rightRailQuickAction,
+          }}
+        />
+      </Suspense>
+    </LazyLoadBoundary>
   ) : undefined
 
   return <div className="page api-guide-page help-page">
@@ -250,9 +253,11 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
         <details className="help-embedded-reference">
           <summary>CloudTest compatibility and delivery reference</summary>
           <div className="help-embedded-reference-body">
-            <Suspense fallback={<p role="status">Loading compatibility reference…</p>}>
-              <CloudTestParityDashboard />
-            </Suspense>
+            <LazyLoadBoundary title="The compatibility reference table could not be loaded.">
+              <Suspense fallback={<p role="status">Loading compatibility reference…</p>}>
+                <CloudTestParityDashboard />
+              </Suspense>
+            </LazyLoadBoundary>
           </div>
         </details>
       )}

@@ -491,7 +491,7 @@ test('Scripts import and editor workflows pass WCAG AA, heading-order, label-con
     await checkSurface(`Create -> Import (${theme})`)
 
     await page.getByRole('button', { name: /LoadRunner Script Archive/ }).click()
-    await page.locator('input[type="file"][accept=".zip,.usz"]').setInputFiles(
+    await page.locator('input[type="file"][accept*=".usz"]').setInputFiles(
       path.join(process.cwd(), 'e2e/fixtures/transaction-labels.zip'),
     )
     await expect(page.getByText('1 archive queued', { exact: true }).first()).toBeVisible()

@@ -1,4 +1,4 @@
-import DebugCompletionSummary, { DebugSummaryRecordingDiff, type DebugSummaryTabRequest } from './DebugCompletionSummary'
+import type { DebugSummaryTabRequest } from './DebugCompletionSummary'
 import DebugReadOnlyBanner from './DebugReadOnlyBanner'
 import { useAdminSupport } from '../hooks/AdminSupportContext'
 import type { DataGridPaste } from './ux/DataRowGrid'
@@ -16,10 +16,8 @@ import { canonicalSecretName, proxyCredentialBlockerText } from './proxyCredenti
 import type { ScriptApprovalQueued, ScriptAuthoringBaseline, ScriptSaveOptions } from '../types/storedContent'
 import { baselineFromSavedScript, reapplyScriptDraft, scriptSaveFailedOnServer, scriptSaveNeedsReconciliation } from '../utils/scriptAuthoringRevision'
 import ScriptRevisionConflict from './ScriptRevisionConflict'
-import ScriptBlockerRepairPanel from './ScriptBlockerRepairPanel'
 import TooltipButton from './ux/TooltipButton'
 import { isSavedBlock } from './savedBlocks'
-import SharedAssetsDialog from './SharedAssetsDialog'
 import type { SharedAssetsSection } from './sharedAssetsNavigation'
 import ScriptOutlineTree, { OutlineMeasureCard, type OutlineMultiSelect } from './ScriptOutlineTree'
 import { buildOutlineModel, outlineGroupKeyAfterEdit, outlineNodeRows, renameTransactionMarker, splitMeasureName, type OutlineMeasure } from './scriptOutlineModel'
@@ -30,13 +28,12 @@ import { NO_RESPONSE_ACTION_TYPES, HTTP_RUNTIME_ACTION_TYPES, liveTableFormConte
 import { buildReferenceScope, type InsertionPoint, type LinkedColumns } from './referenceScopeModel'
 import { useSecretCatalog } from './useSecretCatalog'
 import { ReferenceFieldContext, type FieldPath, type ReferenceFieldContextValue } from './referenceFieldContext'
-import { AuthorInsertDialog, type InsertSharedData } from './AuthorInsertDialog'
+import type { InsertSharedData } from './AuthorInsertDialog'
 import { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
 import { dataBindingMismatches } from './scenarioDataBindingModel'
 import { earlierVariables, scriptActionNames, scriptDataUsage, takenVariableNames, withUniqueResultPrefixes, type DataAliasStep } from './scriptDataUsageModel'
 import { buildDataWorkspaceNav, forEachSourceOptions, resolveDataWorkspaceSelection, sharedDataUsage, type DataWorkspaceSection } from './dataWorkspaceModel'
 import { ForEachSourceContext } from './forEachSourceContext'
-import NativeServicesEditor from './NativeServicesEditor'
 import { datasetPoolMoveBlocker } from './datasetPoolMoveModel'
 import { useDataPoolManageAccessState } from './useCanManageDataPools'
 import { savedScriptDataSources } from './scriptPoolSessionLedger'
@@ -63,14 +60,12 @@ import { captureScript, type DebugRunRecord } from './debuggerExperience'
 import { withMappingReviewState } from './sourceMappingReviewState'
 import { persistScriptAuthoringDraft } from './scriptAuthoringWorkflow'
 import { AuthoringCreateNeedsNewIntent, forgetAuthoringCreateIntent, type AuthoringCreateIntent } from './authoringCreateIntent'
-import { ActionBodyWorkspace } from './ActionBodyWorkspace'
 import { debugContinuesAfterFailure, debugRunIdError, parameterUsageLabel, sessionVariablesError } from './scriptSidebarModel'
 import { DatasetChangeReview, type DatasetChange } from './DatasetChangeReview'
 import { parameterUsages, removeScriptDataSource, removeScriptParameter, renameScriptParameter, renameDatasetColumn, validateDatasetReplacement } from './parameterIntegrity'
 import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
 import PanelToggle from "./ux/PanelToggle"
-import { handleTabKey } from './tabKeyboard'
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useApi } from '../hooks/useApi'
@@ -81,11 +76,9 @@ import { useKeyboardShortcuts } from '../hooks/KeyboardShortcutProvider'
 import { useHasTopbarContributionProvider, useTopbarContribution, type TopbarAction, type TopbarContribution } from '../hooks/TopbarContributionProvider'
 import TopbarActionButton from './TopbarActionButton'
 import { dialogBackdropProps } from './dialogBackdropProps'
-import { interactiveElementProps } from './interactiveElementProps'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { useWebSocket } from '../hooks/useWebSocket'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
-import { buildDslAssistExtensions } from './dslEditorAssist'
 import { ensureDslActionCatalog } from './dslActionCatalog'
 import {
   BrowserReplayEvent,
@@ -115,8 +108,7 @@ import {
   resolveConfigPathWithMapParent,
   type DslCursorContext,
 } from './dslCursorContext'
-import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
-import ScriptBrowserEvidence from './ScriptBrowserEvidence'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import IssueDetailsDialog, { type IssueDetail } from './IssueDetailsDialog'
 import ObjectHistoryDialog from './ObjectHistoryDialog'
 import type { ObjectActivitySummary } from '../types/objectActivity'
@@ -130,14 +122,13 @@ import {
   type CorrelationApplyResult,
   type CorrelationExtractorRepair,
 } from './scriptCorrelationRepair'
-import ParameterizationReview from './ParameterizationReview'
 import type { Parameterization } from '../types/scriptImports'
 import type { ScriptRecordingStatus } from '../hooks/api/useScriptApi'
 import type { ProjectSecretStatus, ScriptSecretStatus } from '../types/secrets'
 import PageViewToggle from './PageViewToggle'
 import ReplayPreflightCard from './ReplayPreflightCard'
 import ScriptSecretBindingsDialog from './ScriptSecretBindingsDialog'
-import { buildLocalReplayPreflight, missingBoundValuesText, reconcileReplayPreflightSecretStatus, replayPreflightStatusLabel, replayReviewGateIssues, splitMissingBoundValues, templateVariableNames, withRefusedReviewGates } from './replayPreflightUtils'
+import { actionTemplateVariableNames, buildLocalReplayPreflight, missingBoundValuesText, reconcileReplayPreflightSecretStatus, replayPreflightStatusLabel, replayReviewGateIssues, splitMissingBoundValues, templateVariableNames, withRefusedReviewGates } from './replayPreflightUtils'
 import { draftImportFindings } from './importReviewIssues'
 import { blockedStepBadgeTitle, dependencyCodeValue, headerIssueText, openingEditorFocus, parseReviewGateIssue, replayReadinessIssues, replayRefusalSummary, type ProtectedBodySource, type ReadinessFacts } from './replayReadinessIssues'
 import { coveredByAuthoring, isPromotionOnlyValidationIssue, promotionFoldCoveredByGate, promotionReviewText, replayBlockers, replayGateAction, replayStartBlockedReason, replayStartGate, storedGateProblemCount, type ReplayStartGate } from './replayStartGate'
@@ -150,7 +141,9 @@ import {
   buildProtocolStarterTemplates,
   buildScriptRepairSuggestions,
   collectAuthoringIssues,
+  collectIncrementalAuthoringIssues,
   groupIssuesByPhaseAction,
+  isUnstableSelector,
   scriptBaseURLError,
   summarizeDataSources,
   summarizeParameters,
@@ -241,6 +234,7 @@ import {
   createScriptEditorDispatchers,
   createScriptEditorState,
   scriptEditorReducer,
+  scriptsEqual,
   selectScriptEditorAsyncOperations,
   selectScriptEditorDocument,
   selectScriptEditorImportReview,
@@ -257,11 +251,14 @@ import {
   authorFocusKey,
   codePathForAuthorFocus,
   findCandidateLiteralRangeInJson,
+  findParameterReferencesInJson,
   formatParameterCandidateOccurrence,
   formatScriptJson,
+  formatScriptJsonCached,
   formatScriptJsonOnce,
   jsonPathForActionStepPath,
   normalizeOccurrenceIndex,
+  parameterReferenceLines,
   parseScriptJsonDraft,
   phaseActionsForScript,
   clearUnexportedHarBodyBlockerOnAction,
@@ -275,12 +272,9 @@ import {
   SCRIPT_JSON_DEFAULT_COMPANION_TAB,
   type AuthorCodeFocus,
   type AuthorJsonScope,
+  type ScriptJsonSidebarTab,
 } from './scriptEditorJsonModel'
-import {
-  ScriptJsonCompanionHeader,
-  ScriptJsonDocument,
-  ScriptJsonInsightsView,
-} from './ScriptJsonAuthoringView'
+import type { ScriptJsonAssistSource } from './ScriptJsonAuthoringView'
 import {
   useJsonParameterMenu,
   useScriptJsonDraftController,
@@ -320,26 +314,11 @@ import {
   type Web2SelectorCandidate,
 } from './scriptEditorImportModel'
 import { useScriptImportReviewController } from './useScriptImportReviewController'
-import {
-  ImportReviewCommitPanel,
-  ImportedMetadataUtilityPanel,
-  ImportedRuntimeParityReview,
-  ObjectDescriptorReviewDocument,
-  ObjectDescriptorUtilityPanel,
-  ScriptImportReviewDialogs,
-  SourceMappingReviewDocument,
-  type AssistantChangeLogItem,
-} from './ScriptImportReviewView'
-import {
-  AutoParameterizationSidebar,
-  ExistingParameterDialog,
-  JsonOccurrenceReviewDialog,
-  ParameterSidebar,
-  ParameterizeDialog,
-  SelectedParameterDetails,
-  type CreateParameterRequest,
-  type JsonParameterOccurrenceReviewState,
-  type ParameterDetailTab,
+import type { AssistantChangeLogItem } from './ScriptImportReviewView'
+import type {
+  CreateParameterRequest,
+  JsonParameterOccurrenceReviewState,
+  ParameterDetailTab,
 } from './ScriptEditorParameterFeatures'
 import {
   ParameterDataCellDraftProvider,
@@ -357,6 +336,7 @@ import {
 import { useEditorDialogRef } from './useEditorDialogRef'
 import { useRuntimeSettingsCompanionState, type AuthorCompanionMode } from './useRuntimeSettingsCompanionState'
 import { RuntimeSettingsCompanionHeader } from './RuntimeSettingsCompanionHeader'
+import { ScriptJsonCompanionHeader } from './ScriptJsonCompanionHeader'
 import { useScriptCompanionAgentSession } from './useScriptCompanionAgentSession'
 import type { ContextualHelpSurface } from './ScriptContextualHelpPanel'
 import { withScriptFieldValue } from './scriptFieldPath'
@@ -379,25 +359,64 @@ import './ScriptEditor.css'
 export type { ActionEditorParameterDraft } from './scriptEditorState'
 export type { ActionEditorSelectionState } from './scriptEditorJsonModel'
 
+const loadRecordingDiffPanel = () => import('./RecordingDiffPanel')
+const loadScriptRuntimeSettingsView = () => import('./ScriptRuntimeSettingsView')
+const loadScriptRuntimeSettingsSidebar = () => import('./ScriptRuntimeSettingsSidebar')
+const loadDebugRuntimeSettingsWorkspace = () => import('./DebugRuntimeSettingsWorkspace')
+const loadScriptReplayDebuggerView = () => import('./ScriptReplayDebuggerView')
+const loadParameterDataDialog = () => import('./ScriptEditorParameterDataDialog')
+const loadDebugCompletionSummary = () => import('./DebugCompletionSummary')
+const loadParameterizationReview = () => import('./ParameterizationReview')
+const loadScriptBrowserEvidence = () => import('./ScriptBrowserEvidence')
+const loadSharedAssetsDialog = () => import('./SharedAssetsDialog')
+const loadJsonAuthoringView = () => import('./ScriptJsonAuthoringView')
+const loadImportReviewView = () => import('./ScriptImportReviewView')
+const loadParameterFeatures = () => import('./ScriptEditorParameterFeatures')
+
 // The Recording diff panel and its correlation diagnosis model load on first
 // use, keeping them off the initial ScriptEditor chunk.
-const RecordingDiffPanel = lazy(() => import('./RecordingDiffPanel'))
+const RecordingDiffPanel = lazy(loadRecordingDiffPanel)
 // The Runtime Settings document (every protocol's section editors) also loads
 // on demand; the editor preloads it on mount so the tab normally opens at once.
-const ScriptRuntimeSettingsView = lazy(() => import('./ScriptRuntimeSettingsView'))
-const ScriptRuntimeSettingsSidebar = lazy(() => import('./ScriptRuntimeSettingsSidebar'))
-const DebugRuntimeConfigHelpPanel = lazy(() => import('./ScriptRuntimeSettingsSidebar').then(module => ({ default: module.DebugRuntimeConfigHelpPanel })))
+const ScriptRuntimeSettingsView = lazy(loadScriptRuntimeSettingsView)
+const ScriptRuntimeSettingsSidebar = lazy(loadScriptRuntimeSettingsSidebar)
+const DebugRuntimeConfigHelpPanel = lazy(() => loadScriptRuntimeSettingsSidebar().then(m => ({ default: m.DebugRuntimeConfigHelpPanel })))
 const ScriptContextualHelpPanel = lazy(() => import('./ScriptContextualHelpPanel'))
 const RuntimeSettingsAgentPanel = lazy(() => import('./RuntimeSettingsAgentPanel'))
-const DebugRuntimeSettingsWorkspace = lazy(() => import('./DebugRuntimeSettingsWorkspace'))
-const ScriptReplayDebuggerView = lazy(() => import('./ScriptReplayDebuggerView').then(module => ({ default: module.ScriptReplayDebuggerView })))
+const DebugRuntimeSettingsWorkspace = lazy(loadDebugRuntimeSettingsWorkspace)
+const ScriptReplayDebuggerView = lazy(() => loadScriptReplayDebuggerView().then(m => ({ default: m.ScriptReplayDebuggerView })))
 // The Data and parameters document (dataset workspace, parameter form and
 // allocation preview) loads the same way, preloaded on mount.
-const ParameterDataDialog = lazy(() => import('./ScriptEditorParameterDataDialog').then(module => ({ default: module.ParameterDataDialog })))
+const ParameterDataDialog = lazy(() => loadParameterDataDialog().then(m => ({ default: m.ParameterDataDialog })))
 // Moving a dataset to a data pool is a dialog opened on request.
 const MoveDatasetToPoolDialog = lazy(() => import('./MoveDatasetToPoolDialog'))
 // Shown only after an undo leaves a created data pool unused: loaded then.
 const PoolSessionOffers = lazy(() => import('./PoolSessionOffers'))
+// Split heavy authoring/debug/import panels and CodeMirror workspaces out of ScriptEditor's initial chunk.
+const ActionBodyWorkspace = lazy(() => loadJsonAuthoringView().then(m => ({ default: m.ActionBodyWorkspace })))
+const AuthorInsertDialog = lazy(() => loadParameterFeatures().then(m => ({ default: m.AuthorInsertDialog })))
+const NativeServicesEditor = lazy(() => loadParameterFeatures().then(m => ({ default: m.NativeServicesEditor })))
+const ScriptBlockerRepairPanel = lazy(() => loadImportReviewView().then(m => ({ default: m.ScriptBlockerRepairPanel })))
+const DebugCompletionSummary = lazy(loadDebugCompletionSummary)
+const DebugSummaryRecordingDiff = lazy(() => loadDebugCompletionSummary().then(m => ({ default: m.DebugSummaryRecordingDiff })))
+const ParameterizationReview = lazy(loadParameterizationReview)
+const ScriptBrowserEvidence = lazy(loadScriptBrowserEvidence)
+const SharedAssetsDialog = lazy(loadSharedAssetsDialog)
+const ScriptJsonDocument = lazy(() => loadJsonAuthoringView().then(m => ({ default: m.ScriptJsonDocument })))
+const ScriptJsonInsightsView = lazy(() => loadJsonAuthoringView().then(m => ({ default: m.ScriptJsonInsightsView })))
+const ImportReviewCommitPanel = lazy(() => loadImportReviewView().then(m => ({ default: m.ImportReviewCommitPanel })))
+const ImportedMetadataUtilityPanel = lazy(() => loadImportReviewView().then(m => ({ default: m.ImportedMetadataUtilityPanel })))
+const ImportedRuntimeParityReview = lazy(() => loadImportReviewView().then(m => ({ default: m.ImportedRuntimeParityReview })))
+const ObjectDescriptorReviewDocument = lazy(() => loadImportReviewView().then(m => ({ default: m.ObjectDescriptorReviewDocument })))
+const ObjectDescriptorUtilityPanel = lazy(() => loadImportReviewView().then(m => ({ default: m.ObjectDescriptorUtilityPanel })))
+const ScriptImportReviewDialogs = lazy(() => loadImportReviewView().then(m => ({ default: m.ScriptImportReviewDialogs })))
+const SourceMappingReviewDocument = lazy(() => loadImportReviewView().then(m => ({ default: m.SourceMappingReviewDocument })))
+const AutoParameterizationSidebar = lazy(() => loadParameterFeatures().then(m => ({ default: m.AutoParameterizationSidebar })))
+const ExistingParameterDialog = lazy(() => loadParameterFeatures().then(m => ({ default: m.ExistingParameterDialog })))
+const JsonOccurrenceReviewDialog = lazy(() => loadParameterFeatures().then(m => ({ default: m.JsonOccurrenceReviewDialog })))
+const ParameterSidebar = lazy(() => loadParameterFeatures().then(m => ({ default: m.ParameterSidebar })))
+const ParameterizeDialog = lazy(() => loadParameterFeatures().then(m => ({ default: m.ParameterizeDialog })))
+const SelectedParameterDetails = lazy(() => loadParameterFeatures().then(m => ({ default: m.SelectedParameterDetails })))
 
 // Focuses what locate finds, waiting up to `frames` animation frames for it to
 // render: a field in the on-demand Runtime Settings document can appear a few
@@ -541,6 +560,31 @@ const RetainedPortalContent = memo(
 
 const noopPanelElement = () => undefined
 
+const FORBIDDEN_ACTION_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function cloneSafeActionMap<T>(source: Record<string, T> | undefined): Record<string, T> {
+  const copy: Record<string, T> = {}
+  if (!source) return copy
+  for (const [key, value] of Object.entries(source)) {
+    if (FORBIDDEN_ACTION_MAP_KEYS.has(key)) continue
+    Object.defineProperty(copy, key, { value, enumerable: true, writable: true, configurable: true })
+  }
+  return copy
+}
+
+function formatHelpFocusCueLabel(raw: string): string {
+  const cleaned = raw.trim().replace(/^config\./, '')
+  if (!cleaned) return ''
+  const runtimeLabel = runtimeConfigFieldDisplayLabel(cleaned) ?? runtimeConfigFieldDisplayLabel(`config.${cleaned}`)
+  if (runtimeLabel) return runtimeLabel
+  if (cleaned === 'header_list') return 'headers'
+  return cleaned
+    .replace(/^(params|parameters|data_sources)\./, '')
+    .replace(/_ms$/i, ' (ms)')
+    .replace(/[._]+/g, ' ')
+    .trim()
+}
+
 interface CenterTabbedPaneProps {
   activeTabId: CenterWorkbenchTabId
   ariaLabel: string
@@ -626,6 +670,14 @@ function CenterTabbedPane({
   tabs,
 }: CenterTabbedPaneProps) {
   const activeTab = tabs.find(tab => tab.id === activeTabId) || tabs[0]
+  const tabButtonRefs = useRef<Partial<Record<CenterWorkbenchTabId, HTMLButtonElement | null>>>({})
+  const pendingDeleteFocusRef = useRef(false)
+
+  useLayoutEffect(() => {
+    if (!pendingDeleteFocusRef.current) return
+    pendingDeleteFocusRef.current = false
+    tabButtonRefs.current[activeTab.id]?.focus()
+  }, [activeTab.id, tabs])
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     if (tabs.length === 0) return
@@ -633,28 +685,14 @@ function CenterTabbedPane({
       // The visible × is mouse-only; keyboard and screen-reader users close
       // the focused tab with Delete (advertised via aria-keyshortcuts).
       event.preventDefault()
+      pendingDeleteFocusRef.current = true
       onCloseTab(tabs[index].id)
-      return
     }
-    let nextIndex = index
-    if (event.key === 'ArrowRight') {
-      nextIndex = (index + 1) % tabs.length
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = (index - 1 + tabs.length) % tabs.length
-    } else if (event.key === 'Home') {
-      nextIndex = 0
-    } else if (event.key === 'End') {
-      nextIndex = tabs.length - 1
-    } else {
-      return
-    }
-    event.preventDefault()
-    onSelectTab(tabs[nextIndex].id)
   }
 
   return (
     <section className={`center-tabbed-pane ${className}`} aria-label={ariaLabel} tabIndex={-1} data-skip-target data-skip-label={skipLabel}>
-      <TabList className="center-tab-strip" role="tablist" aria-label={`${ariaLabel} tabs`} onKeyDown={handleTabKey}>
+      <TabList className="center-tab-strip" role="tablist" aria-label={`${ariaLabel} tabs`}>
         {tabs.map((tab, index) => {
           const selected = tab.id === activeTab.id
           const tabButtonId = `center-tab-${tab.id}`
@@ -663,6 +701,7 @@ function CenterTabbedPane({
             <div key={tab.id} role="presentation" className={`center-tab-item ${selected ? 'active' : ''} ${!tab.closeable ? 'pinned' : ''}`}>
               {/* The label is the whole name, so no tooltip repeats it. */}
               <button
+                ref={element => { tabButtonRefs.current[tab.id] = element }}
                 type="button"
                 id={tabButtonId}
                 role="tab"
@@ -957,6 +996,20 @@ const readHashRouteParam = (name: string): string | null => {
   }
 }
 
+const compactOutlineContainerBadge = (type: string, hasTxnMarker = false): string => {
+  if (hasTxnMarker) return 'TXN'
+  if (type === 'http_sequence') return 'SEQ'
+  if (type === 'control_if') return 'IF'
+  if (type === 'control_switch') return 'CASE'
+  if (type === 'control_loop') return 'LOOP'
+  if (type === 'control_parallel') return 'PAR'
+  return type
+}
+
+const nestedNameIndent = (depth: number): React.CSSProperties => ({
+  paddingLeft: `${Math.min(depth, 6) * 12}px`,
+})
+
 export default function ScriptEditor({ scriptId, initialScript, initialAuthoring, initialRetainedDraft, initialRetainedNeedsReview = false, initialRetainedJsonText, initialRetainedCreatedSecretNames, initiallyDirty = false, initialFocusedActionName, initialFocusedSection, initialFocusedDataSourceName, initialFocusedRuntimeArea, projectId, folderId, takenScriptNames, onSave, onApprovalQueued, onClose, returnTarget, activity, initialWorkspace, initialCenterTab, onWorkspaceChange, onCenterTabChange }: Props) {
   const [authorOverview, setAuthorOverview] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
@@ -1093,13 +1146,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const validateDraftForAssist = api.validateDraftScript
   // Read live by the JSON editor's reference hover; set where the linked columns load.
   const linkedDataPoolColumnsRef = useRef<LinkedColumns>({})
-  const scriptAssistExtensions = useMemo(
-    () => buildDslAssistExtensions(
-      script => validateDraftForAssist(script as ScriptDefinition, projectId, folderId ?? undefined),
-      () => replayVariableInspectorRef.current,
-      () => replayVariableQualificationRef.current,
-      () => linkedDataPoolColumnsRef.current,
-    ),
+  const scriptJsonAssistSource = useMemo<ScriptJsonAssistSource>(
+    () => ({
+      validateDraft: candidate => validateDraftForAssist(candidate as ScriptDefinition, projectId, folderId ?? undefined),
+      getReplayVariables: () => replayVariableInspectorRef.current,
+      getReplayQualification: () => replayVariableQualificationRef.current,
+      getLinkedColumns: () => linkedDataPoolColumnsRef.current,
+    }),
     [validateDraftForAssist, projectId, folderId],
   )
   const hasTopbarContributionProvider = useHasTopbarContributionProvider()
@@ -1131,6 +1184,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     expandedReplayBrowserArtifacts,
     expandedReplayEvent,
     baselineJsonRef,
+    baselineScriptRef,
     baselineConfigProps,
     formattedForScript,
     hydrateEditorState,
@@ -1187,7 +1241,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     scriptId?: string | null
     initialScript: ScriptData | null
   }>(() => (initialScript ? { scriptId, initialScript } : { scriptId: null, initialScript: null }))
-  const formattedScriptJsonRef = useRef(jsonText)
   const runtimeVariablesUnavailable = runtimeEvidenceUnavailable(retainedBrowserReplaySession, retainedReplayReport)
     || unavailableRuntimeSessionId !== null || runtimeAdmission.privacyUnavailable
   // Project before any controller, history or export consumer can use a stale
@@ -1280,6 +1333,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // The fingerprint of the exact document a replay or debug run was started
   // with: its evidence is current only while the editor holds that document.
   const [replayDocumentFingerprint, setReplayDocumentFingerprint] = useState<string | null>(null)
+  // waitingOn is the document a pending Save and debug start waited with for secret status.
+  const [replayAfterSave, setReplayAfterSave] = useState<{ options: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number }; scriptId?: string | null; projectId?: string; waitingOn?: string | null } | null>(null)
   // The session variables the last debug start sent (replayVariablesKey).
   const [replayRunVariablesKey, setReplayRunVariablesKey] = useState(() => replayVariablesKey(undefined))
   const [focusParameterIdx, setFocusParameterIdx] = useState<number | null>(null)
@@ -1377,6 +1432,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setDebuggerTab,
   } = replayDebuggerController
   const jsonNavigationController = useScriptJsonNavigationController({
+    dslTabActive: false,
     jsonText,
     parameterCandidates,
     script,
@@ -1391,7 +1447,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     normalizedAutoParameterOccurrenceIndex,
     outlineActionFilter,
     outlineActionListCollapsed,
-    parameterMatchRanges,
     parameterPaneShowAuto,
     parameterReferenceCounts,
     requestJsonLineJump,
@@ -1403,7 +1458,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     selectedOutlineParameterIndex,
     selectedOutlineParameterName,
     selectedParameterDataInfo,
-    selectedParameterReferenceLines,
     setActiveAutoParameterCandidateId,
     setActiveAutoParameterOccurrenceIndex,
     setAuthorCodeFocus,
@@ -1417,11 +1471,39 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   } = jsonNavigationController
   // Each document state's selection, breakpoints and unapplied Aura edits,
   // so undo/redo puts them back where that state had them.
-  const historyContext = useRef(new Map<string, { focus: typeof authorCodeFocus; active: number | null; breakpoints: ScriptDebugBreakpoint[]; auraDrafts: AuraEnvelopeDraftSnapshot }>())
+  type HistoryContextEntry = {
+    script: ScriptData
+    focus: typeof authorCodeFocus
+    active: number | null
+    breakpoints: ScriptDebugBreakpoint[]
+    auraDrafts: AuraEnvelopeDraftSnapshot
+  }
+  const historyContext = useRef<HistoryContextEntry[]>([])
   beforeDocumentEditRef.current = () => {
-    const key = formattedScriptJsonRef.current
-    historyContext.current.set(key, { ...structuredClone({ focus: authorCodeFocus, active: activeAction, breakpoints: debugBreakpoints }), auraDrafts: auraEnvelopeDraftsRef.current?.snapshot() ?? {} })
-    if (historyContext.current.size > 100) historyContext.current.delete(historyContext.current.keys().next().value!)
+    const focus = authorCodeFocus
+      ? { ...authorCodeFocus, ...(authorCodeFocus.stepPath ? { stepPath: [...authorCodeFocus.stepPath] } : {}) }
+      : null
+    const breakpoints = debugBreakpoints.map(bp => ({
+      ...bp,
+      ...(bp.step_path ? { step_path: [...bp.step_path] } : {}),
+    }))
+    const entry: HistoryContextEntry = {
+      script,
+      focus,
+      active: activeAction,
+      breakpoints,
+      auraDrafts: auraEnvelopeDraftsRef.current?.snapshot() ?? {},
+    }
+    const entries = historyContext.current
+    const tail = entries[entries.length - 1]
+    if (tail && tail.script === script) {
+      entries[entries.length - 1] = entry
+      return
+    }
+    const existingIndex = entries.findIndex(candidate => candidate.script === script)
+    if (existingIndex >= 0) entries.splice(existingIndex, 1)
+    entries.push(entry)
+    if (entries.length > 100) entries.shift()
   }
   // The outline tree: phases, transactions and the steps they measure, with
   // a sub-transaction around one step folded into that step's row.
@@ -1434,15 +1516,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   const outlineModel = useMemo(() => buildOutlineModel(scriptPhaseActionRows, { showMarkers: outlineShowMarkers }), [outlineShowMarkers, scriptPhaseActionRows])
   const outlineNaturalWidthRef = useRef<(() => number) | null>(null)
-  const [actionListHideMarkers, setActionListHideMarkers] = useState(false)
   const hasSourceTransactionMarkers = useMemo(
     () => scriptPhaseActionRows.some(row => row.action.type === 'source_transaction'),
     [scriptPhaseActionRows],
   )
-  useEffect(() => {
-    if (!hasSourceTransactionMarkers && actionListHideMarkers) setActionListHideMarkers(false)
-  }, [actionListHideMarkers, hasSourceTransactionMarkers])
-  const effectiveActionListHideMarkers = actionListHideMarkers && hasSourceTransactionMarkers
+  const effectiveActionListHideMarkers = !outlineShowMarkers && hasSourceTransactionMarkers
   // The outline filter narrows the rendered rows by name/type/target, and by the
   // names the outline shows (Class.method, a folded sub-transaction's name), so
   // the action list and the outline find the same steps. It does not mutate the
@@ -1639,7 +1717,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       // demand, so its multi-MB read-only editor never mounts unasked.
       ...(importMetadata ? [{ id: 'imported-metadata' as const, label: 'Source Mapping', title: 'Source Mapping', closeable: false }] : []),
       ...(objectDescriptorReview.rows.length > 0 ? [{ id: 'object-descriptors' as const, label: 'Object Descriptors', title: 'Object Descriptors', closeable: false }] : []),
-      ...(isBrowserScript ? [{ id: 'http-conversion' as const, label: 'HTTP Conversion', title: 'Browser To HTTP Conversion Review', closeable: false }] : []),
+      ...(isBrowserScript ? [{ id: 'http-conversion' as const, label: 'HTTP conversion', title: 'Browser To HTTP Conversion Review', closeable: false }] : []),
       // Opened from an action's "Request body" and closed when done.
       { id: 'request-body', label: 'Request body', title: 'Request body', closeable: true },
     ]
@@ -1721,18 +1799,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       return { tabs, activeTabId: tabId }
     })
   }, [availableCenterTabIds])
-  const selectOutlineParameter = useCallback((parameterName: string) => {
-    setNarrowAuthorPane('inspector')
-    setAuthorRightSidebarCollapsed(false)
-    setSelectedOutlineParameterName(parameterName)
-    setShowFullScriptJson(true)
-    setDebugDetailCollapsed(false)
-    setDebuggerTab('variables')
-    // Show the selected parameter's details in the Parameter companion page.
-    setParameterPaneShowAuto(false)
-    setScriptJsonSidebarTab('auto-params')
-    openCenterTab(SCRIPT_JSON_TAB_ID)
-  }, [openCenterTab, setParameterPaneShowAuto, setScriptJsonSidebarTab, setSelectedOutlineParameterName, setShowFullScriptJson, setDebugDetailCollapsed, setDebuggerTab, setAuthorRightSidebarCollapsed])
   const selectDebugParameter = useCallback((parameterName: string) => {
     setSelectedOutlineParameterName(parameterName)
     setDebugDetailCollapsed(false)
@@ -1797,7 +1863,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     try { const val = window.localStorage.getItem('authorRailWidth'); const n = val ? parseInt(val, 10) : NaN; return Number.isFinite(n) ? n : null } catch { return null }
   })
   const [authorRailResizing, setAuthorRailResizing] = useState(false)
-  const authorUtilityRef = useRef<HTMLDivElement | null>(null)
+  const authorUtilityRef = useRef<HTMLElement | null>(null)
   const [authorUtilityWidth, setAuthorUtilityWidth] = useState<number | null>(() => {
     try {
       const value = Number(window.localStorage.getItem('authorUtilityWidth'))
@@ -1848,12 +1914,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     currentScript: currentDraftScript,
     formatJsonDraft: handleFormatJsonDraft,
     formattedScriptJson,
+    getLatestFormattedJson,
     parseMessage: jsonParseMessage,
     resetJsonDraft: handleResetJsonDraft,
     resolveCurrentScript,
     status: jsonStatus,
     statusMessage: jsonStatusMessage,
   } = useScriptJsonDraftController({
+    dslTabActive: effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID,
     formattedForScript,
     jsonDirty,
     jsonText,
@@ -1865,7 +1933,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setScript: setScriptFromJsonDraft,
     setSuccess,
   })
-  formattedScriptJsonRef.current = formattedScriptJson
+  const resolveActiveJsonText = () => (jsonDirty ? jsonText : getLatestFormattedJson())
+  const needsEagerCanonicalJson = effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
+    || showSavedDiff
+    || validating
+    || saving
+    || replayStartRefusal !== null
+    || replayDocumentFingerprint !== null
+    || replayAfterSave !== null
+  const canonicalScriptJson = useMemo(
+    () => (needsEagerCanonicalJson ? formatScriptJsonCached(script) : ''),
+    [needsEagerCanonicalJson, script],
+  )
   const currentAuthoringSourceRef = useRef({ script: currentDraftScript, jsonText, jsonDirty, invalid: Boolean(jsonParseMessage) })
   currentAuthoringSourceRef.current = { script: currentDraftScript, jsonText, jsonDirty, invalid: Boolean(jsonParseMessage) }
   // Serializing the whole editable draft is O(script size); memoize it so the
@@ -1918,11 +1997,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     effectiveActiveCenterTabId === 'runtime-settings',
     workspaceTab,
   )
+  const { setAuthorMode: setAuthorCompanionMode } = runtimeCompanion
   const companionAgentSession = useScriptCompanionAgentSession(companionResetKey, projectId)
   const [dslCursorContext, setDslCursorContext] = useState<DslCursorContext | null>(null)
   const [focusedActionField, setFocusedActionField] = useState<{ path: string; nested: boolean; actionType?: string } | null>(null)
   const [bodyTemplateToken, setBodyTemplateToken] = useState<string | null>(null)
   const [focusedDataField, setFocusedDataField] = useState<{ kind: 'parameter' | 'data_source'; name: string; draft?: boolean } | null>(null)
+  const [helpFocusCue, setHelpFocusCue] = useState<{ label: string; tabId: CenterWorkbenchTabId } | null>(null)
   const [selectedSourceMapping, setSelectedSourceMapping] = useState<SourceReviewMapping | null>(null)
   const importedRuntimeFiles = useMemo(() => readImportedRuntimeFiles(script.metadata?.import), [script.metadata?.import])
   const hasSourceMappingRuntimeArchive = hasImportedRuntimeArchive(
@@ -1938,6 +2019,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setLastContextualPortalScope(portalScopeVersion)
     if (selectedSourceMapping !== null) setSelectedSourceMapping(null)
     if (sourceMappingSubView !== 'mapping') setSourceMappingSubView('mapping')
+    if (helpFocusCue !== null) setHelpFocusCue(null)
   }
   if (!sourceReview && selectedSourceMapping !== null) {
     setSelectedSourceMapping(null)
@@ -1948,6 +2030,19 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const selectJsonDetailsTab = useCallback(() => {
     setScriptJsonSidebarTab(current => (current === 'help' || current === 'agent' ? current : 'details'))
   }, [setScriptJsonSidebarTab])
+  const selectOutlineParameter = useCallback((parameterName: string) => {
+    setNarrowAuthorPane('inspector')
+    setAuthorRightSidebarCollapsed(false)
+    setSelectedOutlineParameterName(parameterName)
+    setShowFullScriptJson(true)
+    setDebugDetailCollapsed(false)
+    setDebuggerTab('variables')
+    // Show the selected parameter's details in the Parameter companion page.
+    setParameterPaneShowAuto(false)
+    setAuthorCompanionMode('primary')
+    setScriptJsonSidebarTab('auto-params')
+    openCenterTab(SCRIPT_JSON_TAB_ID)
+  }, [openCenterTab, setAuthorCompanionMode, setParameterPaneShowAuto, setScriptJsonSidebarTab, setSelectedOutlineParameterName, setShowFullScriptJson, setDebugDetailCollapsed, setDebuggerTab, setAuthorRightSidebarCollapsed])
   const [assistantChangeLog, setAssistantChangeLog] = useState<AssistantChangeLogItem[]>([])
   const [authoringComponents, setAuthoringComponents] = useState<AuthoringComponent[]>([])
   const [, setComponentLibraryStatus] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -2046,8 +2141,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const repairAdoptedEchoRef = useRef<{ documentKey: string } | null>(null)
   // Serialized once per initialScript object, not again on every edit.
   const initialScriptDocumentKey = useMemo(
-    () => (initialScript ? formatScriptJsonOnce(initialScript, initialScript === script ? formattedScriptJson : undefined) : null),
-    [formattedScriptJson, initialScript, script],
+    () => (initialScript ? formatScriptJsonOnce(initialScript, formatScriptJsonCached(initialScript)) : null),
+    [initialScript],
   )
   const editorOwnsSavedEcho = Boolean(ownSavedEditorEchoRef.current && scriptId === ownSavedEditorEchoRef.current.id
     && (projectId === undefined || projectId === ownSavedEditorEchoRef.current.projectId)
@@ -2133,9 +2228,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     editorResourceScopeVersionRef.current += 1
     debugMutationSequenceRef.current += 1
   }
+  const computeValidationDocumentKey = useCallback(
+    () => (jsonParseMessage || pendingFieldDraftCount ? null : jsonDirty ? formatScriptJsonCached(currentDraftScript) : formatScriptJsonCached(script)),
+    [currentDraftScript, jsonDirty, jsonParseMessage, pendingFieldDraftCount, script],
+  )
+  const computeValidationDocumentKeyRef = useRef(computeValidationDocumentKey)
+  computeValidationDocumentKeyRef.current = computeValidationDocumentKey
   const validationDocumentKey = useMemo(
-    () => jsonParseMessage || pendingFieldDraftCount ? null : jsonDirty ? formatScriptJson(currentDraftScript) : formattedScriptJson,
-    [currentDraftScript, formattedScriptJson, jsonDirty, jsonParseMessage, pendingFieldDraftCount],
+    () => (!needsEagerCanonicalJson || jsonParseMessage || pendingFieldDraftCount
+      ? null
+      : jsonDirty ? formatScriptJsonCached(currentDraftScript) : canonicalScriptJson),
+    [canonicalScriptJson, currentDraftScript, jsonDirty, jsonParseMessage, needsEagerCanonicalJson, pendingFieldDraftCount],
   )
   // A validation result depends on the project, folder and replay variables
   // it was issued with as well as the document and its baseline revision.
@@ -2188,6 +2291,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     resolveCurrentScript,
     flushPendingEdits,
     documentKey: validationDocumentKey,
+    lazyDocumentKey: computeValidationDocumentKey,
+    needsCurrentBinding: Boolean(validating || saving || replayStartRefusal || replayDocumentFingerprint !== null || replayAfterSave !== null),
     context: validationContext,
     // The held result is re-checked against the controller's context: a
     // stored-script result by its ID, a draft result with the document it
@@ -2204,9 +2309,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       resourceScopeRef: editorResourceScopeRef,
       mountedRef: editorMountedRef,
       documentKeyRef: validationDocumentKeyRef,
+      readDocumentKey: () => computeValidationDocumentKeyRef.current(),
       hasPendingEdits: () => pendingParameterDataCellEditsRef.current.size > 0 || catalogFieldDrafts.hasPending() || auraEnvelopeDrafts.hasPending(),
       onHydrate: baselineScript => {
-        const nextBaselineKey = formatScriptJson(baselineScript)
+        const nextBaselineKey = formatScriptJsonCached(baselineScript)
         const hydratedOwner = hydratedBaselineOwnerRef.current
         const currentOwner = currentBaselineOwnerRef.current
         const ownerMatches = Boolean(
@@ -2230,7 +2336,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       },
       onAdopt: (adopted, baselineScript, reapplied) => {
         restoreScript(adopted)
-        setJsonText(formatScriptJson(adopted))
+        setJsonText(formatScriptJsonCached(adopted))
         setJsonDirty(false)
         clearPendingParameterDataCellEdits()
         clearCatalogFieldDrafts()
@@ -2250,8 +2356,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       initialRetainedDraft,
       jsonDirty,
       pendingEditCount: pendingParameterDataCellEditCount + pendingFieldDraftCount,
-      formattedDocument: formattedScriptJson,
+      formattedDocument: canonicalScriptJson,
       savedDocumentKey: baselineJsonRef.current,
+      currentScript: script,
+      baselineScript: baselineScriptRef.current,
     },
     navigation: {
       id: `script-editor-${scriptId || 'new'}`,
@@ -2412,10 +2520,28 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // DSL action catalog resolves: collectAuthoringIssues reads the module-global
   // cachedCatalog, and the first pass after an import runs before it loads.
   // Without this, a catalog-null pass (legacy heuristic) freezes stale issues.
+  const isLargeDraftForValidation = totalScriptActionsCount(currentDraftScript) > LARGE_SCRIPT_DEBOUNCE_THRESHOLD
+  const debouncedValidationDraft = useDebouncedLargeScriptSnapshot(
+    currentDraftScript,
+    isLargeDraftForValidation,
+    initialScript,
+  )
+  const debouncedAuthoringIssues = useMemo(() => {
+    void dslCatalogReady
+    return collectAuthoringIssues(debouncedValidationDraft.script)
+  }, [debouncedValidationDraft.script, dslCatalogReady])
   const authoringIssues = useMemo(() => {
     void dslCatalogReady
+    if (isLargeDraftForValidation) {
+      const incremental = collectIncrementalAuthoringIssues(
+        currentDraftScript,
+        debouncedValidationDraft.script,
+        debouncedAuthoringIssues,
+      )
+      if (incremental) return incremental
+    }
     return collectAuthoringIssues(currentDraftScript)
-  }, [currentDraftScript, dslCatalogReady])
+  }, [currentDraftScript, debouncedAuthoringIssues, debouncedValidationDraft.script, dslCatalogReady, isLargeDraftForValidation])
   const actionIssueBuckets = useMemo(
     () => groupIssuesByPhaseAction(authoringIssues, script),
     [authoringIssues, script],
@@ -2429,10 +2555,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     () => [...buildProtocolStarterTemplates(script.protocol, script.actions.length), ...(['producer', 'consumer', 'update', 'lease'] as const).map(kind => ({ key: `native-js-${kind}`, label: `Host JavaScript ${kind}`, description: `Native work-table ${kind} example. Declare the work alias and allowed operations in Runtime settings.`, action: nativeJavaScriptTemplate(kind) })), { key: 'distributed-rendezvous', label: 'Distributed rendezvous', description: 'Coordinate a fixed group across load generators.', action: { name: `Barrier_${script.actions.length + 1}`, type: 'rendezvous', params: { scope: 'distributed_group', key: `barrier_${script.actions.length + 1}`, timeout_ms: 30000, on_timeout: 'fail' } } }],
     [script.protocol, script.actions.length],
   )
-  const migrationSuggestions = useMemo(() => buildMigrationAssistantSuggestions(script), [script])
+  const migrationSuggestions = useMemo(
+    () => buildMigrationAssistantSuggestions(debouncedValidationDraft.script),
+    [debouncedValidationDraft.script],
+  )
   const repairSuggestions = useMemo(
-    () => buildScriptRepairSuggestions(script, authoringIssues),
-    [script, authoringIssues],
+    () => buildScriptRepairSuggestions(currentDraftScript, authoringIssues),
+    [authoringIssues, currentDraftScript],
   )
   const parameterInspectorItems = useMemo(() => summarizeParameters(script.parameters || []), [script.parameters])
   const dataSourceInspectorItems = useMemo(() => summarizeDataSources(script.data_sources || []), [script.data_sources])
@@ -2465,11 +2594,24 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [pushEditorHistory])
 
   const replaceScriptWithHistory = useCallback((nextScript: ScriptData, beforeScript: ScriptData = script) => {
-    pushEditorHistory(beforeScript)
-    setScript(nextScript)
-    setJsonText(formatScriptJson(nextScript))
+    const sameTarget = scriptsEqual(nextScript, script)
+    const sameBefore = beforeScript === script || scriptsEqual(beforeScript, script)
+    if (sameTarget && sameBefore) {
+      if (jsonDirty) {
+        setJsonText(formatScriptJsonCached(script))
+        setJsonDirty(false)
+      }
+      return
+    }
+    beforeDocumentEditRef.current()
+    pushEditorHistory(script)
+    if (!sameBefore && !scriptsEqual(nextScript, beforeScript)) {
+      pushEditorHistory(beforeScript)
+    }
+    restoreScript(nextScript)
+    setJsonText(formatScriptJsonCached(nextScript))
     setJsonDirty(false)
-  }, [pushEditorHistory, script, setJsonDirty, setJsonText, setScript])
+  }, [jsonDirty, pushEditorHistory, restoreScript, script, setJsonDirty, setJsonText])
 
   const dataPoolLinking = useScriptDataPoolLinking({
     projectId,
@@ -2542,12 +2684,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     replaceScriptWithHistory(nextScript)
     setActiveAction(phase === 'action' && !stepPath?.length ? actionIndex : null)
     setAuthorCodeFocus({ phase, actionIndex, stepPath, key })
+    setAuthorCompanionMode('primary')
     setScriptJsonSidebarTab('details')
     setAuthorRightSidebarCollapsed(false)
     openCenterTab(SCRIPT_JSON_TAB_ID)
     setError('')
     setSuccess(`Updated selector for ${currentAction.name || `Action ${actionIndex + 1}`}.`)
-  }, [openCenterTab, replaceScriptWithHistory, script, setActiveAction, setAuthorCodeFocus, setError, setScriptJsonSidebarTab, setSuccess])
+  }, [openCenterTab, replaceScriptWithHistory, script, setActiveAction, setAuthorCodeFocus, setAuthorCompanionMode, setError, setScriptJsonSidebarTab, setSuccess])
 
   const recordAssistantChange = useCallback((title: string, summary: string) => {
     setAssistantChangeLog((previous) => [
@@ -2564,8 +2707,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     editCoalesceRef.current = null
     clearPendingParameterDataCellEdits()
     beforeDocumentEditRef.current()
-    const context = historyContext.current.get(formatScriptJson(nextScript))
-    if (context) { setAuthorCodeFocus(context.focus); setActiveAction(context.active); setDebugBreakpoints(context.breakpoints) }
+    const entries = historyContext.current
+    let context: HistoryContextEntry | undefined
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i].script === nextScript) { context = entries[i]; break }
+    }
+    if (!context) {
+      for (let i = entries.length - 1; i >= 0; i--) {
+        if (scriptsEqual(entries[i].script, nextScript)) { context = entries[i]; break }
+      }
+    }
+    if (context) {
+      setAuthorCodeFocus(context.focus)
+      setActiveAction(context.active)
+      setDebugBreakpoints(context.breakpoints.map(bp => ({ ...bp, ...(bp.step_path ? { step_path: [...bp.step_path] } : {}) })))
+    }
     else { setAuthorCodeFocus(null); setActiveAction(null) }
     // Unapplied Aura edits are keyed by their step's place: they return to
     // where the restored document had them, never stay at a place that may
@@ -2574,7 +2730,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     restoreScript(nextScript)
     setDataSourceHistory({})
     setDatasetChange(null)
-    setJsonText(formatScriptJson(nextScript))
+    setJsonText(formatScriptJsonCached(nextScript))
     setJsonDirty(false)
     setSuccess([
       successMessage,
@@ -2621,7 +2777,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   useEffect(() => {
     editCoalesceRef.current = null
     setAssistantChangeLog([])
-    historyContext.current.clear()
+    historyContext.current = []
     setEditorHistory({ past: [], future: [] })
   }, [scriptId, setEditorHistory])
   const hydratedInitialScriptRef = useRef<{ script: ScriptData; scriptId?: string | null } | null>(null)
@@ -2793,6 +2949,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 			setActiveAction(focusedActionIndex)
       setAuthorCodeFocus({ phase: 'action', actionIndex: focusedActionIndex })
       setShowFullScriptJson(false)
+      setAuthorCompanionMode('primary')
       setScriptJsonSidebarTab('details')
       setAuthorRightSidebarCollapsed(false)
       setOpenSections(prev => ({ ...prev, import: false }))
@@ -2823,7 +2980,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     pendingOpeningFocusRef.current = focusedActionIndex === null && !initialFocusedSection && !initialFocusedRuntimeArea && focusedDataSourceIndex === null
       ? initialScript
       : null
-  }, [initialScriptDocumentKey, editorOwnsSavedEcho, initialRetainedDraft, initialRetainedJsonText, setJsonDirty, setJsonText, markBaseline, baselineJsonRef, hydrateEditorState, initialFocusedActionName, initialFocusedDataSourceName, initialFocusedRuntimeArea, initialFocusedSection, initialScript, openCenterTab, openImportedRuntimeSettings, scriptId, setActiveAction, setAuthorCodeFocus, setDataWorkspaceSection, setOpenDataEditor, setOpenSections, setScriptJsonSidebarTab, setShowFullScriptJson])
+  }, [initialScriptDocumentKey, editorOwnsSavedEcho, initialRetainedDraft, initialRetainedJsonText, setJsonDirty, setJsonText, markBaseline, baselineJsonRef, hydrateEditorState, initialFocusedActionName, initialFocusedDataSourceName, initialFocusedRuntimeArea, initialFocusedSection, initialScript, openCenterTab, openImportedRuntimeSettings, scriptId, setActiveAction, setAuthorCodeFocus, setAuthorCompanionMode, setDataWorkspaceSection, setOpenDataEditor, setOpenSections, setScriptJsonSidebarTab, setShowFullScriptJson])
 
   const selectAuthorPhaseIndex = (phase: ScriptActionPhase, index: number | null) => {
     setActiveAction(phase === 'action' ? index : null)
@@ -3997,54 +4154,38 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }))
   }
 
-  const addPhaseHeader = (phase: ScriptActionPhase, actionIdx: number) => {
-    const key = prompt('Header name:')
-    if (!key) return
-    updatePhaseActionObject(phase, actionIdx, action => {
-      const headers = { ...(action.headers || {}), [key]: '' }
-      return { ...action, headers }
-    })
-  }
-
   const updatePhaseHeader = (phase: ScriptActionPhase, actionIdx: number, oldKey: string, newKey: string, value: string) => {
+    if (FORBIDDEN_ACTION_MAP_KEYS.has(newKey)) return
     updatePhaseActionObject(phase, actionIdx, action => {
-      const headers = { ...(action.headers || {}) }
-      if (oldKey !== newKey) delete headers[oldKey]
-      headers[newKey] = value
+      const headers = cloneSafeActionMap(action.headers)
+      if (oldKey !== newKey) Reflect.deleteProperty(headers, oldKey)
+      Object.defineProperty(headers, newKey, { value, enumerable: true, writable: true, configurable: true })
       return { ...action, headers }
     })
   }
 
   const removePhaseHeader = (phase: ScriptActionPhase, actionIdx: number, key: string) => {
     updatePhaseActionObject(phase, actionIdx, action => {
-      const headers = { ...(action.headers || {}) }
-      delete headers[key]
+      const headers = cloneSafeActionMap(action.headers)
+      Reflect.deleteProperty(headers, key)
       return { ...action, headers }
     })
   }
 
-  const addPhaseMetadata = (phase: ScriptActionPhase, actionIdx: number) => {
-    const key = prompt('Property name:')
-    if (!key) return
-    updatePhaseActionObject(phase, actionIdx, action => {
-      const metadata = { ...(action.metadata || {}), [key]: '' }
-      return { ...action, metadata }
-    })
-  }
-
   const updatePhaseMetadata = (phase: ScriptActionPhase, actionIdx: number, oldKey: string, newKey: string, value: string) => {
+    if (FORBIDDEN_ACTION_MAP_KEYS.has(newKey)) return
     updatePhaseActionObject(phase, actionIdx, action => {
-      const metadata = { ...(action.metadata || {}) }
-      if (oldKey !== newKey) delete metadata[oldKey]
-      metadata[newKey] = value
+      const metadata = cloneSafeActionMap(action.metadata)
+      if (oldKey !== newKey) Reflect.deleteProperty(metadata, oldKey)
+      Object.defineProperty(metadata, newKey, { value, enumerable: true, writable: true, configurable: true })
       return { ...action, metadata }
     })
   }
 
   const removePhaseMetadata = (phase: ScriptActionPhase, actionIdx: number, key: string) => {
     updatePhaseActionObject(phase, actionIdx, action => {
-      const metadata = { ...(action.metadata || {}) }
-      delete metadata[key]
+      const metadata = cloneSafeActionMap(action.metadata)
+      Reflect.deleteProperty(metadata, key)
       return { ...action, metadata }
     })
   }
@@ -4531,7 +4672,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       openCenterTab((nextDocument === BROWSER_REPLAY_TAB_ID || nextDocument === 'debug-summary') && nextTab === 'author' ? ACTION_LIST_TAB_ID : nextDocument)
     }
     if (nextTab === 'debug') {
-      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' ? prev : 'request'))
+      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' || prev === 'run-config' ? prev : 'variables'))
     }
   }, [effectiveActiveCenterTabId, isBrowserScript, onWorkspaceChange, openCenterTab, setDebuggerTab])
   const prevSyncedRouteRef = useRef<{
@@ -4790,6 +4931,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setNativeReplayHarAvailable(false)
       setUnavailableRuntimeSessionId(null)
       setActiveReplaySessionId(replaySessionId)
+      void loadDebugCompletionSummary().catch(() => {})
       setBrowserReplaySession(null)
       setReplaySeedVariables(variables || {})
       setReplayActivity([{
@@ -5014,8 +5156,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // awaited by the leave prompt) starts nothing, and nor does a draft queued
   // for approval, which keeps its notice. The page's echo of the save
   // is the same script, so it is compared by ID, not by the props object.
-  // waitingOn is the document the start waited with for secret status.
-  const [replayAfterSave, setReplayAfterSave] = useState<{ options: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number }; scriptId?: string | null; projectId?: string; waitingOn?: string | null } | null>(null)
   const saveAndReplay = async (options?: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number }) => {
     const { scriptId: savedId, projectId: savedProjectId } = editorResourceScopeRef.current
     // The run starts in this editor, so the page hosting it keeps it open.
@@ -5747,15 +5887,39 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const scriptCodeActiveRange = effectiveActiveCenterTabId !== SCRIPT_JSON_TAB_ID || jsonDirty || jsonParseMessage || !scriptCodeActivePath
     ? null
     : lineRangeForTargetPath(getScriptDslDocument().ranges, scriptCodeActivePath)
-  const safeParameterMatchRanges = jsonDirty || jsonParseMessage ? [] : parameterMatchRanges
-  const autoParameterCandidateMatchRanges = jsonDirty || jsonParseMessage
-    ? []
-    : findCandidateLiteralRangeInJson(
-        jsonText,
-        activeAutoParameterPath ? scriptCodeActiveRange : null,
-        activeAutoParameterCandidate,
-        normalizedAutoParameterOccurrenceIndex,
-      )
+  const dslParameterNavigationText =
+    effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
+    && selectedOutlineParameterExists
+    && selectedOutlineParameterName
+      ? (jsonDirty ? jsonText : formattedScriptJson)
+      : ''
+  const dslParameterMatchRanges = useMemo(
+    () => selectedOutlineParameterName && dslParameterNavigationText
+      ? findParameterReferencesInJson(dslParameterNavigationText, selectedOutlineParameterName)
+      : [],
+    [dslParameterNavigationText, selectedOutlineParameterName],
+  )
+  const dslSelectedParameterReferenceLines = useMemo(
+    () => dslParameterNavigationText
+      ? parameterReferenceLines(dslParameterNavigationText, dslParameterMatchRanges)
+      : [],
+    [dslParameterMatchRanges, dslParameterNavigationText],
+  )
+  const safeParameterMatchRanges = jsonDirty || jsonParseMessage ? [] : dslParameterMatchRanges
+  const autoParameterCandidateMatchRanges =
+    effectiveActiveCenterTabId !== SCRIPT_JSON_TAB_ID
+    || jsonDirty
+    || jsonParseMessage
+    || !activeAutoParameterCandidate
+    || !activeAutoParameterPath
+    || !scriptCodeActiveRange
+      ? []
+      : findCandidateLiteralRangeInJson(
+          formattedScriptJson,
+          scriptCodeActiveRange,
+          activeAutoParameterCandidate,
+          normalizedAutoParameterOccurrenceIndex,
+        )
   const scriptCodeStatusPath = scriptCodeActivePath.replace(/^script\./, '')
 
   // Floor matches the .actions-sidebar min-width so a narrow drag can't make the
@@ -6474,13 +6638,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const applyJsonParameterDraft = (draft: ActionEditorParameterDraft) => {
-    if (jsonText.slice(draft.start, draft.end) !== draft.selectedText) {
+    const activeJsonText = resolveActiveJsonText()
+    if (activeJsonText.slice(draft.start, draft.end) !== draft.selectedText) {
       setError('The script JSON changed since this selection was made. Re-select the value to parameterize.')
       setPendingParameterDraft(null)
       return
     }
 
-    const parsed = parseScriptJsonDraft(jsonText)
+    const parsed = parseScriptJsonDraft(activeJsonText)
     if (!parsed.ok) {
       setError(parsed.message)
       setDebuggerBottomTab('problems')
@@ -6551,9 +6716,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     ).sort((left, right) => left.from - right.from)
     const invalidRange = ranges.find(range =>
       range.from < 0 ||
-      range.to > jsonText.length ||
+      range.to > activeJsonText.length ||
       range.from >= range.to ||
-      jsonText.slice(range.from, range.to) !== draft.selectedText,
+      activeJsonText.slice(range.from, range.to) !== draft.selectedText,
     )
     if (invalidRange) {
       setError('The script JSON changed since matching occurrences were reviewed. Re-select the value to parameterize.')
@@ -6561,7 +6726,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setJsonOccurrenceReview(null)
       return
     }
-    let nextText = jsonText
+    let nextText = activeJsonText
     ranges
       .slice()
       .sort((left, right) => right.from - left.from)
@@ -6649,11 +6814,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       openParameterizeChoice(draft)
       return
     }
-    if (jsonText.slice(draft.start, draft.end) !== draft.selectedText) {
+    const activeJsonText = resolveActiveJsonText()
+    if (activeJsonText.slice(draft.start, draft.end) !== draft.selectedText) {
       setError('The script JSON changed since this selection was made. Re-select the value to parameterize.')
       return
     }
-    const occurrences = findJsonStringOccurrences(jsonText, draft.selectedText, { from: draft.start, to: draft.end })
+    const occurrences = findJsonStringOccurrences(activeJsonText, draft.selectedText, { from: draft.start, to: draft.end })
       .filter(occurrence =>
         !occurrence.path.startsWith('$.parameters') &&
         !occurrence.path.startsWith('$.script.parameters') &&
@@ -6996,6 +7162,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setActiveAutoParameterOccurrenceIndex(occurrenceIndex)
     setSelectedOutlineParameterName(null)
     setAuthorCodeFocus(null)
+    setAuthorCompanionMode('primary')
     setScriptJsonSidebarTab('auto-params')
     setAuthorRightSidebarCollapsed(false)
     openCenterTab(SCRIPT_JSON_TAB_ID)
@@ -7017,6 +7184,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setParameterCandidates([])
         setActiveAutoParameterCandidateId(null)
         setActiveAutoParameterOccurrenceIndex(0)
+        setAuthorCompanionMode('primary')
         setScriptJsonSidebarTab(SCRIPT_JSON_DEFAULT_COMPANION_TAB)
         setError(parsed.message)
         setSuccess('')
@@ -7030,6 +7198,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
     const candidates = buildAutoParameterCandidates(sourceScript)
     openCenterTab(SCRIPT_JSON_TAB_ID)
+    setAuthorCompanionMode('primary')
     setScriptJsonSidebarTab('auto-params')
     setAuthorRightSidebarCollapsed(false)
     setSelectedOutlineParameterName(null)
@@ -7204,24 +7373,53 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setError('')
   }
 
+  const commitAssistedScriptTransform = (nextScript: ScriptData, sourceScript: ScriptData) => {
+    const drafts = auraEnvelopeDraftsRef.current
+    const draftDiffersFromScript = jsonDirty && !scriptsEqual(script, sourceScript)
+    const relaid = Boolean(drafts?.hasPending()) && (
+      scriptStepLayout(nextScript) !== scriptStepLayout(script)
+      || (draftDiffersFromScript && scriptStepLayout(sourceScript) !== scriptStepLayout(script))
+    )
+    const documentChanged = !scriptsEqual(nextScript, script) || draftDiffersFromScript
+    replaceScriptWithHistory(nextScript, sourceScript)
+    if (relaid && documentChanged) {
+      drafts?.detach()
+    }
+  }
+
   const applyMigrationSuggestion = (suggestion: MigrationAssistantSuggestion) => {
-    const result = applyMigrationAssistantSuggestion(script, suggestion.key)
-    replaceScriptWithHistory(result.script)
+    if (jsonDirty && jsonParseMessage) {
+      setError(jsonParseMessage)
+      setDebuggerBottomTab('problems')
+      return
+    }
+    const sourceScript = jsonDirty ? currentDraftScript : script
+    const result = applyMigrationAssistantSuggestion(sourceScript, suggestion.key)
+    commitAssistedScriptTransform(result.script, sourceScript)
     recordAssistantChange(suggestion.title, result.summary)
     setSuccess(result.summary)
     setError('')
   }
 
   const applyRepairSuggestion = (suggestion: ScriptRepairSuggestion) => {
+    if (jsonDirty && jsonParseMessage) {
+      setError(jsonParseMessage)
+      setDebuggerBottomTab('problems')
+      return
+    }
+    const sourceScript = jsonDirty ? currentDraftScript : script
     if (suggestion.key === 'stabilize_browser_selectors') {
+      if (jsonDirty) {
+        commitAssistedScriptTransform(sourceScript, sourceScript)
+      }
       openCenterTab(ACTION_LIST_TAB_ID)
-      const index = script.actions.findIndex(action => action.type.startsWith('browser_') && /nth-child|>/.test(action.selector || action.target || ''))
+      const index = sourceScript.actions.findIndex(action => action.type.startsWith('browser_') && isUnstableSelector(action.selector || action.target))
       if (index >= 0) selectAuthorAction(index)
       setSuccess('Review the effective selector against the captured DOM. No selectors changed.')
       return
     }
-    const result = applyScriptRepairSuggestion(script, suggestion.key)
-    replaceScriptWithHistory(result.script)
+    const result = applyScriptRepairSuggestion(sourceScript, suggestion.key)
+    commitAssistedScriptTransform(result.script, sourceScript)
     recordAssistantChange(suggestion.title, result.summary)
     setSuccess(result.summary)
     setError('')
@@ -7669,7 +7867,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const pending = new Set(readinessIssues.flatMap(issue => issue.variable ? [issue.variable] : []))
     const firstUse = new Map<string, ScriptPhaseActionRow>()
     for (const row of pending.size ? scriptPhaseActionRows : []) {
-      const names = templateVariableNames(JSON.stringify(row.action))
+      const names = actionTemplateVariableNames(row.action)
       for (const name of pending) {
         if (names.has(name)) { firstUse.set(name, row); pending.delete(name) }
       }
@@ -7698,6 +7896,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setReplayBlockerFocusRequest(request => request + 1)
   }, [])
   const editorIssueDetails = useMemo<IssueDetail[]>(() => {
+    const rowByPhaseIndex = new Map<string, ScriptPhaseActionRow>(
+      scriptPhaseActionRows.map(row => [`${row.phase}:${row.actionIndex}`, row]),
+    )
     const structured = [
       ...scriptLevelIssues.map(issue => ({
         id: issue.id,
@@ -7757,7 +7958,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     } : ({
       id: `server-${index}`, severity: 'error', ...(headerIssueText(title) || { title }), source: 'Server validation', onSelect: () => {
         const match = /(?:script\.)?(actions|init|teardown)\[(\d+)\]/.exec(title)
-        if (match) { const row = scriptPhaseActionRows.find(row => row.phase === (match[1] === 'actions' ? 'action' : match[1]) && row.actionIndex === Number(match[2])); if (row) selectAuthorPhaseActionRef.current(row) }
+        if (match) { const row = rowByPhaseIndex.get(`${match[1] === 'actions' ? 'action' : match[1]}:${Number(match[2])}`); if (row) selectAuthorPhaseActionRef.current(row) }
         else { setShowFullScriptJson(true); openCenterTab(SCRIPT_JSON_TAB_ID) }
       },
     })]) : []
@@ -7789,7 +7990,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     // check (coveringAuthoringIssue), as the start gate counts it.
     const readiness: IssueDetail[] = readinessIssues.filter(issue => !coveringAuthoringIssue(issue.message)).map(issue => {
       const location = issue.location
-      const row = location ? scriptPhaseActionRows.find(candidate => candidate.phase === location.phase && candidate.actionIndex === location.actionIndex) : undefined
+      const row = location ? rowByPhaseIndex.get(`${location.phase}:${location.actionIndex}`) : undefined
       const variable = issue.variable
       // Where the value is used; with no use found, the parameters open to add one.
       const used = !row && variable && !issue.config ? readinessVariableFirstUse.get(variable) : undefined
@@ -8212,7 +8413,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     },
     {
       id: 'finish-loop-debug',
-      label: 'Finish Loop',
+      label: 'Finish loop',
       compactLabel: 'Loop',
       icon: <DebugTopbarIcon kind="loop" />,
       className: 'topbar-debug-action topbar-debug-action-loop',
@@ -8486,7 +8687,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     return jsonParseMessage ? renderBlockedCenterDocument(title) : content
   }
   // The data aliases the script reads or changes, and how saved scenarios bind them.
-  const dataUsage = useMemo(() => scriptDataUsage(script), [script])
+  const debouncedDataUsageSource = useDebouncedLargeScriptSnapshot(
+    script,
+    totalScriptActionsCount(script) > LARGE_SCRIPT_DEBOUNCE_THRESHOLD,
+    initialScript,
+  )
+  const dataUsage = useMemo(() => scriptDataUsage(debouncedDataUsageSource.script), [debouncedDataUsageSource.script])
   const scenarioDataUsage = useMemo(() => sharedDataUsage(dataUsage), [dataUsage])
   const forEachSources = useMemo(() => forEachSourceOptions(script, dataUsage, linkedDataPoolColumns), [dataUsage, linkedDataPoolColumns, script])
   const scenarioBindings = useScriptScenarioBindings(scriptId || undefined, projectId || undefined, scenarioDataUsage.length > 0)
@@ -8521,11 +8727,46 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // The bindings dialog bumps the generation after it creates or rebinds one.
   const secretCatalog = useSecretCatalog(projectId, authoringBaseline?.projection.library_placement.application_id || undefined, Boolean(activeInspectorScope), secretCatalogGeneration)
   // What the selected step can reference (slice: references you pick, not type).
+  const referenceScopeActionsSource = useMemo(() => {
+    const debounced = debouncedDataUsageSource.script
+    if (
+      debounced !== script
+      && (debounced.init?.length ?? 0) === (script.init?.length ?? 0)
+      && (debounced.actions?.length ?? 0) === (script.actions?.length ?? 0)
+      && (debounced.teardown?.length ?? 0) === (script.teardown?.length ?? 0)
+    ) {
+      return debounced
+    }
+    return script
+  }, [debouncedDataUsageSource.script, script])
+  const isDebouncedReferenceActions = referenceScopeActionsSource !== script
+  const referenceScopeParameters = script.parameters
+  const referenceScopeDataSources = script.data_sources
+  const referenceScopeConfig = script.config
+  const referenceScopeScript = useMemo(
+    () => (
+      isDebouncedReferenceActions
+        ? {
+            ...referenceScopeActionsSource,
+            parameters: referenceScopeParameters,
+            data_sources: referenceScopeDataSources,
+            config: referenceScopeConfig,
+          }
+        : referenceScopeActionsSource
+    ),
+    [
+      isDebouncedReferenceActions,
+      referenceScopeActionsSource,
+      referenceScopeConfig,
+      referenceScopeDataSources,
+      referenceScopeParameters,
+    ],
+  )
   const referenceScope = useMemo(() => {
     if (!activeInspectorScope) return null
     const dataAliases = Object.fromEntries(scenarioDataUsage.map(usage => [usage.alias, usage.columns]))
-    return buildReferenceScope(script, { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined }, { dataAliases, unboundAliases, linkedColumns: linkedDataPoolColumns, secretCatalog })
-  }, [activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, linkedDataPoolColumns, scenarioDataUsage, script, secretCatalog, unboundAliases]) // eslint-disable-line react-hooks/exhaustive-deps
+    return buildReferenceScope(referenceScopeScript, { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined }, { dataAliases, unboundAliases, linkedColumns: linkedDataPoolColumns, secretCatalog })
+  }, [activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, linkedDataPoolColumns, referenceScopeScript, scenarioDataUsage, secretCatalog, unboundAliases]) // eslint-disable-line react-hooks/exhaustive-deps
   // The selected step's last replay: each check's and saved value's result, re-checked as they are edited.
   const currentLayoutKey = useMemo(() => replayLayoutKey === null ? null : stepLayoutKey(script), [replayLayoutKey, script])
   // The replay's steps are where they were and the structured script is the one being edited.
@@ -8639,10 +8880,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setError('Apply or reset your Source changes first, then make the parameter.')
       return
     }
+    const activeJsonText = getLatestFormattedJson()
+    if (activeJsonText !== jsonText) setJsonText(activeJsonText)
     const { phase, actionIndex } = activeInspectorScope
     const collection = phase === 'action' ? 'actions' : phase
     const path = `$.script.${collection}[${actionIndex}]${jsonPathForActionStepPath(inspectorStepPath)}${request.field.map(segment => typeof segment === 'number' ? `[${segment}]` : formatJsonPathKey(segment)).join('')}`
-    const occurrence = findJsonStringOccurrences(jsonText, request.value).find(item => item.path === path)
+    const occurrence = findJsonStringOccurrences(activeJsonText, request.value).find(item => item.path === path)
     if (!occurrence) {
       setError('That value could not be found in the script JSON; select it in DSL to make it a parameter.')
       return
@@ -8652,7 +8895,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const start = plain ? occurrence.from + request.from : occurrence.from
     const end = plain ? occurrence.from + request.to : occurrence.to
     const selected = plain ? request.value.slice(request.from, request.to) : request.value
-    openJsonOccurrenceReview({ source: 'json', phase, stepPath: inspectorStepPath, actionIndex, start, end, selectedText: jsonText.slice(start, end), existingName: null, requestedName: sanitizeVarName(selected), seedValue: selected })
+    openJsonOccurrenceReview({ source: 'json', phase, stepPath: inspectorStepPath, actionIndex, start, end, selectedText: activeJsonText.slice(start, end), existingName: null, requestedName: sanitizeVarName(selected), seedValue: selected })
   }
   // "Add an extractor" for a variable nothing sets: on the nearest earlier step with a response.
   const addExtractorForReference = (name: string) => {
@@ -8811,10 +9054,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           onAddAssertion={(idx, assertion) => addPhaseAssertion(activeInspectorScope.phase, idx, assertion)}
           onUpdateAssertion={(actionIdx, assertionIdx, field, value) => updatePhaseAssertion(activeInspectorScope.phase, actionIdx, assertionIdx, field, value)}
           onRemoveAssertion={(actionIdx, assertionIdx) => removePhaseAssertion(activeInspectorScope.phase, actionIdx, assertionIdx)}
-          onAddHeader={(idx) => addPhaseHeader(activeInspectorScope.phase, idx)}
           onUpdateHeader={(actionIdx, oldKey, newKey, value) => updatePhaseHeader(activeInspectorScope.phase, actionIdx, oldKey, newKey, value)}
           onRemoveHeader={(actionIdx, key) => removePhaseHeader(activeInspectorScope.phase, actionIdx, key)}
-          onAddMetadata={(idx) => addPhaseMetadata(activeInspectorScope.phase, idx)}
           onUpdateMetadata={(actionIdx, oldKey, newKey, value) => updatePhaseMetadata(activeInspectorScope.phase, actionIdx, oldKey, newKey, value)}
           onRemoveMetadata={(actionIdx, key) => removePhaseMetadata(activeInspectorScope.phase, actionIdx, key)}
           onBeginParameterEdit={(draft) => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })}
@@ -8831,14 +9072,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           onOpenThinkTimeSettings={() => { selectRuntimeSettingsSection('think'); openCenterTab('runtime-settings') }}
           checksReplay={checksReplay.replay}
           checksUnavailable={checksReplay.unavailable}
-          blockerRepair={<ScriptBlockerRepairPanel scriptId={scriptId} projectId={projectId} baseline={authoringBaseline}
+          blockerRepair={<LazyLoadBoundary title="The blocker repair panel could not be loaded."><Suspense fallback={null}><ScriptBlockerRepairPanel scriptId={scriptId} projectId={projectId} baseline={authoringBaseline}
             blockedReason={scriptId && authoringRevisionState !== 'ready' ? authoringRevisionState === 'loading' ? 'Loading the saved script. Its repairs are available once it has loaded.' : 'Load and review the current version of the script before repairing it.' : undefined}
             script={script} bodySource={protectedBodySource} action={activeInspectorScope.action} actionPath={activeInspectorScope.path.replace(/^script\./, '')}
             dirty={scriptEditorDirty} sourcePending={Boolean(jsonDirty || jsonParseMessage)} saving={saving} onSaveFirst={() => { void saveScript({ keepAuthoringOpen: true }) }}
             onApplied={response => scriptRepairAppliedRef.current(response)} onReconcile={handleScriptRepairReconcile}
             onDeleteStep={deleteBlockedInspectorStep}
             onOpenBody={() => { openCenterTab('request-body'); setNarrowAuthorPane('editor') }}
-            onClearUnexportedHarBodyBlocker={clearBlockedInspectorUnexportedHarBody} />}
+            onClearUnexportedHarBodyBlocker={clearBlockedInspectorUnexportedHarBody} /></Suspense></LazyLoadBoundary>}
         />
         </CatalogFieldDraftContext.Provider>
       </ReferenceFieldContext.Provider>
@@ -9006,9 +9247,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         <button
                           type="button"
                           className="btn btn-sm btn-ghost"
-                          aria-pressed={effectiveActionListHideMarkers}
+                          aria-pressed={!outlineShowMarkers}
                           data-testid="action-list-hide-markers"
-                          onClick={() => setActionListHideMarkers(prev => !prev)}
+                          title="Hide raw transaction marker rows in this bulk table (synced with Outline Show markers)"
+                          onClick={() => changeOutlineShowMarkers(!outlineShowMarkers)}
                         >
                           Hide markers
                         </button>
@@ -9045,7 +9287,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         // and nested containers) render as lightweight indented rows. Top-level
                         // rows keep the full editing affordances below.
                         if (item.kind === 'leaf') {
-                          const indent = { paddingLeft: `${item.depth * 14}px` } as React.CSSProperties
+                          const leafIndent = nestedNameIndent(item.depth)
                           const leafBpKey = item.requestIndex != null
                             ? debugBreakpointKey(phase, i, item.requestIndex)
                             : debugStepPathKey(phase, i, item.stepPath)
@@ -9062,7 +9304,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                               key={item.key}
                               {...virtualRowProps}
                               className={`action-item action-item-nested ${leafActive ? 'active' : ''} ${leafBpActive ? 'has-breakpoint' : ''}`}
-                              {...interactiveElementProps(() => selectAuthorNestedItem(item), `Select ${item.childAction.name || leafLabel}`)}
                             >
                               <div className="action-cell action-cell-gutter">
                                 <input
@@ -9071,7 +9312,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                   checked={blockSelection.has(item.key)}
                                   aria-label={`Select ${item.childAction.name || leafLabel} for a reusable block`}
                                   title="Select for 'Save as block'"
-                                  onClick={event => event.stopPropagation()}
                                   onChange={() => toggleBlockSelection(item.key)}
                                 />
                                 <TooltipButton
@@ -9079,26 +9319,32 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                   className={`action-breakpoint-button ${leafBpActive ? 'active' : ''}`}
                                   aria-label={`${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
                                   title={`${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
-                                  onClick={event => { event.stopPropagation(); leafBpHandler() }}
+                                  onClick={() => { leafBpHandler() }}
                                 >
                                   <span aria-hidden="true" />
                                 </TooltipButton>
                               </div>
-                              <span className="action-cell action-phase-label" style={indent} title={leafLabel}>{leafLabel}</span>
-                              <span className="action-cell action-method" style={{ color: methodColor(item.method) }} title={item.method}>{item.method}</span>
-                              <span className="action-cell action-name-text" title={item.childAction.name || leafLabel}>{item.childAction.name || leafLabel}</span>
-                              <div className="action-cell action-cell-txn" />
-                              <div className="action-cell action-item-signals" />
+                              <button
+                                type="button"
+                                className="action-row-select-btn"
+                                onClick={() => selectAuthorNestedItem(item)}
+                              >
+                                <span className="action-cell action-phase-label" title={leafLabel}>{leafLabel}</span>
+                                <span className="action-cell action-method" style={{ color: methodColor(item.method) }} title={item.method}>{item.method}<span className="sr-only"> Select </span></span>
+                                <span className="action-cell action-name-text" style={leafIndent} title={item.childAction.name || leafLabel}>{item.childAction.name || leafLabel}</span>
+                                <span className="action-cell action-cell-txn" />
+                                <span className="action-cell action-item-signals" />
+                              </button>
                             </div>
                           )
                         }
                         if (item.kind === 'container' && item.depth > 0) {
-                          const indent = { paddingLeft: `${item.depth * 14}px` } as React.CSSProperties
+                          const nameIndent = nestedNameIndent(item.depth)
                           const containerActive = expandedAuthorContainers.has(item.key)
                           const containerSelected = authorCodeFocus?.key === item.key
-						  const typeLabel = item.containerType === 'http_sequence' ? 'SEQ' : item.containerType === 'control_if' ? 'IF' : item.containerType === 'control_switch' ? 'SWITCH' : 'LOOP'
+                          const typeLabel = compactOutlineContainerBadge(item.containerType)
                           return (
-                            <div key={item.key} {...virtualRowProps} className={`action-item action-item-nested lifecycle-action ${containerSelected ? 'active' : ''}`} {...interactiveElementProps(() => selectAuthorNestedItem(item), `Select ${item.name}`)}>
+                            <div key={item.key} {...virtualRowProps} className={`action-item action-item-nested lifecycle-action ${containerSelected ? 'active' : ''}`}>
                               <div className="action-cell action-cell-gutter">
                                 <input
                                   type="checkbox"
@@ -9106,23 +9352,30 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                   checked={blockSelection.has(item.key)}
                                   aria-label={`Select ${item.name} for a reusable block`}
                                   title="Select for 'Save as block'"
-                                  onClick={event => event.stopPropagation()}
                                   onChange={() => toggleBlockSelection(item.key)}
                                 />
                                 <span className="action-breakpoint-spacer" aria-hidden="true" />
                               </div>
-                              <span className="action-cell action-phase-label" style={indent}>
-                                <span aria-hidden="true" className="action-expand-glyph">{containerActive ? '▾' : '▸'}</span>
-                                {typeLabel}
-                              </span>
-                              <span className="action-cell action-method" aria-hidden="true" />
+                              <button
+                                type="button"
+                                className="action-row-select-btn action-row-select-compact"
+                                onClick={() => selectAuthorNestedItem(item)}
+                              >
+                                <span className="action-cell action-phase-label" aria-hidden="true" />
+                                <span className="action-cell action-method" style={{ color: methodColor(item.containerType) }} title={item.containerType}>
+                                  <span aria-hidden="true" className="action-expand-glyph">{containerActive ? '▾' : '▸'}</span>
+                                  {typeLabel}
+                                  <span className="sr-only"> Select {item.name}</span>
+                                </span>
+                              </button>
                               <TooltipButton
                                 type="button"
                                 className="action-cell action-name-text action-name-toggle"
+                                style={nameIndent}
                                 title={item.name}
                                 aria-label={`${containerActive ? 'Collapse' : 'Expand'} ${item.name}`}
                                 aria-expanded={containerActive}
-                                onClick={event => { event.stopPropagation(); toggleAuthorContainer(item.key) }}
+                                onClick={() => toggleAuthorContainer(item.key)}
                               >
                                 {item.name}
                               </TooltipButton>
@@ -9162,6 +9415,59 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         const rowActive = authorCodeFocus
                           ? authorCodeFocus.phase === phase && authorCodeFocus.actionIndex === i && !authorCodeFocus.stepPath?.length
                           : phase === 'action' && activeAction === i
+                        const rowTxnContent = (
+                          <>
+                            {actionTransactionName(a) ? (
+                              <span className="action-txn-pill" title={`Transaction: ${actionTransactionName(a)}`}>
+                                ⏱ {actionTransactionName(a)}
+                              </span>
+                            ) : outlineStep?.measuredAs ? (
+                              <span className="action-txn-pill" title={`Sub-transaction: ${outlineStep.measuredAs.name}`}>
+                                ⏱ {splitMeasureName(outlineStep.measuredAs.name).child || outlineStep.measuredAs.name}
+                              </span>
+                            ) : null}
+                            {txnMarker && (
+                              <span
+                                className={`action-txn-marker ${txnMarker.role}`}
+                                title={`Transaction ${txnMarker.role === 'start' ? 'start' : 'end'}: ${txnMarker.name}`}
+                              >
+                                {txnMarker.role === 'start' ? '⟦ TXN' : 'TXN ⟧'} {txnMarker.name}
+                              </span>
+                            )}
+                          </>
+                        )
+                        const rowSignalsContent = (
+                          <>
+                            {(executionBlocked || reviewGated || isReviewGatedJavaScriptAction(a)) && (
+                              <span
+                                className={`action-signal-pill ${executionBlocked ? 'error' : 'warning'}`}
+                                title={executionBlocked
+                                  ? blockedStepBadgeTitle(a, executionBlockers)
+                                  : isReviewGatedJavaScriptAction(a)
+                                    ? 'JavaScript review gate — must be reviewed before this script can replay'
+                                    : 'Review gate — must be reviewed before this script can replay'}
+                              >
+                                {executionBlocked ? 'Blocked' : 'Review'}
+                              </span>
+                            )}
+                            {rowIssues.length > 0 && (
+                              <span
+                                className={`action-signal-pill ${rowIssues.some((issue) => issue.severity === 'error') ? 'error' : 'warning'}`}
+                                title={`${rowIssues.length} ${rowIssues.some((issue) => issue.severity === 'error') ? 'problem' : 'warning'}${rowIssues.length === 1 ? '' : 's'} on this action`}
+                              >
+                                {rowIssues.length}
+                              </span>
+                            )}
+                            {(controlAction || requestCount > 0 || extractorCount > 0 || fallbackCount > 0) && (
+                              <span className="action-item-meta">
+                                {controlAction && <span className="metric-badge" title="Control block (if / loop / group)">ctrl</span>}
+                                {requestCount > 0 && <span className="metric-badge" title={`${requestCount} request${requestCount === 1 ? '' : 's'}`}>{requestCount} req</span>}
+                                {extractorCount > 0 && <span className="metric-badge" title={`${extractorCount} extractor${extractorCount === 1 ? '' : 's'}`}>{extractorCount} ext</span>}
+                                {fallbackCount > 0 && <span className="metric-badge" title={`${fallbackCount} selector fallback${fallbackCount === 1 ? '' : 's'}`}>{fallbackCount} fb</span>}
+                              </span>
+                            )}
+                          </>
+                        )
                         return (
                           <div
                             key={`${phase}-${i}`}
@@ -9170,7 +9476,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                             className={`action-item ${rowActive ? 'active' : ''} ${actionBreakpointActive ? 'has-breakpoint' : ''} ${phase !== 'action' ? 'lifecycle-action' : ''} ${txnBand ? 'in-txn-band' : ''} ${txnBand?.first ? 'txn-band-first' : ''} ${txnBand?.last ? 'txn-band-last' : ''}`}
                             title={txnBand ? `Transaction: ${txnBand.name}` : undefined}
                             style={virtualItem ? { position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${virtualItem.start}px)` } : undefined}
-                            {...interactiveElementProps(() => selectAuthorPhaseAction(row), `Select ${row.action.name || rowActionKind}`)}
                           >
                             <div className="action-cell action-cell-gutter">
                               {phase === 'action' && (
@@ -9180,7 +9485,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                   checked={blockSelection.has(rowBlockKey)}
                                   aria-label={`Select ${a.name || 'action'} for a reusable block`}
                                   title="Select for 'Save as block'"
-                                  onClick={event => event.stopPropagation()}
                                   onChange={() => toggleBlockSelection(rowBlockKey)}
                                 />
                               )}
@@ -9189,89 +9493,60 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                 className={`action-breakpoint-button ${actionBreakpointActive ? 'active' : ''}`}
                                 aria-label={actionBreakpointLabel}
                                 title={actionBreakpointLabel}
-                                onClick={event => {
-                                  event.stopPropagation()
+                                onClick={() => {
                                   void toggleDebugBreakpoint(phase, i)
                                 }}
                               >
                                 <span aria-hidden="true" />
                               </TooltipButton>
                             </div>
-                            <span className="action-cell action-phase-label" title={`${phaseLabel} ${i + 1}`}>
-                              {isContainerRow && (
-                                <span aria-hidden="true" className="action-expand-glyph">{containerExpanded ? '▾' : '▸'}</span>
-                              )}
-                              {phaseLabel} {i + 1}
-                            </span>
-                            <span className="action-cell action-method" style={{ color: methodColor(a.type) }} title={actionTypeSummary(a)}>{txnMarker ? 'TXN' : a.type === 'http_sequence' ? 'SEQ' : a.type}</span>
                             {isContainerRow ? (
-                              <TooltipButton
-                                type="button"
-                                className="action-cell action-name-text action-name-toggle"
-                                title={rowDisplayLabel}
-                                aria-label={`${containerExpanded ? 'Collapse' : 'Expand'} ${actionRowLabel(a)}`}
-                                aria-expanded={containerExpanded}
-                                onClick={event => { event.stopPropagation(); toggleAuthorContainer(item.key) }}
-                              >
-                                {rowDisplayLabel}
-                              </TooltipButton>
+                              <>
+                                <button
+                                  type="button"
+                                  className="action-row-select-btn action-row-select-compact"
+                                  onClick={() => selectAuthorPhaseAction(row)}
+                                >
+                                  <span className="action-cell action-phase-label" title={`${phaseLabel} ${i + 1}`}>
+                                    {phaseLabel} {i + 1}
+                                  </span>
+                                  <span className="action-cell action-method" style={{ color: methodColor(a.type) }} title={actionTypeSummary(a)}>
+                                    <span aria-hidden="true" className="action-expand-glyph">{containerExpanded ? '▾' : '▸'}</span>
+                                    {compactOutlineContainerBadge(a.type, Boolean(txnMarker))}
+                                    <span className="sr-only"> Select {row.action.name || rowActionKind}</span>
+                                  </span>
+                                </button>
+                                <TooltipButton
+                                  type="button"
+                                  className="action-cell action-name-text action-name-toggle"
+                                  title={rowDisplayLabel}
+                                  aria-label={`${containerExpanded ? 'Collapse' : 'Expand'} ${rowDisplayLabel}`}
+                                  aria-expanded={containerExpanded}
+                                  onClick={() => toggleAuthorContainer(item.key)}
+                                >
+                                  {rowDisplayLabel}
+                                </TooltipButton>
+                                <div className="action-cell action-cell-txn">{rowTxnContent}</div>
+                                <div className="action-cell action-item-signals">{rowSignalsContent}</div>
+                              </>
                             ) : (
-                              <span className="action-cell action-name-text" title={rowDisplayLabel}>{rowDisplayLabel}</span>
+                              <button
+                                type="button"
+                                className="action-row-select-btn"
+                                onClick={() => selectAuthorPhaseAction(row)}
+                              >
+                                <span className="action-cell action-phase-label" title={`${phaseLabel} ${i + 1}`}>{phaseLabel} {i + 1}</span>
+                                <span className="action-cell action-method" style={{ color: methodColor(a.type) }} title={actionTypeSummary(a)}>{txnMarker ? 'TXN' : a.type === 'http_sequence' ? 'SEQ' : a.type}<span className="sr-only"> Select </span></span>
+                                <span className="action-cell action-name-text" title={rowDisplayLabel}>{rowDisplayLabel}</span>
+                                <span className="action-cell action-cell-txn">{rowTxnContent}</span>
+                                <span className="action-cell action-item-signals">{rowSignalsContent}</span>
+                              </button>
                             )}
-                            <div className="action-cell action-cell-txn">
-                              {actionTransactionName(a) ? (
-                                <span className="action-txn-pill" title={`Transaction: ${actionTransactionName(a)}`}>
-                                  ⏱ {actionTransactionName(a)}
-                                </span>
-                              ) : outlineStep?.measuredAs ? (
-                                <span className="action-txn-pill" title={`Sub-transaction: ${outlineStep.measuredAs.name}`}>
-                                  ⏱ {splitMeasureName(outlineStep.measuredAs.name).child || outlineStep.measuredAs.name}
-                                </span>
-                              ) : null}
-                              {txnMarker && (
-                                <span
-                                  className={`action-txn-marker ${txnMarker.role}`}
-                                  title={`Transaction ${txnMarker.role === 'start' ? 'start' : 'end'}: ${txnMarker.name}`}
-                                >
-                                  {txnMarker.role === 'start' ? '⟦ TXN' : 'TXN ⟧'} {txnMarker.name}
-                                </span>
-                              )}
-                            </div>
-                            <div className="action-cell action-item-signals">
-                              {(executionBlocked || reviewGated || isReviewGatedJavaScriptAction(a)) && (
-                                <span
-                                  className={`action-signal-pill ${executionBlocked ? 'error' : 'warning'}`}
-                                  title={executionBlocked
-                                    ? blockedStepBadgeTitle(a, executionBlockers)
-                                    : isReviewGatedJavaScriptAction(a)
-                                      ? 'JavaScript review gate — must be reviewed before this script can replay'
-                                      : 'Review gate — must be reviewed before this script can replay'}
-                                >
-                                  {executionBlocked ? 'Blocked' : 'Review'}
-                                </span>
-                              )}
-                              {rowIssues.length > 0 && (
-                                <span
-                                  className={`action-signal-pill ${rowIssues.some((issue) => issue.severity === 'error') ? 'error' : 'warning'}`}
-                                  title={`${rowIssues.length} ${rowIssues.some((issue) => issue.severity === 'error') ? 'problem' : 'warning'}${rowIssues.length === 1 ? '' : 's'} on this action`}
-                                >
-                                  {rowIssues.length}
-                                </span>
-                              )}
-                              {(controlAction || requestCount > 0 || extractorCount > 0 || fallbackCount > 0) && (
-                                <span className="action-item-meta">
-                                  {controlAction && <span className="metric-badge" title="Control block (if / loop / group)">ctrl</span>}
-                                  {requestCount > 0 && <span className="metric-badge" title={`${requestCount} request${requestCount === 1 ? '' : 's'}`}>{requestCount} req</span>}
-                                  {extractorCount > 0 && <span className="metric-badge" title={`${extractorCount} extractor${extractorCount === 1 ? '' : 's'}`}>{extractorCount} ext</span>}
-                                  {fallbackCount > 0 && <span className="metric-badge" title={`${fallbackCount} selector fallback${fallbackCount === 1 ? '' : 's'}`}>{fallbackCount} fb</span>}
-                                </span>
-                              )}
-                            </div>
                             <div className="action-item-actions">
-                              <TooltipButton className="btn-icon" onClick={e => { e.stopPropagation(); movePhaseAction(phase, i, -1) }} disabled={i === 0} aria-label={`Move ${rowActionKind} up`} title="Move up">↑</TooltipButton>
-                              <TooltipButton className="btn-icon" onClick={e => { e.stopPropagation(); movePhaseAction(phase, i, 1) }} disabled={i === phaseActionCount - 1} aria-label={`Move ${rowActionKind} down`} title="Move down">↓</TooltipButton>
-                              <TooltipButton className="btn-icon" onClick={e => { e.stopPropagation(); duplicatePhaseAction(phase, i) }} aria-label={`Duplicate ${rowActionKind}`} title="Duplicate">⧉</TooltipButton>
-                              <TooltipButton className="btn-icon danger" onClick={e => { e.stopPropagation(); removePhaseAction(phase, i) }} aria-label={`Delete ${rowActionKind}`} title="Delete">✕</TooltipButton>
+                              <TooltipButton className="btn-icon" onClick={() => movePhaseAction(phase, i, -1)} disabled={i === 0} aria-label={`Move ${rowActionKind} up`} title="Move up">↑</TooltipButton>
+                              <TooltipButton className="btn-icon" onClick={() => movePhaseAction(phase, i, 1)} disabled={i === phaseActionCount - 1} aria-label={`Move ${rowActionKind} down`} title="Move down">↓</TooltipButton>
+                              <TooltipButton className="btn-icon" onClick={() => duplicatePhaseAction(phase, i)} aria-label={`Duplicate ${rowActionKind}`} title="Duplicate">⧉</TooltipButton>
+                              <TooltipButton className="btn-icon danger" onClick={() => removePhaseAction(phase, i)} aria-label={`Delete ${rowActionKind}`} title="Delete">✕</TooltipButton>
                             </div>
                           </div>
                         )
@@ -9398,48 +9673,80 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   // The run compared with the script's recording (or an uploaded HAR): the
   // debug Summary's Recording diff, for non-browser scripts with a run.
+  // Warm secondary lazy chunks cleanly after first paint scoped by protocol/mode,
+  // while test runs warm them immediately so synchronous act() assertions settle.
   useEffect(() => {
-    void import('./RecordingDiffPanel').catch(() => {})
-    void import('./ScriptRuntimeSettingsView').catch(() => {})
-    void import('./ScriptRuntimeSettingsSidebar').catch(() => {})
-    void import('./DebugRuntimeSettingsWorkspace').catch(() => {})
-    void import('./ScriptReplayDebuggerView').catch(() => {})
-    void import('./ScriptEditorParameterDataDialog').catch(() => {})
-  }, [])
+    const hasImportMeta = Boolean(script.metadata?.import)
+    const warmRelevantChunks = () => {
+      void loadJsonAuthoringView().catch(() => {})
+      void loadParameterFeatures().catch(() => {})
+      void loadScriptRuntimeSettingsView().catch(() => {})
+      void loadScriptRuntimeSettingsSidebar().catch(() => {})
+      void loadParameterDataDialog().catch(() => {})
+      if (isBrowserScript) void loadScriptBrowserEvidence().catch(() => {})
+      if (hasImportMeta) void loadImportReviewView().catch(() => {})
+      if (projectId) void loadSharedAssetsDialog().catch(() => {})
+      if (workspaceTab === 'debug') {
+        void loadDebugRuntimeSettingsWorkspace().catch(() => {})
+        void loadScriptReplayDebuggerView().catch(() => {})
+        void loadDebugCompletionSummary().catch(() => {})
+        if (!isBrowserScript) void loadRecordingDiffPanel().catch(() => {})
+      }
+    }
+    if (import.meta.env.MODE === 'test') {
+      warmRelevantChunks()
+      void loadImportReviewView().catch(() => {})
+      void loadParameterizationReview().catch(() => {})
+      void loadSharedAssetsDialog().catch(() => {})
+      return undefined
+    }
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(warmRelevantChunks, { timeout: 1500 })
+      return () => win.cancelIdleCallback?.(id)
+    }
+    const timer = window.setTimeout(warmRelevantChunks, 400)
+    return () => window.clearTimeout(timer)
+  }, [isBrowserScript, projectId, script.metadata?.import, workspaceTab])
   const recordingDiff = !isBrowserScript && replayReport ? (
-    <Suspense fallback={null}>
-      <RecordingDiffPanel
-        script={script}
-        scriptId={scriptId}
-        projectId={projectId}
-        report={replayReport}
-        activeReplaySessionId={activeReplaySessionId}
-        session={browserReplaySession}
-        replaying={replaying}
-        replayEditableActionsKey={replayEditableActionsKey}
-        currentEditableActionsKey={currentEditableActionsKey}
-        recordingStatus={scriptRecordingStatus}
-        recordingStatusState={scriptRecordingStatusState}
-        onRetryRecordingStatus={retryScriptRecordingStatus}
-        actionCount={(() => {
-          const allCount = collectAllScriptActions(script).length
-          return allCount > 0 ? Math.max(allCount, replayReport.events?.length || 0) : 0
-        })()}
-        api={api}
-        onAddExtractor={addExtractorDefinition}
-        onSelectAction={(actionIdx, step) => {
-          const normalized = normalizeExtractorStepRef(step, actionIdx)
-          const row = scriptPhaseActionRows.find(candidate => candidate.phase === normalized.phase && candidate.actionIndex === normalized.actionIndex)
-          activateWorkspaceTab('author')
-          if (row) {
-            selectAuthorStep(row, normalized.stepPath)
-          } else {
-            openCenterTab(ACTION_LIST_TAB_ID)
-            selectAuthorPhaseIndex(normalized.phase, normalized.actionIndex)
-          }
-        }}
-      />
-    </Suspense>
+    <LazyLoadBoundary title="The recording comparison panel could not be loaded.">
+      <Suspense fallback={null}>
+        <RecordingDiffPanel
+          script={script}
+          scriptId={scriptId}
+          projectId={projectId}
+          report={replayReport}
+          activeReplaySessionId={activeReplaySessionId}
+          session={browserReplaySession}
+          replaying={replaying}
+          replayEditableActionsKey={replayEditableActionsKey}
+          currentEditableActionsKey={currentEditableActionsKey}
+          recordingStatus={scriptRecordingStatus}
+          recordingStatusState={scriptRecordingStatusState}
+          onRetryRecordingStatus={retryScriptRecordingStatus}
+          actionCount={(() => {
+            const allCount = collectAllScriptActions(script).length
+            return allCount > 0 ? Math.max(allCount, replayReport.events?.length || 0) : 0
+          })()}
+          api={api}
+          onAddExtractor={addExtractorDefinition}
+          onSelectAction={(actionIdx, step) => {
+            const normalized = normalizeExtractorStepRef(step, actionIdx)
+            const row = scriptPhaseActionRows.find(candidate => candidate.phase === normalized.phase && candidate.actionIndex === normalized.actionIndex)
+            activateWorkspaceTab('author')
+            if (row) {
+              selectAuthorStep(row, normalized.stepPath)
+            } else {
+              openCenterTab(ACTION_LIST_TAB_ID)
+              selectAuthorPhaseIndex(normalized.phase, normalized.actionIndex)
+            }
+          }}
+        />
+      </Suspense>
+    </LazyLoadBoundary>
   ) : undefined
   const openRecordingDiff = () => {
     setDebugSummaryTabRequest(previous => ({ tab: 'recording-diff', id: (previous?.id ?? 0) + 1 }))
@@ -9454,7 +9761,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         return (
           <div className="debug-completion-summary">
             <p>Complete a debug run to view its summary.</p>
-            <DebugSummaryRecordingDiff consumeFocusRequest={consumeRecordingDiffFocus}>{recordingDiff}</DebugSummaryRecordingDiff>
+            <LazyLoadBoundary title="The recording comparison summary could not be loaded."><Suspense fallback={null}><DebugSummaryRecordingDiff consumeFocusRequest={consumeRecordingDiffFocus}>{recordingDiff}</DebugSummaryRecordingDiff></Suspense></LazyLoadBoundary>
           </div>
         )
       }
@@ -9462,7 +9769,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         openCenterTab(isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID)
         setDebugDetailCollapsed(false)
       }
-      return <DebugCompletionSummary key={debugCompletionSnapshot.key}
+      return <LazyLoadBoundary title="The debug run summary could not be loaded."><Suspense fallback={<section className="debug-completion-summary" aria-label="Debug run summary"><LoadingState what="debug summary" /></section>}><DebugCompletionSummary key={debugCompletionSnapshot.key}
         snapshot={debugCompletionSnapshot} stale={!replayEvidenceMatchesCurrentDraft}
         unavailable={runtimeVariablesUnavailable}
         recordingDiff={recordingDiff}
@@ -9475,7 +9782,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         consumeRecordingDiffFocus={consumeRecordingDiffFocus}
         onExportSession={handleDownloadBrowserReplayExport}
         onOpenTimeline={() => { returnToDebugger(); setDebuggerBottomTab('timeline'); setDebugDockExpandNonce(value => value + 1) }}
-        onSelectEvent={index => { returnToDebugger(); setDebuggerTab('request'); setExpandedReplayEvent(index) }}
+        onSelectEvent={index => { returnToDebugger(); setDebuggerTab('variables'); setExpandedReplayEvent(index) }}
         canRevealInScript={canRevealReplayAction}
         onRevealInScript={revealReplayAction}
         canEditAction={canEditReplayAction}
@@ -9489,10 +9796,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           if (!(content instanceof Blob)) throw new Error('HAR export returned an invalid response.')
           await downloadBlob(content, `script-debug-${sanitizeDownloadName(debugCompletionSnapshot.session.id, 'run')}.har`)
         }}
-      />
+      /></Suspense></LazyLoadBoundary>
     }
     if (tabId === BROWSER_REPLAY_TAB_ID && isBrowserScript) {
       return (
+        <LazyLoadBoundary title="The browser replay cockpit could not be loaded.">
+          <Suspense fallback={<LoadingState what="browser replay" />}>
         <ScriptBrowserEvidence
           key={`${editorResourceScopeVersionRef.current}:${activeReplaySessionId || 'idle'}`}
           event={selectedReplayEvent}
@@ -9741,9 +10050,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           onEdit={selectedReplayEvent && canEditReplayAction(selectedReplayEvent) ? () => editReplayAction(selectedReplayEvent) : undefined}
           onApplyLocator={!replaying && !nativeReplayBusy && !jsonParseMessage && replayEditableActionsKey === currentEditableActionsKey ? applyReplaySuggestedLocator : undefined}
         />
+          </Suspense>
+        </LazyLoadBoundary>
       )
     }
-    if (tabId === 'request-body') return renderStructuredCenterDocument('Request body', activeInspectorScope ? <ReferenceFieldContext.Provider value={referenceFieldContext}><AuraEnvelopeDraftContext.Provider value={auraEnvelopeDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action)}><ActionBodyWorkspace key={activeInspectorScope.path} action={activeInspectorScope.action} index={activeInspectorScope.actionIndex} path={activeInspectorScope.path} parameters={script.parameters || []} script={script} onTemplateTokenChange={setBodyTemplateToken} onInspectReference={reference => { if (reference.startsWith('param.') || reference.startsWith('data.')) openReferenceInDataWorkspace(reference); else { setShowFullScriptJson(true); openCenterTab(SCRIPT_JSON_TAB_ID) } }} onUpdate={(field, value) => updatePhaseAction(activeInspectorScope.phase, activeInspectorScope.actionIndex, field, value)} onParameterize={draft => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })} /></AuraEnvelopeDraftContext.Provider></ReferenceFieldContext.Provider> : <p>Select an action to edit its request body.</p>)
+    if (tabId === 'request-body') return renderStructuredCenterDocument('Request body', activeInspectorScope ? <ReferenceFieldContext.Provider value={referenceFieldContext}><AuraEnvelopeDraftContext.Provider value={auraEnvelopeDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action)}><LazyLoadBoundary title="The request body editor could not be loaded."><Suspense fallback={<LoadingState what="request body editor" />}><ActionBodyWorkspace key={activeInspectorScope.path} action={activeInspectorScope.action} index={activeInspectorScope.actionIndex} path={activeInspectorScope.path} parameters={script.parameters || []} script={script} onTemplateTokenChange={setBodyTemplateToken} onInspectReference={reference => { if (reference.startsWith('param.') || reference.startsWith('data.')) openReferenceInDataWorkspace(reference); else { setShowFullScriptJson(true); openCenterTab(SCRIPT_JSON_TAB_ID) } }} onUpdate={(field, value) => updatePhaseAction(activeInspectorScope.phase, activeInspectorScope.actionIndex, field, value)} onParameterize={draft => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })} /></Suspense></LazyLoadBoundary></AuraEnvelopeDraftContext.Provider></ReferenceFieldContext.Provider> : <p>Select an action to edit its request body.</p>)
     if (tabId === ACTION_LIST_TAB_ID) return workspaceTab === 'debug' ? null : renderActionListCenterDocument()
     return null
   }
@@ -9841,7 +10152,41 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       </>
     )
   }
-  const authorCompanionMode = runtimeCompanion.getAuthorMode(effectiveActiveCenterTabId)
+  const authorCompanionMode = runtimeCompanion.authorMode
+  const helpCompanionVisible = !authorRightSidebarCollapsed && (
+    effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
+      ? activeScriptJsonSidebarTab === 'help'
+      : effectiveActiveCenterTabId === 'runtime-settings'
+        ? runtimeCompanion.activeTab === 'help'
+        : authorCompanionMode === 'help'
+  )
+  const helpCompanionVisibleRef = useRef(helpCompanionVisible)
+  helpCompanionVisibleRef.current = helpCompanionVisible
+  const handleScriptJsonSidebarChange = useCallback((tab: ScriptJsonSidebarTab) => {
+    setScriptJsonSidebarTab(tab)
+    runtimeCompanion.setAuthorMode(tab === 'help' || tab === 'agent' ? tab : 'primary')
+  }, [runtimeCompanion, setScriptJsonSidebarTab])
+  const prevAuthorCompanionSyncRef = useRef({
+    tabId: effectiveActiveCenterTabId,
+    mode: authorCompanionMode,
+  })
+  useEffect(() => {
+    const prev = prevAuthorCompanionSyncRef.current
+    prevAuthorCompanionSyncRef.current = {
+      tabId: effectiveActiveCenterTabId,
+      mode: authorCompanionMode,
+    }
+    if (effectiveActiveCenterTabId !== SCRIPT_JSON_TAB_ID) return
+    if (authorCompanionMode === 'help' || authorCompanionMode === 'agent') {
+      if (scriptJsonSidebarTab !== authorCompanionMode) {
+        setScriptJsonSidebarTab(authorCompanionMode)
+      }
+      return
+    }
+    if (prev.tabId !== SCRIPT_JSON_TAB_ID && (scriptJsonSidebarTab === 'help' || scriptJsonSidebarTab === 'agent')) {
+      setScriptJsonSidebarTab(SCRIPT_JSON_DEFAULT_COMPANION_TAB)
+    }
+  }, [authorCompanionMode, effectiveActiveCenterTabId, scriptJsonSidebarTab, setScriptJsonSidebarTab])
   const authorPrimaryTabLabel = (() => {
     switch (effectiveActiveCenterTabId) {
       case 'request-body':
@@ -10020,10 +10365,46 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setDslCursorContext(null)
   }, [effectiveActiveCenterTabId, portalScopeVersion, workspaceTab])
 
+  const hasActiveHelpFocusTarget = (() => {
+    if (effectiveActiveCenterTabId === 'runtime-settings') {
+      return Boolean(runtimeCompanion.authorSelectedFieldPath)
+    }
+    switch (authorHelpSurface) {
+      case 'source':
+        return Boolean(dslCursorContext)
+      case 'parameter-data':
+        return Boolean(focusedDataField)
+      case 'imported-metadata':
+        return Boolean(selectedSourceMapping)
+      case 'action-list':
+      case 'request-body':
+        return Boolean(focusedActionField || bodyTemplateToken)
+      default:
+        return false
+    }
+  })()
+
+  const helpFocusCueLabel = helpFocusCue && helpFocusCue.tabId === effectiveActiveCenterTabId ? helpFocusCue.label : null
+
+  useEffect(() => {
+    if (
+      helpFocusCue !== null
+      && (helpCompanionVisible || workspaceTab !== 'author' || !hasActiveHelpFocusTarget || helpFocusCue.tabId !== effectiveActiveCenterTabId)
+    ) {
+      setHelpFocusCue(null)
+    }
+  }, [effectiveActiveCenterTabId, hasActiveHelpFocusTarget, helpCompanionVisible, helpFocusCue, workspaceTab])
+
   const handleContextualHelpFieldFocus = useCallback((target: EventTarget | null) => {
     if (!(target instanceof Element) || target.closest('[aria-modal="true"]')) return
     const tagged = target.closest('[data-dsl-field], [data-parameter-field], [data-datasource-field]')
     if (!tagged) return
+    const notifyCue = (label: string) => {
+      const displayLabel = formatHelpFocusCueLabel(label)
+      if (workspaceTab === 'author' && !helpCompanionVisibleRef.current && displayLabel) {
+        setHelpFocusCue({ label: displayLabel, tabId: effectiveActiveCenterTabId })
+      }
+    }
     const dslField = tagged.getAttribute('data-dsl-field')
     if (dslField) {
       const nestedContainer = tagged.closest('[data-dsl-nested="true"]')
@@ -10037,6 +10418,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (dslField !== 'body') {
         setBodyTemplateToken(prev => (prev === null ? prev : null))
       }
+      notifyCue(dslField)
       return
     }
     const paramField = tagged.getAttribute('data-parameter-field')
@@ -10047,13 +10429,25 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           ? prev
           : { kind: 'parameter', name: paramField, ...(draft ? { draft: true } : {}) }
       ))
+      notifyCue(paramField)
       return
     }
     const dsField = tagged.getAttribute('data-datasource-field')
     if (dsField) {
       setFocusedDataField(prev => (prev?.kind === 'data_source' && prev.name === dsField ? prev : { kind: 'data_source', name: dsField }))
+      notifyCue(dsField)
     }
-  }, [])
+  }, [effectiveActiveCenterTabId, workspaceTab])
+  const handleAuthorRuntimeFieldSelect = useCallback((path: string | null) => {
+    runtimeCompanion.setAuthorSelectedFieldPath(path)
+    if (!path) {
+      setHelpFocusCue(null)
+      return
+    }
+    if (workspaceTab === 'author' && !helpCompanionVisibleRef.current) {
+      setHelpFocusCue({ label: formatHelpFocusCueLabel(path), tabId: 'runtime-settings' })
+    }
+  }, [runtimeCompanion, workspaceTab])
 
   const resolveContextualAgentFieldPath = useCallback((
     tabId: CenterWorkbenchTabId,
@@ -10287,7 +10681,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       case 'object-descriptors':
         return { kind: 'object-descriptors', title: 'Object Descriptors', railLabel: 'Objects' }
       case 'http-conversion':
-        return { kind: 'http-conversion', title: 'HTTP Conversion', railLabel: 'HTTP' }
+        return { kind: 'http-conversion', title: 'HTTP conversion', railLabel: 'HTTP' }
       case BROWSER_REPLAY_TAB_ID:
         return { kind: 'browser-replay', title: 'Browser Replay', railLabel: 'Replay' }
       default:
@@ -10411,7 +10805,25 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         }}
         script={script}
       />
-      <p>Validation evidence: {validationResultIsCurrent ? validationPassed ? 'passed' : validationNeedsImportReview ? 'needs import review before promotion' : 'needs changes' : validationEvidence ? 'stale; recheck this draft' : 'not checked'}. Repair individual issues in Author Problems.</p>
+      <p>
+        Validation evidence: {validationResultIsCurrent ? validationPassed ? 'passed' : validationNeedsImportReview ? 'needs import review before promotion' : 'needs changes' : validationEvidence ? 'stale; recheck this draft' : 'not checked'}. Repair individual issues in Author Problems.
+        {problemCount > 0 && (
+          <>
+            {' '}
+            <button
+              type="button"
+              className="link-button"
+              data-testid="readiness-open-problems"
+              onClick={() => {
+                setDebuggerReadinessOpen(false)
+                topbarActionHandlersRef.current.openProblems()
+              }}
+            >
+              {workspaceTab === 'debug' ? `Open Problems (${problemCount})` : `Open Author Problems (${problemCount})`}
+            </button>
+          </>
+        )}
+      </p>
       {workspaceTab === 'debug' ? renderReadinessValidationResult() : <details><summary>Detailed validation evidence</summary>{renderReadinessValidationResult()}</details>}
       {showChecklist && (
         <details><summary>Evidence required for approval</summary><div className="utility-checklist">
@@ -10457,11 +10869,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       case 'auto-parameterization': {
         const showParameterDetails = selectedOutlineParameterExists && selectedOutlineParameter && !parameterPaneShowAuto
         const parameterPaneToggle = selectedOutlineParameterExists ? (
-          <TabList className="parameter-pane-toggle" role="tablist" aria-label="Parameter view" onKeyDown={handleTabKey}>
+          <TabList className="parameter-pane-toggle" role="tablist" aria-label="Parameter view">
             <TooltipButton
+              id="dsl-param-view-tab-details"
               type="button"
               role="tab"
               aria-selected={!parameterPaneShowAuto}
+              aria-controls={!parameterPaneShowAuto ? 'dsl-param-view-panel-details' : undefined}
               className={!parameterPaneShowAuto ? 'active' : ''}
               onClick={() => setParameterPaneShowAuto(false)}
               title={`Settings for ${selectedOutlineParameterName}`} tabIndex={(!parameterPaneShowAuto) ? 0 : -1}
@@ -10469,9 +10883,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               Parameters
             </TooltipButton>
             <button
+              id="dsl-param-view-tab-auto"
               type="button"
               role="tab"
               aria-selected={parameterPaneShowAuto}
+              aria-controls={parameterPaneShowAuto ? 'dsl-param-view-panel-auto' : undefined}
               className={parameterPaneShowAuto ? 'active' : ''}
               onClick={() => setParameterPaneShowAuto(true)} tabIndex={(parameterPaneShowAuto) ? 0 : -1}
             >
@@ -10483,31 +10899,38 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           const dslRanges = jsonDirty ? null : getScriptDslDocument().ranges
           return (
             <div className="parameter-pane">
-              <SelectedParameterDetails
-                parameter={selectedOutlineParameter}
-                referenceLines={selectedParameterReferenceLines}
-                usages={!dslRanges ? undefined : parameterUsages(script, selectedOutlineParameter.name).map(usage => ({ path: usage.path, label: parameterUsageLabel(script, usage.path), line: lineRangeForTargetPath(dslRanges, `script.${usage.path}`)?.startLine || 0 })).filter(usage => usage.line > 0)}
-                dataInfo={selectedParameterDataInfo}
-                onJumpToLine={(line, path) => {
-                  if (path && path !== 'Full script') {
-                    setInspectedUsageFocus({ path: `script.${path}`, focusKey: authorCodeFocus?.key || '' })
-                  }
-                  setNarrowAuthorPane('editor')
-                  setShowFullScriptJson(true)
-                  openCenterTab(SCRIPT_JSON_TAB_ID)
-                  requestJsonLineJump(line)
-                }}
-                onEditInDataTab={() => {
-                  if (selectedOutlineParameterIndex >= 0) selectParameterData(selectedOutlineParameterIndex)
-                  openEditorSection('parameter-data')
-                }}
-              />
+              {parameterPaneToggle}
+              <div id="dsl-param-view-panel-details" role="tabpanel" aria-labelledby="dsl-param-view-tab-details">
+                <LazyLoadBoundary title="The parameter details view could not be loaded.">
+                <Suspense fallback={<LoadingState what="parameter details" />}>
+                <SelectedParameterDetails
+                  parameter={selectedOutlineParameter}
+                  referenceLines={dslSelectedParameterReferenceLines}
+                  usages={!dslRanges ? undefined : parameterUsages(script, selectedOutlineParameter.name).map(usage => ({ path: usage.path, label: parameterUsageLabel(script, usage.path), line: lineRangeForTargetPath(dslRanges, `script.${usage.path}`)?.startLine || 0 })).filter(usage => usage.line > 0)}
+                  dataInfo={selectedParameterDataInfo}
+                  onJumpToLine={(line, path) => {
+                    if (path && path !== 'Full script') {
+                      setInspectedUsageFocus({ path: `script.${path}`, focusKey: authorCodeFocus?.key || '' })
+                    }
+                    setNarrowAuthorPane('editor')
+                    setShowFullScriptJson(true)
+                    openCenterTab(SCRIPT_JSON_TAB_ID)
+                    requestJsonLineJump(line)
+                  }}
+                  onEditInDataTab={() => {
+                    if (selectedOutlineParameterIndex >= 0) selectParameterData(selectedOutlineParameterIndex)
+                    openEditorSection('parameter-data')
+                  }}
+                />
+                </Suspense>
+                </LazyLoadBoundary>
+              </div>
             </div>
           )
         }
-        return (
-          <div className="parameter-pane">
-            {parameterPaneToggle}
+        const autoParamsBody = (
+          <LazyLoadBoundary title="The auto-parameterization panel could not be loaded.">
+          <Suspense fallback={<LoadingState what="auto parameterization" />}>
           <AutoParameterizationSidebar
             activeCandidateId={activeAutoParameterCandidate?.id || null}
             activeOccurrenceIndex={normalizedAutoParameterOccurrenceIndex}
@@ -10522,11 +10945,24 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             seedRows={autoParamSeedRows}
             onSeedRowsChange={setAutoParamSeedRows}
           />
+          </Suspense>
+          </LazyLoadBoundary>
+        )
+        return (
+          <div className="parameter-pane">
+            {parameterPaneToggle}
+            {parameterPaneToggle ? (
+              <div id="dsl-param-view-panel-auto" role="tabpanel" aria-labelledby="dsl-param-view-tab-auto">
+                {autoParamsBody}
+              </div>
+            ) : autoParamsBody}
           </div>
         )
       }
       case 'parameters':
         return (
+          <LazyLoadBoundary title="The parameters companion panel could not be loaded.">
+          <Suspense fallback={<LoadingState what="parameters" />}>
           <ParameterSidebar
             mergeSummary={parameterMergeSummary}
             onAddParameter={addParameter}
@@ -10535,11 +10971,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             parameters={script.parameters || []}
             selectedParameterIdx={selectedParameterIdx}
           />
+          </Suspense>
+          </LazyLoadBoundary>
         )
       case 'inspector':
         return renderActionContextCard()
       case 'imported-metadata':
         return (
+          <LazyLoadBoundary title="The imported metadata panel could not be loaded.">
+          <Suspense fallback={<LoadingState what="imported metadata" />}>
           <ImportedMetadataUtilityPanel
             activeAction={activeAction}
             controller={importReviewController}
@@ -10548,14 +10988,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             onOpenMappedDataSource={openImportedDataSourceReview}
             scriptName={script.name}
           />
+          </Suspense>
+          </LazyLoadBoundary>
         )
       case 'object-descriptors':
         return (
+          <LazyLoadBoundary title="The object descriptors panel could not be loaded.">
+          <Suspense fallback={<LoadingState what="object descriptors" />}>
           <ObjectDescriptorUtilityPanel
             controller={importReviewController}
             onApplyCandidate={applyObjectDescriptorCandidate}
             onSelectAction={selectAuthorAction}
           />
+          </Suspense>
+          </LazyLoadBoundary>
         )
       case 'http-conversion':
         return (
@@ -10578,7 +11024,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             </div>
             <div className="utility-card">
               <div className="utility-card-header">
-                <strong>Review Actions</strong>
+                <strong>Review actions</strong>
                 <span>{httpConversionPreview ? 'Preview ready' : 'No preview'}</span>
               </div>
               <div className="utility-stack">
@@ -10614,13 +11060,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           <LazyLoadBoundary title="Runtime companion could not be loaded.">
             <Suspense fallback={<LoadingState what="runtime companion" />}>
               <ScriptRuntimeSettingsSidebar
+                key={companionResetKey}
                 session={companionAgentSession}
                 activeGroupId={runtimeCompanion.authorActiveGroupId}
                 activeHTTPTransportTab={activeHTTPTransportTab}
                 activeSection={activeRuntimeSettingsSection}
                 activeTab={runtimeCompanion.activeTab}
                 onAskAgentAboutSetting={runtimeCompanion.askAgentAboutSetting}
-                onClearSelection={runtimeCompanion.clearAuthorSelectedField}
+                onClearSelection={() => {
+                  runtimeCompanion.clearAuthorSelectedField()
+                  setHelpFocusCue(null)
+                }}
+                onSelectField={runtimeCompanion.setAuthorSelectedFieldPath}
                 onSelectTab={runtimeCompanion.setActiveTab}
                 onUpdateField={agentDraftBlockedReason ? undefined : updateField}
                 draftEditBlockedReason={agentDraftBlockedReason}
@@ -10658,6 +11109,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 focusedActionTypeHint={focusedActionField?.actionType ?? null}
                 bodyTemplateToken={bodyTemplateToken}
                 onClearFieldSelection={() => {
+                  setHelpFocusCue(null)
                   if (authorHelpSurface === 'source') {
                     setDslCursorContext(null)
                   } else if (authorHelpSurface === 'parameter-data') {
@@ -10672,7 +11124,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 onAskAgent={promptText => runtimeCompanion.askAgentAboutItem(
                   promptText,
                   effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
-                    ? { onSelectTab: () => setScriptJsonSidebarTab('agent') }
+                    ? { onSelectTab: () => handleScriptJsonSidebarChange('agent') }
                     : { authorTabId: effectiveActiveCenterTabId },
                 )}
               />
@@ -10783,9 +11235,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           />
         )
       })()}
-      {insertSeed && <AuthorInsertDialog protocol={script.protocol} seed={insertSeed} phase={insertPhase} position={insertPosition} anchorLabel={authorCodeFocus?.phase === insertPhase ? actionBreadcrumb(script, authorCodeFocus) : undefined} canInsertInside={Boolean(activeInspectorScope && ['control_loop', 'control_if'].includes(activeInspectorScope.action.type))} onPlan={(phase, position) => { setInsertPhase(phase); setInsertPosition(position) }} onInsert={insertPreparedAction} onInsertMany={insertPreparedActions} sharedData={insertSharedData} onClose={() => setInsertSeed(null)} onOpenThinkTime={() => { setInsertSeed(null); openCenterTab('runtime-settings'); selectRuntimeSettingsSection('think') }} library={renderActionLibrary()} />}
+      {insertSeed && <LazyLoadBoundary dialog title="The step insertion dialog could not be loaded." onDismiss={() => setInsertSeed(null)}><Suspense fallback={null}><AuthorInsertDialog protocol={script.protocol} seed={insertSeed} phase={insertPhase} position={insertPosition} anchorLabel={authorCodeFocus?.phase === insertPhase ? actionBreadcrumb(script, authorCodeFocus) : undefined} canInsertInside={Boolean(activeInspectorScope && ['control_loop', 'control_if'].includes(activeInspectorScope.action.type))} onPlan={(phase, position) => { setInsertPhase(phase); setInsertPosition(position) }} onInsert={insertPreparedAction} onInsertMany={insertPreparedActions} sharedData={insertSharedData} onClose={() => setInsertSeed(null)} onOpenThinkTime={() => { setInsertSeed(null); openCenterTab('runtime-settings'); selectRuntimeSettingsSection('think') }} library={renderActionLibrary()} /></Suspense></LazyLoadBoundary>}
       {correlationReview && <CorrelationReviewDialog value={correlationReview.value} sourceName={correlationReview.sourceName} suggestedName={correlationReview.suggestedName} taken={correlationReview.taken} uses={correlationReview.uses} onApply={applyCorrelationReview} onClose={() => setCorrelationReview(null)} />}
-      {showSavedDiff && <IssueDetailsDialog title="Changes since last save" issues={(() => { const diff = changedDocumentLines(baselineJsonRef.current, jsonDirty ? jsonText : formattedScriptJson); return diff.removed || diff.added ? [{ id: 'saved-diff', severity: 'info', title: `Changed region starting at line ${diff.line}`, description: `BEFORE\n${diff.removed || '(empty)'}\n\nAFTER\n${diff.added || '(empty)'}` }] : [] })()} onClose={() => setShowSavedDiff(false)} />}
+      {showSavedDiff && <IssueDetailsDialog title="Changes since last save" issues={(() => { const diff = changedDocumentLines(baselineJsonRef.current, jsonDirty ? jsonText : (canonicalScriptJson || formatScriptJsonCached(script))); return diff.removed || diff.added ? [{ id: 'saved-diff', severity: 'info', title: `Changed region starting at line ${diff.line}`, description: `BEFORE\n${diff.removed || '(empty)'}\n\nAFTER\n${diff.added || '(empty)'}` }] : [] })()} onClose={() => setShowSavedDiff(false)} />}
       {showAuthorProblems && <IssueDetailsDialog title="Author Problems" issues={editorIssueDetails} onClose={() => setShowAuthorProblems(false)} />}
       {datasetChange && <DatasetChangeReview change={datasetChange} affected={(script.parameters || []).filter(parameter => parameter.data_source?.trim().toLowerCase() === datasetChange.before.name.trim().toLowerCase()).map(parameter => parameter.name)} error={datasetChangeError} onApply={applyDatasetChange} onCancel={() => setDatasetChange(null)} />}
       {/* One row of editor furniture in Author mode, matching the right-aligned
@@ -10865,7 +11317,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         onLoad={() => { void loadCurrentAuthoringBaseline() }}
         onReload={() => adoptReviewedAuthoringBaseline(false)} onReapply={() => adoptReviewedAuthoringBaseline(true)}
       />}
-      {sharedAssetsDialog && projectId && <SharedAssetsDialog projectId={projectId} section={sharedAssetsDialog.section} resourceId={sharedAssetsDialog.resourceId} onClose={() => {
+      {sharedAssetsDialog && projectId && <LazyLoadBoundary dialog title="The shared assets dialog could not be loaded." onDismiss={() => setSharedAssetsDialog(null)}><Suspense fallback={null}><SharedAssetsDialog projectId={projectId} section={sharedAssetsDialog.section} resourceId={sharedAssetsDialog.resourceId} onClose={() => {
         setSharedAssetsDialog(null)
         // Back in the editor: what it shows of them, as they are now.
         if (sharedAssetsDialog.section === 'saved-blocks') void reloadAuthoringComponents()
@@ -10873,9 +11325,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           scenarioBindings.retry()
           if (sharedAssetsDialog.section === 'test-data') setDataPoolRefreshKey(nextLinkedDataPoolRefresh())
         }
-      }} />}
+      }} /></Suspense></LazyLoadBoundary>}
       {dataPoolLinking.dialog && <LinkDataPoolDialogMount {...dataPoolLinking.dialog} />}
-      {dataPoolLinking.moveDialog && <Suspense fallback={null}><MoveDatasetToPoolDialog {...dataPoolLinking.moveDialog} /></Suspense>}
+      {dataPoolLinking.moveDialog && <LazyLoadBoundary dialog title="The move dataset dialog could not be loaded." onDismiss={dataPoolLinking.moveDialog.onClose}><Suspense fallback={null}><MoveDatasetToPoolDialog {...dataPoolLinking.moveDialog} /></Suspense></LazyLoadBoundary>}
       {secretBindingsOpen && scriptId && projectId && (
         <ScriptSecretBindingsDialog
           scriptId={scriptId}
@@ -10905,10 +11357,23 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           }}
         />
       )}
-      <ScriptImportReviewDialogs
-        controller={importReviewController}
-        onOpenMappedDataSource={openImportedDataSourceReview}
-      />
+      {(importReviewController.showImportedParameterMappingsDialog || importReviewController.showMetadataJsonDialog) && (
+        <LazyLoadBoundary
+          dialog
+          title="The import review dialog could not be loaded."
+          onDismiss={() => {
+            importReviewController.setShowImportedParameterMappingsDialog(false)
+            importReviewController.setShowMetadataJsonDialog(false)
+          }}
+        >
+          <Suspense fallback={null}>
+            <ScriptImportReviewDialogs
+              controller={importReviewController}
+              onOpenMappedDataSource={openImportedDataSourceReview}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
       {serverParameterization && (
         <DialogLayer><div className="editor-dialog-backdrop" {...dialogBackdropProps(closeServerParameterizationDialog)}>
           <div
@@ -10920,7 +11385,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           >
             <div className="editor-dialog-header">
               <div>
-                <h2 className="panel-title">Server Parameterization Scan</h2>
+                <h2 className="panel-title">Server parameterization scan</h2>
                 <p className="editor-dialog-subtitle">
                   {serverParameterization.note || 'Review and apply the detected data parameters and secrets.'}
                 </p>
@@ -10928,6 +11393,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               <button type="button" className="btn btn-sm btn-ghost" onClick={closeServerParameterizationDialog}>Close</button>
             </div>
             <div className="editor-dialog-body">
+              <LazyLoadBoundary title="The parameterization review panel could not be loaded.">
+              <Suspense fallback={<LoadingState what="parameterization review" />}>
               <ParameterizationReview
                 parameterization={serverParameterization}
                 script={script}
@@ -10940,6 +11407,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   setError('')
                 }}
               />
+              </Suspense>
+              </LazyLoadBoundary>
             </div>
           </div>
         </div></DialogLayer>
@@ -10994,22 +11463,32 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         </div></DialogLayer>
       )}
       {parameterizeChoice && (
+        <LazyLoadBoundary dialog title="The parameterize choice dialog could not be loaded." onDismiss={() => setParameterizeChoice(null)}>
+        <Suspense fallback={null}>
         <ParameterizeDialog
           draft={parameterizeChoice}
           onClose={() => setParameterizeChoice(null)}
           onChooseFile={chooseParameterizeFile}
           onConfirmBuiltin={confirmBuiltinParameterize}
         />
+        </Suspense>
+        </LazyLoadBoundary>
       )}
       {existingParameterChoice && (
+        <LazyLoadBoundary dialog title="The existing parameter dialog could not be loaded." onDismiss={() => setExistingParameterChoice(null)}>
+        <Suspense fallback={null}>
         <ExistingParameterDialog
           draft={existingParameterChoice}
           onClose={() => setExistingParameterChoice(null)}
           onSelect={parameterName => applyExistingParameterChoice(parameterName)}
           parameters={currentDraftScript.parameters || []}
         />
+        </Suspense>
+        </LazyLoadBoundary>
       )}
       {jsonOccurrenceReview && (
+        <LazyLoadBoundary dialog title="The occurrence review dialog could not be loaded." onDismiss={() => setJsonOccurrenceReview(null)}>
+        <Suspense fallback={null}>
         <JsonOccurrenceReviewDialog
           onClose={() => setJsonOccurrenceReview(null)}
           onCreateNew={createParameterFromOccurrenceReview}
@@ -11017,6 +11496,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           parameters={currentDraftScript.parameters || []}
           review={jsonOccurrenceReview}
         />
+        </Suspense>
+        </LazyLoadBoundary>
       )}
       {!hasTopbarContributionProvider && (
         <div className="editor-header script-editor-local-action-proxy" hidden>
@@ -11037,21 +11518,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             </div>
           </div>
           <div className="script-ide-command-bar" aria-label="Script IDE command bar">
-            <TabList className="script-ide-tabs" role="tablist" aria-label="Script workspace" onKeyDown={handleTabKey}>
-              <button type="button" role="tab" aria-selected={workspaceTab === 'author'} className={workspaceTab === 'author' ? 'active' : ''} onClick={() => activateWorkspaceTab('author')} tabIndex={(workspaceTab === 'author') ? 0 : -1}>
+            <div className="script-ide-tabs" role="group" aria-label="Script workspace">
+              <button type="button" aria-pressed={workspaceTab === 'author'} className={workspaceTab === 'author' ? 'active' : ''} onClick={() => activateWorkspaceTab('author')}>
                 Author
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={workspaceTab === 'debug'}
+                aria-pressed={workspaceTab === 'debug'}
                 className={workspaceTab === 'debug' ? 'active' : ''}
                 data-debug-status={debugWorkspaceStatusLabel || undefined}
-                onClick={() => activateWorkspaceTab('debug')} tabIndex={(workspaceTab === 'debug') ? 0 : -1}
+                onClick={() => activateWorkspaceTab('debug')}
               >
                 Debug
               </button>
-            </TabList>
+            </div>
             <div className="script-ide-quick-actions" role="group" aria-label="Quick actions">
               <TooltipButton type="button" className={`debugger-icon-btn${replayGateButton.intent === 'resolve' ? ' danger' : ''}`} title={replayGateButton.title} aria-label={replayGateButton.ariaLabel} onClick={() => void handleReplay()} disabled={replaying || nativeReplayBusy || replayGateButton.disabled}>
                 <span className="debugger-icon" aria-hidden="true">{replayGateButton.intent === 'resolve' ? '⊘' : <>&#9654;</>}</span>
@@ -11074,7 +11554,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   </TooltipButton>}
                   <TooltipButton type="button" className="debugger-icon-btn" title={!replaying && stepStartBlockedTitle ? stepStartBlockedTitle : 'Run to the end of the enclosing loop'} onClick={() => void handleStepReplay('loop_end')} disabled={stepReplayDisabled}>
                     <span className="debugger-icon" aria-hidden="true">&#8635;</span>
-                    <span>Finish Loop</span>
+                    <span>Finish loop</span>
                   </TooltipButton>
                   <TooltipButton type="button" className="debugger-icon-btn" title="Stop debugger" onClick={handleStopReplay} disabled={!canStopActiveReplay}>
                     <span className="debugger-icon" aria-hidden="true">&#9209;</span>
@@ -11092,7 +11572,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     aria-pressed={effectiveActiveCenterTabId === 'runtime-settings'}
                     onClick={() => {
                       activateWorkspaceTab('debug')
-                      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' ? prev : 'request'))
+                      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' || prev === 'run-config' ? prev : 'variables'))
                       setDebuggerSettingsOpen(false)
                       openCenterTab('runtime-settings')
                     }}
@@ -11233,6 +11713,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             onSwitchToHTTP3Upgrade={switchReplayEventToHTTP3Upgrade}
             onActivateDebug={() => activateWorkspaceTab('debug')}
             onOpenRequestResponse={() => { if (!isBrowserScript) openCenterTab(ACTION_LIST_TAB_ID) }}
+            onOpenRuntimeSettings={() => openCenterTab('runtime-settings')}
             onCompareWithRecording={recordingDiff ? openRecordingDiff : undefined}
             onSelectProblemAction={row => {
               activateWorkspaceTab('author')
@@ -11310,6 +11791,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 <Suspense fallback={<LoadingState what="contextual help" />}>
                   {effectiveActiveCenterTabId === 'runtime-settings' ? (
                     <DebugRuntimeConfigHelpPanel
+                      key={companionResetKey}
                       script={script}
                       replayOptions={replayOptions}
                       selectedFieldPath={runtimeCompanion.debugSelectedFieldPath}
@@ -11317,6 +11799,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       activeSection={activeRuntimeSettingsSection}
                       activeHTTPTransportTab={activeHTTPTransportTab}
                       onClearSelection={runtimeCompanion.clearDebugSelectedField}
+                      onSelectField={runtimeCompanion.setDebugSelectedFieldPath}
                       onAskAgent={askDebugAgent}
                       parityEntries={importSummary.runtimeSettingsParity}
                       paritySummary={runtimeSettingParitySummary}
@@ -11383,9 +11866,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             <RetainedPortalContent
               key={portalScopeVersion}
               active={effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID}
-              render={() => (
+              render={() => {
+                const activeDslPaneValue = effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID && !jsonDirty
+                  ? formattedScriptJson
+                  : jsonText
+                return (
                 <>
                   {workspaceTab === 'debug' && <DebugReadOnlyBanner onEditInAuthor={() => editInAuthor(SCRIPT_JSON_TAB_ID)} />}
+                  <LazyLoadBoundary title="The DSL source editor could not be loaded.">
+                  <Suspense fallback={<LoadingState what="DSL editor" />}>
                   <ScriptJsonDocument
                     fullScriptOnly={workspaceTab === 'debug'}
                     inactive={effectiveActiveCenterTabId !== SCRIPT_JSON_TAB_ID}
@@ -11410,7 +11899,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       }
                     })() }}
                     sourcePane={{
-                      value: jsonText,
+                      value: activeDslPaneValue,
                       status: jsonStatus,
                       statusMessage: jsonStatusMessage,
                       activePath: scriptCodeStatusPath,
@@ -11418,7 +11907,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       activeParameterName: selectedOutlineParameterExists ? selectedOutlineParameterName : null,
                       activeCandidateName: autoParameterSidebarActive ? activeAutoParameterCandidate?.varName || activeAutoParameterCandidate?.keyHint || null : null,
                       actionCount: scriptPhaseActionRows.length,
-                      assistExtensions: scriptAssistExtensions,
                       candidateMatchRanges: autoParameterCandidateMatchRanges,
                       jumpToLineRequest: jsonLineJumpRequest,
                       parameterMatchRanges: safeParameterMatchRanges,
@@ -11427,12 +11915,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       title: 'DSL',
                       onApply: handleApplyJsonDraft,
                       onChange: handleCodePaneChange,
-                      onCopy: () => void navigator.clipboard?.writeText(jsonText),
+                      onCopy: () => void navigator.clipboard?.writeText(activeDslPaneValue),
                       onDownload: () => { void handleDownloadScript() },
                       onFormat: handleFormatJsonDraft,
                       onReset: handleResetJsonDraft,
                       onRequestParameterize: openJsonParameterSelectionMenu,
                     }}
+                    assistSource={scriptJsonAssistSource}
                     selectionState={jsonParameterSelection}
                     onOpenParameterEditor={openJsonParameterEditor}
                     onOpenExistingParameter={openJsonExistingParameterChooser}
@@ -11443,8 +11932,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       ? <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowMetadataJsonDialog(true)}>Imported metadata JSON</button>
                       : undefined}
                   />
+                  </Suspense>
+                  </LazyLoadBoundary>
                 </>
-              )}
+                )
+              }}
             />,
             getPortalHost(SCRIPT_JSON_TAB_ID)!,
           )}
@@ -11454,11 +11946,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               key={portalScopeVersion}
               active={effectiveActiveCenterTabId === 'object-descriptors'}
               render={() => renderStructuredCenterDocument('Object Descriptors', (
+                <LazyLoadBoundary title="The object descriptors review could not be loaded.">
+                <Suspense fallback={<LoadingState what="object descriptors" />}>
                 <ObjectDescriptorReviewDocument
                   controller={importReviewController}
                   onApplyCandidate={applyObjectDescriptorCandidate}
                   onSelectAction={selectAuthorAction}
                 />
+                </Suspense>
+                </LazyLoadBoundary>
               ))}
             />,
             getPortalHost('object-descriptors')!,
@@ -11484,7 +11980,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     <small>{httpConversionReview.networkEvidence ? 'Network evidence captured' : 'Network evidence required'}</small>
                   </div>
                   <div className="import-metadata-card">
-                    <span>Browser Actions</span>
+                    <span>Browser actions</span>
                     <strong>{httpConversionReview.browserActionCount}</strong>
                     <small>Canary flow context</small>
                   </div>
@@ -11710,11 +12206,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 return (
                   <>
                     {importMetadata && (
+                      <LazyLoadBoundary title="The imported runtime parity banner could not be loaded.">
+                      <Suspense fallback={null}>
                       <ImportedRuntimeParityReview
                         controller={importReviewController}
                         onOpenRuntimeSettings={openImportedRuntimeSettings}
                         onOpenSourceMapping={openSourceMappingArchive}
                       />
+                      </Suspense>
+                      </LazyLoadBoundary>
                     )}
                     <LazyLoadBoundary title="Runtime settings could not be loaded.">
                       <Suspense fallback={<LoadingState what="runtime settings" />}>
@@ -11734,7 +12234,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           onSelectHTTPTransportTab={setActiveHTTPTransportTab}
                           onSelectSection={selectRuntimeSettingsSection}
                           onActiveGroupChange={runtimeCompanion.setAuthorActiveGroupId}
-                          onSelectField={runtimeCompanion.setAuthorSelectedFieldPath}
+                          onSelectField={handleAuthorRuntimeFieldSelect}
                           onOpenDataAlias={alias => {
                             setDataWorkspaceSection('shared')
                             setSelectedSharedAlias(alias)
@@ -11758,7 +12258,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
           {/* Actions List + Detail */}
           {workspaceTab === 'author' && (
-          <div className="actions-layout" role="tabpanel" aria-label="Authoring workspace">
+          <div className="actions-layout" role="region" aria-label="Authoring workspace">
             <div
               className={`actions-content-grid ${authorOutlineCollapsed ? 'author-outline-collapsed' : ''} ${authorRightSidebarCollapsed ? 'author-right-sidebar-collapsed' : ''} ${authorRightSidebarContext.wide ? 'author-right-sidebar-wide' : ''}`}
               style={{
@@ -11846,7 +12346,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 onPointerDown={startAuthorUtilityDrag}
                 onKeyDownCapture={handleAuthorUtilityResizeKey}
               />}
-              <div ref={authorUtilityRef} id="script-details-panel" className={`editor-utility-sidebar context-${authorRightSidebarContext.kind} ${authorRightSidebarContext.wide ? 'wide' : ''} ${authorRightSidebarCollapsed ? 'collapsed' : ''}`}>
+              <aside ref={authorUtilityRef} id="script-details-panel" aria-label="Author companion" className={`editor-utility-sidebar context-${authorRightSidebarContext.kind} ${authorRightSidebarContext.wide ? 'wide' : ''} ${authorRightSidebarCollapsed ? 'collapsed' : ''}`}>
                 {authorRightSidebarCollapsed ? (
                   <PanelToggle className="utility-sidebar-restore ux-panel-rail" side="end" expanded={false} panelName="right sidebar" collapsedLabel={authorRightSidebarContext.railLabel} controls="script-details-panel" onToggle={() => setAuthorRightSidebarCollapsed(false)} />
                 ) : (
@@ -11858,7 +12358,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       activeTab={activeScriptJsonSidebarTab}
                       hasDetailsTab={hasScriptJsonDetailsTab}
                       title={authorRightSidebarContext.title}
-                      onChange={setScriptJsonSidebarTab}
+                      onChange={handleScriptJsonSidebarChange}
                     />
                   ) : effectiveActiveCenterTabId === 'runtime-settings' ? (
                     <RuntimeSettingsCompanionHeader
@@ -11871,67 +12371,122 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       primaryTab={{ label: authorPrimaryTabLabel }}
                       activeTab={authorCompanionMode}
                       title={authorRightSidebarContext.title}
-                      onChange={(mode: AuthorCompanionMode) => runtimeCompanion.setAuthorMode(effectiveActiveCenterTabId, mode)}
+                      onChange={(mode: AuthorCompanionMode) => runtimeCompanion.setAuthorMode(mode)}
                     />
                   )}
                   <PanelToggle side="end" expanded={true} panelName="right sidebar" collapsedLabel={authorRightSidebarContext.railLabel} controls="script-details-panel" onToggle={() => setAuthorRightSidebarCollapsed(true)} />
                 </div>
-                {authorRightSidebarContext.kind !== 'signals' ? renderContextualRightSidebarContent() : (
-                <ScriptJsonInsightsView
-                  actionProblems={actionProblemRows}
-                  dataSourceInspectorItems={dataSourceInspectorItems}
-                  errorCount={problemErrorCount}
-                  extractorInspectorItems={extractorInspectorItems}
-                  importReview={importMetadata ? (
-                    <ImportReviewCommitPanel
-                      assistantChangeLog={assistantChangeLog}
-                      controller={importReviewController}
-                      editorHistoryPastCount={editorHistory.past.length}
-                      jsonTextLength={jsonText.length}
-                      migrationSuggestions={migrationSuggestions}
-                      onApplyMigrationSuggestion={applyMigrationSuggestion}
-                      onSelectAction={selectAuthorAction}
-                      script={script}
-                    />
-                  ) : null}
-                  importedParameterFileMappings={importedParameterFileMappings}
-                  onApplyRepairSuggestion={applyRepairSuggestion}
-                  onOpenParameterData={() => openCenterTab('parameter-data')}
-                  onOpenErrorDetails={() => setIssueDialog({
-                    title: 'Script errors',
-                    issues: editorIssueDetails.filter(issue => issue.severity === 'error' || issue.severity === 'blocker'),
-                  })}
-                  onOpenWarningDetails={() => setIssueDialog({
-                    title: 'Script warnings',
-                    issues: editorIssueDetails.filter(issue => issue.severity === 'warning'),
-                  })}
-                  onSelectActionProblem={selectAuthorPhaseAction}
-                  onSelectExtractor={(item) => {
-                    const row = scriptPhaseActionRows.find(candidate => candidate.phase === item.phase && candidate.actionIndex === item.actionIndex)
-                    if (row) {
-                      selectAuthorPhaseAction(row, { section: 'checks' })
-                      return
-                    }
-                    setAuthorOverview(false)
-                    openCenterTab(ACTION_LIST_TAB_ID)
-                    setInspectorFocusSection('checks')
-                    setNarrowAuthorPane('editor')
-                    setAuthorRightSidebarCollapsed(false)
-                    setSelectedOutlineParameterName(null)
-                    selectJsonDetailsTab()
-                    selectAuthorPhaseIndex(item.phase, item.actionIndex)
-                  }}
-                  parameterInspectorItems={parameterInspectorItems}
-                  readiness={renderReadyToRunCard({ showChecklist: true })}
-                  repairSuggestions={repairSuggestions}
-                  scriptLevelIssues={scriptLevelIssues}
-                  warningCount={problemWarningCount}
-                  additionalIssues={railAdditionalIssues}
-                />
+                {helpFocusCueLabel && !helpCompanionVisible && (
+                  <div className="companion-help-updated-cue" data-testid="companion-help-updated-cue" role="status">
+                    <span>Help updated for {helpFocusCueLabel}</span>
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => {
+                        setHelpFocusCue(null)
+                        if (effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID) {
+                          handleScriptJsonSidebarChange('help')
+                        } else if (effectiveActiveCenterTabId === 'runtime-settings') {
+                          runtimeCompanion.setActiveTab('help')
+                        } else {
+                          runtimeCompanion.setAuthorMode('help')
+                        }
+                      }}
+                    >
+                      Open Help
+                    </button>
+                  </div>
                 )}
+                {(() => {
+                  const companionBody = authorRightSidebarContext.kind !== 'signals' ? renderContextualRightSidebarContent() : (
+                    <LazyLoadBoundary title="The script insights panel could not be loaded.">
+                    <Suspense fallback={<LoadingState what="script insights" />}>
+                    <ScriptJsonInsightsView
+                      actionProblems={actionProblemRows}
+                      dataSourceInspectorItems={dataSourceInspectorItems}
+                      errorCount={problemErrorCount}
+                      extractorInspectorItems={extractorInspectorItems}
+                      importReview={importMetadata ? (
+                        <LazyLoadBoundary title="The import review summary could not be loaded.">
+                        <Suspense fallback={null}>
+                        <ImportReviewCommitPanel
+                          assistantChangeLog={assistantChangeLog}
+                          controller={importReviewController}
+                          editorHistoryPastCount={editorHistory.past.length}
+                          migrationSuggestions={migrationSuggestions}
+                          onApplyMigrationSuggestion={applyMigrationSuggestion}
+                          onSelectAction={selectAuthorAction}
+                          script={script}
+                        />
+                        </Suspense>
+                        </LazyLoadBoundary>
+                      ) : null}
+                      importedParameterFileMappings={importedParameterFileMappings}
+                      onApplyRepairSuggestion={applyRepairSuggestion}
+                      onOpenParameterData={() => openCenterTab('parameter-data')}
+                      onOpenErrorDetails={() => setIssueDialog({
+                        title: 'Script errors',
+                        issues: editorIssueDetails.filter(issue => issue.severity === 'error' || issue.severity === 'blocker'),
+                      })}
+                      onOpenWarningDetails={() => setIssueDialog({
+                        title: 'Script warnings',
+                        issues: editorIssueDetails.filter(issue => issue.severity === 'warning'),
+                      })}
+                      onSelectActionProblem={selectAuthorPhaseAction}
+                      onSelectExtractor={(item) => {
+                        const row = scriptPhaseActionRows.find(candidate => candidate.phase === item.phase && candidate.actionIndex === item.actionIndex)
+                        if (row) {
+                          selectAuthorPhaseAction(row, { section: 'checks' })
+                          return
+                        }
+                        setAuthorOverview(false)
+                        openCenterTab(ACTION_LIST_TAB_ID)
+                        setInspectorFocusSection('checks')
+                        setNarrowAuthorPane('editor')
+                        setAuthorRightSidebarCollapsed(false)
+                        setSelectedOutlineParameterName(null)
+                        selectJsonDetailsTab()
+                        selectAuthorPhaseIndex(item.phase, item.actionIndex)
+                      }}
+                      parameterInspectorItems={parameterInspectorItems}
+                      readiness={renderReadyToRunCard({ showChecklist: true })}
+                      repairSuggestions={repairSuggestions}
+                      scriptLevelIssues={scriptLevelIssues}
+                      warningCount={problemWarningCount}
+                      additionalIssues={railAdditionalIssues}
+                    />
+                    </Suspense>
+                    </LazyLoadBoundary>
+                  )
+                  if (effectiveActiveCenterTabId === 'runtime-settings') {
+                    return companionBody
+                  }
+                  if (effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID) {
+                    return (
+                      <div
+                        id={`script-json-companion-panel-${activeScriptJsonSidebarTab}`}
+                        role="tabpanel"
+                        aria-labelledby={`script-json-companion-tab-${activeScriptJsonSidebarTab}`}
+                        className="author-companion-tabpanel"
+                      >
+                        {companionBody}
+                      </div>
+                    )
+                  }
+                  return (
+                    <div
+                      id={`author-companion-panel-${authorCompanionMode}`}
+                      role="tabpanel"
+                      aria-labelledby={`author-companion-tab-${authorCompanionMode}`}
+                      className="author-companion-tabpanel"
+                    >
+                      {companionBody}
+                    </div>
+                  )
+                })()}
                 </>
                 )}
-              </div>
+              </aside>
             </div>
           </div>
           )}
@@ -11950,6 +12505,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 })
                 const importedDispositionSummary = summarizeImportedRuntimeDispositions(importedRuntimeDispositions)
                 return (
+                  <LazyLoadBoundary title="The source mapping review could not be loaded.">
+                  <Suspense fallback={<LoadingState what="source mapping" />}>
                   <SourceMappingReviewDocument
                     controller={importReviewController}
                     baselineScript={importBaselineScript || initialScript}
@@ -11989,6 +12546,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     onSelectAction={selectAuthorAction}
                     script={script}
                   />
+                  </Suspense>
+                  </LazyLoadBoundary>
                 )
               })())}
             />,
@@ -12042,6 +12601,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                               <LinkAliasToDataPool item={item} linking={dataPoolLinking.linking} />
                               <details open={item.nativeOperations.length > 0}>
                                 <summary>Native code access</summary>
+                                <LazyLoadBoundary title="The native code access editor could not be loaded.">
+                                <Suspense fallback={null}>
                                 <NativeServicesEditor
                                   alias={item.alias}
                                   disabled={workspaceTab === 'debug'}
@@ -12052,6 +12613,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                     openCenterTab('runtime-settings')
                                   }}
                                 />
+                                </Suspense>
+                                </LazyLoadBoundary>
                               </details>
                             </ScriptDataAliasDetail>
                           )
@@ -12078,6 +12641,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       setAuthorCodeFocus({ phase, actionIndex: Number(match[2]), key: focusKey })
                     }
                     const resolvedParameterName = parameterName || (selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx]?.name : null) || null
+                    setAuthorCompanionMode('primary')
                     if (resolvedParameterName) {
                       setSelectedOutlineParameterName(resolvedParameterName)
                       setParameterPaneShowAuto(false)
@@ -12201,11 +12765,53 @@ function cloneBaselineConfigProps(source?: ScriptData | null): {
   }
 }
 
+const LARGE_SCRIPT_DEBOUNCE_THRESHOLD = 100
+const LARGE_SCRIPT_DEBOUNCE_MS = 150
+
+function totalScriptActionsCount(script: ScriptDefinition): number {
+  return (script.init?.length || 0) + (script.actions?.length || 0) + (script.teardown?.length || 0)
+}
+
+function useDebouncedLargeScriptSnapshot(
+  script: ScriptData,
+  isLarge: boolean,
+  resetKey: unknown,
+  version: unknown = false,
+  delayMs = LARGE_SCRIPT_DEBOUNCE_MS,
+): { script: ScriptData; version: unknown } {
+  const [debounced, setDebounced] = useState(() => ({ script, resetKey, version }))
+  const immediate = !isLarge
+    || debounced.resetKey !== resetKey
+    || debounced.version !== version
+    || totalScriptActionsCount(debounced.script) === 0
+  useEffect(() => {
+    if (immediate) {
+      setDebounced(prev => (
+        prev.script === script && prev.resetKey === resetKey && prev.version === version
+          ? prev
+          : { script, resetKey, version }
+      ))
+      return undefined
+    }
+    if (debounced.script === script && debounced.resetKey === resetKey && debounced.version === version) {
+      return undefined
+    }
+    const timer = window.setTimeout(() => setDebounced({ script, resetKey, version }), delayMs)
+    return () => window.clearTimeout(timer)
+  }, [debounced.resetKey, debounced.script, debounced.version, delayMs, immediate, resetKey, script, version])
+  return immediate ? { script, version } : debounced
+}
+
 function useScriptEditorState(initialScript?: ScriptData | null, initialBaselineScript?: ScriptData | null) {
   const [state, dispatch] = useReducer(scriptEditorReducer, initialScript, createScriptEditorState)
+  const baselineScriptRef = useRef<ScriptData | null>(
+    initialBaselineScript && initialBaselineScript !== initialScript
+      ? initialBaselineScript
+      : state.documentHistory.script,
+  )
   const baselineJsonRef = useRef(
     initialBaselineScript && initialBaselineScript !== initialScript
-      ? formatScriptJson(initialBaselineScript)
+      ? formatScriptJsonCached(initialBaselineScript)
       : state.documentHistory.jsonText,
   )
   const [baselineConfigProps, setBaselineConfigProps] = useState(() =>
@@ -12227,14 +12833,16 @@ function useScriptEditorState(initialScript?: ScriptData | null, initialBaseline
   const asyncOperations = selectScriptEditorAsyncOperations(state)
 
   const hydrateEditorState = useCallback((nextScript: ScriptData, preformattedJson?: string) => {
-    const formatted = preformattedJson ?? formatScriptJson(nextScript)
+    const formatted = preformattedJson ?? formatScriptJsonCached(nextScript)
+    baselineScriptRef.current = nextScript
     baselineJsonRef.current = formatted
     setBaselineConfigProps(cloneBaselineConfigProps(nextScript))
     dispatch({ type: 'editor/hydrate', script: nextScript, jsonText: formatted })
   }, [dispatch])
 
   const markBaseline = useCallback((nextScript: ScriptData) => {
-    baselineJsonRef.current = formatScriptJson(nextScript)
+    baselineScriptRef.current = nextScript
+    baselineJsonRef.current = formatScriptJsonCached(nextScript)
     setBaselineConfigProps(cloneBaselineConfigProps(nextScript))
   }, [])
 
@@ -12257,6 +12865,7 @@ function useScriptEditorState(initialScript?: ScriptData | null, initialBaseline
     openSections: navigation.openSections,
     importBaselineScript: importReview.baselineScript,
     baselineJsonRef,
+    baselineScriptRef,
     baselineConfigProps,
     closeParameterDialog,
     hydrateEditorState,
