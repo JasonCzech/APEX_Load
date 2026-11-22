@@ -132,7 +132,7 @@ func Convert(session *Session, opts ConvertOptions) *ConvertResult {
 	}
 	baseURL, startTarget := splitStartURL(session.StartURL)
 
-	assembled := assembleActions(session, opts, baseURL, result)
+	assembled, promotedSignInToInit := assembleActionsWithSignIn(session, opts, baseURL, result)
 
 	if opts.SplitAtTransactions {
 		// Each split script replays at the size its own steps were recorded
@@ -159,7 +159,7 @@ func Convert(session *Session, opts ConvertOptions) *ConvertResult {
 	if session.StartURL != "" {
 		nav := sectionedAction{
 			action:  navigateAction(session.StartURL, startTarget),
-			section: firstSection(assembled),
+			section: initialNavigationSection(session, opts, assembled, promotedSignInToInit),
 		}
 		assembled = append([]sectionedAction{nav}, assembled...)
 		result.Stats.Navigations++
@@ -180,6 +180,11 @@ func Convert(session *Session, opts ConvertOptions) *ConvertResult {
 // assembleActions walks the trimmed timeline and produces section-tagged
 // actions, threading transaction tags and notes onto the actions they enclose.
 func assembleActions(session *Session, opts ConvertOptions, baseURL string, result *ConvertResult) []sectionedAction {
+	out, _ := assembleActionsWithSignIn(session, opts, baseURL, result)
+	return out
+}
+
+func assembleActionsWithSignIn(session *Session, opts ConvertOptions, baseURL string, result *ConvertResult) ([]sectionedAction, bool) {
 	out := make([]sectionedAction, 0, len(session.Steps)+len(session.Markers))
 	var txnStack []string
 	var pendingNotes []string
@@ -206,12 +211,14 @@ func assembleActions(session *Session, opts ConvertOptions, baseURL string, resu
 			"%d route change(s) the app made in the page without a recorded step (a single-page app such as Salesforce Lightning) were not turned into navigations: loading the URL would reload the app, and the replayed steps make the app change it again.", routeChanges))
 	}
 	signIn := salesforceSignInSteps(session.Steps, opts.StepRange)
+	promotedSignInToInit := false
 	// A split script is one transaction and leaves out what was recorded
 	// outside one, so its sign-in stays where it was recorded.
 	if !opts.SplitAtTransactions {
 		if moved, refusal := moveSalesforceSignInToInit(timeline, signIn); refusal != "" {
 			result.Warnings = append(result.Warnings, refusal)
 		} else if moved > 0 {
+			promotedSignInToInit = true
 			result.Warnings = append(result.Warnings, fmt.Sprintf(
 				"The recorded Salesforce sign-in (%d step(s)) runs in init, once per virtual user. Before running more than one observer, give each its own user or session: every one would sign in as the recorded user, and a verification code does not replay. A storage_state_pool or salesforce_jwt session skips the recorded sign-in.", moved))
 		}
@@ -312,7 +319,7 @@ func assembleActions(session *Session, opts ConvertOptions, baseURL string, resu
 			// handler one-shot — so place handle_dialog before its trigger. Only
 			// reorder past an actual interaction; a preceding marker or
 			// navigation is not the trigger, so leave the handler after it.
-			if step.Kind == StepHandleDialog && len(out) > 0 && isDialogTrigger(out[len(out)-1].action) {
+			if step.Kind == StepHandleDialog && len(out) > 0 && out[len(out)-1].section == sa.section && isDialogTrigger(out[len(out)-1].action) {
 				out = append(out[:len(out)-1], sa, out[len(out)-1])
 			} else {
 				out = append(out, sa)
@@ -341,7 +348,7 @@ func assembleActions(session *Session, opts ConvertOptions, baseURL string, resu
 				"%d note(s) were recorded but no actions were generated to attach them to", len(pendingNotes)))
 		}
 	}
-	return out
+	return out, promotedSignInToInit
 }
 
 // isDialogTrigger reports whether an action is the kind of interaction that can
@@ -418,6 +425,33 @@ func firstSection(assembled []sectionedAction) string {
 	return SectionActions
 }
 
+func sessionHasSectionTimeline(session *Session) bool {
+	return session.hasSectionTimeline()
+}
+
+func initialStartSection(session *Session) string {
+	if session == nil {
+		return SectionActions
+	}
+	if !session.StartedAt.IsZero() {
+		return session.sectionAt(session.StartedAt)
+	}
+	return normalizeSection(session.InitialSection)
+}
+
+func initialNavigationSection(session *Session, opts ConvertOptions, assembled []sectionedAction, promotedSignInToInit bool) string {
+	if promotedSignInToInit {
+		return SectionInit
+	}
+	if !sessionHasSectionTimeline(session) {
+		return firstSection(assembled)
+	}
+	if opts.StepRange.StartSeq > 1 && len(assembled) > 0 {
+		return firstSection(assembled)
+	}
+	return initialStartSection(session)
+}
+
 // splitByTransaction produces one script per top-level transaction. The
 // source_transaction wrapper actions are dropped (each script IS that
 // transaction); every script inherits the initial navigate.
@@ -427,13 +461,28 @@ func splitByTransaction(assembled []sectionedAction, baseName string, session *S
 	var current *dsl.Script
 	var currentActions []sectionedAction
 	var currentStartNav sectionedAction
+	var currentTxnSection string
 	droppedOutside := 0
 	lastNav := sectionedAction{}
 	if session.StartURL != "" {
+		startSection := SectionActions
+		if sessionHasSectionTimeline(session) {
+			startSection = initialStartSection(session)
+		}
 		lastNav = sectionedAction{
 			action:  navigateAction(session.StartURL, startTarget),
-			section: SectionActions,
+			section: startSection,
 		}
+	}
+
+	defaultTxnSection := func() string {
+		if len(currentActions) > 0 {
+			return firstSection(currentActions)
+		}
+		if sessionHasSectionTimeline(session) && currentTxnSection != "" {
+			return normalizeSection(currentTxnSection)
+		}
+		return SectionActions
 	}
 
 	flush := func() {
@@ -447,7 +496,7 @@ func splitByTransaction(assembled []sectionedAction, baseName string, session *S
 			if stepURL := firstActionSourceURL(currentActions); stepURL != "" {
 				currentStartNav = sectionedAction{
 					action:  navigateAction(stepURL, relativeTarget(baseURL, stepURL)),
-					section: firstSection(currentActions),
+					section: defaultTxnSection(),
 				}
 				if session.StartURL != "" && stepURL != session.StartURL {
 					result.Warnings = append(result.Warnings, fmt.Sprintf(
@@ -457,7 +506,7 @@ func splitByTransaction(assembled []sectionedAction, baseName string, session *S
 		}
 		if currentStartNav.action.Type == "browser_navigate" {
 			nav := currentStartNav
-			nav.section = firstSection(currentActions)
+			nav.section = defaultTxnSection()
 			currentActions = append([]sectionedAction{nav}, currentActions...)
 		}
 		viewports := recordedViewports(currentActions)
@@ -470,6 +519,7 @@ func splitByTransaction(assembled []sectionedAction, baseName string, session *S
 		current = nil
 		currentActions = nil
 		currentStartNav = sectionedAction{}
+		currentTxnSection = ""
 	}
 
 	for _, sa := range assembled {
@@ -484,6 +534,7 @@ func splitByTransaction(assembled []sectionedAction, baseName string, session *S
 				current = newBrowserScript(fmt.Sprintf("%s — %s", baseName, dsl.TransactionMarkerName(sa.action)), session, baseURL)
 				currentActions = nil
 				currentStartNav = lastNav
+				currentTxnSection = sa.section
 			} else {
 				currentActions = append(currentActions, sa)
 			}
@@ -756,7 +807,7 @@ func buildTimeline(session *Session, stepRange StepRange) ([]timelineEntry, int)
 		}
 		return true
 	}
-	explicit, routeChanges := explicitNavigations(session.Steps, session.NavEvents)
+	explicit, routeChanges := explicitNavigationsForSession(session)
 	for _, navIndex := range explicit {
 		nav := session.NavEvents[navIndex]
 		if within(nav.Timestamp) {
@@ -809,7 +860,7 @@ func buildTimeline(session *Session, stepRange StepRange) ([]timelineEntry, int)
 		// transaction (and, with split-at-transactions, drops it entirely).
 		return timelineTieRank(entries[i]) < timelineTieRank(entries[j])
 	})
-	assignTimelineSections(entries)
+	assignTimelineSections(session, entries)
 	return entries, leftOut
 }
 
@@ -914,7 +965,23 @@ func updateOpenTransactionStack(stack []int, markers []Marker, idx int) []int {
 	return stack
 }
 
-func assignTimelineSections(entries []timelineEntry) {
+func assignTimelineSections(session *Session, entries []timelineEntry) {
+	if sessionHasSectionTimeline(session) {
+		for i := range entries {
+			if entries[i].step != nil {
+				entries[i].section = normalizeSection(entries[i].step.Section)
+				continue
+			}
+			if entries[i].marker != nil {
+				if anchored, ok := anchoredMarkerSection(entries, i); ok {
+					entries[i].section = anchored
+					continue
+				}
+			}
+			entries[i].section = session.sectionAt(entries[i].timestamp)
+		}
+		return
+	}
 	current := SectionActions
 	for i := range entries {
 		if entries[i].step != nil {
@@ -928,6 +995,42 @@ func assignTimelineSections(entries []timelineEntry) {
 		}
 		entries[i].section = current
 	}
+}
+
+// anchoredMarkerSection keeps a marker that shares a converted step's exact
+// timestamp (for example, AddMarker anchored to atStepSeq) in that anchor
+// step's section so transaction boundaries never split from their step.
+func anchoredMarkerSection(entries []timelineEntry, markerIdx int) (string, bool) {
+	ts := entries[markerIdx].timestamp
+	if ts.IsZero() || entries[markerIdx].marker == nil {
+		return "", false
+	}
+	start := markerIdx
+	for start > 0 && entries[start-1].timestamp.Equal(ts) {
+		start--
+	}
+	end := markerIdx
+	for end+1 < len(entries) && entries[end+1].timestamp.Equal(ts) {
+		end++
+	}
+	firstStep, lastStep := "", ""
+	for i := start; i <= end; i++ {
+		if entries[i].step == nil {
+			continue
+		}
+		sec := normalizeSection(entries[i].step.Section)
+		if firstStep == "" {
+			firstStep = sec
+		}
+		lastStep = sec
+	}
+	if firstStep == "" {
+		return "", false
+	}
+	if entries[markerIdx].marker.Kind == MarkerTransactionEnd {
+		return lastStep, true
+	}
+	return firstStep, true
 }
 
 func websocketWaitAction(entry timelineEntry) (dsl.Action, bool) {

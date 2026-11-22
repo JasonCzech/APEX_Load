@@ -277,17 +277,39 @@ function ProfileEditor({ profile, rules, onChange, disabled }: {
 export default function RecordingProfilesCard({ projectId, selectedId, onSelect, disabled }: Props) {
   const api = useApi()
   const [profiles, setProfiles] = useState<RecordingProfile[]>([])
+  const [loadedProjectId, setLoadedProjectId] = useState('')
   const [rules, setRules] = useState<CorrelationRuleInfo[]>([])
   const [updatedAt, setUpdatedAt] = useState('')
   const [draft, setDraft] = useState<RecordingProfile[] | null>(null)
   const [editingId, setEditingId] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const clearedSelectedIdRef = useRef('')
+  const mountedRef = useRef(true)
+  const activeProjectIdRef = useRef(projectId)
+  activeProjectIdRef.current = projectId
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+  const profilesRef = useRef(profiles)
+  profilesRef.current = profiles
+  const onSelectRef = useRef(onSelect)
+  onSelectRef.current = onSelect
+  const discardGenerationRef = useRef(0)
 
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    discardGenerationRef.current += 1
     setProfiles([])
+    setLoadedProjectId('')
     setDraft(null)
     setError('')
+    setSaving(false)
     if (!projectId) return
     let current = true
     api.getRecordingProfiles(projectId).then(
@@ -296,6 +318,7 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
         setProfiles(response.profiles || [])
         setRules(response.rules || [])
         setUpdatedAt(response.updated_at || '')
+        setLoadedProjectId(projectId)
       },
       (failure: Error) => {
         if (current) setError(failure.message)
@@ -306,13 +329,23 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
     }
   }, [api, projectId])
 
-  // A selection the project no longer has is cleared; a saved change to the
-  // selected profile reaches the parent.
+  // Clear a non-empty selection only once the project's profiles have loaded
+  // (or been saved) and no longer include it — never re-fire onSelect on list
+  // refreshes when an unchanged selected profile still exists.
   useEffect(() => {
-    if (!selectedId) return
-    const selected = profiles.find(profile => profile.id === selectedId)
-    onSelect(selected ? selectedId : '', selected)
-  }, [profiles, selectedId, onSelect])
+    if (!selectedId) {
+      clearedSelectedIdRef.current = ''
+      return
+    }
+    if (!projectId || loadedProjectId !== projectId) return
+    if (profiles.some(profile => profile.id === selectedId)) {
+      clearedSelectedIdRef.current = ''
+      return
+    }
+    if (clearedSelectedIdRef.current === selectedId) return
+    clearedSelectedIdRef.current = selectedId
+    onSelect('', undefined)
+  }, [loadedProjectId, onSelect, profiles, projectId, selectedId])
 
   const editing = useMemo(() => draft?.find(profile => profile.id === editingId) || null, [draft, editingId])
 
@@ -333,20 +366,58 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!projectId || !draft) return true
+    const saveProjectId = projectId
+    const startedDiscardGeneration = discardGenerationRef.current
     setSaving(true)
     setError('')
     try {
-      const response = await api.saveRecordingProfiles(projectId, draft, updatedAt)
-      setProfiles(response.profiles || [])
+      const response = await api.saveRecordingProfiles(saveProjectId, draft, updatedAt)
+      if (
+        !mountedRef.current
+        || activeProjectIdRef.current !== saveProjectId
+        || discardGenerationRef.current !== startedDiscardGeneration
+      ) {
+        return false
+      }
+      const currentSelectedId = selectedIdRef.current
+      const previousSelected = currentSelectedId
+        ? profilesRef.current.find(profile => profile.id === currentSelectedId)
+        : undefined
+      const nextProfiles = response.profiles || []
+      const updatedSelected = currentSelectedId
+        ? nextProfiles.find(profile => profile.id === currentSelectedId)
+        : undefined
+      setProfiles(nextProfiles)
       setRules(response.rules || rules)
       setUpdatedAt(response.updated_at || '')
+      setLoadedProjectId(saveProjectId)
       setDraft(null)
+      if (
+        currentSelectedId
+        && updatedSelected
+        && JSON.stringify(previousSelected) !== JSON.stringify(updatedSelected)
+      ) {
+        onSelectRef.current(currentSelectedId, updatedSelected)
+      }
       return true
     } catch (failure) {
+      if (
+        !mountedRef.current
+        || activeProjectIdRef.current !== saveProjectId
+        || discardGenerationRef.current !== startedDiscardGeneration
+      ) {
+        return false
+      }
       setError((failure as Error).message)
       return false
     } finally {
-      setSaving(false)
+      if (
+        mountedRef.current
+        && activeProjectIdRef.current === saveProjectId
+        && discardGenerationRef.current === startedDiscardGeneration
+      ) {
+        setSaving(false)
+      }
     }
   }, [api, draft, projectId, rules, updatedAt])
 
@@ -362,6 +433,8 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
     isDirty: () => draftDirtyRef.current,
     save: () => saveRef.current(),
     discard: () => {
+      discardGenerationRef.current += 1
+      setSaving(false)
       setDraft(null)
       setError('')
     },

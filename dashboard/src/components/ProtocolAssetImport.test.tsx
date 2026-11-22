@@ -3420,7 +3420,7 @@ describe('ProtocolAssetImport', () => {
       .find(button => button.textContent?.includes('Save Selected Script'))!
     const saveAll = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.includes('Save All 2 Scripts'))!
-    const applyParameterization = container.querySelector<HTMLButtonElement>('.paramize-review button.btn-primary')!
+    const applyParameterization = container.querySelector<HTMLButtonElement>('.paramize-review-header button')!
     expect(saveSelected.disabled).toBe(true)
     expect(saveAll.disabled).toBe(true)
     expect(applyParameterization.disabled).toBe(true)

@@ -17,6 +17,10 @@ import {
   downloadFilenameFromDisposition,
 } from "../utils/fileUtils";
 import { useAsyncTask } from "../hooks/useAsyncTask";
+import {
+  useNavigationGuardRunner,
+  useUnsavedWorkGuard,
+} from "../hooks/NavigationGuardProvider";
 import { useRecordingApi } from "../hooks/useApi";
 import {
   API_ORIGIN,
@@ -59,9 +63,13 @@ import {
   platformLabel,
 } from "./clientDownloadPlatforms";
 import PageViewToggle from "./PageViewToggle";
-import ParameterizationReview from "./ParameterizationReview";
+import ParameterizationReview, {
+  type ParameterizationReviewHandle,
+} from "./ParameterizationReview";
+import UnappliedParameterizationModal from "./UnappliedParameterizationModal";
 import SecretBindingReview, {
   type PreparedSecretBindings,
+  type RequirementDestinationState,
   type SecretBindingReviewHandle,
 } from "./SecretBindingReview";
 import {
@@ -87,6 +95,11 @@ import "./RecordingStudio.css";
 import RecordingProfilesCard from "./RecordingProfilesCard";
 import {
   RECORDING_REVIEW_STEP_LIMIT,
+  activeSelectedSecretBindingCount,
+  applyRecordingBaseScriptName,
+  buildSecretBindingSignature,
+  isDraftAttestationRejectedError,
+  isPreClaimValidationError,
   recordedScriptSteps,
   sentenceCaseNote,
 } from "./recordingReviewModel";
@@ -103,6 +116,36 @@ type RecentRecording =
 function recordingTime(at: string): number {
   const time = new Date(at).getTime();
   return Number.isNaN(time) ? 0 : time;
+}
+
+function scriptHasImportAttestation(
+  candidate: ScriptDefinition | null | undefined,
+): boolean {
+  const token =
+    candidate?.metadata?.import?.preserved?.server_import_attestation_v1;
+  return typeof token === "string" && token.trim().length > 0;
+}
+
+function updatedSingleScriptDraftExpiry(
+  previousScript: ScriptDefinition | null | undefined,
+  nextScript: ScriptDefinition | null | undefined,
+  returnedRawExpiry: string | undefined,
+  scriptCount = 1,
+): { import_draft_expires_at?: string } {
+  const returnedExpiry = returnedRawExpiry?.trim() || undefined;
+  if (scriptCount <= 1) {
+    if (returnedExpiry) {
+      return { import_draft_expires_at: returnedExpiry };
+    }
+    if (
+      scriptHasImportAttestation(previousScript) &&
+      !scriptHasImportAttestation(nextScript)
+    ) {
+      return { import_draft_expires_at: undefined };
+    }
+    return {};
+  }
+  return returnedExpiry ? { import_draft_expires_at: returnedExpiry } : {};
 }
 
 const STORAGE_STATE_NOT_KEPT =
@@ -635,6 +678,7 @@ export default function RecordingStudio({
   const [browserURLError, setBrowserURLError] = useState('');
   const browserURLRef = useRef<HTMLInputElement>(null);
   const api = useRecordingApi();
+  const navigationGuardRunner = useNavigationGuardRunner();
   const studioActiveRef = useRef(true);
   useEffect(() => {
     studioActiveRef.current = true;
@@ -672,6 +716,8 @@ export default function RecordingStudio({
   const [excludeHosts, setExcludeHosts] = useState("");
   const [captureCookies, setCaptureCookies] = useState(false);
   const [scrubSensitive, setScrubSensitive] = useState(false);
+  const userChangedCaptureCookiesRef = useRef(false);
+  const userChangedScrubRef = useRef(false);
   // The project recording profile recordings started here apply.
   const [recordingProfileId, setRecordingProfileId] = useState("");
   const [recordingProfileLevel, setRecordingProfileLevel] = useState<
@@ -686,9 +732,12 @@ export default function RecordingStudio({
       setRecordingProfileId(id);
       setRecordingProfile(id ? profile : undefined);
       setRecordingProfileLevel(profile?.http_script_level || undefined);
-      // Show the profile's cookie capture and scrubbing; the session records what is shown.
-      setCaptureCookies(profile?.capture_cookies === true);
-      setScrubSensitive(profile?.scrub_sensitive === true);
+      if (!userChangedCaptureCookiesRef.current) {
+        setCaptureCookies(profile?.capture_cookies === true);
+      }
+      if (!userChangedScrubRef.current) {
+        setScrubSensitive(profile?.scrub_sensitive === true);
+      }
     },
     [],
   );
@@ -791,6 +840,114 @@ export default function RecordingStudio({
   );
   const salesforceCredentialReviewRef =
     useRef<SecretBindingReviewHandle | null>(null);
+  const convertedParamReviewRef =
+    useRef<ParameterizationReviewHandle | null>(null);
+  const salesforceParamReviewRef =
+    useRef<ParameterizationReviewHandle | null>(null);
+  const [proxyScriptName, setProxyScriptName] = useState("");
+  const [initialProxyScriptName, setInitialProxyScriptName] = useState("");
+  const [savedConvertedGeneration, setSavedConvertedGeneration] =
+    useState<number | null>(null);
+  const savedConvertedGenerationRef = useRef<number | null>(null);
+  const updateSavedConvertedGeneration = useCallback((value: number | null) => {
+    savedConvertedGenerationRef.current = value;
+    setSavedConvertedGeneration(value);
+  }, []);
+  const [savedProxyScriptName, setSavedProxyScriptName] =
+    useState<string | null>(null);
+  const savedProxyScriptNameRef = useRef<string | null>(null);
+  const updateSavedProxyScriptName = useCallback((value: string | null) => {
+    savedProxyScriptNameRef.current = value;
+    setSavedProxyScriptName(value);
+  }, []);
+  const [savedConvertedRecord, setSavedConvertedRecord] = useState<{
+    generation: number;
+    name: string;
+    secretSignature: string | null;
+    script: StoredScript;
+  } | null>(null);
+  const savedConvertedRecordRef = useRef<{
+    generation: number;
+    name: string;
+    secretSignature: string | null;
+    script: StoredScript;
+  } | null>(null);
+  const updateSavedConvertedRecord = useCallback(
+    (
+      next: {
+        generation: number;
+        name: string;
+        secretSignature: string | null;
+        script: StoredScript;
+      } | null,
+    ) => {
+      savedConvertedRecordRef.current = next;
+      setSavedConvertedRecord(next);
+    },
+    [],
+  );
+  const [savedSalesforceGeneration, setSavedSalesforceGeneration] =
+    useState<number | null>(null);
+  const savedSalesforceGenerationRef = useRef<number | null>(null);
+  const updateSavedSalesforceGeneration = useCallback(
+    (value: number | null) => {
+      savedSalesforceGenerationRef.current = value;
+      setSavedSalesforceGeneration(value);
+    },
+    [],
+  );
+  const [savedSalesforceRecord, setSavedSalesforceRecord] = useState<{
+    generation: number;
+    secretSignature: string | null;
+    script: StoredScript;
+  } | null>(null);
+  const savedSalesforceRecordRef = useRef<{
+    generation: number;
+    secretSignature: string | null;
+    script: StoredScript;
+  } | null>(null);
+  const updateSavedSalesforceRecord = useCallback(
+    (
+      next: {
+        generation: number;
+        secretSignature: string | null;
+        script: StoredScript;
+      } | null,
+    ) => {
+      savedSalesforceRecordRef.current = next;
+      setSavedSalesforceRecord(next);
+    },
+    [],
+  );
+  const discardEpochRef = useRef(0);
+  const [convertedParamResetEpoch, setConvertedParamResetEpoch] = useState(0);
+  const [salesforceParamResetEpoch, setSalesforceParamResetEpoch] = useState(0);
+  const sessionRevisionsRef = useRef<Record<string, number>>({});
+  const [sessionRevisions, setSessionRevisions] = useState<
+    Record<string, number>
+  >({});
+  const [convertedSourceMeta, setConvertedSourceMeta] = useState<{
+    sessionId: string;
+    sessionName: string;
+    baseUrl?: string;
+    revision: number;
+  } | null>(null);
+  const [salesforceSourceMeta, setSalesforceSourceMeta] = useState<{
+    sessionId: string;
+    sessionName: string;
+    baseUrl?: string;
+    revision: number;
+  } | null>(null);
+  const [unappliedParamPrompt, setUnappliedParamPrompt] = useState<{
+    target: "converted" | "salesforce";
+    count: number;
+    applying: boolean;
+    error: string | null;
+  } | null>(null);
+  const [pendingPostParamSaveTarget, setPendingPostParamSaveTarget] = useState<{
+    target: "converted" | "salesforce";
+    discardEpoch: number;
+  } | null>(null);
   const convertedReviewGenerationRef = useRef(0);
   const salesforceReviewGenerationRef = useRef(0);
   const [convertedReviewGeneration, setConvertedReviewGeneration] = useState(0);
@@ -810,12 +967,20 @@ export default function RecordingStudio({
     const next = convertedReviewGenerationRef.current + 1;
     convertedReviewGenerationRef.current = next;
     setConvertedReviewGeneration(next);
+    savedConvertedRecordRef.current = null;
+    setSavedConvertedRecord(null);
+    convertedBatchSaveOperationRef.current = null;
+    setPendingProxyBatchSave(false);
     return next;
   }, []);
   const advanceSalesforceReviewGeneration = useCallback(() => {
     const next = salesforceReviewGenerationRef.current + 1;
     salesforceReviewGenerationRef.current = next;
     setSalesforceReviewGeneration(next);
+    savedSalesforceRecordRef.current = null;
+    setSavedSalesforceRecord(null);
+    salesforceBatchSaveOperationRef.current = null;
+    setPendingSalesforceBatchSave(false);
     return next;
   }, []);
   const convertedPreparedScriptRef = useRef<ScriptDefinition | null>(null);
@@ -826,8 +991,60 @@ export default function RecordingStudio({
   const convertedSourceRecordingSessionIDRef = useRef<string | null>(null);
   const [convertedPreparedSecrets, setConvertedPreparedSecrets] =
     useState<PreparedSecretBindings | null>(null);
+  const convertedPreparedSecretsRef = useRef<PreparedSecretBindings | null>(
+    null,
+  );
+  const handleConvertedPreparedSecretsChange = useCallback(
+    (next: PreparedSecretBindings | null) => {
+      convertedPreparedSecretsRef.current = next;
+      setConvertedPreparedSecrets(next);
+    },
+    [],
+  );
+  const [convertedSecretDestState, setConvertedSecretDestState] = useState<
+    Record<string, RequirementDestinationState>
+  >({});
+  const convertedSecretDestStateRef = useRef<
+    Record<string, RequirementDestinationState>
+  >({});
+  const handleConvertedSecretDestStateChange = useCallback(
+    (next: Record<string, RequirementDestinationState>) => {
+      convertedSecretDestStateRef.current = next;
+      setConvertedSecretDestState(next);
+    },
+    [],
+  );
+  const [convertedConfiguredSecretsSeq, setConvertedConfiguredSecretsSeq] =
+    useState(0);
+  const convertedConfiguredSecretsSeqRef = useRef(0);
   const [salesforcePreparedSecrets, setSalesforcePreparedSecrets] =
     useState<PreparedSecretBindings | null>(null);
+  const salesforcePreparedSecretsRef = useRef<PreparedSecretBindings | null>(
+    null,
+  );
+  const handleSalesforcePreparedSecretsChange = useCallback(
+    (next: PreparedSecretBindings | null) => {
+      salesforcePreparedSecretsRef.current = next;
+      setSalesforcePreparedSecrets(next);
+    },
+    [],
+  );
+  const [salesforceSecretDestState, setSalesforceSecretDestState] = useState<
+    Record<string, RequirementDestinationState>
+  >({});
+  const salesforceSecretDestStateRef = useRef<
+    Record<string, RequirementDestinationState>
+  >({});
+  const handleSalesforceSecretDestStateChange = useCallback(
+    (next: Record<string, RequirementDestinationState>) => {
+      salesforceSecretDestStateRef.current = next;
+      setSalesforceSecretDestState(next);
+    },
+    [],
+  );
+  const [salesforceConfiguredSecretsSeq, setSalesforceConfiguredSecretsSeq] =
+    useState(0);
+  const salesforceConfiguredSecretsSeqRef = useRef(0);
   const [
     convertedParameterizationApplying,
     setConvertedParameterizationApplying,
@@ -844,21 +1061,36 @@ export default function RecordingStudio({
     salesforceCredentialActionInProgress,
     setSalesforceCredentialActionInProgress,
   ] = useState(false);
-  const convertedSaveInFlightRef = useRef(false);
-  const salesforceSaveInFlightRef = useRef(false);
+  const convertedSaveInFlightRef = useRef<object | null>(null);
+  const salesforceSaveInFlightRef = useRef<object | null>(null);
+  const convertedCredentialActionTokenRef = useRef(0);
+  const convertedCredentialActionInFlightRef = useRef<number | null>(null);
+  const salesforceCredentialActionTokenRef = useRef(0);
+  const salesforceCredentialActionInFlightRef = useRef<number | null>(null);
   const convertedBatchSaveOperationRef = useRef<{
     generation: number;
     projectId?: string;
     folderId: string | null;
     recordingSessionId: string;
+    secretSignature: string;
+    scriptName: string;
     operationId: string;
+    uncertain: boolean;
+    scripts?: ScriptDefinition[];
   } | null>(null);
+  const [pendingProxyBatchSave, setPendingProxyBatchSave] = useState(false);
   const salesforceBatchSaveOperationRef = useRef<{
     generation: number;
     projectId?: string;
     folderId: string | null;
+    secretSignature: string;
+    scriptName: string;
     operationId: string;
+    uncertain: boolean;
+    scripts?: ScriptDefinition[];
   } | null>(null);
+  const [pendingSalesforceBatchSave, setPendingSalesforceBatchSave] =
+    useState(false);
   const [convertedSaveInProgress, setConvertedSaveInProgress] = useState(false);
   const [salesforceSaveInProgress, setSalesforceSaveInProgress] =
     useState(false);
@@ -1501,25 +1733,71 @@ export default function RecordingStudio({
       endpointArrivalRef.current = null;
       if (arrival && recorderRequestScope.startsWith(arrival.scopePrefix)) arrival.apply();
     }
+    discardEpochRef.current += 1;
+    convertedSaveInFlightRef.current = null;
+    salesforceSaveInFlightRef.current = null;
+    convertedCredentialActionTokenRef.current += 1;
+    convertedCredentialActionInFlightRef.current = null;
+    salesforceCredentialActionTokenRef.current += 1;
+    salesforceCredentialActionInFlightRef.current = null;
+    setConvertedSaveInProgress(false);
+    setSalesforceSaveInProgress(false);
     setConvertedParameterizationApplying(false);
     setSalesforceParameterizationApplying(false);
     setConvertedCredentialActionInProgress(false);
     setSalesforceCredentialActionInProgress(false);
+    setProxyScriptName("");
+    setInitialProxyScriptName("");
+    updateSavedConvertedGeneration(null);
+    updateSavedProxyScriptName(null);
+    updateSavedConvertedRecord(null);
+    updateSavedSalesforceGeneration(null);
+    updateSavedSalesforceRecord(null);
+    setConvertedParamResetEpoch((c) => c + 1);
+    setSalesforceParamResetEpoch((c) => c + 1);
+    handleConvertedPreparedSecretsChange(null);
+    handleConvertedSecretDestStateChange({});
+    convertedConfiguredSecretsSeqRef.current = 0;
+    setConvertedConfiguredSecretsSeq(0);
+    handleSalesforcePreparedSecretsChange(null);
+    handleSalesforceSecretDestStateChange({});
+    salesforceConfiguredSecretsSeqRef.current = 0;
+    setSalesforceConfiguredSecretsSeq(0);
+    sessionRevisionsRef.current = {};
+    setSessionRevisions({});
+    setConvertedSourceMeta(null);
+    setSalesforceSourceMeta(null);
+    setUnappliedParamPrompt(null);
+    setPendingPostParamSaveTarget(null);
+    setConvertedParameterizationApplying(false);
+    setSalesforceParameterizationApplying(false);
     advanceConvertedReviewGeneration();
     advanceSalesforceReviewGeneration();
     resetConvertTask();
     resetSalesforceTask();
     convertedSourceRecordingSessionIDRef.current = null;
     convertedBatchSaveOperationRef.current = null;
+    salesforceBatchSaveOperationRef.current = null;
+    setPendingProxyBatchSave(false);
+    setPendingSalesforceBatchSave(false);
   }, [
     activeProject?.id,
     recorderRequestScope,
     clearSelection,
     advanceConvertedReviewGeneration,
     advanceSalesforceReviewGeneration,
+    handleConvertedPreparedSecretsChange,
+    handleConvertedSecretDestStateChange,
+    handleSalesforcePreparedSecretsChange,
+    handleSalesforceSecretDestStateChange,
     resetConvertTask,
     resetSalesforceTask,
     sourceSecretSessions,
+    updateSavedConvertedGeneration,
+    updateSavedConvertedRecord,
+    updateSavedProxyScriptName,
+    updateSavedSalesforceGeneration,
+    updateSavedSalesforceRecord,
   ]);
 
   useEffect(() => {
@@ -1535,6 +1813,28 @@ export default function RecordingStudio({
     },
     [],
   );
+
+  const [importDraftExpiryGeneration, setImportDraftExpiryGeneration] =
+    useState(0);
+  useEffect(() => {
+    const now = Date.now();
+    const nextExpiry = [
+      Date.parse(convertTask.value?.import_draft_expires_at || ""),
+      Date.parse(salesforceTask.value?.import_draft_expires_at || ""),
+    ]
+      .filter((expiry) => Number.isFinite(expiry) && expiry > now)
+      .sort((left, right) => left - right)[0];
+    if (nextExpiry === undefined) return;
+    const timeout = window.setTimeout(
+      () => setImportDraftExpiryGeneration((current) => current + 1),
+      Math.min(nextExpiry - now + 10, 2_147_483_647),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [
+    importDraftExpiryGeneration,
+    convertTask.value?.import_draft_expires_at,
+    salesforceTask.value?.import_draft_expires_at,
+  ]);
 
   // Load device presets once for the launcher.
   useEffect(() => {
@@ -1691,7 +1991,9 @@ export default function RecordingStudio({
   }, [pairedAgentOrigin, verifyBrowserRecorderBridgeAgent, getHealth]);
 
   const handleDisconnectBridge = () => {
+    setDeviceAgentSetup(false);
     const leave = () => {
+      setDeviceAgentSetup(false);
       setBridgeStatusTone("info");
       setBridgeStatus("");
       showFeedback("Disconnected from the Recording Agent");
@@ -1982,6 +2284,18 @@ export default function RecordingStudio({
     return true;
   };
 
+  const bumpSessionRevision = useCallback((mutatedSessionId: string) => {
+    const nextRevision = (sessionRevisionsRef.current[mutatedSessionId] ?? 0) + 1;
+    sessionRevisionsRef.current = {
+      ...sessionRevisionsRef.current,
+      [mutatedSessionId]: nextRevision,
+    };
+    setSessionRevisions((prev) => ({
+      ...prev,
+      [mutatedSessionId]: nextRevision,
+    }));
+  }, []);
+
   const handleSelectSession = (session: RecordingSession) =>
     selectSession(session, (id) => api.getRecording(id, { includeRequests: true }));
 
@@ -1996,7 +2310,9 @@ export default function RecordingStudio({
         excluded: !req.excluded,
       });
       if (!isCurrentProject()) return;
-      replaceRequest(update, updated, true);
+      if (replaceRequest(update, updated, true)) {
+        bumpSessionRevision(session.id);
+      }
     } catch (e: any) {
       if (isCurrentProject() && isRequestUpdateCurrent(update)) showFeedback(e.message, "error");
     } finally {
@@ -2015,7 +2331,10 @@ export default function RecordingStudio({
         requestDraft,
       );
       if (!isCurrentProject()) return;
-      if (replaceRequest(update, updated)) showFeedback(`Request #${updated.seq} updated`);
+      if (replaceRequest(update, updated)) {
+        bumpSessionRevision(selectedSession.id);
+        showFeedback(`Request #${updated.seq} updated`);
+      }
     } catch (e: any) {
       if (isCurrentProject() && isRequestUpdateCurrent(update)) showFeedback(e.message, "error");
     } finally {
@@ -2028,16 +2347,31 @@ export default function RecordingStudio({
       const sourceGeneration = advanceConvertedReviewGeneration();
       const sourceScope = refreshScopeRef.current;
       const sourceProjectId = sourceScope.projectId;
+      const startedRevision = sessionRevisionsRef.current[session.id] ?? 0;
+      const startDiscardEpoch = discardEpochRef.current;
       const requestIsCurrent = () =>
+        studioActiveRef.current &&
+        discardEpochRef.current === startDiscardEpoch &&
         refreshScopeRef.current === sourceScope &&
         convertedReviewGenerationRef.current === sourceGeneration;
       try {
+        convertedCredentialActionTokenRef.current += 1;
+        convertedCredentialActionInFlightRef.current = null;
         setConvertedParameterizationApplying(false);
         setConvertedCredentialActionInProgress(false);
+        setConvertedSourceMeta(null);
+        updateSavedConvertedGeneration(null);
+        updateSavedProxyScriptName(null);
+        updateSavedConvertedRecord(null);
+        setConvertedParamResetEpoch((c) => c + 1);
         convertedPreparedScriptRef.current = null;
         convertedSourceRecordingSessionIDRef.current = session.id;
         convertedBatchSaveOperationRef.current = null;
-        setConvertedPreparedSecrets(null);
+        setPendingProxyBatchSave(false);
+        handleConvertedPreparedSecretsChange(null);
+        handleConvertedSecretDestStateChange({});
+        convertedConfiguredSecretsSeqRef.current = 0;
+        setConvertedConfiguredSecretsSeq(0);
         const result = await convertTask.run(
           async () => {
             const response = await api.previewRecordingConversion(
@@ -2064,6 +2398,20 @@ export default function RecordingStudio({
           { clearValue: true },
         );
         if (!requestIsCurrent()) return;
+        const seededName =
+          recorderImportReviewScript(result)?.name ||
+          recorderImportStoredScript(result)?.name ||
+          selectedSession?.name ||
+          session.name ||
+          "Recorded Script";
+        setProxyScriptName(seededName);
+        setInitialProxyScriptName(seededName);
+        setConvertedSourceMeta({
+          sessionId: session.id,
+          sessionName: session.name,
+          baseUrl: session.base_url,
+          revision: startedRevision,
+        });
         const steps = recordedScriptSteps(recorderImportReviewScript(result)).length;
         const correlations = result.correlations?.length || 0;
         showFeedback(
@@ -2083,11 +2431,17 @@ export default function RecordingStudio({
       advanceConvertedReviewGeneration,
       convertedReviewGenerationRef,
       convertTask,
+      handleConvertedPreparedSecretsChange,
+      handleConvertedSecretDestStateChange,
       parameterizeInputs,
       refreshScopeRef,
+      selectedSession?.name,
       api,
       sourceSecretSessions,
       showFeedback,
+      updateSavedConvertedGeneration,
+      updateSavedConvertedRecord,
+      updateSavedProxyScriptName,
     ],
   );
 
@@ -2143,14 +2497,29 @@ export default function RecordingStudio({
     const sourceGeneration = advanceSalesforceReviewGeneration();
     const sourceScope = refreshScopeRef.current;
     const sourceProjectId = sourceScope.projectId;
+    const startedRevision = sessionRevisionsRef.current[session.id] ?? 0;
+    const startDiscardEpoch = discardEpochRef.current;
     const requestIsCurrent = () =>
+      studioActiveRef.current &&
+      discardEpochRef.current === startDiscardEpoch &&
       refreshScopeRef.current === sourceScope &&
       salesforceReviewGenerationRef.current === sourceGeneration;
     try {
+      salesforceCredentialActionTokenRef.current += 1;
+      salesforceCredentialActionInFlightRef.current = null;
       setSalesforceParameterizationApplying(false);
       setSalesforceCredentialActionInProgress(false);
+      setSalesforceSourceMeta(null);
+      updateSavedSalesforceGeneration(null);
+      updateSavedSalesforceRecord(null);
+      setSalesforceParamResetEpoch((c) => c + 1);
       salesforcePreparedScriptRef.current = null;
-      setSalesforcePreparedSecrets(null);
+      salesforceBatchSaveOperationRef.current = null;
+      setPendingSalesforceBatchSave(false);
+      handleSalesforcePreparedSecretsChange(null);
+      handleSalesforceSecretDestStateChange({});
+      salesforceConfiguredSecretsSeqRef.current = 0;
+      setSalesforceConfiguredSecretsSeq(0);
       const result = await salesforceTask.run(
         async () => {
           const res = await apiFetch(
@@ -2192,6 +2561,12 @@ export default function RecordingStudio({
         { clearValue: true },
       );
       if (!requestIsCurrent()) return;
+      setSalesforceSourceMeta({
+        sessionId: session.id,
+        sessionName: session.name,
+        baseUrl: session.base_url,
+        revision: startedRevision,
+      });
       showFeedback(
         `Salesforce HTTP draft generated with ${result.script?.actions?.length || 0} actions`,
       );
@@ -2204,21 +2579,22 @@ export default function RecordingStudio({
   };
 
   const buildReviewedScript = (): ScriptDefinition | null => {
-    const script = recorderImportReviewScript(convertTask.value);
+    const current = convertTaskValueRef.current;
+    const script = recorderImportReviewScript(current);
     if (!script) {
       return null;
     }
     return attachImportCorrelationSuggestions(
       script,
       "recorder",
-      convertTask.value?.correlations,
+      current?.correlations,
     );
   };
 
   const handleApplyConvertedSecretBindings = async (
     bindings: SecretBindingSelection[],
   ) => {
-    const result = convertTask.value;
+    const result = convertTaskValueRef.current;
     const script = buildReviewedScript();
     if (!result || !script) return;
     const sourceGeneration = convertedReviewGenerationRef.current;
@@ -2238,22 +2614,36 @@ export default function RecordingStudio({
       result.correlations,
     );
     convertedPreparedScriptRef.current = preparedScript;
-    convertTask.setValue({
+    updateSavedConvertedRecord(null);
+    updateSavedConvertedGeneration(null);
+    const nextScripts = result.scripts?.length
+      ? result.scripts.map((entry, index) =>
+          index === 0 ? preparedScript : entry,
+        )
+      : [preparedScript];
+    const nextConverted = {
       ...result,
       script: preparedScript,
-      scripts: result.scripts?.length
-        ? result.scripts.map((entry, index) =>
-            index === 0 ? preparedScript : entry,
-          )
-        : [preparedScript],
+      scripts: nextScripts,
       secret_binding_requirements: resolved.secret_binding_requirements,
-      import_draft_expires_at: resolved.import_draft_expires_at,
-    });
+      ...updatedSingleScriptDraftExpiry(
+        script,
+        preparedScript,
+        resolved.import_draft_expires_at,
+        nextScripts.length,
+      ),
+    };
+    convertTaskValueRef.current = nextConverted;
+    convertTask.setValue(nextConverted);
   };
 
   const handleConvertedProjectSecretsConfigured = useCallback(
     (names: readonly string[]) => {
       if (names.length > 0) {
+        convertedConfiguredSecretsSeqRef.current += 1;
+        setConvertedConfiguredSecretsSeq(
+          convertedConfiguredSecretsSeqRef.current,
+        );
         setConvertedConfiguredCredentialReviewIdentity(
           convertedCredentialReviewIdentity,
         );
@@ -2268,8 +2658,9 @@ export default function RecordingStudio({
     _selectedIds: string[],
     importDraftExpiresAt?: string,
   ) => {
-    const result = convertTask.value;
+    const result = convertTaskValueRef.current;
     if (!result) return;
+    const previousScript = recorderImportReviewScript(result);
     advanceConvertedReviewGeneration();
     const preparedScript = attachImportCorrelationSuggestions(
       parameterizedScript,
@@ -2277,29 +2668,63 @@ export default function RecordingStudio({
       result.correlations,
     );
     convertedPreparedScriptRef.current = null;
-    convertTask.setValue({
+    const nextScripts = result.scripts?.length
+      ? result.scripts.map((entry, index) =>
+          index === 0 ? preparedScript : entry,
+        )
+      : [preparedScript];
+    const nextConverted = {
       ...result,
       script: preparedScript,
-      scripts: result.scripts?.length
-        ? result.scripts.map((entry, index) =>
-            index === 0 ? preparedScript : entry,
-          )
-        : [preparedScript],
-      ...((result.scripts?.length ?? 1) <= 1
-        ? { import_draft_expires_at: importDraftExpiresAt }
-        : {}),
-    });
+      scripts: nextScripts,
+      ...updatedSingleScriptDraftExpiry(
+        previousScript,
+        preparedScript,
+        importDraftExpiresAt,
+        nextScripts.length,
+      ),
+    };
+    convertTaskValueRef.current = nextConverted;
+    convertTask.setValue(nextConverted);
   };
 
-  const prepareConvertedScript = async (): Promise<ScriptDefinition | null> => {
-    const requirements = convertTask.value?.secret_binding_requirements || [];
+  const prepareConvertedScript = async (
+    startDiscardEpoch = discardEpochRef.current,
+    allowExpiredRetry = false,
+  ): Promise<ScriptDefinition | null> => {
+    const current = convertTaskValueRef.current;
+    if (
+      !allowExpiredRetry &&
+      !recorderImportStoredScript(current) &&
+      importDraftExpiryStatus(current?.import_draft_expires_at)?.expired
+    ) {
+      throw new Error(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+      );
+    }
+    const requirements = current?.secret_binding_requirements || [];
     if (requirements.length === 0) return buildReviewedScript();
     const reviewedScript = buildReviewedScript();
-    const selectedBindingCount =
-      convertedPreparedSecrets?.selectedBindingCount ??
-      requirements.filter(
-        requirementNeedsSecretBinding,
-      ).length;
+    const fallbackSelectedCount = requirements.filter(
+      requirementNeedsSecretBinding,
+    ).length;
+    const selectedBindingCount = activeSelectedSecretBindingCount(
+      requirements,
+      convertedPreparedSecretsRef.current,
+      convertedSecretDestStateRef.current,
+      fallbackSelectedCount,
+    );
+    if (allowExpiredRetry && selectedBindingCount === 0) {
+      return reviewedScript;
+    }
+    if (
+      !recorderImportStoredScript(current) &&
+      importDraftExpiryStatus(current?.import_draft_expires_at)?.expired
+    ) {
+      throw new Error(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+      );
+    }
     const sourceGeneration = convertedReviewGenerationRef.current;
     const sourceRecorderScope = refreshScopeRef.current;
     convertedPreparedScriptRef.current = null;
@@ -2307,37 +2732,356 @@ export default function RecordingStudio({
     if (
       committed &&
       selectedBindingCount === 0 &&
+      discardEpochRef.current === startDiscardEpoch &&
       convertedReviewGenerationRef.current === sourceGeneration &&
       refreshScopeRef.current === sourceRecorderScope
     ) {
       return reviewedScript;
     }
     return committed &&
+      discardEpochRef.current === startDiscardEpoch &&
       convertedReviewGenerationRef.current === sourceGeneration &&
       refreshScopeRef.current === sourceRecorderScope
       ? convertedPreparedScriptRef.current
       : null;
   };
 
+  const convertResultStale = Boolean(
+    convertTask.value &&
+      convertedSourceMeta &&
+      (sessionRevisions[convertedSourceMeta.sessionId] ?? 0) !==
+        convertedSourceMeta.revision,
+  );
+  const salesforceResultStale = Boolean(
+    salesforceTask.value &&
+      salesforceSourceMeta &&
+      (sessionRevisions[salesforceSourceMeta.sessionId] ?? 0) !==
+        salesforceSourceMeta.revision,
+  );
+  const resolveSessionForRefresh = (meta: {
+    sessionId: string;
+    sessionName: string;
+    baseUrl?: string;
+  }): RecordingSession =>
+    (selectedSession?.id === meta.sessionId
+      ? selectedSession
+      : sessions.find((s) => s.id === meta.sessionId)) ?? {
+      id: meta.sessionId,
+      name: meta.sessionName,
+      status: "stopped",
+      started_at: "",
+      base_url: meta.baseUrl,
+      filters: { exclude_static: true },
+    };
+
+  const applyProxyNameToScript = (script: ScriptDefinition): ScriptDefinition => {
+    const fallbackName =
+      initialProxyScriptName ||
+      script.name ||
+      selectedSession?.name ||
+      "Recorded Script";
+    return (
+      applyRecordingBaseScriptName(
+        [script],
+        proxyScriptName,
+        initialProxyScriptName,
+        fallbackName,
+      )[0] ?? script
+    );
+  };
+
+  const studioDirtyLiveRef = useRef(false);
+  const requestDraftDirty = Boolean(
+    selectedRequest &&
+      (requestDraft.step_name !== (selectedRequest.step_name || "") ||
+        requestDraft.transaction_name !==
+          (selectedRequest.transaction_name || "") ||
+        requestDraft.note !== (selectedRequest.note || "") ||
+        requestDraft.think_time_ms !== (selectedRequest.think_time_ms || 0) ||
+        requestDraft.excluded !== Boolean(selectedRequest.excluded)),
+  );
+  const requestDraftDirtyRef = useRef(requestDraftDirty);
+  requestDraftDirtyRef.current = requestDraftDirty;
+  const selectedRequestRef = useRef(selectedRequest);
+  selectedRequestRef.current = selectedRequest;
+  const convertTaskValueRef = useRef(convertTask.value);
+  convertTaskValueRef.current = convertTask.value;
+  const salesforceTaskValueRef = useRef(salesforceTask.value);
+  salesforceTaskValueRef.current = salesforceTask.value;
+  const proxyScriptNameRef = useRef(proxyScriptName);
+  proxyScriptNameRef.current = proxyScriptName;
+  const initialProxyScriptNameRef = useRef(initialProxyScriptName);
+  initialProxyScriptNameRef.current = initialProxyScriptName;
+  const selectedSessionNameRef = useRef(selectedSession?.name);
+  selectedSessionNameRef.current = selectedSession?.name;
+
+  const getConvertedSecretSignature = () =>
+    buildSecretBindingSignature(
+      convertTaskValueRef.current?.secret_binding_requirements,
+      convertedPreparedSecretsRef.current,
+      convertedSecretDestStateRef.current,
+      convertedConfiguredSecretsSeqRef.current,
+    );
+  const getSalesforceSecretSignature = () =>
+    buildSecretBindingSignature(
+      salesforceTaskValueRef.current?.secret_binding_requirements,
+      salesforcePreparedSecretsRef.current,
+      salesforceSecretDestStateRef.current,
+      salesforceConfiguredSecretsSeqRef.current,
+    );
+  useEffect(() => {
+    if (
+      savedConvertedRecordRef.current &&
+      savedConvertedRecordRef.current.secretSignature === null
+    ) {
+      savedConvertedRecordRef.current.secretSignature =
+        getConvertedSecretSignature();
+    }
+    if (
+      savedSalesforceRecordRef.current &&
+      savedSalesforceRecordRef.current.secretSignature === null
+    ) {
+      savedSalesforceRecordRef.current.secretSignature =
+        getSalesforceSecretSignature();
+    }
+  });
+
+  const resetSelectedRequestDraft = useCallback(() => {
+    const currentReq = selectedRequestRef.current;
+    if (currentReq) {
+      setRequestDraft({
+        step_name: currentReq.step_name || "",
+        transaction_name: currentReq.transaction_name || "",
+        note: currentReq.note || "",
+        think_time_ms: currentReq.think_time_ms || 0,
+        excluded: Boolean(currentReq.excluded),
+      });
+    }
+    requestDraftDirtyRef.current = false;
+  }, [setRequestDraft]);
+
+  const isSalesforceDraftStillDirty = () => {
+    const currentSalesforce = salesforceTaskValueRef.current;
+    if (!currentSalesforce) return false;
+    const currentCredSave = credentialPreservingImportDraftRequiresSave(
+      currentSalesforce,
+      currentSalesforce.script || currentSalesforce.scripts?.[0],
+      currentSalesforce.secret_binding_requirements,
+    );
+    const currentSavedCred = Boolean(
+      savedSalesforceRecordRef.current &&
+        savedSalesforceRecordRef.current.generation ===
+          salesforceReviewGenerationRef.current &&
+        currentCredSave,
+    );
+    const currentPostSaveSecretEdited = Boolean(
+      !currentSavedCred &&
+        savedSalesforceRecordRef.current &&
+        savedSalesforceRecordRef.current.generation ===
+          salesforceReviewGenerationRef.current &&
+        savedSalesforceRecordRef.current.secretSignature !== null &&
+        savedSalesforceRecordRef.current.secretSignature !==
+          getSalesforceSecretSignature(),
+    );
+    return (
+      savedSalesforceGenerationRef.current !==
+        salesforceReviewGenerationRef.current || currentPostSaveSecretEdited
+    );
+  };
+
+  const isConvertedDraftStillDirty = () => {
+    const currentConverted = convertTaskValueRef.current;
+    if (!currentConverted || recorderImportStoredScript(currentConverted)) {
+      return false;
+    }
+    const reviewScript = recorderImportReviewScript(currentConverted);
+    const currentCredSave = credentialPreservingImportDraftRequiresSave(
+      currentConverted,
+      reviewScript,
+      currentConverted.secret_binding_requirements,
+    );
+    const currentSavedCred = Boolean(
+      savedConvertedRecordRef.current &&
+        savedConvertedRecordRef.current.generation ===
+          convertedReviewGenerationRef.current &&
+        currentCredSave,
+    );
+    const currentPostSaveSecretEdited = Boolean(
+      !currentSavedCred &&
+        savedConvertedRecordRef.current &&
+        savedConvertedRecordRef.current.generation ===
+          convertedReviewGenerationRef.current &&
+        savedConvertedRecordRef.current.secretSignature !== null &&
+        savedConvertedRecordRef.current.secretSignature !==
+          getConvertedSecretSignature(),
+    );
+    const currentEffectiveName =
+      proxyScriptNameRef.current.trim() ||
+      initialProxyScriptNameRef.current ||
+      reviewScript?.name ||
+      selectedSessionNameRef.current ||
+      "Recorded Script";
+    return (
+      savedConvertedGenerationRef.current !==
+        convertedReviewGenerationRef.current ||
+      (!currentSavedCred &&
+        savedProxyScriptNameRef.current !== currentEffectiveName) ||
+      currentPostSaveSecretEdited
+    );
+  };
+
   const handleEditConvertedScript = async () => {
-    if (convertedCredentialActionInProgress) return;
+    if (
+      convertedCredentialActionInFlightRef.current !== null ||
+      convertedCredentialActionInProgress ||
+      convertResultStale
+    ) {
+      return;
+    }
+    const actionToken = ++convertedCredentialActionTokenRef.current;
+    convertedCredentialActionInFlightRef.current = actionToken;
     setConvertedCredentialActionInProgress(true);
+    const sourceGeneration = convertedReviewGenerationRef.current;
+    const sourceRecorderScope = refreshScopeRef.current;
+    const sourceMeta = convertedSourceMeta;
+    const startDiscardEpoch = discardEpochRef.current;
+    const requestIsCurrent = () =>
+      studioActiveRef.current &&
+      discardEpochRef.current === startDiscardEpoch &&
+      convertedReviewGenerationRef.current === sourceGeneration &&
+      refreshScopeRef.current === sourceRecorderScope &&
+      (sourceMeta === null ||
+        (sessionRevisionsRef.current[sourceMeta.sessionId] ?? 0) ===
+          sourceMeta.revision);
     try {
       const result = convertTask.value;
-      // A conversion that is already a stored script opens as that script; as
-      // a draft, saving it would make a second copy.
-      if (recorderImportStoredScript(result)) {
+      const storedFromResult = recorderImportStoredScript(result);
+      const reviewedScript = buildReviewedScript();
+      const requiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+        result,
+        reviewedScript,
+        result?.secret_binding_requirements,
+      );
+      const currentEffectiveName = reviewedScript
+        ? applyProxyNameToScript(reviewedScript).name
+        : proxyScriptNameRef.current.trim() ||
+          initialProxyScriptNameRef.current ||
+          selectedSessionNameRef.current ||
+          "Recorded Script";
+      const reusableSavedRecord =
+        savedConvertedRecordRef.current &&
+        savedConvertedRecordRef.current.generation === sourceGeneration &&
+        (requiresCredentialSave ||
+          savedConvertedRecordRef.current.name === currentEffectiveName) &&
+        (requiresCredentialSave ||
+          savedConvertedRecordRef.current.secretSignature === null ||
+          savedConvertedRecordRef.current.secretSignature ===
+            getConvertedSecretSignature())
+          ? savedConvertedRecordRef.current
+          : null;
+
+      // A conversion that is already stored (or already saved during an earlier
+      // stay-in-review save of this exact draft) opens as that stored script
+      // without re-POSTing a consumed attestation or duplicating it.
+      if (storedFromResult && (result?.secret_binding_requirements?.length || 0) === 0) {
+        let confirmedDiscardRequestDraft = false;
+        if (requestDraftDirtyRef.current) {
+          if (
+            typeof window !== "undefined" &&
+            !(await confirmAction(
+              "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+              {
+                title: "Discard unsaved request edits?",
+                confirmLabel: "Discard & open editor",
+                destructive: true,
+              },
+            ))
+          ) {
+            return;
+          }
+          confirmedDiscardRequestDraft = true;
+        }
+        if (!requestIsCurrent()) return;
+        const persistedStored = reviewedScript
+          ? withFallbackPersistedScript(
+              storedFromResult,
+              applyProxyNameToScript(reviewedScript),
+            )
+          : storedFromResult;
+        const otherStillDirty =
+          isSalesforceDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isSalesforceDraftStillDirty() || requestDraftDirtyRef.current;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onImported?.({ scripts: [persistedStored] });
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+        return;
+      }
+      if (storedFromResult) {
         await handleSaveConvertedScript();
         return;
       }
-      const reviewedScript = buildReviewedScript();
-      if (
-        credentialPreservingImportDraftRequiresSave(
-          result,
-          reviewedScript,
-          result?.secret_binding_requirements,
-        )
-      ) {
+
+      if (reusableSavedRecord && (Boolean(onImported) || requiresCredentialSave)) {
+        if (!onImported) {
+          showFeedback(
+            "Save this credential-preserving import before opening it in the Visual Editor.",
+            "error",
+          );
+          return;
+        }
+        let confirmedDiscardRequestDraft = false;
+        if (requestDraftDirtyRef.current) {
+          if (
+            typeof window !== "undefined" &&
+            !(await confirmAction(
+              "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+              {
+                title: "Discard unsaved request edits?",
+                confirmLabel: "Discard & open editor",
+                destructive: true,
+              },
+            ))
+          ) {
+            return;
+          }
+          confirmedDiscardRequestDraft = true;
+        }
+        if (!requestIsCurrent()) return;
+        const savedToOpen = reusableSavedRecord.script;
+        const otherStillDirty =
+          isSalesforceDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isSalesforceDraftStillDirty() || requestDraftDirtyRef.current;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onImported({ scripts: [savedToOpen] });
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+        return;
+      }
+
+      if (requiresCredentialSave) {
         if (!onImported) {
           showFeedback(
             "Save this credential-preserving import before opening it in the Visual Editor.",
@@ -2348,51 +3092,268 @@ export default function RecordingStudio({
         await handleSaveConvertedScript();
         return;
       }
-      const script = await prepareConvertedScript();
-      if (script) onEdit?.(script);
+
+      let confirmedDiscardRequestDraft = false;
+      if (requestDraftDirtyRef.current) {
+        if (
+          typeof window !== "undefined" &&
+          !(await confirmAction(
+            "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+            {
+              title: "Discard unsaved request edits?",
+              confirmLabel: "Discard & open editor",
+              destructive: true,
+            },
+          ))
+        ) {
+          return;
+        }
+        confirmedDiscardRequestDraft = true;
+      }
+      if (!requestIsCurrent()) return;
+      const prepared = await prepareConvertedScript(startDiscardEpoch);
+      if (prepared && requestIsCurrent()) {
+        const named = applyProxyNameToScript(prepared);
+        const otherStillDirty =
+          isSalesforceDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isSalesforceDraftStillDirty() || requestDraftDirtyRef.current;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onEdit?.(named);
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+      }
+    } catch (error: unknown) {
+      if (requestIsCurrent()) {
+        showFeedback(
+          error instanceof Error && error.message
+            ? error.message
+            : "Failed to prepare the script for the Visual Editor.",
+          "error",
+        );
+      }
     } finally {
-      setConvertedCredentialActionInProgress(false);
+      if (convertedCredentialActionTokenRef.current === actionToken) {
+        convertedCredentialActionInFlightRef.current = null;
+        if (studioActiveRef.current) {
+          setConvertedCredentialActionInProgress(false);
+        }
+      }
     }
   };
 
-  const handleSaveConvertedScript = async () => {
-    if (convertedSaveInFlightRef.current) return;
-    convertedSaveInFlightRef.current = true;
-    setConvertedSaveInProgress(true);
+  const handleSaveConvertedScript = async (options?: {
+    skipUnappliedPrompt?: boolean;
+  }) => {
+    if (convertedSaveInFlightRef.current || convertResultStale) return;
     const sourceGeneration = convertedReviewGenerationRef.current;
     const sourceRecorderScope = refreshScopeRef.current;
     const sourceProjectId = sourceRecorderScope.projectId;
+    const sourceMeta = convertedSourceMeta;
     const sourceRecordingSessionId =
       convertedSourceRecordingSessionIDRef.current || undefined;
+    const startDiscardEpoch = discardEpochRef.current;
     const requestIsCurrent = () =>
       studioActiveRef.current &&
+      discardEpochRef.current === startDiscardEpoch &&
       convertedReviewGenerationRef.current === sourceGeneration &&
-      refreshScopeRef.current === sourceRecorderScope;
+      refreshScopeRef.current === sourceRecorderScope &&
+      (sourceMeta === null ||
+        (sessionRevisionsRef.current[sourceMeta.sessionId] ?? 0) ===
+          sourceMeta.revision);
+
+    const currentResult = convertTask.value;
+    const currentReviewedScript = buildReviewedScript();
+    const requiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+      currentResult,
+      currentReviewedScript,
+      currentResult?.secret_binding_requirements,
+    );
+    const hasSavedCredConvertedNow = Boolean(
+      savedConvertedRecordRef.current &&
+        savedConvertedRecordRef.current.generation === sourceGeneration &&
+        requiresCredentialSave,
+    );
+    const candidateNamedConverted = currentReviewedScript
+      ? applyProxyNameToScript(currentReviewedScript)
+      : null;
+    const candidateConvertedFolderId =
+      candidateNamedConverted?.folder_id ?? folderId ?? null;
+    const retainedConvertedBeforePrepare = convertedBatchSaveOperationRef.current;
+    const matchingUncertainConverted =
+      retainedConvertedBeforePrepare &&
+      retainedConvertedBeforePrepare.uncertain &&
+      retainedConvertedBeforePrepare.generation === sourceGeneration &&
+      retainedConvertedBeforePrepare.projectId === sourceProjectId &&
+      retainedConvertedBeforePrepare.folderId === candidateConvertedFolderId &&
+      retainedConvertedBeforePrepare.recordingSessionId ===
+        sourceRecordingSessionId &&
+      retainedConvertedBeforePrepare.secretSignature ===
+        getConvertedSecretSignature() &&
+      candidateNamedConverted &&
+      retainedConvertedBeforePrepare.scriptName ===
+        candidateNamedConverted.name &&
+      retainedConvertedBeforePrepare.scripts?.length === 1
+        ? retainedConvertedBeforePrepare
+        : null;
+    const convertedIsExpired = Boolean(
+      !recorderImportStoredScript(currentResult) &&
+        importDraftExpiryStatus(currentResult?.import_draft_expires_at)?.expired,
+    );
+    const paramHandle = convertedParamReviewRef.current;
+    if (
+      !options?.skipUnappliedPrompt &&
+      !hasSavedCredConvertedNow &&
+      !(matchingUncertainConverted && convertedIsExpired) &&
+      paramHandle &&
+      paramHandle.userModified &&
+      paramHandle.unappliedCount > 0
+    ) {
+      setUnappliedParamPrompt({
+        target: "converted",
+        count: paramHandle.unappliedCount,
+        applying: false,
+        error: null,
+      });
+      return;
+    }
+
+    const currentEffectiveName = candidateNamedConverted
+      ? candidateNamedConverted.name
+      : proxyScriptNameRef.current.trim() ||
+        initialProxyScriptNameRef.current ||
+        selectedSessionNameRef.current ||
+        "Recorded Script";
+    const reusableSavedRecord =
+      savedConvertedRecordRef.current &&
+      savedConvertedRecordRef.current.generation === sourceGeneration &&
+      (requiresCredentialSave ||
+        savedConvertedRecordRef.current.name === currentEffectiveName) &&
+      (requiresCredentialSave ||
+        savedConvertedRecordRef.current.secretSignature === null ||
+        savedConvertedRecordRef.current.secretSignature ===
+          getConvertedSecretSignature())
+        ? savedConvertedRecordRef.current
+        : null;
+    if (reusableSavedRecord) {
+      const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+      const stillDirty =
+        isSalesforceDraftStillDirty() || hasUnsavedRequestDraft;
+      studioDirtyLiveRef.current = stillDirty;
+      if (!stillDirty) {
+        navigationGuardRunner.markClean("RecordingStudio");
+      }
+      const keepInReview =
+        !requestIsCurrent() ||
+        stillDirty ||
+        navigationGuardRunner.hasDirtyGuard();
+      onImported?.({
+        scripts: [reusableSavedRecord.script],
+        ...(keepInReview ? { stayInImportReview: true } : {}),
+      });
+      if (requestIsCurrent()) {
+        showFeedback(
+          `Script "${reusableSavedRecord.script.name}" is already in the script library${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
+        );
+      }
+      return;
+    }
+
+    if (!matchingUncertainConverted && convertedIsExpired) {
+      showFeedback(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+        "error",
+      );
+      return;
+    }
+
+    const saveToken = {};
+    convertedSaveInFlightRef.current = saveToken;
+    setConvertedSaveInProgress(true);
     try {
-      const hasSecretRequirements =
-        (convertTask.value?.secret_binding_requirements?.length || 0) > 0;
-      const script = await prepareConvertedScript();
-      if (!requestIsCurrent()) return;
-      if (!script) {
-        if (hasSecretRequirements) return;
-        const stored = recorderImportStoredScript(convertTask.value);
+      const allowExpiredRetry = matchingUncertainConverted !== null;
+      let script: ScriptDefinition;
+      let currentSecretSignature: string;
+      if (matchingUncertainConverted?.scripts?.[0]) {
+        script = matchingUncertainConverted.scripts[0];
+        currentSecretSignature = matchingUncertainConverted.secretSignature;
+      } else {
+        const hasSecretRequirements =
+          (convertTaskValueRef.current?.secret_binding_requirements?.length || 0) > 0;
+        const preparedScript = await prepareConvertedScript(
+          startDiscardEpoch,
+          allowExpiredRetry,
+        );
+        if (!requestIsCurrent()) return;
+        if (!preparedScript) {
+          if (hasSecretRequirements) return;
+          const stored = recorderImportStoredScript(convertTaskValueRef.current);
+          if (stored) {
+            const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+            const stillDirty =
+              isSalesforceDraftStillDirty() || hasUnsavedRequestDraft;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            const keepInReview =
+              !requestIsCurrent() ||
+              stillDirty ||
+              navigationGuardRunner.hasDirtyGuard();
+            onImported?.({
+              scripts: [stored],
+              ...(keepInReview ? { stayInImportReview: true } : {}),
+            });
+            showFeedback(
+              `Script "${stored.name}" is already in the script library${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
+            );
+          }
+          return;
+        }
+        script = applyProxyNameToScript(preparedScript);
+        const stored = recorderImportStoredScript(convertTaskValueRef.current);
         if (stored) {
-          onImported?.({ scripts: [stored] });
+          const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+          const stillDirty =
+            isSalesforceDraftStillDirty() || hasUnsavedRequestDraft;
+          studioDirtyLiveRef.current = stillDirty;
+          if (!stillDirty) {
+            navigationGuardRunner.markClean("RecordingStudio");
+          }
+          const keepInReview =
+            !requestIsCurrent() ||
+            stillDirty ||
+            navigationGuardRunner.hasDirtyGuard();
+          onImported?.({
+            scripts: [withFallbackPersistedScript(stored, script)],
+            ...(keepInReview ? { stayInImportReview: true } : {}),
+          });
           showFeedback(
-            `Script "${stored.name}" is already in the script library`,
+            `Script "${stored.name}" is already in the script library${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
+          );
+          return;
+        }
+        if (
+          !allowExpiredRetry &&
+          importDraftExpiryStatus(
+            convertTaskValueRef.current?.import_draft_expires_at,
+          )?.expired
+        ) {
+          throw new Error(
+            "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
           );
         }
-        return;
-      }
-      const stored = recorderImportStoredScript(convertTask.value);
-      if (stored) {
-        onImported?.({
-          scripts: [withFallbackPersistedScript(stored, script)],
-        });
-        showFeedback(
-          `Script "${stored.name}" is already in the script library`,
-        );
-        return;
+        currentSecretSignature = getConvertedSecretSignature();
       }
       if (!sourceRecordingSessionId) {
         throw new Error(
@@ -2401,58 +3362,126 @@ export default function RecordingStudio({
       }
       const destinationFolderId = script.folder_id ?? folderId ?? null;
       const retained = convertedBatchSaveOperationRef.current;
-      const operationId = retained &&
-        retained.generation === sourceGeneration &&
-        retained.projectId === sourceProjectId &&
-        retained.folderId === destinationFolderId &&
-        retained.recordingSessionId === sourceRecordingSessionId
-        ? retained.operationId
-        : `recording-proxy-import-${createReplaySessionId()}`;
-      convertedBatchSaveOperationRef.current = {
+      const reuseRetained = Boolean(
+        retained &&
+          retained.generation === sourceGeneration &&
+          retained.projectId === sourceProjectId &&
+          retained.folderId === destinationFolderId &&
+          retained.recordingSessionId === sourceRecordingSessionId &&
+          retained.secretSignature === currentSecretSignature &&
+          retained.scriptName === script.name,
+      );
+      const operationId =
+        reuseRetained && retained
+          ? retained.operationId
+          : `recording-proxy-import-${createReplaySessionId()}`;
+      const operation = {
         generation: sourceGeneration,
         projectId: sourceProjectId,
         folderId: destinationFolderId,
         recordingSessionId: sourceRecordingSessionId,
+        secretSignature: currentSecretSignature,
+        scriptName: script.name,
         operationId,
-      };
-      const response = await api.commitGenericImportBatch({
+        uncertain: reuseRetained && retained ? retained.uncertain : false,
         scripts: [script],
-        folder_id: destinationFolderId,
-        operation_id: operationId,
-        source_profile: "recorder",
-        source_recording_session_ids: [sourceRecordingSessionId],
-      });
+      };
+      convertedBatchSaveOperationRef.current = operation;
+      let response: Awaited<ReturnType<typeof api.commitGenericImportBatch>>;
+      try {
+        response = await api.commitGenericImportBatch({
+          scripts: [script],
+          folder_id: destinationFolderId,
+          operation_id: operationId,
+          source_profile: "recorder",
+          source_recording_session_ids: [sourceRecordingSessionId],
+        });
+      } catch (error) {
+        if (!requestIsCurrent()) {
+          throw error;
+        }
+        if (isDraftAttestationRejectedError(error)) {
+          if (convertedBatchSaveOperationRef.current === operation) {
+            convertedBatchSaveOperationRef.current = null;
+          }
+          if (studioActiveRef.current) setPendingProxyBatchSave(false);
+          throw new Error(
+            "The controller rejected this expired or invalid draft. Run conversion again before saving.",
+          );
+        }
+        if (!operation.uncertain && isPreClaimValidationError(error)) {
+          if (convertedBatchSaveOperationRef.current === operation) {
+            convertedBatchSaveOperationRef.current = null;
+          }
+          if (studioActiveRef.current) setPendingProxyBatchSave(false);
+          throw error;
+        }
+        operation.uncertain = true;
+        if (studioActiveRef.current) setPendingProxyBatchSave(true);
+        throw error;
+      }
       if (response.count !== 1 || response.scripts.length !== 1) {
+        if (requestIsCurrent()) {
+          operation.uncertain = true;
+          if (studioActiveRef.current) setPendingProxyBatchSave(true);
+        }
         throw new Error(
           "The atomic recording import save did not return the stored script. Retry the same save to reconcile its result.",
         );
       }
-      if (convertedBatchSaveOperationRef.current?.operationId === operationId) {
+      if (convertedBatchSaveOperationRef.current === operation) {
         convertedBatchSaveOperationRef.current = null;
+      }
+      if (studioActiveRef.current && requestIsCurrent()) {
+        setPendingProxyBatchSave(false);
       }
       const savedScript = response.scripts[0];
       const persistedScript = withFallbackPersistedScript(savedScript, script);
+      const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+      let stillDirty = false;
+      if (requestIsCurrent()) {
+        updateSavedConvertedGeneration(sourceGeneration);
+        updateSavedProxyScriptName(script.name);
+        updateSavedConvertedRecord({
+          generation: sourceGeneration,
+          name: script.name,
+          secretSignature: null,
+          script: persistedScript,
+        });
+        stillDirty =
+          isSalesforceDraftStillDirty() || hasUnsavedRequestDraft;
+        studioDirtyLiveRef.current = stillDirty;
+        if (!stillDirty) {
+          navigationGuardRunner.markClean("RecordingStudio");
+        }
+      }
+      const keepInReview =
+        !requestIsCurrent() ||
+        stillDirty ||
+        navigationGuardRunner.hasDirtyGuard();
       onImported?.({
         scripts: [persistedScript],
         ...(response.warnings?.length ? { warnings: response.warnings } : {}),
-        ...(!requestIsCurrent() ? { stayInImportReview: true } : {}),
+        ...(keepInReview ? { stayInImportReview: true } : {}),
       });
       if (!requestIsCurrent()) return;
       showFeedback(
-        `Script "${script.name}" created with ${convertTask.value?.correlations?.length || 0} correlations detected${importWarningsText(response.warnings)}`,
+        `Script "${script.name}" created with ${convertTask.value?.correlations?.length || 0} correlations detected${importWarningsText(response.warnings)}${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
       );
     } catch (e: any) {
       if (requestIsCurrent()) showFeedback(e.message, "error");
     } finally {
-      convertedSaveInFlightRef.current = false;
-      if (studioActiveRef.current) setConvertedSaveInProgress(false);
+      if (convertedSaveInFlightRef.current === saveToken) {
+        convertedSaveInFlightRef.current = null;
+        if (studioActiveRef.current) setConvertedSaveInProgress(false);
+      }
     }
   };
 
   const handleApplySalesforceSecretBindings = async (
     bindings: SecretBindingSelection[],
   ) => {
-    const result = salesforceTask.value;
+    const result = salesforceTaskValueRef.current;
     const script = result?.script || result?.scripts?.[0];
     if (!result || !script) return;
     const sourceGeneration = salesforceReviewGenerationRef.current;
@@ -2467,22 +3496,36 @@ export default function RecordingStudio({
       );
     }
     salesforcePreparedScriptRef.current = resolved.script;
-    salesforceTask.setValue({
+    updateSavedSalesforceRecord(null);
+    updateSavedSalesforceGeneration(null);
+    const nextScripts = result.scripts?.length
+      ? result.scripts.map((entry, index) =>
+          index === 0 ? resolved.script : entry,
+        )
+      : [resolved.script];
+    const nextSalesforce = {
       ...result,
       script: resolved.script,
-      scripts: result.scripts?.length
-        ? result.scripts.map((entry, index) =>
-            index === 0 ? resolved.script : entry,
-          )
-        : [resolved.script],
+      scripts: nextScripts,
       secret_binding_requirements: resolved.secret_binding_requirements,
-      import_draft_expires_at: resolved.import_draft_expires_at,
-    });
+      ...updatedSingleScriptDraftExpiry(
+        script,
+        resolved.script,
+        resolved.import_draft_expires_at,
+        nextScripts.length,
+      ),
+    };
+    salesforceTaskValueRef.current = nextSalesforce;
+    salesforceTask.setValue(nextSalesforce);
   };
 
   const handleSalesforceProjectSecretsConfigured = useCallback(
     (names: readonly string[]) => {
       if (names.length > 0) {
+        salesforceConfiguredSecretsSeqRef.current += 1;
+        setSalesforceConfiguredSecretsSeq(
+          salesforceConfiguredSecretsSeqRef.current,
+        );
         setSalesforceConfiguredCredentialReviewIdentity(
           salesforceCredentialReviewIdentity,
         );
@@ -2497,69 +3540,175 @@ export default function RecordingStudio({
     _selectedIds: string[],
     importDraftExpiresAt?: string,
   ) => {
-    const result = salesforceTask.value;
+    const result = salesforceTaskValueRef.current;
     if (!result) return;
+    const previousScript = result.script || result.scripts?.[0];
     advanceSalesforceReviewGeneration();
     salesforcePreparedScriptRef.current = null;
-    salesforceTask.setValue({
+    const nextScripts = result.scripts?.length
+      ? result.scripts.map((entry, index) =>
+          index === 0 ? parameterizedScript : entry,
+        )
+      : [parameterizedScript];
+    const nextSalesforce = {
       ...result,
       script: parameterizedScript,
-      scripts: result.scripts?.length
-        ? result.scripts.map((entry, index) =>
-            index === 0 ? parameterizedScript : entry,
-          )
-        : [parameterizedScript],
-      ...((result.scripts?.length ?? 1) <= 1
-        ? { import_draft_expires_at: importDraftExpiresAt }
-        : {}),
-    });
+      scripts: nextScripts,
+      ...updatedSingleScriptDraftExpiry(
+        previousScript,
+        parameterizedScript,
+        importDraftExpiresAt,
+        nextScripts.length,
+      ),
+    };
+    salesforceTaskValueRef.current = nextSalesforce;
+    salesforceTask.setValue(nextSalesforce);
   };
 
-  const prepareSalesforceScript =
-    async (): Promise<ScriptDefinition | null> => {
-      const result = salesforceTask.value;
-      const script = result?.script || result?.scripts?.[0];
-      if (!script) return null;
-      if ((result?.secret_binding_requirements?.length || 0) === 0)
-        return script;
-      const selectedBindingCount =
-        salesforcePreparedSecrets?.selectedBindingCount ??
-        result?.secret_binding_requirements?.filter(
-          requirementNeedsSecretBinding,
-        ).length ??
-        0;
-      const sourceGeneration = salesforceReviewGenerationRef.current;
-      const sourceRecorderScope = refreshScopeRef.current;
-      salesforcePreparedScriptRef.current = null;
-      const committed = await salesforceCredentialReviewRef.current?.commit();
-      if (
-        committed &&
-        selectedBindingCount === 0 &&
-        salesforceReviewGenerationRef.current === sourceGeneration &&
-        refreshScopeRef.current === sourceRecorderScope
-      ) {
-        return script;
-      }
-      return committed &&
-        salesforceReviewGenerationRef.current === sourceGeneration &&
-        refreshScopeRef.current === sourceRecorderScope
-        ? salesforcePreparedScriptRef.current
-        : null;
-    };
+  const prepareSalesforceScript = async (
+    startDiscardEpoch = discardEpochRef.current,
+    allowExpiredRetry = false,
+  ): Promise<ScriptDefinition | null> => {
+    const result = salesforceTaskValueRef.current;
+    const script = result?.script || result?.scripts?.[0];
+    if (!script) return null;
+    if (
+      !allowExpiredRetry &&
+      importDraftExpiryStatus(result?.import_draft_expires_at)?.expired
+    ) {
+      throw new Error(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+      );
+    }
+    const requirements = result?.secret_binding_requirements || [];
+    if (requirements.length === 0) return script;
+    const fallbackSelectedCount = requirements.filter(
+      requirementNeedsSecretBinding,
+    ).length;
+    const selectedBindingCount = activeSelectedSecretBindingCount(
+      requirements,
+      salesforcePreparedSecretsRef.current,
+      salesforceSecretDestStateRef.current,
+      fallbackSelectedCount,
+    );
+    if (allowExpiredRetry && selectedBindingCount === 0) {
+      return script;
+    }
+    if (importDraftExpiryStatus(result?.import_draft_expires_at)?.expired) {
+      throw new Error(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+      );
+    }
+    const sourceGeneration = salesforceReviewGenerationRef.current;
+    const sourceRecorderScope = refreshScopeRef.current;
+    salesforcePreparedScriptRef.current = null;
+    const committed = await salesforceCredentialReviewRef.current?.commit();
+    if (
+      committed &&
+      selectedBindingCount === 0 &&
+      discardEpochRef.current === startDiscardEpoch &&
+      salesforceReviewGenerationRef.current === sourceGeneration &&
+      refreshScopeRef.current === sourceRecorderScope
+    ) {
+      return script;
+    }
+    return committed &&
+      discardEpochRef.current === startDiscardEpoch &&
+      salesforceReviewGenerationRef.current === sourceGeneration &&
+      refreshScopeRef.current === sourceRecorderScope
+      ? salesforcePreparedScriptRef.current
+      : null;
+  };
 
   const handleEditSalesforceScript = async () => {
-    if (salesforceCredentialActionInProgress) return;
+    if (
+      salesforceCredentialActionInFlightRef.current !== null ||
+      salesforceCredentialActionInProgress ||
+      salesforceResultStale
+    ) {
+      return;
+    }
+    const actionToken = ++salesforceCredentialActionTokenRef.current;
+    salesforceCredentialActionInFlightRef.current = actionToken;
     setSalesforceCredentialActionInProgress(true);
+    const sourceGeneration = salesforceReviewGenerationRef.current;
+    const sourceRecorderScope = refreshScopeRef.current;
+    const sourceMeta = salesforceSourceMeta;
+    const startDiscardEpoch = discardEpochRef.current;
+    const requestIsCurrent = () =>
+      studioActiveRef.current &&
+      discardEpochRef.current === startDiscardEpoch &&
+      salesforceReviewGenerationRef.current === sourceGeneration &&
+      refreshScopeRef.current === sourceRecorderScope &&
+      (sourceMeta === null ||
+        (sessionRevisionsRef.current[sourceMeta.sessionId] ?? 0) ===
+          sourceMeta.revision);
     try {
       const result = salesforceTask.value;
       const reviewedScript = result?.script || result?.scripts?.[0];
-      if (
-        credentialPreservingImportDraftRequiresSave(
-          result,
-          reviewedScript,
-          result?.secret_binding_requirements,
-        )
-      ) {
+      const requiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+        result,
+        reviewedScript,
+        result?.secret_binding_requirements,
+      );
+      const reusableSalesforceRecord =
+        savedSalesforceRecordRef.current &&
+        savedSalesforceRecordRef.current.generation === sourceGeneration &&
+        (requiresCredentialSave ||
+          savedSalesforceRecordRef.current.secretSignature === null ||
+          savedSalesforceRecordRef.current.secretSignature ===
+            getSalesforceSecretSignature())
+          ? savedSalesforceRecordRef.current
+          : null;
+      if (reusableSalesforceRecord && (Boolean(onImported) || requiresCredentialSave)) {
+        if (!onImported) {
+          showFeedback(
+            "Save this credential-preserving import before opening it in the Visual Editor.",
+            "error",
+          );
+          return;
+        }
+        let confirmedDiscardRequestDraft = false;
+        if (requestDraftDirtyRef.current) {
+          if (
+            typeof window !== "undefined" &&
+            !(await confirmAction(
+              "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+              {
+                title: "Discard unsaved request edits?",
+                confirmLabel: "Discard & open editor",
+                destructive: true,
+              },
+            ))
+          ) {
+            return;
+          }
+          confirmedDiscardRequestDraft = true;
+        }
+        if (!requestIsCurrent()) return;
+        const savedToOpen = reusableSalesforceRecord.script;
+        const otherStillDirty =
+          isConvertedDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isConvertedDraftStillDirty() || requestDraftDirtyRef.current;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onImported({ scripts: [savedToOpen] });
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+        return;
+      }
+
+      if (requiresCredentialSave) {
         if (!onImported) {
           showFeedback(
             "Save this credential-preserving import before opening it in the Visual Editor.",
@@ -2570,74 +3719,383 @@ export default function RecordingStudio({
         await handleSaveSalesforceScript();
         return;
       }
-      const script = await prepareSalesforceScript();
-      if (script) onEdit?.(script);
+      let confirmedDiscardRequestDraft = false;
+      if (requestDraftDirtyRef.current) {
+        if (
+          typeof window !== "undefined" &&
+          !(await confirmAction(
+            "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+            {
+              title: "Discard unsaved request edits?",
+              confirmLabel: "Discard & open editor",
+              destructive: true,
+            },
+          ))
+        ) {
+          return;
+        }
+        confirmedDiscardRequestDraft = true;
+      }
+      if (!requestIsCurrent()) return;
+      const script = await prepareSalesforceScript(startDiscardEpoch);
+      if (script && requestIsCurrent()) {
+        const otherStillDirty =
+          isConvertedDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isConvertedDraftStillDirty() || requestDraftDirtyRef.current;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onEdit?.(script);
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+      }
+    } catch (error: unknown) {
+      if (requestIsCurrent()) {
+        showFeedback(
+          error instanceof Error && error.message
+            ? error.message
+            : "Failed to prepare the Salesforce draft for the Visual Editor.",
+          "error",
+        );
+      }
     } finally {
-      setSalesforceCredentialActionInProgress(false);
+      if (salesforceCredentialActionTokenRef.current === actionToken) {
+        salesforceCredentialActionInFlightRef.current = null;
+        if (studioActiveRef.current) {
+          setSalesforceCredentialActionInProgress(false);
+        }
+      }
     }
   };
 
-  const handleSaveSalesforceScript = async () => {
-    if (salesforceSaveInFlightRef.current) return;
-    salesforceSaveInFlightRef.current = true;
-    setSalesforceSaveInProgress(true);
+  const handleSaveSalesforceScript = async (options?: {
+    skipUnappliedPrompt?: boolean;
+  }) => {
+    if (salesforceSaveInFlightRef.current || salesforceResultStale) return;
     const sourceGeneration = salesforceReviewGenerationRef.current;
     const sourceRecorderScope = refreshScopeRef.current;
     const sourceProjectId = sourceRecorderScope.projectId;
+    const sourceMeta = salesforceSourceMeta;
+    const startDiscardEpoch = discardEpochRef.current;
     const requestIsCurrent = () =>
       studioActiveRef.current &&
+      discardEpochRef.current === startDiscardEpoch &&
       salesforceReviewGenerationRef.current === sourceGeneration &&
-      refreshScopeRef.current === sourceRecorderScope;
+      refreshScopeRef.current === sourceRecorderScope &&
+      (sourceMeta === null ||
+        (sessionRevisionsRef.current[sourceMeta.sessionId] ?? 0) ===
+          sourceMeta.revision);
+
+    const currentSalesforceResult = salesforceTask.value;
+    const currentSalesforceScript =
+      currentSalesforceResult?.script || currentSalesforceResult?.scripts?.[0];
+    const requiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+      currentSalesforceResult,
+      currentSalesforceScript,
+      currentSalesforceResult?.secret_binding_requirements,
+    );
+    const hasSavedCredSalesforceNow = Boolean(
+      savedSalesforceRecordRef.current &&
+        savedSalesforceRecordRef.current.generation === sourceGeneration &&
+        requiresCredentialSave,
+    );
+    const candidateSfFolderId =
+      currentSalesforceScript?.folder_id ?? folderId ?? null;
+    const retainedSfBeforePrepare = salesforceBatchSaveOperationRef.current;
+    const matchingUncertainSalesforce =
+      retainedSfBeforePrepare &&
+      retainedSfBeforePrepare.uncertain &&
+      retainedSfBeforePrepare.generation === sourceGeneration &&
+      retainedSfBeforePrepare.projectId === sourceProjectId &&
+      retainedSfBeforePrepare.folderId === candidateSfFolderId &&
+      retainedSfBeforePrepare.secretSignature ===
+        getSalesforceSecretSignature() &&
+      currentSalesforceScript &&
+      retainedSfBeforePrepare.scriptName === currentSalesforceScript.name &&
+      retainedSfBeforePrepare.scripts?.length === 1
+        ? retainedSfBeforePrepare
+        : null;
+    const salesforceIsExpired = Boolean(
+      importDraftExpiryStatus(currentSalesforceResult?.import_draft_expires_at)
+        ?.expired,
+    );
+    const paramHandle = salesforceParamReviewRef.current;
+    if (
+      !options?.skipUnappliedPrompt &&
+      !hasSavedCredSalesforceNow &&
+      !(matchingUncertainSalesforce && salesforceIsExpired) &&
+      paramHandle &&
+      paramHandle.userModified &&
+      paramHandle.unappliedCount > 0
+    ) {
+      setUnappliedParamPrompt({
+        target: "salesforce",
+        count: paramHandle.unappliedCount,
+        applying: false,
+        error: null,
+      });
+      return;
+    }
+
+    const reusableSalesforceRecord =
+      savedSalesforceRecordRef.current &&
+      savedSalesforceRecordRef.current.generation === sourceGeneration &&
+      (requiresCredentialSave ||
+        savedSalesforceRecordRef.current.secretSignature === null ||
+        savedSalesforceRecordRef.current.secretSignature ===
+          getSalesforceSecretSignature())
+        ? savedSalesforceRecordRef.current
+        : null;
+    if (reusableSalesforceRecord) {
+      const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+      const stillDirty =
+        isConvertedDraftStillDirty() || hasUnsavedRequestDraft;
+      studioDirtyLiveRef.current = stillDirty;
+      if (!stillDirty) {
+        navigationGuardRunner.markClean("RecordingStudio");
+      }
+      const keepInReview =
+        !requestIsCurrent() ||
+        stillDirty ||
+        navigationGuardRunner.hasDirtyGuard();
+      onImported?.({
+        scripts: [reusableSalesforceRecord.script],
+        ...(keepInReview ? { stayInImportReview: true } : {}),
+      });
+      if (requestIsCurrent()) {
+        showFeedback(
+          `Salesforce HTTP script "${reusableSalesforceRecord.script.name}" is already in the script library${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
+        );
+      }
+      return;
+    }
+
+    if (!matchingUncertainSalesforce && salesforceIsExpired) {
+      showFeedback(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+        "error",
+      );
+      return;
+    }
+
+    const saveToken = {};
+    salesforceSaveInFlightRef.current = saveToken;
+    setSalesforceSaveInProgress(true);
     try {
-      const script = await prepareSalesforceScript();
-      if (!script || !requestIsCurrent()) return;
+      const allowExpiredRetry = matchingUncertainSalesforce !== null;
+      let script: ScriptDefinition | null;
+      let currentSecretSignature: string;
+      if (matchingUncertainSalesforce?.scripts?.[0]) {
+        script = matchingUncertainSalesforce.scripts[0];
+        currentSecretSignature = matchingUncertainSalesforce.secretSignature;
+      } else {
+        script = await prepareSalesforceScript(
+          startDiscardEpoch,
+          allowExpiredRetry,
+        );
+        if (!script || !requestIsCurrent()) return;
+        if (
+          !allowExpiredRetry &&
+          importDraftExpiryStatus(
+            salesforceTaskValueRef.current?.import_draft_expires_at,
+          )?.expired
+        ) {
+          throw new Error(
+            "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+          );
+        }
+        currentSecretSignature = getSalesforceSecretSignature();
+      }
       // The Salesforce-analyzed draft is not a verbatim conversion of the
       // recording, so it can never pass the server's provenance attestation —
       // save it without claiming the recording session as its source. The
       // stable batch receipt makes a lost successful response safe to retry.
       const destinationFolderId = script.folder_id ?? folderId ?? null;
       const retained = salesforceBatchSaveOperationRef.current;
-      const operationId = retained &&
-        retained.generation === sourceGeneration &&
-        retained.projectId === sourceProjectId &&
-        retained.folderId === destinationFolderId
-        ? retained.operationId
-        : `recording-salesforce-import-${createReplaySessionId()}`;
-      salesforceBatchSaveOperationRef.current = {
+      const reuseRetained = Boolean(
+        retained &&
+          retained.generation === sourceGeneration &&
+          retained.projectId === sourceProjectId &&
+          retained.folderId === destinationFolderId &&
+          retained.secretSignature === currentSecretSignature &&
+          retained.scriptName === script.name,
+      );
+      const operationId =
+        reuseRetained && retained
+          ? retained.operationId
+          : `recording-salesforce-import-${createReplaySessionId()}`;
+      const operation = {
         generation: sourceGeneration,
         projectId: sourceProjectId,
         folderId: destinationFolderId,
+        secretSignature: currentSecretSignature,
+        scriptName: script.name,
         operationId,
-      };
-      const response = await api.commitGenericImportBatch({
+        uncertain: reuseRetained && retained ? retained.uncertain : false,
         scripts: [script],
-        folder_id: destinationFolderId,
-        operation_id: operationId,
-        source_profile: "salesforce",
-      });
+      };
+      salesforceBatchSaveOperationRef.current = operation;
+      let response: Awaited<ReturnType<typeof api.commitGenericImportBatch>>;
+      try {
+        response = await api.commitGenericImportBatch({
+          scripts: [script],
+          folder_id: destinationFolderId,
+          operation_id: operationId,
+          source_profile: "salesforce",
+        });
+      } catch (error) {
+        if (!requestIsCurrent()) {
+          throw error;
+        }
+        if (isDraftAttestationRejectedError(error)) {
+          if (salesforceBatchSaveOperationRef.current === operation) {
+            salesforceBatchSaveOperationRef.current = null;
+          }
+          if (studioActiveRef.current) setPendingSalesforceBatchSave(false);
+          throw new Error(
+            "The controller rejected this expired or invalid draft. Run conversion again before saving.",
+          );
+        }
+        if (!operation.uncertain && isPreClaimValidationError(error)) {
+          if (salesforceBatchSaveOperationRef.current === operation) {
+            salesforceBatchSaveOperationRef.current = null;
+          }
+          if (studioActiveRef.current) setPendingSalesforceBatchSave(false);
+          throw error;
+        }
+        operation.uncertain = true;
+        if (studioActiveRef.current) setPendingSalesforceBatchSave(true);
+        throw error;
+      }
       if (response.count !== 1 || response.scripts.length !== 1) {
+        if (requestIsCurrent()) {
+          operation.uncertain = true;
+          if (studioActiveRef.current) setPendingSalesforceBatchSave(true);
+        }
         throw new Error(
           "The atomic Salesforce import save did not return the stored script. Retry the same save to reconcile its result.",
         );
       }
-      if (salesforceBatchSaveOperationRef.current?.operationId === operationId) {
+      if (salesforceBatchSaveOperationRef.current === operation) {
         salesforceBatchSaveOperationRef.current = null;
       }
+      if (studioActiveRef.current && requestIsCurrent()) {
+        setPendingSalesforceBatchSave(false);
+      }
       const savedScript = response.scripts[0];
+      const persistedSalesforceScript = withFallbackPersistedScript(
+        savedScript,
+        script,
+      );
+      const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+      let stillDirty = false;
+      if (requestIsCurrent()) {
+        updateSavedSalesforceGeneration(sourceGeneration);
+        updateSavedSalesforceRecord({
+          generation: sourceGeneration,
+          secretSignature: null,
+          script: persistedSalesforceScript,
+        });
+        stillDirty =
+          isConvertedDraftStillDirty() || hasUnsavedRequestDraft;
+        studioDirtyLiveRef.current = stillDirty;
+        if (!stillDirty) {
+          navigationGuardRunner.markClean("RecordingStudio");
+        }
+      }
+      const keepInReview =
+        !requestIsCurrent() ||
+        stillDirty ||
+        navigationGuardRunner.hasDirtyGuard();
       onImported?.({
-        scripts: [withFallbackPersistedScript(savedScript, script)],
+        scripts: [persistedSalesforceScript],
         ...(response.warnings?.length ? { warnings: response.warnings } : {}),
-        ...(!requestIsCurrent() ? { stayInImportReview: true } : {}),
+        ...(keepInReview ? { stayInImportReview: true } : {}),
       });
       if (!requestIsCurrent()) return;
       showFeedback(
-        `Salesforce HTTP script "${script.name}" saved to the script library${importWarningsText(response.warnings)}`,
+        `Salesforce HTTP script "${script.name}" saved to the script library${importWarningsText(response.warnings)}${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
       );
     } catch (e: any) {
       if (requestIsCurrent()) showFeedback(e.message, "error");
     } finally {
-      salesforceSaveInFlightRef.current = false;
-      if (studioActiveRef.current) setSalesforceSaveInProgress(false);
+      if (salesforceSaveInFlightRef.current === saveToken) {
+        salesforceSaveInFlightRef.current = null;
+        if (studioActiveRef.current) setSalesforceSaveInProgress(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingPostParamSaveTarget) return;
+    const { target, discardEpoch } = pendingPostParamSaveTarget;
+    setPendingPostParamSaveTarget(null);
+    if (!studioActiveRef.current || discardEpochRef.current !== discardEpoch) {
+      return;
+    }
+    if (target === "converted") {
+      void handleSaveConvertedScript({ skipUnappliedPrompt: true });
+    } else {
+      void handleSaveSalesforceScript({ skipUnappliedPrompt: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingPostParamSaveTarget]);
+
+  const handleConfirmApplyUnappliedParam = async () => {
+    if (!unappliedParamPrompt || unappliedParamPrompt.applying) return;
+    const { target } = unappliedParamPrompt;
+    const startScope = refreshScopeRef.current;
+    const startDiscardEpoch = discardEpochRef.current;
+    const requestIsCurrent = () =>
+      studioActiveRef.current &&
+      refreshScopeRef.current === startScope &&
+      discardEpochRef.current === startDiscardEpoch;
+    setUnappliedParamPrompt((prev) =>
+      prev ? { ...prev, applying: true, error: null } : null,
+    );
+    const handle =
+      target === "converted"
+        ? convertedParamReviewRef.current
+        : salesforceParamReviewRef.current;
+    if (handle && handle.userModified && handle.unappliedCount > 0) {
+      const appliedOk = await handle.applySelected();
+      if (!requestIsCurrent()) return;
+      if (!appliedOk) {
+        setUnappliedParamPrompt((prev) =>
+          prev
+            ? {
+                ...prev,
+                applying: false,
+                error:
+                  "Selected parameterization changes could not be applied. Review the parameterization panel above and try again.",
+              }
+            : null,
+        );
+        return;
+      }
+    }
+    if (!requestIsCurrent()) return;
+    setUnappliedParamPrompt(null);
+    setPendingPostParamSaveTarget({ target, discardEpoch: startDiscardEpoch });
+  };
+
+  const handleSaveWithoutApplyingParam = () => {
+    if (!unappliedParamPrompt || unappliedParamPrompt.applying) return;
+    const { target } = unappliedParamPrompt;
+    setUnappliedParamPrompt(null);
+    if (target === "converted") {
+      void handleSaveConvertedScript({ skipUnappliedPrompt: true });
+    } else {
+      void handleSaveSalesforceScript({ skipUnappliedPrompt: true });
     }
   };
 
@@ -2826,6 +4284,321 @@ export default function RecordingStudio({
     agentDownload.managed && recordingAgentPlatform
       ? `${agentDownload.url}?platform=${encodeURIComponent(recordingAgentPlatform)}`
       : agentDownload.url;
+  const effectiveProxyScriptName =
+    proxyScriptName.trim() ||
+    initialProxyScriptName ||
+    convertedScript?.name ||
+    selectedSession?.name ||
+    "Recorded Script";
+  const hasSavedCredentialPreservingConverted = Boolean(
+    savedConvertedRecord &&
+      savedConvertedRecord.generation === convertedReviewGeneration &&
+      convertedRequiresCredentialPreservingSave,
+  );
+  const hasSavedCredentialPreservingSalesforce = Boolean(
+    savedSalesforceRecord &&
+      savedSalesforceRecord.generation === salesforceReviewGeneration &&
+      salesforceRequiresCredentialPreservingSave,
+  );
+  const currentConvertedSecretSignature = convertResult
+    ? buildSecretBindingSignature(
+        convertResult.secret_binding_requirements,
+        convertedPreparedSecrets,
+        convertedSecretDestState,
+        convertedConfiguredSecretsSeq,
+      )
+    : "none";
+  const convertedPostSaveSecretEdited = Boolean(
+    !hasSavedCredentialPreservingConverted &&
+      savedConvertedRecord &&
+      savedConvertedRecord.generation === convertedReviewGeneration &&
+      savedConvertedRecord.secretSignature !== null &&
+      savedConvertedRecord.secretSignature !== currentConvertedSecretSignature,
+  );
+  const currentSalesforceSecretSignature = salesforceResult
+    ? buildSecretBindingSignature(
+        salesforceResult.secret_binding_requirements,
+        salesforcePreparedSecrets,
+        salesforceSecretDestState,
+        salesforceConfiguredSecretsSeq,
+      )
+    : "none";
+  const salesforcePostSaveSecretEdited = Boolean(
+    !hasSavedCredentialPreservingSalesforce &&
+      savedSalesforceRecord &&
+      savedSalesforceRecord.generation === salesforceReviewGeneration &&
+      savedSalesforceRecord.secretSignature !== null &&
+      savedSalesforceRecord.secretSignature !== currentSalesforceSecretSignature,
+  );
+  const convertedNamedReviewScript = convertedReviewScript
+    ? applyProxyNameToScript(convertedReviewScript)
+    : null;
+  const convertedDestinationFolderId =
+    convertedNamedReviewScript?.folder_id ?? folderId ?? null;
+  const convertedRetainedBatch = convertedBatchSaveOperationRef.current;
+  const convertedUncertainRetryPending = Boolean(
+    pendingProxyBatchSave &&
+      !convertedStoredScript &&
+      convertedNamedReviewScript &&
+      convertedRetainedBatch &&
+      convertedRetainedBatch.uncertain &&
+      convertedRetainedBatch.generation === convertedReviewGeneration &&
+      convertedRetainedBatch.projectId === activeProject?.id &&
+      convertedRetainedBatch.folderId === convertedDestinationFolderId &&
+      convertedRetainedBatch.recordingSessionId ===
+        convertedSourceRecordingSessionIDRef.current &&
+      convertedRetainedBatch.secretSignature ===
+        currentConvertedSecretSignature &&
+      convertedRetainedBatch.scriptName === convertedNamedReviewScript.name &&
+      convertedRetainedBatch.scripts?.length === 1,
+  );
+  const salesforceDestinationFolderId =
+    salesforceScript?.folder_id ?? folderId ?? null;
+  const salesforceRetainedBatch = salesforceBatchSaveOperationRef.current;
+  const salesforceUncertainRetryPending = Boolean(
+    pendingSalesforceBatchSave &&
+      salesforceScript &&
+      salesforceRetainedBatch &&
+      salesforceRetainedBatch.uncertain &&
+      salesforceRetainedBatch.generation === salesforceReviewGeneration &&
+      salesforceRetainedBatch.projectId === activeProject?.id &&
+      salesforceRetainedBatch.folderId === salesforceDestinationFolderId &&
+      salesforceRetainedBatch.secretSignature ===
+        currentSalesforceSecretSignature &&
+      salesforceRetainedBatch.scriptName === salesforceScript.name &&
+      salesforceRetainedBatch.scripts?.length === 1,
+  );
+  useEffect(() => {
+    if (convertedPostSaveSecretEdited) {
+      updateSavedConvertedGeneration(null);
+      updateSavedConvertedRecord(null);
+    }
+  }, [
+    convertedPostSaveSecretEdited,
+    updateSavedConvertedGeneration,
+    updateSavedConvertedRecord,
+  ]);
+  useEffect(() => {
+    if (salesforcePostSaveSecretEdited) {
+      updateSavedSalesforceGeneration(null);
+      updateSavedSalesforceRecord(null);
+    }
+  }, [
+    salesforcePostSaveSecretEdited,
+    updateSavedSalesforceGeneration,
+    updateSavedSalesforceRecord,
+  ]);
+  const convertedResultUnsaved = Boolean(
+    convertResult &&
+      !convertedStoredScript &&
+      (savedConvertedGeneration !== convertedReviewGeneration ||
+        (!hasSavedCredentialPreservingConverted &&
+          savedProxyScriptName !== effectiveProxyScriptName) ||
+        convertedPostSaveSecretEdited),
+  );
+  const salesforceResultUnsaved = Boolean(
+    salesforceResult &&
+      (savedSalesforceGeneration !== salesforceReviewGeneration ||
+        salesforcePostSaveSecretEdited),
+  );
+  const studioHasUnsavedWork =
+    convertedResultUnsaved || salesforceResultUnsaved || requestDraftDirty;
+  studioDirtyLiveRef.current = studioHasUnsavedWork;
+  const discardStudioUnsavedWork = useCallback(() => {
+    discardEpochRef.current += 1;
+    convertedSaveInFlightRef.current = null;
+    salesforceSaveInFlightRef.current = null;
+    convertedCredentialActionTokenRef.current += 1;
+    convertedCredentialActionInFlightRef.current = null;
+    salesforceCredentialActionTokenRef.current += 1;
+    salesforceCredentialActionInFlightRef.current = null;
+    if (studioActiveRef.current) {
+      setConvertedSaveInProgress(false);
+      setSalesforceSaveInProgress(false);
+      setConvertedCredentialActionInProgress(false);
+      setSalesforceCredentialActionInProgress(false);
+    }
+    const currentConverted = convertTaskValueRef.current;
+    if (currentConverted && !recorderImportStoredScript(currentConverted)) {
+      const reviewScript = recorderImportReviewScript(currentConverted);
+      const currentCredSave = credentialPreservingImportDraftRequiresSave(
+        currentConverted,
+        reviewScript,
+        currentConverted.secret_binding_requirements,
+      );
+      const currentSavedCred = Boolean(
+        savedConvertedRecordRef.current &&
+          savedConvertedRecordRef.current.generation ===
+            convertedReviewGenerationRef.current &&
+          currentCredSave,
+      );
+      const currentPostSaveConvertedSecretEdited = Boolean(
+        !currentSavedCred &&
+          savedConvertedRecordRef.current &&
+          savedConvertedRecordRef.current.generation ===
+            convertedReviewGenerationRef.current &&
+          savedConvertedRecordRef.current.secretSignature !== null &&
+          savedConvertedRecordRef.current.secretSignature !==
+            getConvertedSecretSignature(),
+      );
+      const currentEffectiveName =
+        proxyScriptNameRef.current.trim() ||
+        initialProxyScriptNameRef.current ||
+        reviewScript?.name ||
+        selectedSessionNameRef.current ||
+        "Recorded Script";
+      if (
+        savedConvertedGenerationRef.current !==
+          convertedReviewGenerationRef.current ||
+        currentPostSaveConvertedSecretEdited
+      ) {
+        advanceConvertedReviewGeneration();
+        setConvertedParamResetEpoch((c) => c + 1);
+        setConvertedParameterizationApplying(false);
+        resetConvertTask();
+        setProxyScriptName("");
+        setInitialProxyScriptName("");
+        setConvertedSourceMeta(null);
+        updateSavedConvertedGeneration(null);
+        updateSavedProxyScriptName(null);
+        updateSavedConvertedRecord(null);
+        convertedPreparedScriptRef.current = null;
+        convertedSourceRecordingSessionIDRef.current = null;
+        convertedBatchSaveOperationRef.current = null;
+        setPendingProxyBatchSave(false);
+        handleConvertedPreparedSecretsChange(null);
+        handleConvertedSecretDestStateChange({});
+        convertedConfiguredSecretsSeqRef.current = 0;
+        setConvertedConfiguredSecretsSeq(0);
+        sourceSecretSessions.clear("converted");
+      } else {
+        if (convertedParamReviewRef.current?.userModified) {
+          setConvertedParamResetEpoch((c) => c + 1);
+        }
+        if (
+          !currentSavedCred &&
+          savedProxyScriptNameRef.current !== null &&
+          savedProxyScriptNameRef.current !== currentEffectiveName
+        ) {
+          setProxyScriptName(savedProxyScriptNameRef.current);
+          convertedBatchSaveOperationRef.current = null;
+          setPendingProxyBatchSave(false);
+        }
+      }
+    }
+    const currentSalesforce = salesforceTaskValueRef.current;
+    if (currentSalesforce) {
+      const currentCredSave = credentialPreservingImportDraftRequiresSave(
+        currentSalesforce,
+        currentSalesforce.script || currentSalesforce.scripts?.[0],
+        currentSalesforce.secret_binding_requirements,
+      );
+      const currentSavedCred = Boolean(
+        savedSalesforceRecordRef.current &&
+          savedSalesforceRecordRef.current.generation ===
+            salesforceReviewGenerationRef.current &&
+          currentCredSave,
+      );
+      const currentPostSaveSalesforceSecretEdited = Boolean(
+        !currentSavedCred &&
+          savedSalesforceRecordRef.current &&
+          savedSalesforceRecordRef.current.generation ===
+            salesforceReviewGenerationRef.current &&
+          savedSalesforceRecordRef.current.secretSignature !== null &&
+          savedSalesforceRecordRef.current.secretSignature !==
+            getSalesforceSecretSignature(),
+      );
+      if (
+        savedSalesforceGenerationRef.current !==
+          salesforceReviewGenerationRef.current ||
+        currentPostSaveSalesforceSecretEdited
+      ) {
+        advanceSalesforceReviewGeneration();
+        setSalesforceParamResetEpoch((c) => c + 1);
+        setSalesforceParameterizationApplying(false);
+        resetSalesforceTask();
+        setSalesforceSourceMeta(null);
+        updateSavedSalesforceGeneration(null);
+        updateSavedSalesforceRecord(null);
+        salesforcePreparedScriptRef.current = null;
+        salesforceBatchSaveOperationRef.current = null;
+        setPendingSalesforceBatchSave(false);
+        handleSalesforcePreparedSecretsChange(null);
+        handleSalesforceSecretDestStateChange({});
+        salesforceConfiguredSecretsSeqRef.current = 0;
+        setSalesforceConfiguredSecretsSeq(0);
+        sourceSecretSessions.clear("salesforce");
+      } else if (salesforceParamReviewRef.current?.userModified) {
+        setSalesforceParamResetEpoch((c) => c + 1);
+      }
+    }
+    resetSelectedRequestDraft();
+    setUnappliedParamPrompt(null);
+    setPendingPostParamSaveTarget(null);
+    studioDirtyLiveRef.current = false;
+  }, [
+    advanceConvertedReviewGeneration,
+    advanceSalesforceReviewGeneration,
+    handleConvertedPreparedSecretsChange,
+    handleConvertedSecretDestStateChange,
+    handleSalesforcePreparedSecretsChange,
+    handleSalesforceSecretDestStateChange,
+    resetConvertTask,
+    resetSalesforceTask,
+    resetSelectedRequestDraft,
+    sourceSecretSessions,
+    updateSavedConvertedGeneration,
+    updateSavedConvertedRecord,
+    updateSavedProxyScriptName,
+    updateSavedSalesforceGeneration,
+    updateSavedSalesforceRecord,
+  ]);
+  useUnsavedWorkGuard(
+    "RecordingStudio",
+    "Recording review",
+    studioHasUnsavedWork,
+    discardStudioUnsavedWork,
+    () => studioDirtyLiveRef.current,
+  );
+
+  const finishLeavingStudio = () => {
+    discardEpochRef.current += 1;
+    studioDirtyLiveRef.current = false;
+    navigationGuardRunner.markClean("RecordingStudio");
+    studioActiveRef.current = false;
+    advanceConvertedReviewGeneration();
+    advanceSalesforceReviewGeneration();
+    sourceSecretSessions.clear();
+    onClose?.();
+  };
+
+  const handleBack = () => {
+    if (!onClose) return;
+    const hadDirtyGuard = navigationGuardRunner.hasDirtyGuard();
+    const confirmActiveProxyOrLeave = () => {
+      if (activeSessionRef.current) {
+        void confirmAction(
+          "A proxy recording is still running on the controller. Leave Recording Studio and keep it running?",
+          { title: "Leave Recording Studio?", confirmLabel: "Leave" },
+        ).then((confirmed) => {
+          if (confirmed) finishLeavingStudio();
+        });
+        return;
+      }
+      finishLeavingStudio();
+    };
+    navigationGuardRunner.runGuarded(() => {
+      if (hadDirtyGuard) {
+        if (navigationGuardRunner.afterPromptClose) {
+          navigationGuardRunner.afterPromptClose(confirmActiveProxyOrLeave);
+        } else {
+          void Promise.resolve().then(confirmActiveProxyOrLeave);
+        }
+        return;
+      }
+      confirmActiveProxyOrLeave();
+    });
+  };
 
   return (
     <div className="page recording-studio">
@@ -2840,14 +4613,7 @@ export default function RecordingStudio({
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => {
-              studioActiveRef.current = false;
-              convertedReviewGenerationRef.current += 1;
-              salesforceReviewGenerationRef.current += 1;
-              void convertedCredentialReviewRef.current?.discardSourceSession();
-              void salesforceCredentialReviewRef.current?.discardSourceSession();
-              onClose();
-            }}
+            onClick={handleBack}
           >
             Back
           </button>
@@ -2941,10 +4707,21 @@ export default function RecordingStudio({
                 className="rec-bridge-panel"
                 data-testid="browser-recorder-bridge-panel"
               >
-                <div className="rec-browser-unavailable-title">
-                  {browserInstallOffered
-                    ? "Or record from your workstation"
-                    : "Record from your workstation"}
+                <div className="rec-bridge-panel-header">
+                  <div className="rec-browser-unavailable-title">
+                    {browserInstallOffered
+                      ? "Or record from your workstation"
+                      : "Record from your workstation"}
+                  </div>
+                  {browserAvailability.available && deviceAgentSetup && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setDeviceAgentSetup(false)}
+                    >
+                      Back to local browser recording
+                    </button>
+                  )}
                 </div>
                 <p className="rec-bridge-lead">
                   {api.browserRecorderBridge
@@ -3355,7 +5132,10 @@ export default function RecordingStudio({
                     <input
                       type="checkbox"
                       checked={scrubSensitive}
-                      onChange={(e) => setScrubSensitive(e.target.checked)}
+                      onChange={(e) => {
+                        userChangedScrubRef.current = true;
+                        setScrubSensitive(e.target.checked);
+                      }}
                     />
                     <span>Scrub sensitive credentials and headers</span>
                   </label>
@@ -3469,18 +5249,27 @@ export default function RecordingStudio({
           )}
 
         </div>
-        {recordingMode === 'browser' && (api.browserRecorderBridge ? (
-          <DeviceCapturePanel
-            connection={api.browserRecorderBridge}
-            projectId={activeProject?.id}
-            folderId={folderId}
-            commitGenericImportBatch={api.commitGenericImportBatch}
-            onImported={onImported}
-            recordingProfile={recordingProfile}
-            scrubSensitive={scrubSensitive}
-          />
+        {api.browserRecorderBridge ? (
+          <div
+            data-testid="device-capture-slot"
+            hidden={recordingMode !== 'browser'}
+          >
+            <DeviceCapturePanel
+              connection={api.browserRecorderBridge}
+              projectId={activeProject?.id}
+              folderId={folderId}
+              commitGenericImportBatch={api.commitGenericImportBatch}
+              onImported={onImported}
+              recordingProfile={recordingProfile}
+              scrubSensitive={scrubSensitive}
+            />
+          </div>
         ) : browserAvailability && (
-          <div className="rec-controls-card rec-device-capture" data-testid="device-capture-setup">
+          <div
+            className="rec-controls-card rec-device-capture"
+            data-testid="device-capture-setup"
+            hidden={recordingMode !== 'browser'}
+          >
             <div className="rec-option-heading">
               <h3 className="rec-section-title">Capture a phone or tablet</h3>
               <p>
@@ -3496,7 +5285,7 @@ export default function RecordingStudio({
               <p className="rec-hint">Follow the Recording Agent steps above, then click Connect.</p>
             )}
           </div>
-        ))}
+        )}
 
         <div
           className="rec-controls-card rec-proxy-recorder-option"
@@ -3955,7 +5744,10 @@ export default function RecordingStudio({
                   <input
                     type="checkbox"
                     checked={captureCookies}
-                    onChange={(e) => setCaptureCookies(e.target.checked)}
+                    onChange={(e) => {
+                      userChangedCaptureCookiesRef.current = true;
+                      setCaptureCookies(e.target.checked);
+                    }}
                   />
                   <span>Capture cookies (may include secrets)</span>
                 </label>
@@ -3963,7 +5755,10 @@ export default function RecordingStudio({
                   <input
                     type="checkbox"
                     checked={scrubSensitive}
-                    onChange={(e) => setScrubSensitive(e.target.checked)}
+                    onChange={(e) => {
+                      userChangedScrubRef.current = true;
+                      setScrubSensitive(e.target.checked);
+                    }}
                   />
                   <span>Scrub sensitive credentials and headers</span>
                 </label>
@@ -4139,14 +5934,35 @@ export default function RecordingStudio({
               <input
                 type="checkbox"
                 checked={parameterizeInputs}
+                disabled={
+                  converting ||
+                  convertedSaveInProgress ||
+                  convertedCredentialActionInProgress ||
+                  convertedParameterizationApplying
+                }
                 onChange={(e) => {
                   sourceSecretSessions.clear("converted");
                   advanceConvertedReviewGeneration();
+                  convertedCredentialActionTokenRef.current += 1;
+                  convertedCredentialActionInFlightRef.current = null;
+                  setConvertedCredentialActionInProgress(false);
+                  setConvertedParamResetEpoch((c) => c + 1);
+                  setConvertedParameterizationApplying(false);
                   resetConvertTask();
+                  setProxyScriptName("");
+                  setInitialProxyScriptName("");
+                  setConvertedSourceMeta(null);
+                  updateSavedConvertedGeneration(null);
+                  updateSavedProxyScriptName(null);
+                  updateSavedConvertedRecord(null);
                   convertedPreparedScriptRef.current = null;
                   convertedSourceRecordingSessionIDRef.current = null;
                   convertedBatchSaveOperationRef.current = null;
-                  setConvertedPreparedSecrets(null);
+                  setPendingProxyBatchSave(false);
+                  handleConvertedPreparedSecretsChange(null);
+                  handleConvertedSecretDestStateChange({});
+                  convertedConfiguredSecretsSeqRef.current = 0;
+                  setConvertedConfiguredSecretsSeq(0);
                   setParameterizeInputs(e.target.checked);
                 }}
               />
@@ -4280,7 +6096,12 @@ export default function RecordingStudio({
                         e.stopPropagation();
                         handleConvert(recording.session);
                       }}
-                      disabled={converting}
+                      disabled={
+                        converting ||
+                        convertedSaveInProgress ||
+                        convertedCredentialActionInProgress ||
+                        convertedParameterizationApplying
+                      }
                     >
                       {converting ? "Converting…" : "Convert to script"}
                     </button>
@@ -4292,7 +6113,12 @@ export default function RecordingStudio({
                           e.stopPropagation();
                           handleReviewSalesforceSession(recording.session);
                         }}
-                        disabled={reviewingSalesforce}
+                        disabled={
+                          reviewingSalesforce ||
+                          salesforceSaveInProgress ||
+                          salesforceCredentialActionInProgress ||
+                          salesforceParameterizationApplying
+                        }
                       >
                         {reviewingSalesforce
                           ? "Reviewing…"
@@ -4544,6 +6370,53 @@ export default function RecordingStudio({
       {convertResult && convertedScript && (
         <div className="rec-convert-result" ref={convertResultRef}>
           <h3 className="rec-section-title">Review the converted script</h3>
+          {convertResultStale && convertedSourceMeta && (
+            <div className="rec-feedback" role="status" data-testid="proxy-conversion-stale">
+              Recorded requests changed since this conversion. Refresh conversion before saving.{" "}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={
+                  converting ||
+                  convertedSaveInProgress ||
+                  convertedCredentialActionInProgress ||
+                  convertedParameterizationApplying
+                }
+                onClick={() => handleConvert(resolveSessionForRefresh(convertedSourceMeta))}
+              >
+                Refresh conversion
+              </button>
+            </div>
+          )}
+          <div className="rec-form-row">
+            <label className="rec-label" htmlFor="rec-proxy-script-name">
+              Script name
+            </label>
+            <input
+              id="rec-proxy-script-name"
+              className="rec-input"
+              value={proxyScriptName}
+              onChange={(e) => setProxyScriptName(e.target.value)}
+              disabled={
+                convertedSaveInProgress ||
+                convertedCredentialActionInProgress ||
+                convertedParameterizationApplying ||
+                pendingProxyBatchSave ||
+                hasSavedCredentialPreservingConverted
+              }
+              placeholder="e.g. Login & Checkout Flow"
+            />
+          </div>
+          {pendingProxyBatchSave && !convertedSaveInProgress ? (
+            <p className="rec-hint" data-testid="proxy-script-name-locked-note">
+              A previous save has not been confirmed. Retry saving before renaming, or convert to script again to start a new draft.
+            </p>
+          ) : hasSavedCredentialPreservingConverted &&
+            !convertedSaveInProgress ? (
+            <p className="rec-hint" data-testid="proxy-script-name-locked-note">
+              Saved — open in Visual Editor to rename or edit, or convert to script again for a new draft.
+            </p>
+          ) : null}
           {!destinationInBrowserPanel && destinationControl}
           {convertedSecretRequirements.length > 0 && (
             <SecretBindingReview
@@ -4559,13 +6432,25 @@ export default function RecordingStudio({
                 convertResult.source_secret_migration_allowed
               }
               disabled={
+                Boolean(convertedImportDraftExpiry?.expired) ||
                 convertedSaveInProgress ||
                 convertedCredentialActionInProgress ||
-                convertedParameterizationApplying
+                convertedParameterizationApplying ||
+                hasSavedCredentialPreservingConverted
               }
               onApply={handleApplyConvertedSecretBindings}
-              onPreparedChange={setConvertedPreparedSecrets}
+              onPreparedChange={handleConvertedPreparedSecretsChange}
+              onRequirementDestinationStateChange={
+                handleConvertedSecretDestStateChange
+              }
               onProjectSecretsConfigured={handleConvertedProjectSecretsConfigured}
+              onSourceSessionSettled={(settledSessionId) => {
+                sourceSecretSessions.settle(
+                  "converted",
+                  activeProject?.id,
+                  settledSessionId,
+                );
+              }}
             />
           )}
           {convertedProjectSecretsConfiguredForReview && (
@@ -4578,11 +6463,16 @@ export default function RecordingStudio({
             (convertResult.parameterization.suggestions?.length || 0) > 0 &&
             convertedReviewScript && (
               <ParameterizationReview
+                ref={convertedParamReviewRef}
                 parameterization={convertResult.parameterization}
                 script={convertedReviewScript}
-                reviewGeneration={`${convertedReviewGeneration}:${activeProject?.id || ""}`}
+                reviewGeneration={`${convertedParamResetEpoch}:${convertedReviewGeneration}:${activeProject?.id || ""}`}
                 disabled={
-                  convertedSaveInProgress || convertedCredentialActionInProgress
+                  Boolean(convertedImportDraftExpiry?.expired) ||
+                  convertedSaveInProgress ||
+                  convertedCredentialActionInProgress ||
+                  convertedParameterizationApplying ||
+                  hasSavedCredentialPreservingConverted
                 }
                 onApplyingChange={setConvertedParameterizationApplying}
                 onApplied={handleApplyConvertedParameterization}
@@ -4591,7 +6481,7 @@ export default function RecordingStudio({
           <div className="rec-result-summary">
             <div className="rec-result-item">
               <span className="rec-result-label">Script</span>
-              <span className="rec-result-value">{convertedScript.name}</span>
+              <span className="rec-result-value">{effectiveProxyScriptName}</span>
             </div>
             <div className="rec-result-item">
               <span className="rec-result-label">Protocol</span>
@@ -4675,8 +6565,11 @@ export default function RecordingStudio({
                 void handleSaveConvertedScript();
               }}
               disabled={
-                convertedImportDraftExpiry?.expired ||
-                !convertedCredentialsValid ||
+                convertResultStale ||
+                (!hasSavedCredentialPreservingConverted &&
+                  ((!convertedUncertainRetryPending &&
+                    Boolean(convertedImportDraftExpiry?.expired)) ||
+                    !convertedCredentialsValid)) ||
                 convertedSaveInProgress ||
                 convertedCredentialActionInProgress ||
                 convertedParameterizationApplying
@@ -4692,9 +6585,11 @@ export default function RecordingStudio({
                   void handleEditConvertedScript();
                 }}
                 disabled={
-                  convertedImportDraftExpiry?.expired ||
+                  convertResultStale ||
                   !convertedReviewScript ||
-                  !convertedCredentialsValid ||
+                  (!hasSavedCredentialPreservingConverted &&
+                    (convertedImportDraftExpiry?.expired ||
+                      !convertedCredentialsValid)) ||
                   convertedSaveInProgress ||
                   convertedCredentialActionInProgress ||
                   convertedParameterizationApplying
@@ -4790,6 +6685,28 @@ export default function RecordingStudio({
       {salesforceResult && salesforceScript && (
         <div className="rec-convert-result">
           <h3 className="rec-section-title">Salesforce HTTP draft</h3>
+          {salesforceResultStale && salesforceSourceMeta && (
+            <div className="rec-feedback" role="status" data-testid="salesforce-conversion-stale">
+              Recorded requests changed since this conversion. Refresh conversion before saving.{" "}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={
+                  reviewingSalesforce ||
+                  salesforceSaveInProgress ||
+                  salesforceCredentialActionInProgress ||
+                  salesforceParameterizationApplying
+                }
+                onClick={() => {
+                  void handleReviewSalesforceSession(
+                    resolveSessionForRefresh(salesforceSourceMeta),
+                  );
+                }}
+              >
+                Refresh conversion
+              </button>
+            </div>
+          )}
           {salesforceSecretRequirements.length > 0 && (
             <SecretBindingReview
               ref={salesforceCredentialReviewRef}
@@ -4804,13 +6721,25 @@ export default function RecordingStudio({
                 salesforceResult.source_secret_migration_allowed
               }
               disabled={
+                Boolean(salesforceImportDraftExpiry?.expired) ||
                 salesforceSaveInProgress ||
                 salesforceCredentialActionInProgress ||
-                salesforceParameterizationApplying
+                salesforceParameterizationApplying ||
+                hasSavedCredentialPreservingSalesforce
               }
               onApply={handleApplySalesforceSecretBindings}
-              onPreparedChange={setSalesforcePreparedSecrets}
+              onPreparedChange={handleSalesforcePreparedSecretsChange}
+              onRequirementDestinationStateChange={
+                handleSalesforceSecretDestStateChange
+              }
               onProjectSecretsConfigured={handleSalesforceProjectSecretsConfigured}
+              onSourceSessionSettled={(settledSessionId) => {
+                sourceSecretSessions.settle(
+                  "salesforce",
+                  activeProject?.id,
+                  settledSessionId,
+                );
+              }}
             />
           )}
           {salesforceProjectSecretsConfiguredForReview && (
@@ -4823,12 +6752,16 @@ export default function RecordingStudio({
             (salesforceResult.parameterization.suggestions?.length || 0) >
               0 && (
               <ParameterizationReview
+                ref={salesforceParamReviewRef}
                 parameterization={salesforceResult.parameterization}
                 script={salesforceScript}
-                reviewGeneration={`${salesforceReviewGeneration}:${activeProject?.id || ""}`}
+                reviewGeneration={`${salesforceParamResetEpoch}:${salesforceReviewGeneration}:${activeProject?.id || ""}`}
                 disabled={
+                  Boolean(salesforceImportDraftExpiry?.expired) ||
                   salesforceSaveInProgress ||
-                  salesforceCredentialActionInProgress
+                  salesforceCredentialActionInProgress ||
+                  salesforceParameterizationApplying ||
+                  hasSavedCredentialPreservingSalesforce
                 }
                 onApplyingChange={setSalesforceParameterizationApplying}
                 onApplied={handleApplySalesforceParameterization}
@@ -4864,8 +6797,11 @@ export default function RecordingStudio({
                 void handleSaveSalesforceScript();
               }}
               disabled={
-                salesforceImportDraftExpiry?.expired ||
-                !salesforceCredentialsValid ||
+                salesforceResultStale ||
+                (!hasSavedCredentialPreservingSalesforce &&
+                  ((!salesforceUncertainRetryPending &&
+                    Boolean(salesforceImportDraftExpiry?.expired)) ||
+                    !salesforceCredentialsValid)) ||
                 salesforceSaveInProgress ||
                 salesforceCredentialActionInProgress ||
                 salesforceParameterizationApplying
@@ -4881,8 +6817,10 @@ export default function RecordingStudio({
                   void handleEditSalesforceScript();
                 }}
                 disabled={
-                  salesforceImportDraftExpiry?.expired ||
-                  !salesforceCredentialsValid ||
+                  salesforceResultStale ||
+                  (!hasSavedCredentialPreservingSalesforce &&
+                    (salesforceImportDraftExpiry?.expired ||
+                      !salesforceCredentialsValid)) ||
                   salesforceSaveInProgress ||
                   salesforceCredentialActionInProgress ||
                   salesforceParameterizationApplying
@@ -4914,6 +6852,18 @@ export default function RecordingStudio({
             </div>
           )}
         </div>
+      )}
+      {unappliedParamPrompt && (
+        <UnappliedParameterizationModal
+          count={unappliedParamPrompt.count}
+          applying={unappliedParamPrompt.applying}
+          error={unappliedParamPrompt.error}
+          onApplyChanges={() => {
+            void handleConfirmApplyUnappliedParam();
+          }}
+          onSaveWithoutApplying={handleSaveWithoutApplyingParam}
+          onCancel={() => setUnappliedParamPrompt(null)}
+        />
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { API_ORIGIN, ApiError } from '../hooks/apiClient'
+import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import type { BrowserRecorderBridgeConnection } from '../hooks/api/browserRecorderBridge'
 import {
   attestDeviceCaptureImport,
@@ -19,6 +20,7 @@ import { RECORDING_REVIEW_STEP_LIMIT, recordedScriptSteps } from './recordingRev
 import { createReplaySessionId } from './scriptEditorUtils'
 import { requirementsPreserveDestinationValues } from './secretBindingUtils'
 import { importWarningsText } from './importSaveWarnings'
+import type { ImportedSaveResult } from './useScriptsAuthoringState'
 
 // How often a running capture's counts refresh.
 export const DEVICE_CAPTURE_POLL_MS = 2000
@@ -28,7 +30,7 @@ interface DeviceCapturePanelProps {
   projectId?: string
   folderId?: string | null
   commitGenericImportBatch: (payload: CommitGenericImportBatchRequest) => Promise<CommitGenericImportBatchResponse>
-  onImported?: (result: { scripts: StoredScript[]; warnings?: string[] }) => void
+  onImported?: (result: ImportedSaveResult) => void
   // The recording profile selected in Recording Studio: the agent has no
   // project store, so the capture takes it along.
   recordingProfile?: RecordingProfile
@@ -75,6 +77,7 @@ export default function DeviceCapturePanel({
   scrubSensitive,
 }: DeviceCapturePanelProps) {
   const api = useMemo(() => deviceCaptureApi(connection), [connection])
+  const navigationGuardRunner = useNavigationGuardRunner()
   const [interfaces, setInterfaces] = useState<DeviceCaptureInterface[]>([])
   const [capture, setCapture] = useState<DeviceCapture | null>(null)
   const [address, setAddress] = useState('')
@@ -93,6 +96,22 @@ export default function DeviceCapturePanel({
   const [pendingSave, setPendingSave] = useState<DeviceCaptureSaveOperation | null>(null)
   const [needsConversion, setNeedsConversion] = useState(false)
   const busyRef = useRef(false)
+  const reviewGenerationRef = useRef(0)
+  const previewScripts = preview?.scripts?.length ? preview.scripts : preview?.script ? [preview.script] : []
+  const deviceHasUnsavedWork = (previewScripts.length > 0 && !saved) || pendingSave !== null
+  const deviceDirtyLiveRef = useRef(deviceHasUnsavedWork)
+  deviceDirtyLiveRef.current = deviceHasUnsavedWork
+  const discardDeviceUnsavedWork = useCallback(() => {
+    reviewGenerationRef.current += 1
+    saveOperation.current = null
+    setPendingSave(null)
+    setPreview(null)
+    setSaved(null)
+    setNeedsConversion(false)
+    setMessage(null)
+    deviceDirtyLiveRef.current = false
+  }, [])
+  useUnsavedWorkGuard('DeviceCapturePanel', 'Device capture review', deviceHasUnsavedWork, discardDeviceUnsavedWork, () => deviceDirtyLiveRef.current)
   const scope = JSON.stringify([projectId, connection.origin, connection.session_id, connection.token])
   const saveScope = JSON.stringify([projectId, API_ORIGIN])
   const saveScopeRef = useRef(saveScope)
@@ -104,6 +123,7 @@ export default function DeviceCapturePanel({
     if (previousScope.current === scope) return
     previousScope.current = scope
     if (!saveOperation.current) {
+      reviewGenerationRef.current += 1
       setPreview(null)
       setSaved(null)
       setNeedsConversion(false)
@@ -208,8 +228,16 @@ export default function DeviceCapturePanel({
     if (!capture) return
     if (saveOperation.current) throw new Error('Retry the pending save before converting again')
     const startedScope = scopeRef.current
-    const converted = await api.previewConversion(capture.session_id, capture.name)
-    if (scopeRef.current !== startedScope) return
+    const startedGeneration = reviewGenerationRef.current
+    const isCurrent = () => scopeRef.current === startedScope && reviewGenerationRef.current === startedGeneration
+    let converted: RecorderImportResult
+    try {
+      converted = await api.previewConversion(capture.session_id, capture.name)
+    } catch (error) {
+      if (!isCurrent()) return
+      throw error
+    }
+    if (!isCurrent()) return
     setSaved(null)
     setPreview(converted)
     setNeedsConversion(false)
@@ -218,6 +246,8 @@ export default function DeviceCapturePanel({
   const save = () => run(async () => {
     if (!preview || needsConversion) return
     const startedScope = scopeRef.current
+    const startedGeneration = reviewGenerationRef.current
+    const isCurrentForPrepare = () => scopeRef.current === startedScope && reviewGenerationRef.current === startedGeneration
     let operation = saveOperation.current
     if (operation && (operation.scope !== saveScopeRef.current || operation.preview !== preview)) {
       throw new Error('Return to the original project to retry the pending save')
@@ -225,8 +255,14 @@ export default function DeviceCapturePanel({
     if (!operation) {
       const scripts = preview.scripts?.length ? preview.scripts : preview.script ? [preview.script] : []
       if (scripts.length === 0) throw new Error('The conversion produced no script to save')
-      const attested = await attestDeviceCaptureImport(scripts, projectId)
-      if (scopeRef.current !== startedScope) return
+      let attested: RecorderImportResult
+      try {
+        attested = await attestDeviceCaptureImport(scripts, projectId)
+      } catch (error) {
+        if (!isCurrentForPrepare()) return
+        throw error
+      }
+      if (!isCurrentForPrepare()) return
       const remote = attested.scripts?.length ? attested.scripts : attested.script ? [attested.script] : []
       if (remote.length !== scripts.length) throw new Error('The controller did not accept every converted script')
       operation = {
@@ -243,8 +279,9 @@ export default function DeviceCapturePanel({
     try {
       response = await commitGenericImportBatch(operation.request)
     } catch (error) {
+      if (reviewGenerationRef.current !== startedGeneration) return
       if (draftWasRejected(error)) {
-        saveOperation.current = null
+        if (saveOperation.current === operation) saveOperation.current = null
         setPendingSave(null)
         setNeedsConversion(true)
         throw new Error('The controller rejected this expired or invalid draft. Convert to script again before saving.')
@@ -253,7 +290,7 @@ export default function DeviceCapturePanel({
       // to reconcile. After response loss, even a later folder error may precede
       // receipt replay, so it cannot justify replacing the original operation.
       if (!operation.uncertain && error instanceof ApiError && [400, 403, 404, 422].includes(error.status)) {
-        saveOperation.current = null
+        if (saveOperation.current === operation) saveOperation.current = null
         setPendingSave(null)
         setNeedsConversion(true)
         throw new Error(`${error.message}. Correct the save destination or capture, then convert to script again.`)
@@ -261,8 +298,28 @@ export default function DeviceCapturePanel({
       operation.uncertain = true
       throw error
     }
-    saveOperation.current = null
+    const expectedCount = operation.request.scripts.length
+    if (response.count !== expectedCount || (response.scripts?.length ?? 0) !== expectedCount) {
+      if (reviewGenerationRef.current !== startedGeneration) return
+      operation.uncertain = true
+      throw new Error('The atomic save did not return every script. Retry the same save to reconcile its result.')
+    }
+    if (saveOperation.current === operation) {
+      saveOperation.current = null
+    }
+    if (reviewGenerationRef.current !== startedGeneration) {
+      if (saveScopeRef.current === operation.scope) {
+        onImported?.({
+          scripts: response.scripts,
+          ...(response.warnings?.length ? { warnings: response.warnings } : {}),
+          stayInImportReview: true,
+        })
+      }
+      return
+    }
     setPendingSave(null)
+    deviceDirtyLiveRef.current = false
+    navigationGuardRunner.markClean('DeviceCapturePanel')
     if (saveScopeRef.current !== operation.scope) {
       setPreview(null)
       setSaved(null)
@@ -270,7 +327,11 @@ export default function DeviceCapturePanel({
       return
     }
     setSaved(response.scripts)
-    onImported?.({ scripts: response.scripts, ...(response.warnings?.length ? { warnings: response.warnings } : {}) })
+    onImported?.({
+      scripts: response.scripts,
+      ...(response.warnings?.length ? { warnings: response.warnings } : {}),
+      ...(navigationGuardRunner.hasDirtyGuard() ? { stayInImportReview: true } : {}),
+    })
     setMessage({
       text: (response.scripts.length === 1
         ? `Script "${response.scripts[0].name}" saved to the script library`

@@ -99,10 +99,24 @@ func appRouteChange(navs []NavEvent, index int) bool {
 // second result indexes the route changes no recorded step made, which are
 // left out.
 func explicitNavigations(steps []Step, navs []NavEvent) ([]int, []int) {
+	return explicitNavigationsForSession(&Session{Steps: steps, NavEvents: navs})
+}
+
+func explicitNavigationsForSession(session *Session) ([]int, []int) {
+	if session == nil {
+		return nil, nil
+	}
+	steps, navs := session.Steps, session.NavEvents
+	hasTimeline := session.hasSectionTimeline()
+	startSection := initialStartSection(session)
 	out := make([]int, 0)
 	var inPage []int
 	firstStepAt, haveFirstStep := firstConvertibleStepTimestamp(steps)
 	lastPreFirst := lastPreFirstNavigationIndex(navs, firstStepAt, haveFirstStep)
+	var lastPreFirstBySection map[string]int
+	if hasTimeline && haveFirstStep {
+		lastPreFirstBySection = lastPreFirstNavigationIndexBySection(session, navs, firstStepAt)
+	}
 	initialURL := ""
 	if len(navs) > 0 {
 		initialURL = navs[0].URL
@@ -111,7 +125,19 @@ func explicitNavigations(steps []Step, navs []NavEvent) ([]int, []int) {
 		if i == 0 {
 			continue // initial goto, emitted from StartURL
 		}
-		if strings.TrimSpace(navs[i-1].URL) == strings.TrimSpace(nav.URL) && !convertibleStepBetween(steps, navs[i-1].Timestamp, nav.Timestamp) {
+		navSection := SectionActions
+		if hasTimeline {
+			navSection = session.sectionAt(nav.Timestamp)
+		}
+		prevSameSection := true
+		if hasTimeline {
+			prevNavSection := startSection
+			if i-1 > 0 {
+				prevNavSection = session.sectionAt(navs[i-1].Timestamp)
+			}
+			prevSameSection = prevNavSection == navSection
+		}
+		if prevSameSection && strings.TrimSpace(navs[i-1].URL) == strings.TrimSpace(nav.URL) && !convertibleStepBetween(steps, navs[i-1].Timestamp, nav.Timestamp) {
 			// The page moved to the URL it was already on (a single-page app
 			// restating its URL after a typed navigation); replaying it twice
 			// only reloads the page. A changed fragment is a new route in a
@@ -119,7 +145,11 @@ func explicitNavigations(steps []Step, navs []NavEvent) ([]int, []int) {
 			continue
 		}
 		if haveFirstStep && nav.Timestamp.Before(firstStepAt) {
-			if i != lastPreFirst || sameDocumentURL(initialURL, nav.URL) {
+			if hasTimeline {
+				if i != lastPreFirstBySection[navSection] || (navSection == startSection && sameDocumentURL(initialURL, nav.URL)) {
+					continue
+				}
+			} else if i != lastPreFirst || sameDocumentURL(initialURL, nav.URL) {
 				continue
 			}
 		}
@@ -128,6 +158,9 @@ func explicitNavigations(steps []Step, navs []NavEvent) ([]int, []int) {
 			switch step.Kind {
 			case StepClick, StepFill, StepPressKey, StepSelect, StepSetFiles:
 			default:
+				continue
+			}
+			if hasTimeline && normalizeSection(step.Section) != navSection {
 				continue
 			}
 			if !nav.Timestamp.Before(step.Timestamp) && nav.Timestamp.Sub(step.Timestamp) <= syncObservationWindow {
@@ -167,6 +200,16 @@ func lastPreFirstNavigationIndex(navs []NavEvent, firstStepAt time.Time, haveFir
 		// went.
 		if navs[i].Timestamp.Before(firstStepAt) && !appRouteChange(navs, i) {
 			last = i
+		}
+	}
+	return last
+}
+
+func lastPreFirstNavigationIndexBySection(session *Session, navs []NavEvent, firstStepAt time.Time) map[string]int {
+	last := make(map[string]int, 3)
+	for i := 1; i < len(navs); i++ {
+		if navs[i].Timestamp.Before(firstStepAt) && !appRouteChange(navs, i) {
+			last[session.sectionAt(navs[i].Timestamp)] = i
 		}
 	}
 	return last

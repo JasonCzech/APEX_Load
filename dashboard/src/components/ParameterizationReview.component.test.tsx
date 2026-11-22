@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
-import { act, useState } from 'react'
+import { act, createRef, useState } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import ParameterizationReview from './ParameterizationReview'
+import ParameterizationReview, { type ParameterizationReviewHandle } from './ParameterizationReview'
 import {
   type Parameterization,
   type ParameterizationSuggestion,
@@ -192,7 +192,7 @@ describe('ParameterizationReview', () => {
     expect(container.querySelectorAll('[aria-label="Decoded Aura field"]')).toHaveLength(20)
     expect(container.textContent).toContain('1 more occurrences')
     applyMock.mockResolvedValue({ script, diffs: [], applied_count: 21 })
-    await act(async () => { container.querySelector<HTMLButtonElement>('button.btn-primary')!.click() })
+    await act(async () => { container.querySelector<HTMLButtonElement>('.paramize-review-header button')!.click() })
     expect(applyMock.mock.calls[0][0].suggestions[0].locations).toHaveLength(21)
   })
 
@@ -209,7 +209,7 @@ describe('ParameterizationReview', () => {
     expect(checkedCount).toBe(1)
     expect(container.textContent).toContain('corr_token')
     expect(container.textContent).toContain('high risk')
-    const applyButton = container.querySelector('button.btn-primary')
+    const applyButton = container.querySelector('.paramize-review-header button')
     expect(applyButton?.textContent).toContain('Apply Selected (1)')
   })
 
@@ -233,7 +233,7 @@ describe('ParameterizationReview', () => {
     expect(container.textContent).toContain('corr_csrf')
     expect(container.querySelector('.paramize-preapplied-mark')).not.toBeNull()
     // Nothing selectable, so no apply button is rendered enabled.
-    const applyButton = container.querySelector<HTMLButtonElement>('button.btn-primary')
+    const applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')
     expect(applyButton?.disabled).toBe(true)
   })
 
@@ -248,7 +248,7 @@ describe('ParameterizationReview', () => {
       suggestion({ id: 'pz_auto', kind: 'correlation', var_name: 'corr_token', confidence: 0.9, auto_apply: true }),
     ]))
 
-    const applyButton = container.querySelector<HTMLButtonElement>('button.btn-primary')
+    const applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')
     expect(applyButton).not.toBeNull()
     await act(async () => {
       applyButton!.click()
@@ -278,7 +278,7 @@ describe('ParameterizationReview', () => {
     })
 
     const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-    const applyButton = container.querySelector<HTMLButtonElement>('button.btn-primary')!
+    const applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')!
     expect(checkboxes.every(checkbox => checkbox.disabled)).toBe(true)
     expect(applyButton.disabled).toBe(true)
 
@@ -301,7 +301,7 @@ describe('ParameterizationReview', () => {
       suggestion({ id: 'pz_review', var_name: 'user_id', auto_apply: false }),
     ]))
 
-    let applyButton = container.querySelector<HTMLButtonElement>('button.btn-primary')
+    let applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')
     await act(async () => {
       applyButton!.click()
     })
@@ -312,14 +312,14 @@ describe('ParameterizationReview', () => {
       reviewBox!.click()
     })
     expect(container.textContent).not.toContain('Applied 1 change(s)')
-    applyButton = container.querySelector<HTMLButtonElement>('button.btn-primary')
-    expect(applyButton?.textContent).toContain('Apply Selected (2)')
+    applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')
+    expect(applyButton?.textContent).toContain('Apply Selected (1)')
     await act(async () => {
       applyButton!.click()
     })
 
     expect(applyMock).toHaveBeenLastCalledWith(expect.objectContaining({
-      selected_ids: ['pz_auto', 'pz_review'],
+      selected_ids: ['pz_review'],
     }))
   })
 
@@ -330,7 +330,7 @@ describe('ParameterizationReview', () => {
     ])
     render(parameterization)
 
-    const applyButton = container.querySelector<HTMLButtonElement>('button.btn-primary')
+    const applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')
     await act(async () => {
       applyButton!.click()
     })
@@ -361,7 +361,7 @@ describe('ParameterizationReview', () => {
       )
     })
     expect(container.textContent).not.toContain('Applied 1 change(s)')
-    expect(container.querySelector<HTMLButtonElement>('button.btn-primary')?.textContent).toContain('Apply Selected (1)')
+    expect(container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.textContent).toContain('Apply Selected (1)')
   })
 
   it('preserves applied state when the parent advances its stale-request generation after apply', async () => {
@@ -392,12 +392,12 @@ describe('ParameterizationReview', () => {
 
     act(() => root.render(<Harness />))
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('button.btn-primary')?.click()
+      container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.click()
       await Promise.resolve()
     })
 
     expect(container.textContent).toContain('Applied 1 change(s)')
-    expect(container.querySelector<HTMLButtonElement>('button.btn-primary')?.textContent).toContain('Reapply Selected (1)')
+    expect(container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.textContent).toContain('Reapply Selected (1)')
   })
 
   it('drops a late apply response after the review generation changes', async () => {
@@ -419,7 +419,7 @@ describe('ParameterizationReview', () => {
       )
     })
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('button.btn-primary')?.click()
+      container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.click()
       await Promise.resolve()
     })
     expect(onApplyingChange).toHaveBeenCalledWith(true)
@@ -460,7 +460,7 @@ describe('ParameterizationReview', () => {
     await act(async () => {
       checkbox!.click()
     })
-    const applyButton = container.querySelector<HTMLButtonElement>('button.btn-primary')
+    const applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')
     await act(async () => {
       applyButton!.click()
     })
@@ -494,7 +494,7 @@ describe('ParameterizationReview', () => {
     await act(async () => {
       checkbox!.click()
     })
-    const applyButton = container.querySelector<HTMLButtonElement>('button.btn-primary')
+    const applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')
     await act(async () => {
       applyButton!.click()
     })
@@ -510,7 +510,7 @@ describe('ParameterizationReview', () => {
       suggestion({ id: 'pz_auto', auto_apply: true }),
     ]))
 
-    const applyButton = container.querySelector<HTMLButtonElement>('button.btn-primary')
+    const applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')
     await act(async () => {
       applyButton!.click()
     })
@@ -566,6 +566,250 @@ describe('ParameterizationReview', () => {
     expect(container.textContent).toContain('Showing 51–100 of 125')
     expect(container.textContent).toContain('parameter_50')
     expect(container.textContent).not.toContain('parameter_0')
+  })
+
+  it('renders the Apply Selected button with secondary styling and tracks cumulative applied IDs so only pending IDs are sent', async () => {
+    const handleRef = createRef<ParameterizationReviewHandle>()
+    const onApplied = vi.fn()
+    const parameterization = buildParameterization([
+      suggestion({ id: 'pz_a', kind: 'correlation', var_name: 'corr_token', confidence: 0.9, auto_apply: true }),
+      suggestion({ id: 'pz_b', var_name: 'user_id', auto_apply: false }),
+    ])
+
+    act(() => {
+      root.render(
+        <ParameterizationReview
+          ref={handleRef}
+          parameterization={parameterization}
+          script={script}
+          reviewGeneration={1}
+          onApplied={onApplied}
+        />,
+      )
+    })
+
+    const applyButton = () => container.querySelector<HTMLButtonElement>('.paramize-review-header button')!
+    expect(applyButton().className).toContain('btn-secondary')
+    expect(applyButton().className).toContain('btn-sm')
+    expect(applyButton().textContent).toBe('Apply Selected (1)')
+    // Pre-selected auto_apply rows do not count as userModified until the user toggles a checkbox.
+    expect(handleRef.current?.userModified).toBe(false)
+    expect(handleRef.current?.unappliedCount).toBe(1)
+
+    // 1) Apply pz_a first
+    applyMock.mockResolvedValueOnce({
+      script: { ...script, name: 'Parameterized A' },
+      diffs: [{ kind: 'value_replaced', path: '/actions/0/target', suggestion_id: 'pz_a' }],
+      applied_count: 1,
+    })
+    let appliedOk = false
+    await act(async () => {
+      appliedOk = await handleRef.current!.applySelected()
+    })
+    expect(appliedOk).toBe(true)
+    expect(applyMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      selected_ids: ['pz_a'],
+    }))
+    expect(onApplied).toHaveBeenCalledTimes(1)
+    expect(handleRef.current?.userModified).toBe(false)
+    expect(handleRef.current?.unappliedCount).toBe(0)
+
+    const checkboxes = () => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+    // pz_a's checkbox is now disabled and marked 'applied', and the header Apply button is disabled while pendingIds is empty
+    expect(checkboxes()[0]!.disabled).toBe(true)
+    expect(checkboxes()[0]!.checked).toBe(true)
+    expect(container.querySelectorAll('.paramize-confidence')[0]?.textContent).toBe('applied')
+    expect(applyButton().disabled).toBe(true)
+
+    // Calling applySelected() when pendingIds is empty returns true without posting an empty/stale request
+    await act(async () => {
+      appliedOk = await handleRef.current!.applySelected()
+    })
+    expect(appliedOk).toBe(true)
+    expect(applyMock).toHaveBeenCalledTimes(1)
+
+    // 2) Now check pz_b -> unappliedCount is 1 (ONLY pz_b), and applySelected() sends ONLY ['pz_b']!
+    await act(async () => {
+      checkboxes()[1]!.click()
+    })
+    expect(handleRef.current?.userModified).toBe(true)
+    expect(handleRef.current?.unappliedCount).toBe(1)
+    expect(applyButton().disabled).toBe(false)
+    expect(applyButton().textContent).toBe('Apply Selected (1)')
+
+    applyMock.mockResolvedValueOnce({
+      script: { ...script, name: 'Parameterized A+B' },
+      diffs: [{ kind: 'value_replaced', path: '/actions/1/target', suggestion_id: 'pz_b' }],
+      applied_count: 1,
+    })
+    await act(async () => {
+      appliedOk = await handleRef.current!.applySelected()
+    })
+    expect(appliedOk).toBe(true)
+    expect(applyMock).toHaveBeenCalledTimes(2)
+    expect(applyMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      selected_ids: ['pz_b'],
+    }))
+    expect(handleRef.current?.userModified).toBe(false)
+    expect(handleRef.current?.unappliedCount).toBe(0)
+    expect(checkboxes()[1]!.disabled).toBe(true)
+
+    // 3) A fresh conversion (new parameterization payload + reviewGeneration) resets appliedIds and userModified back to initial state
+    act(() => {
+      root.render(
+        <ParameterizationReview
+          ref={handleRef}
+          parameterization={buildParameterization([
+            suggestion({ id: 'pz_a', kind: 'correlation', var_name: 'corr_token', confidence: 0.9, auto_apply: true }),
+            suggestion({ id: 'pz_b', var_name: 'user_id', auto_apply: false }),
+          ])}
+          script={script}
+          reviewGeneration={2}
+          onApplied={onApplied}
+        />,
+      )
+    })
+    expect(handleRef.current?.userModified).toBe(false)
+    expect(handleRef.current?.unappliedCount).toBe(1)
+    expect(checkboxes()[0]!.disabled).toBe(false)
+    expect(checkboxes()[1]!.disabled).toBe(false)
+  })
+
+  it('preserves applied state across setTimeout(0) ticks before commit and resets on later unrelated generation bumps', async () => {
+    const handleRef = createRef<ParameterizationReviewHandle>()
+    const parameterization = buildParameterization([
+      suggestion({ id: 'pz_a', kind: 'correlation', var_name: 'corr_token', confidence: 0.9, auto_apply: false }),
+    ])
+
+    function Harness({ bumpOnApply }: { bumpOnApply: boolean }) {
+      const [gen, setGen] = useState(0)
+      const [currentScript, setCurrentScript] = useState(script)
+      return (
+        <div>
+          <button type="button" data-testid="bump-later" onClick={() => setGen(g => g + 1)}>Bump</button>
+          <ParameterizationReview
+            ref={handleRef}
+            parameterization={parameterization}
+            script={currentScript}
+            reviewGeneration={gen}
+            onApplied={nextScript => {
+              if (bumpOnApply) setGen(g => g + 1)
+              setCurrentScript(nextScript)
+            }}
+          />
+        </div>
+      )
+    }
+
+    act(() => {
+      root.render(<Harness bumpOnApply />)
+    })
+
+    const checkbox = () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    await act(async () => {
+      checkbox().click()
+    })
+    expect(handleRef.current?.userModified).toBe(true)
+    expect(handleRef.current?.unappliedCount).toBe(1)
+
+    let resolveApply!: (value: unknown) => void
+    applyMock.mockImplementationOnce(() => new Promise(resolve => { resolveApply = resolve }))
+
+    let applyPromise!: Promise<boolean>
+    await act(async () => {
+      applyPromise = handleRef.current!.applySelected()
+    })
+
+    // Advance setTimeout(0) macrotask ticks inside act BEFORE React flushes the batched render commit,
+    // proving preservation never relies on a setTimeout(0) macrotask race.
+    await act(async () => {
+      resolveApply({
+        script: { ...script, name: 'Parameterized' },
+        diffs: [{ kind: 'value_replaced', path: '/actions/0/target', suggestion_id: 'pz_a', after_snippet: '{{var.corr_token}}' }],
+        applied_count: 1,
+      })
+      await Promise.resolve()
+      await new Promise(resolve => window.setTimeout(resolve, 0))
+      await applyPromise
+    })
+
+    expect(container.textContent).toContain('Applied 1 change(s)')
+    expect(container.querySelector('.paramize-diffs')).not.toBeNull()
+    expect(checkbox().disabled).toBe(true)
+    expect(container.querySelector('.paramize-confidence')?.textContent).toBe('applied')
+    expect(handleRef.current?.userModified).toBe(false)
+    expect(handleRef.current?.unappliedCount).toBe(0)
+
+    // When a caller does NOT bump reviewGeneration inside onApplied, post-commit cleanup
+    // clears selfAppliedSourceIdentityRef so a later unrelated reviewGeneration bump still resets.
+    act(() => {
+      root.render(<Harness key="no-bump" bumpOnApply={false} />)
+    })
+    await act(async () => {
+      checkbox().click()
+    })
+    applyMock.mockResolvedValueOnce({
+      script: { ...script, name: 'Parameterized 2' },
+      diffs: [{ kind: 'value_replaced', path: '/actions/0/target', suggestion_id: 'pz_a' }],
+      applied_count: 1,
+    })
+    await act(async () => {
+      await handleRef.current!.applySelected()
+    })
+    expect(container.textContent).toContain('Applied 1 change(s)')
+    expect(checkbox().disabled).toBe(true)
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="bump-later"]')!.click()
+    })
+    expect(container.textContent).not.toContain('Applied 1 change(s)')
+    expect(checkbox().disabled).toBe(false)
+    expect(checkbox().checked).toBe(false)
+  })
+
+  it('notifies onApplyingChange(false) when unmounted mid-apply and stays false after late resolution', async () => {
+    let resolveApply: ((value: unknown) => void) | undefined
+    applyMock.mockImplementationOnce(() => new Promise(resolve => { resolveApply = resolve }))
+    const parameterization = buildParameterization([suggestion({ id: 'pz_unmount', auto_apply: true })])
+    const onApplied = vi.fn()
+    const onApplyingChange = vi.fn()
+
+    act(() => {
+      root.render(
+        <ParameterizationReview
+          parameterization={parameterization}
+          script={script}
+          reviewGeneration="review-unmount"
+          onApplyingChange={onApplyingChange}
+          onApplied={onApplied}
+        />,
+      )
+    })
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.click()
+      await Promise.resolve()
+    })
+    expect(onApplyingChange).toHaveBeenLastCalledWith(true)
+    onApplyingChange.mockClear()
+
+    act(() => {
+      root.render(null)
+    })
+    expect(onApplyingChange).toHaveBeenCalledTimes(1)
+    expect(onApplyingChange).toHaveBeenLastCalledWith(false)
+
+    await act(async () => {
+      resolveApply?.({
+        script: { ...script, name: 'Late after unmount' },
+        diffs: [{ kind: 'value_replaced', path: '/actions/0/target', suggestion_id: 'pz_unmount' }],
+        applied_count: 1,
+      })
+      await Promise.resolve()
+    })
+
+    expect(onApplyingChange).toHaveBeenCalledTimes(1)
+    expect(onApplied).not.toHaveBeenCalled()
   })
 })
 

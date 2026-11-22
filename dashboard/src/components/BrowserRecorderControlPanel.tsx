@@ -2,7 +2,7 @@ import { confirmAction } from './ux/confirmAction'
 import { type ReactNode, useState, useEffect, useCallback, useId, useLayoutEffect, useMemo, useRef } from 'react'
 
 import { useRecordingApi } from '../hooks/useApi'
-import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
+import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import { hasDesktopApiCapability } from '../hooks/apiClient'
 import { getErrorMessage } from '../utils/errorUtils'
 import { downloadBlob } from '../utils/fileUtils'
@@ -33,9 +33,18 @@ import RecordingMarkerControls from './RecordingMarkerControls'
 import { recordingEnvironmentFingerprint } from './recordingEnvironmentModel'
 import BrowserReplayProgress, { type BrowserReplayProgressProps, type BrowserReplayProgressSummary } from './BrowserReplayProgress'
 import { withFallbackPersistedScript } from './importSaveUtils'
-import ParameterizationReview from './ParameterizationReview'
+import ParameterizationReview, { type ParameterizationReviewHandle } from './ParameterizationReview'
+import {
+  activeSelectedSecretBindingCount,
+  applyRecordingBaseScriptName,
+  buildSecretBindingSignature,
+  isDraftAttestationRejectedError,
+  isPreClaimValidationError,
+} from './recordingReviewModel'
+import UnappliedParameterizationModal from './UnappliedParameterizationModal'
 import SecretBindingReview, {
   type PreparedSecretBindings,
+  type RequirementDestinationState,
   type SecretBindingReviewHandle,
 } from './SecretBindingReview'
 import {
@@ -46,6 +55,7 @@ import {
 } from './secretBindingUtils'
 import {
   credentialPreservingImportDraftRequiresSave,
+  earliestImportDraftExpiry,
   importDraftExpiryStatus,
 } from './protectedImportSession'
 import { createReplaySessionId, isDefiniteReplayStartRejection } from './scriptEditorUtils'
@@ -85,6 +95,79 @@ const IMPORT_DRAFT_EXPIRED_MESSAGE = 'This credential-preserving import draft ha
 
 function importDraftHasExpired(candidate: { import_draft_expires_at?: string } | null | undefined): boolean {
   return importDraftExpiryStatus(candidate?.import_draft_expires_at)?.expired === true
+}
+
+function scriptHasImportAttestation(candidate: ScriptDefinition | null | undefined): boolean {
+  const token = candidate?.metadata?.import?.preserved?.server_import_attestation_v1
+  return typeof token === 'string' && token.trim().length > 0
+}
+
+function resolveInitialScriptExpiries(
+  result: RecorderImportResult | SalesforceImportResult,
+  retainedMap?: ReadonlyMap<number, string>,
+): { scriptExpiries: (string | undefined)[]; anyAttested: boolean } {
+  const scripts = importResultScripts(result)
+  const fallbackExpiry = result.import_draft_expires_at?.trim() || undefined
+  const anyAttested = scripts.some(scriptHasImportAttestation)
+  const indicesWithReqs = scripts.map((entry, idx) => (
+    secretBindingRequirementsForScript(result.secret_binding_requirements, idx, entry).length > 0
+  ))
+  const anyHasReqs = indicesWithReqs.some(Boolean)
+  const scriptExpiries = scripts.map((entry, idx) => {
+    const retained = retainedMap?.get(idx)?.trim() || undefined
+    if (anyAttested) {
+      if (!scriptHasImportAttestation(entry)) return undefined
+      return retained ?? fallbackExpiry
+    }
+    if (retained) return retained
+    return (anyHasReqs ? indicesWithReqs[idx] : idx === 0) ? fallbackExpiry : undefined
+  })
+  return { scriptExpiries, anyAttested }
+}
+
+function computeUpdatedDraftExpiry<T extends RecorderImportResult | SalesforceImportResult>(
+  currentResult: T,
+  nextScripts: readonly ScriptDefinition[],
+  updatedScriptIndex: number,
+  returnedRawExpiry: string | undefined,
+  retainedMap?: Map<number, string>,
+): Partial<T> {
+  const { scriptExpiries, anyAttested } = resolveInitialScriptExpiries(currentResult, retainedMap)
+  const anyNextAttested = anyAttested || nextScripts.some(scriptHasImportAttestation)
+  const returnedExpiry = returnedRawExpiry?.trim() || undefined
+  if (updatedScriptIndex >= 0 && updatedScriptIndex < nextScripts.length) {
+    if (anyNextAttested) {
+      scriptExpiries[updatedScriptIndex] = returnedExpiry ?? (
+        scriptHasImportAttestation(nextScripts[updatedScriptIndex])
+          ? scriptExpiries[updatedScriptIndex]
+          : undefined
+      )
+    } else if (returnedExpiry) {
+      scriptExpiries[updatedScriptIndex] = returnedExpiry
+    }
+  }
+  if (retainedMap) {
+    retainedMap.clear()
+    scriptExpiries.forEach((expiry, idx) => {
+      if (expiry) retainedMap.set(idx, expiry)
+    })
+  }
+  if (nextScripts.length <= 1) {
+    if (returnedExpiry) {
+      return { import_draft_expires_at: returnedExpiry } as Partial<T>
+    }
+    if (anyNextAttested && !scriptHasImportAttestation(nextScripts[0])) {
+      return { import_draft_expires_at: undefined } as Partial<T>
+    }
+    return {}
+  }
+  const nextMultiExpiry = earliestImportDraftExpiry(
+    scriptExpiries.filter((value): value is string => Boolean(value)),
+  )
+  if (anyNextAttested) {
+    return { import_draft_expires_at: nextMultiExpiry } as Partial<T>
+  }
+  return nextMultiExpiry ? ({ import_draft_expires_at: nextMultiExpiry } as Partial<T>) : {}
 }
 
 const STEP_KIND_LABELS: Record<string, string> = {
@@ -276,6 +359,19 @@ function HistoricalVerification(props: BrowserReplayProgressProps) {
   return <details onToggle={event => setOpen(event.currentTarget.open)}><summary>Replay {props.replaySessionId}</summary>{open && <BrowserReplayProgress {...props} />}</details>
 }
 
+interface RetainedBatchSaveOperation {
+  generation: number
+  projectId?: string
+  folderId: string | null
+  secretSignature: string
+  scriptNames: string[]
+  operationId: string
+  uncertain: boolean
+  scripts?: ScriptDefinition[]
+  attestedScripts?: ScriptDefinition[]
+  attestedExpiresAt?: string
+}
+
 export default function BrowserRecorderControlPanel({
   sessionId,
   standalone = false,
@@ -289,13 +385,11 @@ export default function BrowserRecorderControlPanel({
   recordingProfileHTTPScriptLevel,
 }: BrowserRecorderControlPanelProps) {
   const api = useRecordingApi()
-  const genericBatchSaveRef = useRef<{
-    source: RecorderImportResult | SalesforceImportResult
-    projectId?: string
-    folderId: string | null
-    profile: 'browser_recorder' | 'salesforce'
-    operationId: string
-  } | null>(null)
+  const navigationGuardRunner = useNavigationGuardRunner()
+  const previewBatchSaveRef = useRef<RetainedBatchSaveOperation | null>(null)
+  const salesforceBatchSaveRef = useRef<RetainedBatchSaveOperation | null>(null)
+  const [pendingBridgeBatchSave, setPendingBridgeBatchSave] = useState(false)
+  const [pendingSalesforceBatchSave, setPendingSalesforceBatchSave] = useState(false)
   const panelActiveRef = useRef(true)
   useEffect(() => {
     panelActiveRef.current = true
@@ -321,7 +415,8 @@ export default function BrowserRecorderControlPanel({
   }, [])
   const [previewPreparedSecrets, setPreviewPreparedSecrets] = useState<PreparedSecretBindings | null>(null)
   const [salesforcePreparedSecrets, setSalesforcePreparedSecrets] = useState<PreparedSecretBindings | null>(null)
-  const [previewParameterizationApplying, setPreviewParameterizationApplying] = useState(false)
+  const [previewParamApplyingByOutput, setPreviewParamApplyingByOutput] = useState<Record<number, boolean>>({})
+  const previewParameterizationApplying = Object.values(previewParamApplyingByOutput).some(Boolean)
   const [salesforceParameterizationApplying, setSalesforceParameterizationApplying] = useState(false)
   const [importDraftExpiryGeneration, setImportDraftExpiryGeneration] = useState(0)
   const [savedScript, setSavedScript] = useState<StoredScript | null>(null)
@@ -345,6 +440,8 @@ export default function BrowserRecorderControlPanel({
   const replaySessionIdRef = useRef<string | null>(replaySessionId)
   replaySessionIdRef.current = replaySessionId
   const [lastVerifyReport, setLastVerifyReport] = useState<BrowserReplayReport | null>(null)
+  const lastVerifyReportRef = useRef<BrowserReplayReport | null>(null)
+  lastVerifyReportRef.current = lastVerifyReport
   // The running verification's progress, shown beside the output it verifies.
   const [verifyProgress, setVerifyProgress] = useState<BrowserReplayProgressSummary | null>(null)
   const [stepSearch, setStepSearch] = useState('')
@@ -360,10 +457,11 @@ export default function BrowserRecorderControlPanel({
   )
   const rawSteps = useMemo(() => session?.steps || [], [session?.steps])
   const steps = useMemo(() => rawSteps.filter(step => !step.deleted), [rawSteps])
-  const hasConvertibleSteps = useMemo(
-    () => (rawSteps.length > 0 ? steps.some(step => !step.excluded) : (session?.step_count ?? 0) > 0),
-    [rawSteps.length, session?.step_count, steps],
-  )
+  const hasConvertibleSteps = useMemo(() => {
+    if (rawSteps.length > 0) return steps.some(step => !step.excluded)
+    return (session?.step_count ?? 0) > 0 || (session?.navigation_count ?? 0) > 1
+  }, [rawSteps.length, session?.navigation_count, session?.step_count, steps])
+  const [emptyConversionResult, setEmptyConversionResult] = useState(false)
   const emptyStepsReasonId = useId()
   const stepSearchQuery = stepSearch.trim().toLowerCase()
   const visibleSteps = useMemo(() => [...steps].sort((a, b) => session?.status === 'stopped' ? a.seq - b.seq : b.seq - a.seq).filter(step => {
@@ -391,11 +489,126 @@ export default function BrowserRecorderControlPanel({
   const recorderRequestScope = api.browserRecorderRequestScope
   const refreshInFlightRef = useRef<{ sessionId: string; recorderRequestScope: string; request: Promise<void> } | null>(null)
   const verificationStartScopeRef = useRef<object | null>(null)
-  const conversionActionScopeRef = useRef<object | null>(null)
+  const conversionActionScopeRef = useRef<{ scope: object } | null>(null)
+  const previewFetchTokenRef = useRef(0)
+  const salesforceFetchTokenRef = useRef(0)
   const sessionScopeRef = useRef({ sessionId, recorderRequestScope, generation: 0 })
   const feedbackTimerRef = useRef<number | null>(null)
   const previewCredentialReviewRef = useRef<SecretBindingReviewHandle | null>(null)
   const salesforceCredentialReviewRef = useRef<SecretBindingReviewHandle | null>(null)
+  const previewParamReviewRefs = useRef<Map<number, ParameterizationReviewHandle>>(new Map())
+  const salesforceParamReviewRef = useRef<ParameterizationReviewHandle | null>(null)
+  const [unappliedParamPrompt, setUnappliedParamPrompt] = useState<{
+    target: 'preview' | 'salesforce'
+    count: number
+    clearsVerification: boolean
+    verificationWasCleared?: boolean
+    applying: boolean
+    error: string | null
+  } | null>(null)
+  const [pendingPostParamSaveTarget, setPendingPostParamSaveTarget] = useState<{
+    target: 'preview' | 'salesforce'
+    discardEpoch: number
+  } | null>(null)
+  const [previewBaseName, setPreviewBaseName] = useState('')
+  const previewBaseNameRef = useRef('')
+  const seededScriptNameSessionIdRef = useRef<string | null>(null)
+  const [paramReviewGenerations, setParamReviewGenerations] = useState<Record<number, number>>({})
+  const [paramResetEpoch, setParamResetEpoch] = useState(0)
+  const [salesforceParamResetEpoch, setSalesforceParamResetEpoch] = useState(0)
+  const previewPreparedSecretsRef = useRef<PreparedSecretBindings | null>(null)
+  const handlePreviewPreparedSecretsChange = useCallback((next: PreparedSecretBindings | null) => {
+    previewPreparedSecretsRef.current = next
+    setPreviewPreparedSecrets(next)
+  }, [])
+  const [previewSecretDestState, setPreviewSecretDestState] = useState<Record<string, RequirementDestinationState>>({})
+  const previewSecretDestStateRef = useRef<Record<string, RequirementDestinationState>>({})
+  const handlePreviewSecretDestStateChange = useCallback((next: Record<string, RequirementDestinationState>) => {
+    previewSecretDestStateRef.current = next
+    setPreviewSecretDestState(next)
+  }, [])
+  const [previewConfiguredSecretsSeq, setPreviewConfiguredSecretsSeq] = useState(0)
+  const previewConfiguredSecretsSeqRef = useRef(0)
+  const salesforcePreparedSecretsRef = useRef<PreparedSecretBindings | null>(null)
+  const handleSalesforcePreparedSecretsChange = useCallback((next: PreparedSecretBindings | null) => {
+    salesforcePreparedSecretsRef.current = next
+    setSalesforcePreparedSecrets(next)
+  }, [])
+  const [salesforceSecretDestState, setSalesforceSecretDestState] = useState<Record<string, RequirementDestinationState>>({})
+  const salesforceSecretDestStateRef = useRef<Record<string, RequirementDestinationState>>({})
+  const handleSalesforceSecretDestStateChange = useCallback((next: Record<string, RequirementDestinationState>) => {
+    salesforceSecretDestStateRef.current = next
+    setSalesforceSecretDestState(next)
+  }, [])
+  const [salesforceConfiguredSecretsSeq, setSalesforceConfiguredSecretsSeq] = useState(0)
+  const salesforceConfiguredSecretsSeqRef = useRef(0)
+  const [savedPreviewRecord, setSavedPreviewRecord] = useState<{
+    generation: number
+    name: string
+    secretSignature: string | null
+    scripts: StoredScript[]
+    warnings: string[]
+  } | null>(null)
+  const savedPreviewRecordRef = useRef<{
+    generation: number
+    name: string
+    secretSignature: string | null
+    scripts: StoredScript[]
+    warnings: string[]
+  } | null>(null)
+  const updateSavedPreviewRecord = useCallback((next: {
+    generation: number
+    name: string
+    secretSignature: string | null
+    scripts: StoredScript[]
+    warnings: string[]
+  } | null) => {
+    savedPreviewRecordRef.current = next
+    setSavedPreviewRecord(next)
+  }, [])
+  const [savedSalesforceRecord, setSavedSalesforceRecord] = useState<{
+    generation: number
+    secretSignature: string | null
+    scripts: StoredScript[]
+    warnings: string[]
+  } | null>(null)
+  const savedSalesforceRecordRef = useRef<{
+    generation: number
+    secretSignature: string | null
+    scripts: StoredScript[]
+    warnings: string[]
+  } | null>(null)
+  const updateSavedSalesforceRecord = useCallback((next: {
+    generation: number
+    secretSignature: string | null
+    scripts: StoredScript[]
+    warnings: string[]
+  } | null) => {
+    savedSalesforceRecordRef.current = next
+    setSavedSalesforceRecord(next)
+  }, [])
+  const getPreviewSecretSignature = () =>
+    buildSecretBindingSignature(
+      previewRef.current?.secret_binding_requirements,
+      previewPreparedSecretsRef.current,
+      previewSecretDestStateRef.current,
+      previewConfiguredSecretsSeqRef.current,
+    )
+  const getSalesforceSecretSignature = () =>
+    buildSecretBindingSignature(
+      salesforceDraftRef.current?.secret_binding_requirements,
+      salesforcePreparedSecretsRef.current,
+      salesforceSecretDestStateRef.current,
+      salesforceConfiguredSecretsSeqRef.current,
+    )
+  useEffect(() => {
+    if (savedPreviewRecordRef.current && savedPreviewRecordRef.current.secretSignature === null) {
+      savedPreviewRecordRef.current.secretSignature = getPreviewSecretSignature()
+    }
+    if (savedSalesforceRecordRef.current && savedSalesforceRecordRef.current.secretSignature === null) {
+      savedSalesforceRecordRef.current.secretSignature = getSalesforceSecretSignature()
+    }
+  })
   const historyKey = `browser-verification-history:${recorderRequestScope}:${sessionId}`
   const [verificationHistory, setVerificationHistory] = useState<string[]>([])
   useEffect(() => {
@@ -425,6 +638,7 @@ export default function BrowserRecorderControlPanel({
   const verificationGenerationRef = useRef(0)
   const verificationOutputRef = useRef(0)
   const [outputReports, setOutputReports] = useState<Record<number, BrowserReplayReport>>({})
+  const outputReportsRef = useRef<Record<number, BrowserReplayReport>>({})
   // Why verification could not start, per output: the message and, when the
   // script's review gates refused it, each gate.
   const [outputStartErrors, setOutputStartErrors] = useState<Record<number, { message: string; issues: string[] | null }>>({})
@@ -437,39 +651,383 @@ export default function BrowserRecorderControlPanel({
   const invalidateVerification = useCallback(() => {
     verificationRevisionRef.current += 1
     setFeedback(current => /^(Replay verification|Verifying)/.test(current) ? '' : current)
+    lastVerifyReportRef.current = null
     setLastVerifyReport(null)
     setReplaySessionId(null)
     setReplayAccepted(false)
+    outputReportsRef.current = {}
     setOutputReports({})
     setOutputStartErrors({})
   }, [])
   const advancePreviewReviewGeneration = useCallback(() => {
+    previewFetchTokenRef.current += 1
     invalidateVerification()
     // A changed or re-run conversion is a new draft: the last save outcome
     // no longer describes it.
     setSaveFeedback(null)
+    savedPreviewRecordRef.current = null
+    setSavedPreviewRecord(null)
+    setPendingBridgeBatchSave(false)
+    previewBatchSaveRef.current = null
     const next = previewReviewGenerationRef.current + 1
     previewReviewGenerationRef.current = next
     setPreviewReviewGeneration(next)
     return next
   }, [invalidateVerification])
   const advanceSalesforceReviewGeneration = useCallback(() => {
+    salesforceFetchTokenRef.current += 1
     setSalesforceSaveFeedback(null)
+    savedSalesforceRecordRef.current = null
+    setSavedSalesforceRecord(null)
+    setPendingSalesforceBatchSave(false)
+    salesforceBatchSaveRef.current = null
     const next = salesforceReviewGenerationRef.current + 1
     salesforceReviewGenerationRef.current = next
     setSalesforceReviewGeneration(next)
     return next
   }, [])
-  // The review generation each draft was last saved at: a later conversion
-  // or edit is unsaved work again, so leaving asks first.
+  // The review generation and script name each draft was last saved at: a later
+  // conversion, edit, or rename is unsaved work again, so leaving asks first.
   const [savedPreviewGeneration, setSavedPreviewGeneration] = useState<number | null>(null)
+  const savedPreviewGenerationRef = useRef<number | null>(null)
+  const updateSavedPreviewGeneration = useCallback((value: number | null) => {
+    savedPreviewGenerationRef.current = value
+    setSavedPreviewGeneration(value)
+  }, [])
+  const [savedScriptName, setSavedScriptName] = useState<string | null>(null)
+  const savedScriptNameRef = useRef<string | null>(null)
+  const updateSavedScriptName = useCallback((value: string | null) => {
+    savedScriptNameRef.current = value
+    setSavedScriptName(value)
+  }, [])
   const [savedSalesforceGeneration, setSavedSalesforceGeneration] = useState<number | null>(null)
-  const reviewUnsaved = (preview !== null && savedPreviewGeneration !== previewReviewGeneration)
-    || (salesforceDraft !== null && savedSalesforceGeneration !== salesforceReviewGeneration)
-  useUnsavedWorkGuard('BrowserRecorderControlPanel', 'Recording review', reviewUnsaved, () => undefined)
+  const savedSalesforceGenerationRef = useRef<number | null>(null)
+  const updateSavedSalesforceGeneration = useCallback((value: number | null) => {
+    savedSalesforceGenerationRef.current = value
+    setSavedSalesforceGeneration(value)
+  }, [])
+  const effectiveBrowserScriptName = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
+  const controllerSaveLocked = savedScript !== null && savedPreviewGeneration !== null && savedPreviewGeneration === previewReviewGeneration && !api.browserRecorderBridge
+  const guardPreviewScript0 = importResultScripts(preview)[0]
+  const guardPreviewRequiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+    preview,
+    guardPreviewScript0,
+    preview?.secret_binding_requirements,
+  )
+  const hasSavedCredentialPreservingPreview = Boolean(
+    savedPreviewRecord
+    && savedPreviewRecord.generation === previewReviewGeneration
+    && guardPreviewRequiresCredentialSave,
+  )
+  const guardSalesforceScript0 = salesforceDraft?.script || salesforceDraft?.scripts?.[0]
+  const guardSalesforceRequiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+    salesforceDraft,
+    guardSalesforceScript0,
+    salesforceDraft?.secret_binding_requirements,
+  )
+  const hasSavedCredentialPreservingSalesforce = Boolean(
+    savedSalesforceRecord
+    && savedSalesforceRecord.generation === salesforceReviewGeneration
+    && guardSalesforceRequiresCredentialSave,
+  )
+  const previewNameLocked = controllerSaveLocked || hasSavedCredentialPreservingPreview
+  const scriptNameLocked = previewNameLocked || pendingBridgeBatchSave
+  const currentPreviewSecretSignature = preview
+    ? buildSecretBindingSignature(
+      preview.secret_binding_requirements,
+      previewPreparedSecrets,
+      previewSecretDestState,
+      previewConfiguredSecretsSeq,
+    )
+    : 'none'
+  const previewPostSaveSecretEdited = Boolean(
+    !hasSavedCredentialPreservingPreview
+    && savedPreviewRecord
+    && savedPreviewRecord.generation === previewReviewGeneration
+    && savedPreviewRecord.secretSignature !== null
+    && savedPreviewRecord.secretSignature !== currentPreviewSecretSignature,
+  )
+  const currentSalesforceSecretSignature = salesforceDraft
+    ? buildSecretBindingSignature(
+      salesforceDraft.secret_binding_requirements,
+      salesforcePreparedSecrets,
+      salesforceSecretDestState,
+      salesforceConfiguredSecretsSeq,
+    )
+    : 'none'
+  const salesforcePostSaveSecretEdited = Boolean(
+    !hasSavedCredentialPreservingSalesforce
+    && savedSalesforceRecord
+    && savedSalesforceRecord.generation === salesforceReviewGeneration
+    && savedSalesforceRecord.secretSignature !== null
+    && savedSalesforceRecord.secretSignature !== currentSalesforceSecretSignature,
+  )
+  useEffect(() => {
+    if (previewPostSaveSecretEdited) {
+      updateSavedPreviewGeneration(null)
+      updateSavedPreviewRecord(null)
+    }
+  }, [previewPostSaveSecretEdited, updateSavedPreviewGeneration, updateSavedPreviewRecord])
+  useEffect(() => {
+    if (salesforcePostSaveSecretEdited) {
+      updateSavedSalesforceGeneration(null)
+      updateSavedSalesforceRecord(null)
+    }
+  }, [salesforcePostSaveSecretEdited, updateSavedSalesforceGeneration, updateSavedSalesforceRecord])
+  const previewUnsaved = preview !== null && (
+    savedPreviewGeneration !== previewReviewGeneration
+    || (!previewNameLocked && savedScriptName !== effectiveBrowserScriptName)
+    || previewPostSaveSecretEdited
+  )
+  const salesforceUnsaved = salesforceDraft !== null && (
+    savedSalesforceGeneration !== salesforceReviewGeneration
+    || salesforcePostSaveSecretEdited
+  )
+  const reviewUnsaved = previewUnsaved || salesforceUnsaved
+  const reviewUnsavedLiveRef = useRef(reviewUnsaved)
+  reviewUnsavedLiveRef.current = reviewUnsaved
+  const isSalesforceDraftDirtyNow = () => {
+    const currentSalesforce = salesforceDraftRef.current
+    if (!currentSalesforce) return false
+    const currentSalesforceCredSave = credentialPreservingImportDraftRequiresSave(
+      currentSalesforce,
+      currentSalesforce.script || currentSalesforce.scripts?.[0],
+      currentSalesforce.secret_binding_requirements,
+    )
+    const currentSavedCredSalesforce = Boolean(
+      savedSalesforceRecordRef.current
+      && savedSalesforceRecordRef.current.generation === salesforceReviewGenerationRef.current
+      && currentSalesforceCredSave,
+    )
+    const currentPostSaveSalesforceSecretEdited = Boolean(
+      !currentSavedCredSalesforce
+      && savedSalesforceRecordRef.current
+      && savedSalesforceRecordRef.current.generation === salesforceReviewGenerationRef.current
+      && savedSalesforceRecordRef.current.secretSignature !== null
+      && savedSalesforceRecordRef.current.secretSignature !== getSalesforceSecretSignature(),
+    )
+    return (
+      savedSalesforceGenerationRef.current !== salesforceReviewGenerationRef.current
+      || currentPostSaveSalesforceSecretEdited
+    )
+  }
+  const isPreviewDraftDirtyNow = () => {
+    const currentPreview = previewRef.current
+    if (!currentPreview) return false
+    const currentEffectiveName = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
+    const currentPreviewCredSave = credentialPreservingImportDraftRequiresSave(
+      currentPreview,
+      importResultScripts(currentPreview)[0],
+      currentPreview.secret_binding_requirements,
+    )
+    const currentSavedCredPreview = Boolean(
+      savedPreviewRecordRef.current
+      && savedPreviewRecordRef.current.generation === previewReviewGenerationRef.current
+      && currentPreviewCredSave,
+    )
+    const currentNameLocked = (
+      savedScript !== null
+      && savedPreviewGenerationRef.current !== null
+      && savedPreviewGenerationRef.current === previewReviewGenerationRef.current
+      && !api.browserRecorderBridge
+    ) || currentSavedCredPreview
+    const currentPostSavePreviewSecretEdited = Boolean(
+      !currentSavedCredPreview
+      && savedPreviewRecordRef.current
+      && savedPreviewRecordRef.current.generation === previewReviewGenerationRef.current
+      && savedPreviewRecordRef.current.secretSignature !== null
+      && savedPreviewRecordRef.current.secretSignature !== getPreviewSecretSignature(),
+    )
+    return (
+      savedPreviewGenerationRef.current !== previewReviewGenerationRef.current
+      || (!currentNameLocked && savedScriptNameRef.current !== currentEffectiveName)
+      || currentPostSavePreviewSecretEdited
+    )
+  }
+  const settledSourceSecretSessionsRef = useRef(new Set<string>())
+  const discardSourceSecretInFlightRef = useRef(new Map<string, Promise<void>>())
+  const sessionProjectIdRef = useRef<string | undefined>(undefined)
+  if (session?.project_id) {
+    sessionProjectIdRef.current = session.project_id
+  }
+  const markSourceSecretSessionSettled = useCallback((
+    settledSessionId: string | undefined,
+    projectId: string | undefined,
+  ) => {
+    if (!settledSessionId || !projectId) return
+    settledSourceSecretSessionsRef.current.add(`${projectId}\u0000${settledSessionId}`)
+  }, [])
+  const discardSourceSecretSession = useCallback(async (
+    sourceSecretSessionId: string | undefined,
+    projectId: string | undefined,
+    credentialReview?: SecretBindingReviewHandle | null,
+  ) => {
+    if (!sourceSecretSessionId || !projectId) return
+    const key = `${projectId}\u0000${sourceSecretSessionId}`
+    if (settledSourceSecretSessionsRef.current.has(key)) return
+    const existing = discardSourceSecretInFlightRef.current.get(key)
+    if (existing) return existing
+    const pending = (async () => {
+      if (credentialReview) {
+        await credentialReview.discardSourceSession()
+      } else {
+        await api.discardImportSecretSession({
+          project_id: projectId,
+          source_secret_session_id: sourceSecretSessionId,
+        })
+      }
+      settledSourceSecretSessionsRef.current.add(key)
+    })().finally(() => {
+      discardSourceSecretInFlightRef.current.delete(key)
+    })
+    discardSourceSecretInFlightRef.current.set(key, pending)
+    return pending
+  }, [api])
+  const discardEpochRef = useRef(0)
+  const discardBrowserReviewUnsavedWork = useCallback(() => {
+    discardEpochRef.current += 1
+    conversionActionScopeRef.current = null
+    if (panelActiveRef.current) setBusy(false)
+    const projectId = session?.project_id ?? sessionProjectIdRef.current
+    const currentPreview = previewRef.current
+    const currentEffectiveName = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
+    const currentPreviewCredSave = credentialPreservingImportDraftRequiresSave(
+      currentPreview,
+      importResultScripts(currentPreview)[0],
+      currentPreview?.secret_binding_requirements,
+    )
+    const currentSavedCredPreview = Boolean(
+      savedPreviewRecordRef.current
+      && savedPreviewRecordRef.current.generation === previewReviewGenerationRef.current
+      && currentPreviewCredSave,
+    )
+    const currentNameLocked = (
+      savedScript !== null
+      && savedPreviewGenerationRef.current !== null
+      && savedPreviewGenerationRef.current === previewReviewGenerationRef.current
+      && !api.browserRecorderBridge
+    ) || currentSavedCredPreview
+    const currentPostSavePreviewSecretEdited = Boolean(
+      !currentSavedCredPreview
+      && savedPreviewRecordRef.current
+      && savedPreviewRecordRef.current.generation === previewReviewGenerationRef.current
+      && savedPreviewRecordRef.current.secretSignature !== null
+      && savedPreviewRecordRef.current.secretSignature !== getPreviewSecretSignature(),
+    )
+    if (
+      currentPreview === null
+      || savedPreviewGenerationRef.current !== previewReviewGenerationRef.current
+      || currentPostSavePreviewSecretEdited
+    ) {
+      void discardSourceSecretSession(
+        currentPreview?.source_secret_session_id,
+        projectId,
+        previewCredentialReviewRef.current,
+      ).catch(() => {})
+      advancePreviewReviewGeneration()
+      setParamResetEpoch(c => c + 1)
+      setParamReviewGenerations({})
+      setPreviewParamApplyingByOutput({})
+      publishPreview(null)
+      previewRequestKeyRef.current = ''
+      previewPreparedScriptsRef.current = null
+      previewSaveBindingsRef.current = []
+      previewScriptExpiriesRef.current = new Map()
+      previewParameterizationSelectionsRef.current = new Map()
+      handlePreviewPreparedSecretsChange(null)
+      handlePreviewSecretDestStateChange({})
+      previewConfiguredSecretsSeqRef.current = 0
+      setPreviewConfiguredSecretsSeq(0)
+      updateSavedPreviewGeneration(null)
+      updateSavedPreviewRecord(null)
+      updateSavedScriptName(null)
+      previewBatchSaveRef.current = null
+      setPendingBridgeBatchSave(false)
+    } else {
+      if ([...previewParamReviewRefs.current.values()].some(handle => handle.userModified)) {
+        setParamResetEpoch(c => c + 1)
+      }
+      if (!currentNameLocked && savedScriptNameRef.current !== null && savedScriptNameRef.current !== currentEffectiveName) {
+        setScriptName(savedScriptNameRef.current)
+        previewBatchSaveRef.current = null
+        setPendingBridgeBatchSave(false)
+      }
+    }
+    const currentSalesforce = salesforceDraftRef.current
+    const currentSalesforceCredSave = credentialPreservingImportDraftRequiresSave(
+      currentSalesforce,
+      currentSalesforce?.script || currentSalesforce?.scripts?.[0],
+      currentSalesforce?.secret_binding_requirements,
+    )
+    const currentSavedCredSalesforce = Boolean(
+      savedSalesforceRecordRef.current
+      && savedSalesforceRecordRef.current.generation === salesforceReviewGenerationRef.current
+      && currentSalesforceCredSave,
+    )
+    const currentPostSaveSalesforceSecretEdited = Boolean(
+      !currentSavedCredSalesforce
+      && savedSalesforceRecordRef.current
+      && savedSalesforceRecordRef.current.generation === salesforceReviewGenerationRef.current
+      && savedSalesforceRecordRef.current.secretSignature !== null
+      && savedSalesforceRecordRef.current.secretSignature !== getSalesforceSecretSignature(),
+    )
+    if (
+      currentSalesforce === null
+      || savedSalesforceGenerationRef.current !== salesforceReviewGenerationRef.current
+      || currentPostSaveSalesforceSecretEdited
+    ) {
+      void discardSourceSecretSession(
+        currentSalesforce?.source_secret_session_id,
+        projectId,
+        salesforceCredentialReviewRef.current,
+      ).catch(() => {})
+      advanceSalesforceReviewGeneration()
+      setSalesforceParamResetEpoch(c => c + 1)
+      setSalesforceParameterizationApplying(false)
+      publishSalesforceDraft(null)
+      salesforcePreparedScriptsRef.current = null
+      salesforceScriptExpiriesRef.current = new Map()
+      handleSalesforcePreparedSecretsChange(null)
+      handleSalesforceSecretDestStateChange({})
+      salesforceConfiguredSecretsSeqRef.current = 0
+      setSalesforceConfiguredSecretsSeq(0)
+      updateSavedSalesforceGeneration(null)
+      updateSavedSalesforceRecord(null)
+      salesforceBatchSaveRef.current = null
+      setPendingSalesforceBatchSave(false)
+    } else if (salesforceParamReviewRef.current?.userModified) {
+      setSalesforceParamResetEpoch(c => c + 1)
+    }
+    setUnappliedParamPrompt(null)
+    setPendingPostParamSaveTarget(null)
+    reviewUnsavedLiveRef.current = false
+  }, [
+    advancePreviewReviewGeneration,
+    advanceSalesforceReviewGeneration,
+    api.browserRecorderBridge,
+    discardSourceSecretSession,
+    handlePreviewPreparedSecretsChange,
+    handlePreviewSecretDestStateChange,
+    handleSalesforcePreparedSecretsChange,
+    handleSalesforceSecretDestStateChange,
+    publishPreview,
+    publishSalesforceDraft,
+    savedScript,
+    scriptName,
+    session?.name,
+    session?.project_id,
+    updateSavedPreviewGeneration,
+    updateSavedPreviewRecord,
+    updateSavedSalesforceGeneration,
+    updateSavedSalesforceRecord,
+    updateSavedScriptName,
+  ])
+  useUnsavedWorkGuard('BrowserRecorderControlPanel', 'Recording review', reviewUnsaved, discardBrowserReviewUnsavedWork, () => reviewUnsavedLiveRef.current)
   const previewPreparedScriptsRef = useRef<ScriptDefinition[] | null>(null)
   const previewSaveBindingsRef = useRef<Array<SecretBindingSelection & { script_index: number }>>([])
+  const previewScriptExpiriesRef = useRef<Map<number, string>>(new Map())
   const salesforcePreparedScriptsRef = useRef<ScriptDefinition[] | null>(null)
+  const salesforceScriptExpiriesRef = useRef<Map<number, string>>(new Map())
   const previewRequestKeyRef = useRef('')
   // Only value-free suggestion IDs cross the preview/save boundary. The server
   // re-derives their mutation instructions against the fresh conversion.
@@ -504,11 +1062,27 @@ export default function BrowserRecorderControlPanel({
     const fingerprint = JSON.stringify([next.id, next.steps, next.markers, next.start_url, next.device_profile, recordingEnvironmentFingerprint(next.recording_environment, agentReported)])
     if (recordingFingerprintRef.current && recordingFingerprintRef.current !== fingerprint) {
       invalidateVerification()
+      if (previewRef.current !== null || savedPreviewGenerationRef.current !== null) {
+        advancePreviewReviewGeneration()
+      }
       previewRequestKeyRef.current = ''
+      setEmptyConversionResult(false)
     }
     recordingFingerprintRef.current = fingerprint
+    if (next.status === 'stopped') {
+      setFeedback(current => {
+        if (current === 'Stop requested — finalizing browser and HAR capture') {
+          if (feedbackTimerRef.current !== null) {
+            window.clearTimeout(feedbackTimerRef.current)
+            feedbackTimerRef.current = null
+          }
+          return ''
+        }
+        return current
+      })
+    }
     setSession(next)
-  }, [invalidateVerification, agentReported])
+  }, [advancePreviewReviewGeneration, invalidateVerification, agentReported])
 
   const refresh = useCallback(async () => {
     const inFlight = refreshInFlightRef.current
@@ -575,32 +1149,74 @@ export default function BrowserRecorderControlPanel({
   }, [api, sessionId])
 
   useLayoutEffect(() => {
-    void previewCredentialReviewRef.current?.discardSourceSession()
-    void salesforceCredentialReviewRef.current?.discardSourceSession()
+    discardEpochRef.current += 1
+    conversionActionScopeRef.current = null
+    const previousProjectId = sessionProjectIdRef.current
+    sessionProjectIdRef.current = undefined
+    void discardSourceSecretSession(
+      previewRef.current?.source_secret_session_id,
+      previousProjectId,
+      previewCredentialReviewRef.current,
+    ).catch(() => {})
+    void discardSourceSecretSession(
+      salesforceDraftRef.current?.source_secret_session_id,
+      previousProjectId,
+      salesforceCredentialReviewRef.current,
+    ).catch(() => {})
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current)
       feedbackTimerRef.current = null
     }
     setSession(null)
+    recordingFingerprintRef.current = ''
     setLoadError('')
     setScriptName('')
+    seededScriptNameSessionIdRef.current = null
+    setPreviewBaseName('')
+    previewBaseNameRef.current = ''
+    setEmptyConversionResult(false)
+    setUnappliedParamPrompt(null)
+    setPendingPostParamSaveTarget(null)
+    previewParamReviewRefs.current.clear()
+    setParamReviewGenerations({})
+    setParamResetEpoch(c => c + 1)
+    setSalesforceParamResetEpoch(c => c + 1)
+    previewBatchSaveRef.current = null
+    salesforceBatchSaveRef.current = null
+    setPendingBridgeBatchSave(false)
+    setPendingSalesforceBatchSave(false)
+    outputReportsRef.current = {}
+    updateSavedPreviewGeneration(null)
+    updateSavedPreviewRecord(null)
+    updateSavedScriptName(null)
+    updateSavedSalesforceGeneration(null)
+    updateSavedSalesforceRecord(null)
     advancePreviewReviewGeneration()
     advanceSalesforceReviewGeneration()
     publishPreview(null)
     publishSalesforceDraft(null)
-    setPreviewParameterizationApplying(false)
+    setPreviewParamApplyingByOutput({})
     setSalesforceParameterizationApplying(false)
-    setPreviewPreparedSecrets(null)
-    setSalesforcePreparedSecrets(null)
+    handlePreviewPreparedSecretsChange(null)
+    handlePreviewSecretDestStateChange({})
+    previewConfiguredSecretsSeqRef.current = 0
+    setPreviewConfiguredSecretsSeq(0)
+    handleSalesforcePreparedSecretsChange(null)
+    handleSalesforceSecretDestStateChange({})
+    salesforceConfiguredSecretsSeqRef.current = 0
+    setSalesforceConfiguredSecretsSeq(0)
     previewPreparedScriptsRef.current = null
     previewSaveBindingsRef.current = []
+    previewScriptExpiriesRef.current = new Map()
     salesforcePreparedScriptsRef.current = null
+    salesforceScriptExpiriesRef.current = new Map()
     previewRequestKeyRef.current = ''
     previewParameterizationSelectionsRef.current = new Map()
     setSavedScript(null)
     setSuggestions([])
     setReplaySessionId(null)
     setReplayAccepted(false)
+    lastVerifyReportRef.current = null
     setLastVerifyReport(null)
     setOutputStartErrors({})
     setSaveFeedback(null)
@@ -617,17 +1233,45 @@ export default function BrowserRecorderControlPanel({
     setHTTPScriptLevel('url')
     setParameterizeInputs(false)
     void refresh()
-  }, [advancePreviewReviewGeneration, advanceSalesforceReviewGeneration, publishPreview, publishSalesforceDraft, recorderRequestScope, refresh, sessionId])
+  }, [
+    advancePreviewReviewGeneration,
+    advanceSalesforceReviewGeneration,
+    discardSourceSecretSession,
+    handlePreviewPreparedSecretsChange,
+    handlePreviewSecretDestStateChange,
+    handleSalesforcePreparedSecretsChange,
+    handleSalesforceSecretDestStateChange,
+    publishPreview,
+    publishSalesforceDraft,
+    recorderRequestScope,
+    refresh,
+    sessionId,
+    updateSavedPreviewGeneration,
+    updateSavedPreviewRecord,
+    updateSavedSalesforceGeneration,
+    updateSavedSalesforceRecord,
+    updateSavedScriptName,
+  ])
 
   // A selected recording profile preselects its HTTP script level.
   useEffect(() => {
     setHTTPScriptLevel(recordingProfileHTTPScriptLevel || 'url')
   }, [recordingProfileHTTPScriptLevel, sessionId])
 
+  const discardSourceSecretSessionRef = useRef(discardSourceSecretSession)
+  discardSourceSecretSessionRef.current = discardSourceSecretSession
   useEffect(() => () => {
     if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current)
-    void previewCredentialReviewRef.current?.discardSourceSession()
-    void salesforceCredentialReviewRef.current?.discardSourceSession()
+    void discardSourceSecretSessionRef.current(
+      previewRef.current?.source_secret_session_id,
+      sessionProjectIdRef.current,
+      previewCredentialReviewRef.current,
+    ).catch(() => {})
+    void discardSourceSecretSessionRef.current(
+      salesforceDraftRef.current?.source_secret_session_id,
+      sessionProjectIdRef.current,
+      salesforceCredentialReviewRef.current,
+    ).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -674,11 +1318,12 @@ export default function BrowserRecorderControlPanel({
   }, [awaitingLateHAR, refresh])
 
   useEffect(() => {
-    if (session && !scriptName) {
-      setScriptName(session.name)
+    if (session && seededScriptNameSessionIdRef.current !== session.id) {
+      seededScriptNameSessionIdRef.current = session.id
+      setScriptName(current => current || session.name)
     }
-    // Seed from the session only while the field is empty; later renames stay manual.
-  }, [scriptName, session])
+    // Seed once per session load; clearing or editing the field later stays manual.
+  }, [session])
 
   useEffect(() => {
     if (standalone && session) {
@@ -818,8 +1463,7 @@ export default function BrowserRecorderControlPanel({
     }
   }
 
-  const convertRequest = () => ({
-    name: scriptName || undefined,
+  const convertOptions = () => ({
     split_at_transactions: splitAtTransactions,
     also_create_http_script: alsoCreateHTTP,
     // With a recording profile the chosen level is sent explicitly, since an
@@ -830,28 +1474,27 @@ export default function BrowserRecorderControlPanel({
     http_version_mode: alsoCreateHTTP ? httpVersionMode : undefined,
   })
 
-  const discardSourceSecretSession = async (
-    sourceSecretSessionId: string | undefined,
-    projectId: string | undefined,
-  ) => {
-    if (!sourceSecretSessionId || !projectId) return
-    await api.discardImportSecretSession({
-      project_id: projectId,
-      source_secret_session_id: sourceSecretSessionId,
-    })
-  }
+  const convertRequest = () => ({
+    name: scriptName.trim() || undefined,
+    ...convertOptions(),
+  })
 
   const discardSupersededSourceSecretSession = async (
     previousSourceSecretSessionId: string | undefined,
     nextSourceSecretSessionId: string | undefined,
     projectId: string | undefined,
+    credentialReview?: SecretBindingReviewHandle | null,
   ) => {
     if (
       !previousSourceSecretSessionId
       || previousSourceSecretSessionId === nextSourceSecretSessionId
     ) return
     try {
-      await discardSourceSecretSession(previousSourceSecretSessionId, projectId)
+      await discardSourceSecretSession(
+        previousSourceSecretSessionId,
+        projectId,
+        credentialReview,
+      )
     } catch (error) {
       // Keep the currently displayed draft usable if retiring its predecessor
       // failed, and best-effort retire the replacement that will not be shown.
@@ -878,40 +1521,80 @@ export default function BrowserRecorderControlPanel({
 
   const fetchFreshPreviewConversion = async (): Promise<RecorderImportResult | null> => {
     const requestPayload = convertRequest()
-    const requestKey = JSON.stringify(requestPayload)
+    const requestKey = JSON.stringify(convertOptions())
+    const baseNameAtPreview = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
     const previousSourceSecretSessionId = previewRef.current?.source_secret_session_id
     const projectId = session?.project_id
-    setPreviewParameterizationApplying(false)
-    advancePreviewReviewGeneration()
-    const result = await api.previewBrowserRecordingConversion(sessionId, requestPayload)
-    if (!isCurrentSession()) {
-      await discardSourceSecretSession(result.source_secret_session_id, projectId)
+    const startActionEntry = conversionActionScopeRef.current
+    const startDiscardEpoch = discardEpochRef.current
+    const startGeneration = previewReviewGenerationRef.current
+    const startFetchToken = ++previewFetchTokenRef.current
+    const isPreviewRequestCurrent = () =>
+      isCurrentSession()
+      && conversionActionScopeRef.current === startActionEntry
+      && discardEpochRef.current === startDiscardEpoch
+      && previewReviewGenerationRef.current === startGeneration
+      && previewFetchTokenRef.current === startFetchToken
+    let result: RecorderImportResult
+    try {
+      result = await api.previewBrowserRecordingConversion(sessionId, requestPayload)
+    } catch (error) {
+      if (!isPreviewRequestCurrent()) return null
+      throw error
+    }
+    if (!isPreviewRequestCurrent()) {
+      await discardSourceSecretSession(result.source_secret_session_id, projectId).catch(() => {})
       return null
     }
     if (previousSourceSecretSessionId !== result.source_secret_session_id) {
-      await discardSupersededSourceSecretSession(
-        previousSourceSecretSessionId,
-        result.source_secret_session_id,
-        projectId,
-      )
-      if (!isCurrentSession()) {
-        await discardSourceSecretSession(result.source_secret_session_id, projectId)
+      try {
+        await discardSupersededSourceSecretSession(
+          previousSourceSecretSessionId,
+          result.source_secret_session_id,
+          projectId,
+          previewRef.current?.source_secret_session_id === previousSourceSecretSessionId
+            ? previewCredentialReviewRef.current
+            : null,
+        )
+      } catch (error) {
+        if (!isPreviewRequestCurrent()) {
+          await discardSourceSecretSession(result.source_secret_session_id, projectId).catch(() => {})
+          return null
+        }
+        throw error
+      }
+      if (!isPreviewRequestCurrent()) {
+        await discardSourceSecretSession(result.source_secret_session_id, projectId).catch(() => {})
         return null
       }
     }
+    advancePreviewReviewGeneration()
     previewPreparedScriptsRef.current = null
     previewSaveBindingsRef.current = []
+    previewScriptExpiriesRef.current = new Map()
     previewParameterizationSelectionsRef.current = new Map()
-    setPreviewPreparedSecrets(null)
+    setPreviewParamApplyingByOutput({})
+    setParamReviewGenerations({})
+    setParamResetEpoch(c => c + 1)
+    previewBatchSaveRef.current = null
+    setPendingBridgeBatchSave(false)
+    handlePreviewPreparedSecretsChange(null)
+    handlePreviewSecretDestStateChange({})
+    previewConfiguredSecretsSeqRef.current = 0
+    setPreviewConfiguredSecretsSeq(0)
+    setEmptyConversionResult(false)
+    previewBaseNameRef.current = baseNameAtPreview
+    setPreviewBaseName(baseNameAtPreview)
     publishPreview(result)
     previewRequestKeyRef.current = requestKey
     return result
   }
 
   const handlePreview = async () => {
-    if (conversionActionScopeRef.current === renderedSessionScope) return
-    const actionScope = renderedSessionScope
-    conversionActionScopeRef.current = actionScope
+    if (previewParameterizationApplying) return
+    if (conversionActionScopeRef.current?.scope === renderedSessionScope) return
+    const actionEntry = { scope: renderedSessionScope }
+    conversionActionScopeRef.current = actionEntry
     setBusy(true)
     try {
       const result = await fetchFreshPreviewConversion()
@@ -923,10 +1606,10 @@ export default function BrowserRecorderControlPanel({
     } catch (e: any) {
       if (isCurrentSession()) showFeedback(e.message, 'error')
     } finally {
-      if (conversionActionScopeRef.current === actionScope) {
+      if (conversionActionScopeRef.current === actionEntry) {
         conversionActionScopeRef.current = null
+        if (isCurrentSession()) setBusy(false)
       }
-      if (isCurrentSession()) setBusy(false)
     }
   }
 
@@ -938,9 +1621,12 @@ export default function BrowserRecorderControlPanel({
     // Where the draft was converted: the paired agent's preview must be
     // changed on the agent, a controller import on the controller.
     applySecretBindings: typeof api.applySecretBindings,
+    onScriptApplied?: (scriptIndex: number, appliedBindings: SecretBindingSelection[]) => void,
+    retainedScriptExpiries?: Map<number, string>,
   ): Promise<T> {
     let resolvedResult = result
     let scripts = importResultScripts(result)
+    let anyScriptResolved = false
     for (let scriptIndex = 0; scriptIndex < scripts.length; scriptIndex += 1) {
       const script = scripts[scriptIndex]
       const requirements = secretBindingRequirementsForScript(
@@ -953,6 +1639,7 @@ export default function BrowserRecorderControlPanel({
       if (scriptBindings.length === 0) continue
       try {
         if (!requestIsCurrent()) throw new Error('The recording draft changed while credentials were being prepared. Review the current draft and try again.')
+        if (!anyScriptResolved && importDraftHasExpired(resolvedResult)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
         const resolved = await applySecretBindings({
           script,
           script_index: scriptIndex,
@@ -960,13 +1647,18 @@ export default function BrowserRecorderControlPanel({
         })
         if (!requestIsCurrent()) throw new Error('The recording draft changed while credentials were being prepared. Review the current draft and try again.')
         scripts = scripts.map((entry, index) => index === scriptIndex ? resolved.script : entry)
+        const expiryPatch = computeUpdatedDraftExpiry(
+          resolvedResult,
+          scripts,
+          scriptIndex,
+          resolved.import_draft_expires_at,
+          retainedScriptExpiries,
+        )
         resolvedResult = {
           ...resolvedResult,
           script: scripts[0],
           scripts,
-          ...(scripts.length === 1 && resolved.import_draft_expires_at
-            ? { import_draft_expires_at: resolved.import_draft_expires_at }
-            : {}),
+          ...expiryPatch,
           secret_binding_requirements: replaceSecretBindingRequirementsForScript(
             resolvedResult.secret_binding_requirements,
             scriptIndex,
@@ -974,6 +1666,8 @@ export default function BrowserRecorderControlPanel({
             resolved.secret_binding_requirements,
           ),
         }
+        anyScriptResolved = true
+        onScriptApplied?.(scriptIndex, scriptBindings)
       } catch (error: unknown) {
         if (!requestIsCurrent()) throw error
         const refreshed = refreshedSecretBindingRequirements(error)
@@ -987,6 +1681,8 @@ export default function BrowserRecorderControlPanel({
               refreshed,
             ),
           }
+        }
+        if (refreshed || anyScriptResolved) {
           publish(resolvedResult)
         }
         throw error
@@ -998,35 +1694,68 @@ export default function BrowserRecorderControlPanel({
   }
 
   const handleApplyPreviewSecretBindings = async (bindings: SecretBindingSelection[]) => {
-    if (!preview) return
-    if (importDraftHasExpired(preview)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+    const currentPreview = previewRef.current
+    if (!currentPreview) return
+    if (importDraftHasExpired(currentPreview)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
     const sourceGeneration = previewReviewGenerationRef.current
     const sourceSession = { ...sessionScopeRef.current }
+    const requirementsByID = new Map(
+      (currentPreview.secret_binding_requirements || []).map(requirement => [requirement.id, requirement]),
+    )
+    const upsertPreviewSaveBindings = (scriptIndex: number, appliedBindings: readonly SecretBindingSelection[]) => {
+      if (!isCurrentSession() || appliedBindings.length === 0) return
+      const merged = new Map<string, { requirement_id: string; secret_name: string; script_index: number }>()
+      for (const existing of previewSaveBindingsRef.current) {
+        const idx = existing.script_index ?? 0
+        merged.set(`${idx}:${existing.requirement_id}`, {
+          requirement_id: existing.requirement_id,
+          secret_name: existing.secret_name,
+          script_index: idx,
+        })
+      }
+      for (const binding of appliedBindings) {
+        const idx = binding.script_index
+          ?? requirementsByID.get(binding.requirement_id)?.script_index
+          ?? scriptIndex
+        merged.set(`${idx}:${binding.requirement_id}`, {
+          requirement_id: binding.requirement_id,
+          secret_name: binding.secret_name,
+          script_index: idx,
+        })
+      }
+      previewSaveBindingsRef.current = [...merged.values()]
+      invalidateVerification()
+      updateSavedPreviewGeneration(null)
+      updateSavedPreviewRecord(null)
+    }
     const requestIsCurrent = () => previewReviewGenerationRef.current === sourceGeneration
       && sessionScopeRef.current.sessionId === sourceSession.sessionId
       && sessionScopeRef.current.generation === sourceSession.generation
-      && !importDraftHasExpired(preview)
-    const resolved = await applyBindingsToResult(preview, bindings, next => {
-      if (isCurrentSession()) publishPreview(next)
-    }, requestIsCurrent, api.applyBrowserRecordingSecretBindings)
+    const resolved = await applyBindingsToResult(
+      currentPreview,
+      bindings,
+      next => {
+        if (isCurrentSession()) publishPreview(next)
+      },
+      requestIsCurrent,
+      api.applyBrowserRecordingSecretBindings,
+      upsertPreviewSaveBindings,
+      previewScriptExpiriesRef.current,
+    )
     if (!isCurrentSession()) return
     if (importDraftHasExpired(resolved)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
-    const requirementsByID = new Map(
-      (preview.secret_binding_requirements || []).map(requirement => [requirement.id, requirement]),
-    )
-    previewSaveBindingsRef.current = bindings.map(binding => ({
-      requirement_id: binding.requirement_id,
-      secret_name: binding.secret_name,
-      script_index: binding.script_index
-        ?? requirementsByID.get(binding.requirement_id)?.script_index
-        ?? 0,
-    }))
     invalidateVerification()
+    updateSavedPreviewGeneration(null)
+    updateSavedPreviewRecord(null)
     previewPreparedScriptsRef.current = importResultScripts(resolved)
   }
 
   const handlePreviewProjectSecretsConfigured = useCallback((names: readonly string[]) => {
-    if (names.length > 0) setPreviewConfiguredCredentialReviewIdentity(previewCredentialReviewIdentity)
+    if (names.length > 0) {
+      previewConfiguredSecretsSeqRef.current += 1
+      setPreviewConfiguredSecretsSeq(previewConfiguredSecretsSeqRef.current)
+      setPreviewConfiguredCredentialReviewIdentity(previewCredentialReviewIdentity)
+    }
   }, [previewCredentialReviewIdentity])
 
   const handleApplyPreviewParameterization = (scriptIndex: number) => (
@@ -1035,62 +1764,109 @@ export default function BrowserRecorderControlPanel({
     selectedIds: string[],
     importDraftExpiresAt?: string,
   ) => {
-    if (!preview) return
-    if (importDraftHasExpired(preview)) {
-      showFeedback(IMPORT_DRAFT_EXPIRED_MESSAGE, 'error')
-      return
-    }
-    const scripts = importResultScripts(preview)
+    const currentPreview = previewRef.current
+    if (!currentPreview) return
+    const scripts = importResultScripts(currentPreview)
     if (!scripts[scriptIndex]) return
     advancePreviewReviewGeneration()
+    setParamReviewGenerations(prev => ({ ...prev, [scriptIndex]: (prev[scriptIndex] ?? 0) + 1 }))
     previewPreparedScriptsRef.current = null
     const selected = previewParameterizationSelectionsRef.current.get(scriptIndex) ?? new Set<string>()
     for (const id of selectedIds) selected.add(id)
     previewParameterizationSelectionsRef.current.set(scriptIndex, selected)
-    const nextScripts = scripts.map((entry, index) => index === scriptIndex ? parameterizedScript : entry)
-    publishPreview({
-      ...preview,
+    const preservedName = scripts[scriptIndex].name
+    const mergedParameterizedScript = parameterizedScript.name === preservedName
+      ? parameterizedScript
+      : { ...parameterizedScript, name: preservedName }
+    const nextScripts = scripts.map((entry, index) => index === scriptIndex ? mergedParameterizedScript : entry)
+    const expiryPatch = computeUpdatedDraftExpiry(
+      currentPreview,
+      nextScripts,
+      scriptIndex,
+      importDraftExpiresAt,
+      previewScriptExpiriesRef.current,
+    )
+    const nextPreview: RecorderImportResult = {
+      ...currentPreview,
       script: nextScripts[0],
       scripts: nextScripts,
-      ...(nextScripts.length === 1 && importDraftExpiresAt
-        ? { import_draft_expires_at: importDraftExpiresAt }
-        : {}),
-    })
+      ...expiryPatch,
+    }
+    publishPreview(nextPreview)
+    if (importDraftHasExpired(nextPreview)) {
+      showFeedback(IMPORT_DRAFT_EXPIRED_MESSAGE, 'error')
+    }
   }
 
-  const preparePreviewScripts = async (result: RecorderImportResult): Promise<ScriptDefinition[] | null> => {
-    if (importDraftHasExpired(result)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+  const preparePreviewScripts = async (
+    result: RecorderImportResult,
+    startDiscardEpoch = discardEpochRef.current,
+    allowExpiredRetry = false,
+  ): Promise<ScriptDefinition[] | null> => {
+    if (!allowExpiredRetry && importDraftHasExpired(result)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
     if ((result.secret_binding_requirements?.length || 0) === 0) return importResultScripts(result)
-    const selectedBindingCount = previewPreparedSecrets?.selectedBindingCount
-      ?? result.secret_binding_requirements?.filter(requirement => (
-        requirementNeedsSecretBinding(requirement)
-      )).length
-      ?? 0
+    const fallbackSelectedCount = result.secret_binding_requirements?.filter(requirement => (
+      requirementNeedsSecretBinding(requirement)
+    )).length ?? 0
+    const selectedBindingCount = activeSelectedSecretBindingCount(
+      result.secret_binding_requirements,
+      previewPreparedSecretsRef.current,
+      previewSecretDestStateRef.current,
+      fallbackSelectedCount,
+    )
+    if (allowExpiredRetry && selectedBindingCount === 0) {
+      return importResultScripts(result)
+    }
+    if (importDraftHasExpired(result)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
     const sourceGeneration = previewReviewGenerationRef.current
     const sourceSession = { ...sessionScopeRef.current }
     previewPreparedScriptsRef.current = null
-    // commit() intentionally does not invoke onApply when every occurrence is
-    // preserved. Clear an earlier explicit migration before preparing again so
-    // switching back to Preserve imported value cannot leave a stale save-time
-    // override behind.
-    previewSaveBindingsRef.current = []
     const committed = await previewCredentialReviewRef.current?.commit()
-    if (importDraftHasExpired(result)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
     if (
-      committed
-      && selectedBindingCount === 0
-      && previewReviewGenerationRef.current === sourceGeneration
-      && sessionScopeRef.current.sessionId === sourceSession.sessionId
-      && sessionScopeRef.current.generation === sourceSession.generation
+      discardEpochRef.current !== startDiscardEpoch
+      || previewReviewGenerationRef.current !== sourceGeneration
+      || sessionScopeRef.current.sessionId !== sourceSession.sessionId
+      || sessionScopeRef.current.generation !== sourceSession.generation
     ) {
-      return importResultScripts(result)
+      return null
     }
-    return committed
-      && previewReviewGenerationRef.current === sourceGeneration
-      && sessionScopeRef.current.sessionId === sourceSession.sessionId
-      && sessionScopeRef.current.generation === sourceSession.generation
-      ? previewPreparedScriptsRef.current
-      : null
+    const latestResult = previewRef.current ?? result
+    if (!allowExpiredRetry && importDraftHasExpired(latestResult)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+    if (committed && selectedBindingCount === 0) {
+      return importResultScripts(latestResult)
+    }
+    return committed ? previewPreparedScriptsRef.current : null
+  }
+
+  const getMatchingUncertainPreviewRetry = (result: RecorderImportResult): RetainedBatchSaveOperation | null => {
+    if (!api.browserRecorderBridge) return null
+    const retained = previewBatchSaveRef.current
+    if (!retained || !retained.uncertain) return null
+    const rawPreview = importResultScripts(result)
+    if (rawPreview.length === 0) return null
+    const currentEffectiveName = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
+    const namedPreview = applyRecordingBaseScriptName(
+      rawPreview,
+      currentEffectiveName,
+      previewBaseNameRef.current,
+      session?.name || 'Recorded Browser Script',
+    )
+    const destinationFolderID = namedPreview[0]?.folder_id ?? folderId ?? null
+    if (namedPreview.some(script => (script.folder_id ?? folderId ?? null) !== destinationFolderID)) {
+      return null
+    }
+    const names = namedPreview.map(script => script.name)
+    if (
+      retained.generation === previewReviewGenerationRef.current
+      && retained.projectId === session?.project_id
+      && retained.folderId === destinationFolderID
+      && retained.secretSignature === getPreviewSecretSignature()
+      && retained.scriptNames.join('\0') === names.join('\0')
+      && retained.attestedScripts?.length === namedPreview.length
+    ) {
+      return retained
+    }
+    return null
   }
 
   // Bridge-mode and Salesforce drafts cannot use the local recording-session
@@ -1099,39 +1875,94 @@ export default function BrowserRecorderControlPanel({
   const saveScriptsAtomically = async (
     scripts: ScriptDefinition[],
     profile: 'browser_recorder' | 'salesforce',
-    source: RecorderImportResult | SalesforceImportResult,
+    generation: number,
+    secretSignature: string,
     assertCanPersist: () => void = () => {},
+    isCurrentGeneration: () => boolean = () => true,
+    attestedDraft?: {
+      scriptNames?: string[]
+      attestedScripts?: ScriptDefinition[]
+      attestedExpiresAt?: string
+    },
   ): Promise<{ scripts: StoredScript[]; warnings: string[] }> => {
     assertCanPersist()
     const destinationFolderID = scripts[0]?.folder_id ?? folderId ?? null
     if (scripts.some(script => (script.folder_id ?? folderId ?? null) !== destinationFolderID)) {
       throw new Error('Atomic save requires every generated script to use the same destination folder.')
     }
-    const retained = genericBatchSaveRef.current
-    const operationId = retained
-      && retained.source === source
+    const batchRef = profile === 'browser_recorder' ? previewBatchSaveRef : salesforceBatchSaveRef
+    const setPendingBatchSave = profile === 'browser_recorder'
+      ? setPendingBridgeBatchSave
+      : setPendingSalesforceBatchSave
+    const scriptNames = attestedDraft?.scriptNames ?? scripts.map(script => script.name)
+    const retained = batchRef.current
+    const reuseRetained = Boolean(
+      retained
+      && retained.generation === generation
       && retained.projectId === session?.project_id
       && retained.folderId === destinationFolderID
-      && retained.profile === profile
+      && retained.secretSignature === secretSignature
+      && retained.scriptNames.join('\0') === scriptNames.join('\0'),
+    )
+    const operationId = reuseRetained && retained
       ? retained.operationId
       : `browser-import-${createReplaySessionId()}`
-    genericBatchSaveRef.current = {
-      source,
+    const operation: RetainedBatchSaveOperation = {
+      generation,
       projectId: session?.project_id,
       folderId: destinationFolderID,
-      profile,
+      secretSignature,
+      scriptNames,
       operationId,
-    }
-    const response = await api.commitGenericImportBatch({
+      uncertain: reuseRetained && retained ? retained.uncertain : false,
       scripts,
-      folder_id: destinationFolderID,
-      operation_id: operationId,
-      source_profile: profile,
-    })
+      ...(attestedDraft?.attestedScripts ? { attestedScripts: attestedDraft.attestedScripts } : {}),
+      ...(attestedDraft?.attestedExpiresAt ? { attestedExpiresAt: attestedDraft.attestedExpiresAt } : {}),
+    }
+    batchRef.current = operation
+    let response: Awaited<ReturnType<typeof api.commitGenericImportBatch>>
+    try {
+      response = await api.commitGenericImportBatch({
+        scripts,
+        folder_id: destinationFolderID,
+        operation_id: operationId,
+        source_profile: profile,
+      })
+    } catch (error) {
+      if (!isCurrentGeneration()) {
+        throw error
+      }
+      if (isDraftAttestationRejectedError(error)) {
+        if (batchRef.current === operation) {
+          batchRef.current = null
+        }
+        setPendingBatchSave(false)
+        throw new Error('The controller rejected this expired or invalid draft. Run conversion again before saving.')
+      }
+      if (!operation.uncertain && isPreClaimValidationError(error)) {
+        if (batchRef.current === operation) {
+          batchRef.current = null
+        }
+        setPendingBatchSave(false)
+        throw error
+      }
+      operation.uncertain = true
+      setPendingBatchSave(true)
+      throw error
+    }
     if (response.count !== scripts.length || response.scripts.length !== scripts.length) {
+      if (isCurrentGeneration()) {
+        operation.uncertain = true
+        setPendingBatchSave(true)
+      }
       throw new Error('The atomic save did not return every script. Retry the same save to reconcile its result.')
     }
-    genericBatchSaveRef.current = null
+    if (batchRef.current === operation) {
+      batchRef.current = null
+    }
+    if (isCurrentGeneration()) {
+      setPendingBatchSave(false)
+    }
     return {
       scripts: response.scripts.map((stored, index) => withFallbackPersistedScript(stored, scripts[index])),
       // Each dataset whose data pool link must be chosen again in this project.
@@ -1176,65 +2007,169 @@ export default function BrowserRecorderControlPanel({
     return stored.map((entry, index) => withFallbackPersistedScript(entry, reviewedScripts[index]))
   }
 
-  const persistPreviewResult = async (result: RecorderImportResult, hadCurrentPreview: boolean) => {
-    if (importDraftHasExpired(result)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+  const persistPreviewResult = async (result: RecorderImportResult, hadCurrentPreview: boolean, startDiscardEpoch: number) => {
+    const matchingUncertainRetry = hadCurrentPreview ? getMatchingUncertainPreviewRetry(result) : null
+    const allowExpiredRetry = matchingUncertainRetry !== null
+    if (!allowExpiredRetry && importDraftHasExpired(result)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+    const sourceGeneration = previewReviewGenerationRef.current
+    const isCurrentPreviewGeneration = () =>
+      isCurrentSession()
+      && discardEpochRef.current === startDiscardEpoch
+      && previewReviewGenerationRef.current === sourceGeneration
     if (!hadCurrentPreview && (result.secret_binding_requirements?.length || 0) > 0) {
-      setSaveFeedback({ message: 'Credentials detected. Review the credential choices above, then save with the prefilled references.', type: 'success' })
+      if (isCurrentPreviewGeneration()) {
+        setSaveFeedback({ message: 'Credentials detected. Review the credential choices above, then save with the prefilled references.', type: 'success' })
+      }
       return
     }
-    const scripts = await preparePreviewScripts(result)
-    if (!scripts) {
-      if (isCurrentSession()) setSaveFeedback({ message: 'Not saved: the credential review above needs attention. Resolve it, then save again.', type: 'error' })
-      return
-    }
-    if (!isCurrentSession()) return
-    if (importDraftHasExpired(result)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
-    if (scripts.length === 0) throw new Error('Conversion produced no scripts to save')
-    // Bridge recordings live on the local recording agent; the remote
-    // controller cannot run the conversion for them, so their reviewed
-    // scripts are created directly (without a source recording session id).
+    const currentEffectiveName = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
     let persisted: StoredScript[]
     let warnings: string[] = []
-    if (api.browserRecorderBridge) {
-      // The preview token belongs to the local recording agent. Transfer the
-      // reviewed exact draft to a remote-owned one-shot attestation before
-      // using the remote script-library API; otherwise the controller cannot
-      // distinguish the imported credential from a forged client marker.
-      const remoteDraft = await api.attestBridgedBrowserRecordingImport(
-        scripts,
-        session?.project_id,
+    if (matchingUncertainRetry?.attestedScripts) {
+      const saved = await saveScriptsAtomically(
+        matchingUncertainRetry.attestedScripts,
+        'browser_recorder',
+        sourceGeneration,
+        matchingUncertainRetry.secretSignature,
+        () => {
+          if (!isCurrentPreviewGeneration()) throw new Error('The recording draft changed while scripts were being saved.')
+        },
+        isCurrentPreviewGeneration,
+        {
+          scriptNames: matchingUncertainRetry.scriptNames,
+          attestedScripts: matchingUncertainRetry.attestedScripts,
+          attestedExpiresAt: matchingUncertainRetry.attestedExpiresAt,
+        },
       )
-      const remoteScripts = importResultScripts(remoteDraft)
-      if (remoteScripts.length !== scripts.length) {
-        throw new Error('The remote controller did not attest every reviewed browser recording script')
-      }
-      if (importDraftHasExpired(remoteDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
-      const saved = await saveScriptsAtomically(remoteScripts, 'browser_recorder', result, () => {
-        if (!isCurrentSession()) throw new Error('The recording session changed while scripts were being saved.')
-        if (importDraftHasExpired(remoteDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
-      })
       persisted = saved.scripts
       warnings = saved.warnings
     } else {
-      persisted = await saveThroughServerConversion(scripts)
+      const rawScripts = await preparePreviewScripts(result, startDiscardEpoch, allowExpiredRetry)
+      if (!rawScripts) {
+        if (isCurrentPreviewGeneration()) {
+          setSaveFeedback({ message: 'Not saved: the credential review above needs attention. Resolve it, then save again.', type: 'error' })
+        }
+        return
+      }
+      if (!isCurrentPreviewGeneration()) return
+      const latestPreview = previewRef.current ?? result
+      if (importDraftHasExpired(latestPreview)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+      if (rawScripts.length === 0) throw new Error('Conversion produced no scripts to save')
+      const scripts = applyRecordingBaseScriptName(
+        rawScripts,
+        currentEffectiveName,
+        previewBaseNameRef.current,
+        session?.name || 'Recorded Browser Script',
+      )
+      // Bridge recordings live on the local recording agent; the remote
+      // controller cannot run the conversion for them, so their reviewed
+      // scripts are created directly (without a source recording session id).
+      if (api.browserRecorderBridge) {
+        const destinationFolderID = scripts[0]?.folder_id ?? folderId ?? null
+        if (scripts.some(script => (script.folder_id ?? folderId ?? null) !== destinationFolderID)) {
+          throw new Error('Atomic save requires every generated script to use the same destination folder.')
+        }
+        const currentSecretSignature = getPreviewSecretSignature()
+        const currentScriptNames = scripts.map(script => script.name)
+        const retained = previewBatchSaveRef.current
+        const canReuseAttested = Boolean(
+          retained
+          && retained.generation === sourceGeneration
+          && retained.projectId === session?.project_id
+          && retained.folderId === destinationFolderID
+          && retained.secretSignature === currentSecretSignature
+          && retained.scriptNames.join('\0') === currentScriptNames.join('\0')
+          && retained.attestedScripts?.length === scripts.length
+          && (retained.uncertain || !retained.attestedExpiresAt || !importDraftExpiryStatus(retained.attestedExpiresAt)?.expired),
+        )
+        let remoteScripts: ScriptDefinition[]
+        let remoteExpiresAt: string | undefined
+        if (canReuseAttested && retained?.attestedScripts) {
+          remoteScripts = retained.attestedScripts
+          remoteExpiresAt = retained.attestedExpiresAt
+        } else {
+          // The preview token belongs to the local recording agent. Transfer the
+          // reviewed exact draft to a remote-owned one-shot attestation before
+          // using the remote script-library API; otherwise the controller cannot
+          // distinguish the imported credential from a forged client marker.
+          const remoteDraft = await api.attestBridgedBrowserRecordingImport(
+            scripts,
+            session?.project_id,
+          )
+          if (!isCurrentPreviewGeneration()) {
+            if (remoteDraft.source_secret_session_id && remoteDraft.source_secret_session_id !== latestPreview.source_secret_session_id) {
+              void discardSourceSecretSession(remoteDraft.source_secret_session_id, session?.project_id).catch(() => {})
+            }
+            return
+          }
+          remoteScripts = importResultScripts(remoteDraft)
+          remoteExpiresAt = remoteDraft.import_draft_expires_at
+          if (remoteScripts.length !== scripts.length) {
+            throw new Error('The remote controller did not attest every reviewed browser recording script')
+          }
+          if (importDraftHasExpired(remoteDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+        }
+        const saved = await saveScriptsAtomically(
+          remoteScripts,
+          'browser_recorder',
+          sourceGeneration,
+          currentSecretSignature,
+          () => {
+            if (!isCurrentPreviewGeneration()) throw new Error('The recording draft changed while scripts were being saved.')
+            if (!canReuseAttested && importDraftHasExpired({ import_draft_expires_at: remoteExpiresAt })) {
+              throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+            }
+          },
+          isCurrentPreviewGeneration,
+          {
+            scriptNames: currentScriptNames,
+            attestedScripts: remoteScripts,
+            attestedExpiresAt: remoteExpiresAt,
+          },
+        )
+        persisted = saved.scripts
+        warnings = saved.warnings
+      } else {
+        persisted = await saveThroughServerConversion(scripts)
+      }
     }
+    const latestSavedPreview = previewRef.current ?? result
     void discardSourceSecretSession(
-      result.source_secret_session_id,
+      latestSavedPreview.source_secret_session_id,
       session?.project_id,
+      previewRef.current?.source_secret_session_id === latestSavedPreview.source_secret_session_id
+        ? previewCredentialReviewRef.current
+        : null,
     ).catch(() => {
       // The durable save succeeded. Unmount/dismiss cleanup will retry any
       // transient protected-session retirement failure.
     })
-    if (!isCurrentSession()) {
+    if (!isCurrentPreviewGeneration()) {
       // Persistence already succeeded. Publish the durable result to the
-      // captured owner callback so a late panel/session transition cannot
-      // leave newly created scripts untracked.
+      // captured owner callback so a late panel/session/discard transition
+      // cannot leave newly created scripts untracked or clobber a newer draft.
       onImported?.({ scripts: persisted, ...(warnings.length ? { warnings } : {}), stayInImportReview: true })
       return
     }
+    const salesforceStillDirty = isSalesforceDraftDirtyNow()
+    reviewUnsavedLiveRef.current = salesforceStillDirty
+    if (!salesforceStillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
     setSavedScript(persisted[0])
-    setSavedPreviewGeneration(previewReviewGenerationRef.current)
-    onImported?.({ scripts: persisted, ...(warnings.length ? { warnings } : {}) })
+    updateSavedPreviewGeneration(sourceGeneration)
+    updateSavedScriptName(currentEffectiveName)
+    updateSavedPreviewRecord({
+      generation: sourceGeneration,
+      name: currentEffectiveName,
+      secretSignature: null,
+      scripts: persisted,
+      warnings,
+    })
+    const keepInReview = salesforceStillDirty || navigationGuardRunner.hasDirtyGuard()
+    onImported?.({
+      scripts: persisted,
+      ...(warnings.length ? { warnings } : {}),
+      ...(keepInReview ? { stayInImportReview: true } : {}),
+    })
     setSaveFeedback({
       message: (persisted.length === 1
         ? `Script "${persisted[0].name}" saved to the script library`
@@ -1243,34 +2178,121 @@ export default function BrowserRecorderControlPanel({
     })
   }
 
-  const handleSave = async () => {
-    if (conversionActionScopeRef.current === renderedSessionScope) return
-    const actionScope = renderedSessionScope
-    conversionActionScopeRef.current = actionScope
+  const handleSave = async (options?: { skipUnappliedPrompt?: boolean }) => {
+    if (conversionActionScopeRef.current?.scope === renderedSessionScope) return
+    const currentPreview = previewRef.current
+    const requestKey = JSON.stringify(convertOptions())
+    const hadCurrentPreview = currentPreview !== null && previewRequestKeyRef.current === requestKey
+    const previewRequiresCredSave = Boolean(
+      hadCurrentPreview
+      && currentPreview
+      && credentialPreservingImportDraftRequiresSave(
+        currentPreview,
+        importResultScripts(currentPreview)[0],
+        currentPreview.secret_binding_requirements,
+      ),
+    )
+    const cachedPreview = savedPreviewRecordRef.current
+    const savedCredPreviewNow = Boolean(
+      hadCurrentPreview
+      && cachedPreview
+      && cachedPreview.generation === previewReviewGenerationRef.current
+      && previewRequiresCredSave,
+    )
+    const initialUncertainRetry = hadCurrentPreview && currentPreview
+      ? getMatchingUncertainPreviewRetry(currentPreview)
+      : null
+    if (
+      !options?.skipUnappliedPrompt
+      && hadCurrentPreview
+      && !savedCredPreviewNow
+      && !(initialUncertainRetry && importDraftHasExpired(currentPreview))
+    ) {
+      const modifiedHandles = [...previewParamReviewRefs.current.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, handle]) => handle)
+        .filter(handle => handle.userModified && handle.unappliedCount > 0)
+      if (modifiedHandles.length > 0) {
+        const clearsVerification = Object.values(outputReportsRef.current).some(r => r?.success && !r?.stopped)
+          || Boolean(lastVerifyReport?.success && !lastVerifyReport?.stopped)
+        setUnappliedParamPrompt({
+          target: 'preview',
+          count: modifiedHandles.reduce((sum, handle) => sum + handle.unappliedCount, 0),
+          clearsVerification,
+          applying: false,
+          error: null,
+        })
+        return
+      }
+    }
+    const currentEffectiveName = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
+    const currentControllerLocked = savedScript !== null
+      && savedPreviewGenerationRef.current !== null
+      && savedPreviewGenerationRef.current === previewReviewGenerationRef.current
+      && !api.browserRecorderBridge
+    if (
+      hadCurrentPreview
+      && currentPreview
+      && cachedPreview
+      && cachedPreview.generation === previewReviewGenerationRef.current
+      && (previewRequiresCredSave || currentControllerLocked || cachedPreview.name === currentEffectiveName)
+      && (previewRequiresCredSave || cachedPreview.secretSignature === null || cachedPreview.secretSignature === getPreviewSecretSignature())
+    ) {
+      const salesforceStillDirty = isSalesforceDraftDirtyNow()
+      reviewUnsavedLiveRef.current = salesforceStillDirty
+      if (!salesforceStillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
+      const keepInReview = salesforceStillDirty || navigationGuardRunner.hasDirtyGuard()
+      onImported?.({
+        scripts: cachedPreview.scripts,
+        ...(cachedPreview.warnings.length ? { warnings: cachedPreview.warnings } : {}),
+        ...(keepInReview ? { stayInImportReview: true } : {}),
+      })
+      setSaveFeedback({
+        message: (cachedPreview.scripts.length === 1
+          ? `Script "${cachedPreview.scripts[0].name}" saved to the script library`
+          : `Saved ${cachedPreview.scripts.length} scripts to the script library`) + importWarningsText(cachedPreview.warnings),
+        type: 'success',
+      })
+      return
+    }
+    const actionEntry = { scope: renderedSessionScope }
+    conversionActionScopeRef.current = actionEntry
+    const startDiscardEpoch = discardEpochRef.current
     let enteredBusy = false
+    let activeGeneration: number | null = null
     try {
       setSaveFeedback(null)
       if (!(await confirmReplaySaveRisk())) return
-      if (!isCurrentSession()) return
-      const currentPreview = previewRef.current
-      const requestKey = JSON.stringify(convertRequest())
-      const hadCurrentPreview = currentPreview !== null && previewRequestKeyRef.current === requestKey
-      if (hadCurrentPreview && importDraftHasExpired(currentPreview)) {
+      if (!isCurrentSession() || discardEpochRef.current !== startDiscardEpoch) return
+      const latestPreview = previewRef.current
+      const latestKey = JSON.stringify(convertOptions())
+      const latestHadCurrentPreview = latestPreview !== null && previewRequestKeyRef.current === latestKey
+      const latestUncertainRetry = latestHadCurrentPreview && latestPreview
+        ? getMatchingUncertainPreviewRetry(latestPreview)
+        : null
+      if (latestHadCurrentPreview && !latestUncertainRetry && importDraftHasExpired(latestPreview)) {
         showFeedback(IMPORT_DRAFT_EXPIRED_MESSAGE, 'error')
         return
       }
       enteredBusy = true
       setBusy(true)
-      const result = hadCurrentPreview ? currentPreview : await fetchFreshPreviewConversion()
-      if (!result) return
-      await persistPreviewResult(result, hadCurrentPreview)
+      const result = latestHadCurrentPreview ? latestPreview : await fetchFreshPreviewConversion()
+      if (!result || discardEpochRef.current !== startDiscardEpoch) return
+      activeGeneration = previewReviewGenerationRef.current
+      await persistPreviewResult(result, latestHadCurrentPreview, startDiscardEpoch)
     } catch (e: any) {
-      if (isCurrentSession()) setSaveFeedback({ message: `Not saved: ${getErrorMessage(e, 'the save did not complete')}`, type: 'error' })
-    } finally {
-      if (conversionActionScopeRef.current === actionScope) {
-        conversionActionScopeRef.current = null
+      if (
+        isCurrentSession()
+        && discardEpochRef.current === startDiscardEpoch
+        && (activeGeneration === null || previewReviewGenerationRef.current === activeGeneration)
+      ) {
+        setSaveFeedback({ message: `Not saved: ${getErrorMessage(e, 'the save did not complete')}`, type: 'error' })
       }
-      if (enteredBusy && isCurrentSession()) setBusy(false)
+    } finally {
+      if (conversionActionScopeRef.current === actionEntry) {
+        conversionActionScopeRef.current = null
+        if (enteredBusy && isCurrentSession()) setBusy(false)
+      }
     }
   }
 
@@ -1311,10 +2333,10 @@ export default function BrowserRecorderControlPanel({
 
   const handleToggleStepExcluded = async (seq: number, excluded: boolean) => {
     const lockConversion = session?.status === 'stopped'
-    if (lockConversion && conversionActionScopeRef.current === renderedSessionScope) return
-    const actionScope = renderedSessionScope
+    if (lockConversion && conversionActionScopeRef.current?.scope === renderedSessionScope) return
+    const actionEntry = { scope: renderedSessionScope }
     if (lockConversion) {
-      conversionActionScopeRef.current = actionScope
+      conversionActionScopeRef.current = actionEntry
       setBusy(true)
     }
     try {
@@ -1324,10 +2346,8 @@ export default function BrowserRecorderControlPanel({
     } catch (e: any) {
       if (isCurrentSession()) showFeedback(e.message, 'error')
     } finally {
-      if (lockConversion) {
-        if (conversionActionScopeRef.current === actionScope) {
-          conversionActionScopeRef.current = null
-        }
+      if (lockConversion && conversionActionScopeRef.current === actionEntry) {
+        conversionActionScopeRef.current = null
         if (isCurrentSession()) setBusy(false)
       }
     }
@@ -1364,6 +2384,7 @@ export default function BrowserRecorderControlPanel({
     const clientReplaySessionId = createReplaySessionId()
     verificationGenerationRef.current = verificationRevisionRef.current
     verificationOutputRef.current = scriptIndex
+    lastVerifyReportRef.current = null
     setLastVerifyReport(null)
     setVerifyProgress(null)
     setReplayAccepted(false)
@@ -1425,14 +2446,30 @@ export default function BrowserRecorderControlPanel({
     if (replaySessionIdRef.current !== sourceReplaySessionId) return
     if (report?.replay_session_id && report.replay_session_id !== sourceReplaySessionId) return
     if (verificationGenerationRef.current !== verificationRevisionRef.current) return
+    const verifiedOutput = verificationOutputRef.current
+    lastVerifyReportRef.current = report
     setLastVerifyReport(report)
-    if (report) setOutputReports(previous => ({ ...previous, [verificationOutputRef.current]: report }))
+    const nextOutputReports = report
+      ? { ...outputReportsRef.current, [verifiedOutput]: report }
+      : outputReportsRef.current
+    if (report) {
+      outputReportsRef.current = nextOutputReports
+      setOutputReports(nextOutputReports)
+    }
     if (!report) {
       setReplaySessionId(null)
       showFeedback('Replay verification stopped before a final report was available', 'error')
       return
     }
     if (report.success) {
+      const currentScripts = importResultScripts(previewRef.current)
+      if (currentScripts.length > 1) {
+        const verifiedCount = currentScripts.filter((_, index) => nextOutputReports[index]?.success && !nextOutputReports[index]?.stopped).length
+        if (verifiedCount < currentScripts.length) {
+          showFeedback(`Replay verification passed for output ${verifiedOutput + 1} (${verifiedCount} of ${currentScripts.length} outputs verified)`)
+          return
+        }
+      }
       showFeedback('Replay verification passed')
     } else {
       showFeedback('Replay verification found issues to review', 'error')
@@ -1467,12 +2504,16 @@ export default function BrowserRecorderControlPanel({
     }
   }
 
-  const previewScripts = importResultScripts(preview)
-  const previewOutputNames = JSON.stringify(previewScripts.map(script => script.name))
+  const rawPreviewScripts = importResultScripts(preview)
+  const previewScripts = useMemo(
+    () => applyRecordingBaseScriptName(rawPreviewScripts, effectiveBrowserScriptName, previewBaseName, session?.name || 'Recorded Browser Script'),
+    [effectiveBrowserScriptName, previewBaseName, rawPreviewScripts, session?.name],
+  )
+  const previewOutputNames = JSON.stringify(rawPreviewScripts.map(script => script.name))
   const previewParameterization = preview?.parameterization
   // Applying a suggestion replaces the script but keeps the same review.
   // Preserve the scoped parameterization identity so its applied state and
-  // selected checkboxes survive that parent update.
+  // selected checkboxes survive that parent update (and save-time renames).
   const scopedPreviewParameterizations = useMemo(() => {
     if (!previewParameterization?.suggestions?.length) return []
     const names = JSON.parse(previewOutputNames) as string[]
@@ -1483,28 +2524,62 @@ export default function BrowserRecorderControlPanel({
       ),
     }))
   }, [previewParameterization, previewOutputNames])
-  const previewParameterizationPanels = previewScripts.flatMap((script, scriptIndex) => {
+  const previewParameterizationPanels = rawPreviewScripts.flatMap((rawScript, scriptIndex) => {
     const parameterization = scopedPreviewParameterizations[scriptIndex]
-    return parameterization?.suggestions.length ? [{ script, scriptIndex, parameterization }] : []
+    const script = previewScripts[scriptIndex] ?? rawScript
+    return parameterization?.suggestions.length ? [{ rawScript, script, scriptIndex, parameterization }] : []
   })
 
   const handleOpenEditor = async () => {
-    if (conversionActionScopeRef.current === renderedSessionScope) return
+    if (conversionActionScopeRef.current?.scope === renderedSessionScope) return
     const currentPreview = previewRef.current
     const currentPreviewScripts = importResultScripts(currentPreview)
-    const requestKey = JSON.stringify(convertRequest())
-    const hadCurrentPreview = currentPreview !== null && currentPreviewScripts.length > 0 && previewRequestKeyRef.current === requestKey
-    if (hadCurrentPreview && importDraftHasExpired(currentPreview)) {
-      showFeedback(IMPORT_DRAFT_EXPIRED_MESSAGE, 'error')
-      return
-    }
+    const requestKey = JSON.stringify(convertOptions())
+    const hadCurrentPreview = currentPreview !== null && currentPreviewScripts.length > 0 && scriptStepCount(currentPreviewScripts[0]) > 0 && previewRequestKeyRef.current === requestKey
     if (hadCurrentPreview && currentPreview) {
       const script = currentPreviewScripts[0]
-      if (credentialPreservingImportDraftRequiresSave(
+      const requiresCredSave = credentialPreservingImportDraftRequiresSave(
         currentPreview,
         script,
         currentPreview.secret_binding_requirements,
-      )) {
+      )
+      const currentEffectiveName = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
+      const currentControllerLocked = savedScript !== null
+        && savedPreviewGenerationRef.current !== null
+        && savedPreviewGenerationRef.current === previewReviewGenerationRef.current
+        && !api.browserRecorderBridge
+      const cachedPreview = savedPreviewRecordRef.current
+      if (
+        cachedPreview
+        && (Boolean(onImported) || requiresCredSave)
+        && cachedPreview.generation === previewReviewGenerationRef.current
+        && (requiresCredSave || currentControllerLocked || cachedPreview.name === currentEffectiveName)
+        && (requiresCredSave || cachedPreview.secretSignature === null || cachedPreview.secretSignature === getPreviewSecretSignature())
+      ) {
+        if (!onImported) {
+          showFeedback('Save this credential-preserving import before opening it in the Visual Editor.', 'error')
+          return
+        }
+        const salesforceStillDirty = isSalesforceDraftDirtyNow()
+        navigationGuardRunner.runGuarded(
+          () => {
+            const stillDirty = isSalesforceDraftDirtyNow()
+            reviewUnsavedLiveRef.current = stillDirty
+            if (!stillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
+            onImported({
+              scripts: cachedPreview.scripts,
+              ...(cachedPreview.warnings.length ? { warnings: cachedPreview.warnings } : {}),
+            })
+          },
+          salesforceStillDirty ? [] : ['BrowserRecorderControlPanel'],
+        )
+        return
+      }
+      if (importDraftHasExpired(currentPreview)) {
+        showFeedback(IMPORT_DRAFT_EXPIRED_MESSAGE, 'error')
+        return
+      }
+      if (requiresCredSave) {
         if (!onImported) {
           showFeedback('Save this credential-preserving import before opening it in the Visual Editor.', 'error')
           return
@@ -1521,33 +2596,57 @@ export default function BrowserRecorderControlPanel({
         return
       }
       if (savedScript?.script && scriptStepCount(savedScript.script) > 0) {
-        onEdit?.(savedScript.script)
+        const scriptToEdit = savedScript.script
+        navigationGuardRunner.runGuarded(() => {
+          onEdit?.(scriptToEdit)
+        })
       }
       return
     }
-    const actionScope = renderedSessionScope
-    conversionActionScopeRef.current = actionScope
+    const actionEntry = { scope: renderedSessionScope }
+    conversionActionScopeRef.current = actionEntry
+    const startDiscardEpoch = discardEpochRef.current
     setBusy(true)
     setSaveFeedback(null)
+    let activeGeneration: number | null = null
     try {
       const result = hadCurrentPreview ? currentPreview : await fetchFreshPreviewConversion()
-      if (!result) return
+      if (!result || discardEpochRef.current !== startDiscardEpoch) return
+      const sourceGeneration = previewReviewGenerationRef.current
+      activeGeneration = sourceGeneration
+      const isCurrentPreviewGeneration = () =>
+        isCurrentSession()
+        && discardEpochRef.current === startDiscardEpoch
+        && previewReviewGenerationRef.current === sourceGeneration
       if (importDraftHasExpired(result)) {
-        setSaveFeedback({ message: `Not opened: ${IMPORT_DRAFT_EXPIRED_MESSAGE}`, type: 'error' })
+        if (isCurrentPreviewGeneration()) {
+          setSaveFeedback({ message: `Not opened: ${IMPORT_DRAFT_EXPIRED_MESSAGE}`, type: 'error' })
+        }
         return
       }
       const script = importResultScripts(result)[0]
       if (!script) {
-        setSaveFeedback({ message: 'Not opened: conversion produced no script to edit.', type: 'error' })
+        if (isCurrentPreviewGeneration()) {
+          setSaveFeedback({ message: 'Not opened: conversion produced no script to edit.', type: 'error' })
+        }
+        return
+      }
+      if (scriptStepCount(script) === 0) {
+        if (isCurrentPreviewGeneration()) {
+          setEmptyConversionResult(true)
+          setSaveFeedback({ message: 'This recording has no browser steps to convert. Start a new recording to capture steps.', type: 'error' })
+        }
         return
       }
       if (!hadCurrentPreview && (result.secret_binding_requirements?.length || 0) > 0) {
-        setSaveFeedback({
-          message: credentialPreservingImportDraftRequiresSave(result, script, result.secret_binding_requirements)
-            ? 'Credentials detected. Review the credential choices above, then save and open in the Visual Editor.'
-            : 'Credentials detected. Review the credential choices above, then open in the Visual Editor.',
-          type: 'success',
-        })
+        if (isCurrentPreviewGeneration()) {
+          setSaveFeedback({
+            message: credentialPreservingImportDraftRequiresSave(result, script, result.secret_binding_requirements)
+              ? 'Credentials detected. Review the credential choices above, then save and open in the Visual Editor.'
+              : 'Credentials detected. Review the credential choices above, then open in the Visual Editor.',
+            type: 'success',
+          })
+        }
         return
       }
       if (credentialPreservingImportDraftRequiresSave(
@@ -1555,6 +2654,7 @@ export default function BrowserRecorderControlPanel({
         script,
         result.secret_binding_requirements,
       )) {
+        if (!isCurrentPreviewGeneration()) return
         if (!onImported) {
           showFeedback('Save this credential-preserving import before opening it in the Visual Editor.', 'error')
           return
@@ -1565,17 +2665,40 @@ export default function BrowserRecorderControlPanel({
         })
         return
       }
-      const scripts = await preparePreviewScripts(result)
-      if (!isCurrentSession()) return
-      if (scripts?.[0]) onEdit?.(scripts[0])
-      else setSaveFeedback({ message: 'Not opened: the credential review above needs attention. Resolve it, then try again.', type: 'error' })
-    } catch (e: unknown) {
-      if (isCurrentSession()) setSaveFeedback({ message: `Not opened: ${getErrorMessage(e, 'the draft could not be prepared')}`, type: 'error' })
-    } finally {
-      if (conversionActionScopeRef.current === actionScope) {
-        conversionActionScopeRef.current = null
+      const rawScripts = await preparePreviewScripts(result, startDiscardEpoch)
+      if (!isCurrentPreviewGeneration()) return
+      const currentEffectiveName = scriptName.trim() || session?.name?.trim() || 'Recorded Browser Script'
+      const scripts = rawScripts
+        ? applyRecordingBaseScriptName(rawScripts, currentEffectiveName, previewBaseNameRef.current, session?.name || 'Recorded Browser Script')
+        : null
+      if (scripts?.[0]) {
+        const scriptToOpen = scripts[0]
+        const salesforceStillDirty = isSalesforceDraftDirtyNow()
+        navigationGuardRunner.runGuarded(
+          () => {
+            const stillDirty = isSalesforceDraftDirtyNow()
+            reviewUnsavedLiveRef.current = stillDirty
+            if (!stillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
+            onEdit?.(scriptToOpen)
+          },
+          salesforceStillDirty ? [] : ['BrowserRecorderControlPanel'],
+        )
+      } else {
+        setSaveFeedback({ message: 'Not opened: the credential review above needs attention. Resolve it, then try again.', type: 'error' })
       }
-      if (isCurrentSession()) setBusy(false)
+    } catch (e: unknown) {
+      if (
+        isCurrentSession()
+        && discardEpochRef.current === startDiscardEpoch
+        && (activeGeneration === null || previewReviewGenerationRef.current === activeGeneration)
+      ) {
+        setSaveFeedback({ message: `Not opened: ${getErrorMessage(e, 'the draft could not be prepared')}`, type: 'error' })
+      }
+    } finally {
+      if (conversionActionScopeRef.current === actionEntry) {
+        conversionActionScopeRef.current = null
+        if (isCurrentSession()) setBusy(false)
+      }
     }
   }
 
@@ -1616,77 +2739,124 @@ export default function BrowserRecorderControlPanel({
 
   const handleReviewSalesforceHTTP = async () => {
     if (!session) return
-    if (conversionActionScopeRef.current === renderedSessionScope) return
-    const actionScope = renderedSessionScope
-    conversionActionScopeRef.current = actionScope
+    if (previewParameterizationApplying || salesforceParameterizationApplying) return
+    if (conversionActionScopeRef.current?.scope === renderedSessionScope) return
+    const actionEntry = { scope: renderedSessionScope }
+    conversionActionScopeRef.current = actionEntry
     const previousSourceSecretSessionId = salesforceDraftRef.current?.source_secret_session_id
     const projectId = session.project_id
-    setSalesforceParameterizationApplying(false)
-    advanceSalesforceReviewGeneration()
+    const startDiscardEpoch = discardEpochRef.current
+    const startGeneration = salesforceReviewGenerationRef.current
+    const startFetchToken = ++salesforceFetchTokenRef.current
+    const isSalesforceRequestCurrent = () =>
+      isCurrentSession()
+      && conversionActionScopeRef.current === actionEntry
+      && discardEpochRef.current === startDiscardEpoch
+      && salesforceReviewGenerationRef.current === startGeneration
+      && salesforceFetchTokenRef.current === startFetchToken
     setBusy(true)
     try {
       const res = await api.exportBrowserRecording(sessionId, 'har')
-      if (!isCurrentSession()) return
+      if (!isSalesforceRequestCurrent()) return
       if (!res.ok) {
         const payload = await res.json().catch(() => ({ error: 'Failed to export HAR' }))
+        if (!isSalesforceRequestCurrent()) return
         throw new Error(payload.error || 'Failed to export HAR')
       }
       const blob = await res.blob()
-      if (!isCurrentSession()) return
+      if (!isSalesforceRequestCurrent()) return
       const file = new File([blob], `${safeRecordingFileName(session.name)}.har`, { type: blob.type || 'application/json' })
       const result = await api.importSalesforce(file, {
         name: scriptName || `${session.name} Salesforce HTTP`,
         project_id: session.project_id,
       })
-      if (!isCurrentSession()) {
-        await discardSourceSecretSession(result.source_secret_session_id, projectId)
+      if (!isSalesforceRequestCurrent()) {
+        await discardSourceSecretSession(result.source_secret_session_id, projectId).catch(() => {})
         return
       }
       if (previousSourceSecretSessionId !== result.source_secret_session_id) {
-        await discardSupersededSourceSecretSession(
-          previousSourceSecretSessionId,
-          result.source_secret_session_id,
-          projectId,
-        )
-        if (!isCurrentSession()) {
-          await discardSourceSecretSession(result.source_secret_session_id, projectId)
+        try {
+          await discardSupersededSourceSecretSession(
+            previousSourceSecretSessionId,
+            result.source_secret_session_id,
+            projectId,
+            salesforceDraftRef.current?.source_secret_session_id === previousSourceSecretSessionId
+              ? salesforceCredentialReviewRef.current
+              : null,
+          )
+        } catch (error) {
+          if (!isSalesforceRequestCurrent()) {
+            await discardSourceSecretSession(result.source_secret_session_id, projectId).catch(() => {})
+            return
+          }
+          throw error
+        }
+        if (!isSalesforceRequestCurrent()) {
+          await discardSourceSecretSession(result.source_secret_session_id, projectId).catch(() => {})
           return
         }
       }
+      advanceSalesforceReviewGeneration()
       salesforcePreparedScriptsRef.current = null
-      setSalesforcePreparedSecrets(null)
+      salesforceScriptExpiriesRef.current = new Map()
+      salesforceBatchSaveRef.current = null
+      setPendingSalesforceBatchSave(false)
+      setSalesforceParameterizationApplying(false)
+      setSalesforceParamResetEpoch(c => c + 1)
+      handleSalesforcePreparedSecretsChange(null)
+      handleSalesforceSecretDestStateChange({})
+      salesforceConfiguredSecretsSeqRef.current = 0
+      setSalesforceConfiguredSecretsSeq(0)
       publishSalesforceDraft(result)
       const script = result.script || result.scripts?.[0]
       showFeedback(`Salesforce HTTP draft ready with ${script?.actions?.length || 0} actions`)
     } catch (e: any) {
-      if (isCurrentSession()) showFeedback(e.message, 'error')
+      if (isSalesforceRequestCurrent()) showFeedback(e.message, 'error')
     } finally {
-      if (conversionActionScopeRef.current === actionScope) {
+      if (conversionActionScopeRef.current === actionEntry) {
         conversionActionScopeRef.current = null
+        if (isCurrentSession()) setBusy(false)
       }
-      if (isCurrentSession()) setBusy(false)
     }
   }
 
   const handleApplySalesforceSecretBindings = async (bindings: SecretBindingSelection[]) => {
-    if (!salesforceDraft) return
-    if (importDraftHasExpired(salesforceDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+    const currentDraft = salesforceDraftRef.current
+    if (!currentDraft) return
+    if (importDraftHasExpired(currentDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
     const sourceGeneration = salesforceReviewGenerationRef.current
     const sourceSession = { ...sessionScopeRef.current }
     const requestIsCurrent = () => salesforceReviewGenerationRef.current === sourceGeneration
       && sessionScopeRef.current.sessionId === sourceSession.sessionId
       && sessionScopeRef.current.generation === sourceSession.generation
-      && !importDraftHasExpired(salesforceDraft)
-    const resolved = await applyBindingsToResult(salesforceDraft, bindings, next => {
-      if (isCurrentSession()) publishSalesforceDraft(next)
-    }, requestIsCurrent, api.applySecretBindings)
+    const resolved = await applyBindingsToResult(
+      currentDraft,
+      bindings,
+      next => {
+        if (isCurrentSession()) publishSalesforceDraft(next)
+      },
+      requestIsCurrent,
+      api.applySecretBindings,
+      (_scriptIndex, appliedBindings) => {
+        if (!isCurrentSession() || appliedBindings.length === 0) return
+        updateSavedSalesforceGeneration(null)
+        updateSavedSalesforceRecord(null)
+      },
+      salesforceScriptExpiriesRef.current,
+    )
     if (!isCurrentSession()) return
     if (importDraftHasExpired(resolved)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+    updateSavedSalesforceGeneration(null)
+    updateSavedSalesforceRecord(null)
     salesforcePreparedScriptsRef.current = importResultScripts(resolved)
   }
 
   const handleSalesforceProjectSecretsConfigured = useCallback((names: readonly string[]) => {
-    if (names.length > 0) setSalesforceConfiguredCredentialReviewIdentity(salesforceCredentialReviewIdentity)
+    if (names.length > 0) {
+      salesforceConfiguredSecretsSeqRef.current += 1
+      setSalesforceConfiguredSecretsSeq(salesforceConfiguredSecretsSeqRef.current)
+      setSalesforceConfiguredCredentialReviewIdentity(salesforceCredentialReviewIdentity)
+    }
   }, [salesforceCredentialReviewIdentity])
 
   const handleApplySalesforceParameterization = (
@@ -1695,121 +2865,384 @@ export default function BrowserRecorderControlPanel({
     _selectedIds: string[],
     importDraftExpiresAt?: string,
   ) => {
-    if (!salesforceDraft) return
-    if (importDraftHasExpired(salesforceDraft)) {
-      showFeedback(IMPORT_DRAFT_EXPIRED_MESSAGE, 'error')
-      return
-    }
+    const currentDraft = salesforceDraftRef.current
+    if (!currentDraft) return
     advanceSalesforceReviewGeneration()
     salesforcePreparedScriptsRef.current = null
-    publishSalesforceDraft({
-      ...salesforceDraft,
+    const nextScripts = currentDraft.scripts?.length
+      ? currentDraft.scripts.map((entry, index) => index === 0 ? parameterizedScript : entry)
+      : [parameterizedScript]
+    const expiryPatch = computeUpdatedDraftExpiry(
+      currentDraft,
+      nextScripts,
+      0,
+      importDraftExpiresAt,
+      salesforceScriptExpiriesRef.current,
+    )
+    const nextDraft: SalesforceImportResult = {
+      ...currentDraft,
       script: parameterizedScript,
-      scripts: salesforceDraft.scripts?.length
-        ? salesforceDraft.scripts.map((entry, index) => index === 0 ? parameterizedScript : entry)
-        : [parameterizedScript],
-      ...((salesforceDraft.scripts?.length ?? 1) <= 1 && importDraftExpiresAt
-        ? { import_draft_expires_at: importDraftExpiresAt }
-        : {}),
-    })
+      scripts: nextScripts,
+      ...expiryPatch,
+    }
+    publishSalesforceDraft(nextDraft)
+    if (importDraftHasExpired(nextDraft)) {
+      showFeedback(IMPORT_DRAFT_EXPIRED_MESSAGE, 'error')
+    }
   }
 
-  const prepareSalesforceScripts = async (draft = salesforceDraftRef.current): Promise<ScriptDefinition[] | null> => {
+  const prepareSalesforceScripts = async (
+    draft = salesforceDraftRef.current,
+    startDiscardEpoch = discardEpochRef.current,
+    allowExpiredRetry = false,
+  ): Promise<ScriptDefinition[] | null> => {
     if (!draft) return null
-    if (importDraftHasExpired(draft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+    if (!allowExpiredRetry && importDraftHasExpired(draft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
     if ((draft.secret_binding_requirements?.length || 0) === 0) return importResultScripts(draft)
-    const selectedBindingCount = salesforcePreparedSecrets?.selectedBindingCount
-      ?? draft.secret_binding_requirements?.filter(requirement => (
-        requirementNeedsSecretBinding(requirement)
-      )).length
-      ?? 0
+    const fallbackSelectedCount = draft.secret_binding_requirements?.filter(requirement => (
+      requirementNeedsSecretBinding(requirement)
+    )).length ?? 0
+    const selectedBindingCount = activeSelectedSecretBindingCount(
+      draft.secret_binding_requirements,
+      salesforcePreparedSecretsRef.current,
+      salesforceSecretDestStateRef.current,
+      fallbackSelectedCount,
+    )
+    if (allowExpiredRetry && selectedBindingCount === 0) {
+      return importResultScripts(draft)
+    }
+    if (importDraftHasExpired(draft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
     const sourceGeneration = salesforceReviewGenerationRef.current
     const sourceSession = { ...sessionScopeRef.current }
     salesforcePreparedScriptsRef.current = null
     const committed = await salesforceCredentialReviewRef.current?.commit()
-    if (importDraftHasExpired(draft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
     if (
-      committed
-      && selectedBindingCount === 0
-      && salesforceReviewGenerationRef.current === sourceGeneration
-      && sessionScopeRef.current.sessionId === sourceSession.sessionId
-      && sessionScopeRef.current.generation === sourceSession.generation
+      discardEpochRef.current !== startDiscardEpoch
+      || salesforceReviewGenerationRef.current !== sourceGeneration
+      || sessionScopeRef.current.sessionId !== sourceSession.sessionId
+      || sessionScopeRef.current.generation !== sourceSession.generation
     ) {
-      return importResultScripts(draft)
+      return null
     }
-    return committed
-      && salesforceReviewGenerationRef.current === sourceGeneration
-      && sessionScopeRef.current.sessionId === sourceSession.sessionId
-      && sessionScopeRef.current.generation === sourceSession.generation
-      ? salesforcePreparedScriptsRef.current
-      : null
+    const latestDraft = salesforceDraftRef.current ?? draft
+    if (!allowExpiredRetry && importDraftHasExpired(latestDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+    if (committed && selectedBindingCount === 0) {
+      return importResultScripts(latestDraft)
+    }
+    return committed ? salesforcePreparedScriptsRef.current : null
   }
 
-  const handleSaveSalesforceDraft = async () => {
-    if (conversionActionScopeRef.current === renderedSessionScope) return
+  const getMatchingUncertainSalesforceRetry = (draft: SalesforceImportResult | null | undefined): RetainedBatchSaveOperation | null => {
+    if (!draft) return null
+    const retained = salesforceBatchSaveRef.current
+    if (!retained || !retained.uncertain) return null
+    const draftScripts = importResultScripts(draft)
+    if (draftScripts.length === 0) return null
+    const destinationFolderID = draftScripts[0]?.folder_id ?? folderId ?? null
+    if (draftScripts.some(script => (script.folder_id ?? folderId ?? null) !== destinationFolderID)) {
+      return null
+    }
+    const names = draftScripts.map(script => script.name)
+    if (
+      retained.generation === salesforceReviewGenerationRef.current
+      && retained.projectId === session?.project_id
+      && retained.folderId === destinationFolderID
+      && retained.secretSignature === getSalesforceSecretSignature()
+      && retained.scriptNames.join('\0') === names.join('\0')
+      && retained.scripts?.length === draftScripts.length
+    ) {
+      return retained
+    }
+    return null
+  }
+
+  const handleSaveSalesforceDraft = async (options?: { skipUnappliedPrompt?: boolean }) => {
+    if (conversionActionScopeRef.current?.scope === renderedSessionScope) return
     const currentSalesforceDraft = salesforceDraftRef.current
     if (!currentSalesforceDraft) return
-    if (importDraftHasExpired(currentSalesforceDraft)) {
+    const salesforceScriptCandidate = currentSalesforceDraft.script || currentSalesforceDraft.scripts?.[0]
+    const salesforceRequiresCredSave = credentialPreservingImportDraftRequiresSave(
+      currentSalesforceDraft,
+      salesforceScriptCandidate,
+      currentSalesforceDraft.secret_binding_requirements,
+    )
+    const cachedSalesforce = savedSalesforceRecordRef.current
+    const savedCredSalesforceNow = Boolean(
+      cachedSalesforce
+      && cachedSalesforce.generation === salesforceReviewGenerationRef.current
+      && salesforceRequiresCredSave,
+    )
+    const initialUncertainSalesforce = getMatchingUncertainSalesforceRetry(currentSalesforceDraft)
+    const salesforceParamHandle = salesforceParamReviewRef.current
+    if (
+      !options?.skipUnappliedPrompt
+      && !savedCredSalesforceNow
+      && !(initialUncertainSalesforce && importDraftHasExpired(currentSalesforceDraft))
+      && salesforceParamHandle
+      && salesforceParamHandle.userModified
+      && salesforceParamHandle.unappliedCount > 0
+    ) {
+      setUnappliedParamPrompt({
+        target: 'salesforce',
+        count: salesforceParamHandle.unappliedCount,
+        clearsVerification: false,
+        applying: false,
+        error: null,
+      })
+      return
+    }
+    if (
+      cachedSalesforce
+      && cachedSalesforce.generation === salesforceReviewGenerationRef.current
+      && (salesforceRequiresCredSave || cachedSalesforce.secretSignature === null || cachedSalesforce.secretSignature === getSalesforceSecretSignature())
+    ) {
+      const previewStillDirty = isPreviewDraftDirtyNow()
+      reviewUnsavedLiveRef.current = previewStillDirty
+      if (!previewStillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
+      const keepInReview = previewStillDirty || navigationGuardRunner.hasDirtyGuard()
+      onImported?.({
+        scripts: cachedSalesforce.scripts,
+        ...(cachedSalesforce.warnings.length ? { warnings: cachedSalesforce.warnings } : {}),
+        ...(keepInReview ? { stayInImportReview: true } : {}),
+      })
+      setSalesforceSaveFeedback({
+        message: `Saved ${cachedSalesforce.scripts.length === 1 ? `Salesforce HTTP script "${cachedSalesforce.scripts[0].name}"` : `${cachedSalesforce.scripts.length} Salesforce HTTP scripts`} to the script library${importWarningsText(cachedSalesforce.warnings)}`,
+        type: 'success',
+      })
+      return
+    }
+    if (!initialUncertainSalesforce && importDraftHasExpired(currentSalesforceDraft)) {
       showFeedback(IMPORT_DRAFT_EXPIRED_MESSAGE, 'error')
       return
     }
-    const actionScope = renderedSessionScope
-    conversionActionScopeRef.current = actionScope
+    const actionEntry = { scope: renderedSessionScope }
+    conversionActionScopeRef.current = actionEntry
+    const startDiscardEpoch = discardEpochRef.current
     setBusy(true)
     setSalesforceSaveFeedback(null)
+    const sourceGeneration = salesforceReviewGenerationRef.current
+    const isCurrentSalesforceGeneration = () =>
+      isCurrentSession()
+      && discardEpochRef.current === startDiscardEpoch
+      && salesforceReviewGenerationRef.current === sourceGeneration
     try {
-      const scripts = await prepareSalesforceScripts(currentSalesforceDraft)
-      if (!scripts?.length) {
-        if (isCurrentSession()) setSalesforceSaveFeedback({ message: 'Not saved: the Salesforce credential review above needs attention. Resolve it, then save again.', type: 'error' })
-        return
+      const matchingUncertain = getMatchingUncertainSalesforceRetry(currentSalesforceDraft)
+      const allowExpiredRetry = matchingUncertain !== null
+      let scripts: ScriptDefinition[] | null
+      let signatureForBatch: string
+      if (matchingUncertain?.scripts) {
+        scripts = matchingUncertain.scripts
+        signatureForBatch = matchingUncertain.secretSignature
+      } else {
+        scripts = await prepareSalesforceScripts(currentSalesforceDraft, startDiscardEpoch, allowExpiredRetry)
+        if (!scripts?.length) {
+          if (isCurrentSalesforceGeneration()) {
+            setSalesforceSaveFeedback({ message: 'Not saved: the Salesforce credential review above needs attention. Resolve it, then save again.', type: 'error' })
+          }
+          return
+        }
+        if (!isCurrentSalesforceGeneration()) return
+        const latestSalesforceDraft = salesforceDraftRef.current ?? currentSalesforceDraft
+        if (!allowExpiredRetry && importDraftHasExpired(latestSalesforceDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+        signatureForBatch = getSalesforceSecretSignature()
       }
-      if (!isCurrentSession()) return
-      if (importDraftHasExpired(currentSalesforceDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
-      const { scripts: persisted, warnings } = await saveScriptsAtomically(scripts, 'salesforce', currentSalesforceDraft, () => {
-        if (!isCurrentSession()) throw new Error('The recording session changed while scripts were being saved.')
-        if (importDraftHasExpired(currentSalesforceDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
-      })
+      const { scripts: persisted, warnings } = await saveScriptsAtomically(
+        scripts,
+        'salesforce',
+        sourceGeneration,
+        signatureForBatch,
+        () => {
+          if (!isCurrentSalesforceGeneration()) throw new Error('The Salesforce draft changed while scripts were being saved.')
+          if (!allowExpiredRetry && importDraftHasExpired(salesforceDraftRef.current ?? currentSalesforceDraft)) {
+            throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
+          }
+        },
+        isCurrentSalesforceGeneration,
+      )
+      const latestSavedSalesforce = salesforceDraftRef.current ?? currentSalesforceDraft
       void discardSourceSecretSession(
-        currentSalesforceDraft.source_secret_session_id,
+        latestSavedSalesforce.source_secret_session_id,
         session?.project_id,
+        salesforceDraftRef.current?.source_secret_session_id === latestSavedSalesforce.source_secret_session_id
+          ? salesforceCredentialReviewRef.current
+          : null,
       ).catch(() => {
         // The durable save succeeded. Unmount/dismiss cleanup will retry.
       })
-      if (!isCurrentSession()) {
+      if (!isCurrentSalesforceGeneration()) {
         onImported?.({ scripts: persisted, ...(warnings.length ? { warnings } : {}), stayInImportReview: true })
         return
       }
+      const previewStillDirty = isPreviewDraftDirtyNow()
+      reviewUnsavedLiveRef.current = previewStillDirty
+      if (!previewStillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
       setSavedScript(persisted[0])
-      setSavedSalesforceGeneration(salesforceReviewGenerationRef.current)
-      onImported?.({ scripts: persisted, ...(warnings.length ? { warnings } : {}) })
+      updateSavedSalesforceGeneration(sourceGeneration)
+      updateSavedSalesforceRecord({
+        generation: sourceGeneration,
+        secretSignature: null,
+        scripts: persisted,
+        warnings,
+      })
+      const keepInReview = previewStillDirty || navigationGuardRunner.hasDirtyGuard()
+      onImported?.({
+        scripts: persisted,
+        ...(warnings.length ? { warnings } : {}),
+        ...(keepInReview ? { stayInImportReview: true } : {}),
+      })
       setSalesforceSaveFeedback({
         message: `Saved ${persisted.length === 1 ? `Salesforce HTTP script "${persisted[0].name}"` : `${persisted.length} Salesforce HTTP scripts`} to the script library${importWarningsText(warnings)}`,
         type: 'success',
       })
     } catch (e: unknown) {
-      if (isCurrentSession()) setSalesforceSaveFeedback({ message: `Not saved: ${getErrorMessage(e, 'the save did not complete')}`, type: 'error' })
-    } finally {
-      if (conversionActionScopeRef.current === actionScope) {
-        conversionActionScopeRef.current = null
+      if (isCurrentSalesforceGeneration()) {
+        setSalesforceSaveFeedback({ message: `Not saved: ${getErrorMessage(e, 'the save did not complete')}`, type: 'error' })
       }
-      if (isCurrentSession()) setBusy(false)
+    } finally {
+      if (conversionActionScopeRef.current === actionEntry) {
+        conversionActionScopeRef.current = null
+        if (isCurrentSession()) setBusy(false)
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!pendingPostParamSaveTarget) return
+    const { target, discardEpoch } = pendingPostParamSaveTarget
+    setPendingPostParamSaveTarget(null)
+    if (!isCurrentSession() || discardEpochRef.current !== discardEpoch) return
+    if (target === 'preview') {
+      void handleSave({ skipUnappliedPrompt: true })
+    } else {
+      void handleSaveSalesforceDraft({ skipUnappliedPrompt: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingPostParamSaveTarget])
+
+  const handleConfirmApplyUnappliedParam = async () => {
+    if (!unappliedParamPrompt || unappliedParamPrompt.applying) return
+    const { target, clearsVerification, verificationWasCleared = false } = unappliedParamPrompt
+    const startScope = renderedSessionScope
+    const startDiscardEpoch = discardEpochRef.current
+    const requestIsCurrent = () =>
+      panelActiveRef.current
+      && sessionScopeRef.current === startScope
+      && discardEpochRef.current === startDiscardEpoch
+    setUnappliedParamPrompt(prev => prev ? { ...prev, applying: true, error: null } : null)
+    if (target === 'preview') {
+      const modifiedEntries = [...previewParamReviewRefs.current.entries()]
+        .sort(([left], [right]) => left - right)
+        .filter(([, handle]) => handle.userModified && handle.unappliedCount > 0)
+      const appliedOutputIndices = new Set<number>()
+      for (const [outputIndex, handle] of modifiedEntries) {
+        const appliedOk = await handle.applySelected()
+        if (!requestIsCurrent()) return
+        if (!appliedOk) {
+          const remainingCount = [...previewParamReviewRefs.current.entries()]
+            .filter(([idx, h]) => !appliedOutputIndices.has(idx) && h.userModified && h.unappliedCount > 0)
+            .reduce((sum, [, h]) => sum + h.unappliedCount, 0)
+          const stillClearsVerification = Object.values(outputReportsRef.current).some(r => r?.success && !r?.stopped)
+            || Boolean(lastVerifyReportRef.current?.success && !lastVerifyReportRef.current?.stopped)
+          const invalidatedVerification = verificationWasCleared || (clearsVerification && appliedOutputIndices.size > 0)
+          setUnappliedParamPrompt(prev => prev ? {
+            ...prev,
+            count: remainingCount > 0 ? remainingCount : prev.count,
+            clearsVerification: stillClearsVerification,
+            verificationWasCleared: invalidatedVerification,
+            applying: false,
+            error: 'Selected parameterization changes could not be applied. Review the parameterization panel above and try again.',
+          } : null)
+          return
+        }
+        appliedOutputIndices.add(outputIndex)
+      }
+      if (!requestIsCurrent()) return
+      const shouldStopForVerification = clearsVerification || verificationWasCleared
+      setUnappliedParamPrompt(null)
+      if (shouldStopForVerification) {
+        setSaveFeedback({
+          message: 'Selected parameterization changes applied. Replay verification was cleared because the script changed — verify again or select Save unverified draft.',
+          type: 'success',
+        })
+      } else {
+        setPendingPostParamSaveTarget({ target: 'preview', discardEpoch: startDiscardEpoch })
+      }
+      return
+    }
+    const salesforceHandle = salesforceParamReviewRef.current
+    if (salesforceHandle && salesforceHandle.userModified && salesforceHandle.unappliedCount > 0) {
+      const appliedOk = await salesforceHandle.applySelected()
+      if (!requestIsCurrent()) return
+      if (!appliedOk) {
+        const remainingCount = salesforceHandle.userModified && salesforceHandle.unappliedCount > 0
+          ? salesforceHandle.unappliedCount
+          : 0
+        setUnappliedParamPrompt(prev => prev ? {
+          ...prev,
+          count: remainingCount > 0 ? remainingCount : prev.count,
+          applying: false,
+          error: 'Selected parameterization changes could not be applied. Review the parameterization panel above and try again.',
+        } : null)
+        return
+      }
+    }
+    if (!requestIsCurrent()) return
+    setUnappliedParamPrompt(null)
+    setPendingPostParamSaveTarget({ target: 'salesforce', discardEpoch: startDiscardEpoch })
+  }
+
+  const handleSaveWithoutApplyingParam = () => {
+    if (!unappliedParamPrompt || unappliedParamPrompt.applying) return
+    const { target } = unappliedParamPrompt
+    setUnappliedParamPrompt(null)
+    if (target === 'preview') {
+      void handleSave({ skipUnappliedPrompt: true })
+    } else {
+      void handleSaveSalesforceDraft({ skipUnappliedPrompt: true })
     }
   }
 
   const handleOpenSalesforceDraft = async () => {
-    if (conversionActionScopeRef.current === renderedSessionScope) return
+    if (conversionActionScopeRef.current?.scope === renderedSessionScope) return
     const currentSalesforceDraft = salesforceDraftRef.current
     if (!currentSalesforceDraft) return
+    const script = currentSalesforceDraft.script || currentSalesforceDraft.scripts?.[0]
+    const requiresCredSave = credentialPreservingImportDraftRequiresSave(
+      currentSalesforceDraft,
+      script,
+      currentSalesforceDraft.secret_binding_requirements,
+    )
+    const cachedSalesforce = savedSalesforceRecordRef.current
+    if (
+      cachedSalesforce
+      && (Boolean(onImported) || requiresCredSave)
+      && cachedSalesforce.generation === salesforceReviewGenerationRef.current
+      && (requiresCredSave || cachedSalesforce.secretSignature === null || cachedSalesforce.secretSignature === getSalesforceSecretSignature())
+    ) {
+      if (!onImported) {
+        showFeedback('Save this credential-preserving import before opening it in the Visual Editor.', 'error')
+        return
+      }
+      const previewStillDirty = isPreviewDraftDirtyNow()
+      navigationGuardRunner.runGuarded(
+        () => {
+          const stillDirty = isPreviewDraftDirtyNow()
+          reviewUnsavedLiveRef.current = stillDirty
+          if (!stillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
+          onImported({
+            scripts: cachedSalesforce.scripts,
+            ...(cachedSalesforce.warnings.length ? { warnings: cachedSalesforce.warnings } : {}),
+          })
+        },
+        previewStillDirty ? [] : ['BrowserRecorderControlPanel'],
+      )
+      return
+    }
     if (importDraftHasExpired(currentSalesforceDraft)) {
       showFeedback(IMPORT_DRAFT_EXPIRED_MESSAGE, 'error')
       return
     }
-    const script = currentSalesforceDraft.script || currentSalesforceDraft.scripts?.[0]
-    if (credentialPreservingImportDraftRequiresSave(
-      currentSalesforceDraft,
-      script,
-      currentSalesforceDraft.secret_binding_requirements,
-    )) {
+    if (requiresCredSave) {
       if (!onImported) {
         showFeedback('Save this credential-preserving import before opening it in the Visual Editor.', 'error')
         return
@@ -1817,22 +3250,43 @@ export default function BrowserRecorderControlPanel({
       await handleSaveSalesforceDraft()
       return
     }
-    const actionScope = renderedSessionScope
-    conversionActionScopeRef.current = actionScope
+    const actionEntry = { scope: renderedSessionScope }
+    conversionActionScopeRef.current = actionEntry
+    const startDiscardEpoch = discardEpochRef.current
     setBusy(true)
     setSalesforceSaveFeedback(null)
+    const sourceGeneration = salesforceReviewGenerationRef.current
+    const isCurrentSalesforceGeneration = () =>
+      isCurrentSession()
+      && discardEpochRef.current === startDiscardEpoch
+      && salesforceReviewGenerationRef.current === sourceGeneration
     try {
-      const scripts = await prepareSalesforceScripts(currentSalesforceDraft)
-      if (!isCurrentSession()) return
-      if (scripts?.[0]) onEdit?.(scripts[0])
-      else setSalesforceSaveFeedback({ message: 'Not opened: the Salesforce credential review above needs attention. Resolve it, then try again.', type: 'error' })
-    } catch (e: unknown) {
-      if (isCurrentSession()) setSalesforceSaveFeedback({ message: `Not opened: ${getErrorMessage(e, 'the Salesforce draft could not be prepared')}`, type: 'error' })
-    } finally {
-      if (conversionActionScopeRef.current === actionScope) {
-        conversionActionScopeRef.current = null
+      const scripts = await prepareSalesforceScripts(currentSalesforceDraft, startDiscardEpoch)
+      if (!isCurrentSalesforceGeneration()) return
+      if (scripts?.[0]) {
+        const scriptToOpen = scripts[0]
+        const previewStillDirty = isPreviewDraftDirtyNow()
+        navigationGuardRunner.runGuarded(
+          () => {
+            const stillDirty = isPreviewDraftDirtyNow()
+            reviewUnsavedLiveRef.current = stillDirty
+            if (!stillDirty) navigationGuardRunner.markClean('BrowserRecorderControlPanel')
+            onEdit?.(scriptToOpen)
+          },
+          previewStillDirty ? [] : ['BrowserRecorderControlPanel'],
+        )
+      } else {
+        setSalesforceSaveFeedback({ message: 'Not opened: the Salesforce credential review above needs attention. Resolve it, then try again.', type: 'error' })
       }
-      if (isCurrentSession()) setBusy(false)
+    } catch (e: unknown) {
+      if (isCurrentSalesforceGeneration()) {
+        setSalesforceSaveFeedback({ message: `Not opened: ${getErrorMessage(e, 'the Salesforce draft could not be prepared')}`, type: 'error' })
+      }
+    } finally {
+      if (conversionActionScopeRef.current === actionEntry) {
+        conversionActionScopeRef.current = null
+        if (isCurrentSession()) setBusy(false)
+      }
     }
   }
 
@@ -1857,10 +3311,11 @@ export default function BrowserRecorderControlPanel({
   const openTransactions = session.open_transactions || []
   const showSalesforceHandoff = session.har_available && hasSalesforceSignal(session, preview)
   const salesforceScript = salesforceDraft?.script || salesforceDraft?.scripts?.[0] || null
-  const hasCurrentPreview = preview !== null && previewScripts.length > 0 && previewRequestKeyRef.current === JSON.stringify(convertRequest())
+  const currentOptionsKey = JSON.stringify(convertOptions())
+  const hasCurrentPreview = preview !== null && rawPreviewScripts.length > 0 && scriptStepCount(rawPreviewScripts[0]) > 0 && previewRequestKeyRef.current === currentOptionsKey
   const hasFallbackSavedActions = savedScript?.script ? scriptStepCount(savedScript.script) > 0 : false
   const usesSalesforceFallback = !hasCurrentPreview && !hasConvertibleSteps && Boolean(salesforceScript)
-  const canOpenEditor = hasCurrentPreview || hasConvertibleSteps || Boolean(salesforceScript) || hasFallbackSavedActions
+  const canOpenEditor = !emptyConversionResult && (hasCurrentPreview || hasConvertibleSteps || Boolean(salesforceScript) || hasFallbackSavedActions)
   const salesforceReview = salesforceDraft?.summary?.salesforce_review
   const previewSecretRequirements = preview?.secret_binding_requirements || []
   const previewDeferredSecretCount = previewSecretRequirements.length === 0
@@ -1889,15 +3344,54 @@ export default function BrowserRecorderControlPanel({
     salesforceSecretRequirements,
   )
   const salesforceImportDraftExpiry = importDraftExpiryStatus(salesforceDraft?.import_draft_expires_at)
+  const previewDestinationFolderId = previewScripts[0]?.folder_id ?? folderId ?? null
+  const previewSameDestinationFolder = previewScripts.every(
+    script => (script.folder_id ?? folderId ?? null) === previewDestinationFolderId,
+  )
+  const previewRetainedBatch = previewBatchSaveRef.current
+  const previewUncertainRetryPending = Boolean(
+    api.browserRecorderBridge
+    && pendingBridgeBatchSave
+    && hasCurrentPreview
+    && previewSameDestinationFolder
+    && previewRetainedBatch
+    && previewRetainedBatch.uncertain
+    && previewRetainedBatch.generation === previewReviewGeneration
+    && previewRetainedBatch.projectId === session.project_id
+    && previewRetainedBatch.folderId === previewDestinationFolderId
+    && previewRetainedBatch.secretSignature === currentPreviewSecretSignature
+    && previewRetainedBatch.scriptNames.join('\0') === previewScripts.map(script => script.name).join('\0')
+    && previewRetainedBatch.attestedScripts?.length === previewScripts.length,
+  )
+  const salesforceScriptsForRender = importResultScripts(salesforceDraft)
+  const salesforceDestinationFolderId = salesforceScriptsForRender[0]?.folder_id ?? folderId ?? null
+  const salesforceSameDestinationFolder = salesforceScriptsForRender.every(
+    script => (script.folder_id ?? folderId ?? null) === salesforceDestinationFolderId,
+  )
+  const salesforceRetainedBatch = salesforceBatchSaveRef.current
+  const salesforceUncertainRetryPending = Boolean(
+    pendingSalesforceBatchSave
+    && salesforceDraft
+    && salesforceScriptsForRender.length > 0
+    && salesforceSameDestinationFolder
+    && salesforceRetainedBatch
+    && salesforceRetainedBatch.uncertain
+    && salesforceRetainedBatch.generation === salesforceReviewGeneration
+    && salesforceRetainedBatch.projectId === session.project_id
+    && salesforceRetainedBatch.folderId === salesforceDestinationFolderId
+    && salesforceRetainedBatch.secretSignature === currentSalesforceSecretSignature
+    && salesforceRetainedBatch.scriptNames.join('\0') === salesforceScriptsForRender.map(script => script.name).join('\0')
+    && salesforceRetainedBatch.scripts?.length === salesforceScriptsForRender.length,
+  )
   const openEditorDisabled = busy
     || previewParameterizationApplying
     || salesforceParameterizationApplying
     || !canOpenEditor
-    || (hasCurrentPreview && (
+    || (hasCurrentPreview && !hasSavedCredentialPreservingPreview && (
       Boolean(previewImportDraftExpiry?.expired)
       || previewPreparedSecrets?.valid === false
     ))
-    || (usesSalesforceFallback && (
+    || (usesSalesforceFallback && !hasSavedCredentialPreservingSalesforce && (
       Boolean(salesforceImportDraftExpiry?.expired)
       || salesforcePreparedSecrets?.valid === false
     ))
@@ -1974,16 +3468,24 @@ export default function BrowserRecorderControlPanel({
           <span className={`brp-status brp-status-${session.status}`}>{statusLabel(session)}</span>
         </div>
         {onDismiss && !live && (
-          <button type="button" className="rec-inline-action" disabled={busy} onClick={async () => {
-            if (busy) return
+          <button type="button" className="rec-inline-action" disabled={operationBusy} onClick={async () => {
+            if (operationBusy) return
             // Dismissing is leaving: an unsaved review asks first, as the
             // navigation guard does.
             if (reviewUnsaved && !(await confirmAction('Its unsaved conversion is discarded.', { title: 'Dismiss recording review?', confirmLabel: 'Dismiss', destructive: true }))) return
             panelActiveRef.current = false
             previewReviewGenerationRef.current += 1
             salesforceReviewGenerationRef.current += 1
-            void previewCredentialReviewRef.current?.discardSourceSession()
-            void salesforceCredentialReviewRef.current?.discardSourceSession()
+            void discardSourceSecretSession(
+              previewRef.current?.source_secret_session_id,
+              session.project_id,
+              previewCredentialReviewRef.current,
+            ).catch(() => {})
+            void discardSourceSecretSession(
+              salesforceDraftRef.current?.source_secret_session_id,
+              session.project_id,
+              salesforceCredentialReviewRef.current,
+            ).catch(() => {})
             onDismiss()
           }}>Dismiss</button>
         )}
@@ -2204,7 +3706,7 @@ export default function BrowserRecorderControlPanel({
                       <button
                         type="button"
                         className="brp-step-action"
-                        disabled={busy}
+                        disabled={busy || previewParameterizationApplying || salesforceParameterizationApplying}
                         title={step.excluded ? 'Include' : 'Exclude'}
                         aria-label={step.excluded ? `Include step #${step.seq}` : `Exclude step #${step.seq}`}
                         onClick={() => handleToggleStepExcluded(step.seq, !step.excluded)}
@@ -2298,10 +3800,14 @@ export default function BrowserRecorderControlPanel({
               sourceSecretSessionId={preview?.source_secret_session_id}
               sourceSecretSessionExpiresAt={preview?.source_secret_session_expires_at}
               sourceMigrationAllowed={preview?.source_secret_migration_allowed}
-              disabled={previewImportDraftExpiry?.expired || busy || previewParameterizationApplying}
+              disabled={previewImportDraftExpiry?.expired || busy || previewParameterizationApplying || hasSavedCredentialPreservingPreview}
               onApply={handleApplyPreviewSecretBindings}
-              onPreparedChange={setPreviewPreparedSecrets}
+              onPreparedChange={handlePreviewPreparedSecretsChange}
+              onRequirementDestinationStateChange={handlePreviewSecretDestStateChange}
               onProjectSecretsConfigured={handlePreviewProjectSecretsConfigured}
+              onSourceSessionSettled={settledSessionId => {
+                markSourceSecretSessionSettled(settledSessionId, session.project_id)
+              }}
             />
           )}
           {previewProjectSecretsConfiguredForReview && (
@@ -2310,15 +3816,21 @@ export default function BrowserRecorderControlPanel({
               {' '}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
             </div>
           )}
-          {previewParameterizationPanels.map(({ parameterization, script, scriptIndex }) => (
+          {previewParameterizationPanels.map(({ parameterization, rawScript, script, scriptIndex }) => (
             <ParameterizationReview
-              key={`${scriptIndex}:${script.name}`}
+              key={`${sessionId}:${scriptIndex}`}
+              ref={handle => {
+                if (handle) previewParamReviewRefs.current.set(scriptIndex, handle)
+                else previewParamReviewRefs.current.delete(scriptIndex)
+              }}
               parameterization={parameterization}
               script={script}
-              scriptName={script.name}
-              reviewGeneration={`${previewReviewGeneration}:${sessionId}`}
-              disabled={previewImportDraftExpiry?.expired || busy}
-              onApplyingChange={setPreviewParameterizationApplying}
+              scriptName={rawScript.name}
+              reviewGeneration={`${paramResetEpoch}:${paramReviewGenerations[scriptIndex] ?? 0}:${sessionId}`}
+              disabled={previewImportDraftExpiry?.expired || busy || previewParameterizationApplying || hasSavedCredentialPreservingPreview}
+              onApplyingChange={applying => setPreviewParamApplyingByOutput(prev => (
+                Boolean(prev[scriptIndex]) === applying ? prev : { ...prev, [scriptIndex]: applying }
+              ))}
               applyParameterization={api.applyBrowserRecordingImportParameterization}
               onApplied={handleApplyPreviewParameterization(scriptIndex)}
             />
@@ -2329,36 +3841,51 @@ export default function BrowserRecorderControlPanel({
               id="browser-recording-script-name"
               className="rec-input"
               value={scriptName}
-              onChange={e => { advancePreviewReviewGeneration(); setScriptName(e.target.value) }}
-              disabled={busy}
+              onChange={e => { setSaveFeedback(null); setScriptName(e.target.value) }}
+              disabled={busy || previewParameterizationApplying || scriptNameLocked}
               placeholder="e.g. Login & Checkout Flow"
             />
           </div>
+          {hasSavedCredentialPreservingPreview && (
+            <p className="brp-hint" data-testid="browser-script-name-locked-note">
+              Saved — open in Visual Editor to rename or edit, or change conversion options to create a new draft.
+            </p>
+          )}
+          {!hasSavedCredentialPreservingPreview && controllerSaveLocked && (
+            <p className="brp-hint" data-testid="browser-script-name-locked-note">
+              Saved — rename the script in Visual Editor or change conversion options to create a new draft.
+            </p>
+          )}
+          {!previewNameLocked && pendingBridgeBatchSave && (
+            <p className="brp-hint" data-testid="browser-script-name-locked-note">
+              A previous save has not been confirmed. Retry saving before renaming, or preview conversion again to start a new draft.
+            </p>
+          )}
           <label className="rec-checkbox-row">
-            <input type="checkbox" checked={splitAtTransactions} disabled={busy} onChange={e => { advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
+            <input type="checkbox" checked={splitAtTransactions} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
             <span>Split into one script per transaction</span>
           </label>
           {session.har_available && (
             <label className="rec-checkbox-row">
-              <input type="checkbox" checked={alsoCreateHTTP} disabled={busy} onChange={e => { advancePreviewReviewGeneration(); setAlsoCreateHTTP(e.target.checked) }} />
+              <input type="checkbox" checked={alsoCreateHTTP} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setAlsoCreateHTTP(e.target.checked) }} />
               <span>Also create a protocol-level HTTP script from the recorded HAR</span>
             </label>
           )}
           {session.har_available && alsoCreateHTTP && (
             <label className="rec-checkbox-row">
               <span>HTTP script level</span>
-              <select aria-label="HTTP script level" value={httpScriptLevel} disabled={busy} onChange={e => { advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
+              <select aria-label="HTTP script level" value={httpScriptLevel} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
                 <option value="url">URL-based: replay recorded requests</option>
                 <option value="html">HTML-based: follow links and submit forms on the page</option>
               </select>
             </label>
           )}
           {session.har_available && alsoCreateHTTP && (
-            <HTTPVersionModeField className="rec-checkbox-row rec-http-version-mode" value={httpVersionMode} disabled={busy}
-              onChange={mode => { advancePreviewReviewGeneration(); setHTTPVersionMode(mode) }} />
+            <HTTPVersionModeField className="rec-checkbox-row rec-http-version-mode" value={httpVersionMode} disabled={busy || previewParameterizationApplying}
+              onChange={mode => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPVersionMode(mode) }} />
           )}
           <label className="rec-checkbox-row">
-            <input type="checkbox" checked={parameterizeInputs} disabled={busy} onChange={e => { advancePreviewReviewGeneration(); setParameterizeInputs(e.target.checked) }} />
+            <input type="checkbox" checked={parameterizeInputs} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setParameterizeInputs(e.target.checked) }} />
             <span>Parameterize inputs</span>
           </label>
           {visibleVerifyOffered && (
@@ -2374,24 +3901,28 @@ export default function BrowserRecorderControlPanel({
           )}
           {preview && (
             <div className="brp-preview-summary">
-              {previewRequestKeyRef.current !== JSON.stringify(convertRequest()) && <p role="status">Conversion changed. Preview conversion again to review the current outputs.</p>}
+              {previewRequestKeyRef.current !== currentOptionsKey && <p role="status">Conversion changed. Preview conversion again to review the current outputs.</p>}
               <div>
-                Conversion review · {importResultScripts(preview).length} outputs
+                Conversion review · {previewScripts.length} outputs
                 {(preview.parameterization?.summary?.total ?? 0) > 0 &&
                   ` · ${preview.parameterization!.summary.total} parameterization suggestions`}
               </div>
               <p>Destination: script library · {folderId ? 'selected folder' : 'project root'}. Saves remain drafts; debug and approve each saved script before execution. Recording verification checks the selected conversion with think time skipped.</p>
-              {importResultScripts(preview).map((script, index, scripts) => (
+              {previewScripts.map((script, index, scripts) => (
                 <section key={index} className="brp-output-review" aria-label={`Output ${index + 1}: ${script.name}`}>
                   <strong>{script.name} · {script.protocol}</strong>
                   <RecordingEnvironmentReview script={script} agentReported={!!api.browserRecorderBridge} showUnavailable />
-                  <p>{script.init?.length || 0} init · {script.actions?.length || 0} main · {script.teardown?.length || 0} teardown actions</p>
+                  <p>
+                    {script.protocol !== 'browser'
+                      ? `${script.actions?.length || 0} main actions (HTTP scripts run in a single main sequence)`
+                      : `${script.init?.length || 0} init · ${script.actions?.length || 0} main · ${script.teardown?.length || 0} teardown actions`}
+                  </p>
                   <p className="brp-output-status" role="status">{outputStatus(index, script)}</p>
                   <details><summary>Journey and dependencies</summary>
                     {(['init', 'actions', 'teardown'] as const).map(phase => <ol key={phase} aria-label={phase}>{script[phase]?.map((action, actionIndex) => <li key={actionIndex}>{action.name || action.type} · {action.type}</li>)}</ol>)}
                     <p>Data sources: {(script.data_sources || []).map(source => source.name).join(', ') || 'None'}</p>
                     <p>Parameters: {(script.parameters || []).map(parameter => parameter.name).join(', ') || 'None'}</p>
-                    <p>Secrets to review: {secretBindingRequirementsForScript(preview.secret_binding_requirements || [], index, script).length}</p>
+                    <p>Secrets to review: {secretBindingRequirementsForScript(preview.secret_binding_requirements || [], index, rawPreviewScripts[index] ?? script).length}</p>
                     {httpOutputCorrelations && index === scripts.length - 1 && (
                       <>
                         <p>Correlations: {correlationSummary(httpOutputCorrelations)}</p>
@@ -2411,7 +3942,7 @@ export default function BrowserRecorderControlPanel({
                       </>
                     )}
                   </details>
-                  <button className="btn btn-secondary" disabled={busy || (!!replaySessionId && !lastVerifyReport) || previewParameterizationApplying || previewRequestKeyRef.current !== JSON.stringify(convertRequest())} onClick={() => void startVerificationReplay(`Verifying ${script.name}`, index)}>Verify output {index + 1}</button>
+                  <button className="btn btn-secondary" disabled={busy || (!!replaySessionId && !lastVerifyReport) || previewParameterizationApplying || previewRequestKeyRef.current !== currentOptionsKey} onClick={() => void startVerificationReplay(`Verifying ${script.name}`, index)}>Verify output {index + 1}</button>
                   {renderStartError(index, script)}
                   {verificationOutputRef.current === index && replayProgress}
                 </section>
@@ -2444,13 +3975,13 @@ export default function BrowserRecorderControlPanel({
           <div className="brp-actions">
             {/* A previewed conversion verifies per output, in its card. */}
             {!replaySessionId && !preview && (
-              <button className="btn btn-secondary" onClick={handleVerify} disabled={busy} data-testid="verify-recording">Verify primary output</button>
+              <button className="btn btn-secondary" onClick={handleVerify} disabled={busy || previewParameterizationApplying} data-testid="verify-recording">Verify primary output</button>
             )}
-            <button className="btn btn-secondary" onClick={handlePreview} disabled={busy}>Preview conversion</button>
+            <button className="btn btn-secondary" onClick={handlePreview} disabled={busy || previewParameterizationApplying}>Preview conversion</button>
             {showSalesforceHandoff && (
-              <button className="btn btn-secondary" onClick={handleReviewSalesforceHTTP} disabled={busy}>Review Salesforce HTTP draft</button>
+              <button className="btn btn-secondary" onClick={handleReviewSalesforceHTTP} disabled={busy || previewParameterizationApplying || salesforceParameterizationApplying}>Review Salesforce HTTP draft</button>
             )}
-            <button className="btn btn-primary" onClick={handleSave} disabled={busy || previewParameterizationApplying || (hasCurrentPreview && (Boolean(previewImportDraftExpiry?.expired) || previewPreparedSecrets?.valid === false))}>{previewSaveLabel}</button>
+            <button className="btn btn-primary" onClick={() => { void handleSave() }} disabled={busy || previewParameterizationApplying || (hasCurrentPreview && !hasSavedCredentialPreservingPreview && ((!previewUncertainRetryPending && Boolean(previewImportDraftExpiry?.expired)) || previewPreparedSecrets?.valid === false))}>{previewSaveLabel}</button>
             {onEdit && (
               <button
                 type="button"
@@ -2491,10 +4022,14 @@ export default function BrowserRecorderControlPanel({
                   sourceSecretSessionId={salesforceDraft.source_secret_session_id}
                   sourceSecretSessionExpiresAt={salesforceDraft.source_secret_session_expires_at}
                   sourceMigrationAllowed={salesforceDraft.source_secret_migration_allowed}
-                  disabled={salesforceImportDraftExpiry?.expired || busy || salesforceParameterizationApplying}
+                  disabled={salesforceImportDraftExpiry?.expired || busy || salesforceParameterizationApplying || hasSavedCredentialPreservingSalesforce}
                   onApply={handleApplySalesforceSecretBindings}
-                  onPreparedChange={setSalesforcePreparedSecrets}
+                  onPreparedChange={handleSalesforcePreparedSecretsChange}
+                  onRequirementDestinationStateChange={handleSalesforceSecretDestStateChange}
                   onProjectSecretsConfigured={handleSalesforceProjectSecretsConfigured}
+                  onSourceSessionSettled={settledSessionId => {
+                    markSourceSecretSessionSettled(settledSessionId, session.project_id)
+                  }}
                 />
               )}
               {salesforceProjectSecretsConfiguredForReview && (
@@ -2505,10 +4040,11 @@ export default function BrowserRecorderControlPanel({
               )}
               {salesforceDraft.parameterization && (salesforceDraft.parameterization.suggestions?.length || 0) > 0 && salesforceScript && (
                 <ParameterizationReview
+                  ref={salesforceParamReviewRef}
                   parameterization={salesforceDraft.parameterization}
                   script={salesforceScript}
-                  reviewGeneration={`${salesforceReviewGeneration}:${sessionId}`}
-                  disabled={salesforceImportDraftExpiry?.expired || busy}
+                  reviewGeneration={`${salesforceParamResetEpoch}:${salesforceReviewGeneration}:${sessionId}`}
+                  disabled={salesforceImportDraftExpiry?.expired || busy || salesforceParameterizationApplying || hasSavedCredentialPreservingSalesforce}
                   onApplyingChange={setSalesforceParameterizationApplying}
                   onApplied={handleApplySalesforceParameterization}
                 />
@@ -2527,9 +4063,9 @@ export default function BrowserRecorderControlPanel({
                 </div>
               )}
               <div className="brp-actions">
-                <button className="btn btn-primary" onClick={() => { void handleSaveSalesforceDraft() }} disabled={salesforceImportDraftExpiry?.expired || busy || salesforceParameterizationApplying || salesforcePreparedSecrets?.valid === false}>{salesforceSaveLabel}</button>
+                <button className="btn btn-primary" onClick={() => { void handleSaveSalesforceDraft() }} disabled={busy || salesforceParameterizationApplying || (!hasSavedCredentialPreservingSalesforce && ((!salesforceUncertainRetryPending && Boolean(salesforceImportDraftExpiry?.expired)) || salesforcePreparedSecrets?.valid === false))}>{salesforceSaveLabel}</button>
                 {onEdit && (
-                  <button className="btn btn-secondary" onClick={() => { void handleOpenSalesforceDraft() }} disabled={salesforceImportDraftExpiry?.expired || busy || salesforceParameterizationApplying || salesforcePreparedSecrets?.valid === false}>
+                  <button className="btn btn-secondary" onClick={() => { void handleOpenSalesforceDraft() }} disabled={busy || salesforceParameterizationApplying || (!hasSavedCredentialPreservingSalesforce && (Boolean(salesforceImportDraftExpiry?.expired) || salesforcePreparedSecrets?.valid === false))}>
                     {salesforceRequiresCredentialPreservingSave ? 'Save and open Salesforce draft' : 'Open Salesforce draft'}
                   </button>
                 )}
@@ -2552,6 +4088,18 @@ export default function BrowserRecorderControlPanel({
             </div>
           )}
         </div>
+      )}
+      {unappliedParamPrompt && (
+        <UnappliedParameterizationModal
+          count={unappliedParamPrompt.count}
+          clearsVerification={unappliedParamPrompt.clearsVerification}
+          verificationWasCleared={unappliedParamPrompt.verificationWasCleared}
+          applying={unappliedParamPrompt.applying}
+          error={unappliedParamPrompt.error}
+          onApplyChanges={() => { void handleConfirmApplyUnappliedParam() }}
+          onSaveWithoutApplying={handleSaveWithoutApplyingParam}
+          onCancel={() => setUnappliedParamPrompt(null)}
+        />
       )}
     </div>
   )

@@ -460,6 +460,43 @@ function initialDestinationChoices(groups: RequirementGroup[]): Record<string, D
   ]))
 }
 
+function mergeGroupNames(
+  groups: RequirementGroup[],
+  base: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const defaultNames = initialGroupValues(groups)
+  return Object.fromEntries(groups.map(group => [
+    group.key,
+    Object.prototype.hasOwnProperty.call(base, group.key)
+      ? base[group.key]
+      : defaultNames[group.key],
+  ]))
+}
+
+function mergeGroupChoices(
+  groups: RequirementGroup[],
+  base: Readonly<Record<string, DestinationChoice>>,
+): Record<string, DestinationChoice> {
+  const defaultChoices = initialDestinationChoices(groups)
+  return Object.fromEntries(groups.map(group => {
+    if (
+      !groupCanUseProjectSecret(group)
+      || group.requirements.some(requirement => Boolean(requirement.rebind_unavailable_reason))
+    ) {
+      return [group.key, 'preserve']
+    }
+    if (!groupCanPreserveDestinationValue(group)) {
+      return [group.key, 'project-secret']
+    }
+    return [
+      group.key,
+      Object.prototype.hasOwnProperty.call(base, group.key)
+        ? base[group.key]
+        : defaultChoices[group.key],
+    ]
+  }))
+}
+
 // A group a project secret cannot replace keeps its recorded value, even when
 // that value cannot be preserved as a usable credential: the binding route
 // would refuse the only other choice.
@@ -744,7 +781,24 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
     sourceMigrationAllowed,
     requirements: requirementsIdentity,
   })
+  const scopeBaseIdentity = JSON.stringify({
+    reviewGeneration: reviewGeneration ?? '',
+    projectId: projectId || '',
+    sourceSecretSessionId: sourceSecretSessionId || '',
+    sourceSecretSessionExpiresAt: sourceSecretSessionExpiresAt || '',
+    sourceMigrationAllowed,
+  })
+  const projectReviewIdentity = JSON.stringify({
+    reviewGeneration: reviewGeneration ?? '',
+    projectId: projectId || '',
+  })
   const activeReviewIdentityRef = useRef(reviewIdentity)
+  const activeScopeBaseIdentityRef = useRef(scopeBaseIdentity)
+  activeScopeBaseIdentityRef.current = scopeBaseIdentity
+  const activeProjectReviewRef = useRef(projectReviewIdentity)
+  activeProjectReviewRef.current = projectReviewIdentity
+  const activeSourceSessionRef = useRef(sourceSecretSessionId || '')
+  activeSourceSessionRef.current = sourceSecretSessionId || ''
   const reviewGenerationRef = useRef(0)
   if (activeReviewIdentityRef.current !== reviewIdentity) {
     activeReviewIdentityRef.current = reviewIdentity
@@ -786,7 +840,16 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
   const [pendingReuse, setPendingReuse] = useState<string | null>(null)
   const resetReviewIdentityRef = useRef(reviewIdentity)
   const credentialScopeIdentityRef = useRef(credentialScopeIdentity)
+  const scopeBaseIdentityRef = useRef(scopeBaseIdentity)
   const settledSourceSessionRef = useRef('')
+  const settledScopeMetaRef = useRef<{
+    projectReviewIdentity: string
+    sessionId: string
+  } | null>(null)
+  const activeCommitScopeRef = useRef<{
+    projectReviewIdentity: string
+    token: symbol
+  } | null>(null)
   const notifiedSourceSessionRef = useRef('')
   // Only names whose create-only provider mutation was confirmed belong here.
   // Collision candidates remain speculative until create/migration completes.
@@ -799,7 +862,22 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
   const activeSourceSessionIdentityRef = useRef(`${projectId || ''}\u0000${sourceSecretSessionId || ''}`)
   const sourceSessionPropIdentityRef = useRef(activeSourceSessionIdentityRef.current)
   activeSourceSessionIdentityRef.current = `${projectId || ''}\u0000${sourceSecretSessionId || ''}`
-  const committedStateMatchesScope = committedValueNamesScopeRef.current === credentialScopeIdentity
+  if (
+    settledScopeMetaRef.current
+    && (
+      settledScopeMetaRef.current.projectReviewIdentity !== projectReviewIdentity
+      || (Boolean(sourceSecretSessionId) && sourceSecretSessionId !== settledScopeMetaRef.current.sessionId)
+    )
+  ) {
+    settledScopeMetaRef.current = null
+  }
+  const settledSessionTransitionActive = Boolean(
+    !sourceSecretSessionId
+    && settledScopeMetaRef.current
+    && settledScopeMetaRef.current.projectReviewIdentity === projectReviewIdentity,
+  )
+  const sameScopeBase = scopeBaseIdentityRef.current === scopeBaseIdentity || settledSessionTransitionActive
+  const committedStateMatchesScope = committedValueNamesScopeRef.current === credentialScopeIdentity || sameScopeBase
   const committedValueNames = committedStateMatchesScope
     ? committedValueNamesRef.current
     : EMPTY_COMMITTED_VALUE_NAMES
@@ -810,7 +888,7 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
   const collisionResolvedNames = committedStateMatchesScope
     ? collisionResolvedNamesRef.current
     : EMPTY_COLLISION_RESOLVED_NAMES
-  const credentialEvidenceMatchesScope = credentialScopeIdentityRef.current === credentialScopeIdentity
+  const credentialEvidenceMatchesScope = credentialScopeIdentityRef.current === credentialScopeIdentity || sameScopeBase
   const scopedStatuses = credentialEvidenceMatchesScope ? statuses : EMPTY_PROJECT_SECRET_STATUSES
   const scopedStoreProvider = credentialEvidenceMatchesScope ? storeProvider : ''
   const scopedStoreWritable = credentialEvidenceMatchesScope ? storeWritable : false
@@ -822,8 +900,41 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
       // parameterization) legitimately advance the generation. Keep write-only
       // edits when the credential scope itself is unchanged.
       const preserveEdits = credentialScopeIdentityRef.current === credentialScopeIdentity
+      const preserveWithinScopeBase = !preserveEdits && (
+        scopeBaseIdentityRef.current === scopeBaseIdentity
+        || settledSessionTransitionActive
+      )
+      const commitStillRunningForReview = (
+        activeCommitScopeRef.current?.projectReviewIdentity === projectReviewIdentity
+      )
       resetReviewIdentityRef.current = reviewIdentity
-      if (!preserveEdits) {
+      if (preserveWithinScopeBase) {
+        setNames(previous => mergeGroupNames(groups, previous))
+        setDestinationChoices(previous => mergeGroupChoices(groups, previous))
+        const retainedValues: Record<string, string> = {}
+        for (const group of groups) {
+          if (!groupCanUseProjectSecret(group)) continue
+          const existingValue = valuesRef.current[group.key]
+          if (existingValue) retainedValues[group.key] = existingValue
+        }
+        valuesRef.current = retainedValues
+        setValues(previous => {
+          const next: Record<string, string> = {}
+          for (const group of groups) {
+            if (!groupCanUseProjectSecret(group)) continue
+            const existingValue = previous[group.key] ?? retainedValues[group.key]
+            if (existingValue) next[group.key] = existingValue
+          }
+          return next
+        })
+        committedValueNamesScopeRef.current = credentialScopeIdentity
+        setPendingReuse(current => (
+          current !== null && groups.some(group => group.key === current) ? current : null
+        ))
+        if (!commitStillRunningForReview) {
+          setApplying(false)
+        }
+      } else if (!preserveEdits) {
         setEditing(false)
         editSnapshot.current = null
         setNames(initialGroupValues(groups))
@@ -840,18 +951,34 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
         setProbeState('idle')
         setProbeError('')
         setMigrateSourceValues(false)
-        setSourceSessionUnavailable(false)
+        setSourceSessionUnavailable(
+          Boolean(sourceSecretSessionId) && settledSourceSessionRef.current === sourceSecretSessionId,
+        )
         setSourceSessionNotice('')
         setCredentialPage(0)
         setPendingReuse(null)
         setCredentialSearch('')
         setAttentionOnly(false)
+        setApplying(false)
+        setError('')
+      } else {
+        if (!commitStillRunningForReview) {
+          setApplying(false)
+        }
+        setError('')
       }
-      setApplying(false)
-      setError('')
     }
     credentialScopeIdentityRef.current = credentialScopeIdentity
-  }, [credentialScopeIdentity, groups, reviewIdentity])
+    scopeBaseIdentityRef.current = scopeBaseIdentity
+  }, [
+    credentialScopeIdentity,
+    groups,
+    projectReviewIdentity,
+    reviewIdentity,
+    scopeBaseIdentity,
+    settledSessionTransitionActive,
+    sourceSecretSessionId,
+  ])
 
   useEffect(() => {
     const nextIdentity = `${projectId || ''}\u0000${sourceSecretSessionId || ''}`
@@ -1174,11 +1301,11 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
     // Never lift write-only values, binding payloads, or migration intent into
     // a parent component. Parents only need safe CTA/validation metadata.
     onPreparedChange?.(preparedSummary)
-  }, [onPreparedChange, preparedSummary])
+  }, [onPreparedChange, preparedSummary, reviewGeneration])
 
   useEffect(() => {
     onRequirementDestinationStateChange?.(requirementDestinationState)
-  }, [onRequirementDestinationStateChange, requirementDestinationState])
+  }, [onRequirementDestinationStateChange, requirementDestinationState, reviewGeneration])
 
   const discardSourceSession = async (): Promise<void> => {
     if (!projectId || !sourceSecretSessionId || settledSourceSessionRef.current === sourceSecretSessionId) return
@@ -1193,6 +1320,10 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
       })
       if (activeSourceSessionIdentityRef.current === sourceSessionIdentity) {
         settledSourceSessionRef.current = sessionId
+        settledScopeMetaRef.current = {
+          projectReviewIdentity: activeProjectReviewRef.current,
+          sessionId,
+        }
         setSourceSessionUnavailable(true)
         setMigrateSourceValues(false)
         if (sourceMigrationControlled) onExternalSourceMigrationChange(false)
@@ -1212,15 +1343,35 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
     if (!prepared.valid || applying || disabled) return false
     const editingSession = editSnapshot.current
     if (committedValueNamesScopeRef.current !== credentialScopeIdentity) {
+      if (scopeBaseIdentityRef.current !== scopeBaseIdentity && !settledSessionTransitionActive) {
+        committedValueNamesRef.current.clear()
+        collisionResolvedNamesRef.current.clear()
+      }
       committedValueNamesScopeRef.current = credentialScopeIdentity
-      committedValueNamesRef.current.clear()
-      collisionResolvedNamesRef.current.clear()
     }
+    const commitToken = Symbol('commit')
     const generation = reviewGenerationRef.current
     const sourceIdentity = reviewIdentity
+    const sourceScopeBase = scopeBaseIdentity
+    const sourceProjectReview = projectReviewIdentity
+    const sourceSessionId = sourceSecretSessionId || ''
+    activeCommitScopeRef.current = {
+      projectReviewIdentity: sourceProjectReview,
+      token: commitToken,
+    }
     const requestIsCurrent = () => (
       reviewGenerationRef.current === generation
       && activeReviewIdentityRef.current === sourceIdentity
+    )
+    const commitScopeIsCurrent = () => (
+      requestIsCurrent()
+      || activeScopeBaseIdentityRef.current === sourceScopeBase
+      || (
+        Boolean(sourceSessionId)
+        && settledSourceSessionRef.current === sourceSessionId
+        && activeProjectReviewRef.current === sourceProjectReview
+        && (!activeSourceSessionRef.current || activeSourceSessionRef.current === sourceSessionId)
+      )
     )
     const recordCommittedValueNames = (committedNames: Iterable<string>) => {
       if (
@@ -1453,6 +1604,10 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
               setSourceSessionUnavailable(false)
             } else if (failureMetadata.consumed) {
               settledSourceSessionRef.current = sourceSecretSessionId
+              settledScopeMetaRef.current = {
+                projectReviewIdentity: sourceProjectReview,
+                sessionId: sourceSecretSessionId,
+              }
               if (notifiedSourceSessionRef.current !== sourceSecretSessionId) {
                 notifiedSourceSessionRef.current = sourceSecretSessionId
                 onSourceSessionSettled?.(sourceSecretSessionId, [])
@@ -1463,6 +1618,13 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
               } catch {
                 // The migration failure remains the actionable error. A failed
                 // best-effort discard is still bounded by the server-side TTL.
+              }
+              if (
+                settledSourceSessionRef.current === sourceSecretSessionId
+                && notifiedSourceSessionRef.current !== sourceSecretSessionId
+              ) {
+                notifiedSourceSessionRef.current = sourceSecretSessionId
+                onSourceSessionSettled?.(sourceSecretSessionId, [])
               }
             }
             if (!failureMetadata.retained) {
@@ -1483,6 +1645,10 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
           // collision-safe names chosen by the archive-wide migration.
           setSourceSessionUnavailable(true)
           settledSourceSessionRef.current = sourceSecretSessionId
+          settledScopeMetaRef.current = {
+            projectReviewIdentity: sourceProjectReview,
+            sessionId: sourceSecretSessionId,
+          }
           if (notifiedSourceSessionRef.current !== sourceSecretSessionId) {
             notifiedSourceSessionRef.current = sourceSecretSessionId
             onSourceSessionSettled?.(sourceSecretSessionId, resolvedMigrationSelections)
@@ -1527,7 +1693,7 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
       // and therefore changes this card's semantic identity. Parent handlers
       // are responsible for rejecting a genuinely stale source generation;
       // only mutate local write-only state when this exact card is still live.
-      if (requestIsCurrent()) {
+      if (commitScopeIsCurrent()) {
         valuesRef.current = {}
         setValues({})
       }
@@ -1537,14 +1703,17 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
       }
       return true
     } catch (err: unknown) {
-      if (mountedRef.current && requestIsCurrent()) {
+      if (mountedRef.current && commitScopeIsCurrent()) {
         const message = getErrorMessage(err, 'Failed to configure credentials')
         setError(message)
         onErrorChange?.(message)
       }
       return false
     } finally {
-      if (requestIsCurrent()) setApplying(false)
+      if (activeCommitScopeRef.current?.token === commitToken) {
+        activeCommitScopeRef.current = null
+      }
+      if (commitScopeIsCurrent()) setApplying(false)
     }
   }
 
@@ -1660,7 +1829,8 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
     && group.requirements.some(requirement => requirement.source_value_available)
   ))
   const sourceMigrationOffered = sourceMigrationAllowed && (sourceMigrationControlled || Boolean(sourceSecretSessionId))
-  const sourceMigrationSelectable = sourceMigrationOffered && !sourceSessionUnavailable && hasBoundSourceValues
+  const sourceSessionAlreadySettled = Boolean(sourceSecretSessionId) && settledSourceSessionRef.current === sourceSecretSessionId
+  const sourceMigrationSelectable = sourceMigrationOffered && !sourceSessionUnavailable && !sourceSessionAlreadySettled && hasBoundSourceValues
   const preservedGroupCount = groups.filter(group => (
     effectiveDestinationChoice(group, destinationChoices) === 'preserve'
     && groupCanPreserveDestinationValue(group)
@@ -1706,8 +1876,8 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
   const cancelEditing = () => {
     const snapshot = editSnapshot.current
     if (snapshot) {
-      setNames(snapshot.names)
-      setDestinationChoices(snapshot.choices)
+      setNames(mergeGroupNames(groups, snapshot.names))
+      setDestinationChoices(mergeGroupChoices(groups, snapshot.choices))
       setMigrateSourceValues(snapshot.migration)
       if (sourceMigrationControlled) onExternalSourceMigrationChange?.(snapshot.migration)
     }

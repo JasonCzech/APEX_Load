@@ -1025,3 +1025,568 @@ func TestWebSocketWaitMatchesSchemeHostAndPathOnly(t *testing.T) {
 		t.Errorf("websocketURLMatch(relative) = %q", got)
 	}
 }
+
+func actionSummaries(actions []dsl.Action) []string {
+	out := make([]string, 0, len(actions))
+	for _, a := range actions {
+		target := a.Target
+		if a.Type == "source_transaction" {
+			fn, _ := a.Params["function"].(string)
+			target = fn + ":" + dsl.TransactionMarkerName(a)
+		} else if a.Type == "browser_ws_wait" {
+			target = fmt.Sprint(a.Params["url_contains"])
+		}
+		out = append(out, a.Type+"("+target+")")
+	}
+	return out
+}
+
+func TestConvertSectionTimeline(t *testing.T) {
+	btn := func(id string) *selector.ElementMetadata {
+		return &selector.ElementMetadata{Tag: "button", ID: id, CSSPath: "#" + id}
+	}
+	sfCandidate := func(value string) []selector.Candidate {
+		return []selector.Candidate{{Kind: "css", Value: value, Confidence: 90}}
+	}
+
+	tests := []struct {
+		name         string
+		session      func() *Session
+		opts         ConvertOptions
+		wantInit     []string
+		wantActions  []string
+		wantTeardown []string
+	}{
+		{
+			name: "navigation-only teardown keeps StartURL in actions and logout nav in teardown",
+			session: func() *Session {
+				return &Session{
+					ID:             "rec_nav_teardown",
+					StartURL:       "https://shop.example/home",
+					StartedAt:      ts(0),
+					InitialSection: SectionActions,
+					SectionTimeline: []SectionSwitch{
+						{Section: SectionTeardown, Timestamp: ts(2000)},
+					},
+					NavEvents: []NavEvent{
+						{Timestamp: ts(100), URL: "https://shop.example/home"},
+						{Timestamp: ts(3000), URL: "https://shop.example/logout"},
+					},
+				}
+			},
+			wantActions:  []string{"browser_navigate(/home)"},
+			wantTeardown: []string{"browser_navigate(/logout)"},
+		},
+		{
+			name: "navigation-only teardown within 2s of main click is not swallowed into main step",
+			session: func() *Session {
+				saveBtn := btn("save")
+				s := &Session{
+					ID:             "rec_fast_teardown_nav",
+					StartURL:       "https://shop.example/home",
+					StartedAt:      ts(0),
+					InitialSection: SectionActions,
+					SectionTimeline: []SectionSwitch{
+						{Section: SectionTeardown, Timestamp: ts(1200)},
+					},
+					NavEvents: []NavEvent{
+						{Timestamp: ts(100), URL: "https://shop.example/home"},
+						{Timestamp: ts(1500), URL: "https://shop.example/logout"},
+					},
+				}
+				s.appendStep(Step{
+					Kind:       StepClick,
+					Section:    SectionActions,
+					Timestamp:  ts(1000),
+					URL:        "https://shop.example/home",
+					Element:    saveBtn,
+					Candidates: selector.Candidates(*saveBtn),
+				})
+				return s
+			},
+			wantActions:  []string{"browser_navigate(/home)", "browser_click(#save)"},
+			wantTeardown: []string{"browser_navigate(/logout)"},
+		},
+		{
+			name: "main StartURL followed by first step in teardown does not backfill StartURL to teardown",
+			session: func() *Session {
+				logoutBtn := btn("logout")
+				s := &Session{
+					ID:             "rec_first_step_teardown",
+					StartURL:       "https://shop.example/home",
+					StartedAt:      ts(0),
+					InitialSection: SectionActions,
+					SectionTimeline: []SectionSwitch{
+						{Section: SectionTeardown, Timestamp: ts(1500)},
+					},
+				}
+				s.appendStep(Step{
+					Kind:       StepClick,
+					Section:    SectionTeardown,
+					Timestamp:  ts(2000),
+					URL:        "https://shop.example/home",
+					Element:    logoutBtn,
+					Candidates: selector.Candidates(*logoutBtn),
+				})
+				return s
+			},
+			wantActions:  []string{"browser_navigate(/home)"},
+			wantTeardown: []string{"browser_click(#logout)"},
+		},
+		{
+			name: "navigation-only recording started in init keeps StartURL and navigations in init",
+			session: func() *Session {
+				return &Session{
+					ID:             "rec_nav_init",
+					StartURL:       "https://shop.example/setup",
+					StartedAt:      ts(0),
+					InitialSection: SectionInit,
+					NavEvents: []NavEvent{
+						{Timestamp: ts(100), URL: "https://shop.example/setup"},
+						{Timestamp: ts(2500), URL: "https://shop.example/setup/ready"},
+					},
+				}
+			},
+			wantInit: []string{"browser_navigate(/setup)", "browser_navigate(/setup/ready)"},
+		},
+		{
+			name: "start-only recorder session started in init routes StartURL to init",
+			session: func() *Session {
+				r := New(Options{StartURL: "https://shop.example/bootstrap", Section: SectionInit})
+				return r.Snapshot()
+			},
+			wantInit: []string{"browser_navigate(/bootstrap)"},
+		},
+		{
+			name: "websocket waits, live markers, and navigations follow section timeline switches",
+			session: func() *Session {
+				return &Session{
+					ID:             "rec_ws_sections",
+					StartURL:       "https://shop.example/init",
+					StartedAt:      ts(0),
+					InitialSection: SectionInit,
+					SectionTimeline: []SectionSwitch{
+						{Section: SectionActions, Timestamp: ts(1000)},
+						{Section: SectionTeardown, Timestamp: ts(3000)},
+					},
+					NavEvents: []NavEvent{
+						{Timestamp: ts(100), URL: "https://shop.example/init"},
+						{Timestamp: ts(1200), URL: "https://shop.example/dashboard"},
+						{Timestamp: ts(3500), URL: "https://shop.example/logout"},
+					},
+					Markers: []Marker{
+						{Kind: MarkerTransactionStart, Name: "LoadDashboard", Timestamp: ts(1100)},
+						{Kind: MarkerTransactionEnd, Name: "LoadDashboard", Timestamp: ts(2500)},
+					},
+					WebSockets: []WebSocketSummary{
+						{URL: "wss://shop.example/ws/auth?tok=1", OpenedAt: ts(500)},
+						{URL: "wss://shop.example/ws/feed?tok=2", OpenedAt: ts(1800)},
+						{URL: "wss://shop.example/ws/close?tok=3", OpenedAt: ts(3200)},
+					},
+				}
+			},
+			wantInit: []string{
+				"browser_navigate(/init)",
+				"browser_ws_wait(wss://shop.example/ws/auth)",
+			},
+			wantActions: []string{
+				"source_transaction(lr_start_transaction:LoadDashboard)",
+				"browser_navigate(/dashboard)",
+				"browser_ws_wait(wss://shop.example/ws/feed)",
+				"source_transaction(lr_end_transaction:LoadDashboard)",
+			},
+			wantTeardown: []string{
+				"browser_ws_wait(wss://shop.example/ws/close)",
+				"browser_navigate(/logout)",
+			},
+		},
+		{
+			name: "Salesforce sign-in promotion to init works with InitialSection actions and teardown logout",
+			session: func() *Session {
+				login := "https://acme.my.salesforce.com/"
+				app := "https://acme.lightning.force.com/lightning/page/home"
+				logout := "https://acme.my.salesforce.com/secur/logout.jsp"
+				return &Session{
+					ID:             "rec_sf_timeline",
+					StartURL:       login,
+					StartedAt:      ts(0),
+					InitialSection: SectionActions,
+					SectionTimeline: []SectionSwitch{
+						{Section: SectionTeardown, Timestamp: ts(25000)},
+					},
+					NavEvents: []NavEvent{
+						{Timestamp: ts(100), URL: login},
+						{Timestamp: ts(26000), URL: logout},
+					},
+					Steps: []Step{
+						{Seq: 1, Kind: StepFill, Section: SectionActions, Value: "perf.user@acme.test", URL: login, Timestamp: ts(1000), Candidates: sfCandidate("#username")},
+						{Seq: 2, Kind: StepFill, Section: SectionActions, Masked: true, URL: login, Timestamp: ts(2000), Candidates: sfCandidate("#password"), Element: &selector.ElementMetadata{Tag: "input", ID: "password", Type: "password"}},
+						{Seq: 3, Kind: StepClick, Section: SectionActions, URL: login, Timestamp: ts(3000), Candidates: sfCandidate("#Login")},
+						{Seq: 4, Kind: StepClick, Section: SectionActions, URL: app, Timestamp: ts(20000), Candidates: sfCandidate("a[title=Accounts]")},
+					},
+				}
+			},
+			wantInit: []string{
+				"browser_navigate(/)",
+				"browser_fill(#username)",
+				"browser_fill(#password)",
+				"browser_click(#Login)",
+			},
+			wantActions:  []string{"browser_click(a[title=Accounts])"},
+			wantTeardown: []string{"browser_navigate(/secur/logout.jsp)"},
+		},
+		{
+			name: "pre-change fixture without InitialSection or SectionTimeline converts identically",
+			session: func() *Session {
+				logoutBtn := btn("logout")
+				s := &Session{
+					ID:        "rec_legacy",
+					StartURL:  "https://shop.example/home",
+					StartedAt: ts(0),
+					NavEvents: []NavEvent{
+						{Timestamp: ts(100), URL: "https://shop.example/home"},
+						{Timestamp: ts(500), URL: "https://shop.example/account"},
+					},
+					Markers: []Marker{
+						{Kind: MarkerTransactionStart, Name: "Cleanup", Timestamp: ts(400)},
+						{Kind: MarkerTransactionEnd, Name: "Cleanup", Timestamp: ts(2500)},
+					},
+				}
+				s.appendStep(Step{
+					Kind:       StepClick,
+					Section:    SectionTeardown,
+					Timestamp:  ts(2000),
+					URL:        "https://shop.example/account",
+					Element:    logoutBtn,
+					Candidates: selector.Candidates(*logoutBtn),
+				})
+				return s
+			},
+			wantTeardown: []string{
+				"browser_navigate(/home)",
+				"source_transaction(lr_start_transaction:Cleanup)",
+				"browser_navigate(/account)",
+				"browser_click(#logout)",
+				"source_transaction(lr_end_transaction:Cleanup)",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := Convert(tt.session(), tt.opts)
+			script := result.Script
+			if got := actionSummaries(script.Init); !reflect.DeepEqual(got, nonNilStrings(tt.wantInit)) {
+				t.Errorf("Init = %v, want %v", got, nonNilStrings(tt.wantInit))
+			}
+			if got := actionSummaries(script.Actions); !reflect.DeepEqual(got, nonNilStrings(tt.wantActions)) {
+				t.Errorf("Actions = %v, want %v", got, nonNilStrings(tt.wantActions))
+			}
+			if got := actionSummaries(script.Teardown); !reflect.DeepEqual(got, nonNilStrings(tt.wantTeardown)) {
+				t.Errorf("Teardown = %v, want %v", got, nonNilStrings(tt.wantTeardown))
+			}
+		})
+	}
+}
+
+func nonNilStrings(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
+}
+
+func TestConvertRetroactiveAnchoredMarkersStayInAnchorStepSection(t *testing.T) {
+	r := New(Options{StartURL: "https://shop.example/home"})
+	r.mu.Lock()
+	r.session.StartedAt = time.UnixMilli(1700000000000)
+	r.session.NavEvents = append(r.session.NavEvents, NavEvent{
+		Timestamp: time.UnixMilli(1700000000100),
+		URL:       "https://shop.example/home",
+	})
+	r.mu.Unlock()
+
+	r.handleRecordBinding(nil, `{"kind":"click","ts":1700000001000,"url":"https://shop.example/home","element":{"tag":"button","id":"add-cart","css_path":"#add-cart"}}`)
+	r.handleRecordBinding(nil, `{"kind":"click","ts":1700000002000,"url":"https://shop.example/home","element":{"tag":"button","id":"checkout","css_path":"#checkout"}}`)
+
+	// Switch to Teardown AFTER the Main steps were captured, then record a
+	// teardown navigation and retroactively anchor transaction markers to steps 1 & 2.
+	if got := r.SetSection(SectionTeardown); got != SectionTeardown {
+		t.Fatalf("SetSection = %q, want teardown", got)
+	}
+	r.mu.Lock()
+	switchTS := r.session.SectionTimeline[len(r.session.SectionTimeline)-1].Timestamp
+	r.session.NavEvents = append(r.session.NavEvents, NavEvent{
+		Timestamp: switchTS.Add(500 * time.Millisecond),
+		URL:       "https://shop.example/logout",
+	})
+	r.mu.Unlock()
+
+	if _, err := r.AddMarker(MarkerTransactionStart, "Purchase", "", 1); err != nil {
+		t.Fatalf("AddMarker start at step 1: %v", err)
+	}
+	if _, err := r.AddMarker(MarkerTransactionEnd, "Purchase", "", 2); err != nil {
+		t.Fatalf("AddMarker end at step 2: %v", err)
+	}
+	if _, err := r.AddMarker(MarkerNote, "", "retroactive note on step 1", 1); err != nil {
+		t.Fatalf("AddMarker note at step 1: %v", err)
+	}
+
+	snap := r.Snapshot()
+	if snap.InitialSection != SectionActions || len(snap.SectionTimeline) != 1 || snap.SectionTimeline[0].Section != SectionTeardown {
+		t.Fatalf("snapshot section timeline = initial:%q switches:%+v", snap.InitialSection, snap.SectionTimeline)
+	}
+	// Mutate snapshot's slice to verify deep copy isolation.
+	snap.SectionTimeline[0].Section = SectionInit
+	if r.Snapshot().SectionTimeline[0].Section != SectionTeardown {
+		t.Fatal("Snapshot SectionTimeline aliased live session slice")
+	}
+
+	result := Convert(r.Snapshot(), ConvertOptions{})
+	wantActions := []string{
+		"browser_navigate(/home)",
+		"source_transaction(lr_start_transaction:Purchase)",
+		"browser_click(#add-cart)",
+		"browser_click(#checkout)",
+		"source_transaction(lr_end_transaction:Purchase)",
+	}
+	if got := actionSummaries(result.Script.Actions); !reflect.DeepEqual(got, wantActions) {
+		t.Fatalf("Actions = %v, want %v", got, wantActions)
+	}
+	if got := actionSummaries(result.Script.Teardown); !reflect.DeepEqual(got, []string{"browser_navigate(/logout)"}) {
+		t.Fatalf("Teardown = %v, want [browser_navigate(/logout)]", got)
+	}
+	if got := result.Script.Actions[2].Metadata["source_transaction"]; got != "Purchase" {
+		t.Errorf("step 1 source_transaction = %v, want Purchase", got)
+	}
+	if got := result.Script.Actions[3].Metadata["source_transaction"]; got != "Purchase" {
+		t.Errorf("step 2 source_transaction = %v, want Purchase", got)
+	}
+	// A note sharing step 1's timestamp has middle tie-rank (after step 1, before
+	// step 2), so it attaches inside Main on step 2 and never leaks to Teardown.
+	if got := result.Script.Actions[3].Metadata["note"]; got != "retroactive note on step 1" {
+		t.Errorf("note in Main = %v, want retroactive note on step 1", got)
+	}
+	if got := result.Script.Teardown[0].Metadata["note"]; got != nil {
+		t.Errorf("teardown note = %v, want nil", got)
+	}
+	if issues := dsl.ValidateScriptIssues(result.Script); len(issues) != 0 {
+		t.Fatalf("script validation issues: %v", issues)
+	}
+
+	// Clock-skew tie-break: even if a SectionSwitch shares the exact timestamp
+	// of an earlier-flushed Main step, markers anchored to that step stay in Main.
+	btn := &selector.ElementMetadata{Tag: "button", ID: "pay", CSSPath: "#pay"}
+	skewed := &Session{
+		ID:             "rec_skew",
+		StartURL:       "https://shop.example/pay",
+		StartedAt:      ts(0),
+		InitialSection: SectionActions,
+		SectionTimeline: []SectionSwitch{
+			{Section: SectionTeardown, Timestamp: ts(1000)},
+		},
+		Markers: []Marker{
+			{Kind: MarkerTransactionStart, Name: "Pay", Timestamp: ts(1000)},
+			{Kind: MarkerTransactionEnd, Name: "Pay", Timestamp: ts(1000)},
+		},
+	}
+	skewed.appendStep(Step{Kind: StepClick, Section: SectionActions, Timestamp: ts(1000), URL: "https://shop.example/pay", Element: btn, Candidates: selector.Candidates(*btn)})
+	skewedRes := Convert(skewed, ConvertOptions{})
+	if got := actionSummaries(skewedRes.Script.Actions); !reflect.DeepEqual(got, []string{
+		"browser_navigate(/pay)",
+		"source_transaction(lr_start_transaction:Pay)",
+		"browser_click(#pay)",
+		"source_transaction(lr_end_transaction:Pay)",
+	}) {
+		t.Fatalf("skewed Actions = %v", got)
+	}
+	if len(skewedRes.Script.Teardown) != 0 {
+		t.Fatalf("skewed Teardown = %v, want empty", actionSummaries(skewedRes.Script.Teardown))
+	}
+}
+
+func TestConvertSplitAtTransactionsWithSectionTimeline(t *testing.T) {
+	btn := func(id string) *selector.ElementMetadata {
+		return &selector.ElementMetadata{Tag: "button", ID: id, CSSPath: "#" + id}
+	}
+	session := &Session{
+		ID:             "rec_split_sections",
+		StartURL:       "https://shop.example/login",
+		StartedAt:      ts(0),
+		InitialSection: SectionInit,
+		SectionTimeline: []SectionSwitch{
+			{Section: SectionActions, Timestamp: ts(2000)},
+			{Section: SectionTeardown, Timestamp: ts(5000)},
+		},
+		NavEvents: []NavEvent{
+			{Timestamp: ts(100), URL: "https://shop.example/login"},
+			{Timestamp: ts(2500), URL: "https://shop.example/catalog"},
+			{Timestamp: ts(6000), URL: "https://shop.example/logout"},
+		},
+		Markers: []Marker{
+			{Kind: MarkerTransactionStart, Name: "Login", Timestamp: ts(500)},
+			{Kind: MarkerTransactionEnd, Name: "Login", Timestamp: ts(1500)},
+			{Kind: MarkerTransactionStart, Name: "Browse", Timestamp: ts(3000)},
+			{Kind: MarkerTransactionEnd, Name: "Browse", Timestamp: ts(4500)},
+			{Kind: MarkerTransactionStart, Name: "SignOut", Timestamp: ts(5500)},
+			{Kind: MarkerTransactionEnd, Name: "SignOut", Timestamp: ts(6500)},
+		},
+	}
+	loginEl := btn("login-submit")
+	buyEl := btn("buy-item")
+	session.appendStep(Step{Kind: StepClick, Section: SectionInit, Timestamp: ts(1000), URL: "https://shop.example/login", Element: loginEl, Candidates: selector.Candidates(*loginEl)})
+	session.appendStep(Step{Kind: StepClick, Section: SectionActions, Timestamp: ts(3500), URL: "https://shop.example/catalog", Element: buyEl, Candidates: selector.Candidates(*buyEl)})
+
+	result := Convert(session, ConvertOptions{ScriptName: "Shop", SplitAtTransactions: true})
+	if len(result.Scripts) != 3 {
+		t.Fatalf("scripts = %d, want 3", len(result.Scripts))
+	}
+
+	// Script 0 (Login): recorded in Init.
+	if got := actionSummaries(result.Scripts[0].Init); !reflect.DeepEqual(got, []string{"browser_navigate(/login)", "browser_click(#login-submit)"}) {
+		t.Errorf("script[0].Init = %v", got)
+	}
+	if len(result.Scripts[0].Actions) != 0 || len(result.Scripts[0].Teardown) != 0 {
+		t.Errorf("script[0] leaked actions=%v teardown=%v", actionSummaries(result.Scripts[0].Actions), actionSummaries(result.Scripts[0].Teardown))
+	}
+
+	// Script 1 (Browse): inherits pre-transaction /catalog nav in Actions.
+	if got := actionSummaries(result.Scripts[1].Actions); !reflect.DeepEqual(got, []string{"browser_navigate(/catalog)", "browser_click(#buy-item)"}) {
+		t.Errorf("script[1].Actions = %v", got)
+	}
+	if len(result.Scripts[1].Init) != 0 || len(result.Scripts[1].Teardown) != 0 {
+		t.Errorf("script[1] leaked init=%v teardown=%v", actionSummaries(result.Scripts[1].Init), actionSummaries(result.Scripts[1].Teardown))
+	}
+
+	// Script 2 (SignOut): navigation-only transaction in Teardown!
+	if got := actionSummaries(result.Scripts[2].Teardown); !reflect.DeepEqual(got, []string{"browser_navigate(/catalog)", "browser_navigate(/logout)"}) {
+		t.Errorf("script[2].Teardown = %v, want [/catalog, /logout]", got)
+	}
+	if len(result.Scripts[2].Init) != 0 || len(result.Scripts[2].Actions) != 0 {
+		t.Errorf("script[2] leaked init=%v actions=%v", actionSummaries(result.Scripts[2].Init), actionSummaries(result.Scripts[2].Actions))
+	}
+}
+
+func TestRecorderSectionTimelineBoundsAndDeduplicatesNoOpSwitches(t *testing.T) {
+	var events []Event
+	r := New(Options{
+		StartURL: "https://shop.example/",
+		OnEvent: func(event Event) {
+			events = append(events, event)
+		},
+	})
+	// Simulate a coarse/frozen clock tick by placing StartedAt ahead of wall time
+	// so rapid SetSection calls exercise the tie-clamping path deterministically.
+	frozenTick := time.Now().Add(time.Hour)
+	r.mu.Lock()
+	r.session.StartedAt = frozenTick
+	r.mu.Unlock()
+
+	// Repeating the current section does not append redundant timeline switches.
+	r.SetSection(SectionActions)
+	if got := len(r.Snapshot().SectionTimeline); got != 0 {
+		t.Fatalf("no-op SetSection appended %d switches, want 0", got)
+	}
+
+	for i := 0; i < maxBrowserSectionSwitches; i++ {
+		if i%2 == 0 {
+			r.SetSection(SectionTeardown)
+		} else {
+			r.SetSection(SectionInit)
+		}
+	}
+	if got := r.Section(); got != SectionInit {
+		t.Fatalf("active section at cap = %q, want %q", got, SectionInit)
+	}
+
+	// Clear prior observer events so we can assert exact post-cap emission.
+	events = nil
+	for i := 0; i < 20; i++ {
+		target := SectionTeardown
+		if i%2 == 1 {
+			target = SectionActions
+		}
+		if got := r.SetSection(target); got != SectionInit {
+			t.Fatalf("rejected SetSection(%q) = %q, want preserved %q", target, got, SectionInit)
+		}
+		if got := r.Section(); got != SectionInit {
+			t.Fatalf("r.Section() after rejected switch = %q, want preserved %q", got, SectionInit)
+		}
+	}
+
+	snap := r.Snapshot()
+	if got := len(snap.SectionTimeline); got != maxBrowserSectionSwitches {
+		t.Fatalf("SectionTimeline len = %d, want capped at %d", got, maxBrowserSectionSwitches)
+	}
+	// Every recorded switch must be strictly monotonic (>StartedAt and >prev) so
+	// two switches within the same clock tick never tie in sectionAt(ts).
+	prev := frozenTick
+	for i, sw := range snap.SectionTimeline {
+		if !sw.Timestamp.After(prev) {
+			t.Fatalf("SectionTimeline[%d].Timestamp = %v, want strictly after %v", i, sw.Timestamp, prev)
+		}
+		if got := snap.sectionAt(sw.Timestamp); got != sw.Section {
+			t.Fatalf("sectionAt(SectionTimeline[%d].Timestamp) = %q, want %q", i, got, sw.Section)
+		}
+		prev = sw.Timestamp
+	}
+
+	// Overflowing maxBrowserSectionSwitches records cap hits, emits one warning,
+	// and never emits EventSection for rejected switches.
+	if got := snap.CapHits["section_switches"]; got != 20 {
+		t.Fatalf("CapHits[section_switches] = %d, want 20", got)
+	}
+	if len(snap.Warnings) != 1 || !strings.Contains(snap.Warnings[0], "keeping current section") {
+		t.Fatalf("Warnings = %#v, want single keeping-current-section warning", snap.Warnings)
+	}
+	var capEvents, warningEvents, sectionEvents int
+	var lastCapCount int64
+	for _, ev := range events {
+		switch ev.Type {
+		case EventCapHit:
+			if ev.CapName == "section_switches" {
+				capEvents++
+				lastCapCount = ev.CapCount
+			}
+		case EventWarning:
+			if strings.Contains(ev.Warning, "keeping current section") {
+				warningEvents++
+			}
+		case EventSection:
+			sectionEvents++
+		}
+	}
+	if capEvents != 20 || lastCapCount != 20 || warningEvents != 1 || sectionEvents != 0 {
+		t.Fatalf("capEvents=%d lastCapCount=%d warningEvents=%d sectionEvents=%d, want 20 / 20 / 1 / 0", capEvents, lastCapCount, warningEvents, sectionEvents)
+	}
+
+	// Subsequent steps and timeline navigations stay aligned in the preserved section.
+	stepTS := prev.Add(time.Second)
+	navTS := stepTS.Add(5 * time.Second)
+	r.mu.Lock()
+	r.session.NavEvents = append(r.session.NavEvents, NavEvent{
+		Timestamp: frozenTick,
+		URL:       "https://shop.example/",
+	})
+	r.mu.Unlock()
+	r.handleRecordBinding(nil, fmt.Sprintf(`{"kind":"click","ts":%d,"url":"https://shop.example/","element":{"tag":"button","id":"after-cap","css_path":"#after-cap"}}`, stepTS.UnixMilli()))
+	r.mu.Lock()
+	// Ensure step timestamp is strictly after prev even when UnixMilli truncates sub-ms.
+	r.session.Steps[len(r.session.Steps)-1].Timestamp = stepTS
+	r.session.NavEvents = append(r.session.NavEvents, NavEvent{
+		Timestamp: navTS,
+		URL:       "https://shop.example/after-cap",
+	})
+	r.mu.Unlock()
+
+	converted := Convert(r.Snapshot(), ConvertOptions{})
+	if got := actionSummaries(converted.Script.Init); !reflect.DeepEqual(got, []string{"browser_click(#after-cap)", "browser_navigate(/after-cap)"}) {
+		t.Fatalf("post-cap Init = %v, want [browser_click(#after-cap) browser_navigate(/after-cap)]", got)
+	}
+	if got := actionSummaries(converted.Script.Actions); !reflect.DeepEqual(got, []string{"browser_navigate(/)"}) {
+		t.Fatalf("post-cap Actions = %v, want [browser_navigate(/)]", got)
+	}
+	if len(converted.Script.Teardown) != 0 {
+		t.Fatalf("post-cap Teardown = %v, want empty", actionSummaries(converted.Script.Teardown))
+	}
+}

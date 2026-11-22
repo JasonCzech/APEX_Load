@@ -2795,6 +2795,542 @@ describe('SecretBindingReview', () => {
     expect(items).toHaveLength(7)
     expect(items.every(item => item.querySelector('.secret-binding-review-reuse-badge') === null)).toBe(true)
   })
+
+  it('preserves remaining group customizations, values, and committed names when requirements shrink within the same scopeBaseIdentity (Round 10 Medium #1a)', async () => {
+    const reviewRef = { current: null as SecretBindingReviewHandle | null }
+    const req0: SecretBindingRequirement = {
+      id: 'r10-script0-pw',
+      path: '/actions/0/value',
+      label: 'Browser password',
+      context: 'Browser fill credential',
+      suggested_name: 'BROWSER_PASSWORD',
+      replacement: '{{secret.BROWSER_PASSWORD}}',
+      script_index: 0,
+      script_name: 'Checkout Flow',
+    }
+    const req1Preserved: SecretBindingRequirement = {
+      id: 'r10-script1-key',
+      path: '/actions/0/headers/X-Api-Key',
+      label: 'HTTP API key',
+      context: 'Sensitive API key header',
+      suggested_name: 'HTTP_API_KEY',
+      replacement: '{{secret.HTTP_API_KEY}}',
+      destination_value_preserved: true,
+      script_index: 1,
+      script_name: 'Checkout Flow (HTTP)',
+    }
+
+    let currentReqs: SecretBindingRequirement[] = [req0, req1Preserved]
+    let failedOnce = false
+    const onApply = vi.fn().mockImplementation(async () => {
+      if (!failedOnce) {
+        failedOnce = true
+        currentReqs = [req1Preserved]
+        root.render(
+          <SecretBindingReview
+            ref={reviewRef}
+            reviewGeneration="gen-r10-1"
+            projectId="project-1"
+            sourceSecretSessionId="sess-r10-1"
+            requirements={currentReqs}
+            onApply={onApply}
+          />,
+        )
+        throw new Error('script 1 failed 500')
+      }
+    })
+
+    await act(async () => {
+      root.render(
+        <SecretBindingReview
+          ref={reviewRef}
+          reviewGeneration="gen-r10-1"
+          projectId="project-1"
+          sourceSecretSessionId="sess-r10-1"
+          requirements={currentReqs}
+          onApply={onApply}
+        />,
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const httpItem = () => Array.from(container.querySelectorAll<HTMLElement>('.secret-binding-review-item'))
+      .find(el => el.textContent?.includes('HTTP API key'))!
+    const httpProjectSecretRadio = Array.from(httpItem().querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+      .find(r => r.id.endsWith('-project-secret'))!
+    await act(async () => {
+      httpProjectSecretRadio.click()
+      await Promise.resolve()
+    })
+
+    const httpNameInput = () => httpItem().querySelector<HTMLInputElement>('input[type="text"]')!
+    const httpValueInput = () => httpItem().querySelector<HTMLInputElement>('input[type="password"]')!
+    await act(async () => {
+      setInput(httpNameInput(), 'CUSTOM_HTTP_TOKEN')
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      setInput(httpValueInput(), 'write-only-http-secret')
+    })
+
+    // First commit: createProjectSecrets writes CUSTOM_HTTP_TOKEN, onApply shrinks [req0, req1Preserved] -> [req1Preserved] and throws 500
+    let firstCommit = true
+    await act(async () => {
+      firstCommit = await reviewRef.current!.commit()
+      await Promise.resolve()
+    })
+    expect(firstCommit).toBe(false)
+    expect(apiMock.createProjectSecrets).toHaveBeenCalledTimes(1)
+    expect(apiMock.createProjectSecrets).toHaveBeenCalledWith('project-1', [
+      { name: 'CUSTOM_HTTP_TOKEN', value: 'write-only-http-secret' },
+    ])
+
+    // Error remains visible and req1Preserved retains project-secret choice, custom name, value, and committed status!
+    expect(container.textContent).toContain('script 1 failed 500')
+    expect(container.querySelectorAll('.secret-binding-review-item')).toHaveLength(1)
+    expect(Array.from(httpItem().querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+      .find(r => r.id.endsWith('-project-secret'))!.checked).toBe(true)
+    expect(httpNameInput().value).toBe('CUSTOM_HTTP_TOKEN')
+    expect(httpValueInput().value).toBe('write-only-http-secret')
+    expect(httpItem().querySelector('.script-health-token')?.textContent).toBe('Configured')
+
+    // Second commit: reuses committed CUSTOM_HTTP_TOKEN without calling createProjectSecrets again and applies CUSTOM_HTTP_TOKEN!
+    let secondCommit = false
+    await act(async () => {
+      secondCommit = await reviewRef.current!.commit()
+      await Promise.resolve()
+    })
+    expect(secondCommit).toBe(true)
+    expect(apiMock.createProjectSecrets).toHaveBeenCalledTimes(1)
+    expect(onApply).toHaveBeenLastCalledWith([
+      { requirement_id: 'r10-script1-key', secret_name: 'CUSTOM_HTTP_TOKEN' },
+    ])
+  })
+
+  it('forces preserve when refreshed requirements add rebind_unavailable_reason, and resets cleanly when reviewGeneration or sourceSecretSessionId changes (Round 10 Medium #1b)', async () => {
+    const req0: SecretBindingRequirement = {
+      id: 'r10b-req0',
+      path: '/actions/0/value',
+      label: 'Browser password',
+      context: 'Browser fill credential',
+      suggested_name: 'BROWSER_PASSWORD',
+      replacement: '{{secret.BROWSER_PASSWORD}}',
+      script_index: 0,
+    }
+    const req1Preserved: SecretBindingRequirement = {
+      id: 'r10b-req1',
+      path: '/actions/0/headers/X-Api-Key',
+      label: 'HTTP API key',
+      context: 'Sensitive API key header',
+      suggested_name: 'HTTP_API_KEY',
+      replacement: '{{secret.HTTP_API_KEY}}',
+      destination_value_preserved: true,
+      script_index: 1,
+    }
+
+    const renderWithProps = async (
+      gen: string,
+      sessionId: string,
+      reqs: SecretBindingRequirement[],
+    ) => {
+      await act(async () => {
+        root.render(
+          <SecretBindingReview
+            reviewGeneration={gen}
+            projectId="project-1"
+            sourceSecretSessionId={sessionId}
+            requirements={reqs}
+            onApply={vi.fn()}
+          />,
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    await renderWithProps('gen-1', 'sess-1', [req0, req1Preserved])
+    const httpItem = () => Array.from(container.querySelectorAll<HTMLElement>('.secret-binding-review-item'))
+      .find(el => el.textContent?.includes('HTTP API key'))!
+
+    await act(async () => {
+      Array.from(httpItem().querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+        .find(r => r.id.endsWith('-project-secret'))!.click()
+      await Promise.resolve()
+    })
+    act(() => {
+      setInput(httpItem().querySelector<HTMLInputElement>('input[type="text"]')!, 'CUSTOM_NAME_1')
+    })
+
+    // 1) Same scopeBaseIdentity, but refreshed req1Preserved now carries rebind_unavailable_reason -> forced to 'preserve'!
+    await renderWithProps('gen-1', 'sess-1', [{
+      ...req1Preserved,
+      rebind_unavailable_reason: 'destination_bytes_unaligned',
+      rebind_unavailable_description: 'Cannot replace bytes cleanly.',
+    }])
+    expect(Array.from(httpItem().querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+      .find(r => r.id.endsWith('-preserve'))!.checked).toBe(true)
+    expect(Array.from(httpItem().querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+      .find(r => r.id.endsWith('-project-secret'))!.disabled).toBe(true)
+
+    // 2) Customize on ('gen-2', 'sess-2'), then change reviewGeneration/sourceSecretSessionId with new requirements -> full reset!
+    await renderWithProps('gen-2', 'sess-2', [req0, req1Preserved])
+    await act(async () => {
+      Array.from(httpItem().querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+        .find(r => r.id.endsWith('-project-secret'))!.click()
+      await Promise.resolve()
+    })
+    act(() => {
+      setInput(httpItem().querySelector<HTMLInputElement>('input[type="text"]')!, 'CUSTOM_NAME_2')
+    })
+    expect(httpItem().querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe('CUSTOM_NAME_2')
+
+    await renderWithProps('gen-3', 'sess-2', [req1Preserved])
+    expect(Array.from(httpItem().querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+      .find(r => r.id.endsWith('-preserve'))!.checked).toBe(true)
+    expect(httpItem().querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe('HTTP_API_KEY')
+  })
+
+  it('preserves applying, committedValueNames, values, and onApply error/clear lifecycle when onSourceSessionSettled clears source session props mid-commit (Round 11 High #1)', async () => {
+    const reviewRef = { current: null as SecretBindingReviewHandle | null }
+    const onErrorChange = vi.fn()
+    const manualReq: SecretBindingRequirement = {
+      id: 'r11-manual-req',
+      path: '/actions/0/headers/X-Manual-Key',
+      label: 'Manual API key',
+      context: 'Manual API key header',
+      suggested_name: 'MANUAL_API_KEY',
+      replacement: '{{secret.MANUAL_API_KEY}}',
+      source_value_available: false,
+    }
+    const migratedReq: SecretBindingRequirement = {
+      id: 'r11-migrated-req',
+      path: '/actions/0/headers/Authorization',
+      label: 'Migrated bearer token',
+      context: 'Bearer authorization header',
+      suggested_name: 'MIGRATED_BEARER',
+      replacement: 'Bearer {{secret.MIGRATED_BEARER}}',
+      source_value_available: true,
+    }
+
+    let sessionProps: {
+      sourceSecretSessionId?: string
+      sourceSecretSessionExpiresAt?: string
+      sourceMigrationAllowed: boolean
+    } = {
+      sourceSecretSessionId: 'sess-r11-1',
+      sourceSecretSessionExpiresAt: '2099-01-01T00:00:00Z',
+      sourceMigrationAllowed: true,
+    }
+
+    let rejectFirstApply!: (err: Error) => void
+    let onApplyAttempt = 0
+    const onApply = vi.fn().mockImplementation(() => {
+      onApplyAttempt += 1
+      if (onApplyAttempt === 1) {
+        return new Promise<void>((_resolve, reject) => {
+          rejectFirstApply = reject
+        })
+      }
+      return Promise.resolve()
+    })
+
+    const renderParent = () => {
+      root.render(
+        <SecretBindingReview
+          ref={reviewRef}
+          reviewGeneration="gen-r11"
+          projectId="project-1"
+          requirements={[manualReq, migratedReq]}
+          sourceSecretSessionId={sessionProps.sourceSecretSessionId}
+          sourceSecretSessionExpiresAt={sessionProps.sourceSecretSessionExpiresAt}
+          sourceMigrationAllowed={sessionProps.sourceMigrationAllowed}
+          onSourceSessionSettled={() => {
+            sessionProps = {
+              sourceSecretSessionId: undefined,
+              sourceSecretSessionExpiresAt: undefined,
+              sourceMigrationAllowed: false,
+            }
+            renderParent()
+          }}
+          onErrorChange={onErrorChange}
+          onApply={onApply}
+        />,
+      )
+    }
+
+    await act(async () => {
+      renderParent()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const manualItem = () => Array.from(container.querySelectorAll<HTMLElement>('.secret-binding-review-item'))
+      .find(el => el.textContent?.includes('Manual API key'))!
+    const manualValueInput = () => manualItem().querySelector<HTMLInputElement>('input[type="password"]')!
+
+    act(() => {
+      setInput(manualValueInput(), 'manual-write-only-secret')
+      container.querySelector<HTMLInputElement>('.credentials-source-migration input')!.click()
+    })
+
+    // Start Commit #1: createProjectSecrets + migrateImportSecrets settle 'sess-r11-1' and parent clears session props while onApply is still in flight!
+    let commit1Promise!: Promise<boolean>
+    await act(async () => {
+      commit1Promise = reviewRef.current!.commit()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(apiMock.createProjectSecrets).toHaveBeenCalledTimes(1)
+    expect(apiMock.migrateImportSecrets).toHaveBeenCalledTimes(1)
+    expect(onApply).toHaveBeenCalledTimes(1)
+    // While onApply is still awaiting, applying MUST still be true (controls disabled)!
+    expect(manualItem().querySelector<HTMLInputElement>('input[type="text"]')!.disabled).toBe(true)
+
+    // (a) Reject first onApply with 500 -> error MUST surface, and committedValueNames + manual value MUST survive!
+    let commit1Result = true
+    await act(async () => {
+      rejectFirstApply(new Error('500 apply bindings failed'))
+      commit1Result = await commit1Promise
+      await Promise.resolve()
+    })
+    expect(commit1Result).toBe(false)
+    expect(onErrorChange).toHaveBeenLastCalledWith('500 apply bindings failed')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('500 apply bindings failed')
+    expect(manualValueInput().value).toBe('manual-write-only-secret')
+    expect(manualItem().querySelector('.script-health-token')?.textContent).toBe('Configured')
+    expect(manualItem().querySelector<HTMLInputElement>('input[type="text"]')!.disabled).toBe(false)
+
+    // (b) Retry Commit #2: reuses committed secrets without calling createProjectSecrets/migrateImportSecrets again,
+    // and clears write-only values cleanly when onApply succeeds!
+    let commit2Result = false
+    await act(async () => {
+      commit2Result = await reviewRef.current!.commit()
+      await Promise.resolve()
+    })
+    expect(commit2Result).toBe(true)
+    expect(apiMock.createProjectSecrets).toHaveBeenCalledTimes(1)
+    expect(apiMock.migrateImportSecrets).toHaveBeenCalledTimes(1)
+    expect(onApply).toHaveBeenCalledTimes(2)
+    expect(manualValueInput().value).toBe('')
+  })
+
+  it('initializes newly refreshed groups cleanly when cancelling inline credential edits after a 409 refresh (Round 11 Low #3)', async () => {
+    const onPreparedChange = vi.fn()
+    const initialReq: SecretBindingRequirement = {
+      id: 'r11-inline-req0',
+      path: '/actions/0/headers/Authorization',
+      label: 'Primary token',
+      context: 'Bearer authorization header',
+      suggested_name: 'PRIMARY_TOKEN',
+      replacement: 'Bearer {{secret.PRIMARY_TOKEN}}',
+    }
+    const addedReq: SecretBindingRequirement = {
+      id: 'r11-inline-req1',
+      path: '/actions/1/headers/X-Extra-Key',
+      label: 'Added API key',
+      context: 'Extra API key header',
+      suggested_name: 'ADDED_API_KEY',
+      replacement: '{{secret.ADDED_API_KEY}}',
+      destination_value_preserved: true,
+    }
+
+    let currentReqs: SecretBindingRequirement[] = [initialReq]
+    const renderInline = () => {
+      root.render(
+        <SecretBindingReview
+          inlineEditing
+          reviewGeneration="gen-r11-inline"
+          projectId="project-1"
+          requirements={currentReqs}
+          onPreparedChange={onPreparedChange}
+          onApply={async () => {
+            currentReqs = [initialReq, addedReq]
+            renderInline()
+            throw new Error('409 secret_binding_requirements_changed')
+          }}
+        />,
+      )
+    }
+
+    await act(async () => {
+      renderInline()
+      await Promise.resolve()
+    })
+
+    const button = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent === label)!
+
+    await act(async () => { button('Edit credentials').click() })
+    const primaryNameInput = () => container.querySelector<HTMLInputElement>('.secret-binding-review-control input[type="text"]')!
+    act(() => { setInput(primaryNameInput(), 'EDITED_PRIMARY_TOKEN') })
+
+    // Trigger 409 refresh adding addedReq while inline editing is open
+    await act(async () => {
+      button('Apply credentials').click()
+      await Promise.resolve()
+    })
+    expect(container.querySelectorAll('.secret-binding-review-item')).toHaveLength(2)
+
+    // Cancel inline editing -> primaryReq reverts to PRIMARY_TOKEN and addedReq keeps valid default ADDED_API_KEY & preserve choice!
+    await act(async () => {
+      button('Cancel credentials').click()
+      await Promise.resolve()
+    })
+
+    const items = Array.from(container.querySelectorAll<HTMLElement>('.secret-binding-review-item'))
+    expect(items).toHaveLength(2)
+    expect(container.textContent).not.toContain('{{secret.}}')
+    const addedItem = items.find(el => el.textContent?.includes('Added API key'))!
+    expect(addedItem.querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe('ADDED_API_KEY')
+    expect(addedItem.querySelector<HTMLSelectElement>('select')!.value).toBe('preserve')
+    expect(onPreparedChange).toHaveBeenLastCalledWith(expect.objectContaining({ valid: true }))
+  })
+
+  it('keeps consumed sourceSecretSessionId unavailable across reviewGeneration resets when caller does not clear sourceSecretSessionId (Round 12 Low #2)', async () => {
+    const reviewRef = { current: null as SecretBindingReviewHandle | null }
+    const req0: SecretBindingRequirement = {
+      id: 'r12-low2-req0',
+      path: '/actions/0/headers/Authorization',
+      label: 'Primary bearer',
+      context: 'Bearer authorization header',
+      suggested_name: 'PRIMARY_BEARER',
+      replacement: 'Bearer {{secret.PRIMARY_BEARER}}',
+      source_value_available: true,
+    }
+    const req1: SecretBindingRequirement = {
+      id: 'r12-low2-req1',
+      path: '/actions/1/headers/X-Api-Key',
+      label: 'Secondary API key',
+      context: 'API key header',
+      suggested_name: 'SECONDARY_API_KEY',
+      replacement: '{{secret.SECONDARY_API_KEY}}',
+      source_value_available: true,
+    }
+
+    let failOnApply = true
+    const onApply = vi.fn().mockImplementation(async () => {
+      if (failOnApply) {
+        throw new Error('500 apply failed after migration')
+      }
+    })
+
+    // Caller (like BrowserRecorderControlPanel) does NOT pass onSourceSessionSettled
+    await act(async () => {
+      root.render(
+        <SecretBindingReview
+          ref={reviewRef}
+          reviewGeneration="gen-r12-0"
+          projectId="project-1"
+          sourceSecretSessionId="sess-r12-consumed"
+          sourceMigrationAllowed
+          requirements={[req0, req1]}
+          onApply={onApply}
+        />,
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const migrationCheckbox = () => container.querySelector<HTMLInputElement>('.credentials-source-migration input')!
+    expect(migrationCheckbox().disabled).toBe(false)
+    act(() => { migrationCheckbox().click() })
+    expect(migrationCheckbox().checked).toBe(true)
+
+    // Commit #1: migrateImportSecrets consumes 'sess-r12-consumed', then onApply fails 500
+    await act(async () => {
+      expect(await reviewRef.current!.commit()).toBe(false)
+      await Promise.resolve()
+    })
+    expect(apiMock.migrateImportSecrets).toHaveBeenCalledTimes(1)
+    expect(migrationCheckbox().disabled).toBe(true)
+    expect(migrationCheckbox().checked).toBe(false)
+
+    // Subsequent parameterization bumps reviewGeneration AND updates requirements while parent still passes sourceSecretSessionId="sess-r12-consumed"
+    await act(async () => {
+      root.render(
+        <SecretBindingReview
+          ref={reviewRef}
+          reviewGeneration="gen-r12-1"
+          projectId="project-1"
+          sourceSecretSessionId="sess-r12-consumed"
+          sourceMigrationAllowed
+          requirements={[req1]}
+          onApply={onApply}
+        />,
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Consumed 'sess-r12-consumed' MUST remain unavailable and non-selectable!
+    expect(migrationCheckbox().disabled).toBe(true)
+    expect(migrationCheckbox().checked).toBe(false)
+
+    failOnApply = false
+    await act(async () => {
+      expect(await reviewRef.current!.commit()).toBe(true)
+      await Promise.resolve()
+    })
+    expect(apiMock.migrateImportSecrets).toHaveBeenCalledTimes(1)
+  })
+
+  it('notifies onSourceSessionSettled and preserves sourceSessionNotice when uncertain migration failure discards the source session (Round 13 Finding #2)', async () => {
+    const reviewRef = { current: null as SecretBindingReviewHandle | null }
+    const onSettled = vi.fn()
+    const req: SecretBindingRequirement = {
+      id: 'r13-uncertain-req',
+      path: '/actions/0/headers/Authorization',
+      label: 'Bearer credential',
+      context: 'Authorization header',
+      suggested_name: 'BEARER_CREDENTIAL',
+      replacement: 'Bearer {{secret.BEARER_CREDENTIAL}}',
+      source_value_available: true,
+    }
+    apiMock.migrateImportSecrets.mockRejectedValueOnce(new Error('network interrupted'))
+
+    let activeSessionId: string | undefined = 'sess-r13-uncertain'
+    const renderParent = () => {
+      root.render(
+        <SecretBindingReview
+          ref={reviewRef}
+          reviewGeneration="gen-r13"
+          projectId="project-1"
+          sourceSecretSessionId={activeSessionId}
+          sourceMigrationAllowed={Boolean(activeSessionId)}
+          requirements={[req]}
+          onSourceSessionSettled={(settledId, selections) => {
+            onSettled(settledId, selections)
+            activeSessionId = undefined
+            renderParent()
+          }}
+          onApply={vi.fn()}
+        />,
+      )
+    }
+
+    await act(async () => {
+      renderParent()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    act(() => {
+      container.querySelector<HTMLInputElement>('.credentials-source-migration input')!.click()
+    })
+
+    await act(async () => {
+      expect(await reviewRef.current!.commit()).toBe(false)
+      await Promise.resolve()
+    })
+
+    expect(apiMock.discardImportSecretSession).toHaveBeenCalledTimes(1)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    expect(onSettled).toHaveBeenCalledWith('sess-r13-uncertain', [])
+    expect(container.textContent).toContain('Detected credential migration could not be confirmed')
+  })
 })
 
 // A credential shared by a whole collection is deliberately split into one

@@ -226,6 +226,7 @@ const (
 	maxBrowserNativeTextBytes   = 16 << 10
 	maxBrowserNativeKindBytes   = 128
 	maxBrowserPauseIntervals    = 10_000
+	maxBrowserSectionSwitches   = 10_000
 	maxBrowserViewportDimension = 8192
 	maxBrowserViewportPixels    = 16 << 20
 	maxBrowserDevicePixels      = 32 << 20
@@ -365,15 +366,17 @@ func New(opts Options) *Recorder {
 	if opts.Device != nil {
 		device = boundedtext.TruncateUTF8(opts.Device.Name, maxBrowserNativeTitleBytes)
 	}
+	initialSection := normalizeSection(opts.Section)
 	return &Recorder{
 		opts:           opts,
-		currentSection: normalizeSection(opts.Section),
+		currentSection: initialSection,
 		sidebarLayout:  defaultSidebarLayout(),
 		controlNonce:   newControlNonce(),
 		session: &Session{
 			ID:             fmt.Sprintf("rec_%d", time.Now().UnixNano()),
 			StartURL:       strings.TrimSpace(opts.StartURL),
 			StartedAt:      time.Now(),
+			InitialSection: initialSection,
 			DeviceProfile:  device,
 			ScrubSensitive: opts.ScrubSensitive,
 		},
@@ -443,6 +446,14 @@ func (r *Recorder) Start() error {
 	if err := validateRecorderOptions(r.opts, startURL); err != nil {
 		return err
 	}
+	r.mu.Lock()
+	if len(r.session.Steps) == 0 && len(r.session.NavEvents) == 0 && len(r.session.Markers) == 0 && len(r.session.WebSockets) == 0 {
+		r.session.InitialSection = normalizeSection(r.currentSection)
+		r.session.SectionTimeline = nil
+	} else if r.session.InitialSection == "" {
+		r.session.InitialSection = normalizeSection(r.currentSection)
+	}
+	r.mu.Unlock()
 
 	pw, err := playwright.Run()
 	if err != nil {
@@ -632,6 +643,7 @@ func (r *Recorder) registerPage(page playwright.Page) {
 		step := r.session.appendStep(Step{
 			Kind:      StepSwitchWindow,
 			Value:     pageURL,
+			Section:   r.currentSection,
 			Timestamp: time.Now(),
 			URL:       pageURL,
 		})
@@ -1787,16 +1799,54 @@ func (r *Recorder) discardManagedHARTemp() {
 }
 
 // SetSection switches the active recording section (init|actions|teardown).
-// Subsequent steps are tagged so conversion routes them into the matching DSL
-// block.
+// Subsequent steps and timeline entries are routed into the matching DSL block.
 func (r *Recorder) SetSection(section string) string {
 	r.flushPendingCapture(time.Now().Add(2 * time.Second))
 	normalized := normalizeSection(section)
+	now := time.Now()
 	r.mu.Lock()
-	r.currentSection = normalized
+	if r.stopped {
+		current := r.currentSection
+		r.mu.Unlock()
+		return current
+	}
+	if r.session.InitialSection == "" {
+		if r.context == nil && len(r.session.Steps) == 0 && len(r.session.NavEvents) == 0 && len(r.session.Markers) == 0 && len(r.session.WebSockets) == 0 && len(r.session.SectionTimeline) == 0 {
+			r.session.InitialSection = normalized
+			r.currentSection = normalized
+			r.mu.Unlock()
+			r.emit(Event{Type: EventSection, Section: normalized})
+			return normalized
+		}
+		r.session.InitialSection = normalizeSection(r.currentSection)
+	}
+	if normalized != r.currentSection {
+		if len(r.session.SectionTimeline) >= maxBrowserSectionSwitches {
+			activeSection := r.currentSection
+			warning, capEvent := r.recordCapHitEventLocked("section_switches", "recording section-switch limit reached; keeping current section")
+			r.mu.Unlock()
+			r.emit(capEvent)
+			if warning != "" {
+				r.emit(Event{Type: EventWarning, Warning: warning})
+			}
+			return activeSection
+		}
+		if !r.session.StartedAt.IsZero() && !now.After(r.session.StartedAt) {
+			now = r.session.StartedAt.Add(time.Nanosecond)
+		}
+		if n := len(r.session.SectionTimeline); n > 0 && !now.After(r.session.SectionTimeline[n-1].Timestamp) {
+			now = r.session.SectionTimeline[n-1].Timestamp.Add(time.Nanosecond)
+		}
+		r.session.SectionTimeline = append(r.session.SectionTimeline, SectionSwitch{
+			Section:   normalized,
+			Timestamp: now,
+		})
+		r.currentSection = normalized
+	}
+	activeSection := r.currentSection
 	r.mu.Unlock()
-	r.emit(Event{Type: EventSection, Section: normalized})
-	return normalized
+	r.emit(Event{Type: EventSection, Section: activeSection})
+	return activeSection
 }
 
 // Section reports the active recording section.

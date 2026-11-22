@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DeviceCapture } from '../hooks/api/deviceCaptureApi'
 import DeviceCapturePanel from './DeviceCapturePanel'
 import { ApiError } from '../hooks/apiClient'
+import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -335,5 +337,166 @@ describe('DeviceCapturePanel', () => {
     expect(agent.start).toHaveBeenLastCalledWith(expect.objectContaining({
       recording_profile: { id: 'strict-mobile', name: 'Strict mobile', scrub_sensitive: false },
     }))
+  })
+
+  it('guards unsaved converted device capture drafts and pending saves until saved', async () => {
+    const leave = vi.fn()
+    function LeaveButton() {
+      const runner = useNavigationGuardRunner()
+      return <button type="button" onClick={() => runner.runGuarded(leave)}>Leave capture</button>
+    }
+    const commit = vi.fn()
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture({ status: 'stopped' }) })
+    agent.previewConversion.mockResolvedValue({ scripts: [script] })
+    agent.attest.mockImplementation(async () => ({
+      scripts: [{ ...script, project_id: 'p1', metadata: { import: { preserved: { server_import_attestation_v1: 'token-1' } } } }],
+    }))
+
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <LeaveButton />
+        <DeviceCapturePanel connection={connection} projectId="p1" folderId="f1" commitGenericImportBatch={commit} />
+      </NavigationGuardProvider>,
+    ))
+
+    // Before converting, navigation is unblocked.
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(1)
+
+    // Converting marks DeviceCapturePanel dirty and blocks navigation.
+    await act(async () => button('Convert to script').click())
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('Device capture review has work that is not saved yet')
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Keep editing')!.click()
+    })
+
+    // A lost save response leaves pendingSave non-null, so navigation stays guarded.
+    commit.mockRejectedValueOnce(new Error('response lost'))
+    await act(async () => button('Save to script library').click())
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('Device capture review has work that is not saved yet')
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Keep editing')!.click()
+    })
+
+    // Completing the save clears the guard.
+    commit.mockResolvedValueOnce({ scripts: [{ id: 'stored', name: 'iPad' }], count: 1 })
+    await act(async () => button('Save to script library').click())
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(2)
+
+    // Converting again and choosing "Discard changes" on a non-unmounting action genuinely clears the unsaved review.
+    await act(async () => button('Convert to script').click())
+    expect(container.querySelector('[data-testid="device-capture-review"]')).not.toBeNull()
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(3)
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(4)
+  })
+
+  it('ignores in-flight convert() and save() settlements after Discard changes without resurrecting state or surfacing stale errors', async () => {
+    const leave = vi.fn()
+    const onImported = vi.fn()
+    function LeaveButton() {
+      const runner = useNavigationGuardRunner()
+      return <button type="button" onClick={() => runner.runGuarded(leave)}>Leave capture</button>
+    }
+    const commit = vi.fn()
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture({ status: 'stopped' }) })
+    agent.previewConversion.mockResolvedValueOnce({ scripts: [script] })
+    agent.attest.mockImplementation(async () => ({
+      scripts: [{ ...script, project_id: 'p1', metadata: { import: { preserved: { server_import_attestation_v1: 'token-1' } } } }],
+    }))
+
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <LeaveButton />
+        <DeviceCapturePanel connection={connection} projectId="p1" folderId="f1" commitGenericImportBatch={commit} onImported={onImported} />
+      </NavigationGuardProvider>,
+    ))
+
+    // 1) Seed an unsaved preview, then start a new convert() in flight and Discard changes before it settles!
+    await act(async () => button('Convert to script').click())
+    expect(container.querySelector('[data-testid="device-capture-review"]')).not.toBeNull()
+
+    let rejectInFlightConvert!: (reason?: unknown) => void
+    agent.previewConversion.mockImplementationOnce(() => new Promise((_yes, no) => { rejectInFlightConvert = no }))
+    await act(async () => { button('Convert to script').click() })
+    await act(async () => button('Leave capture').click())
+    expect(leave).not.toHaveBeenCalled()
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+
+    await act(async () => { rejectInFlightConvert(new Error('stale convert failed')) })
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+
+    // Also test a late-resolving convert() after Discard changes:
+    agent.previewConversion.mockResolvedValueOnce({ scripts: [script] })
+    await act(async () => button('Convert to script').click())
+    let resolveInFlightConvert!: (value: unknown) => void
+    agent.previewConversion.mockImplementationOnce(() => new Promise(yes => { resolveInFlightConvert = yes }))
+    await act(async () => { button('Convert to script').click() })
+    await act(async () => button('Leave capture').click())
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(2)
+    await act(async () => { resolveInFlightConvert({ scripts: [script] }) })
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+
+    // 2) Convert again, start save() in flight, and Discard changes before commitGenericImportBatch settles!
+    agent.previewConversion.mockResolvedValueOnce({ scripts: [script] })
+    await act(async () => button('Convert to script').click())
+
+    let rejectInFlightSave!: (reason?: unknown) => void
+    commit.mockImplementationOnce(() => new Promise((_yes, no) => { rejectInFlightSave = no }))
+    await act(async () => { button('Save to script library').click() })
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(3)
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+
+    // Late save rejection must NOT resurrect pendingSave or surface a stale error alert
+    await act(async () => { rejectInFlightSave(new Error('stale save timeout')) })
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.textContent).not.toContain('previous save has not been confirmed')
+    expect(onImported).not.toHaveBeenCalled()
+
+    // A late save resolution after Discard changes publishes durable scripts with stayInImportReview: true
+    // while keeping the discarded review UI closed and clean
+    agent.previewConversion.mockResolvedValueOnce({ scripts: [script] })
+    await act(async () => button('Convert to script').click())
+    let resolveInFlightSave!: (value: unknown) => void
+    commit.mockImplementationOnce(() => new Promise(yes => { resolveInFlightSave = yes }))
+    await act(async () => { button('Save to script library').click() })
+    await act(async () => button('Leave capture').click())
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(4)
+    await act(async () => { resolveInFlightSave({ scripts: [{ id: 'stored', name: 'iPad' }], count: 1, warnings: ['Pool relink needed'] }) })
+    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({
+      stayInImportReview: true,
+      scripts: [{ id: 'stored', name: 'iPad' }],
+      warnings: ['Pool relink needed'],
+    }))
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 })

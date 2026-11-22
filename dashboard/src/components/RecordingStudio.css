@@ -1290,6 +1290,14 @@
   border-top: 1px solid var(--border);
 }
 
+.rec-bridge-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .rec-bridge-steps {
   display: flex;
   flex-direction: column;

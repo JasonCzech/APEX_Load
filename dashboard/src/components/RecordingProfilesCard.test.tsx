@@ -187,6 +187,61 @@ describe('RecordingProfilesCard', () => {
     expect(onSelect).toHaveBeenCalledWith('', undefined)
   })
 
+  it('propagates onSelect when the currently selected profile is edited and saved, without firing on load or unrelated profile saves', async () => {
+    const existing = { id: 'scrubbed', name: 'Scrubbed', scrub_sensitive: true }
+    const other = { id: 'other', name: 'Other profile', scrub_sensitive: false }
+    apiMock.getRecordingProfiles.mockResolvedValue({ profiles: [existing, other], rules, updated_at: '2026-10-09T01:00:00Z' })
+    apiMock.saveRecordingProfiles.mockImplementation(async (_project: string, profiles: unknown[]) => ({
+      profiles,
+      rules,
+      updated_at: '2026-10-09T02:00:00Z',
+    }))
+    const onSelect = vi.fn()
+
+    // 1) Initial load with selectedId="" and with existing selectedId="scrubbed" must never call onSelect.
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="" onSelect={onSelect} />))
+    await flush()
+    expect(onSelect).not.toHaveBeenCalled()
+
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="scrubbed" onSelect={onSelect} />))
+    await flush()
+    expect(onSelect).not.toHaveBeenCalled()
+
+    // 2) Saving with no changes to "scrubbed" or editing a different profile ("other") must NOT call onSelect.
+    await act(async () => button(container, 'Manage profiles').click())
+    await act(async () => button(container, 'Save profiles').click())
+    await flush()
+    expect(onSelect).not.toHaveBeenCalled()
+
+    await act(async () => button(container, 'Manage profiles').click())
+    await act(async () => button(container, 'Other profile').click())
+    await act(async () => setValue(container.querySelector('input[aria-label="Profile name"]')!, 'Other renamed'))
+    await act(async () => button(container, 'Save profiles').click())
+    await flush()
+    expect(onSelect).not.toHaveBeenCalled()
+
+    // 3) Editing and saving the currently selected profile ("scrubbed") propagates the updated profile to parent!
+    await act(async () => button(container, 'Manage profiles').click())
+    await act(async () => setValue(container.querySelector('input[aria-label="Profile name"]')!, 'Scrubbed updated'))
+    await act(async () => button(container, 'Save profiles').click())
+    await flush()
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenCalledWith('scrubbed', expect.objectContaining({
+      id: 'scrubbed',
+      name: 'Scrubbed updated',
+      scrub_sensitive: true,
+    }))
+    onSelect.mockClear()
+
+    // 4) Deleting the currently selected profile and saving clears the vanished selection once.
+    await act(async () => button(container, 'Manage profiles').click())
+    await act(async () => button(container, 'Delete').click())
+    await act(async () => button(container, 'Save profiles').click())
+    await flush()
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenCalledWith('', undefined)
+  })
+
   it('keeps scrub_sensitive unchecked by default and persists explicit opt-in and opt-out', async () => {
     apiMock.getRecordingProfiles.mockResolvedValue({ profiles: [], rules, updated_at: '2026-10-09T01:00:00Z' })
     apiMock.saveRecordingProfiles.mockImplementation(async (_project: string, profiles: unknown[]) => ({ profiles, rules, updated_at: '2026-10-09T02:00:00Z' }))
@@ -223,5 +278,164 @@ describe('RecordingProfilesCard', () => {
     await flush()
 
     expect(apiMock.saveRecordingProfiles.mock.calls[1][1][0].scrub_sensitive).toBeUndefined()
+  })
+
+  it('ignores late saveRecordingProfiles responses when projectId changes while save is in flight (Round 3 Low #1)', async () => {
+    let resolveProj1Save!: (value: unknown) => void
+    apiMock.getRecordingProfiles.mockImplementation(async (project: string) => {
+      if (project === 'proj-1') {
+        return { profiles: [{ id: 'p1', name: 'Proj 1 Profile' }], rules, updated_at: '2026-10-09T01:00:00Z' }
+      }
+      return { profiles: [{ id: 'p2', name: 'Proj 2 Profile' }], rules, updated_at: '2026-10-09T02:00:00Z' }
+    })
+    apiMock.saveRecordingProfiles.mockImplementationOnce(
+      () => new Promise(resolve => { resolveProj1Save = resolve }),
+    )
+    const onSelect = vi.fn()
+
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-1" selectedId="" onSelect={onSelect} />))
+    await flush()
+
+    await act(async () => button(container, 'Manage profiles').click())
+    await act(async () => setValue(container.querySelector('input[aria-label="Profile name"]')!, 'Proj 1 Edited'))
+    await act(async () => button(container, 'Save profiles').click())
+    expect(apiMock.saveRecordingProfiles).toHaveBeenCalledTimes(1)
+
+    // Switch to proj-2 (with selectedId="p2") BEFORE proj-1's save resolves!
+    await act(async () => root.render(<RecordingProfilesCard projectId="proj-2" selectedId="p2" onSelect={onSelect} />))
+    await flush()
+
+    const selectEl = () => container.querySelector<HTMLSelectElement>('select[aria-label="Recording profile"]')!
+    expect(Array.from(selectEl().options).map(o => o.textContent)).toEqual([
+      'None (recorder defaults)',
+      'Proj 2 Profile',
+    ])
+
+    // Now resolve proj-1's stale save -> must NOT overwrite proj-2's profiles or clear selectedId="p2"!
+    await act(async () => {
+      resolveProj1Save({
+        profiles: [{ id: 'p1', name: 'Proj 1 Edited' }],
+        rules,
+        updated_at: '2026-10-09T03:00:00Z',
+      })
+      await Promise.resolve()
+    })
+    await flush()
+
+    expect(Array.from(selectEl().options).map(o => o.textContent)).toEqual([
+      'None (recorder defaults)',
+      'Proj 2 Profile',
+    ])
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('ignores in-flight save settlement after same-project Discard changes or proj-1 -> proj-2 -> proj-1 round-trip (Round 4 Low #1)', async () => {
+    // Part A: Same-project Discard changes while saveRecordingProfiles is in flight, then reopen editor!
+    let resolveInFlightSave!: (value: unknown) => void
+    apiMock.getRecordingProfiles.mockResolvedValue({
+      profiles: [{ id: 'p1', name: 'Original Profile' }],
+      rules,
+      updated_at: '2026-10-09T01:00:00Z',
+    })
+    apiMock.saveRecordingProfiles.mockImplementationOnce(
+      () => new Promise(resolve => { resolveInFlightSave = resolve }),
+    )
+    const registrations: Array<{ guard: NavigationGuard; dirty: boolean }> = []
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardRegisterContext.Provider value={(guard, dirty) => { registrations.push({ guard, dirty }); return () => {} }}>
+          <RecordingProfilesCard projectId="proj-1" selectedId="" onSelect={vi.fn()} />
+        </NavigationGuardRegisterContext.Provider>,
+      )
+    })
+    await flush()
+
+    await act(async () => button(container, 'Manage profiles').click())
+    await act(async () => setValue(container.querySelector('input[aria-label="Profile name"]')!, 'Discarded Save Name'))
+    let savePromise!: Promise<boolean>
+    await act(async () => {
+      savePromise = Promise.resolve(registrations[registrations.length - 1]!.guard.save!())
+    })
+    expect(apiMock.saveRecordingProfiles).toHaveBeenCalledTimes(1)
+
+    // Discard via guard while save is in flight, then reopen editor and make a new edit
+    await act(async () => {
+      registrations[registrations.length - 1]!.guard.discard()
+    })
+    await act(async () => button(container, 'Manage profiles').click())
+    await act(async () => setValue(container.querySelector('input[aria-label="Profile name"]')!, 'Fresh Reopened Edit'))
+
+    // Now settle the discarded save -> returns false, does NOT close reopened draft or overwrite profiles!
+    let saveOutcome = true
+    await act(async () => {
+      resolveInFlightSave({
+        profiles: [{ id: 'p1', name: 'Discarded Save Name' }],
+        rules,
+        updated_at: '2026-10-09T02:00:00Z',
+      })
+      saveOutcome = await savePromise
+    })
+    await flush()
+
+    expect(saveOutcome).toBe(false)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Profile name"]')?.value).toBe('Fresh Reopened Edit')
+    const selectEl = () => container.querySelector<HTMLSelectElement>('select[aria-label="Recording profile"]')!
+    expect(Array.from(selectEl().options).map(o => o.textContent)).toEqual([
+      'None (recorder defaults)',
+      'Original Profile',
+    ])
+
+    // Part B: proj-1 -> proj-2 -> proj-1 round-trip while proj-1's first save is in flight!
+    let resolveRoundTripSave!: (value: unknown) => void
+    apiMock.getRecordingProfiles.mockImplementation(async (project: string) => {
+      if (project === 'proj-1') {
+        return { profiles: [{ id: 'p1', name: 'Reloaded Proj 1' }], rules, updated_at: '2026-10-09T04:00:00Z' }
+      }
+      return { profiles: [{ id: 'p2', name: 'Proj 2' }], rules, updated_at: '2026-10-09T03:00:00Z' }
+    })
+    apiMock.saveRecordingProfiles.mockImplementationOnce(
+      () => new Promise(resolve => { resolveRoundTripSave = resolve }),
+    )
+
+    await act(async () => button(container, 'Save profiles').click())
+    expect(apiMock.saveRecordingProfiles).toHaveBeenCalledTimes(2)
+
+    // Switch proj-1 -> proj-2 -> proj-1 before that save resolves
+    await act(async () => {
+      root.render(
+        <NavigationGuardRegisterContext.Provider value={(guard, dirty) => { registrations.push({ guard, dirty }); return () => {} }}>
+          <RecordingProfilesCard projectId="proj-2" selectedId="" onSelect={vi.fn()} />
+        </NavigationGuardRegisterContext.Provider>,
+      )
+    })
+    await flush()
+    await act(async () => {
+      root.render(
+        <NavigationGuardRegisterContext.Provider value={(guard, dirty) => { registrations.push({ guard, dirty }); return () => {} }}>
+          <RecordingProfilesCard projectId="proj-1" selectedId="" onSelect={vi.fn()} />
+        </NavigationGuardRegisterContext.Provider>,
+      )
+    })
+    await flush()
+    expect(Array.from(selectEl().options).map(o => o.textContent)).toEqual([
+      'None (recorder defaults)',
+      'Reloaded Proj 1',
+    ])
+
+    await act(async () => {
+      resolveRoundTripSave({
+        profiles: [{ id: 'p1', name: 'Stale First Proj 1 Save' }],
+        rules,
+        updated_at: '2026-10-09T05:00:00Z',
+      })
+      await Promise.resolve()
+    })
+    await flush()
+
+    expect(Array.from(selectEl().options).map(o => o.textContent)).toEqual([
+      'None (recorder defaults)',
+      'Reloaded Proj 1',
+    ])
   })
 })
