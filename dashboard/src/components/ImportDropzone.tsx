@@ -206,7 +206,16 @@ export default function ImportDropzone({ accept, file, onFile, onPairFiles, drop
         aria-label={file ? `Selected file ${file.name}` : dropHint}
         onKeyDown={event => {
           if (disabled || file || event.target !== event.currentTarget) return
-          if (event.key === 'Enter' || event.key === ' ') {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            handleBrowse()
+          } else if (event.key === ' ') {
+            event.preventDefault()
+          }
+        }}
+        onKeyUp={event => {
+          if (disabled || file || event.target !== event.currentTarget) return
+          if (event.key === ' ') {
             event.preventDefault()
             handleBrowse()
           }

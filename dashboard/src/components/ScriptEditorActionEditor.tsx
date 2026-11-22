@@ -56,7 +56,7 @@ function SourceFunctionSummary({ action }: { action: Action }) {
   </div>
 }
 
-export function ActionEditor({ inspector = false, initialSection = 'request', onOpenBody, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onAddHeader, onUpdateHeader, onRemoveHeader, onAddMetadata, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, onOpenThinkTimeSettings, checksReplay, checksUnavailable, blockerRepair }: {
+export function ActionEditor({ inspector = false, initialSection = 'request', onOpenBody, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onUpdateHeader, onRemoveHeader, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, onOpenThinkTimeSettings, checksReplay, checksUnavailable, blockerRepair }: {
   inspector?: boolean
   initialSection?: string
   onOpenBody?: () => void
@@ -69,10 +69,8 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
   onAddAssertion: (i: number, assertion?: Assertion) => void
   onUpdateAssertion: (ai: number, ai2: number, f: keyof Assertion, v: unknown) => void
   onRemoveAssertion: (ai: number, ai2: number) => void
-  onAddHeader: (i: number) => void
   onUpdateHeader: (ai: number, ok: string, nk: string, v: string) => void
   onRemoveHeader: (ai: number, k: string) => void
-  onAddMetadata: (i: number) => void
   onUpdateMetadata: (ai: number, ok: string, nk: string, v: string) => void
   onRemoveMetadata: (ai: number, k: string) => void
   onBeginParameterEdit: (draft: ActionEditorParameterDraft) => void
@@ -172,7 +170,6 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
             <WebSocketActionFields
               action={action}
               index={index}
-              onAddHeader={onAddHeader}
               onRemoveHeader={onRemoveHeader}
               onSelectionMenu={openSelectionMenu}
               onUpdate={onUpdate}
@@ -182,7 +179,6 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
             <GrpcActionFields
               action={action}
               index={index}
-              onAddHeader={onAddHeader}
               onRemoveHeader={onRemoveHeader}
               onSelectionMenu={openSelectionMenu}
               onUpdate={onUpdate}
@@ -206,8 +202,6 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
             <JmsActionFields
               action={action}
               index={index}
-              onAddHeader={onAddHeader}
-              onAddMetadata={onAddMetadata}
               onRemoveHeader={onRemoveHeader}
               onRemoveMetadata={onRemoveMetadata}
               onUpdate={onUpdate}
@@ -224,7 +218,6 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
               index={index}
               isBrowserScript={isBrowserScript}
               isSoapScript={isSoapScript}
-              onAddHeader={onAddHeader}
               onRemoveHeader={onRemoveHeader}
               onUpdate={onUpdate}
               onUpdateHeader={onUpdateHeader}

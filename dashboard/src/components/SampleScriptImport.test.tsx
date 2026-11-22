@@ -1761,4 +1761,27 @@ describe('SampleScriptImport typed timeout and default headers', () => {
       await view.cleanup()
     }
   })
+
+  it('associates Primary sample and Sample response labels solely with their textareas inside named groups', async () => {
+    const view = await renderImport()
+    try {
+      const formatSelect = view.container.querySelector<HTMLSelectElement>('select[aria-label="Sample format"]')!
+      await act(async () => {
+        formatSelect.value = 'raw_http'
+        formatSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      const primaryLabel = Array.from(view.container.querySelectorAll('label')).find(el => el.textContent?.trim() === 'Primary sample')
+      const secondaryLabel = Array.from(view.container.querySelectorAll('label')).find(el => el.textContent?.trim() === 'Sample response (optional)')
+      expect(primaryLabel).toBeTruthy()
+      expect(secondaryLabel).toBeTruthy()
+      expect(primaryLabel!.querySelector('button, input, textarea')).toBeNull()
+      expect(secondaryLabel!.querySelector('button, input, textarea')).toBeNull()
+      expect(document.getElementById(primaryLabel!.getAttribute('for') || '')?.tagName).toBe('TEXTAREA')
+      expect(document.getElementById(secondaryLabel!.getAttribute('for') || '')?.tagName).toBe('TEXTAREA')
+      expect(primaryLabel!.closest('[role="group"]')?.getAttribute('aria-labelledby')).toBe(primaryLabel!.id)
+      expect(secondaryLabel!.closest('[role="group"]')?.getAttribute('aria-labelledby')).toBe(secondaryLabel!.id)
+    } finally {
+      await view.cleanup()
+    }
+  })
 })

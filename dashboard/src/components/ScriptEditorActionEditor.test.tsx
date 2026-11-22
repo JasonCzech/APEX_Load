@@ -214,10 +214,8 @@ describe('ActionEditor transaction field', () => {
           onAddAssertion={noop}
           onUpdateAssertion={options.assertionUpdate || noop}
           onRemoveAssertion={noop}
-          onAddHeader={noop}
           onUpdateHeader={noop}
           onRemoveHeader={noop}
-          onAddMetadata={noop}
           onUpdateMetadata={noop}
           onRemoveMetadata={noop}
           onBeginParameterEdit={noop}
@@ -300,7 +298,7 @@ describe('ActionEditor transaction field', () => {
     const added: unknown[] = []
     act(() => {
       root.render(<ActionEditor inspector action={{ name: 'Aura request', type: 'request', target: '/aura' }} index={0} parameters={[]} onUpdate={() => {}} onAddExtractor={() => {}} onUpdateExtractor={() => {}} onRemoveExtractor={() => {}}
-        onAddAssertion={(_index, assertion) => added.push(assertion)} onUpdateAssertion={() => {}} onRemoveAssertion={() => {}} onAddHeader={() => {}} onUpdateHeader={() => {}} onRemoveHeader={() => {}} onAddMetadata={() => {}} onUpdateMetadata={() => {}} onRemoveMetadata={() => {}}
+        onAddAssertion={(_index, assertion) => added.push(assertion)} onUpdateAssertion={() => {}} onRemoveAssertion={() => {}} onUpdateHeader={() => {}} onRemoveHeader={() => {}} onUpdateMetadata={() => {}} onRemoveMetadata={() => {}}
         onBeginParameterEdit={() => {}} methodColor={() => '#000'} protocol="http" isBrowserScript={false} isJmsScript={false} isSoapScript={false} issues={[]} />)
     })
     act(() => { setSelectValue(container.querySelector('.action-checks-add select') as HTMLSelectElement, 'aura_actions_success') })
@@ -744,5 +742,160 @@ describe('ControlFlowFields for_each data source picker', () => {
     const input = container.querySelector('input[aria-label="Data source name"]') as HTMLInputElement
     expect(input.value).toBe('custom_rows')
     expect(container.textContent).toContain('No dataset or shared alias has this name yet. Until one is added or bound, the loop runs no rows.')
+  })
+
+  it('adds HTTP compatibility headers and JMS headers/properties via inline draft rows without window.prompt and resets draft rows on index change', () => {
+    const promptSpy = vi.spyOn(window, 'prompt').mockImplementation(() => {
+      throw new Error('window.prompt should never be called')
+    })
+    const onUpdateHeader = vi.fn()
+    const onUpdateMetadata = vi.fn()
+    const noop = () => {}
+
+    const renderHttpWithCompatHeaders = (idx = 0) => {
+      act(() => {
+        root.render(
+          <ActionEditor
+            action={{
+              name: 'Compat Call',
+              type: 'request',
+              method: 'GET',
+              target: '/items',
+              headers: { 'X-Existing': '1' },
+            } as unknown as ScriptActionDefinition}
+            index={idx}
+            parameters={[]}
+            onUpdate={noop}
+            onAddExtractor={noop}
+            onUpdateExtractor={noop}
+            onRemoveExtractor={noop}
+            onAddAssertion={noop}
+            onUpdateAssertion={noop}
+            onRemoveAssertion={noop}
+            onUpdateHeader={onUpdateHeader}
+            onRemoveHeader={noop}
+            onUpdateMetadata={onUpdateMetadata}
+            onRemoveMetadata={noop}
+            onBeginParameterEdit={noop}
+            methodColor={() => '#000'}
+            protocol="http"
+            isBrowserScript={false}
+            isJmsScript={false}
+            isSoapScript={false}
+            issues={[]}
+          />,
+        )
+      })
+    }
+
+    try {
+      renderHttpWithCompatHeaders(0)
+      const addBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Add header"]')!
+      expect(addBtn).toBeTruthy()
+      act(() => { addBtn.click() })
+      const keyInput = container.querySelector<HTMLInputElement>('input[aria-label="New header name"]')!
+      const valInput = container.querySelector<HTMLInputElement>('input[aria-label="New header value"]')!
+      expect(keyInput).toBeTruthy()
+
+      // Reject forbidden prototype keys and duplicate existing keys with inline alert feedback.
+      act(() => { setForEachInput(keyInput, '__proto__') })
+      act(() => { keyInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+      expect(keyInput.getAttribute('aria-invalid')).toBe('true')
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('not allowed')
+      expect(onUpdateHeader).not.toHaveBeenCalled()
+
+      act(() => { setForEachInput(keyInput, 'X-Existing') })
+      act(() => { keyInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+      expect(keyInput.getAttribute('aria-invalid')).toBe('true')
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('already exists')
+      expect(onUpdateHeader).not.toHaveBeenCalled()
+
+      act(() => {
+        setForEachInput(keyInput, 'X-Correlation')
+        setForEachInput(valInput, 'abc-123')
+      })
+      act(() => {
+        valInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      })
+      expect(onUpdateHeader).toHaveBeenCalledWith(0, 'X-Correlation', 'X-Correlation', 'abc-123')
+      expect(container.querySelector('input[aria-label="New header name"]')).toBeNull()
+      expect(document.activeElement).toBe(container.querySelector('button[aria-label="Add header"]'))
+
+      // Escape cancels (restoring focus to + Add) and index change resets open draft rows.
+      const addBtnAfterCommit = container.querySelector<HTMLButtonElement>('button[aria-label="Add header"]')!
+      act(() => { addBtnAfterCommit.click() })
+      const reopenInput = container.querySelector<HTMLInputElement>('input[aria-label="New header name"]')!
+      act(() => {
+        reopenInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(container.querySelector('input[aria-label="New header name"]')).toBeNull()
+      expect(document.activeElement).toBe(container.querySelector('button[aria-label="Add header"]'))
+
+      act(() => { container.querySelector<HTMLButtonElement>('button[aria-label="Add header"]')!.click() })
+      expect(container.querySelector('input[aria-label="New header name"]')).toBeTruthy()
+      renderHttpWithCompatHeaders(1)
+      expect(container.querySelector('input[aria-label="New header name"]')).toBeNull()
+
+      // JMS inline header & metadata draft rows + accessible Add/Remove buttons.
+      act(() => {
+        root.render(
+          <ActionEditor
+            action={{
+              name: 'Publish order',
+              type: 'jms_publish',
+              target: 'orders.queue',
+              headers: { JMSCorrelationID: 'corr-1' },
+              metadata: { priority: '4' },
+            } as unknown as ScriptActionDefinition}
+            index={0}
+            parameters={[]}
+            onUpdate={noop}
+            onAddExtractor={noop}
+            onUpdateExtractor={noop}
+            onRemoveExtractor={noop}
+            onAddAssertion={noop}
+            onUpdateAssertion={noop}
+            onRemoveAssertion={noop}
+            onUpdateHeader={onUpdateHeader}
+            onRemoveHeader={noop}
+            onUpdateMetadata={onUpdateMetadata}
+            onRemoveMetadata={noop}
+            onBeginParameterEdit={noop}
+            methodColor={() => '#000'}
+            protocol="jms"
+            isBrowserScript={false}
+            isJmsScript
+            isSoapScript={false}
+            issues={[]}
+          />,
+        )
+      })
+      expect(container.querySelector('button[aria-label="Remove header JMSCorrelationID"]')).toBeTruthy()
+      expect(container.querySelector('button[aria-label="Remove property priority"]')).toBeTruthy()
+      const addJmsHeaderBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Add message header"]')!
+      const addJmsPropBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Add message property"]')!
+      expect(addJmsHeaderBtn).toBeTruthy()
+      expect(addJmsPropBtn).toBeTruthy()
+      act(() => { addJmsHeaderBtn.click(); addJmsPropBtn.click() })
+      const newJmsHeader = container.querySelector<HTMLInputElement>('input[aria-label="New message header name"]')!
+      const newJmsHeaderVal = container.querySelector<HTMLInputElement>('input[aria-label="New message header value"]')!
+      const newJmsProp = container.querySelector<HTMLInputElement>('input[aria-label="New message property name"]')!
+      const newJmsPropVal = container.querySelector<HTMLInputElement>('input[aria-label="New message property value"]')!
+      act(() => {
+        setForEachInput(newJmsHeader, 'JMSType')
+        setForEachInput(newJmsHeaderVal, 'OrderCreated')
+        setForEachInput(newJmsProp, 'env')
+        setForEachInput(newJmsPropVal, 'staging')
+      })
+      act(() => {
+        newJmsHeaderVal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        newJmsPropVal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      })
+      expect(onUpdateHeader).toHaveBeenCalledWith(0, 'JMSType', 'JMSType', 'OrderCreated')
+      expect(onUpdateMetadata).toHaveBeenCalledWith(0, 'env', 'env', 'staging')
+      expect(promptSpy).not.toHaveBeenCalled()
+    } finally {
+      promptSpy.mockRestore()
+    }
   })
 })

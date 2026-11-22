@@ -4243,9 +4243,12 @@ details.replay-code-block > summary,
 }
 .script-json-sidebar-header {
   display: flex;
+  flex: 1 1 auto;
   min-width: 0;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .script-json-sidebar-header-title {
   flex: 0 1 auto;
@@ -4387,6 +4390,13 @@ details.replay-code-block > summary,
   gap: 14px;
   overflow-y: auto;
   max-height: calc(100vh - 255px);
+}
+.author-companion-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 .editor-utility-sidebar.context-inspector {
   padding: 0;
@@ -8324,10 +8334,10 @@ button.debugger-problem-row:hover {
 .actions-sidebar:has(> .script-outline-tree) { overflow: hidden; }
 .script-action-navigator.script-outline-tree { display: flex; flex: 1 1 auto; flex-direction: column; padding: 0 0 12px; min-height: 0; overflow: hidden; }
 .actions-sidebar > .script-outline-filter { flex: 0 0 auto; width: auto; min-height: 30px; margin: 8px 36px 4px 12px; }
-.script-outline-tools { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 0 8px 4px; }
+.script-outline-tools { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 0 8px 6px; }
 .script-outline-tools .btn { min-height: 24px; padding: 2px 8px; }
-.script-outline-markers { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--text-secondary); font-size: 12px; }
-.script-outline-markers input { margin: 0; }
+.script-outline-markers { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; margin-left: auto; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.script-outline-markers input { margin: 4px 0; }
 .script-outline-treeview { position: relative; flex: 1 1 auto; min-height: 0; padding: 0 6px; overflow-y: auto; }
 .script-outline-virtual { position: relative; }
 .script-outline-treeview .script-outline-row { position: relative; display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 28px; padding-right: 6px; border-radius: 6px; color: var(--text-primary); line-height: 1.3; min-inline-size: 0; overflow: hidden; white-space: nowrap; cursor: pointer; }
