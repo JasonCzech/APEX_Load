@@ -285,10 +285,29 @@ func (s *Server) handleListRepositoryCategories(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusOK, map[string]any{"categories": []*storage.RepositoryCategory{}, "count": 0})
 		return
 	}
-	categories, err := s.store.ListRepositoryCategories(normalizeDomainID(r.PathValue("id")))
+	domainID := normalizeDomainID(r.PathValue("id"))
+	categories, err := s.store.ListRepositoryCategories(domainID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if user, _ := AuthenticatedUserFromContext(r.Context()); user != nil && user.EntraIdentity && !userCanReadEntraDomain(s.store, user, domainID) {
+		visible := make(map[string]struct{})
+		for projectID := range user.ProjectRoles {
+			project, err := s.store.GetProject(projectID)
+			if err == nil && project != nil && normalizeDomainID(project.DomainID) == domainID {
+				visible[project.CategoryID] = struct{}{}
+			}
+		}
+		filtered := make([]*storage.RepositoryCategory, 0, len(categories))
+		for _, category := range categories {
+			if category != nil {
+				if _, ok := visible[category.ID]; ok {
+					filtered = append(filtered, category)
+				}
+			}
+		}
+		categories = filtered
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"categories": categories, "count": len(categories)})
 }

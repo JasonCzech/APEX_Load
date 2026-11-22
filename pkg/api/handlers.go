@@ -2202,7 +2202,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.serveProjectWS(w, r, projectID, func() bool { return authorize(context.Background(), projectID, false, false) }, func(parent context.Context, eventProjectID string) bool {
 		return s.debugWSMayDeliver(parent, eventProjectID, authorize)
-	})
+	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
 
 func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
@@ -2213,7 +2213,10 @@ func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := normalizeProjectID(test.ProjectID)
-	s.hub.serveTestWS(w, r, id, projectID, s.websocketAuthorizer(r, projectID))
+	authorize := s.websocketBoundedScopedAuthorizer(r)
+	s.hub.serveTestWS(w, r, id, projectID, func() bool {
+		return authorize(context.Background(), projectID, false, false)
+	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
 
 var validateScript = importreview.ValidateScript

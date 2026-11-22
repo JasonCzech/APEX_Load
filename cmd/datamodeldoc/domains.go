@@ -20,6 +20,15 @@ var (
 // catalogue keys. validate() requires every unmatched *_id column to be here,
 // in logicalRefs, or in polymorphicRefs.
 var notReferences = map[columnRef]bool{
+	{"directory_role_mappings", "client_id"}:      true,
+	{"directory_role_mappings", "external_id"}:    true,
+	{"directory_role_mappings", "tenant_id"}:      true,
+	{"entra_graph_sync_requests", "request_id"}:   true,
+	{"entra_offboarded_identities", "object_id"}:  true,
+	{"entra_offboarded_identities", "tenant_id"}:  true,
+	{"user_directory_memberships", "external_id"}: true,
+	{"users", "entra_object_id"}:                  true,
+	{"users", "entra_tenant_id"}:                  true,
 	// Cloud provider identities.
 	{"cloud_connections", "aws_access_key_id"}: true, {"cloud_connections", "aws_account_id"}: true,
 	{"cloud_connections", "azure_client_id"}: true, {"cloud_connections", "azure_subscription_id"}: true,
@@ -58,6 +67,7 @@ var notReferences = map[columnRef]bool{
 
 // polymorphicRefs name any resource by a type column plus this ID column.
 var polymorphicRefs = map[columnRef]bool{
+	{"directory_role_mapping_grants", "scope_id"}:  true,
 	{"audit_events", "resource_id"}:                true,
 	{"object_activity_events", "resource_id"}:      true,
 	{"object_archive_states", "resource_id"}:       true,

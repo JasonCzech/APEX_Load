@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -61,19 +62,35 @@ func (tr *TestRunner) validateLiveTablePolicy(projectID string) error {
 func (tr *TestRunner) authorizeLiveTablePersistence(test *ManagedTest) error {
 	tr.mu.RLock()
 	subject := firstNonEmpty(test.StartedBySubject, test.CreatedBySubject)
-	mode := normalizeAuthSettings(tr.settings.Auth).Mode
+	auth := normalizeAuthSettings(tr.settings.Auth)
 	projectID := test.ProjectID
 	tr.mu.RUnlock()
-	if isAuthBypassMode(mode) && (subject == "dev-mode" || subject == "") {
-		return nil
+	accountID, serviceAccount := strings.CutPrefix(subject, "service-account:")
+	ctx := context.Background()
+	var generation int64
+	if !serviceAccount {
+		bounded, cancel := context.WithTimeout(ctx, defaultCacheWriteTimeout)
+		defer cancel()
+		ctx = bounded
+		var err error
+		auth, generation, err = resolveEntraAuthority(ctx, auth, tr.settingsStore)
+		if err != nil {
+			return errors.New("live table output authorization is unavailable")
+		}
+		if isEntraAuth(auth) != isReservedEntraSubject(subject) {
+			return errors.New("live table output actor is no longer active")
+		}
+		if isAuthBypassMode(auth.Mode) && (subject == "dev-mode" || subject == "") {
+			return nil
+		}
 	}
 	store, ok := tr.dataPoolStore.(storage.Store)
 	if !ok {
 		return errors.New("live table output authorization is unavailable")
 	}
 	var user *AuthenticatedUser
-	if strings.HasPrefix(subject, "service-account:") {
-		account, err := store.GetServiceAccount(strings.TrimPrefix(subject, "service-account:"))
+	if serviceAccount {
+		account, err := store.GetServiceAccount(accountID)
 		if err != nil || account == nil || !account.Active || (account.ExpiresAt != nil && !account.ExpiresAt.After(time.Now())) {
 			return errors.New("live table output actor is no longer active")
 		}
@@ -81,13 +98,25 @@ func (tr *TestRunner) authorizeLiveTablePersistence(test *ManagedTest) error {
 			return errors.New("live table output requires current data pool write scope")
 		}
 		user = authenticatedUserFromServiceAccount(account)
+	} else if isEntraAuth(auth) {
+		source, ok := store.(interface {
+			ResolveEntraSubjectAccess(context.Context, storage.EntraDirectory, string, time.Time) (*storage.User, error)
+		})
+		if !ok {
+			return errors.New("live table output authorization is unavailable")
+		}
+		stored, err := source.ResolveEntraSubjectAccess(ctx, entraDirectory(auth, generation), subject, time.Now().UTC())
+		if err != nil || stored == nil {
+			return errors.New("live table output actor is no longer active")
+		}
+		user = authenticatedUserFromStoredUser(stored)
 	} else {
 		stored, err := store.GetUserBySubject(subject)
 		if err != nil || stored == nil || !stored.Active {
 			return errors.New("live table output actor is no longer active")
 		}
 		user = authenticatedUserFromStoredUser(stored)
-		user.LocalScopeBoundViewer = mode == authModeLocal
+		user.LocalScopeBoundViewer = auth.Mode == authModeLocal
 	}
 	if user.hasGlobalRole(RoleEditor, RoleProjectAdmin, RoleSystemAdmin) || userHasProjectOrParentRole(store, user, projectID, RoleEditor, RoleProjectAdmin) {
 		return nil

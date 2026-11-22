@@ -1,11 +1,16 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 func TestResolveConfinedExportPath(t *testing.T) {
@@ -96,6 +101,100 @@ func TestOriginAllowed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEntraOriginThroughTLSIngress(t *testing.T) {
+	settings := AuthSettings{Mode: authModeOIDC, Provider: authProviderEntra,
+		RedirectURL: "https://dashboard.example.test/api/v1/auth/callback"}
+	auth := func(context.Context) AuthSettings { return settings }
+	hub := NewHub()
+	hub.SetOriginAuthProvider(auth)
+	for _, tc := range []struct {
+		name, host, origin string
+		allowed            bool
+	}{
+		{"registered origin", "dashboard.example.test", "https://dashboard.example.test", true},
+		{"explicit HTTPS default port", "dashboard.example.test:443", "https://dashboard.example.test", true},
+		{"different ingress host", "other.example.test", "https://dashboard.example.test", false},
+		{"sibling origin", "dashboard.example.test", "https://other.example.test", false},
+		{"unexpected origin port", "dashboard.example.test", "https://dashboard.example.test:8443", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "http://"+tc.host+"/api/v1/auth/logout", nil)
+			r.Header.Set("Origin", tc.origin)
+			w := httptest.NewRecorder()
+			corsMiddleware(nil, auth)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			})).ServeHTTP(w, r)
+			want := http.StatusForbidden
+			if tc.allowed {
+				want = http.StatusNoContent
+			}
+			if w.Code != want || hub.upgrader().CheckOrigin(r) != tc.allowed {
+				t.Fatalf("HTTP status %d and WebSocket admission %t, want %d and %t", w.Code, hub.upgrader().CheckOrigin(r), want, tc.allowed)
+			}
+		})
+	}
+}
+
+func TestEntraOriginUsesDurableConfigurationDuringCutover(t *testing.T) {
+	t.Setenv("APEXLOAD_ENV", "production")
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "auth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	stale := NewServer(ServerConfig{Store: store, MaxConcurrent: 2})
+	cache := func(auth AuthSettings) {
+		stale.runner.settingsRefreshMu.Lock()
+		stale.runner.settingsAuthRefreshAt = time.Now().Add(time.Hour)
+		stale.runner.settingsRefreshMu.Unlock()
+		stale.runner.mu.Lock()
+		stale.runner.settings.Auth = auth
+		stale.runner.mu.Unlock()
+	}
+	cache(AuthSettings{Mode: authModeTrustedHeaders})
+	callbackConfig := func(host string) (AuthSettings, string) {
+		auth := AuthSettings{Mode: authModeOIDC, Provider: authProviderEntra,
+			RedirectURL: "https://" + host + "/api/v1/auth/callback"}
+		raw, err := json.Marshal(SystemSettings{Auth: auth})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return auth, string(raw)
+	}
+	first, raw := callbackConfig("first.example.test")
+	seeded, err := store.SeedEntraSettings(context.Background(), "", raw, nil,
+		&storage.AuditEvent{ID: "seed-stale-origin-test", CreatedAt: time.Now()})
+	if err != nil || !seeded {
+		t.Fatalf("seeded=%t, err=%v", seeded, err)
+	}
+	assertOrigin := func(host string, allowed bool) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "http://"+host+"/protected", nil)
+		r.Header.Set("Origin", "https://"+host)
+		w := httptest.NewRecorder()
+		corsMiddleware(nil, stale.authSettingsForOrigin)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})).ServeHTTP(w, r)
+		want := http.StatusForbidden
+		if allowed {
+			want = http.StatusNoContent
+		}
+		if w.Code != want || stale.hub.upgrader().CheckOrigin(r) != allowed {
+			t.Fatalf("%s: HTTP status %d, WebSocket admission %t, want %d and %t", host, w.Code, stale.hub.upgrader().CheckOrigin(r), want, allowed)
+		}
+	}
+	assertOrigin("first.example.test", true)
+	cache(first)
+	_, rotated := callbackConfig("second.example.test")
+	swapped, err := store.CompareAndSwapSettingWithCapacityFence(systemSettingsStoreKey, raw, rotated, time.Now(),
+		func(string, []*storage.CapacityReservation) error { return nil })
+	if err != nil || !swapped {
+		t.Fatalf("swapped=%t, err=%v", swapped, err)
+	}
+	assertOrigin("first.example.test", false)
+	assertOrigin("second.example.test", true)
 }
 
 // TestCORSPreflightAllowsAllowListedWailsOrigin reproduces the desktop failure:
@@ -478,7 +577,7 @@ func TestWebSocketWildcardRejectsAmbientCredentials(t *testing.T) {
 
 func TestWebSocketSameOriginHonorsForwardedHTTPSOnlyFromTrustedProxy(t *testing.T) {
 	hub := NewHub()
-	hub.SetOriginAuthProvider(func() AuthSettings {
+	hub.SetOriginAuthProvider(func(context.Context) AuthSettings {
 		return AuthSettings{TrustedProxyCIDRs: []string{"10.0.0.0/8"}}
 	})
 	request := func(remote string) *http.Request {
@@ -579,7 +678,7 @@ func TestCORSMiddlewareRejectsDisallowedMutationOrigins(t *testing.T) {
 
 func TestCORSMiddlewareHonorsForwardedProtoOnlyFromTrustedProxy(t *testing.T) {
 	settings := AuthSettings{TrustedProxyCIDRs: []string{"10.0.0.0/8"}}
-	handler := corsMiddleware(nil, func() AuthSettings { return settings })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := corsMiddleware(nil, func(context.Context) AuthSettings { return settings })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	request := func(remoteAddr string) int {

@@ -50,6 +50,11 @@ function classifyAuth(route: ApiEndpointCatalogRoute) {
   if (path === '/api/v1/auth/access-review') return classification(['view_audit'])
   if (path.startsWith('/api/v1/auth/user-activity')) return classification(['view_user_activity'])
   if (path.startsWith('/api/v1/auth/service-accounts')) return classification(['manage_service_accounts'])
+  if (path.startsWith('/api/v1/auth/directory-mappings')) return classification(['manage_user_bindings'])
+  if (path === '/api/v1/auth/directory/groups' || path === '/api/v1/auth/directory/users') {
+    return classification(['manage_users', 'manage_user_bindings'])
+  }
+  if (path === '/api/v1/auth/directory/sync' || path === '/api/v1/auth/directory/status') return classification(['manage_users'])
   if (path === '/api/v1/auth/users') {
     return method === 'GET' ? classification(['manage_users', 'manage_user_bindings']) : classification(['manage_users'])
   }

@@ -10,6 +10,7 @@ import type {
   Project,
 } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
+import { formatGrantSource } from './settingsPageFormatters'
 
 export interface RolePermissionsSimulatorProps {
   projects: Project[]
@@ -336,7 +337,17 @@ export default function RolePermissionsSimulator({
                         <tr key={resource.id}>
                           <td>{resource.name}</td>
                           <td className={allowed.length === 0 ? 'access-muted' : ''}>
-                            {allowed.length === 0 ? 'None' : allowed.map(op => op.label).join(', ')}
+                            {allowed.length === 0 ? 'None' : (
+                              <ul>
+                                {allowed.map(operation => (
+                                  <li key={operation.id}>
+                                    {operation.label}
+                                    {operation.grant_source && <p className="setting-desc">{formatGrantSource(operation.grant_source)}</p>}
+                                    {operation.grant_source_details?.length ? <p className="setting-desc">{operation.grant_source_details.join(' · ')}</p> : null}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
                           </td>
                         </tr>
                       )

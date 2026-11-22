@@ -29,10 +29,13 @@ import (
 // out global viewer alongside a domain binding expects the domain binding to be
 // what bounds the list.
 func (s *Server) requestHasUnrestrictedScopeVisibility(r *http.Request) bool {
+	user, ok := AuthenticatedUserFromContext(r.Context())
+	if user != nil && user.EntraIdentity {
+		return user.hasGlobalRole(RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin)
+	}
 	if isAuthBypassMode(s.authSettingsForRequest().Mode) {
 		return true
 	}
-	user, ok := AuthenticatedUserFromContext(r.Context())
 	if !ok || user == nil {
 		// Auth is enabled and no identity resolved. Fail closed rather than
 		// falling back to the pre-scoping behavior of returning everything.
@@ -47,10 +50,59 @@ func (s *Server) requestHasUnrestrictedScopeVisibility(r *http.Request) bool {
 // behavior; their authorization model is not reinterpreted here.
 func (s *Server) requestCanViewProjectPayload(r *http.Request, projectID string) bool {
 	user, ok := AuthenticatedUserFromContext(r.Context())
-	if !ok || user == nil || !user.LocalScopeBoundViewer {
+	if !ok || user == nil || (!user.LocalScopeBoundViewer && !user.EntraIdentity) {
 		return true
 	}
 	return s.websocketUserCanViewProject(user, normalizeProjectID(projectID))
+}
+
+func userCanReadEntraDomain(store storage.Store, user *AuthenticatedUser, domainID string) bool {
+	scope, _ := entraDomainReadGrantSource(store, user, domainID)
+	return scope != ""
+}
+
+func entraDomainReadGrantSource(store storage.Store, user *AuthenticatedUser, domainID string) (scope, id string) {
+	if user.hasGlobalRole(RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin) {
+		return "global", ""
+	}
+	if user.hasDomainRole(domainID, RoleViewer, RoleEditor, RoleProjectAdmin) {
+		return "domain", domainID
+	}
+	if store != nil && len(user.RepositoryRoles) != 0 {
+		repository, err := store.GetApplicationRepository(domainID)
+		if err == nil && repository != nil && user.hasRepositoryRole(repository.ID, RoleViewer, RoleEditor, RoleProjectAdmin) {
+			return "application_repository", repository.ID
+		}
+	}
+	return "", ""
+}
+
+func userCanSeeEntraDomainContainer(store storage.Store, user *AuthenticatedUser, domainID string) bool {
+	scope, _ := entraDomainContainerGrantSource(store, user, domainID)
+	return scope != ""
+}
+
+func entraDomainContainerGrantSource(store storage.Store, user *AuthenticatedUser, domainID string) (scope, id string) {
+	if store == nil || domainID == "" {
+		return "", ""
+	}
+	if scope, id := entraDomainReadGrantSource(store, user, domainID); scope != "" {
+		return scope, id
+	}
+	var visibleProject string
+	for projectID := range user.ProjectRoles {
+		if (visibleProject != "" && visibleProject < projectID) || !user.hasProjectRole(projectID, RoleViewer, RoleEditor, RoleProjectAdmin) {
+			continue
+		}
+		project, err := store.GetProject(projectID)
+		if err == nil && project != nil && normalizeDomainID(project.DomainID) == domainID {
+			visibleProject = projectID
+		}
+	}
+	if visibleProject != "" {
+		return "project", visibleProject
+	}
+	return "", ""
 }
 
 func (s *Server) visibleRecorderSessionForRequest(r *http.Request, session *recorder.Session, projectFilter string) *recorder.Session {
@@ -160,6 +212,14 @@ func (s *Server) visibleScopeForRequest(r *http.Request, knownProjects []*storag
 			continue
 		}
 		projectID := normalizeProjectID(project.ID)
+		if user.EntraIdentity {
+			if userHasProjectOrParentRole(s.store, user, projectID, RoleViewer, RoleEditor, RoleProjectAdmin) {
+				projects[projectID] = struct{}{}
+				domains[normalizeDomainID(project.DomainID)] = struct{}{}
+			}
+			continue
+		}
+
 		if _, ok := user.ProjectRoles[projectID]; ok {
 			projects[projectID] = struct{}{}
 			continue

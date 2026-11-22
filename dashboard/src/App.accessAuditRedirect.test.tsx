@@ -7,11 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { DEFAULT_SETTINGS } from './components/settingsPageModel'
 import { ApiProvider } from './hooks/ApiProvider'
+import type { AuthStatusState } from './hooks/useAuthStatus'
+import type { DashboardAuthStatus } from './types'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const authStateMock = vi.hoisted(() => ({
   status: 'ready' as const,
+  override: undefined as AuthStatusState | undefined,
   auth: {
     enabled: true,
     mode: 'trusted_headers' as const,
@@ -21,11 +24,12 @@ const authStateMock = vi.hoisted(() => ({
       display_name: 'Audit Reviewer',
       global_roles: [] as string[],
     },
-  },
+  } as DashboardAuthStatus,
 }))
 
 vi.mock('./hooks/useAuthStatus', () => ({
-  useAuthStatus: () => authStateMock,
+  useAuthStatus: () => authStateMock.override ?? authStateMock,
+  requestAuthStatusRefresh: vi.fn(),
 }))
 
 class StubWebSocket {
@@ -47,6 +51,9 @@ class StubWebSocket {
 let grantedOps: string[] = []
 const grantedOpsByProject: Record<string, string[]> = {}
 let pendingProject2EffectiveAccess: Promise<void> | null = null
+let overrideEffectiveAccess: (() => Promise<Response> | Response) | undefined
+let projectCatalogUnavailable = false
+let pendingDomainWrite: Promise<Response> | undefined
 const requestedUrls: string[] = []
 const failedRequests: Array<{ url: string; status: number }> = []
 
@@ -153,8 +160,12 @@ function payloadForUrl(url: string): { status?: number; body: unknown } {
       },
     }
   }
+  if (url.includes('/domains/default/features')) return { body: { domain_id: 'default', revision: 'features-1', disabled_feature_ids: [], categories: [], features: [] } }
   if (url.includes('/domains')) return { body: { domains: [{ id: 'default', name: 'Default Domain', created_at: '', updated_at: '' }], count: 1 } }
   if (url.includes('/projects')) {
+    if (projectCatalogUnavailable && new URL(url, window.location.origin).pathname.endsWith('/projects')) {
+      return { status: 503, body: { error: 'Unavailable' } }
+    }
     return {
       body: {
         projects: [
@@ -206,9 +217,17 @@ describe('App #/access?setting=audit routing', () => {
   const originalCancelRaf = animationGlobals.cancelAnimationFrame
 
   beforeEach(() => {
+    authStateMock.override = undefined
+    authStateMock.auth = {
+      enabled: true, mode: 'trusted_headers', authenticated: true,
+      user: { subject: 'auditor-user', display_name: 'Audit Reviewer', global_roles: [] },
+    }
     grantedOps = []
     for (const key of Object.keys(grantedOpsByProject)) delete grantedOpsByProject[key]
     pendingProject2EffectiveAccess = null
+    overrideEffectiveAccess = undefined
+    projectCatalogUnavailable = false
+    pendingDomainWrite = undefined
     requestedUrls.length = 0
     failedRequests.length = 0
     window.localStorage.clear()
@@ -224,11 +243,16 @@ describe('App #/access?setting=audit routing', () => {
     if (typeof animationGlobals.cancelAnimationFrame !== 'function') {
       animationGlobals.cancelAnimationFrame = (id: number) => window.clearTimeout(id)
     }
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (pendingDomainWrite && init?.method === 'POST' && new URL(url, window.location.origin).pathname.endsWith('/domains')) {
+        requestedUrls.push(`POST ${url}`)
+        return pendingDomainWrite
+      }
       if (pendingProject2EffectiveAccess && url.includes('/auth/effective-access') && url.includes('project_id=project-2')) {
         await pendingProject2EffectiveAccess
       }
+      if (overrideEffectiveAccess && url.includes('/auth/effective-access')) return overrideEffectiveAccess()
       const payload = payloadForUrl(url)
       const status = payload.status ?? 200
       if (status >= 400) failedRequests.push({ url, status })
@@ -371,5 +395,152 @@ describe('App #/access?setting=audit routing', () => {
 
     expect(requestedUrls.some(url => url.includes('/auth/user-activity') && url.includes('project_id=project-2'))).toBe(false)
     expect(failedRequests).toEqual([])
+  })
+
+  it.each(['grant verification', 'session status'] as const)('keeps the Settings draft mounted when Entra recovers from failed %s', async (failedCheck) => {
+    const admin: DashboardAuthStatus = {
+      enabled: true, mode: 'oidc', provider: 'entra', authenticated: true,
+      user: { subject: 'entra:test:admin', global_roles: ['system_admin'] },
+    }
+    const viewer: DashboardAuthStatus = { ...admin, user: { subject: 'entra:test:admin', global_roles: ['viewer'] } }
+    grantedOps = ['manage_system', 'view_system', 'manage_projects']
+    window.history.replaceState({}, '', '#/settings?setting=platform&projectId=project-1')
+    const render = () => root.render(<ApiProvider><App /></ApiProvider>)
+    authStateMock.auth = admin
+    await act(async () => render())
+    await flush()
+    await waitForCondition(() => Boolean(container.querySelector('.settings-page:not([inert]) input[aria-label="Max Concurrent Tests"]')))
+    const editor = container.querySelector('.settings-page')
+    const draft = editor?.querySelector<HTMLInputElement>('input[aria-label="Max Concurrent Tests"]')
+    if (!editor || !draft) throw new Error('Controller settings editor did not load')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(draft, '19')
+      draft.dispatchEvent(new Event('input', { bubbles: true }))
+      draft.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Save pending settings')
+    expect(draft.value).toBe('19')
+
+    if (failedCheck === 'session status') {
+      authStateMock.override = {
+        status: 'error', message: 'Unavailable',
+        diagnostic: { severity: 'error', category: 'api_unreachable', summary: 'Unavailable', nextSteps: [] },
+      }
+      requestedUrls.length = 0
+    } else {
+      authStateMock.auth = viewer
+      overrideEffectiveAccess = () => jsonResponse({ error: 'Unavailable' }, 503)
+    }
+    await act(async () => render())
+    await flush()
+    expect(container.querySelector('.settings-page')).toBe(editor)
+    expect(editor.hasAttribute('inert')).toBe(true)
+    if (failedCheck === 'session status') {
+      expect(container.textContent).toContain('Could not confirm your session')
+      expect(requestedUrls.some(url => new URL(url, window.location.origin).pathname.endsWith('/projects'))).toBe(false)
+    } else {
+      expect(container.textContent).toContain('Your draft is still open.')
+    }
+
+    let resumeAccess!: () => void
+    const wait = new Promise<void>(resolve => { resumeAccess = resolve })
+    overrideEffectiveAccess = async () => {
+      await wait
+      return jsonResponse(payloadForUrl('/auth/effective-access?project_id=project-1').body)
+    }
+    authStateMock.override = undefined
+    authStateMock.auth = admin
+    await act(async () => render())
+    await flush()
+    expect(container.querySelector('.settings-page')).toBe(editor)
+    expect(editor.hasAttribute('inert')).toBe(true)
+    await act(async () => resumeAccess())
+    await flush()
+    await waitForCondition(() => !editor.hasAttribute('inert'))
+
+    expect(container.querySelector('.settings-page')).toBe(editor)
+    expect(editor.hasAttribute('inert')).toBe(false)
+    expect(draft.value).toBe('19')
+  })
+
+  it('withholds repository projects and management when Entra revalidation fails', async () => {
+    const admin: DashboardAuthStatus = {
+      enabled: true, mode: 'oidc', provider: 'entra', authenticated: true,
+      user: { subject: 'entra:test:admin', global_roles: ['system_admin'] },
+    }
+    authStateMock.auth = admin
+    grantedOps = ['manage_application_repository', 'manage_repository_projects']
+    window.history.replaceState({}, '', '#/repository')
+    const render = () => root.render(<ApiProvider><App /></ApiProvider>)
+    await act(async () => render())
+    await flush()
+    const restricted = '.repository-page option[value="project-2"]'
+    await waitForCondition(() => Boolean(container.querySelector(restricted)))
+    expect(container.querySelector(restricted)?.textContent).toBe('Restricted Project')
+    const structure = Array.from(container.querySelectorAll<HTMLButtonElement>('.repository-page [role="tab"]'))
+      .find(tab => tab.textContent?.includes('Structure'))
+    if (!structure) throw new Error('Repository Structure tab did not load')
+    await act(async () => structure.click())
+    const newProject = '.repository-page input[placeholder="New project name"]'
+    expect(container.querySelector(newProject)).toBeTruthy()
+
+    authStateMock.auth = { ...admin, user: { subject: 'entra:test:admin', global_roles: ['viewer'] } }
+    projectCatalogUnavailable = true
+    overrideEffectiveAccess = () => jsonResponse({ error: 'Unavailable' }, 503)
+    await act(async () => render())
+    await flush()
+
+    expect(container.querySelector('.repository-page')).toBeTruthy()
+    expect(container.querySelector(restricted)).toBeNull()
+    expect(container.querySelector('.repository-page option[value="project-1"]')).toBeNull()
+    expect(container.querySelector('.repository-structure-panel')).toBeTruthy()
+    expect(container.querySelector(newProject)).toBeNull()
+  })
+
+  it('does not switch domains when an earlier create completes during an Entra status interruption', async () => {
+    authStateMock.auth = {
+      enabled: true, mode: 'oidc', provider: 'entra', authenticated: true,
+      user: { subject: 'entra:test:admin', global_roles: ['system_admin'] },
+    }
+    grantedOps = ['manage_system', 'manage_domains', 'view_system']
+    window.history.replaceState({}, '', '#/settings?setting=domains&projectId=project-1')
+    const render = () => root.render(<ApiProvider><App /></ApiProvider>)
+    await act(async () => render())
+    await flush()
+    await waitForCondition(() => Boolean(container.querySelector('.settings-page:not([inert]) input[aria-label="New domain name"]')))
+    const editor = container.querySelector('.settings-page')
+    const input = editor?.querySelector<HTMLInputElement>('input[aria-label="New domain name"]')
+    const selected = editor?.querySelector<HTMLInputElement>('input[aria-label="Selected Domain"]')
+    const create = Array.from(editor?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      .find(button => button.textContent?.trim() === 'Add domain')
+    if (!editor || !input || !selected || !create) throw new Error('Domain settings editor did not load')
+    expect(selected.value).toBe('Default Domain')
+    let finishCreate!: (response: Response) => void
+    pendingDomainWrite = new Promise(resolve => { finishCreate = resolve })
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Retail')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => create.click())
+    expect(requestedUrls.some(url => url.startsWith('POST ') && url.endsWith('/domains'))).toBe(true)
+
+    authStateMock.override = {
+      status: 'error', message: 'Unavailable',
+      diagnostic: { severity: 'error', category: 'api_unreachable', summary: 'Unavailable', nextSteps: [] },
+    }
+    await act(async () => render())
+    await flush()
+    expect(editor.hasAttribute('inert')).toBe(true)
+    requestedUrls.length = 0
+    await act(async () => finishCreate(jsonResponse({ domain: { id: 'retail', name: 'Retail', description: '', created_at: '', updated_at: '' } }, 201)))
+    await flush()
+
+    expect(container.querySelector('.settings-page')).toBe(editor)
+    expect(editor.hasAttribute('inert')).toBe(true)
+    expect(selected.value).toBe('Default Domain')
+    expect(container.textContent).toContain('Domain "Retail" created.')
+    expect(requestedUrls.some(url => new URL(url, window.location.origin).pathname.endsWith('/domains'))).toBe(false)
+    expect(window.location.hash).toContain('projectId=project-1')
   })
 })

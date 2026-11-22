@@ -47,6 +47,64 @@ func TestLiveTablePersistenceRechecksRevokedUserGrant(t *testing.T) {
 	liveIntegrationAssertRows(t, store, "live-seed", 2)
 }
 
+func TestLiveTablePersistenceRechecksProviderOnStaleReplica(t *testing.T) {
+	for _, mode := range []string{authModeTrustedHeaders, authModeDev} {
+		t.Run(mode, func(t *testing.T) {
+			runner, store, test := newLiveRuntimeFixture(t, "memory", "write_back")
+			settings := runner.GetSystemSettings()
+			settings.Auth = normalizeAuthSettings(AuthSettings{Mode: mode})
+			if _, err := runner.UpdateSystemSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			if mode == authModeTrustedHeaders {
+				now := time.Now().UTC()
+				legacy := &storage.User{ID: "legacy-editor", Subject: "legacy-editor", Active: true, CreatedAt: now, UpdatedAt: now}
+				grant := &storage.UserRoleBinding{ID: "legacy-grant", UserID: legacy.ID, ScopeType: "project", ScopeID: test.ProjectID, Role: RoleEditor, CreatedAt: now, UpdatedAt: now}
+				if err := store.SaveUserWithRoleBindings(legacy, []*storage.UserRoleBinding{grant}); err != nil {
+					t.Fatal(err)
+				}
+				runner.mu.Lock()
+				test.StartedBySubject = legacy.Subject
+				runner.mu.Unlock()
+			}
+			if err := runner.authorizeLiveTablePersistence(test); err != nil {
+				t.Fatalf("pre-cutover permission: %v", err)
+			}
+			liveIntegrationPop(t, runner, test)
+
+			settings.Auth = entraGovernanceTestAuth()
+			updated, err := json.Marshal(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := store.GetSetting(systemSettingsStoreKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed, err := store.CompareAndSwapSettingWithCapacityFence(systemSettingsStoreKey, raw, string(updated), time.Now().UTC(),
+				func(string, []*storage.CapacityReservation) error { return nil })
+			if err != nil || !changed {
+				t.Fatalf("publish Entra on other replica: changed=%v err=%v", changed, err)
+			}
+			t.Setenv("APEXLOAD_ENV", "production")
+			runner.mu.RLock()
+			cached := runner.settings.Auth.Mode
+			runner.mu.RUnlock()
+			if cached != mode {
+				t.Fatalf("fixture refreshed settings before authorization, cached mode = %q", cached)
+			}
+			if err := runner.finalizeLiveTables(context.Background(), test, "COMPLETE"); err == nil || err.Error() != "live table output actor is no longer active" {
+				t.Fatalf("finalizeLiveTables = %v, want denial of the pre-cutover principal", err)
+			}
+			liveIntegrationAssertRows(t, store, "live-seed", 3)
+			summary := runner.liveTableArchiveSummaries(test.ID)
+			if len(summary) != 1 || summary[0].Finalization == nil || summary[0].Finalization.Reason != "permission_unavailable" {
+				t.Fatalf("missing permission denial: %+v", summary)
+			}
+		})
+	}
+}
+
 func TestLiveTablePersistenceRequiresServiceAccountWriteScope(t *testing.T) {
 	for _, tc := range []struct {
 		scope   string

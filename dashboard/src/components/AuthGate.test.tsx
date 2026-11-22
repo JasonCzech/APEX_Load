@@ -93,6 +93,125 @@ describe("AuthGate", () => {
     window.removeEventListener("apexload:auth-status-refresh", refresh);
   });
 
+  it("opens Microsoft sign-in at most once on a fresh Entra landing", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Sign-in unavailable"));
+    const auth: ReadyAuthState = {
+      enabled: true, mode: "oidc", provider: "entra", auto_redirect: true,
+      login_url: "/api/v1/auth/login", authenticated: false, session_status: "missing",
+    };
+    await act(async () => root.render(<AuthGate state={readyState(auth)}><div /></AuthGate>));
+    await act(async () => root.render(<AuthGate state={readyState({ ...auth })}><div /></AuthGate>));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("Sign in with Microsoft");
+  });
+
+  it.each([
+    { status: "active", pathname: "/" },
+    { status: "not_onboarded", pathname: "/" },
+    { status: "missing", pathname: "/?signed_out=1" },
+  ])("keeps an Entra landing on the dashboard after $status at $pathname", async ({ status, pathname }) => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected sign-in"));
+    window.history.replaceState({}, "", pathname);
+    const auth: ReadyAuthState = {
+      enabled: true, mode: "oidc", provider: "entra", auto_redirect: true,
+      login_url: "/api/v1/auth/login", authenticated: false, session_status: "missing",
+    };
+    const signedIn = status === "active";
+    await act(async () => root.render(
+      <AuthGate state={readyState({ ...auth, authenticated: signedIn, session_status: status })}>
+        <input aria-label="Draft" />
+      </AuthGate>,
+    ));
+    const draft = container.querySelector<HTMLInputElement>('[aria-label="Draft"]');
+    if (draft) await act(async () => setInputValue(draft, "unsaved work"));
+    window.history.replaceState({}, "", "/");
+    await act(async () => root.render(<AuthGate state={readyState(auth)}><input aria-label="Draft" /></AuthGate>));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    if (signedIn) {
+      expect(container.querySelector('[aria-label="Draft"]')).toBe(draft);
+      expect(draft?.value).toBe("unsaved work");
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Your session expired");
+    }
+  });
+
+  it("resets the mounted workspace when an Entra status recheck sees a different account", async () => {
+    const alice: ReadyAuthState = {
+      enabled: true, mode: "oidc", provider: "entra", authenticated: true, session_status: "active",
+      user: { subject: "entra:tenant:alice" } as ReadyAuthState["user"],
+    };
+    const renderWorkspace = (auth: ReadyAuthState) => act(async () => root.render(
+      <AuthGate state={readyState(auth)}><input aria-label="Draft" defaultValue="" /></AuthGate>,
+    ));
+    await renderWorkspace(alice);
+    const draft = container.querySelector<HTMLInputElement>('[aria-label="Draft"]')!;
+    await act(async () => setInputValue(draft, "Alice's unsaved work"));
+    await renderWorkspace({ ...alice, authenticated: false, user: undefined, session_status: "no_effective_access" });
+    expect(container.querySelector('[aria-label="Draft"]')).toBe(draft);
+    await renderWorkspace(alice);
+    expect(container.querySelector('[aria-label="Draft"]')).toBe(draft);
+    expect(draft.value).toBe("Alice's unsaved work");
+
+    await renderWorkspace({ ...alice, user: { subject: "entra:tenant:bob" } as ReadyAuthState["user"] });
+    const freshDraft = container.querySelector<HTMLInputElement>('[aria-label="Draft"]');
+    expect(freshDraft).not.toBe(draft);
+    expect(freshDraft?.value).toBe("");
+  });
+
+  it.each([
+    { status: "no_effective_access", reason: "Your Microsoft account has no APEX Load access." },
+    { status: "group_access_unavailable", reason: "Microsoft group membership is unavailable." },
+    { status: "disabled", reason: "Your APEX Load account is disabled." },
+    { status: "revoked", reason: "This APEX Load session was revoked." },
+  ])("offers session-bound sign-out when an Entra workspace reports $status", async ({ status, reason }) => {
+    const jsonHeaders = { "Content-Type": "application/json" };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(
+      JSON.stringify({ enabled: true, mode: "oidc", provider: "entra", authenticated: false, session_status: status }),
+      { status: 200, headers: jsonHeaders },
+    )).mockResolvedValueOnce(new Response(
+      JSON.stringify({ error: "could not revoke Entra session" }),
+      { status: 503, headers: jsonHeaders },
+    ));
+    const auth: ReadyAuthState = {
+      enabled: true, mode: "oidc", provider: "entra", provider_name: "Microsoft Entra ID", authenticated: true,
+      login_url: "/api/v1/auth/login", logout_url: "/api/v1/auth/logout", logout_csrf_token: "entra-csrf",
+    };
+    await act(async () => root.render(<AuthGate state={readyState(auth)}><input aria-label="Draft" /></AuthGate>));
+    const draft = container.querySelector<HTMLInputElement>('[aria-label="Draft"]')!;
+    await act(async () => setInputValue(draft, "unsaved work"));
+    await act(async () => root.render(
+      <AuthGate state={readyState({ ...auth, authenticated: false, session_status: status })}><input aria-label="Draft" /></AuthGate>,
+    ));
+
+    const dialog = document.body.querySelector('[role="alertdialog"]');
+    expect(dialog?.querySelector("h3")?.textContent).toBe("Access interrupted");
+    expect(dialog?.textContent).toContain(reason);
+    expect(container.querySelector('[aria-label="Draft"]')).toBe(draft);
+    expect(draft.value).toBe("unsaved work");
+
+    const buttons = Array.from(dialog?.querySelectorAll("button") ?? []);
+    const checkAgain = buttons.find(button => button.textContent?.includes("check again"));
+    await act(async () => checkAgain?.click());
+    expect(dialog?.querySelector('[role="alert"]')?.textContent).toContain("Still signed out");
+
+    const signOut = buttons.find(button => button.textContent === "Sign out");
+    expect(signOut).toBeDefined();
+    await act(async () => signOut?.click());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toBe(resolveApiResourceUrl("/api/v1/auth/logout", API_ORIGIN));
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("X-APEXLoad-CSRF-Token")).toBe("entra-csrf");
+    expect(dialog?.querySelector('[role="alert"]')?.textContent).toContain("could not revoke Entra session");
+    expect(signOut?.disabled).toBe(false);
+    expect(draft.value).toBe("unsaved work");
+
+    await act(async () => root.render(
+      <AuthGate state={readyState({ ...auth, authenticated: false, session_status: status, logout_csrf_token: undefined })}><input aria-label="Draft" /></AuthGate>,
+    ));
+    expect(Array.from(dialog?.querySelectorAll("button") ?? []).some(button => button.textContent === "Sign out")).toBe(false);
+  });
+
   it("keeps the app and offers Retry when a re-check fails after sign-in", async () => {
     const signedIn = readyState({ enabled: true, mode: "local", authenticated: true, user: { subject: "local:dev" } as ReadyAuthState["user"] });
     await act(async () => root.render(<AuthGate state={signedIn}><div>Protected content</div></AuthGate>));

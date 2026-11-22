@@ -27,6 +27,8 @@ const userIdentitySeenWriteInterval = time.Minute
 
 const reservedLocalAuthSubjectPrefix = "local:"
 
+type entraGenerationContextKey struct{}
+
 var userIdentitySeenThrottle = struct {
 	sync.Mutex
 	lastWriteByUserID map[string]time.Time
@@ -53,6 +55,9 @@ func withAuthenticatedContext(r *http.Request, resolution authResolution) *http.
 	if resolution.ServiceAccount != nil {
 		ctx = context.WithValue(ctx, authServiceAccountContextKey{}, resolution.ServiceAccount)
 	}
+	if resolution.User != nil && resolution.ServiceAccount == nil {
+		ctx = context.WithValue(ctx, entraGenerationContextKey{}, resolution.EntraGeneration)
+	}
 	return r.WithContext(ctx)
 }
 
@@ -77,16 +82,30 @@ func resolveRequestAuth(r *http.Request, settings AuthSettings, store storage.St
 	} else if ok {
 		return authResolution{User: user, ServiceAccount: account}, nil
 	}
+	settings, generation, err := resolveEntraAuthority(r.Context(), settings, store)
+	if err != nil {
+		return authResolution{}, err
+	}
+	if isEntraAuth(settings) {
+		resolution, _, err := resolveEntraSession(r, settings, generation, store)
+		if err != nil {
+			return authResolution{}, err
+		}
+		if user := authenticatedEntraUser(resolution); user != nil {
+			return authResolution{User: user, AuthSettings: &settings, EntraGeneration: generation}, nil
+		}
+		return authResolution{}, fmt.Errorf("authentication required")
+	}
 	if settings.Mode == authModeOIDC {
-		user, err := authenticatedUserFromOIDCSession(r, settings)
+		user, err := authenticatedUserFromOIDCSession(r, settings, generation)
 		if err != nil {
 			return authResolution{}, err
 		}
-		localUser, err := applyLocalUserBindings(user, store)
+		localUser, err := applyLocalUserBindingsAtGeneration(r.Context(), user, store, &generation)
 		if err != nil {
 			return authResolution{}, err
 		}
-		return authResolution{User: localUser}, nil
+		return authResolution{User: localUser, AuthSettings: &settings, EntraGeneration: generation}, nil
 	}
 	if settings.Mode == authModeLocal {
 		expected := ""
@@ -97,7 +116,7 @@ func resolveRequestAuth(r *http.Request, settings AuthSettings, store storage.St
 		if err != nil {
 			return authResolution{}, err
 		}
-		return authResolution{User: user}, nil
+		return authResolution{User: user, AuthSettings: &settings, EntraGeneration: generation}, nil
 	}
 	// Trusted-headers mode: enforce the trusted-proxy gate before honoring any
 	// identity headers, so a client that reaches the controller directly cannot forge
@@ -110,11 +129,11 @@ func resolveRequestAuth(r *http.Request, settings AuthSettings, store storage.St
 	if err != nil {
 		return authResolution{}, err
 	}
-	localUser, err := applyLocalUserBindings(user, store)
+	localUser, err := applyLocalUserBindingsAtGeneration(r.Context(), user, store, &generation)
 	if err != nil {
 		return authResolution{}, err
 	}
-	return authResolution{User: localUser}, nil
+	return authResolution{User: localUser, AuthSettings: &settings, EntraGeneration: generation}, nil
 }
 
 // trustedProxySecretHeader is the header a fronting gateway sets to a shared secret
@@ -213,6 +232,10 @@ func requestSourceIP(r *http.Request) net.IP {
 }
 
 func applyLocalUserBindings(upstream *AuthenticatedUser, store storage.Store) (*AuthenticatedUser, error) {
+	return applyLocalUserBindingsAtGeneration(context.Background(), upstream, store, nil)
+}
+
+func applyLocalUserBindingsAtGeneration(ctx context.Context, upstream *AuthenticatedUser, store storage.Store, generation *int64) (*AuthenticatedUser, error) {
 	if upstream == nil {
 		return nil, fmt.Errorf("authentication required")
 	}
@@ -227,7 +250,7 @@ func applyLocalUserBindings(upstream *AuthenticatedUser, store storage.Store) (*
 		if errors.Is(err, sql.ErrNoRows) {
 			users, listErr := store.ListUsers(storage.UserFilter{Limit: 1})
 			if listErr == nil && len(users) == 0 {
-				return bootstrapFirstAdmin(upstream, store)
+				return bootstrapFirstAdmin(ctx, upstream, store, generation)
 			}
 			return nil, fmt.Errorf("user is not onboarded")
 		}
@@ -256,7 +279,17 @@ func applyLocalUserBindings(upstream *AuthenticatedUser, store storage.Store) (*
 	local.Email = firstNonEmpty(upstream.Email, local.Email)
 	if shouldUpdateUserIdentitySeen(local.ID, previousDisplayName, previousEmail, local.DisplayName, local.Email, now) {
 		local.UpdatedAt = now
-		if err := store.UpdateUserIdentitySeen(local.ID, local.DisplayName, local.Email, now, now); err != nil {
+		var err error
+		fencedStore, fenced := store.(legacyInteractiveMutationStore)
+		if fenced && generation != nil {
+			err = fencedStore.UpdateLegacyUserIdentitySeen(ctx, *generation, local.ID, local.Subject, local.DisplayName, local.Email, now, now)
+		} else {
+			err = store.UpdateUserIdentitySeen(local.ID, local.DisplayName, local.Email, now, now)
+		}
+		if errors.Is(err, storage.ErrEntraGenerationChanged) || errors.Is(err, storage.ErrUserConcurrentChange) {
+			return nil, err
+		}
+		if err != nil {
 			slog.Warn("failed to persist user identity last-seen update", "user_id", local.ID, "error", err)
 		}
 	}
@@ -272,6 +305,9 @@ func applyLocalUserBindings(upstream *AuthenticatedUser, store storage.Store) (*
 // namespace is reserved even when the controller is currently using another
 // provider, because the fixture rows persist across auth-mode restarts.
 func validateExternalAuthSubject(subject string) error {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(subject)), "entra:") {
+		return fmt.Errorf("external identity subject uses the reserved Entra namespace")
+	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(subject)), reservedLocalAuthSubjectPrefix) {
 		return fmt.Errorf("external identity subject uses the reserved local login namespace")
 	}
@@ -320,6 +356,11 @@ func authenticatedUserFromStoredUser(local *storage.User) *AuthenticatedUser {
 		DomainRoles:     make(map[string]map[string]struct{}),
 		RepositoryRoles: make(map[string]map[string]struct{}),
 	}
+	if local.IdentityProvider == authProviderEntra {
+		user.EntraIdentity = true
+		user.EntraGrants = local.Bindings
+	}
+
 	for _, binding := range local.Bindings {
 		if binding == nil {
 			continue
@@ -370,7 +411,12 @@ type bootstrapFirstAdminStore interface {
 	BootstrapFirstAdmin(user *storage.User, binding *storage.UserRoleBinding, event *storage.AuditEvent) (bool, error)
 }
 
-func bootstrapFirstAdmin(upstream *AuthenticatedUser, store storage.Store) (*AuthenticatedUser, error) {
+type legacyInteractiveMutationStore interface {
+	BootstrapLegacyFirstAdmin(context.Context, int64, *storage.User, *storage.UserRoleBinding, *storage.AuditEvent) (bool, error)
+	UpdateLegacyUserIdentitySeen(context.Context, int64, string, string, string, string, time.Time, time.Time) error
+}
+
+func bootstrapFirstAdmin(ctx context.Context, upstream *AuthenticatedUser, store storage.Store, generation *int64) (*AuthenticatedUser, error) {
 	if !productionMode() {
 		return upstream, nil
 	}
@@ -398,7 +444,16 @@ func bootstrapFirstAdmin(upstream *AuthenticatedUser, store storage.Store) (*Aut
 		Status: "success", Details: map[string]any{"role": RoleSystemAdmin, "reason": "empty user store bootstrap"}, CreatedAt: now,
 	}
 	if bootstrapStore, ok := store.(bootstrapFirstAdminStore); ok {
-		granted, err := bootstrapStore.BootstrapFirstAdmin(user, binding, event)
+		var granted bool
+		var err error
+		if fencedStore, fenced := store.(legacyInteractiveMutationStore); fenced && generation != nil {
+			granted, err = fencedStore.BootstrapLegacyFirstAdmin(ctx, *generation, user, binding, event)
+		} else {
+			granted, err = bootstrapStore.BootstrapFirstAdmin(user, binding, event)
+		}
+		if errors.Is(err, storage.ErrEntraGenerationChanged) {
+			return nil, err
+		}
 		if err != nil {
 			return nil, fmt.Errorf("bootstrap administrator provisioning failed")
 		}

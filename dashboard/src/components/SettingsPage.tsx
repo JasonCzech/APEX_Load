@@ -94,6 +94,7 @@ import {
   buildProjectSettingsDraft,
   capacityDraftIssues,
   DEFAULT_SETTINGS,
+  deriveEntraIssuer,
   deriveLiveGeneratorPreset,
   describeSettingsSaveError,
   GENERATOR_PRESETS,
@@ -346,6 +347,8 @@ interface SettingsPageProps {
   theme: DashboardThemePreference
   onThemeChange: (theme: DashboardThemePreference) => void
   authStatus?: DashboardAuthStatus
+  authorityRefreshPending?: boolean
+  authorityKey?: string
   onNavigate?: (page: 'access' | 'fleet') => void
   allProjects?: Project[]
   domains?: Domain[]
@@ -395,6 +398,8 @@ export default function SettingsPage({
   theme,
   onThemeChange,
   authStatus,
+  authorityRefreshPending = false,
+  authorityKey,
   onNavigate,
   allProjects,
   domains = [],
@@ -423,7 +428,7 @@ export default function SettingsPage({
   const api = useApi()
   const applicationApi = useApplicationApi()
   const repositoryApi = useRepositoryApi()
-  const { runGuarded, hasDirtyGuard } = useNavigationGuardRunner()
+  const { runGuarded: queueGuarded, hasDirtyGuard } = useNavigationGuardRunner()
   const {
     applications,
     applicationsLoading,
@@ -712,6 +717,7 @@ export default function SettingsPage({
   // pick instead of snapping back to the first project. A ref, not a dependency:
   // the effect must not re-run on every selection.
   const selectedProjectIdRef = useRef('')
+  const projectDraftSourceRef = useRef('')
   const [poolQuotaDraftDirty, setPoolQuotaDraftDirty] = useState(false)
   const [featureAccessDirty, setFeatureAccessDirty] = useState(false)
   activeApplicationIdRef.current = activeApplication?.id
@@ -810,8 +816,33 @@ export default function SettingsPage({
     effectiveAuthAccessProjectId || '',
     effectiveAuthAccessDomainId || '',
     applicationRepository?.id || '',
+    authorityKey || '',
   ].join('\u0000')
+  const authorityToken = useMemo(() => authorityKey ? { key: authorityKey } : undefined, [authorityKey])
+  const [loadedAuthorityToken, setLoadedAuthorityToken] = useState<typeof authorityToken>()
   const effectiveAuthAccessLoading = loadedEffectiveAuthAccessScope !== effectiveAuthAccessScope
+    || loadedAuthorityToken !== authorityToken
+  const [authorityAccessError, setAuthorityAccessError] = useState(false)
+  const [authorityRetry, setAuthorityRetry] = useState(0)
+  const authorityWritesHeld = authorityRefreshPending || Boolean(authorityKey && (effectiveAuthAccessLoading || authorityAccessError))
+  const settingsAuthority = useMemo(() => ({ key: authorityKey, held: authorityWritesHeld }), [authorityKey, authorityWritesHeld])
+  const liveSettingsAuthority = useRef<typeof settingsAuthority | null>(null)
+  useLayoutEffect(() => {
+    liveSettingsAuthority.current = settingsAuthority
+    return () => {
+      liveSettingsAuthority.current = null
+    }
+  }, [settingsAuthority])
+  const canWriteAtThisAuthority = useCallback(
+    () => !settingsAuthority.held && liveSettingsAuthority.current === settingsAuthority,
+    [settingsAuthority],
+  )
+  const runGuarded = useCallback<typeof queueGuarded>((proceed, retainedGuardIds) => {
+    if (!canWriteAtThisAuthority()) return
+    queueGuarded(() => {
+      if (canWriteAtThisAuthority()) proceed()
+    }, retainedGuardIds)
+  }, [canWriteAtThisAuthority, queueGuarded])
   // Mirrored in a ref so the loader below can read the last-loaded scope without
   // taking it as a dependency — depending on it would re-run the effect from its
   // own `finally` and double-fetch on every scope change.
@@ -824,6 +855,7 @@ export default function SettingsPage({
     // failure; a genuine scope change must not show the previous scope's data.
     const shouldPreserveAccessResults = loadedEffectiveAuthAccessScopeRef.current === effectiveAuthAccessScope
     const loadEffectiveAccess = async () => {
+      setAuthorityAccessError(false)
       try {
         const response = await api.getAuthEffectiveAccess(effectiveAuthAccessProjectId, {
           domain_id: effectiveAuthAccessDomainId,
@@ -831,15 +863,17 @@ export default function SettingsPage({
         })
         if (!cancelled) {
           setEffectiveAuthAccessResources(response.resources || [])
+          setLoadedEffectiveAuthAccessScope(effectiveAuthAccessScope)
+          setLoadedAuthorityToken(authorityToken)
         }
       } catch {
         if (!cancelled) {
           if (!shouldPreserveAccessResults) {
             setEffectiveAuthAccessResources([])
           }
+          if (authorityKey) setAuthorityAccessError(true)
+          else setLoadedEffectiveAuthAccessScope(effectiveAuthAccessScope)
         }
-      } finally {
-        if (!cancelled) setLoadedEffectiveAuthAccessScope(effectiveAuthAccessScope)
       }
     }
 
@@ -850,6 +884,9 @@ export default function SettingsPage({
   }, [
     api,
     applicationRepository?.id,
+    authorityKey,
+    authorityToken,
+    authorityRetry,
     effectiveAuthAccessDomainId,
     effectiveAuthAccessProjectId,
     effectiveAuthAccessScope,
@@ -986,8 +1023,9 @@ export default function SettingsPage({
   // previous scope's authority even though their fieldsets are already disabled.
   const capabilityAllowed = useCallback((operation: string, defaultWhenMissing = false) => (
     !effectiveAuthAccessLoading
+    && !authorityAccessError
     && isEffectiveOperationAllowed(effectiveAuthAccessResources, operation, defaultWhenMissing)
-  ), [effectiveAuthAccessLoading, effectiveAuthAccessResources])
+  ), [authorityAccessError, effectiveAuthAccessLoading, effectiveAuthAccessResources])
   const canManageSystem = capabilityAllowed('manage_system')
   const canManageDomains = capabilityAllowed('manage_domains', false)
   const canManageProjects = capabilityAllowed('manage_projects')
@@ -1004,7 +1042,7 @@ export default function SettingsPage({
   const canViewPeopleInNav = canUseUsers || canManageServiceAccounts || canViewUserActivity
 
   const loadSettings = useCallback(async () => {
-    if (effectiveAuthAccessLoading) return
+    if (authorityWritesHeld || effectiveAuthAccessLoading) return
     const generation = ++settingsLoadGenerationRef.current
     if (!canReadSystemSettings) {
       loadedSettingsStateRef.current = { api, loadedReadable: false }
@@ -1051,16 +1089,16 @@ export default function SettingsPage({
     } finally {
       if (generation === settingsLoadGenerationRef.current) setLoading(false)
     }
-  }, [api, canReadSystemSettings, clampSelectedRowBounds, effectiveAuthAccessLoading])
+  }, [api, authorityWritesHeld, canReadSystemSettings, clampSelectedRowBounds, effectiveAuthAccessLoading])
 
   useEffect(() => {
-    if (effectiveAuthAccessLoading) return
+    if (authorityWritesHeld || effectiveAuthAccessLoading) return
     const previous = loadedSettingsStateRef.current
     if (previous?.api === api && previous.loadedReadable === canReadSystemSettings) {
       return
     }
     void loadSettings()
-  }, [api, canReadSystemSettings, effectiveAuthAccessLoading, loadSettings])
+  }, [api, authorityWritesHeld, canReadSystemSettings, effectiveAuthAccessLoading, loadSettings])
 
   useEffect(() => () => {
     settingsLoadGenerationRef.current += 1
@@ -1523,6 +1561,10 @@ export default function SettingsPage({
       || nextProjects[0]
       || null
     setProjects(nextProjects)
+    const draftSource = JSON.stringify(nextSelected)
+    if (authStatus?.provider === 'entra' && projectDraftSourceRef.current === draftSource &&
+        selectedProjectIdRef.current === (nextSelected?.id || '')) return
+    projectDraftSourceRef.current = draftSource
     setSelectedProjectId(nextSelected?.id || '')
     setProjectDraftName(nextSelected?.name || '')
     setProjectDraftRules(toDraftRedactionRules(nextSelected?.settings?.redaction_rules))
@@ -1531,7 +1573,7 @@ export default function SettingsPage({
     setProjectDraftMaxVUsersPerTest(nextSelected?.settings?.max_vusers_per_test !== undefined ? String(nextSelected.settings.max_vusers_per_test) : '')
     setProjectDraftMaxTestDurationMinutes(nextSelected?.settings?.max_test_duration_minutes !== undefined ? String(nextSelected.settings.max_test_duration_minutes) : '')
     loadProjectGitHubDraft(nextSelected?.settings?.github)
-  }, [activeProject?.id, loadProjectGitHubDraft, scopedProjects])
+  }, [activeProject?.id, authStatus?.provider, loadProjectGitHubDraft, scopedProjects])
 
   // The provider owns loading errors now that Settings no longer fetches.
   useEffect(() => {
@@ -2001,12 +2043,13 @@ export default function SettingsPage({
     }
   }
 
-  const updateAuth = (key: keyof DashboardSystemSettings['auth'], value: string | string[]) => {
+  const updateAuth = <K extends keyof DashboardSystemSettings['auth'],>(key: K, value: DashboardSystemSettings['auth'][K]) => {
     setSettings((prev) => ({
       ...prev,
       auth: {
         ...prev.auth,
         [key]: value,
+        ...(key === 'mode' && value !== 'oidc' ? { provider: undefined } : {}),
       },
     }))
     setSaveMessage('')
@@ -2136,13 +2179,20 @@ export default function SettingsPage({
       auth: {
         ...prev.auth,
         mode: 'oidc',
+        provider: preset.id === 'entra' ? 'entra' : undefined,
+        ...(preset.id === 'entra' ? {
+          entra_cloud: prev.auth.entra_cloud ?? 'public',
+          redirect_url: prev.auth.redirect_url || (window.location.protocol === 'https:' ? window.location.origin + '/api/v1/auth/callback' : ''),
+        } : {}),
         provider_name: preset.provider_name,
         scopes: [...preset.scopes],
         roles_claim: preset.roles_claim,
         project_roles_claim: preset.project_roles_claim,
         client_secret_env_var: preset.client_secret_env_var,
         session_secret_env_var: preset.session_secret_env_var,
-        logout_url: preset.logout_url,
+        logout_url: preset.id === 'entra'
+          ? (window.location.protocol === 'https:' ? window.location.origin + '/?signed_out=1' : '')
+          : preset.logout_url,
       },
     }))
     setSaveMessage('')
@@ -2256,6 +2306,9 @@ export default function SettingsPage({
     setNewDomainName('')
     setNewDomainDescription('')
     const createdMessage = `Domain "${created.domain.name}" created.`
+    setDomainActionMessage(createdMessage)
+    setDomainActionError('')
+    if (!canWriteAtThisAuthority()) return
     // Reconcile the domain list BEFORE switching scope: the switch remounts
     // this page, and a warning discovered after the remount would be set on a
     // dead instance and written as a breadcrumb nothing re-reads. With the
@@ -2263,9 +2316,11 @@ export default function SettingsPage({
     // still alive, and both crumbs are on disk before the remount.
     try {
       await onDomainsRefresh?.(created.domain.id, { preserveDomain: created.domain })
+      if (!canWriteAtThisAuthority()) return
       setDomainReconciliationWarning(null)
       clearSettingsBreadcrumb('apexload.settings.domainWarning')
     } catch {
+      if (!canWriteAtThisAuthority()) return
       const warning = {
         message: `Domain "${created.domain.name}" was created, but the domain list could not be refreshed. The create succeeded—do not create it again. Retry synchronization below.`,
         preferredId: created.domain.id,
@@ -2283,8 +2338,6 @@ export default function SettingsPage({
     setDomainDraftName(created.domain.name)
     setDomainDraftDescription(created.domain.description || '')
     writeSettingsBreadcrumb('apexload.settings.domainMessage', createdMessage)
-    setDomainActionMessage(createdMessage)
-    setDomainActionError('')
     onDomainChange?.(created.domain)
   }
 
@@ -2546,7 +2599,7 @@ export default function SettingsPage({
     commitQuotas: boolean,
     surfaceGlobalError: boolean,
   ): Promise<boolean> => {
-    if (policySavingRef.current) return false
+    if (!canWriteAtThisAuthority() || policySavingRef.current) return false
     policySavingRef.current = true
     setPolicySaving(true)
     try {
@@ -2562,6 +2615,7 @@ export default function SettingsPage({
         authoritativeProject = result.project
       }
       if (commitQuotas) {
+        if (!canWriteAtThisAuthority()) return false
         const quotaTarget = authoritativeProject || selectedProject
         const ok = await poolQuotaDraftRef.current?.save(quotaTarget ?? undefined)
         if (!ok) {
@@ -2622,7 +2676,7 @@ export default function SettingsPage({
     || projectCreateDraftDirty
     || poolQuotaDraftDirty
     || featureAccessDirty
-  const canSaveAllSettingsChanges = hasAnyUnsavedChanges && !policySaving
+  const canSaveAllSettingsChanges = hasAnyUnsavedChanges && !policySaving && !authorityWritesHeld
     && (!hasUnsavedChanges || canSave)
     && (!domainHasUnsavedChanges || (canManageDomains && !domainDraftValidationError))
     && (!projectHasUnsavedChanges || (canManageProjects && !projectDraftValidationError))
@@ -2633,20 +2687,21 @@ export default function SettingsPage({
     && (!poolQuotaDraftDirty || canManageProjects)
     && (!featureAccessDirty || canManageSystem)
   const saveAllSettingsChanges = async (): Promise<boolean> => {
-    if (hasUnsavedChanges && !(await saveSettings())) return false
-    if (domainHasUnsavedChanges && !(await saveDomain())) return false
-    if ((projectHasUnsavedChanges || poolQuotaDraftDirty) && !(await runProjectGovernanceSave(projectHasUnsavedChanges, poolQuotaDraftDirty, true))) return false
-		if (featureAccessDirty && !(await featureAccessRef.current?.save())) return false
-    if (applicationRenameDraftDirty && !(await confirmRenameApplication())) return false
-    if (releaseRenameDraftDirty && !(await confirmRenameRelease())) return false
+    const saveIfCurrent = async (save: () => Promise<boolean | undefined>) => canWriteAtThisAuthority() && await save()
+    if (hasUnsavedChanges && !(await saveIfCurrent(saveSettings))) return false
+    if (domainHasUnsavedChanges && !(await saveIfCurrent(saveDomain))) return false
+    if ((projectHasUnsavedChanges || poolQuotaDraftDirty) && !(await saveIfCurrent(() => runProjectGovernanceSave(projectHasUnsavedChanges, poolQuotaDraftDirty, true)))) return false
+    if (featureAccessDirty && !(await saveIfCurrent(async () => featureAccessRef.current?.save()))) return false
+    if (applicationRenameDraftDirty && !(await saveIfCurrent(confirmRenameApplication))) return false
+    if (releaseRenameDraftDirty && !(await saveIfCurrent(confirmRenameRelease))) return false
     // Creating an application changes the active application scope, so commit
     // a pending release draft for the current application first.
-    if (releaseCreateDraftDirty && !(await createRelease())) return false
-    if (applicationCreateDraftDirty && !(await createApplication())) return false
+    if (releaseCreateDraftDirty && !(await saveIfCurrent(createRelease))) return false
+    if (applicationCreateDraftDirty && !(await saveIfCurrent(createApplication))) return false
     // Creating a project changes the global active-project scope, so commit it
     // after drafts bound to the previous project have been saved.
-    if (projectCreateDraftDirty && !(await createProject())) return false
-    return true
+    if (projectCreateDraftDirty && !(await saveIfCurrent(createProject))) return false
+    return canWriteAtThisAuthority()
   }
   const discardAllSettingsChanges = () => {
     discardChanges()
@@ -2704,7 +2759,7 @@ export default function SettingsPage({
   }
 
   async function confirmRenameApplication(): Promise<boolean> {
-    if (!renamingApplicationId || renamingApplicationName === null) return false
+    if (!canWriteAtThisAuthority() || !renamingApplicationId || renamingApplicationName === null) return false
     const name = renamingApplicationName.trim()
     if (!name) return false
     let updated: Application
@@ -2763,7 +2818,7 @@ export default function SettingsPage({
   }
 
   const deleteApplication = async () => {
-    if (!activeApplication) return
+    if (!canWriteAtThisAuthority() || !activeApplication) return
     const deleted = activeApplication
     let cleanup: Awaited<ReturnType<typeof applicationApi.deleteApplication>>
     try {
@@ -2850,7 +2905,7 @@ export default function SettingsPage({
   }
 
   async function confirmRenameRelease(): Promise<boolean> {
-    if (!renamingReleaseId || !renamingReleaseApplicationId) return false
+    if (!canWriteAtThisAuthority() || !renamingReleaseId || !renamingReleaseApplicationId) return false
     const name = renamingReleaseName.trim()
     if (!name) return false
     const applicationId = renamingReleaseApplicationId
@@ -2889,7 +2944,9 @@ export default function SettingsPage({
   }
 
   const archiveRelease = async (releaseId: string, releaseName: string) => {
+    if (!canWriteAtThisAuthority()) return
     const results = await api.listTests({ application_id: activeApplication?.id, release_id: releaseId })
+    if (!canWriteAtThisAuthority()) return
     if ((results.tests || []).length > 0) {
       setApplicationActionError(`Release "${releaseName}" still has associated results. Archive or delete those results before archiving the release.`)
       setConfirmArchiveRelease(null)
@@ -2928,7 +2985,9 @@ export default function SettingsPage({
   }
 
   const deleteRelease = async (releaseId: string, releaseName: string) => {
+    if (!canWriteAtThisAuthority()) return
     const results = await api.listTests({ application_id: activeApplication?.id, release_id: releaseId })
+    if (!canWriteAtThisAuthority()) return
     if ((results.tests || []).length > 0) {
       setApplicationActionError(`Release "${releaseName}" still has associated results. Archive or delete those results before deleting the release.`)
       setConfirmDeleteRelease(null)
@@ -3494,18 +3553,40 @@ export default function SettingsPage({
         label: 'Discard Changes',
         compactLabel: 'Discard',
         onClick: () => discardAllSettingsChangesRef.current(),
-        disabled: settingsMutationBusy,
+        disabled: settingsMutationBusy || authorityWritesHeld,
         hidden: !hasAnyUnsavedChanges,
         tone: 'secondary' as const,
       },
     ],
     priority: 20,
-  }), [accessSettings, canSaveAllSettingsChanges, destinationScopeLabel, hasAnyUnsavedChanges, settingsMutationBusy, topbarSaveStatusText, validationErrors.length])
+  }), [accessSettings, authorityWritesHeld, canSaveAllSettingsChanges, destinationScopeLabel, hasAnyUnsavedChanges, settingsMutationBusy, topbarSaveStatusText, validationErrors.length])
 
   useTopbarContribution(settingsTopbarContribution)
+  const settingsRoot = useCallback((element: HTMLDivElement | null) => {
+    element?.toggleAttribute('inert', authorityWritesHeld)
+  }, [authorityWritesHeld])
+  useLayoutEffect(() => {
+    if (!authorityWritesHeld) return
+    setConfirmDeleteDomain(null)
+    setConfirmDeleteProject(null)
+    setConfirmDeleteApp(false)
+    setConfirmDeleteRelease(null)
+    setConfirmArchiveRelease(null)
+    setConfirmApplyRetention(false)
+    setConfirmingResetAll(false)
+  }, [authorityWritesHeld])
 
   return (
-    <div className={`page settings-page ${onDestinationChange ? 'settings-workspace' : ''}`}>
+    <>
+      {authorityAccessError && !authorityRefreshPending && (
+        <div className="settings-error-inline" role="alert">
+          <span>Settings access could not be verified.</span>
+          <button className="btn btn-sm btn-secondary" type="button" onClick={() => setAuthorityRetry(retry => retry + 1)}>
+            Retry access check
+          </button>
+        </div>
+      )}
+    <div ref={settingsRoot} aria-busy={authorityWritesHeld || undefined} className={`page settings-page ${onDestinationChange ? 'settings-workspace' : ''}`}>
       <div className="page-header">
         <div>
           <h2>{accessSettings ? 'Access' : 'Settings'}</h2>
@@ -3982,7 +4063,7 @@ export default function SettingsPage({
                 <select id={fieldDomId('auth.mode')} aria-describedby={fieldDescId('auth.mode')} aria-label="Access Control Mode"
                   className="settings-input"
                   value={!effectiveAuthAccessLoading && !canReadSystemSettings ? (activeAuthMode || '') : settings.auth.mode}
-                  onChange={(e) => updateAuth('mode', e.target.value)}
+                  onChange={(e) => updateAuth('mode', e.target.value as DashboardSystemSettings['auth']['mode'])}
                 >
                   {!effectiveAuthAccessLoading && !canReadSystemSettings && !activeAuthMode && (
                     <option value="">Restricted</option>
@@ -4299,7 +4380,7 @@ export default function SettingsPage({
                   <div className="settings-subsection">
                     <div>
                       <span className="setting-label">OIDC Provider Presets</span>
-                      <span className="setting-desc">Apply safe provider defaults for label, scopes, claim names, and secret environment variables. Issuer URL, client ID, and redirect URL stay deployment-specific.</span>
+                      <span className="setting-desc">Apply provider defaults for scopes, claims, and secret environment variables. Enter the client ID and confirm the registered redirect URL. Microsoft Entra derives the issuer from the tenant ID and cloud.</span>
                     </div>
                     <div className="settings-preset-row">
                       {OIDC_PROVIDER_PRESETS.map(preset => (
@@ -4318,10 +4399,54 @@ export default function SettingsPage({
                     <input id={fieldDomId('auth.oidc.provider_name')} aria-describedby={fieldDescId('auth.oidc.provider_name')} aria-label="Provider Label"
                       className="settings-input"
                       value={settings.auth.provider_name || ''}
+                      readOnly={settings.auth.provider === 'entra'}
                       onChange={(e) => updateAuth('provider_name', e.target.value)}
                       placeholder="Microsoft Entra ID"
                     />
                   </div>
+                  {settings.auth.provider === 'entra' ? (
+                    <div className="settings-subsection">
+                      <label className="setting-label">Tenant ID
+                        <input className="settings-input" aria-label="Tenant ID" value={settings.auth.entra_tenant_id || ''} onChange={e => updateAuth('entra_tenant_id', e.target.value)} />
+                      </label>
+                      {renderFieldIssues('auth.entra_tenant_id')}
+                      <label className="setting-label">Microsoft cloud
+                        <select className="settings-input" aria-label="Microsoft cloud" value={settings.auth.entra_cloud || 'public'} onChange={e => updateAuth('entra_cloud', e.target.value as 'public' | 'usgov' | 'china')}>
+                          <option value="public">Public</option><option value="usgov">US Government GCC High</option><option value="china">China</option>
+                        </select>
+                      </label>
+                      <div>
+                        <span className="setting-label">Derived issuer</span>
+                        <output className="setting-desc cell-mono" aria-label="Derived issuer">{deriveEntraIssuer(settings.auth.entra_tenant_id, settings.auth.entra_cloud) || 'Enter a valid tenant ID to see the issuer URL.'}</output>
+                      </div>
+                      <label className="setting-label">Session lifetime (seconds)
+                        <input className="settings-input" type="number" min={1} max={43200} value={settings.auth.session_max_age_seconds ?? 28800} onChange={e => updateAuth('session_max_age_seconds', Number(e.target.value))} />
+                      </label>
+                      {renderFieldIssues('auth.session_max_age_seconds')}
+                      <label><input type="checkbox" checked={settings.auth.auto_redirect ?? false} onChange={e => updateAuth('auto_redirect', e.target.checked)} /> Automatically open Microsoft sign-in</label>
+                      <label><input type="checkbox" checked={settings.auth.jit_provisioning ?? true} onChange={e => updateAuth('jit_provisioning', e.target.checked)} /> Provision mapped users at sign-in</label>
+                      <label><input type="checkbox" checked={settings.auth.single_sign_out ?? true} onChange={e => updateAuth('single_sign_out', e.target.checked)} /> Sign out of Microsoft</label>
+                      <label><input type="checkbox" checked={settings.auth.graph_enabled ?? false} onChange={e => updateAuth('graph_enabled', e.target.checked)} /> Enable Microsoft Graph</label>
+                      {settings.auth.graph_enabled && <>
+                        <label className="setting-label">Graph application client ID
+                          <input className="settings-input" value={settings.auth.graph_client_id || ''} onChange={e => updateAuth('graph_client_id', e.target.value)} />
+                        </label>
+                        {renderFieldIssues('auth.graph_client_id')}
+                        <label className="setting-label">Graph credential
+                          <select className="settings-input" value={settings.auth.graph_credential_type || 'client_secret'} onChange={e => updateAuth('graph_credential_type', e.target.value as 'client_secret' | 'workload_identity')}>
+                            <option value="client_secret">Application secret</option><option value="workload_identity">AKS Workload Identity</option>
+                          </select>
+                        </label>
+                        {settings.auth.graph_credential_type !== 'workload_identity' && <label className="setting-label">Graph client secret environment variable
+                          <input className="settings-input" value={settings.auth.graph_client_secret_env_var ?? 'APEXLOAD_ENTRA_GRAPH_CLIENT_SECRET'} onChange={e => updateAuth('graph_client_secret_env_var', e.target.value)} />
+                        </label>}
+                        <label className="setting-label">Graph refresh interval (seconds)
+                          <input className="settings-input" type="number" min={0} max={7200} value={settings.auth.graph_sync_interval_seconds ?? 1800} onChange={e => updateAuth('graph_sync_interval_seconds', Number(e.target.value))} />
+                        </label>
+                      </>}
+                      <p className="setting-desc">Register a single-tenant web application. Add the HTTPS callback and sign-out return URLs and emit security group object IDs in the ID token.</p>
+                    </div>
+                  ) : (
                   <div className="setting-row">
                     <div className="setting-info">
                       <label className="setting-label" htmlFor={fieldDomId('auth.issuer_url')}>Issuer URL</label>
@@ -4335,6 +4460,7 @@ export default function SettingsPage({
                     />
                     {renderFieldIssues('auth.issuer_url')}
                   </div>
+                  )}
                   <div className="setting-row">
                     <div className="setting-info">
                       <label className="setting-label" htmlFor={fieldDomId('auth.client_id')}>Client ID</label>
@@ -4374,6 +4500,7 @@ export default function SettingsPage({
                     />
                     {renderFieldIssues('auth.redirect_url')}
                   </div>
+                  {settings.auth.provider !== 'entra' && <>
                   <div className="setting-row">
                     <div className="setting-info">
                       <label className="setting-label" htmlFor={fieldDomId('auth.scopes')}>Scopes</label>
@@ -4411,6 +4538,7 @@ export default function SettingsPage({
                       placeholder="project_roles"
                     />
                   </div>
+                  </>}
                   <div className="setting-row">
                     <div className="setting-info">
                       <label className="setting-label" htmlFor={fieldDomId('auth.session_secret_env_var')}>Session Secret Env Var</label>
@@ -6919,12 +7047,12 @@ export default function SettingsPage({
         )}
       </div>
 
-      <SettingsConfirmDialog open={Boolean(confirmDeleteDomain)} title="Delete Domain" confirmLabel={domainDeleteBusy ? 'Deleting…' : 'Delete Domain'} confirmDisabled={domainDeleteBusy || !canManageDomains} onCancel={() => { if (!domainDeleteBusy) setConfirmDeleteDomain(null) }} onConfirm={() => { if (confirmDeleteDomain) void deleteDomain(confirmDeleteDomain) }}>
+      <SettingsConfirmDialog open={!authorityWritesHeld && Boolean(confirmDeleteDomain)} title="Delete Domain" confirmLabel={domainDeleteBusy ? 'Deleting…' : 'Delete Domain'} confirmDisabled={domainDeleteBusy || !canManageDomains} onCancel={() => { if (!domainDeleteBusy) setConfirmDeleteDomain(null) }} onConfirm={() => { if (canWriteAtThisAuthority() && confirmDeleteDomain) void deleteDomain(confirmDeleteDomain) }}>
         <p>Permanently delete domain <strong>{confirmDeleteDomain?.name}</strong>? Only empty, non-default domains can be deleted.</p>
         {domainActionError && <p role="alert">{domainActionError}</p>}
       </SettingsConfirmDialog>
-      <SettingsConfirmDialog open={Boolean(confirmDeleteProject)} title="Delete Project" confirmLabel={projectDeleteBusy ? 'Deleting…' : 'Delete Project'} confirmDisabled={projectDeleteBusy || !canManageProjects} onCancel={() => { if (!projectDeleteBusy) setConfirmDeleteProject(null) }} onConfirm={() => {
-        if (!confirmDeleteProject || projectDeleteBusyRef.current || !canManageProjects) return
+      <SettingsConfirmDialog open={!authorityWritesHeld && Boolean(confirmDeleteProject)} title="Delete Project" confirmLabel={projectDeleteBusy ? 'Deleting…' : 'Delete Project'} confirmDisabled={projectDeleteBusy || !canManageProjects} onCancel={() => { if (!projectDeleteBusy) setConfirmDeleteProject(null) }} onConfirm={() => {
+        if (!canWriteAtThisAuthority() || !confirmDeleteProject || projectDeleteBusyRef.current || !canManageProjects) return
         const target = confirmDeleteProject
         projectDeleteBusyRef.current = true
         setProjectDeleteBusy(true)
@@ -6950,7 +7078,7 @@ export default function SettingsPage({
         {projectActionError && <p role="alert" className="settings-error-inline">{projectActionError}</p>}
       </SettingsConfirmDialog>
       <SettingsConfirmDialog
-        open={confirmDeleteApp}
+        open={!authorityWritesHeld && confirmDeleteApp}
         title="Delete Application"
         confirmLabel="Delete Application"
         onCancel={() => setConfirmDeleteApp(false)}
@@ -6961,7 +7089,7 @@ export default function SettingsPage({
       </SettingsConfirmDialog>
 
       <SettingsConfirmDialog
-        open={Boolean(confirmDeleteRelease)}
+        open={!authorityWritesHeld && Boolean(confirmDeleteRelease)}
         title="Delete Release"
         confirmLabel="Delete Release"
         onCancel={() => setConfirmDeleteRelease(null)}
@@ -6974,7 +7102,7 @@ export default function SettingsPage({
       </SettingsConfirmDialog>
 
       <SettingsConfirmDialog
-        open={Boolean(confirmArchiveRelease)}
+        open={!authorityWritesHeld && Boolean(confirmArchiveRelease)}
         title="Archive Release"
         confirmLabel="Archive Release"
         confirmClassName="btn btn-primary"
@@ -6987,7 +7115,7 @@ export default function SettingsPage({
       </SettingsConfirmDialog>
 
       <SettingsConfirmDialog
-        open={confirmApplyRetention}
+        open={!authorityWritesHeld && confirmApplyRetention}
         title="Apply Archive Retention"
         confirmLabel="Apply Retention"
         confirmDisabled={
@@ -6997,7 +7125,7 @@ export default function SettingsPage({
           || !applyRetentionCheck.plan.summary.candidate_count
         }
         onCancel={closeApplyRetentionConfirm}
-        onConfirm={() => { void applyArchiveRetention() }}
+        onConfirm={() => { if (canWriteAtThisAuthority()) void applyArchiveRetention() }}
       >
         {applyRetentionCheck?.status === 'loading' && (
           <p role="status">Re-checking which archives the saved retention policy would remove…</p>
@@ -7024,12 +7152,12 @@ export default function SettingsPage({
 
 
       <SettingsConfirmDialog
-        open={confirmingResetAll}
+        open={!authorityWritesHeld && confirmingResetAll}
         title="Reset All Settings"
         confirmLabel="Reset All Settings"
         confirmDisabled={settingsMutationBusy}
         onCancel={() => setConfirmingResetAll(false)}
-        onConfirm={resetSettings}
+        onConfirm={() => { if (canWriteAtThisAuthority()) void resetSettings() }}
       >
         <p>This immediately overwrites all deployment-wide settings across every subsystem with factory defaults:</p>
         <ul>
@@ -7044,5 +7172,6 @@ export default function SettingsPage({
         <p style={{ color: 'var(--danger-text)', fontWeight: 600 }}>This action cannot be undone.</p>
       </SettingsConfirmDialog>
     </div>
+    </>
   )
 }

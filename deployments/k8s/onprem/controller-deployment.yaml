@@ -105,6 +105,13 @@ spec:
                 name: apexload-data-platform
             - secretRef:
                 name: apexload-data-platform
+            # Optional for existing deployments with a configured auth provider.
+            - configMapRef:
+                name: apexload-entra-auth
+                optional: true
+            - secretRef:
+                name: apexload-entra-auth
+                optional: true
           volumeMounts:
             - name: tmp
               mountPath: /tmp

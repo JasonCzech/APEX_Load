@@ -1,3 +1,6 @@
+import EntraGrantEditor from './EntraGrantEditor'
+import EntraDirectorySearch from './EntraDirectorySearch'
+import DirectoryMappingsWorkspace from './DirectoryMappingsWorkspace'
 import './Access.css'
 import { settingsHref } from './settingsNavigation'
 import { useAccessWorkspace } from './useAccessWorkspace'
@@ -49,8 +52,8 @@ import {
   mergeScopedRolesPayload, parseOptionalDateTime, rotationDaysError, rotationDaysValue, timestampValue, formatTimestamp,
   formatRoleList, roleOptionsForScope, uniqueValues, includesQuery, comparePrimitive,
   stableSort, nextSort, defaultScopeID, createUserBindingDraft, initialUserBindingDrafts,
-  userBindingDraftFromBinding, bindingSignature, draftSignature, normalizedUserBindingDrafts, userStatusBadge,
-  accountBadges, accountStatusKeys, bindingLabel, userRoleList, userAccessLabels, userMatchesDomain,
+  userBindingDraftFromBinding, bindingSignature, draftSignature, isValidUserBindingDraft, normalizedUserBindingDrafts, userStatusBadge,
+  accountBadges, accountStatusKeys, bindingLabel, directoryBindingSource, userRoleList, userAccessLabels, userMatchesDomain,
   userMatchesProject, accountRoleList, accountAccessLabels, accountMatchesDomain, accountMatchesProject,
   usageSummary, usageForUser, eventScopeLabel, eventResourceLabel, detailsSummary,
 } from './accessUtils'
@@ -217,6 +220,10 @@ function invalidateEditSession(
 
 const EMPTY_USER_FORM: UserForm = { subject: '', email: '', displayName: '' }
 
+function userEditProfile(user: DashboardUser): UserForm {
+  return { subject: user.subject || '', email: user.email || '', displayName: user.display_name || '' }
+}
+
 const initialBindingScopeTier = (
   projects: { length: number },
   domains: { length: number },
@@ -256,7 +263,7 @@ export default function AccessPage({
   accessReviewRefreshSignal = 0,
 }: AccessPageProps) {
   const canManageUserLifecycle = !effectiveAccessLoading && rawCanManageUserLifecycle
-  const canManageUserBindings = !effectiveAccessLoading && rawCanManageUserBindings
+  const canManageUserBindings = (!effectiveAccessLoading || authStatus?.provider === 'entra') && rawCanManageUserBindings
   const canViewUserActivity = !effectiveAccessLoading && rawCanViewUserActivity
   const canManageServiceAccounts = !effectiveAccessLoading && rawCanManageServiceAccounts
   const canManageSystem = !effectiveAccessLoading && rawCanManageSystem
@@ -276,7 +283,10 @@ export default function AccessPage({
     [runNavigationGuarded],
   )
   const canUseUsers = canManageUserLifecycle || canManageUserBindings
+  const entra = authStatus?.provider === 'entra'
+  const canManageDirectory = entra && canUseUsers
   const { view: currentAccessView, setView: setAccessView, activeTab, userSubTab, serviceAccountSubTab, activitySubTab, setUserSubTab, setServiceAccountSubTab, setActivitySubTab } = useAccessWorkspace(preferredTab(canUseUsers, canManageServiceAccounts, canViewUserActivity), accessView, onViewChange)
+  const [legacyLink, setLegacyLink] = useState({ userID: '', objectID: '' })
   const [accounts, setAccounts] = useState<DashboardServiceAccount[]>([])
   const [users, setUsers] = useState<DashboardUser[]>([])
   const [usersTotal, setUsersTotal] = useState(0)
@@ -496,6 +506,7 @@ export default function AccessPage({
   const deletedUserIDsRef = useRef(new Set<string>())
   const editingUserIDRef = useRef('')
   const editingUserSnapshotRef = useRef<DashboardUser | null>(null)
+  const entraUserEditBaselineRef = useRef<{ userID: string; bindings: DashboardUserRoleBinding[]; profile: UserForm } | null>(null)
   const hasTopbarContributionProvider = useHasTopbarContributionProvider()
 
   const selectedUser = useMemo(() => users.find(user => user.id === selectedUserID) || null, [selectedUserID, users])
@@ -856,6 +867,7 @@ export default function AccessPage({
     if (effectiveAccessLoading) return
     const permittedView = normalizePermittedAccessView(currentAccessView, {
       canUseUsers,
+      canManageDirectory,
       canManageUserLifecycle,
       canManageServiceAccounts,
       canViewUserActivity,
@@ -864,6 +876,7 @@ export default function AccessPage({
       setAccessView(permittedView, { replace: true })
     }
   }, [
+    canManageDirectory,
     canManageServiceAccounts,
     canManageUserLifecycle,
     canUseUsers,
@@ -952,6 +965,7 @@ export default function AccessPage({
     invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
     editingUserIDRef.current = ''
     editingUserSnapshotRef.current = null
+    entraUserEditBaselineRef.current = null
     selectedUserDraftDirtyRef.current = false
     markGuardClean('access-selected-user-edit-draft')
     setSelectedUserEditMode(false)
@@ -991,11 +1005,7 @@ export default function AccessPage({
       setEditBindingDrafts([])
       return
     }
-    setEditUserForm({
-      subject: user.subject || '',
-      email: user.email || '',
-      displayName: user.display_name || '',
-    })
+    setEditUserForm(userEditProfile(user))
     setEditBindingDrafts((user.bindings || []).map(userBindingDraftFromBinding))
   }, [])
 
@@ -1142,7 +1152,15 @@ export default function AccessPage({
       document.getElementById(newUserEmailId)?.focus()
       return false
     }
-    const initialBindings = normalizedUserBindingDrafts(onboardBindingDrafts)
+    const bindingDrafts = entra
+      ? onboardBindingDrafts.map(draft => ({ ...draft, scopeID: draft.scopeID.trim() }))
+      : onboardBindingDrafts
+    if (entra && bindingDrafts.some(draft => !isValidUserBindingDraft(draft))) {
+      setUserActionError('Enter a scope ID for each grant before creating the user.')
+      setUserActionMessage('')
+      return false
+    }
+    const initialBindings = normalizedUserBindingDrafts(bindingDrafts)
     if (initialBindings.length === 0) {
       setUserActionError('Choose at least one initial role binding.')
       setUserActionMessage('')
@@ -1159,7 +1177,7 @@ export default function AccessPage({
         await runAccessMutation(async () => {
           try {
             const user = await api.onboardAuthUser({
-              subject: userForm.subject.trim(),
+              ...(entra ? { entra_object_id: userForm.subject.trim() } : { subject: userForm.subject.trim() }),
               email: userForm.email.trim() || undefined,
               display_name: userForm.displayName.trim() || undefined,
               bindings: initialBindings.map(binding => ({
@@ -1257,8 +1275,23 @@ export default function AccessPage({
       document.getElementById(editUserEmailId)?.focus()
       return false
     }
-    const desiredBindings = normalizedUserBindingDrafts(editBindingDrafts)
-    if (desiredBindings.length === 0) {
+    const entraUser = targetUser.identity_provider === 'entra'
+    const entraBaseline = entraUserEditBaselineRef.current
+    const bindingDrafts = entra
+      ? editBindingDrafts.map(draft => ({ ...draft, scopeID: draft.scopeID.trim() }))
+      : editBindingDrafts
+    if (entra && entraBaseline?.userID !== targetUser.id) {
+      setUserActionError('The user identity changed. Reopen the editor before saving.')
+      setUserActionMessage('')
+      return false
+    }
+    if (entra && bindingDrafts.some(draft => !isValidUserBindingDraft(draft))) {
+      setUserActionError('Enter a scope ID for each grant or remove the incomplete grant before saving.')
+      setUserActionMessage('')
+      return false
+    }
+    const desiredBindings = normalizedUserBindingDrafts(bindingDrafts)
+    if (desiredBindings.length === 0 && !entra) {
       setUserActionError('Choose at least one role binding before saving access changes.')
       setUserActionMessage('')
       return false
@@ -1286,59 +1319,108 @@ export default function AccessPage({
           }
           try {
             const desiredSignatures = new Set(desiredBindings.map(draftSignature))
-            const existingSignatures = new Set(reconciledBindings.map(bindingSignature))
-            // Add replacement grants before removing old ones. A failed grant must
-            // never strand the user with zero access or a partially deleted role.
-            for (const binding of desiredBindings) {
-              const signature = draftSignature(binding)
-              if (!existingSignatures.has(signature)) {
-                const request = {
-                  scope_type: binding.scopeType,
-                  scope_id: binding.scopeType === 'global' ? undefined : binding.scopeID,
-                  role: binding.role,
-                }
-                const response = await api.createAuthUserBinding(targetUser.id, request) as DashboardUserRoleBinding
-                // Preserve the requested identity even when an older controller
-                // returns an acknowledgement-only response.
-                const created: DashboardUserRoleBinding = {
-                  ...response,
-                  user_id: response.user_id || targetUser.id,
-                  scope_type: response.scope_type || binding.scopeType,
-                  scope_id: response.scope_id ?? (binding.scopeType === 'global' ? '' : binding.scopeID),
-                  role: response.role || binding.role,
-                }
-                reconciledBindings = [...reconciledBindings, created]
-                existingSignatures.add(signature)
-                committedAnyChange = true
+            if (entra && entraBaseline) {
+              const existingSignatures = new Set(entraBaseline.bindings.map(bindingSignature))
+              const addedDrafts = desiredBindings.filter(binding => !existingSignatures.has(draftSignature(binding)))
+              const add = addedDrafts.map(binding => ({
+                scope_type: binding.scopeType,
+                scope_id: binding.scopeType === 'global' ? '' : binding.scopeID,
+                role: binding.role,
+              }))
+              const remove = entraBaseline.bindings.filter(binding => !desiredSignatures.has(bindingSignature(binding))).map(binding => binding.id)
+              if (add.length + remove.length > 100) {
+                throw new Error('Save up to 100 grant changes at a time.')
               }
-            }
-            for (const binding of [...reconciledBindings]) {
-              const signature = bindingSignature(binding)
-              if (!desiredSignatures.has(signature)) {
-                let bindingID = binding.id
-                if (!bindingID) {
-                  const fresh = await api.getAuthUser(targetUser.id)
-                  bindingID = fresh?.bindings?.find(candidate => bindingSignature(candidate) === signature)?.id || ''
-                }
-                if (bindingID) {
-                  await api.deleteAuthUserBinding(targetUser.id, bindingID)
-                }
-                reconciledBindings = reconciledBindings.filter(candidate =>
-                  bindingID ? candidate.id !== bindingID : bindingSignature(candidate) !== signature,
-                )
-                existingSignatures.delete(signature)
+              if (add.length || remove.length) {
+                const { bindings } = await api.applyEntraUserBindings(targetUser.id, add, remove)
                 committedAnyChange = true
+                const bindingsByID = new Map(reconciledBindings.map(binding => [binding.id, binding]))
+                reconciledBindings = bindings.map(binding => ({
+                  user_id: targetUser.id,
+                  created_at: '',
+                  updated_at: '',
+                  ...bindingsByID.get(binding.id),
+                  ...binding,
+                }))
+                // A later profile failure can leave this editor open. Advance
+                // its baseline only for explicit changes from this batch.
+                if (!isSuperseded()) {
+                  const removedIDs = new Set(remove)
+                  const addedSignatures = new Set(addedDrafts.map(draftSignature))
+                  entraUserEditBaselineRef.current = {
+                    ...entraBaseline,
+                    bindings: [
+                      ...entraBaseline.bindings.filter(binding => !removedIDs.has(binding.id)),
+                      ...reconciledBindings.filter(binding => addedSignatures.has(bindingSignature(binding))),
+                    ],
+                  }
+                }
+              }
+            } else {
+              const existingSignatures = new Set(reconciledBindings.map(bindingSignature))
+              // Add replacement grants before removing old ones. A failed grant must
+              // never strand the user with zero access or a partially deleted role.
+              for (const binding of desiredBindings) {
+                const signature = draftSignature(binding)
+                if (!existingSignatures.has(signature)) {
+                  const request = {
+                    scope_type: binding.scopeType,
+                    scope_id: binding.scopeType === 'global' ? undefined : binding.scopeID,
+                    role: binding.role,
+                  }
+                  const response = await api.createAuthUserBinding(targetUser.id, request) as DashboardUserRoleBinding
+                  // Preserve the requested identity even when an older controller
+                  // returns an acknowledgement-only response.
+                  const created: DashboardUserRoleBinding = {
+                    ...response,
+                    user_id: response.user_id || targetUser.id,
+                    scope_type: response.scope_type || binding.scopeType,
+                    scope_id: response.scope_id ?? (binding.scopeType === 'global' ? '' : binding.scopeID),
+                    role: response.role || binding.role,
+                  }
+                  reconciledBindings = [...reconciledBindings, created]
+                  existingSignatures.add(signature)
+                  committedAnyChange = true
+                }
+              }
+              for (const binding of [...reconciledBindings]) {
+                const signature = bindingSignature(binding)
+                if (!desiredSignatures.has(signature)) {
+                  let bindingID = binding.id
+                  if (!bindingID) {
+                    const fresh = await api.getAuthUser(targetUser.id)
+                    bindingID = fresh?.bindings?.find(candidate => bindingSignature(candidate) === signature)?.id || ''
+                  }
+                  if (bindingID) {
+                    await api.deleteAuthUserBinding(targetUser.id, bindingID)
+                  }
+                  reconciledBindings = reconciledBindings.filter(candidate =>
+                    bindingID ? candidate.id !== bindingID : bindingSignature(candidate) !== signature,
+                  )
+                  existingSignatures.delete(signature)
+                  committedAnyChange = true
+                }
               }
             }
             // Commit profile edits only after access reconciliation succeeds, so a
             // binding failure cannot also leave an unrelated partial profile edit.
             if (canManageUserLifecycle) {
-              reconciledUser = await api.updateAuthUser(targetUser.id, {
-                subject: editUserForm.subject.trim(),
-                email: editUserForm.email.trim() || undefined,
-                display_name: editUserForm.displayName.trim() || undefined,
-              })
-              committedAnyChange = true
+              const email = editUserForm.email.trim()
+              const displayName = editUserForm.displayName.trim()
+              const subject = editUserForm.subject.trim()
+              const profile = entra && entraBaseline ? {
+                ...(!entraUser && subject !== entraBaseline.profile.subject.trim() ? { subject } : {}),
+                ...(email !== entraBaseline.profile.email.trim() ? { email } : {}),
+                ...(displayName !== entraBaseline.profile.displayName.trim() ? { display_name: displayName } : {}),
+              } : {
+                subject,
+                email: email || undefined,
+                display_name: displayName || undefined,
+              }
+              if (Object.keys(profile).length) {
+                reconciledUser = await api.updateAuthUser(targetUser.id, profile)
+                committedAnyChange = true
+              }
             }
             const user = publishReconciledUser()
             if (isSuperseded()) {
@@ -1348,6 +1430,7 @@ export default function AccessPage({
             setSelectedUserID(user.id)
             editingUserIDRef.current = ''
             editingUserSnapshotRef.current = null
+            entraUserEditBaselineRef.current = null
             selectedUserDraftDirtyRef.current = false
             markGuardClean('access-selected-user-edit-draft')
             setSelectedUserEditMode(false)
@@ -1438,6 +1521,7 @@ export default function AccessPage({
           invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
           editingUserIDRef.current = ''
           editingUserSnapshotRef.current = null
+          entraUserEditBaselineRef.current = null
           selectedUserDraftDirtyRef.current = false
           markGuardClean('access-selected-user-edit-draft')
           setSelectedUserEditMode(false)
@@ -1862,6 +1946,7 @@ export default function AccessPage({
     setUserActionError('')
     editingUserIDRef.current = ''
     editingUserSnapshotRef.current = null
+    entraUserEditBaselineRef.current = null
     selectedUserDraftDirtyRef.current = false
     setSelectedUserEditMode(false)
   }
@@ -1894,6 +1979,7 @@ export default function AccessPage({
       setUserInspectorFocusRequest(value => value + 1)
       editingUserIDRef.current = ''
       editingUserSnapshotRef.current = null
+      entraUserEditBaselineRef.current = null
       setSelectedUserID(user.id)
       openRightRailDetails()
       setSelectedUserEditMode(false)
@@ -1911,6 +1997,10 @@ export default function AccessPage({
       setUserEditorFocusRequest(value => value + 1)
       editingUserIDRef.current = user.id
       editingUserSnapshotRef.current = user
+      // Keep the profile and grants shown when the editor opened.
+      entraUserEditBaselineRef.current = entra
+        ? { userID: user.id, bindings: [...(user.bindings || [])], profile: userEditProfile(user) }
+        : null
       setSelectedUserID(user.id)
       openRightRailDetails()
       setSelectedUserEditMode(true)
@@ -1936,16 +2026,15 @@ export default function AccessPage({
 
   const onboardDraftDirty = userSubTab === 'onboard'
     && userDraftSignature(userForm, onboardBindingDrafts) !== onboardBaselineSignature
+  const entraEditBaseline = entra && selectedUser && entraUserEditBaselineRef.current?.userID === selectedUser.id
+    ? entraUserEditBaselineRef.current
+    : null
   const selectedUserDraftDirty = Boolean(
     selectedUserEditMode
     && selectedUser
     && userDraftSignature(editUserForm, editBindingDrafts) !== userDraftSignature(
-      {
-        subject: selectedUser.subject || '',
-        email: selectedUser.email || '',
-        displayName: selectedUser.display_name || '',
-      },
-      (selectedUser.bindings || []).map(userBindingDraftFromBinding),
+      entraEditBaseline?.profile ?? userEditProfile(selectedUser),
+      (entraEditBaseline?.bindings ?? selectedUser.bindings ?? []).map(userBindingDraftFromBinding),
     ),
   )
   const accountCreationDraftDirty = serviceAccountSubTab === 'generate'
@@ -2358,7 +2447,15 @@ export default function AccessPage({
     serviceAccountSubTab,
   ])
 
-  const renderUserBindingDraftEditor = (drafts: UserBindingForm[], setter: Dispatch<SetStateAction<UserBindingForm[]>>) => (
+  const renderUserBindingDraftEditor = (drafts: UserBindingForm[], setter: Dispatch<SetStateAction<UserBindingForm[]>>, limitRows = true) => entra ? (
+    <EntraGrantEditor grants={drafts.map(draft => ({ scope_type: draft.scopeType, scope_id: draft.scopeID, role: draft.role }))}
+      onChange={grants => setter(grants.map((grant, index) => ({
+        id: drafts[index]?.id ?? crypto.randomUUID(),
+        scopeType: grant.scope_type,
+        scopeID: grant.scope_id,
+        role: grant.role,
+      })))} projects={projects} domains={domains} repository={applicationRepository} allowGlobal={canManageUserLifecycle} limitRows={limitRows} />
+  ) : (
     <div className="access-binding-editor" data-setting-field="access.users.bindings">
       <div className="access-binding-draft-list">
         {drafts.length > 0 ? drafts.map((draft, index) => (
@@ -2474,7 +2571,7 @@ export default function AccessPage({
                     setEditUserTouched(prev => ({ ...prev, subject: true }))
                   }
                 }}
-                disabled={!canManageUserLifecycle}
+                disabled={!canManageUserLifecycle || selectedUser.identity_provider === 'entra'}
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -2521,7 +2618,7 @@ export default function AccessPage({
         <div className="access-control-section">
           <h4>Roles, domains, and projects</h4>
           <p>Assign as many global, domain, and project bindings as this user needs.</p>
-          {renderUserBindingDraftEditor(editBindingDrafts, setEditBindingDrafts)}
+          {renderUserBindingDraftEditor(editBindingDrafts, setEditBindingDrafts, false)}
         </div>
       </form>
     )
@@ -2553,18 +2650,46 @@ export default function AccessPage({
         <div className="access-control-section access-readonly-section">
           <h4>Role bindings</h4>
           <div className="access-binding-list readonly">
-            {(selectedUser.bindings || []).length > 0 ? selectedUser.bindings?.map(binding => (
+            {selectedUser.bindings?.map(binding => (
               <div className="access-binding-row" key={binding.id || bindingSignature(binding)}>
                 <div>
                   <strong>{ROLE_LABELS[binding.role] || binding.role}</strong>
                   <span>{SCOPE_LABELS[binding.scope_type] || binding.scope_type} · {bindingLabel(binding, projects, domains, applicationRepository)}</span>
                 </div>
               </div>
-            )) : (
+            ))}
+            {selectedUser.directory_bindings?.map(binding => (
+              <div className="access-binding-row" key={binding.id}>
+                <div>
+                  <strong>{ROLE_LABELS[binding.role] || binding.role}</strong>
+                  <span>{SCOPE_LABELS[binding.scope_type] || binding.scope_type} · {bindingLabel(binding, projects, domains, applicationRepository)} · via {directoryBindingSource(binding)}</span>
+                  {(binding.scope_type === 'domain' || binding.scope_type === 'application_repository') && <span>Includes current and future projects in this scope.</span>}
+                </div>
+              </div>
+            ))}
+            {!selectedUser.bindings?.length && !selectedUser.directory_bindings?.length && (
               <p className="access-muted">No role bindings assigned.</p>
             )}
           </div>
         </div>
+        {entra && canManageUserLifecycle && selectedUser.identity_provider !== 'entra' && !selectedUser.subject.startsWith('local:') && (
+          <div className="access-control-section">
+            <label>Verified Entra object ID <input value={legacyLink.userID === selectedUser.id ? legacyLink.objectID : ''} onChange={event => setLegacyLink({ userID: selectedUser.id, objectID: event.target.value })} /></label>
+            <button className="btn btn-secondary btn-sm" type="button" disabled={accessMutationBusy || legacyLink.userID !== selectedUser.id || !legacyLink.objectID.trim()} onClick={() => {
+              void runAccessMutation(async () => {
+                try {
+                  const user = await api.linkLegacyEntraUser(selectedUser.id, selectedUser.subject, legacyLink.objectID.trim())
+                  publishAuthoritativeUser(user)
+                  setLegacyLink(previous => previous.userID === user.id ? { userID: '', objectID: '' } : previous)
+                  setUserActionError('')
+                  setUserActionMessage('Linked the Entra identity.')
+                } catch (error: unknown) {
+                  setUserActionError(getErrorMessage(error, 'Unable to link the Entra identity'))
+                }
+              })
+            }}>Link Entra identity</button>
+          </div>
+        )}
         <div className="access-account-actions">
           <button className="btn btn-primary btn-sm" type="button" onClick={() => editUser(selectedUser)} disabled={accessMutationBusy || !canManageUserBindings}>Edit</button>
           {renderUserLifecycleButtons(selectedUser)}
@@ -2905,6 +3030,7 @@ export default function AccessPage({
       invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
       editingUserIDRef.current = ''
       editingUserSnapshotRef.current = null
+      entraUserEditBaselineRef.current = null
       setSelectedUserEditMode(false)
       setUserFilters({ query: subject, status: '', role: '', domainID: '', projectID: '' })
       setUserPage(0); setUsers([user]); setSelectedUserID(id); openRightRailDetails(); setUserSubTab('existing')
@@ -3033,6 +3159,7 @@ export default function AccessPage({
         counts={effectiveAccessCounts}
         canViewPeople={accessWorkspaceAvailable}
         canUseUsers={canUseUsers}
+        canManageDirectory={canManageDirectory}
         canManageServiceAccounts={canManageServiceAccounts}
         canViewUserActivity={canViewUserActivity}
         canManageDomainFeatures={canManageSystem}
@@ -3058,7 +3185,9 @@ export default function AccessPage({
         <LoadingState inline what="Access permissions" />
       )}
 
-      {activeTab === 'users' && canUseUsers && (
+      {currentAccessView === 'directory-mappings' && canManageDirectory && <DirectoryMappingsWorkspace projects={projects} domains={domains} repository={applicationRepository} allowGlobal={canManageUserLifecycle} graphEnabled={authStatus?.graph_enabled ?? false} />}
+
+      {activeTab === 'users' && currentAccessView !== 'directory-mappings' && canUseUsers && (
         <section className="access-workspace access-workspace-full" role="tabpanel" aria-label="Users access workspace">
           <article className="access-panel access-table-panel">
             <div className="access-panel-header">
@@ -3186,7 +3315,7 @@ export default function AccessPage({
                             <td><span className={`access-status-badge ${userStatusBadge(user).tone}`}>{userStatusBadge(user).label}</span></td>
                             <td>{user.email || 'None'}</td>
                             <td>{roles.length > 0 ? roles.map(role => <span className="access-table-chip" key={role}>{ROLE_LABELS[role] || role}</span>) : 'None'}</td>
-                            <td><span className="access-table-stack">{accessLabels.join(' | ') || 'No scoped access'}</span></td>
+                            <td><span className="access-table-stack">{accessLabels.join(' | ') || 'No role bindings'}</span></td>
                             <td>{formatTimestamp(user.last_seen_at)}</td>
                             <td>{formatTimestamp(user.created_at)}</td>
                             <td>{formatTimestamp(user.updated_at)}</td>
@@ -3244,8 +3373,12 @@ export default function AccessPage({
               >
                 <p className="access-onboarding-help">This creates an access record, not an identity-provider account. No invitation or password is sent. {resolvedAuthMode === 'dev' || resolvedAuthMode === 'disabled' ? 'Development bypass is active; roles take effect when an identity-based authentication mode is enabled.' : resolvedAuthMode === 'local' ? 'Local Test Login uses the configured test personas; this form does not create a new local login.' : 'Create the identity in your configured provider first, copy its stable subject here, and have the user sign in through the deployment’s normal login flow.'} <a href={settingsHrefForAuth}>Review authentication setup</a></p>
                 <div className="access-form-grid">
+                  {entra && authStatus?.graph_enabled && <EntraDirectorySearch kind="users" onSelect={item => {
+                    setUserForm(previous => ({ ...previous, subject: item.id, displayName: item.display_name }))
+                    setOnboardDirty(previous => ({ ...previous, subject: true }))
+                  }} />}
                   <FormField
-                    label="Subject"
+                    label={entra ? "Entra object ID" : "Subject"}
                     htmlFor={newUserSubjectId}
                     dataSettingField="access.users.subject"
                     hint="The stable user identifier supplied by your identity provider, not the display name. Ask your identity administrator for this value."
@@ -3262,7 +3395,7 @@ export default function AccessPage({
                           setOnboardTouched(prev => ({ ...prev, subject: true }))
                         }
                       }}
-                      placeholder="oidc-subject-or-upstream-user"
+                      placeholder={entra ? "00000000-0000-0000-0000-000000000000" : "oidc-subject-or-upstream-user"}
                       autoCorrect="off"
                       autoCapitalize="none"
                       spellCheck={false}

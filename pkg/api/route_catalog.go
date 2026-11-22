@@ -33,6 +33,15 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 	routeAuth(http.MethodGet, "/api/v1/tests/{id}/live-tables/{tableID}/rows", withServiceAccountScope(viewerProjectAccess(resolveTestProjectID), "read")),
 	routeAuth(http.MethodGet, "/api/v1/tests/{id}/live-tables/{tableID}/export", withServiceAccountScope(viewerProjectAccess(resolveTestProjectID), "read")),
 	routeAuth(http.MethodPost, "/api/v1/tests/{id}/live-tables/{tableID}/finalize", withServiceAccountScope(editorProjectAccess(resolveTestProjectID), liveTablePersistenceServiceAccountScope)),
+	routeAuth(http.MethodGet, "/api/v1/auth/directory-mappings", withServiceAccountScope(accessRequirement{AuthenticatedOnly: true}, "service_accounts:manage")),
+	routeAuth(http.MethodGet, "/api/v1/auth/directory-mappings/{id}", withServiceAccountScope(accessRequirement{AuthenticatedOnly: true}, "service_accounts:manage")),
+	routeAuth(http.MethodPost, "/api/v1/auth/directory-mappings", withServiceAccountScope(accessRequirement{AuthenticatedOnly: true}, "service_accounts:manage")),
+	routeAuth(http.MethodPatch, "/api/v1/auth/directory-mappings/{id}", withServiceAccountScope(accessRequirement{AuthenticatedOnly: true}, "service_accounts:manage")),
+	routeAuth(http.MethodDelete, "/api/v1/auth/directory-mappings/{id}", withServiceAccountScope(accessRequirement{AuthenticatedOnly: true}, "service_accounts:manage")),
+	routeAuth(http.MethodGet, "/api/v1/auth/directory/groups", withServiceAccountScope(accessRequirement{AuthenticatedOnly: true}, "service_accounts:manage")),
+	routeAuth(http.MethodGet, "/api/v1/auth/directory/users", withServiceAccountScope(accessRequirement{AuthenticatedOnly: true}, "service_accounts:manage")),
+	routeAuth(http.MethodGet, "/api/v1/auth/directory/status", withServiceAccountScope(systemAdminAccess(), "service_accounts:manage")),
+	routeAuth(http.MethodPost, "/api/v1/auth/directory/sync", withServiceAccountScope(systemAdminAccess(), "service_accounts:manage")),
 	routeAuth(http.MethodGet, "/api/v1/auth/diagnostics", systemAdminAccess()),
 	routeAuth(http.MethodGet, "/api/v1/auth/service-accounts", accessRequirement{GlobalRoles: []string{RoleSystemAdmin}}),
 	routeAuth(http.MethodPost, "/api/v1/auth/service-accounts", accessRequirement{GlobalRoles: []string{RoleSystemAdmin}}),
@@ -42,6 +51,8 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 	routeAuth(http.MethodGet, "/api/v1/auth/users/{id}", accessRequirement{AuthenticatedOnly: true}),
 	routeAuth(http.MethodPatch, "/api/v1/auth/users/{id}", accessRequirement{AuthenticatedOnly: true}),
 	routeAuth(http.MethodDelete, "/api/v1/auth/users/{id}", accessRequirement{AuthenticatedOnly: true}),
+	routeAuth(http.MethodPost, "/api/v1/auth/users/{id}/entra-link", withServiceAccountScope(systemAdminAccess(), "service_accounts:manage")),
+	routeAuth(http.MethodPost, "/api/v1/auth/users/{id}/bindings/batch", withServiceAccountScope(accessRequirement{AuthenticatedOnly: true}, "service_accounts:manage")),
 	routeAuth(http.MethodPost, "/api/v1/auth/users/{id}/bindings", accessRequirement{AuthenticatedOnly: true}),
 	routeAuth(http.MethodDelete, "/api/v1/auth/users/{id}/bindings/{binding_id}", accessRequirement{AuthenticatedOnly: true}),
 	routeAuth(http.MethodPost, "/api/v1/auth/users/{id}/disable", accessRequirement{AuthenticatedOnly: true}),
@@ -295,7 +306,7 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 	routeAuth(http.MethodPost, "/api/v1/results/import", editorProjectAccess(resolveExternalResultImportProjectID)),
 
 	// Domains, application-repository categories, projects, folders (flat).
-	routeAuth(http.MethodGet, "/api/v1/domains", viewerGlobalAccess()),
+	routeAuth(http.MethodGet, "/api/v1/domains", entraScopedCatalogAccess()),
 	routeAuth(http.MethodPost, "/api/v1/domains", systemAdminAccess()),
 	routeAuth(http.MethodPut, "/api/v1/application-repository/categories/{id}", accessRequirement{
 		GlobalRoles:      []string{RoleProjectAdmin, RoleSystemAdmin},
@@ -311,7 +322,7 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 		RepositoryRoles:  []string{RoleProjectAdmin},
 		RepositoryLookup: resolveCategoryRepositoryID,
 	}),
-	routeAuth(http.MethodGet, "/api/v1/projects", viewerGlobalAccess()),
+	routeAuth(http.MethodGet, "/api/v1/projects", entraScopedCatalogAccess()),
 	routeAuth(http.MethodPost, "/api/v1/projects", accessRequirement{
 		GlobalRoles:      []string{RoleProjectAdmin, RoleSystemAdmin},
 		DomainRoles:      []string{RoleEditor, RoleProjectAdmin},
@@ -479,6 +490,12 @@ func withRouteServiceAccountScope(method string, path string, requirement access
 		return requirement
 	}
 	requirement.ServiceAccountScope = staticServiceAccountScopeForRoute(method, path)
+	return requirement
+}
+
+func entraScopedCatalogAccess() accessRequirement {
+	requirement := viewerGlobalAccess()
+	requirement.EntraScopedRead = true
 	return requirement
 }
 

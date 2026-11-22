@@ -12,6 +12,9 @@ export type ProjectMutation = {
 
 export interface ProjectContextValue {
   projects: Project[]
+  // Project selections use the latest authorized catalog. The last active
+  // project can still anchor an open editor while that catalog is loading.
+  projectsAuthorized?: boolean
   projectsLoading: boolean
   projectsError: string
   activeProject: Project | null

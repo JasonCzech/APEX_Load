@@ -130,6 +130,7 @@ var schemaReleases = []schemaRelease{
 	// Index wave: foreign-key and query indexes, some built online on
 	// PostgreSQL; dead and duplicate indexes dropped.
 	{Version: 96, Name: "index-wave", Fingerprint: "62b4a01a1ccf38b49ead71f970f4eb637cf1fe1aa846cfc9760655da55b7ab57"},
+	{Version: 97, Name: "entra-directory-auth", Fingerprint: "5cc535de043b0bee777c46c0b9be9da68d9915a63e1f79a54e54db4650c0e107"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets

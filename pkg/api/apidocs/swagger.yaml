@@ -43081,7 +43081,7 @@ paths:
   /api/v1/applications:
     get:
       summary: List Applications
-      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin'
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin'
       operationId: handleListApplications
       responses:
         "200":
@@ -43115,7 +43115,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin'
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin'
       parameters:
         - name: project_id
           in: query
@@ -45558,12 +45558,857 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: read'
       tags:
         - Auth
       x-handler: handleGetAuthDiagnostics
+  /api/v1/auth/directory-mappings:
+    get:
+      summary: List Entra Directory Mappings
+      description: '**Access Control:** Requires authentication; service-account scope: service_accounts:manage'
+      operationId: handleListEntraDirectoryMappings
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        client_id:
+                          type: string
+                        cloud:
+                          type: string
+                        description:
+                          type: string
+                        display_name:
+                          type: string
+                        external_id:
+                          type: string
+                        grants:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                              role:
+                                type: string
+                              scope_id:
+                                type: string
+                              scope_type:
+                                type: string
+                            required:
+                              - id
+                              - role
+                              - scope_id
+                              - scope_type
+                        hidden_grant_count:
+                          type: integer
+                          format: int64
+                        id:
+                          type: string
+                        revision:
+                          type: integer
+                          format: int64
+                        source_type:
+                          type: string
+                        tenant_id:
+                          type: string
+                      required:
+                        - cloud
+                        - description
+                        - display_name
+                        - external_id
+                        - grants
+                        - id
+                        - revision
+                        - source_type
+                        - tenant_id
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal cannot manage the requested grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: The Entra directory is inactive or the authentication configuration changed after admission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: The Entra directory authority is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
+      parameters:
+        - name: cursor
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+      tags:
+        - Auth
+      x-handler: handleListEntraDirectoryMappings
+    post:
+      summary: Create Entra Directory Mapping
+      description: '**Access Control:** Requires authentication; service-account scope: service_accounts:manage'
+      operationId: handleCreateEntraDirectoryMapping
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                description:
+                  type: string
+                display_name:
+                  type: string
+                external_id:
+                  type: string
+                grants:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                      scope_id:
+                        type: string
+                      scope_type:
+                        type: string
+                source_type:
+                  type: string
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  client_id:
+                    type: string
+                  cloud:
+                    type: string
+                  description:
+                    type: string
+                  display_name:
+                    type: string
+                  external_id:
+                    type: string
+                  grants:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        role:
+                          type: string
+                        scope_id:
+                          type: string
+                        scope_type:
+                          type: string
+                      required:
+                        - id
+                        - role
+                        - scope_id
+                        - scope_type
+                  hidden_grant_count:
+                    type: integer
+                    format: int64
+                  id:
+                    type: string
+                  revision:
+                    type: integer
+                    format: int64
+                  source_type:
+                    type: string
+                  tenant_id:
+                    type: string
+                required:
+                  - cloud
+                  - description
+                  - display_name
+                  - external_id
+                  - grants
+                  - id
+                  - revision
+                  - source_type
+                  - tenant_id
+          headers:
+            ETag:
+              description: The quoted mapping revision. Send it in If-Match when changing this mapping.
+              schema:
+                type: string
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal cannot manage the requested grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: The Entra directory is inactive or the change conflicts with the current directory, access, or settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: The Entra directory authority is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
+      tags:
+        - Auth
+      x-handler: handleCreateEntraDirectoryMapping
+  /api/v1/auth/directory-mappings/{id}:
+    delete:
+      summary: Delete Entra Directory Mapping
+      description: '**Access Control:** Requires authentication; service-account scope: service_accounts:manage'
+      operationId: handleDeleteEntraDirectoryMapping
+      responses:
+        "204":
+          description: The directory mapping was deleted.
+        "400":
+          description: The mapping revision or request is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal cannot manage the requested grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: The mapping does not exist or has no grants visible to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The Entra directory is inactive or the change conflicts with the current directory, access, or settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "412":
+          description: The mapping revision no longer matches the current revision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "428":
+          description: A mapping revision in the If-Match header is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: The Entra directory authority is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: The quoted positive mapping revision returned in the ETag header.
+          required: true
+          schema:
+            type: string
+      tags:
+        - Auth
+      x-handler: handleDeleteEntraDirectoryMapping
+    get:
+      summary: Get Entra Directory Mapping
+      description: '**Access Control:** Requires authentication; service-account scope: service_accounts:manage'
+      operationId: handleGetEntraDirectoryMapping
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  client_id:
+                    type: string
+                  cloud:
+                    type: string
+                  description:
+                    type: string
+                  display_name:
+                    type: string
+                  external_id:
+                    type: string
+                  grants:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        role:
+                          type: string
+                        scope_id:
+                          type: string
+                        scope_type:
+                          type: string
+                      required:
+                        - id
+                        - role
+                        - scope_id
+                        - scope_type
+                  hidden_grant_count:
+                    type: integer
+                    format: int64
+                  id:
+                    type: string
+                  revision:
+                    type: integer
+                    format: int64
+                  source_type:
+                    type: string
+                  tenant_id:
+                    type: string
+                required:
+                  - cloud
+                  - description
+                  - display_name
+                  - external_id
+                  - grants
+                  - id
+                  - revision
+                  - source_type
+                  - tenant_id
+          headers:
+            ETag:
+              description: The quoted mapping revision. Send it in If-Match when changing this mapping.
+              schema:
+                type: string
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal cannot manage the requested grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: The mapping does not exist or has no grants visible to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The Entra directory is inactive or the authentication configuration changed after admission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: The Entra directory authority is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Auth
+      x-handler: handleGetEntraDirectoryMapping
+    patch:
+      summary: Patch Entra Directory Mapping
+      description: '**Access Control:** Requires authentication; service-account scope: service_accounts:manage'
+      operationId: handlePatchEntraDirectoryMapping
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                add:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                      scope_id:
+                        type: string
+                      scope_type:
+                        type: string
+                description:
+                  type: string
+                  nullable: true
+                display_name:
+                  type: string
+                  nullable: true
+                remove:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  client_id:
+                    type: string
+                  cloud:
+                    type: string
+                  description:
+                    type: string
+                  display_name:
+                    type: string
+                  external_id:
+                    type: string
+                  grants:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        role:
+                          type: string
+                        scope_id:
+                          type: string
+                        scope_type:
+                          type: string
+                      required:
+                        - id
+                        - role
+                        - scope_id
+                        - scope_type
+                  hidden_grant_count:
+                    type: integer
+                    format: int64
+                  id:
+                    type: string
+                  revision:
+                    type: integer
+                    format: int64
+                  source_type:
+                    type: string
+                  tenant_id:
+                    type: string
+                required:
+                  - cloud
+                  - description
+                  - display_name
+                  - external_id
+                  - grants
+                  - id
+                  - revision
+                  - source_type
+                  - tenant_id
+          headers:
+            ETag:
+              description: The quoted mapping revision. Send it in If-Match when changing this mapping.
+              schema:
+                type: string
+        "400":
+          description: The mapping revision or request is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal cannot manage the requested grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: The mapping does not exist or has no grants visible to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The Entra directory is inactive or the change conflicts with the current directory, access, or settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "412":
+          description: The mapping revision no longer matches the current revision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "428":
+          description: A mapping revision in the If-Match header is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: The Entra directory authority is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: The quoted positive mapping revision returned in the ETag header.
+          required: true
+          schema:
+            type: string
+      tags:
+        - Auth
+      x-handler: handlePatchEntraDirectoryMapping
+  /api/v1/auth/directory/groups:
+    get:
+      summary: Search Entra Groups
+      description: '**Access Control:** Requires authentication; service-account scope: service_accounts:manage'
+      operationId: handleSearchEntraGroups
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "501":
+          description: Not Implemented
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
+      parameters:
+        - name: search
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Auth
+      x-handler: handleSearchEntraGroups
+  /api/v1/auth/directory/status:
+    get:
+      summary: Get Entra Graph Status
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage'
+      operationId: handleGetEntraGraphStatus
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                description: Operation-specific JSON response.
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "501":
+          description: Not Implemented
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage'
+      tags:
+        - Auth
+      x-handler: handleGetEntraGraphStatus
+  /api/v1/auth/directory/sync:
+    post:
+      summary: Request Entra Graph Sync
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage'
+      operationId: handleRequestEntraGraphSync
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "501":
+          description: Not Implemented
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage'
+      tags:
+        - Auth
+      x-handler: handleRequestEntraGraphSync
+  /api/v1/auth/directory/users:
+    get:
+      summary: Search Entra Users
+      description: '**Access Control:** Requires authentication; service-account scope: service_accounts:manage'
+      operationId: handleSearchEntraUsers
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "501":
+          description: Not Implemented
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
+      parameters:
+        - name: search
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Auth
+      x-handler: handleSearchEntraUsers
   /api/v1/auth/effective-access:
     get:
       summary: Get Auth Effective Access
@@ -45615,6 +46460,10 @@ paths:
                                 type: boolean
                               grant_source:
                                 type: string
+                              grant_source_details:
+                                type: array
+                                items:
+                                  type: string
                               id:
                                 type: string
                               label:
@@ -45713,6 +46562,10 @@ paths:
                                 type: boolean
                               grant_source:
                                 type: string
+                              grant_source_details:
+                                type: array
+                                items:
+                                  type: string
                               id:
                                 type: string
                               label:
@@ -46012,9 +46865,13 @@ paths:
                 properties:
                   authenticated:
                     type: boolean
+                  auto_redirect:
+                    type: boolean
                   dev_view_mode:
                     type: string
                   enabled:
+                    type: boolean
+                  graph_enabled:
                     type: boolean
                   login_url:
                     type: string
@@ -46023,6 +46880,8 @@ paths:
                   logout_url:
                     type: string
                   mode:
+                    type: string
+                  provider:
                     type: string
                   provider_name:
                     type: string
@@ -46075,6 +46934,12 @@ paths:
                   - authenticated
                   - enabled
                   - mode
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: Public (no authentication required)
@@ -47555,13 +48420,21 @@ paths:
                               created_at:
                                 type: string
                                 format: date-time
+                              external_id:
+                                type: string
                               id:
+                                type: string
+                              mapping_id:
                                 type: string
                               role:
                                 type: string
                               scope_id:
                                 type: string
                               scope_type:
+                                type: string
+                              source_name:
+                                type: string
+                              source_type:
                                 type: string
                               updated_at:
                                 type: string
@@ -47579,6 +48452,43 @@ paths:
                         created_at:
                           type: string
                           format: date-time
+                        directory_bindings:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              created_at:
+                                type: string
+                                format: date-time
+                              external_id:
+                                type: string
+                              id:
+                                type: string
+                              mapping_id:
+                                type: string
+                              role:
+                                type: string
+                              scope_id:
+                                type: string
+                              scope_type:
+                                type: string
+                              source_name:
+                                type: string
+                              source_type:
+                                type: string
+                              updated_at:
+                                type: string
+                                format: date-time
+                              user_id:
+                                type: string
+                            required:
+                              - created_at
+                              - id
+                              - role
+                              - scope_type
+                              - updated_at
+                              - user_id
+                            nullable: true
                         disabled_at:
                           type: string
                           format: date-time
@@ -47587,12 +48497,22 @@ paths:
                           type: string
                         email:
                           type: string
+                        entra_cloud:
+                          type: string
+                        entra_object_id:
+                          type: string
+                        entra_tenant_id:
+                          type: string
                         id:
+                          type: string
+                        identity_provider:
                           type: string
                         last_seen_at:
                           type: string
                           format: date-time
                           nullable: true
+                        provisioned_by:
+                          type: string
                         session_epoch:
                           type: integer
                           format: int64
@@ -47601,6 +48521,8 @@ paths:
                         updated_at:
                           type: string
                           format: date-time
+                        user_principal_name:
+                          type: string
                       required:
                         - active
                         - created_at
@@ -47789,6 +48711,12 @@ paths:
                 type: object
                 additionalProperties:
                   type: string
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Authentication required or invalid.
           content:
@@ -47813,6 +48741,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -47851,13 +48785,21 @@ paths:
                         created_at:
                           type: string
                           format: date-time
+                        external_id:
+                          type: string
                         id:
+                          type: string
+                        mapping_id:
                           type: string
                         role:
                           type: string
                         scope_id:
                           type: string
                         scope_type:
+                          type: string
+                        source_name:
+                          type: string
+                        source_type:
                           type: string
                         updated_at:
                           type: string
@@ -47875,6 +48817,43 @@ paths:
                   created_at:
                     type: string
                     format: date-time
+                  directory_bindings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        created_at:
+                          type: string
+                          format: date-time
+                        external_id:
+                          type: string
+                        id:
+                          type: string
+                        mapping_id:
+                          type: string
+                        role:
+                          type: string
+                        scope_id:
+                          type: string
+                        scope_type:
+                          type: string
+                        source_name:
+                          type: string
+                        source_type:
+                          type: string
+                        updated_at:
+                          type: string
+                          format: date-time
+                        user_id:
+                          type: string
+                      required:
+                        - created_at
+                        - id
+                        - role
+                        - scope_type
+                        - updated_at
+                        - user_id
+                      nullable: true
                   disabled_at:
                     type: string
                     format: date-time
@@ -47883,12 +48862,22 @@ paths:
                     type: string
                   email:
                     type: string
+                  entra_cloud:
+                    type: string
+                  entra_object_id:
+                    type: string
+                  entra_tenant_id:
+                    type: string
                   id:
+                    type: string
+                  identity_provider:
                     type: string
                   last_seen_at:
                     type: string
                     format: date-time
                     nullable: true
+                  provisioned_by:
+                    type: string
                   session_epoch:
                     type: integer
                     format: int64
@@ -47897,6 +48886,8 @@ paths:
                   updated_at:
                     type: string
                     format: date-time
+                  user_principal_name:
+                    type: string
                 required:
                   - active
                   - created_at
@@ -47948,8 +48939,10 @@ paths:
                   nullable: true
                 display_name:
                   type: string
+                  nullable: true
                 email:
                   type: string
+                  nullable: true
                 subject:
                   type: string
       responses:
@@ -47970,13 +48963,21 @@ paths:
                         created_at:
                           type: string
                           format: date-time
+                        external_id:
+                          type: string
                         id:
+                          type: string
+                        mapping_id:
                           type: string
                         role:
                           type: string
                         scope_id:
                           type: string
                         scope_type:
+                          type: string
+                        source_name:
+                          type: string
+                        source_type:
                           type: string
                         updated_at:
                           type: string
@@ -47994,6 +48995,43 @@ paths:
                   created_at:
                     type: string
                     format: date-time
+                  directory_bindings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        created_at:
+                          type: string
+                          format: date-time
+                        external_id:
+                          type: string
+                        id:
+                          type: string
+                        mapping_id:
+                          type: string
+                        role:
+                          type: string
+                        scope_id:
+                          type: string
+                        scope_type:
+                          type: string
+                        source_name:
+                          type: string
+                        source_type:
+                          type: string
+                        updated_at:
+                          type: string
+                          format: date-time
+                        user_id:
+                          type: string
+                      required:
+                        - created_at
+                        - id
+                        - role
+                        - scope_type
+                        - updated_at
+                        - user_id
+                      nullable: true
                   disabled_at:
                     type: string
                     format: date-time
@@ -48002,12 +49040,22 @@ paths:
                     type: string
                   email:
                     type: string
+                  entra_cloud:
+                    type: string
+                  entra_object_id:
+                    type: string
+                  entra_tenant_id:
+                    type: string
                   id:
+                    type: string
+                  identity_provider:
                     type: string
                   last_seen_at:
                     type: string
                     format: date-time
                     nullable: true
+                  provisioned_by:
+                    type: string
                   session_epoch:
                     type: integer
                     format: int64
@@ -48016,6 +49064,8 @@ paths:
                   updated_at:
                     type: string
                     format: date-time
+                  user_principal_name:
+                    type: string
                 required:
                   - active
                   - created_at
@@ -48065,6 +49115,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "501":
           description: Not Implemented
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -48146,6 +49202,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
@@ -48206,6 +49268,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
@@ -48223,6 +49291,93 @@ paths:
       tags:
         - Auth
       x-handler: handleDeleteUserBinding
+  /api/v1/auth/users/{id}/bindings/batch:
+    post:
+      summary: Batch Entra User Bindings
+      description: '**Access Control:** Requires authentication; service-account scope: service_accounts:manage'
+      operationId: handleBatchEntraUserBindings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                add:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                      scope_id:
+                        type: string
+                      scope_type:
+                        type: string
+                description:
+                  type: string
+                  nullable: true
+                display_name:
+                  type: string
+                  nullable: true
+                remove:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; service-account scope: service_accounts:manage'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Auth
+      x-handler: handleBatchEntraUserBindings
   /api/v1/auth/users/{id}/disable:
     post:
       summary: Disable User
@@ -48267,6 +49422,75 @@ paths:
       tags:
         - Auth
       x-handler: handleEnableUser
+  /api/v1/auth/users/{id}/entra-link:
+    post:
+      summary: Link Entra User
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage'
+      operationId: handleLinkEntraUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                entra_object_id:
+                  type: string
+                expected_subject:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                description: Operation-specific JSON response.
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Auth
+      x-handler: handleLinkEntraUser
   /api/v1/auth/users/{id}/revoke-sessions:
     post:
       summary: Revoke User Sessions
@@ -48290,13 +49514,21 @@ paths:
                         created_at:
                           type: string
                           format: date-time
+                        external_id:
+                          type: string
                         id:
+                          type: string
+                        mapping_id:
                           type: string
                         role:
                           type: string
                         scope_id:
                           type: string
                         scope_type:
+                          type: string
+                        source_name:
+                          type: string
+                        source_type:
                           type: string
                         updated_at:
                           type: string
@@ -48314,6 +49546,43 @@ paths:
                   created_at:
                     type: string
                     format: date-time
+                  directory_bindings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        created_at:
+                          type: string
+                          format: date-time
+                        external_id:
+                          type: string
+                        id:
+                          type: string
+                        mapping_id:
+                          type: string
+                        role:
+                          type: string
+                        scope_id:
+                          type: string
+                        scope_type:
+                          type: string
+                        source_name:
+                          type: string
+                        source_type:
+                          type: string
+                        updated_at:
+                          type: string
+                          format: date-time
+                        user_id:
+                          type: string
+                      required:
+                        - created_at
+                        - id
+                        - role
+                        - scope_type
+                        - updated_at
+                        - user_id
+                      nullable: true
                   disabled_at:
                     type: string
                     format: date-time
@@ -48322,12 +49591,22 @@ paths:
                     type: string
                   email:
                     type: string
+                  entra_cloud:
+                    type: string
+                  entra_object_id:
+                    type: string
+                  entra_tenant_id:
+                    type: string
                   id:
+                    type: string
+                  identity_provider:
                     type: string
                   last_seen_at:
                     type: string
                     format: date-time
                     nullable: true
+                  provisioned_by:
+                    type: string
                   session_epoch:
                     type: integer
                     format: int64
@@ -48336,6 +49615,8 @@ paths:
                   updated_at:
                     type: string
                     format: date-time
+                  user_principal_name:
+                    type: string
                 required:
                   - active
                   - created_at
@@ -48343,6 +49624,12 @@ paths:
                   - subject
                   - updated_at
                 nullable: true
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Authentication required or invalid.
           content:
@@ -48359,8 +49646,20 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -48407,6 +49706,10 @@ paths:
                   type: string
                 email:
                   type: string
+                entra_object_id:
+                  type: string
+                restore_offboarded:
+                  type: boolean
                 subject:
                   type: string
       responses:
@@ -68120,7 +69423,7 @@ paths:
   /api/v1/domains:
     get:
       summary: List Domains
-      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read'
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read'
       operationId: handleListDomains
       responses:
         "200":
@@ -68154,7 +69457,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read'
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read'
       tags:
         - Domains
       x-handler: handleListDomains
@@ -68295,7 +69598,7 @@ paths:
       x-handler: handleDeleteDomain
     get:
       summary: Get Domain
-      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin'
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes'
       operationId: handleGetDomain
       responses:
         "200":
@@ -68328,7 +69631,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin'
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes'
       parameters:
         - name: id
           in: path
@@ -68427,7 +69730,7 @@ paths:
   /api/v1/domains/{id}/application-repository:
     get:
       summary: Get Application Repository
-      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin'
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes'
       operationId: handleGetApplicationRepository
       responses:
         "200":
@@ -68488,7 +69791,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin'
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes'
       parameters:
         - name: id
           in: path
@@ -68609,7 +69912,7 @@ paths:
   /api/v1/domains/{id}/application-repository/categories:
     get:
       summary: List Repository Categories
-      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin'
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes'
       operationId: handleListRepositoryCategories
       responses:
         "200":
@@ -68643,7 +69946,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin'
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes'
       parameters:
         - name: id
           in: path
@@ -88261,7 +89564,7 @@ paths:
   /api/v1/projects:
     get:
       summary: List Projects
-      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read'
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read'
       operationId: handleListProjects
       responses:
         "200":
@@ -88295,7 +89598,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read'
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read'
       parameters:
         - name: category_id
           in: query
@@ -443122,6 +444425,8 @@ paths:
                         type: string
                       application_repository_roles_header:
                         type: string
+                      auto_redirect:
+                        type: boolean
                       client_id:
                         type: string
                       client_secret_env_var:
@@ -443132,8 +444437,27 @@ paths:
                         type: string
                       email_header:
                         type: string
+                      entra_cloud:
+                        type: string
+                      entra_tenant_id:
+                        type: string
+                      graph_client_id:
+                        type: string
+                      graph_client_secret_env_var:
+                        type: string
+                      graph_credential_type:
+                        type: string
+                      graph_enabled:
+                        type: boolean
+                      graph_sync_interval_seconds:
+                        type: integer
+                        format: int64
+                        nullable: true
                       issuer_url:
                         type: string
+                      jit_provisioning:
+                        type: boolean
+                        nullable: true
                       login_url:
                         type: string
                       logout_url:
@@ -443145,6 +444469,8 @@ paths:
                       project_roles_claim:
                         type: string
                       project_roles_header:
+                        type: string
+                      provider:
                         type: string
                       provider_name:
                         type: string
@@ -443158,8 +444484,14 @@ paths:
                         type: array
                         items:
                           type: string
+                      session_max_age_seconds:
+                        type: integer
+                        format: int64
                       session_secret_env_var:
                         type: string
+                      single_sign_out:
+                        type: boolean
+                        nullable: true
                       trusted_proxy_cidrs:
                         type: array
                         items:
@@ -443665,6 +444997,8 @@ paths:
                       type: string
                     application_repository_roles_header:
                       type: string
+                    auto_redirect:
+                      type: boolean
                     client_id:
                       type: string
                     client_secret_env_var:
@@ -443675,8 +445009,27 @@ paths:
                       type: string
                     email_header:
                       type: string
+                    entra_cloud:
+                      type: string
+                    entra_tenant_id:
+                      type: string
+                    graph_client_id:
+                      type: string
+                    graph_client_secret_env_var:
+                      type: string
+                    graph_credential_type:
+                      type: string
+                    graph_enabled:
+                      type: boolean
+                    graph_sync_interval_seconds:
+                      type: integer
+                      format: int64
+                      nullable: true
                     issuer_url:
                       type: string
+                    jit_provisioning:
+                      type: boolean
+                      nullable: true
                     login_url:
                       type: string
                     logout_url:
@@ -443688,6 +445041,8 @@ paths:
                     project_roles_claim:
                       type: string
                     project_roles_header:
+                      type: string
+                    provider:
                       type: string
                     provider_name:
                       type: string
@@ -443701,8 +445056,14 @@ paths:
                       type: array
                       items:
                         type: string
+                    session_max_age_seconds:
+                      type: integer
+                      format: int64
                     session_secret_env_var:
                       type: string
+                    single_sign_out:
+                      type: boolean
+                      nullable: true
                     trusted_proxy_cidrs:
                       type: array
                       items:
@@ -444140,6 +445501,8 @@ paths:
                         type: string
                       application_repository_roles_header:
                         type: string
+                      auto_redirect:
+                        type: boolean
                       client_id:
                         type: string
                       client_secret_env_var:
@@ -444150,8 +445513,27 @@ paths:
                         type: string
                       email_header:
                         type: string
+                      entra_cloud:
+                        type: string
+                      entra_tenant_id:
+                        type: string
+                      graph_client_id:
+                        type: string
+                      graph_client_secret_env_var:
+                        type: string
+                      graph_credential_type:
+                        type: string
+                      graph_enabled:
+                        type: boolean
+                      graph_sync_interval_seconds:
+                        type: integer
+                        format: int64
+                        nullable: true
                       issuer_url:
                         type: string
+                      jit_provisioning:
+                        type: boolean
+                        nullable: true
                       login_url:
                         type: string
                       logout_url:
@@ -444163,6 +445545,8 @@ paths:
                       project_roles_claim:
                         type: string
                       project_roles_header:
+                        type: string
+                      provider:
                         type: string
                       provider_name:
                         type: string
@@ -444176,8 +445560,14 @@ paths:
                         type: array
                         items:
                           type: string
+                      session_max_age_seconds:
+                        type: integer
+                        format: int64
                       session_secret_env_var:
                         type: string
+                      single_sign_out:
+                        type: boolean
+                        nullable: true
                       trusted_proxy_cidrs:
                         type: array
                         items:
