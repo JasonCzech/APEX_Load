@@ -27,8 +27,8 @@ export function useRuntimeSettingsCompanionState(
 ) {
   const [selectedFieldPaths, setSelectedFieldPaths] = useState<Partial<Record<RuntimeCompanionWorkspaceMode, string | null>>>({})
   const [activeGroupIds, setActiveGroupIds] = useState<Partial<Record<RuntimeCompanionWorkspaceMode, CanonicalRuntimeGroupId | undefined>>>({})
-  const [activeTab, setActiveTab] = useState<RuntimeSettingsCompanionTab>('help')
-  const [authorModes, setAuthorModes] = useState<Partial<Record<string, AuthorCompanionMode>>>({})
+  const [activeTab, setActiveTabState] = useState<RuntimeSettingsCompanionTab>('help')
+  const [authorMode, setAuthorModeState] = useState<AuthorCompanionMode>('primary')
   const [pendingPromptSeed, setPendingPromptSeed] = useState<RuntimeAgentPromptSeed | null>(null)
   const previousResetKeyRef = useRef(resetKey)
   const seedNonceRef = useRef(0)
@@ -38,8 +38,8 @@ export function useRuntimeSettingsCompanionState(
       previousResetKeyRef.current = resetKey
       setSelectedFieldPaths({})
       setActiveGroupIds({})
-      setActiveTab('help')
-      setAuthorModes({})
+      setActiveTabState('help')
+      setAuthorModeState('primary')
       setPendingPromptSeed(null)
     }
   }, [resetKey])
@@ -80,26 +80,29 @@ export function useRuntimeSettingsCompanionState(
   const activeGroupId = workspaceMode === 'debug' ? debugActiveGroupId : authorActiveGroupId
   const setActiveGroupId = workspaceMode === 'debug' ? setDebugActiveGroupId : setAuthorActiveGroupId
 
-  const getAuthorMode = useCallback(
-    (tabId: string): AuthorCompanionMode => authorModes[tabId] ?? 'primary',
-    [authorModes],
-  )
+  const setActiveTab = useCallback((nextTab: RuntimeSettingsCompanionTab) => {
+    setActiveTabState(nextTab)
+    setAuthorModeState(previous => (previous === 'primary' ? previous : nextTab))
+  }, [])
 
-  const setAuthorMode = useCallback((tabId: string, mode: AuthorCompanionMode) => {
-    setAuthorModes(previous => (previous[tabId] === mode ? previous : { ...previous, [tabId]: mode }))
+  const setAuthorMode = useCallback((mode: AuthorCompanionMode) => {
+    setAuthorModeState(mode)
+    if (mode === 'help' || mode === 'agent') {
+      setActiveTabState(mode)
+    }
   }, [])
 
   const askAgentAboutItem = useCallback((promptText: string, target?: CompanionPromptTarget) => {
     if (target?.onSelectTab) {
       target.onSelectTab('agent')
-    } else if (target?.authorTabId && target.authorTabId !== 'runtime-settings') {
-      setAuthorModes(previous => (
-        previous[target.authorTabId!] === 'agent'
-          ? previous
-          : { ...previous, [target.authorTabId!]: 'agent' }
-      ))
+    } else if (target?.authorTabId === 'runtime-settings') {
+      setActiveTabState('agent')
+      setAuthorModeState(previous => (previous === 'help' ? 'agent' : previous))
+    } else if (target?.authorTabId) {
+      setAuthorModeState('agent')
+      setActiveTabState('agent')
     } else {
-      setActiveTab('agent')
+      setActiveTabState('agent')
     }
     seedNonceRef.current += 1
     setPendingPromptSeed({ nonce: seedNonceRef.current, text: promptText })
@@ -127,7 +130,7 @@ export function useRuntimeSettingsCompanionState(
     setDebugActiveGroupId,
     activeTab,
     setActiveTab,
-    getAuthorMode,
+    authorMode,
     setAuthorMode,
     pendingPromptSeed,
     askAgentAboutSetting,

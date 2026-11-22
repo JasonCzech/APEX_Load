@@ -261,6 +261,28 @@ export default function RequestResponseInspector({
   const suggestedTab = tabPickedFor === eventKey ? null : defaultInspectorTabForEvent(event)
   const requestedTab = suggestedTab ?? tab
   const activeTab = available.has(requestedTab) ? requestedTab : 'response'
+  const [visitedTabsState, setVisitedTabsState] = useState<{ eventKey: string; tabs: Set<RequestResponseInspectorTab> }>(
+    () => ({ eventKey, tabs: new Set([activeTab]) }),
+  )
+  const visitedTabs = useMemo(() => {
+    const base = visitedTabsState.eventKey === eventKey
+      ? visitedTabsState.tabs
+      : new Set<RequestResponseInspectorTab>()
+    if (base.has(activeTab)) return base
+    const next = new Set(base)
+    next.add(activeTab)
+    return next
+  }, [activeTab, eventKey, visitedTabsState])
+  useEffect(() => {
+    setVisitedTabsState(prev => {
+      if (prev.eventKey === eventKey && prev.tabs.has(activeTab)) return prev
+      const next = prev.eventKey === eventKey
+        ? new Set(prev.tabs)
+        : new Set<RequestResponseInspectorTab>()
+      next.add(activeTab)
+      return { eventKey, tabs: next }
+    })
+  }, [activeTab, eventKey])
   const pickTab = (id: RequestResponseInspectorTab) => {
     setTabPickedFor(eventKey)
     onTabChange(id)
@@ -1111,20 +1133,25 @@ export default function RequestResponseInspector({
           )
         })}
       </TabList>
-      {/* Every view stays mounted (inactive ones hidden), so an extractor being
-          written or a response selection survives a look at another view. */}
-      {tabs.map(item => (
-        <div
-          key={item.id}
-          id={panelId(item.id)}
-          role="tabpanel"
-          aria-labelledby={tabId(item.id)}
-          hidden={item.id !== activeTab}
-          className={`replay-event-body rr-inspector-panel rr-inspector-panel-${item.id}`}
-        >
-          {panels[item.id]()}
-        </div>
-      ))}
+      {/* Unvisited tabs stay empty placeholders until selected (keeping
+          aria-controls valid while avoiding eager JSON serialization/DOM work);
+          visited tabs remain mounted so selections and drafts survive tab
+          switches for the current event. */}
+      {tabs.map(item => {
+        const selected = item.id === activeTab
+        return (
+          <div
+            key={item.id}
+            id={panelId(item.id)}
+            role="tabpanel"
+            aria-labelledby={tabId(item.id)}
+            hidden={!selected}
+            className={`replay-event-body rr-inspector-panel rr-inspector-panel-${item.id}`}
+          >
+            {selected || visitedTabs.has(item.id) ? panels[item.id]() : null}
+          </div>
+        )
+      })}
     </div>
   )
 }

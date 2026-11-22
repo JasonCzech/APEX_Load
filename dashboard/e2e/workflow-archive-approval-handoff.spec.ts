@@ -27,7 +27,7 @@ async function approvalHandoff(page: Page, laterEdits: boolean) {
     ])
     await page.goto(`/#/scripts?mode=import&${scopeQuery(workspace)}`)
     if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
-    await page.locator('input[type=file][accept=".zip,.usz"]').setInputFiles([
+    await page.locator('input[type=file][accept*=".usz"]').setInputFiles([
       { name: 'first.zip', mimeType: 'application/zip', buffer: archive },
       { name: 'sibling.zip', mimeType: 'application/zip', buffer: archive },
     ])

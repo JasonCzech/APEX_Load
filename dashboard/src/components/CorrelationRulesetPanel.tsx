@@ -6,6 +6,7 @@ import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGua
 import { CorrelationRuleset, CorrelationRulesetApplyResponse } from '../types'
 import './parityPanels.css'
 import ScriptPicker, { type ScriptOption } from './ScriptPicker'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import { scriptEditorHref } from './assetLinks'
 import SharedAssetUsedBy from './SharedAssetUsedBy'
 import { useSharedAssetUsage } from './useSharedAssetUsage'
@@ -477,37 +478,39 @@ export default function CorrelationRulesetPanel({ projectId, canManage = false, 
       </div>
 
       {deleteTarget && (
-        <Suspense fallback={null}>
-          <ConfirmDestructiveModal
-            title="Delete correlation ruleset"
-            description={`This permanently deletes “${deleteTarget.name}” and its ${deleteTarget.rules?.length || 0} rules. Scripts it was applied to keep their copies of the rules.`}
-            affects={projectId && rulesetUse(deleteTarget.id)?.applied_to.length ? <SharedAssetUsedBy kind="script" label="Applied to" projectId={projectId} uses={rulesetUse(deleteTarget.id)!.applied_to} none="" /> : undefined}
-            target={deleteTarget.name}
-            targetLabel="Ruleset"
-            confirmLabel="Delete ruleset"
-            loading={busy}
-            error={error}
-            onCancel={() => setDeleteTarget(null)}
-            onConfirm={() => {
-              const target = deleteTarget
-              void runAction(
-                () => api.deleteCorrelationRuleset(target.id),
-                () => {
-                  deletedRulesetIdsRef.current.add(target.id)
-                  committedRulesetsRef.current.delete(target.id)
-                  setRulesets(current => current.filter(ruleset => ruleset.id !== target.id))
-                  setDeleteTarget(null)
-                  // A script chosen to apply the deleted ruleset is no longer work to finish.
-                  if (applyForm.rulesetId === target.id) {
-                    applyRequestRef.current += 1
-                    setApplyForm({ rulesetId: '', scriptId: '' })
-                    setApplyResult(null)
-                  }
-                },
-              )
-            }}
-          />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The delete confirmation dialog could not be loaded." onDismiss={() => setDeleteTarget(null)}>
+          <Suspense fallback={null}>
+            <ConfirmDestructiveModal
+              title="Delete correlation ruleset"
+              description={`This permanently deletes “${deleteTarget.name}” and its ${deleteTarget.rules?.length || 0} rules. Scripts it was applied to keep their copies of the rules.`}
+              affects={projectId && rulesetUse(deleteTarget.id)?.applied_to.length ? <SharedAssetUsedBy kind="script" label="Applied to" projectId={projectId} uses={rulesetUse(deleteTarget.id)!.applied_to} none="" /> : undefined}
+              target={deleteTarget.name}
+              targetLabel="Ruleset"
+              confirmLabel="Delete ruleset"
+              loading={busy}
+              error={error}
+              onCancel={() => setDeleteTarget(null)}
+              onConfirm={() => {
+                const target = deleteTarget
+                void runAction(
+                  () => api.deleteCorrelationRuleset(target.id),
+                  () => {
+                    deletedRulesetIdsRef.current.add(target.id)
+                    committedRulesetsRef.current.delete(target.id)
+                    setRulesets(current => current.filter(ruleset => ruleset.id !== target.id))
+                    setDeleteTarget(null)
+                    // A script chosen to apply the deleted ruleset is no longer work to finish.
+                    if (applyForm.rulesetId === target.id) {
+                      applyRequestRef.current += 1
+                      setApplyForm({ rulesetId: '', scriptId: '' })
+                      setApplyResult(null)
+                    }
+                  },
+                )
+              }}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
     </section>
   )

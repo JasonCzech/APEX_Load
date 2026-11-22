@@ -46,6 +46,7 @@ interface Props {
   onEditDraft: ScriptsAuthoringSurfaceProps['onEditDraft']
   onReturnToDraftSource: () => void
   onStartExistingScript?: (script: StoredScript, options?: { migrateSecrets?: boolean }) => void
+  onHandoffFilesToImporter?: ScriptsAuthoringSurfaceProps['onHandoffFilesToImporter']
   canManageScripts?: boolean
   canMigrateSecrets?: boolean
   /** The builder's workflow and Start new tab, and the recorder's method, when the page holds them (to route them). */
@@ -78,6 +79,7 @@ export default function ScriptsAuthoringShell({
   onEditDraft,
   onReturnToDraftSource,
   onStartExistingScript,
+  onHandoffFilesToImporter,
   canManageScripts = true,
   canMigrateSecrets = false,
   createWorkflow,
@@ -184,6 +186,7 @@ export default function ScriptsAuthoringShell({
             onImported={onImported}
             onEditDraft={onEditDraft}
             onReturnToDraftSource={onReturnToDraftSource}
+            onHandoffFilesToImporter={onHandoffFilesToImporter}
             recordMethod={recordMethod}
             onRecordMethodChange={onRecordMethodChange}
             recordSession={recordSession}

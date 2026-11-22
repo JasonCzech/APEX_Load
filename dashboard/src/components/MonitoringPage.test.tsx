@@ -1209,7 +1209,7 @@ describe('MonitoringPage', () => {
     })
 
     const readiness = container.querySelector('[aria-label="Infrastructure readiness"]')
-    expect(readiness!.textContent).toContain('Kubernetes APINot reported by this controller.Not Reported')
+    expect(readiness!.textContent).toContain('Kubernetes APINot reported by this controller.Not reported')
     expect(readiness!.textContent).not.toContain('Waiting for readiness data.')
     const readinessCardBadge = container.querySelector('[data-card-id="production-readiness"] .monitor-header-badge')
     expect(readinessCardBadge?.classList.contains('unknown')).toBe(true)

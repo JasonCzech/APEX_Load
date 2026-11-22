@@ -119,7 +119,6 @@ import {
   openImportFilesFromDisk,
 } from "./desktop/desktopFiles";
 import { useDesktopRoutePersistence } from "./desktop/useDesktopRoutePersistence";
-import AboutDialog from "./components/AboutDialog";
 import LazyLoadBoundary from "./components/LazyLoadBoundary";
 import type { DesktopQuickAction } from "./components/DesktopHome";
 import {
@@ -197,7 +196,7 @@ const TestHub = lazy(() => import("./components/TestHub"));
 const TestExecution = lazy(() => import("./components/TestExecution"));
 const RunReportPage = lazy(() => import("./components/RunReportPage"));
 import ActivityWarning from "./components/ActivityWarning";
-import DesktopStatusMenu from "./components/DesktopStatusMenu";
+const DesktopStatusMenu = lazy(() => import("./components/DesktopStatusMenu"));
 import LoadingState from "./components/ux/LoadingState";
 import { isLegacyApplicationId, isLegacyReleaseId } from "./utils/legacyPlacement";
 const ActivityPage = lazy(() => import("./components/ActivityPage"));
@@ -216,6 +215,7 @@ const SettingsPage = lazy(() => import("./components/SettingsPage"));
 const BrowserRecorderControlPanel = lazy(
   () => import("./components/BrowserRecorderControlPanel"),
 );
+const AboutDialog = lazy(() => import("./components/AboutDialog"));
 const AdminSupportLauncher = lazy(
   () => import("./components/AdminSupportLauncher"),
 );
@@ -3596,9 +3596,11 @@ function AppShell({
         projectValue={scopedProjectContextValue}
         applicationValue={scopedApplicationContextValue}
       >
-        <Suspense fallback={<LoadingState what="page" />}>
-          <BrowserRecorderControlPanel sessionId={view.sessionId} folderId={view.folderId} standalone />
-        </Suspense>
+        <LazyLoadBoundary title="The recording control panel could not be loaded.">
+          <Suspense fallback={<LoadingState what="page" />}>
+            <BrowserRecorderControlPanel sessionId={view.sessionId} folderId={view.folderId} standalone />
+          </Suspense>
+        </LazyLoadBoundary>
       </ScopedAppContextProviders>
     );
   }
@@ -3786,12 +3788,16 @@ function AppShell({
                 </div>
               )}
               {showDesktopStatus && (
-                <DesktopStatusMenu
-                  status={desktopStatus}
-                  onOpenBrowser={desktopBridge?.OpenInBrowser ? () => void handleOpenDesktopBrowser() : undefined}
-                  onOpenLogs={desktopBridge?.OpenLogsFolder ? () => void desktopBridge.OpenLogsFolder?.() : undefined}
-                  onOpenAppData={desktopBridge?.OpenAppDataFolder ? () => void desktopBridge.OpenAppDataFolder?.() : undefined}
-                />
+                <LazyLoadBoundary title="The desktop status menu could not be loaded.">
+                  <Suspense fallback={null}>
+                    <DesktopStatusMenu
+                      status={desktopStatus}
+                      onOpenBrowser={desktopBridge?.OpenInBrowser ? () => void handleOpenDesktopBrowser() : undefined}
+                      onOpenLogs={desktopBridge?.OpenLogsFolder ? () => void desktopBridge.OpenLogsFolder?.() : undefined}
+                      onOpenAppData={desktopBridge?.OpenAppDataFolder ? () => void desktopBridge.OpenAppDataFolder?.() : undefined}
+                    />
+                  </Suspense>
+                </LazyLoadBoundary>
               )}
               {showTopbarClientDownloads && <ClientDownloadsMenu />}
               <DeploymentBanner />
@@ -4262,14 +4268,16 @@ function AppShell({
             </Suspense>
           </LazyLoadBoundary>
         </main>
-        <Suspense fallback={null}>
-          <AdminSupportLauncher
-            canManageSystem={canManageSystem}
-            isDevUserPreview={isDevUserPreview}
-            currentHash={viewToLocationHash(view)}
-            viewingAdminSupportSetting={view.page === "settings" && view.setting === "admin-support"}
-          />
-        </Suspense>
+        <LazyLoadBoundary title="The admin support launcher could not be loaded.">
+          <Suspense fallback={null}>
+            <AdminSupportLauncher
+              canManageSystem={canManageSystem}
+              isDevUserPreview={isDevUserPreview}
+              currentHash={viewToLocationHash(view)}
+              viewingAdminSupportSetting={view.page === "settings" && view.setting === "admin-support"}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
         <AdminSupportDialogGate
           authStatus={authStatus}
           canManageSystem={canManageSystem && !isDevUserPreview}
@@ -4293,12 +4301,14 @@ function AdminSupportDialogGate(props: {
   activeTestId?: string;
   activeScriptId?: string;
 }) {
-  const { dialogOpen, activeReplaySessionId } = useAdminSupport();
+  const { dialogOpen, activeReplaySessionId, closeSupportDialog } = useAdminSupport();
   if (!dialogOpen) return null;
   return (
-    <Suspense fallback={null}>
-      <AdminSupportDialog {...props} activeReplaySessionId={activeReplaySessionId} />
-    </Suspense>
+    <LazyLoadBoundary dialog title="The admin support dialog could not be loaded." onDismiss={closeSupportDialog}>
+      <Suspense fallback={null}>
+        <AdminSupportDialog {...props} activeReplaySessionId={activeReplaySessionId} />
+      </Suspense>
+    </LazyLoadBoundary>
   );
 }
 
@@ -4419,7 +4429,13 @@ function AppContent() {
           </ApplicationProvider>
         </ProjectProvider>
       </AuthGate>
-      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      {aboutOpen && (
+        <LazyLoadBoundary dialog title="The application version dialog could not be loaded." onDismiss={() => setAboutOpen(false)}>
+          <Suspense fallback={null}>
+            <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
     </>
   );
 }

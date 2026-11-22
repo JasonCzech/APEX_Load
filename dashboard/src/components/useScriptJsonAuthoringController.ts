@@ -34,6 +34,7 @@ import {
 } from './scriptEditorParameterDataModel'
 
 export function useScriptJsonDraftController({
+  dslTabActive = true,
   formattedForScript,
   jsonDirty,
   jsonText,
@@ -45,6 +46,7 @@ export function useScriptJsonDraftController({
   setSuccess,
   onInvalidDraft,
 }: {
+  dslTabActive?: boolean
   formattedForScript?: ScriptDefinition
   jsonDirty: boolean
   jsonText: string
@@ -57,22 +59,56 @@ export function useScriptJsonDraftController({
   onInvalidDraft: () => void
 }) {
   const formattedCacheRef = useRef<{ script: ScriptDefinition; text: string } | null>(null)
+  const dslTabActiveRef = useRef(dslTabActive)
+  dslTabActiveRef.current = dslTabActive
+  const lastSyncedJsonRef = useRef<{ script: ScriptDefinition; text: string } | null>(
+    formattedForScript === script && !jsonDirty && jsonText ? { script, text: jsonText } : null,
+  )
+  const prevSyncPairRef = useRef({ formattedForScript, jsonText })
+  if (
+    formattedForScript === script
+    && !jsonDirty
+    && jsonText
+    && prevSyncPairRef.current.formattedForScript !== formattedForScript
+    && prevSyncPairRef.current.jsonText !== jsonText
+  ) {
+    lastSyncedJsonRef.current = { script, text: jsonText }
+  }
+  prevSyncPairRef.current = { formattedForScript, jsonText }
   const latestDraftSourceRef = useRef({ script, jsonDirty, jsonText, formattedForScript })
   latestDraftSourceRef.current = { script, jsonDirty, jsonText, formattedForScript }
   const formattedScriptJson = useMemo(() => {
     const cached = formattedCacheRef.current
     if (cached && cached.script === script) return cached.text
     const latest = latestDraftSourceRef.current
-    const next = latest.script === script && latest.formattedForScript === script && !latest.jsonDirty && latest.jsonText
-      ? latest.jsonText
-      : formatScriptJson(script)
+    const synced = lastSyncedJsonRef.current
+    if (synced && synced.script === script && synced.text === latest.jsonText && !latest.jsonDirty) {
+      formattedCacheRef.current = { script, text: latest.jsonText }
+      return latest.jsonText
+    }
+    if (!dslTabActive && !latest.jsonDirty) {
+      return latest.jsonText
+    }
+    const next = formatScriptJson(script)
     formattedCacheRef.current = { script, text: next }
     return next
-  }, [script])
-  const formattedScriptJsonRef = useRef(formattedScriptJson)
-  formattedScriptJsonRef.current = formattedScriptJson
-  const latestDraftInputsRef = useRef({ jsonText, script })
-  latestDraftInputsRef.current = { jsonText, script }
+  }, [dslTabActive, script])
+  const getLatestFormattedJson = useCallback(() => {
+    const latest = latestDraftSourceRef.current
+    const currentScript = latest.script
+    const cached = formattedCacheRef.current
+    if (cached && cached.script === currentScript) return cached.text
+    const synced = lastSyncedJsonRef.current
+    if (synced && synced.script === currentScript && synced.text === latest.jsonText && !latest.jsonDirty) {
+      formattedCacheRef.current = { script: currentScript, text: latest.jsonText }
+      return latest.jsonText
+    }
+    const next = formatScriptJson(currentScript)
+    formattedCacheRef.current = { script: currentScript, text: next }
+    return next
+  }, [])
+  const latestDraftInputsRef = useRef({ jsonDirty, jsonText, script })
+  latestDraftInputsRef.current = { jsonDirty, jsonText, script }
 
   const draftState = useMemo(
     () => deriveScriptJsonDraftState(jsonText, jsonDirty, script),
@@ -80,9 +116,15 @@ export function useScriptJsonDraftController({
   )
 
   useEffect(() => {
+    if (!dslTabActive && !jsonDirty) return
     const synchronized = synchronizeStructuredScriptJson(script, jsonText, jsonDirty, formattedScriptJson)
-    if (synchronized.changed) setJsonText(synchronized.text)
-  }, [formattedScriptJson, jsonDirty, jsonText, script, setJsonText])
+    if (synchronized.changed) {
+      lastSyncedJsonRef.current = { script, text: synchronized.text }
+      setJsonText(synchronized.text)
+    } else if (!jsonDirty) {
+      lastSyncedJsonRef.current = { script, text: jsonText }
+    }
+  }, [dslTabActive, formattedScriptJson, jsonDirty, jsonText, script, setJsonText])
 
   const resolveCurrentScript = useCallback((): ScriptDefinition => {
     // Same source-of-truth rule as deriveScriptJsonDraftState: a clean JSON pane
@@ -96,7 +138,15 @@ export function useScriptJsonDraftController({
 
   const commitJsonDraft = useCallback((nextScript: ScriptDefinition, message?: string) => {
     setScript(nextScript)
-    setJsonText(formatScriptJson(nextScript))
+    if (dslTabActiveRef.current || latestDraftInputsRef.current.jsonDirty) {
+      const formatted = formatScriptJson(nextScript)
+      formattedCacheRef.current = { script: nextScript, text: formatted }
+      lastSyncedJsonRef.current = { script: nextScript, text: formatted }
+      setJsonText(formatted)
+    } else {
+      formattedCacheRef.current = null
+      lastSyncedJsonRef.current = null
+    }
     setJsonDirty(false)
     setError('')
     if (message) setSuccess(message)
@@ -128,11 +178,13 @@ export function useScriptJsonDraftController({
   }, [onInvalidDraft, setError, setJsonDirty, setJsonText, setSuccess])
 
   const resetJsonDraft = useCallback(() => {
-    setJsonText(formattedScriptJsonRef.current)
+    const formatted = getLatestFormattedJson()
+    lastSyncedJsonRef.current = { script: latestDraftInputsRef.current.script, text: formatted }
+    setJsonText(formatted)
     setJsonDirty(false)
     setError('')
     setSuccess('Reset script JSON from the structured editor.')
-  }, [setError, setJsonDirty, setJsonText, setSuccess])
+  }, [getLatestFormattedJson, setError, setJsonDirty, setJsonText, setSuccess])
 
   const changeJsonDraft = useCallback((value: string) => {
     // Same dirty rule as updateScriptJsonText, but compared against the live
@@ -140,8 +192,8 @@ export function useScriptJsonDraftController({
     // is an O(script) cost, and reading via ref avoids stale comparisons if a
     // retained hidden editor invokes onChange before re-rendering.
     setJsonText(value)
-    setJsonDirty(value !== formattedScriptJsonRef.current)
-  }, [setJsonDirty, setJsonText])
+    setJsonDirty(value !== getLatestFormattedJson())
+  }, [getLatestFormattedJson, setJsonDirty, setJsonText])
 
   return {
     ...draftState,
@@ -150,18 +202,23 @@ export function useScriptJsonDraftController({
     commitJsonDraft,
     formatJsonDraft,
     formattedScriptJson,
+    getLatestFormattedJson,
     resetJsonDraft,
     resolveCurrentScript,
   }
 }
 
 export function useScriptJsonNavigationController({
+  dslTabActive = true,
   jsonText,
   parameterCandidates,
+  resolveLiveJsonText,
   script,
 }: {
+  dslTabActive?: boolean
   jsonText: string
   parameterCandidates: ParameterCandidate[]
+  resolveLiveJsonText?: () => string
   script: ScriptDefinition
 }) {
   const [authorCodeFocus, setAuthorCodeFocus] = useState<AuthorCodeFocus | null>(null)
@@ -201,11 +258,15 @@ export function useScriptJsonNavigationController({
     selectedOutlineParameterName
     && (script.parameters || []).some(parameter => parameter.name === selectedOutlineParameterName),
   )
+  const activeNavigationJsonText =
+    dslTabActive && selectedOutlineParameterExists && selectedOutlineParameterName
+      ? (resolveLiveJsonText ? resolveLiveJsonText() : jsonText)
+      : ''
   const parameterMatchRanges = useMemo(
-    () => selectedOutlineParameterExists && selectedOutlineParameterName
-      ? findParameterReferencesInJson(jsonText, selectedOutlineParameterName)
+    () => selectedOutlineParameterName && activeNavigationJsonText
+      ? findParameterReferencesInJson(activeNavigationJsonText, selectedOutlineParameterName)
       : [],
-    [jsonText, selectedOutlineParameterExists, selectedOutlineParameterName],
+    [activeNavigationJsonText, selectedOutlineParameterName],
   )
   const selectedOutlineParameterIndex = useMemo(
     () => (script.parameters || []).findIndex(parameter => parameter.name === selectedOutlineParameterName),
@@ -216,8 +277,8 @@ export function useScriptJsonNavigationController({
     [script.parameters, selectedOutlineParameterIndex],
   )
   const selectedParameterReferenceLines = useMemo(
-    () => parameterReferenceLines(jsonText, parameterMatchRanges),
-    [jsonText, parameterMatchRanges],
+    () => activeNavigationJsonText ? parameterReferenceLines(activeNavigationJsonText, parameterMatchRanges) : [],
+    [activeNavigationJsonText, parameterMatchRanges],
   )
   const selectedParameterDataInfo = useMemo((): { fileName: string; rows: number | null; unique: number | null } | null => {
     const parameter = selectedOutlineParameter

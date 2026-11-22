@@ -1,0 +1,99 @@
+.scripts-import-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.scripts-import-layout > fieldset.scripts-import-main {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.import-right-rail [hidden] {
+  display: none;
+}
+
+.import-right-rail .settings-right-rail-tab[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.import-right-rail .settings-right-rail-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 6px 0;
+  border-block-end: 2px solid var(--brand-highlight, var(--accent));
+}
+
+.import-right-rail-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.import-right-rail-facts {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.import-right-rail-facts > div {
+  display: grid;
+  gap: 2px;
+}
+
+.import-right-rail-facts dt {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.import-right-rail-facts dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 1200px) {
+  .scripts-import-layout:not(.right-rail-collapsed) {
+    grid-template-columns: minmax(0, 1fr) 252px;
+  }
+
+  .scripts-import-layout.right-rail-collapsed {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .scripts-import-layout > .import-right-rail {
+    position: sticky;
+    top: 64px;
+    max-height: var(--settings-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px));
+    max-height: var(--settings-right-rail-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px));
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .scripts-import-layout > .import-right-rail-restore {
+    position: sticky;
+    top: 64px;
+    width: 36px;
+    min-height: 160px;
+  }
+}
+
+@media (max-width: 1199px) {
+  .scripts-import-layout > .import-right-rail-restore.ux-panel-toggle.ux-panel-rail {
+    flex-direction: row;
+    justify-content: center;
+    width: 100%;
+    min-height: 38px;
+    padding: 8px 12px;
+  }
+
+  .scripts-import-layout > .import-right-rail-restore.ux-panel-toggle.ux-panel-rail > span {
+    writing-mode: horizontal-tb;
+  }
+}

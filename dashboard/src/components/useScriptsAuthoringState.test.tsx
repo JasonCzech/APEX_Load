@@ -60,6 +60,7 @@ function AuthoringStateHarness({ api, initialMode, initialImport, initialEditId,
       <button data-testid="draft-edit-data-source-focused" onClick={() => model.handleDraftEdit({ name: 'Data Source Draft', protocol: 'http', config: {}, actions: [] } as never, { targetSection: 'parameter-data', targetDataSource: 'login_users' })}>draft-edit-data-source-focused</button>
       <button data-testid="draft-edit-with-return" onClick={() => model.handleDraftEdit({ name: 'Review Draft', protocol: 'http', config: {}, actions: [] } as never, undefined, { subView: 'import', label: 'Back to Converted Script', importLauncher: 'enterprise_archive' })}>draft-edit-with-return</button>
       <button data-testid="draft-edit-protocol-review" onClick={() => model.handleDraftEdit({ name: 'HAR Draft', protocol: 'http', config: {}, actions: [] } as never, undefined, { subView: 'protocol-import', label: 'Back to import review', importLauncher: 'traffic_har', importMode: 'auto_detect', retainedGuardIds: ['ProtocolAssetImport'] })}>draft-edit-protocol-review</button>
+      <button data-testid="draft-edit-bruno-review" onClick={() => model.handleDraftEdit({ name: 'Bruno Draft', protocol: 'http', config: {}, actions: [] } as never, undefined, { subView: 'bruno-import', label: 'Back to Bruno import', importLauncher: 'bruno', importMode: 'native_requests', retainedGuardIds: ['bruno-import'] })}>draft-edit-bruno-review</button>
       <button data-testid="return-draft-source" onClick={model.returnToDraftSource}>return-draft-source</button>
       <button data-testid="load-edit" onClick={() => void model.handleEdit('script-1')}>load-edit</button>
       <button data-testid="imperative-edit-s2" onClick={() => void model.handleEdit('script-2', 'Opened from repair', undefined, undefined, undefined, 'debug', 'source')}>imperative-edit-s2</button>
@@ -680,6 +681,31 @@ describe('useScriptsAuthoringState', () => {
     expect(readTestId('editing-name')).toBe('Script One')
     expect(readTestId('editing-workspace')).toBe('debug')
     expect(readTestId('editing-tab')).toBe('runtime-settings')
+  })
+
+  it('preserves bruno-import draftReturnTarget across saving the reviewed draft into edit mode', async () => {
+    const api = {
+      getScript: vi.fn().mockResolvedValue({ script: { id: 'saved-script-1', name: 'Saved Bruno', protocol: 'http' } }),
+    }
+    await act(async () => {
+      root.render(<AuthoringStateHarness api={api} />)
+    })
+    await click('draft-edit-bruno-review')
+    expect(readTestId('subview')).toBe('create')
+    expect(readTestId('draft-return-label')).toBe('Back to Bruno import')
+    expect(readTestId('draft-return-subview')).toBe('bruno-import')
+
+    await click('save-script')
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(readTestId('subview')).toBe('edit')
+    expect(readTestId('editing-id')).toBe('saved-script-1')
+    expect(readTestId('draft-return-label')).toBe('Back to Bruno import')
+    expect(readTestId('draft-return-subview')).toBe('bruno-import')
+
+    await click('return-draft-source')
+    expect(readTestId('subview')).toBe('bruno-import')
+    expect(readTestId('import-launcher')).toBe('bruno')
   })
 
   async function click(testId: string) {

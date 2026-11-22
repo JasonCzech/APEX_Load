@@ -947,3 +947,128 @@ it('moves focus to the detail heading when focusPath/focusRequest programmatical
     vi.clearAllMocks()
   }
 })
+
+it('passively auto-selects the first issue with action name location and supports 1-click Apply fix for single-option TLS fixes', async () => {
+  const outside = document.createElement('button')
+  outside.textContent = 'Trigger'
+  document.body.append(outside)
+  outside.focus()
+
+  const script = {
+    name: 'TLS and body draft',
+    version: '1.0',
+    protocol: 'http',
+    config: { base_url: 'https://example.test' },
+    init: [{ name: 'TLS_Config', type: 'source_review', target: 'web_set_sockets_option', metadata: { execution_blocker: 'legacy_tls_replacement', source_file: 'vuser_init.c', source_line: 3 } }],
+    actions: [{ name: 'CheckoutLogin', type: 'request', target: '/login', metadata: { execution_blocker: 'legacy_tls_replacement', source_file: 'Action.c', source_line: 12 } }],
+    metadata: { import: { preserved: { server_import_attestation_v1: 'protected:tls-direct' } } },
+  } as unknown as ScriptDefinition
+  const findings = [{ code: 'legacy_tls_replacement', action_path: 'actions[0]', source_ref: 'Action.c:12', detail: '', gate: 'execution' }]
+  const issues = groupImportFindings(findings, script)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const repairedResult = {
+    candidate_id: 'protected:tls-direct:repaired',
+    revision: 'protected:tls-direct:repaired',
+    script,
+    before: script,
+    findings: [],
+    readiness: { replay_ready: true, promotion_ready: true },
+    expires_at: '2099-09-19',
+    fidelity_report: {},
+  } as unknown as RepairResult
+  const onApplied = vi.fn()
+  mock.request.mockImplementation(async url => {
+    if (String(url).includes('/apply')) return repairedResult
+    return { ...repairedResult, candidate_id: 'protected:tls-direct', findings }
+  })
+
+  try {
+    await act(async () => root.render(
+      <ImportGuidedRepair
+        script={script}
+        projectId="p"
+        issues={issues}
+        inspection={{ ...repairedResult, candidate_id: 'protected:tls-direct', findings }}
+        categoryFocus={{ category: 'all', revision: 0 }}
+        regroup={() => []}
+        onApplied={onApplied}
+        view="overview"
+      />,
+    ))
+    const firstRow = container.querySelector<HTMLButtonElement>('.lr-issue-row')!
+    expect(firstRow.getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(outside)
+    expect(container.querySelector('.lr-issue-location')?.textContent).toContain('CheckoutLogin · Action.c:12')
+
+    const applyFixButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Apply fix')!
+    expect(applyFixButton).toBeTruthy()
+    await act(async () => {
+      applyFixButton.click()
+      await Promise.resolve()
+    })
+    expect(mock.request).toHaveBeenCalledWith('/scripts/import/repairs/apply', expect.objectContaining({ method: 'POST' }))
+    expect(onApplied).toHaveBeenCalledWith(repairedResult)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    outside.remove()
+    mock.request.mockReset()
+  }
+})
+
+it('auto-selects the first matching issue when interactive category or severity filters change (R-11)', async () => {
+  const script = {
+    name: 'Filter_AutoSelect',
+    version: '1.0',
+    protocol: 'http',
+    config: { base_url: 'https://example.test' },
+    actions: [{ name: 'Step1', type: 'GET', target: '/step' }],
+    metadata: { import: { preserved: { server_import_attestation_v1: 'protected:filter-auto' } } },
+  } as unknown as ScriptDefinition
+  const findings = [
+    { code: 'missing_producer:customer', action_path: 'actions[0]', detail: '', gate: 'execution' },
+    { code: 'legacy_tls_replacement', action_path: 'config.http.tls', detail: '', gate: 'execution' },
+  ]
+  const issues = groupImportFindings(findings, script)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  mock.request.mockResolvedValue({
+    candidate_id: 'protected:filter-auto',
+    script,
+    findings,
+    readiness: { replay_ready: false },
+    expires_at: '2099-01-01',
+  })
+
+  try {
+    await act(async () => root.render(
+      <ImportGuidedRepair
+        script={script}
+        projectId="p"
+        issues={issues}
+        regroup={r => groupImportFindings(r.findings, r.script)}
+        onApplied={vi.fn()}
+        view="overview"
+      />,
+    ))
+
+    const selects = Array.from(container.querySelectorAll<HTMLSelectElement>('.import-review-toolbar select'))
+    const categorySelect = selects[1]
+    expect(categorySelect).toBeTruthy()
+    await act(async () => {
+      categorySelect.value = 'runtime'
+      categorySelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const detail = container.querySelector('[aria-label="Selected issue"]')
+    expect(detail?.textContent).not.toContain('Select an issue to get started')
+    expect(detail?.textContent).toContain('TLS')
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    mock.request.mockReset()
+  }
+})

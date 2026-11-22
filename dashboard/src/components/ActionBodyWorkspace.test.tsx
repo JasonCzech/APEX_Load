@@ -232,4 +232,38 @@ describe('ActionBodyWorkspace', () => {
     })
     expect(onTemplateTokenChange).toHaveBeenCalledWith(null)
   })
+
+  it('disables line wrapping above 250k chars with an explicit toggle and skips full-script JSON.stringify', () => {
+    const hugeBody = 'a'.repeat(250_005)
+    const action: ScriptActionDefinition = { name: 'HugePayload', type: 'POST', method: 'POST', target: '/upload', body: hugeBody }
+    const largeScript = {
+      name: 'Large',
+      protocol: 'http',
+      actions: [action, { name: 'Other', type: 'GET', target: '/other/{{var.other_id}}' }],
+    }
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      act(() => root.render(
+        <ActionBodyWorkspace
+          action={action}
+          index={0}
+          path="script.actions[0]"
+          parameters={[]}
+          script={largeScript as never}
+          onUpdate={vi.fn()}
+          onParameterize={vi.fn()}
+        />,
+      ))
+      expect(stringify.mock.calls.some(([value]) => value === largeScript)).toBe(false)
+      expect(container.querySelector('.author-body-wrap-notice')?.textContent).toContain('251 KB > 250 KB threshold')
+      expect(container.querySelector('.cm-lineWrapping')).toBeNull()
+
+      const toggle = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Wrap lines anyway')!
+      act(() => toggle.click())
+      expect(container.querySelector('.cm-lineWrapping')).not.toBeNull()
+      expect(toggle.textContent).toBe('Disable line wrapping')
+    } finally {
+      stringify.mockRestore()
+    }
+  })
 })

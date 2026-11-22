@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ReplayPreflight, ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
 import {
+  actionTemplateVariableNames,
   buildLocalReplayPreflight,
   reconcileReplayPreflightSecretStatus,
   replayBlockingKinds,
@@ -1297,5 +1298,94 @@ describe('proxy credential secrets', () => {
     expect(replayReviewGateIssues(script)).toEqual([])
     const both = { ...script, init: [{ name: 'Proxy settings', type: 'source_review', target: '', metadata: { execution_blockers: ['encrypted_proxy_password', 'legacy_tls_replacement'] } }] } as ScriptDefinition
     expect(replayReviewGateIssues(both)).toEqual(['init[0] "Proxy settings": execution blocker legacy_tls_replacement blocks replay until the imported behavior is resolved'])
+  })
+})
+
+describe('actionTemplateVariableNames', () => {
+  it('collects non-secret template references structurally and caches by action identity', () => {
+    const action = {
+      name: 'Submit',
+      type: 'POST',
+      target: '/orders/{{var.order_id}}',
+      headers: { 'X-{{param.header_key}}': '{{data.pool.col}}' },
+      body: '{"secret":"{{secret.API_KEY:token}}","env":"{{env.STAGE}}"}',
+    } as unknown as ScriptActionDefinition
+    const first = actionTemplateVariableNames(action)
+    expect([...first]).toEqual(['order_id', 'header_key', 'pool.col', 'STAGE'])
+    expect(actionTemplateVariableNames(action)).toBe(first)
+  })
+})
+
+describe('buildLocalReplayPreflight secret cache equivalence', () => {
+  it('collects secrets across repeated calls, review-only exclusions, control nested steps, and single-action edits', () => {
+    const unchangedStep: ScriptActionDefinition = {
+      name: 'Query DB',
+      type: 'db_query',
+      target: 'select 1',
+      params: { dsn_secret: 'DB_PRIMARY' },
+      headers: { Authorization: 'Bearer {{secret.API_TOKEN:bearer}}' },
+    }
+    const ignoredReview: ScriptActionDefinition = {
+      name: 'Ignored review evidence',
+      type: 'source_review',
+      target: '{{secret.SHOULD_BE_IGNORED}}',
+      params: { connection_string_secret: 'IGNORED_CONN' },
+    }
+    const controlBlock: ScriptActionDefinition = {
+      name: 'Loop block',
+      type: 'control_loop',
+      target: '',
+      control: {
+        count: 1,
+        condition: { expr: '{{secret.LOOP_COND}}' },
+        steps: [
+          {
+            name: 'Inside loop',
+            type: 'POST',
+            target: '/submit',
+            body: '{{secret.INNER_SECRET}}',
+          },
+        ],
+      },
+    }
+    const editableStep: ScriptActionDefinition = {
+      name: 'Mutable target',
+      type: 'GET',
+      target: '/items',
+      headers: { 'X-Key': '{{secret.INITIAL_KEY}}' },
+    }
+
+    const firstScript: ScriptDefinition = {
+      ...baseScript,
+      actions: [unchangedStep, ignoredReview, controlBlock, editableStep],
+    }
+    const firstPreflight = buildLocalReplayPreflight(firstScript)
+    expect(firstPreflight.required_secrets).toEqual([
+      'API_TOKEN:bearer',
+      'DB_PRIMARY',
+      'INITIAL_KEY',
+      'INNER_SECRET',
+      'LOOP_COND',
+    ])
+    // Second run on same action references hits WeakMap caches and matches byte-for-byte.
+    expect(buildLocalReplayPreflight(firstScript)).toEqual(firstPreflight)
+
+    // Immutably replacing only one action preserves cached results for sibling/control steps.
+    const editedScript: ScriptDefinition = {
+      ...firstScript,
+      actions: [
+        unchangedStep,
+        ignoredReview,
+        controlBlock,
+        { ...editableStep, headers: { 'X-Key': '{{secret.UPDATED_KEY}}' } },
+      ],
+    }
+    expect(buildLocalReplayPreflight(editedScript).required_secrets).toEqual([
+      'API_TOKEN:bearer',
+      'DB_PRIMARY',
+      'INNER_SECRET',
+      'LOOP_COND',
+      'UPDATED_KEY',
+    ])
   })
 })

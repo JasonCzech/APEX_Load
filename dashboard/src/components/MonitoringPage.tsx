@@ -219,7 +219,7 @@ function infrastructureReadinessStatusLabel(state: InfrastructureReadinessState)
     case 'degraded': return 'Degraded'
     case 'not_ready': return 'Not ready'
     case 'not_configured': return 'Not applicable'
-    case 'not_reported': return 'Not Reported'
+    case 'not_reported': return 'Not reported'
     case 'checking': return 'Checking'
     default: return 'Unknown'
   }

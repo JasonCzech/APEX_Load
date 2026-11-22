@@ -33,7 +33,7 @@ import {
   type ScriptPhaseActionRow,
 } from './scriptEditorWorkbench'
 
-export type DebuggerTab = 'request' | 'browser' | 'variables' | 'run-config' | 'help' | 'agent'
+export type DebuggerTab = 'variables' | 'run-config' | 'help' | 'agent'
 export type DebuggerBottomTab = 'console' | 'timeline' | 'problems'
 
 export function selectDebugEvents(
@@ -180,7 +180,7 @@ export function useScriptReplayDebuggerController({
   scriptId,
 }: UseScriptReplayDebuggerControllerOptions) {
   const [debugBreakpoints, setDebugBreakpoints] = useState<ScriptDebugBreakpoint[]>([])
-  const [debuggerTab, setDebuggerTab] = useState<DebuggerTab>('request')
+  const [debuggerTab, setDebuggerTab] = useState<DebuggerTab>('variables')
   const [debuggerSettingsOpen, setDebuggerSettingsOpen] = useState(false)
   const [debuggerReadinessOpen, setDebuggerReadinessOpen] = useState(false)
   const [debugDetailCollapsed, setDebugDetailCollapsed] = useState(false)

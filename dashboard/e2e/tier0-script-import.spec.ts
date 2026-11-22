@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { expect, test, type Response } from '@playwright/test'
+import { canonicalImportDraft } from './support/importResponse'
 import { createWorkspace, scopeQuery } from './support/workspace'
 
 const fixturePath = path.join(process.cwd(), 'e2e', 'fixtures', 'tier0-orders.openapi.yaml')
@@ -41,7 +42,7 @@ test('[U05] OpenAPI validation stays dry-run until the reviewed script is commit
   const validationText = await validationResponse.text()
   expect(validationResponse.ok(), validationText).toBeTruthy()
   const validationPayload = record(JSON.parse(validationText), 'OpenAPI validation response')
-  const validationScript = record(validationPayload.script, 'validated OpenAPI script')
+  const validationScript = canonicalImportDraft(validationPayload)
   expect(validationScript.actions).toEqual(expect.arrayContaining([
     expect.objectContaining({ name: 'listOrders', method: 'GET', target: '/orders' }),
   ]))
@@ -60,7 +61,9 @@ test('[U05] OpenAPI validation stays dry-run until the reviewed script is commit
   await importControls.locator('.import-source-setup > summary').click()
   await importControls.getByRole('button', { name: 'Inspect & review' }).click()
   const conversionResponse = await conversionResponsePromise
-  expect(conversionResponse.ok(), await conversionResponse.text()).toBeTruthy()
+  const conversionText = await conversionResponse.text()
+  expect(conversionResponse.ok(), conversionText).toBeTruthy()
+  canonicalImportDraft(record(JSON.parse(conversionText), 'OpenAPI conversion response'))
   await expect(importControls.getByRole('heading', { level: 3, name: 'Review Generated Script' })).toBeVisible({ timeout: 15_000 })
   await importControls.getByText('Save & editor behavior', { exact: true }).click()
   await expect(importControls.getByText('1 action generated from OpenAPI operations.', { exact: false })).toBeVisible()

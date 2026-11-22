@@ -579,3 +579,44 @@ func buildSourceProtocolZip(t *testing.T, scriptType string, action string) []by
 	}
 	return buf.Bytes()
 }
+
+func TestDetectProtocolAndConvertZipFlagReplayLogOnlyArchives(t *testing.T) {
+	files := map[string]string{
+		"__MACOSX/._notes.c":            "mac fork",
+		".gitignore":                    "*.log\n",
+		"S02_iPad_WirelessCRP_V0.5.txt": "Virtual User Script started at : 2026-01-01\n",
+	}
+	detected := DetectProtocol(files, nil, nil)
+	if detected.CanonicalSourceProtocol != "replay_log_archive" {
+		t.Fatalf("CanonicalSourceProtocol = %q, want replay_log_archive", detected.CanonicalSourceProtocol)
+	}
+	if detected.ImportMode != ImportModeReviewOnly {
+		t.Fatalf("ImportMode = %q, want %q", detected.ImportMode, ImportModeReviewOnly)
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("Create(%q): %v", name, err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatalf("Write(%q): %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	_, err := ConvertZip(buf.Bytes(), ConvertOptions{})
+	if err == nil {
+		t.Fatal("ConvertZip on replay-log-only archive succeeded, want explicit error")
+	}
+	if !strings.Contains(err.Error(), "replay log output (.txt/.log)") {
+		t.Fatalf("ConvertZip error = %q, want replay log output diagnostic", err.Error())
+	}
+	if strings.Contains(err.Error(), "Action.c") && strings.Contains(err.Error(), "requires C source review") {
+		t.Fatalf("ConvertZip error = %q, must not emit Action.c C-source-review failure", err.Error())
+	}
+}

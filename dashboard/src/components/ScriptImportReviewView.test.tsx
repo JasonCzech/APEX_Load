@@ -78,6 +78,31 @@ describe('DraftJSONReview', () => {
     expect(container.querySelectorAll('pre')).toHaveLength(0)
     expect(container.textContent).toContain('Script too large to preview inline.')
   })
+
+  it('derives live script size lazily when jsonTextLength is omitted', async () => {
+    const grownCurrent: ScriptDefinition = {
+      ...current,
+      actions: [{ name: 'Large', type: 'GET', method: 'GET', target: `/${'a'.repeat(260_000)}` }],
+    }
+    await act(async () => {
+      root.render(<DraftJSONReview reviewBaselineScript={baseline} script={grownCurrent} />)
+    })
+    await expandReview()
+    expect(container.querySelectorAll('pre')).toHaveLength(0)
+    expect(container.textContent).toContain('Script too large to preview inline.')
+
+    const largeBaseline: ScriptDefinition = {
+      ...baseline,
+      actions: [{ name: 'Huge baseline', type: 'GET', method: 'GET', target: `/${'b'.repeat(260_000)}` }],
+    }
+    await act(async () => {
+      root.render(<DraftJSONReview reviewBaselineScript={largeBaseline} script={current} />)
+    })
+    const previews = Array.from(container.querySelectorAll('pre')).map(element => element.textContent)
+    expect(previews).toHaveLength(1)
+    expect(previews[0]).toContain('Current')
+    expect(container.textContent).toContain('Script too large to preview inline.')
+  })
 })
 
 const script: ScriptDefinition = { name: 'Recorded HTTP output', version: '1', protocol: 'http', config: { base_url: '' }, actions: [], metadata: { import: { source: 'har', preserved: { recording_environment: { version: 1, observation_source: 'agent_reported', engine: 'chromium', emulated: false, physical_device_qualification: 'unverified' } } } } }

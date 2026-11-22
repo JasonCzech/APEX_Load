@@ -8,7 +8,6 @@ import ImportSaveConfirmation from './ImportSaveConfirmation'
 import { importScenarioName, useImportScenario } from './useImportScenario'
 import { useImportSaveOutcome, type ImportSaveDestination } from './useImportSaveOutcome'
 import TabList from './ux/TabList'
-import { handleTabKey } from './tabKeyboard'
 import { carryPreAppliedCorrelations, exclusionRefusedBeforeCommit, filesHaveIdenticalBytes, harShapingApplied, sourceSecretSessionAfterExclusion, statsAfterExclusion, withoutSourceValues } from './ProtocolAssetImportModel'
 import { parseAppViewFromHash, viewToLocationHash } from '../appRouting'
 import './ProtocolAssetImport.css'
@@ -56,6 +55,7 @@ import type { HTTPVersionImportMode } from './httpVersionModel'
 import './SampleScriptImport.css'
 import { countLabel } from '../utils/numberFormat'
 import { useSuggestImportFolderName } from './importDestinationContext'
+import { validateHARPairSize, validateImportFilesTotalSize, validateImportFileSize } from '../utils/importSizeLimits'
 
 export type ImportKind = 'devweb' | 'har' | 'recorder-export' | 'openapi' | 'raml' | 'postman' | 'wsdl' | 'asyncapi' | 'k6' | 'cloudtest' | 'eventhubs-capture' | 'broker-config'
 
@@ -88,101 +88,90 @@ const copy = {
   devweb: {
     title: importSourceName('devweb'),
     subtitle: 'Upload a DevWeb .js file or ZIP archive and convert common WebRequest, WebSocket, and gRPC invoke calls into APEX Load DSL.',
-    accept: '.js,.zip,application/javascript,text/javascript,application/zip',
+    accept: '.js,.JS,.zip,.ZIP,application/javascript,text/javascript,application/zip',
     drop: 'Drop a DevWeb .js or .zip file here',
     button: 'Convert DevWeb Script',
   },
   har: {
     title: importSourceName('traffic_har'),
     subtitle: 'Upload one or two Chrome DevTools HAR captures (or .zip archives) to convert recorded HTTP traffic into an APEX Load DSL script with Salesforce correlation & lifecycle analysis.',
-    accept: '.har,.zip,application/json,application/zip',
+    accept: '.har,.HAR,.zip,.ZIP,application/json,application/zip',
     drop: 'Drop one or two .har (or zipped .har) files here',
     button: 'Convert HAR',
   },
   'recorder-export': {
     title: importSourceName('recorder_export'),
     subtitle: 'Upload a Chrome DevTools Recorder JSON export or a Playwright codegen script and convert it into a browser script with ranked selector candidates for replay self-heal.',
-    accept: '.json,.js,.ts,application/json,application/javascript,text/javascript',
+    accept: '.json,.JSON,.js,.JS,.ts,.TS,application/json,application/javascript,text/javascript',
     drop: 'Drop a Chrome Recorder .json or Playwright .js/.ts file here',
     button: 'Convert Recording',
   },
   openapi: {
     title: importSourceName('openapi'),
     subtitle: 'Upload an OpenAPI or Swagger JSON/YAML document and generate grouped REST request flows, auth placeholders, and data-source review notes.',
-    accept: '.json,.yaml,.yml,application/json,application/yaml,text/yaml,text/plain',
+    accept: '.json,.JSON,.yaml,.YAML,.yml,.YML,application/json,application/yaml,text/yaml,text/plain',
     drop: 'Drop an OpenAPI JSON or YAML file here',
     button: 'Convert OpenAPI',
   },
   raml: {
     title: importSourceName('raml'),
     subtitle: 'Upload a RAML 1.0 JSON/YAML document — or a .zip bundle whose !include files resolve together — and generate HTTP actions with resource, method, example, OAuth2, and Anypoint policy review notes.',
-    accept: '.raml,.yaml,.yml,.json,.zip,application/json,application/yaml,text/yaml,text/plain,application/zip',
+    accept: '.raml,.RAML,.yaml,.YAML,.yml,.YML,.json,.JSON,.zip,.ZIP,application/json,application/yaml,text/yaml,text/plain,application/zip',
     drop: 'Drop a RAML file or .zip bundle here',
     button: 'Convert RAML',
   },
   postman: {
     title: importSourceName('postman'),
     subtitle: 'Upload a Postman collection JSON file and convert folders, requests, variables, and auth placeholders into an APEX Load HTTP script.',
-    accept: '.postman_collection.json,.json,application/json',
+    accept: '.postman_collection.json,.json,.JSON,application/json',
     drop: 'Drop a Postman collection JSON file here',
     button: 'Convert Postman Collection',
   },
   wsdl: {
     title: importSourceName('wsdl'),
-    subtitle: 'Upload a WSDL document and generate SOAP request actions with SOAPAction, namespace, payload, and fault review guidance.',
-    accept: '.wsdl,.xml,text/xml,application/xml',
-    drop: 'Drop a .wsdl or .xml file here',
+    subtitle: 'Upload a WSDL document (or .zip bundle) and generate SOAP request actions with SOAPAction, namespace, payload, and fault review guidance.',
+    accept: '.wsdl,.WSDL,.xml,.XML,.zip,.ZIP,text/xml,application/xml,application/zip',
+    drop: 'Drop a .wsdl, .xml, or .zip bundle here',
     button: 'Convert WSDL',
   },
   asyncapi: {
     title: importSourceName('asyncapi'),
     subtitle: 'Upload an AsyncAPI 2.x or 3.x document and generate Kafka produce/consume/request-reply actions with brokers, topics, and sample payloads.',
-    accept: '.json,.yaml,.yml,application/json,application/yaml,text/yaml,text/plain',
+    accept: '.json,.JSON,.yaml,.YAML,.yml,.YML,application/json,application/yaml,text/yaml,text/plain',
     drop: 'Drop an AsyncAPI JSON or YAML file here',
     button: 'Convert AsyncAPI',
   },
   k6: {
     title: importSourceName('k6'),
     subtitle: 'Upload a k6 JavaScript file and convert the supported HTTP subset into APEX Load actions with review notes for unsupported code.',
-    accept: '.js,.ts,application/javascript,text/javascript,text/plain',
+    accept: '.js,.JS,.ts,.TS,application/javascript,text/javascript,text/plain',
     drop: 'Drop a k6 .js file here',
     button: 'Convert k6 Script',
   },
   cloudtest: {
     title: importSourceName('cloudtest'),
     subtitle: 'Upload a dependency-complete CloudTest XML or ZIP export. APEX classifies every source element and creates fixture-gated Clip scripts, Composition drafts, and preserved review artifacts.',
-    accept: '.xml,.zip,text/xml,application/xml,application/zip',
+    accept: '.xml,.XML,.zip,.ZIP,text/xml,application/xml,application/zip',
     drop: 'Drop a CloudTest .xml or .zip export here',
     button: 'Inspect CloudTest Export',
   },
   'eventhubs-capture': {
     title: importSourceName('eventhubs_capture'),
     subtitle: 'Upload an Azure Event Hubs Capture file or any Avro data file and seed native eventhubs_produce actions in mock mode for review. Records from a non-Capture file each become one event body.',
-    accept: '.avro,application/octet-stream',
+    accept: '.avro,.AVRO,application/octet-stream',
     drop: 'Drop an Event Hubs Capture or Avro data .avro file here',
     button: 'Convert Capture',
   },
   'broker-config': {
     title: importSourceName('broker_config'),
     subtitle: 'Upload IBM MQ MQSC or JMS JNDI properties and seed a JMS topology draft from queues, topics, and bindings.',
-    accept: '.mqsc,.properties,.txt,text/plain,application/octet-stream',
+    accept: '.mqsc,.MQSC,.properties,.PROPERTIES,.txt,.TXT,text/plain,application/octet-stream',
     drop: 'Drop MQSC or JNDI properties here',
     button: 'Convert Broker Config',
   },
 } satisfies Record<ImportKind, Record<string, string>>
 
-const IMPORT_FILE_MAX_BYTES = 50 * 1024 * 1024
-// The controller's per-capture HAR limit (harImportMaxFileBytes). The baseline
-// and the comparison capture are each held to it, and the controller's request
-// limit fits both of them plus the multipart overhead.
-const HAR_FILE_MAX_BYTES = 300 * 1024 * 1024
-const POSTMAN_ENVIRONMENT_ACCEPT = '.postman_environment.json,.json,application/json'
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${bytes} B`
-}
+const POSTMAN_ENVIRONMENT_ACCEPT = '.postman_environment.json,.json,.JSON,application/json'
 
 function acceptTokens(accept: string): string[] {
   return accept.split(',').map(token => token.trim().toLowerCase()).filter(Boolean)
@@ -198,27 +187,44 @@ function fileMatchesAccept(file: File, accept: string): boolean {
   })
 }
 
-function validateImportFile(kind: ImportKind, file: File): string | null {
-  const maxBytes = kind === 'har' ? HAR_FILE_MAX_BYTES : IMPORT_FILE_MAX_BYTES
-  if (file.size > maxBytes) {
-    return `${file.name} is ${formatBytes(file.size)}; imports are limited to ${formatBytes(maxBytes)}.`
+function validateImportFile(kind: ImportKind, file: File, companionFile?: File | null): string | null {
+  const sizeCheck = validateImportFileSize(kind, file)
+  if (!sizeCheck.ok) {
+    return sizeCheck.message
   }
   if (!fileMatchesAccept(file, copy[kind].accept)) {
     const extensions = acceptTokens(copy[kind].accept).filter(token => token.startsWith('.')).join(', ')
     return `${file.name} is not a supported ${copy[kind].title} file${extensions ? ` (${extensions})` : ''}.`
   }
+  if (kind === 'postman' && companionFile) {
+    const combined = validateImportFilesTotalSize(
+      'postman',
+      [file, companionFile],
+      'Postman collection and environment',
+    )
+    if (!combined.ok) return combined.message
+  }
+  if (kind === 'har' && companionFile) {
+    const paired = validateHARPairSize(file, companionFile)
+    if (!paired.ok) return paired.message
+  }
   return null
 }
 
-function validatePostmanEnvironmentFile(file: File): string | null {
-  if (file.size > IMPORT_FILE_MAX_BYTES) {
-    return `${file.name} is ${formatBytes(file.size)}; imports are limited to ${formatBytes(IMPORT_FILE_MAX_BYTES)}.`
+function validatePostmanEnvironmentFile(file: File, collectionFile?: File | null): string | null {
+  const sizeCheck = validateImportFileSize('postman', file)
+  if (!sizeCheck.ok) {
+    return sizeCheck.message
   }
   if (file.name.toLowerCase().endsWith('.postman_collection.json')) {
     return `${file.name} is a Postman collection; choose a Postman environment file for this field.`
   }
   if (!fileMatchesAccept(file, POSTMAN_ENVIRONMENT_ACCEPT)) {
     return `${file.name} is not a supported Postman environment file (.postman_environment.json, .json).`
+  }
+  if (collectionFile) {
+    const combined = validateImportFilesTotalSize('postman', [collectionFile, file], 'Postman collection and environment')
+    if (!combined.ok) return combined.message
   }
   return null
 }
@@ -1169,8 +1175,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     if (!initialFile && !initialComparisonFile) return
     invalidateConversionSource()
     // Handed-off files skip the dropzone, so they get its checks here.
-    const rejection = (initialFile && validateImportFile(kind, initialFile))
-      || (kind === 'har' && initialComparisonFile && validateImportFile('har', initialComparisonFile))
+    const rejection = (initialFile && validateImportFile(kind, initialFile, kind === 'har' ? initialComparisonFile : null))
+      || (kind === 'har' && initialComparisonFile && validateImportFile('har', initialComparisonFile, initialFile))
       || null
     if (rejection) {
       setMessageError(rejection)
@@ -2710,8 +2716,9 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = Math.max(0, index - 1)
     if (event.key === 'Home') nextIndex = 0
     if (event.key === 'End') nextIndex = generatedScripts.length - 1
-    if (nextIndex === null || nextIndex === index) return
+    if (nextIndex === null) return
     event.preventDefault()
+    if (nextIndex === index) return
     selectAsyncAPIReviewScript(nextIndex, true)
   }
 
@@ -2783,12 +2790,19 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               accept={labels.accept}
               file={file}
               onFile={next => replaceConversionSource(() => setFile(next))}
-              onPairFiles={kind === 'har' ? (primary, secondary) => replaceConversionSource(() => {
-                setFile(primary)
-                setSecondaryHARFile(secondary)
-              }) : undefined}
+              onPairFiles={kind === 'har' ? (primary, secondary) => {
+                const pairErr = validateImportFile('har', primary, secondary) || validateImportFile('har', secondary, primary)
+                if (pairErr) {
+                  setMessageError(pairErr)
+                  return
+                }
+                replaceConversionSource(() => {
+                  setFile(primary)
+                  setSecondaryHARFile(secondary)
+                })
+              } : undefined}
               dropHint={labels.drop}
-              validate={candidate => validateImportFile(kind, candidate)}
+              validate={candidate => validateImportFile(kind, candidate, kind === 'postman' ? postmanEnvironmentFile : kind === 'har' ? secondaryHARFile : null)}
               onError={setMessageError}
               disabled={sourceMutationLocked}
               workingLabel={sourceWorkingLabel(file)}
@@ -2803,7 +2817,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   file={postmanEnvironmentFile}
                   onFile={next => { invalidateConversionSource(); setPostmanEnvironmentFile(next) }}
                   dropHint="Drop an optional Postman environment JSON file here"
-                  validate={validatePostmanEnvironmentFile}
+                  validate={candidate => validatePostmanEnvironmentFile(candidate, file)}
                   onError={setMessageError}
                   disabled={sourceMutationLocked}
                   workingLabel={sourceWorkingLabel(postmanEnvironmentFile)}
@@ -2881,7 +2895,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           )}
           {kind === 'wsdl' && (
             <label className="sample-import-field">
-              <span>SOAP Version</span>
+              <span>SOAP version</span>
               <select value={soapVersion} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setSoapVersion(event.target.value) }}>
                 <option value="1.1">SOAP 1.1</option>
                 <option value="1.2">SOAP 1.2</option>
@@ -2897,7 +2911,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   file={secondaryHARFile}
                   onFile={next => replaceConversionSource(() => setSecondaryHARFile(next))}
                   dropHint="Drop an optional comparison HAR file here"
-                  validate={candidate => validateImportFile('har', candidate)}
+                  validate={candidate => validateImportFile('har', candidate, file)}
                   onError={setMessageError}
                   disabled={sourceMutationLocked}
                   workingLabel={sourceWorkingLabel(secondaryHARFile)}
@@ -3006,7 +3020,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 <button type="button" className="btn btn-secondary btn-sm" onClick={reinspectHARs} disabled={operationBusy || !file || projectScopeRequired} title="Conversion options changed since this review. Re-inspecting replaces the review.">Re-inspect HARs</button>
               )}
               {!savedResult && (
-                <div className="har-stage2-save" role="group" aria-label="Save reviewed draft">
+                <div className={`har-stage2-save${secretBindingRequirements.length === 0 ? ' script-import-review-actions' : ''}`} role="group" aria-label="Save reviewed draft">
                   {secretBindingRequirements.length > 0 ? (
                     <button type="button" className="btn btn-primary btn-sm" onClick={focusReviewSaveStep}>Choose credentials to save</button>
                   ) : (
@@ -3030,7 +3044,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             existingScripts={{ choices: saveChoices, labels: generatedScripts.map(script => script.name) }}
             batchControls={<> {kind === 'asyncapi' && generatedScripts.length > 1 && (
               <div className="sample-import-review-block">
-                <h4>Generated Scripts</h4>
+                <h4>Generated scripts</h4>
                 {generatedScripts.length > ASYNCAPI_SCRIPT_PAGE_SIZE && (
                   <nav className="sample-import-script-pagination" aria-label="Generated AsyncAPI script pages">
                     <button
@@ -3054,7 +3068,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                     </button>
                   </nav>
                 )}
-                <TabList className="sample-import-script-tabs" role="tablist" aria-label="Generated AsyncAPI scripts" onKeyDown={handleTabKey}>
+                <TabList className="sample-import-script-tabs" role="tablist" aria-label="Generated AsyncAPI scripts">
                   {visibleAsyncAPIScripts.map((script, visibleIndex) => {
                     const index = asyncAPIScriptPageStart + visibleIndex
                     return (
@@ -3100,6 +3114,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             title={reviewMode === 'validation' ? 'Validation Review' : 'Review Generated Script'}
             reviewGeneration={reviewScope}
             subtitleInline={kind === 'har'}
+            hideHeaderActions={kind === 'har' && secretBindingRequirements.length === 0 && !savedResult}
             showOriginalDiagnostics={kind !== 'har'}
             subtitle={savedResult && !asyncAPIMultiScript ? 'Saved to the script library. Open a saved script above or import more files.' : `${countLabel(actionCount, 'action')} generated from ${generatedFromLabel(kind)}.${reviewMode === 'validation' ? ` This preview came from a dry-run validation; nothing has been saved.${kind === 'har' ? ' A saved validation draft keeps no full source text and cannot move recorded credentials into project secrets; use Inspect & review to save with both.' : ' You can still save the reviewed script if the output looks correct.'}` : ''}`}
             saveLabel={savedResult && !asyncAPIMultiScript ? 'Saved to script library' : asyncAPISelectedSaveLabel || cloudTestSaveLabel || ((kind === 'postman' && postmanSaveMode === 'replace') || (kind === 'openapi' && openAPISaveMode === 'replace') ? 'Replace script' : 'Save draft')}
@@ -3245,7 +3260,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 <h4>Replay Validation</h4>
                 <div className="sample-import-actions compact">
                   <button className="btn btn-secondary btn-sm" type="button" onClick={handleRunRecorderReplay} disabled={replayTask.pending || recorderReplayStatus === 'running'}>
-                    {replayTask.pending || recorderReplayStatus === 'running' ? 'Starting Replay…' : 'Run Replay Validation'}
+                    {replayTask.pending || recorderReplayStatus === 'running' ? 'Starting replay…' : 'Run Replay Validation'}
                   </button>
                   <label className="sample-toggle" title="Save the import as a draft even if replay has not passed yet.">
                     <input type="checkbox" checked={allowRecorderDraftSave} onChange={event => {

@@ -156,7 +156,7 @@ export default function JMeterBatchSecretMigration({ result, projectId, migrated
   }
 
   return <section aria-label="Recorded credential migration" className="lr-warnings">
-    <h4>Recorded credential values</h4>
+    <h3>Recorded credential values</h3>
     {available.length > 0 && <>
       <p>The plan holds {available.length === 1 ? 'a credential value' : `${available.length} credential values`} that can be moved into Project Secrets without showing {available.length === 1 ? 'it' : 'them'} here. This only creates the secrets; bind each script to its secret with the batch repairs, which fill in the names chosen here.</p>
       {expired

@@ -7,6 +7,7 @@ import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable'
 import ImportParameterInventory from './ImportParameterInventory'
 import ImportSourceInventory from './ImportSourceInventory'
 import { ImportSettingsProvider, type SettingsResult } from './ImportSettingsContext'
+import { usePublishReviewedImportScript } from './importRightRailState'
 import { type MutableRefObject, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import {
@@ -164,6 +165,7 @@ interface ReviewProps {
   reviewGeneration?: string | number
   subtitle?: ReactNode
   subtitleInline?: boolean
+  hideHeaderActions?: boolean
   readinessMessage?: string
   tabbed?: boolean
   onSettingsApplied?: (result: SettingsResult) => void
@@ -292,6 +294,7 @@ export default function ScriptImportReview({
   reviewGeneration = 0,
   subtitle,
   subtitleInline = false,
+  hideHeaderActions = false,
   readinessMessage,
   showCredentials: requestedCredentials = true,
   showDataReview: requestedData = true,
@@ -375,6 +378,7 @@ export default function ScriptImportReview({
   // Where the importer saves, offered here at the Save step.
   const importDestination = useImportDestination()
   const [activeReviewTab, setActiveReviewTab] = useState<ImportReviewTab>('review')
+  usePublishReviewedImportScript(script, activeReviewTab === 'data' ? 'parameter-data' : 'imported-metadata')
   const [sourceIssueFocus, setSourceIssueFocus] = useState<ImportSourceIssueFocus | null>(null)
   const sourceIssueFocusRevision = useRef(0)
   const focusIssueSource = (issue: GroupedImportWorkspaceIssue) => {
@@ -398,11 +402,16 @@ export default function ScriptImportReview({
   const showPreview = requestedPreview && (!tabbed || activeReviewTab === 'dsl')
   const showPreviewAside = requestedSource && (!tabbed || activeReviewTab === 'source')
   const reviewSummaryRef = useRef<HTMLDivElement>(null)
+  const hadScriptRef = useRef(false)
   useEffect(() => {
-    reviewSummaryRef.current?.focus()
-    reviewSummaryRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    const hasScript = Boolean(script)
+    if (hasScript && !hadScriptRef.current) {
+      reviewSummaryRef.current?.focus()
+      reviewSummaryRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    }
+    hadScriptRef.current = hasScript
     setSourceIssueFocus(null)
-  }, [reviewGeneration])
+  }, [reviewGeneration, script])
   const hasUnresolvedSecretBindings = secretBindingRequirements.length > 0
   const allRemainingRequirementsPreserveValues = requirementsPreserveDestinationValues(secretBindingRequirements)
   const internalBindingReviewRef = useRef<SecretBindingReviewHandle | null>(null)
@@ -841,6 +850,7 @@ export default function ScriptImportReview({
         <div>
           <h3 className={compactHeader ? 'script-import-review-context' : undefined}>{title}</h3>{subtitle && (compactHeader && !showSubtitleInline ? <details><summary>Save & editor behavior</summary><p>{subtitle}</p></details> : <p>{subtitle}</p>)}
         </div>
+        {!hideHeaderActions && (
         <div className="script-import-review-actions">
           {onEdit && (
             <button
@@ -873,6 +883,7 @@ export default function ScriptImportReview({
             </button>
           )}
         </div>
+        )}
       </div>
 
       {importDestination && onSave && !savedAction && (
@@ -906,7 +917,7 @@ export default function ScriptImportReview({
 
       {tabbed && <div className="import-review-readiness" role="status">
         {normalizedDiagnostics
-          ? <span aria-label="JMeter review summary">{reviewSummary.blocking_behaviors} blocking behaviors · {reviewSummary.review_behaviors} behaviors requiring review · {reviewSummary.unsupported_behaviors} unsupported behaviors · {reviewSummary.warnings} warnings · {reviewSummary.informational} informational findings</span>
+          ? <span role="group" aria-label="JMeter review summary">{reviewSummary.blocking_behaviors} blocking behaviors · {reviewSummary.review_behaviors} behaviors requiring review · {reviewSummary.unsupported_behaviors} unsupported behaviors · {reviewSummary.warnings} warnings · {reviewSummary.informational} informational findings</span>
           : <span><strong>{groupedReviewIssueCount}</strong> finding{groupedReviewIssueCount === 1 ? '' : 's'} · {blockingIssueCount} blocking · {warningIssueCount} warning{warningIssueCount === 1 ? '' : 's'} · {noteIssueCount} note{noteIssueCount === 1 ? '' : 's'}</span>}
         {credentialSetupCount > 0 && credentialLink(<><strong>{credentialSetupCount}</strong> credential binding{credentialSetupCount === 1 ? '' : 's'} to configure</>)}
         {preservedCredentialCount > 0 && credentialLink(<><strong>{preservedCredentialCount}</strong> preserved credential{preservedCredentialCount === 1 ? '' : 's'} to review</>)}

@@ -199,6 +199,49 @@ describe('OracleEBusinessReviewImport', () => {
     })
     expect(input.value).toBe('')
   })
+
+  it('rejects files larger than the 10 MiB review limit before reading text', async () => {
+    await act(async () => {
+      root.render(<OracleEBusinessReviewImport />)
+    })
+    await flushPromises()
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    const bigFile = new File(['x'], 'oversize-oracle.txt', { type: 'text/plain' })
+    Object.defineProperty(bigFile, 'size', { configurable: true, value: 10 * 1024 * 1024 + 1 })
+    const textSpy = vi.fn(async () => 'never-read')
+    Object.defineProperty(bigFile, 'text', { configurable: true, value: textSpy })
+    Object.defineProperty(input, 'files', { value: [bigFile], configurable: true })
+
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(textSpy).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('10.0 MB')
+  })
+
+  it('rejects files whose combined size with existing sourceText exceeds 10 MiB before reading text', async () => {
+    await act(async () => {
+      root.render(<OracleEBusinessReviewImport />)
+    })
+    await flushPromises()
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement
+    await act(async () => {
+      setTextareaValue(textarea, 'O'.repeat(6 * 1024 * 1024))
+    })
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    const combinedOverFile = new File(['x'], 'append-oracle.txt', { type: 'text/plain' })
+    Object.defineProperty(combinedOverFile, 'size', { configurable: true, value: 5 * 1024 * 1024 })
+    const textSpy = vi.fn(async () => 'never-read')
+    Object.defineProperty(combinedOverFile, 'text', { configurable: true, value: textSpy })
+    Object.defineProperty(input, 'files', { value: [combinedOverFile], configurable: true })
+
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(textSpy).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('10.0 MB')
+  })
 })
 
 async function flushPromises() {
