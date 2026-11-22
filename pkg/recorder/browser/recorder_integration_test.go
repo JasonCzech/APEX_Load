@@ -1,13 +1,19 @@
 package browser
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"image/jpeg"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mxschmitt/playwright-go"
 )
 
 // fixtureHTML exercises the modern-web surfaces the recorder must capture with
@@ -779,4 +785,351 @@ func TestRecorderCapturesEditsWithoutInventingOrDroppingFills(t *testing.T) {
 	if strings.Join(fills, "|") != "alice|alice|captured-before-clear|captured-before-clear" {
 		t.Fatalf("captured fills = %q", fills)
 	}
+}
+
+type pickOverlaySnapshot struct {
+	HostFound bool
+	Display   string
+	BadgeText string
+	BoxLeft   float64
+	BoxTop    float64
+	BoxWidth  float64
+	BoxHeight float64
+	BadgeLeft float64
+	BadgeTop  float64
+}
+
+func cdpNodeAttr(node map[string]any, name string) (string, bool) {
+	raw, _ := node["attributes"].([]any)
+	for i := 0; i+1 < len(raw); i += 2 {
+		if k, _ := raw[i].(string); k == name {
+			v, _ := raw[i+1].(string)
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func findRecorderHostNode(node map[string]any, kind string, frameID string, insideTargetFrame bool) map[string]any {
+	if node == nil {
+		return nil
+	}
+	if frameID == "" || insideTargetFrame {
+		if v, ok := cdpNodeAttr(node, "data-apexload-recorder"); ok && v == kind {
+			return node
+		}
+	}
+	if frameID != "" {
+		if id, ok := cdpNodeAttr(node, "id"); ok && id == frameID {
+			if doc, ok := node["contentDocument"].(map[string]any); ok {
+				if found := findRecorderHostNode(doc, kind, frameID, true); found != nil {
+					return found
+				}
+			}
+		}
+	}
+	for _, key := range []string{"children", "shadowRoots"} {
+		items, _ := node[key].([]any)
+		for _, item := range items {
+			child, _ := item.(map[string]any)
+			if found := findRecorderHostNode(child, kind, frameID, insideTargetFrame); found != nil {
+				return found
+			}
+		}
+	}
+	return nil
+}
+
+func readPickOverlayState(t *testing.T, cdp playwright.CDPSession, frameID string) pickOverlaySnapshot {
+	t.Helper()
+	docRes, err := cdp.Send("DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
+	if err != nil {
+		t.Fatalf("DOM.getDocument: %v", err)
+	}
+	root, _ := docRes.(map[string]any)["root"].(map[string]any)
+	host := findRecorderHostNode(root, "pick-overlay", frameID, false)
+	if host == nil {
+		return pickOverlaySnapshot{}
+	}
+	shadowRoots, _ := host["shadowRoots"].([]any)
+	if len(shadowRoots) == 0 {
+		return pickOverlaySnapshot{HostFound: true}
+	}
+	shadow, _ := shadowRoots[0].(map[string]any)
+	shadowNodeID := int(toFloat(shadow["nodeId"]))
+	qRes, err := cdp.Send("DOM.querySelector", map[string]any{
+		"nodeId":   shadowNodeID,
+		"selector": ".pick-layer",
+	})
+	if err != nil {
+		return pickOverlaySnapshot{HostFound: true}
+	}
+	layerNodeID := int(toFloat(qRes.(map[string]any)["nodeId"]))
+	if layerNodeID == 0 {
+		return pickOverlaySnapshot{HostFound: true}
+	}
+	resolved, err := cdp.Send("DOM.resolveNode", map[string]any{"nodeId": layerNodeID})
+	if err != nil {
+		return pickOverlaySnapshot{HostFound: true}
+	}
+	obj, _ := resolved.(map[string]any)["object"].(map[string]any)
+	objID, _ := obj["objectId"].(string)
+	if objID == "" {
+		return pickOverlaySnapshot{HostFound: true}
+	}
+	callRes, err := cdp.Send("Runtime.callFunctionOn", map[string]any{
+		"objectId": objID,
+		"functionDeclaration": `function () {
+			const box = this.querySelector('.pick-box');
+			const badge = this.querySelector('.pick-badge');
+			const br = box ? box.getBoundingClientRect() : null;
+			const pr = badge ? badge.getBoundingClientRect() : null;
+			return {
+				display: getComputedStyle(this).display,
+				badgeText: badge ? badge.textContent : '',
+				boxLeft: br ? br.left : 0,
+				boxTop: br ? br.top : 0,
+				boxWidth: br ? br.width : 0,
+				boxHeight: br ? br.height : 0,
+				badgeLeft: pr ? pr.left : 0,
+				badgeTop: pr ? pr.top : 0
+			};
+		}`,
+		"returnByValue": true,
+	})
+	if err != nil {
+		return pickOverlaySnapshot{HostFound: true}
+	}
+	val, _ := callRes.(map[string]any)["result"].(map[string]any)["value"].(map[string]any)
+	return pickOverlaySnapshot{
+		HostFound: true,
+		Display:   fmtString(val["display"]),
+		BadgeText: fmtString(val["badgeText"]),
+		BoxLeft:   toFloat(val["boxLeft"]),
+		BoxTop:    toFloat(val["boxTop"]),
+		BoxWidth:  toFloat(val["boxWidth"]),
+		BoxHeight: toFloat(val["boxHeight"]),
+		BadgeLeft: toFloat(val["badgeLeft"]),
+		BadgeTop:  toFloat(val["badgeTop"]),
+	}
+}
+
+func fmtString(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func waitForPickOverlay(t *testing.T, cdp playwright.CDPSession, frameID string, wantDisplay string, wantBadge string) pickOverlaySnapshot {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var last pickOverlaySnapshot
+	for time.Now().Before(deadline) {
+		last = readPickOverlayState(t, cdp, frameID)
+		if last.HostFound && last.Display == wantDisplay && (wantBadge == "" || last.BadgeText == wantBadge) {
+			return last
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("pick overlay state = %+v, want host=%v display=%q badge=%q", last, true, wantDisplay, wantBadge)
+	return last
+}
+
+func assertTopLeftThumbnailFreeOfPickHighlight(t *testing.T, dataURL string) {
+	t.Helper()
+	const prefix = "data:image/jpeg;base64,"
+	if !strings.HasPrefix(dataURL, prefix) {
+		t.Fatalf("thumbnail = %q, want JPEG data URL", dataURL)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(dataURL, prefix))
+	if err != nil {
+		t.Fatalf("decode base64 thumbnail: %v", err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("decode JPEG thumbnail: %v", err)
+	}
+	b := img.Bounds()
+	// Inspect the top-left target region (away from the bottom-right toolbar
+	// and right-hand iframe) for any orange #ea580c pick-overlay pixels.
+	maxX := b.Min.X + b.Dx()/2
+	maxY := b.Min.Y + b.Dy()/2
+	for y := b.Min.Y; y < maxY; y++ {
+		for x := b.Min.X; x < maxX; x++ {
+			r32, g32, b32, _ := img.At(x, y).RGBA()
+			r, g, bl := int(r32>>8), int(g32>>8), int(b32>>8)
+			if r-bl > 15 && r > g {
+				t.Fatalf("unexpected orange pick highlight pixel at (%d,%d): rgb(%d,%d,%d)", x, y, r, g, bl)
+			}
+		}
+	}
+}
+
+func TestAssertPickHoverOverlayAndCleanThumbnails(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser integration is excluded by -short")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/frame" {
+			_, _ = w.Write([]byte(`<!doctype html><html><body style="margin:0;background:#ffffff"><button id="paybtn" type="button" style="margin:20px;width:120px;height:40px;background:#ffffff;color:#111111;border:1px solid #111111">Pay</button></body></html>`))
+			return
+		}
+		_, _ = w.Write([]byte(`<!doctype html><html><body style="margin:0;background:#ffffff;color:#111111">
+			<div id="pick-target" style="position:fixed;left:40px;top:40px;width:280px;height:140px;background:#ffffff;border:1px solid #111111">Ready for checkout</div>
+			<button class="primary action" data-testid="class-btn" type="button" style="position:fixed;left:40px;top:210px;width:180px;height:40px;background:#ffffff;color:#111111;border:1px solid #111111">Action</button>
+			<iframe id="pick-frame" src="/frame" style="position:fixed;left:760px;top:40px;width:300px;height:140px;border:1px solid #111111"></iframe>
+		</body></html>`))
+	}))
+	defer server.Close()
+
+	recorder := New(Options{
+		StartURL:           server.URL,
+		Headless:           true,
+		CaptureScreenshots: true,
+		CaptureHovers:      false,
+	})
+	if err := recorder.Start(); err != nil {
+		t.Skipf("browser runtime unavailable: %v", err)
+	}
+	defer recorder.ForceStop()
+
+	page := recorder.context.Pages()[0]
+	if err := page.FrameLocator("#pick-frame").Locator("#paybtn").WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	cdp, err := recorder.context.NewCDPSession(page)
+	if err != nil {
+		t.Fatalf("NewCDPSession: %v", err)
+	}
+	defer func() { _ = cdp.Detach() }()
+
+	// Main frame has both toolbar (1:1) and pick-overlay hosts; iframes have pick-overlay only.
+	docRes, err := cdp.Send("DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
+	if err != nil {
+		t.Fatalf("DOM.getDocument: %v", err)
+	}
+	root, _ := docRes.(map[string]any)["root"].(map[string]any)
+	if findRecorderHostNode(root, "toolbar", "", false) == nil {
+		t.Fatal("missing main-frame toolbar host")
+	}
+	if findRecorderHostNode(root, "toolbar", "pick-frame", false) != nil {
+		t.Fatal("iframe unexpectedly rendered toolbar host")
+	}
+
+	// Hovering in Assert mode renders closed-shadow highlight + <tag#id> pill, records zero steps,
+	// and never mutates light-DOM attributes on the hovered element.
+	recorder.SetAssertMode(true)
+	time.Sleep(300 * time.Millisecond)
+	if err := page.Mouse().Move(180, 110); err != nil {
+		t.Fatal(err)
+	}
+	overlay := waitForPickOverlay(t, cdp, "", "block", "div#pick-target")
+	if math.Abs(overlay.BoxLeft-40) > 2 || math.Abs(overlay.BoxTop-40) > 2 ||
+		math.Abs(overlay.BoxWidth-280) > 2 || math.Abs(overlay.BoxHeight-140) > 2 {
+		t.Fatalf("overlay box = %+v, want ~{40, 40, 280, 140}", overlay)
+	}
+	if overlay.BadgeLeft < 0 || overlay.BadgeTop < 0 {
+		t.Fatalf("overlay badge overflowed viewport: %+v", overlay)
+	}
+	time.Sleep(650 * time.Millisecond)
+	if steps := recorder.Snapshot().Steps; len(steps) != 0 {
+		t.Fatalf("hover in Assert mode recorded steps: %+v", steps)
+	}
+	lightAttrs, err := page.Evaluate(`() => {
+		const el = document.getElementById('pick-target');
+		return { attrs: Array.from(el.attributes).map(a => a.name).sort(), cls: el.className };
+	}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrsMap, _ := lightAttrs.(map[string]any)
+	if cls, _ := attrsMap["cls"].(string); cls != "" {
+		t.Fatalf("hovered target gained className %q", cls)
+	}
+	if attrList, _ := attrsMap["attrs"].([]any); len(attrList) != 2 {
+		t.Fatalf("hovered target attributes mutated: %v", attrList)
+	}
+
+	// Hovering a class-only element renders <tag.class> pill.
+	if err := page.Mouse().Move(130, 230); err != nil {
+		t.Fatal(err)
+	}
+	waitForPickOverlay(t, cdp, "", "block", "button.primary.action")
+
+	// Thumbnail capture while Assert mode is active and overlay is visible hides the overlay first.
+	if err := page.Mouse().Move(180, 110); err != nil {
+		t.Fatal(err)
+	}
+	waitForPickOverlay(t, cdp, "", "block", "div#pick-target")
+	recorder.mu.Lock()
+	probeStep := recorder.session.appendStep(Step{Kind: StepFill, Timestamp: time.Now()})
+	recorder.mu.Unlock()
+	recorder.captureThumbnailAsync(page, probeStep.Seq)
+	deadline := time.Now().Add(5 * time.Second)
+	var probeThumb string
+	for time.Now().Before(deadline) {
+		for _, s := range recorder.Snapshot().Steps {
+			if s.Seq == probeStep.Seq && s.Thumbnail != "" {
+				probeThumb = s.Thumbnail
+				break
+			}
+		}
+		if probeThumb != "" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if probeThumb == "" {
+		t.Fatal("timed out waiting for active-assert-mode thumbnail")
+	}
+	assertTopLeftThumbnailFreeOfPickHighlight(t, probeThumb)
+
+	// Hovering inside an iframe highlights in that iframe's own pick-overlay shadow root.
+	if err := page.FrameLocator("#pick-frame").Locator("#paybtn").Hover(); err != nil {
+		t.Fatal(err)
+	}
+	waitForPickOverlay(t, cdp, "pick-frame", "block", "button#paybtn")
+
+	// Esc clears pick overlay and leaves zero press_key steps.
+	if err := page.Mouse().Move(180, 110); err != nil {
+		t.Fatal(err)
+	}
+	waitForPickOverlay(t, cdp, "", "block", "div#pick-target")
+	if err := page.Keyboard().Press("Escape"); err != nil {
+		t.Fatal(err)
+	}
+	waitForPickOverlay(t, cdp, "", "none", "")
+	if recorder.AssertMode() {
+		t.Fatal("Esc did not end Assert mode")
+	}
+
+	// Pick completion ends Assert mode, clears overlay, and produces a clean StepAssert thumbnail.
+	recorder.SetAssertMode(true)
+	if err := page.Mouse().Move(180, 110); err != nil {
+		t.Fatal(err)
+	}
+	waitForPickOverlay(t, cdp, "", "block", "div#pick-target")
+	if err := page.Mouse().Click(180, 110); err != nil {
+		t.Fatal(err)
+	}
+	waitForSteps(t, recorder, 2, 5*time.Second)
+	waitForPickOverlay(t, cdp, "", "none", "")
+
+	session, err := recorder.Stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assertStep *Step
+	for i := range session.Steps {
+		switch session.Steps[i].Kind {
+		case StepAssert:
+			assertStep = &session.Steps[i]
+		case StepHover, StepPressKey:
+			t.Fatalf("unexpected step recorded during pick test: %+v", session.Steps[i])
+		}
+	}
+	if assertStep == nil || assertStep.Element == nil || assertStep.Element.ID != "pick-target" {
+		t.Fatalf("missing pick-target assert step: %+v", session.Steps)
+	}
+	assertTopLeftThumbnailFreeOfPickHighlight(t, assertStep.Thumbnail)
 }

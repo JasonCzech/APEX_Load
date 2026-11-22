@@ -44,7 +44,7 @@ test('HTTP proxy captures HTTP and HTTPS, edits requests, correlates and replays
     expect(captured.requests.some((r:{url:string})=>r.url.includes('name=filtered'))).toBe(false)
     expect(captured.requests.some((r:{body:string})=>r.body==='form_value=form-customer')).toBe(true)
     expect(captured.requests.some((r:{url:string})=>r.url.startsWith(h.target.httpsURL))).toBe(true)
-    await page.getByRole('button',{name:'Select recording session Proxy checkout',exact:true}).click()
+    await expect(page.getByRole('button',{name:'Select recording session Proxy checkout',exact:true})).toHaveAttribute('aria-pressed','true')
     const https=captured.requests.find((r:{url:string})=>r.url.includes('name=https'))
     await page.getByRole('button',{name:new RegExp(`^Select request ${https.seq} — `)}).click()
     await page.getByLabel('Step name',{exact:true}).fill('HTTPS diagnostic')

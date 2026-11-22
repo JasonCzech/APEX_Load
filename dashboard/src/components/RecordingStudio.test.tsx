@@ -173,6 +173,7 @@ describe("RecordingStudio", () => {
     document.body.appendChild(container);
     root = createRoot(container);
     window.sessionStorage.clear();
+    window.localStorage.clear();
     apiFetchMock.mockReset();
     apiFetchMock.mockResolvedValue({
       ok: true,
@@ -501,6 +502,7 @@ describe("RecordingStudio", () => {
       root.unmount();
     });
     container.remove();
+    window.localStorage.clear();
     delete (window as BridgeWindow).go;
     vi.clearAllMocks();
   });
@@ -689,13 +691,31 @@ describe("RecordingStudio", () => {
     });
     await flushPromises();
     await openProxyAdvanced(container);
-    expect(container.textContent).toContain("per-launch-proxy-secret");
+    expect(container.textContent).not.toContain("per-launch-proxy-secret");
+    expect(
+      container.querySelector('[data-testid="proxy-auth-password"]')?.textContent,
+    ).toContain("••••••••");
     expect(container.textContent).toContain("username apexload");
     const copy = Array.from(container.querySelectorAll("button")).find(
       (button) => button.textContent?.trim() === "Copy password",
     );
     await act(async () => copy?.click());
     expect(clipboardWriteMock).toHaveBeenCalledWith("per-launch-proxy-secret");
+
+    const toggle = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Show password",
+    );
+    expect(toggle).toBeDefined();
+    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => toggle?.click());
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle?.textContent?.trim()).toBe("Hide password");
+    expect(
+      container.querySelector('[data-testid="proxy-auth-password"]')?.textContent,
+    ).toBe("per-launch-proxy-secret");
+    const preview = container.querySelector(".rec-script-preview pre");
+    expect(preview?.textContent).toContain("PROXY_PASSWORD='••••••••'");
+    expect(preview?.textContent).not.toContain("per-launch-proxy-secret");
   });
 
   it("builds Windows 11 proxy shortcuts that save and restore per-user proxy settings", () => {
@@ -3398,12 +3418,25 @@ describe("RecordingStudio", () => {
     const macSettings = Array.from(container.querySelectorAll("button")).find(
       (button) => button.textContent?.trim() === "Open network settings",
     );
-    await act(async () => {
-      macSettings?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
+    expect(macSettings).toBeUndefined();
     expect(container.textContent).toContain(
       "Open System Settings > Network manually on this device.",
+    );
+
+    const windowsToggle = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Windows 11",
+    );
+    await act(async () => {
+      windowsToggle?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    const windowsSettings = Array.from(
+      container.querySelectorAll("button"),
+    ).find(
+      (button) => button.textContent?.trim() === "Open Windows proxy settings",
+    );
+    expect(windowsSettings).toBeUndefined();
+    expect(container.textContent).toContain(
+      "Open Windows Settings > Network & internet > Proxy manually on this device.",
     );
   });
 
@@ -10837,6 +10870,474 @@ describe("RecordingStudio", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("auto-expands Proxy setup on first run with zero proxy sessions and remembers explicit collapse/open choices (R-9)", async () => {
+    let resolveList!: (value: { sessions: unknown[] }) => void;
+    apiMock.listRecordings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveList = resolve;
+        }),
+    );
+
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+
+    // Pre-load default remains collapsed before listRecordings settles
+    expect(container.querySelector("#recording-proxy-setup-steps")).toBeNull();
+
+    await act(async () => {
+      resolveList({ sessions: [] });
+    });
+    await flushPromises();
+
+    // Auto-expanded on first run when 0 proxy sessions exist
+    expect(container.querySelector("#recording-proxy-setup-steps")).not.toBeNull();
+    expect(window.localStorage.getItem("apexload.recording.proxySetupOpen")).toBeNull();
+
+    // Collapsing saves explicit preference and survives reload even with 0 sessions
+    const toggle = container.querySelector<HTMLButtonElement>("button.rec-setup-toggle")!;
+    await act(async () => {
+      toggle.click();
+    });
+    expect(container.querySelector("#recording-proxy-setup-steps")).toBeNull();
+    expect(window.localStorage.getItem("apexload.recording.proxySetupOpen")).toBe("collapsed");
+
+    apiMock.listRecordings.mockResolvedValue({ sessions: [] });
+    await act(async () => {
+      root.render(<RecordingStudio key="reloaded-collapsed" />);
+    });
+    await flushPromises();
+    expect(container.querySelector("#recording-proxy-setup-steps")).toBeNull();
+
+    // Expanding saves "open" and survives reload even when sessions exist
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("button.rec-setup-toggle")!.click();
+    });
+    expect(window.localStorage.getItem("apexload.recording.proxySetupOpen")).toBe("open");
+
+    apiMock.listRecordings.mockResolvedValue({
+      sessions: [recordingSelectionFixture("Existing")],
+    });
+    await act(async () => {
+      root.render(<RecordingStudio key="reloaded-open" />);
+    });
+    await flushPromises();
+    expect(container.querySelector("#recording-proxy-setup-steps")).not.toBeNull();
+
+    // Storage access errors (e.g. private mode) do not break toggling Proxy setup
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("storage blocked");
+    });
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage blocked");
+    });
+    try {
+      apiMock.listRecordings.mockResolvedValue({ sessions: [] });
+      await act(async () => {
+        root.render(<RecordingStudio key="storage-blocked" />);
+      });
+      await flushPromises();
+      expect(container.querySelector("#recording-proxy-setup-steps")).not.toBeNull();
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("button.rec-setup-toggle")!.click();
+      });
+      expect(container.querySelector("#recording-proxy-setup-steps")).toBeNull();
+    } finally {
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("renders masked macOS and uncredentialed Windows terminal script previews (C17)", async () => {
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: "127.0.0.1:49161",
+      proxy_auth_token: "live-proxy-secret",
+      ca_cert_path: "private/recorder/ca-cert.pem",
+      active: null,
+      browser: { availability: { available: true }, active: null },
+    });
+
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await flushPromises();
+    await openProxyAdvanced(container);
+
+    const macDetails = container.querySelector<HTMLDetailsElement>("details.rec-script-preview");
+    expect(macDetails).not.toBeNull();
+    expect(macDetails?.querySelector("summary")?.textContent?.trim()).toBe("Preview terminal script");
+    expect(macDetails?.querySelector("pre code")?.textContent).toContain("PROXY_PASSWORD='••••••••'");
+    expect(macDetails?.querySelector("pre code")?.textContent).not.toContain("live-proxy-secret");
+
+    const copyMacStart = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Copy start proxy command",
+    )!;
+    await act(async () => copyMacStart.click());
+    expect(clipboardWriteMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("PROXY_PASSWORD='live-proxy-secret'"),
+    );
+
+    const windowsToggle = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Windows 11",
+    )!;
+    await act(async () => windowsToggle.click());
+    const winDetails = container.querySelector<HTMLDetailsElement>("details.rec-script-preview");
+    expect(winDetails?.querySelector("summary")?.textContent?.trim()).toBe("Preview terminal script");
+    expect(winDetails?.querySelector("pre code")?.textContent).toContain("windows-11-wininet.json");
+    expect(winDetails?.querySelector("pre code")?.textContent).not.toContain("live-proxy-secret");
+    expect(winDetails?.querySelector("pre code")?.textContent).not.toContain("PROXY_PASSWORD");
+  });
+
+  it("shows OS-matched restore button at top level and places alternate OS inside Other OS disclosure", async () => {
+    const startedAt = "2026-05-12T20:00:00Z";
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: "127.0.0.1:8081",
+      proxy: { available: true, running: true, private_targets_allowed: true },
+      active: { id: "rec-os", name: "OS Restore", status: "recording", request_count: 1, started_at: startedAt },
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.getRecording.mockResolvedValue({
+      id: "rec-os",
+      name: "OS Restore",
+      status: "recording",
+      request_count: 1,
+      started_at: startedAt,
+      requests: [recordedSelectionRequest("Home")],
+      filters: { exclude_static: true },
+    });
+
+    // Default (macOS / non-Windows)
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await flushPromises();
+
+    const activePanel = () => container.querySelector(".rec-active-panel")!;
+    const otherOsMac = activePanel().querySelector("details.rec-other-os")!;
+    expect(otherOsMac.querySelector("summary")?.textContent?.trim()).toBe("Other OS");
+    const topMacButtons = Array.from(activePanel().querySelectorAll(":scope > button")).map((b) => b.textContent?.trim());
+    expect(topMacButtons).toContain("Copy restore proxy command");
+    expect(topMacButtons).not.toContain("Copy Windows restore command");
+    expect(otherOsMac.textContent).toContain("Copy Windows restore command");
+
+    // Windows primary OS
+    const originalPlatformDesc = Object.getOwnPropertyDescriptor(navigator, "platform");
+    const originalUADesc = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+    Object.defineProperty(navigator, "platform", { configurable: true, value: "Win32" });
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
+    try {
+      await act(async () => {
+        root.render(<RecordingStudio key="win-restore" />);
+      });
+      await flushPromises();
+      const otherOsWin = activePanel().querySelector("details.rec-other-os")!;
+      const topWinButtons = Array.from(activePanel().querySelectorAll(":scope > button")).map((b) => b.textContent?.trim());
+      expect(topWinButtons).toContain("Copy Windows restore command");
+      expect(topWinButtons).not.toContain("Copy restore proxy command");
+      expect(otherOsWin.textContent).toContain("Copy restore proxy command");
+    } finally {
+      if (originalPlatformDesc) Object.defineProperty(navigator, "platform", originalPlatformDesc);
+      else delete (navigator as unknown as Record<string, unknown>).platform;
+      if (originalUADesc) Object.defineProperty(navigator, "userAgent", originalUADesc);
+      else delete (navigator as unknown as Record<string, unknown>).userAgent;
+    }
+  });
+
+  it("shows 'Showing latest 20 of N requests' notice in live feed only when count exceeds 20", async () => {
+    const startedAt = "2026-05-12T20:00:00Z";
+    const tailRequests = Array.from({ length: 20 }, (_, i) => ({
+      ...recordedSelectionRequest(`req-${i + 16}`),
+      seq: i + 16,
+    }));
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: ":8081",
+      active: { id: "rec-cap", name: "Cap Feed", status: "recording", request_count: 35, started_at: startedAt },
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.getRecording.mockResolvedValue({
+      id: "rec-cap",
+      name: "Cap Feed",
+      status: "recording",
+      request_count: 35,
+      started_at: startedAt,
+      requests: tailRequests,
+      filters: { exclude_static: true },
+    });
+
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await flushPromises();
+
+    expect(container.querySelector(".rec-live-feed .rec-feed-cap-note")?.textContent).toBe(
+      "Showing latest 20 of 35 requests",
+    );
+
+    // 5 requests -> no cap notice
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: ":8081",
+      active: { id: "rec-small", name: "Small Feed", status: "recording", request_count: 5, started_at: startedAt },
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.getRecording.mockResolvedValue({
+      id: "rec-small",
+      name: "Small Feed",
+      status: "recording",
+      request_count: 5,
+      started_at: startedAt,
+      requests: tailRequests.slice(0, 5),
+      filters: { exclude_static: true },
+    });
+    await act(async () => {
+      root.render(<RecordingStudio key="small-feed" />);
+    });
+    await flushPromises();
+
+    expect(container.querySelector(".rec-live-feed .rec-feed-cap-note")).toBeNull();
+  });
+
+  it("auto-selects newly stopped proxy session unless another session is selected", async () => {
+    const startedAt = "2026-05-12T20:00:00Z";
+    const existing = {
+      ...recordingSelectionFixture("Existing Capture"),
+      id: "rec-existing",
+      requests: [recordedSelectionRequest("OldStep")],
+    };
+    const live = {
+      id: "rec-new",
+      name: "Fresh Capture",
+      status: "recording",
+      request_count: 2,
+      started_at: startedAt,
+      filters: { exclude_static: true },
+    };
+    const fullStopped = {
+      ...live,
+      status: "stopped",
+      stopped_at: "2026-05-12T20:01:00Z",
+      requests: [
+        recordedSelectionRequest("StepOne"),
+        { ...recordedSelectionRequest("StepTwo"), seq: 2 },
+      ],
+    };
+
+    // 1) No selection -> stopping auto-selects newly stopped session and fetches details when summary returned
+    apiMock.listRecordings.mockResolvedValue({ sessions: [existing] });
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: ":8081",
+      active: { id: live.id, name: live.name, status: "recording", request_count: 2, started_at: startedAt },
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.getRecording
+      .mockResolvedValueOnce({ ...live, requests: [recordedSelectionRequest("StepOne")] })
+      .mockResolvedValueOnce(fullStopped);
+    apiMock.stopRecording.mockResolvedValueOnce({ ...live, status: "stopped" });
+
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await flushPromises();
+
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: ":8081",
+      active: null,
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.listRecordings.mockResolvedValue({ sessions: [fullStopped, existing] });
+
+    const stopBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Stop recording",
+    )!;
+    await act(async () => {
+      stopBtn.click();
+    });
+    await flushPromises();
+
+    expect(apiMock.getRecording).toHaveBeenCalledWith("rec-new", { includeRequests: true });
+    expect(container.querySelector(".rec-detail-section")?.textContent).toContain("Request detail: Fresh Capture");
+    expect(container.querySelector(".rec-detail-section")?.textContent).toContain("StepTwo");
+
+    // 2) Manual selection of another session is NOT overridden when stopping active recording
+    apiMock.listRecordings.mockResolvedValue({ sessions: [existing] });
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: ":8081",
+      active: { id: "rec-second", name: "Second Capture", status: "recording", request_count: 1, started_at: startedAt },
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.getRecording.mockResolvedValue({
+      id: "rec-second",
+      name: "Second Capture",
+      status: "recording",
+      request_count: 1,
+      started_at: startedAt,
+      requests: [recordedSelectionRequest("SecondStep")],
+      filters: { exclude_static: true },
+    });
+    apiMock.stopRecording.mockResolvedValueOnce({
+      id: "rec-second",
+      name: "Second Capture",
+      status: "stopped",
+      request_count: 1,
+      started_at: startedAt,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("SecondStep")],
+    });
+
+    await act(async () => {
+      root.render(<RecordingStudio key="keep-manual-selection" />);
+    });
+    await flushPromises();
+
+    await clickRecordingControl("Select recording session Existing Capture");
+    expect(container.querySelector(".rec-detail-section")?.textContent).toContain("Request detail: Existing Capture");
+
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: ":8081",
+      active: null,
+      browser: { availability: { available: true }, active: null },
+    });
+    const stopSecond = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Stop recording",
+    )!;
+    await act(async () => {
+      stopSecond.click();
+    });
+    await flushPromises();
+
+    expect(container.querySelector(".rec-detail-section")?.textContent).toContain("Request detail: Existing Capture");
+    expect(container.querySelector(".rec-detail-section")?.textContent).not.toContain("Request detail: Second Capture");
+
+    // 3) Stopping when selectedSession.id === activeSession.id refreshes/selects stopped session without toggling selection off
+    const samePrior = {
+      id: "rec-same",
+      name: "Same Capture",
+      status: "stopped",
+      request_count: 1,
+      started_at: startedAt,
+      requests: [recordedSelectionRequest("PriorStep")],
+      filters: { exclude_static: true },
+    };
+    const sameStoppedSummary = {
+      id: "rec-same",
+      name: "Same Capture",
+      status: "stopped",
+      request_count: 2,
+      started_at: startedAt,
+      stopped_at: "2026-05-12T20:02:00Z",
+      filters: { exclude_static: true },
+    };
+    const sameStoppedFull = {
+      ...sameStoppedSummary,
+      requests: [
+        recordedSelectionRequest("PriorStep"),
+        { ...recordedSelectionRequest("StoppedLatestStep"), seq: 2 },
+      ],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [samePrior] });
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: ":8081",
+      active: { id: "rec-same", name: "Same Capture", status: "recording", request_count: 2, started_at: startedAt },
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.getRecording
+      .mockResolvedValueOnce({ ...sameStoppedSummary, status: "recording", requests: [recordedSelectionRequest("PriorStep")] })
+      .mockResolvedValueOnce(sameStoppedFull);
+    apiMock.stopRecording.mockResolvedValueOnce(sameStoppedSummary);
+
+    await act(async () => {
+      root.render(<RecordingStudio key="reselect-same-id" />);
+    });
+    await flushPromises();
+
+    await clickRecordingControl("Select recording session Same Capture");
+    expect(container.querySelector(".rec-detail-section")?.textContent).toContain("Request detail: Same Capture");
+
+    apiMock.getRecorderStatus.mockResolvedValue({
+      proxy_addr: ":8081",
+      active: null,
+      browser: { availability: { available: true }, active: null },
+    });
+    apiMock.listRecordings.mockResolvedValue({ sessions: [sameStoppedFull] });
+
+    const stopSame = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Stop recording",
+    )!;
+    await act(async () => {
+      stopSame.click();
+    });
+    await flushPromises();
+
+    expect(apiMock.getRecording).toHaveBeenCalledWith("rec-same", { includeRequests: true });
+    expect(container.querySelector(".rec-detail-section")?.textContent).toContain("Request detail: Same Capture");
+    expect(container.querySelector(".rec-detail-section")?.textContent).toContain("StoppedLatestStep");
+  });
+
+  it("disables Convert to script for 0-request proxy sessions and renders deduplicated session warnings", async () => {
+    const emptySession = {
+      id: "rec-empty",
+      name: "Empty Capture",
+      status: "stopped",
+      started_at: "2026-05-12T20:05:00Z",
+      request_count: 0,
+      requests: [],
+      warnings: [
+        "Request cap reached",
+        "Request cap reached",
+        'Transaction "Login" closed automatically',
+        "Third warning",
+        "Fourth warning",
+      ],
+      filters: { exclude_static: true },
+    };
+    const populatedSession = {
+      ...recordingSelectionFixture("Populated Capture"),
+      id: "rec-populated",
+      started_at: "2026-05-12T20:00:00Z",
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [emptySession, populatedSession] });
+    apiMock.getRecording.mockResolvedValue(emptySession);
+
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await flushPromises();
+
+    const cards = Array.from(container.querySelectorAll(".rec-session-card"));
+    const emptyCard = cards.find((c) => c.textContent?.includes("Empty Capture"))!;
+    const populatedCard = cards.find((c) => c.textContent?.includes("Populated Capture"))!;
+
+    const emptyConvert = Array.from(emptyCard.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Convert to script",
+    ) as HTMLButtonElement;
+    const populatedConvert = Array.from(populatedCard.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Convert to script",
+    ) as HTMLButtonElement;
+    expect(emptyConvert.disabled).toBe(true);
+    expect(populatedConvert.disabled).toBe(false);
+
+    // Card shows deduplicated concise warnings (3 + "+1 more warning")
+    const cardWarnings = Array.from(emptyCard.querySelectorAll(".rec-session-warnings li")).map((li) => li.textContent);
+    expect(cardWarnings).toEqual([
+      "Request cap reached",
+      'Transaction "Login" closed automatically',
+      "Third warning",
+      "+1 more warning",
+    ]);
+
+    // Selecting session shows full deduplicated warnings in detail panel
+    await clickRecordingControl("Select recording session Empty Capture");
+    const detailWarnings = Array.from(
+      container.querySelectorAll('.rec-detail-section [aria-label="Selected session warnings"] li'),
+    ).map((li) => li.textContent);
+    expect(detailWarnings).toEqual([
+      "Request cap reached",
+      'Transaction "Login" closed automatically',
+      "Third warning",
+      "Fourth warning",
+    ]);
   });
 
 });

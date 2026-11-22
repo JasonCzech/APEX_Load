@@ -190,7 +190,13 @@ describe('DeviceCapturePanel', () => {
 
     await act(async () => button('Start device capture').click())
     expect(agent.start).toHaveBeenCalledWith({ name: 'Device capture', address: '192.168.1.20', include_hosts: [] })
+    expect(container.textContent).not.toContain('abcd-efgh-jkmn-pqrs')
+    expect(container.querySelector('[data-testid="device-capture-password"]')?.textContent).toContain('••••••••')
+    expect(button('Show password').getAttribute('aria-pressed')).toBe('false')
+    expect(container.querySelector('[data-testid="device-capture-android-note"]')?.textContent).toContain('network_security_config')
+    await act(async () => button('Show password').click())
     expect(container.textContent).toContain('abcd-efgh-jkmn-pqrs')
+    expect(button('Hide password').getAttribute('aria-pressed')).toBe('true')
     expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:qr')
     expect(container.querySelector('[data-testid="device-capture-count"]')?.textContent)
       .toBe('3 requests recorded from the device (latest: acme.my.salesforce.com); 2 left out by the host filter (latest: apple.com)')
@@ -544,5 +550,62 @@ describe('DeviceCapturePanel', () => {
     } finally {
       observer.disconnect()
     }
+  })
+
+  it('masks device password by default, copies raw secret when hidden, toggles reveal, and resets on session/password/stop change', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture() })
+    await act(async () => root.render(
+      <DeviceCapturePanel connection={connection} projectId="p1" commitGenericImportBatch={vi.fn()} />,
+    ))
+
+    // Hidden by default, Copy still copies raw password
+    expect(container.textContent).not.toContain('abcd-efgh-jkmn-pqrs')
+    expect(container.querySelector('[data-testid="device-capture-password"]')?.textContent).toContain('••••••••')
+    expect(button('Show password').getAttribute('aria-pressed')).toBe('false')
+    await act(async () => button('Copy').click())
+    expect(writeText).toHaveBeenCalledWith('abcd-efgh-jkmn-pqrs')
+
+    // Reveal stays open across same-session count polls
+    await act(async () => button('Show password').click())
+    expect(container.textContent).toContain('abcd-efgh-jkmn-pqrs')
+    expect(button('Hide password').getAttribute('aria-pressed')).toBe('true')
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture({ request_count: 6 }) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(container.textContent).toContain('abcd-efgh-jkmn-pqrs')
+
+    // Password change resets reveal to hidden
+    agent.getState.mockResolvedValue({
+      interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+      capture: capture({ session_id: 'cap-2', password: 'next-device-secret' }),
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(container.textContent).not.toContain('next-device-secret')
+    expect(button('Show password').getAttribute('aria-pressed')).toBe('false')
+
+    // Reveal again, then stop + restart resets reveal
+    await act(async () => button('Show password').click())
+    expect(container.textContent).toContain('next-device-secret')
+    agent.stop.mockResolvedValue({ capture: capture({ session_id: 'cap-2', status: 'stopped', password: '' }) })
+    await act(async () => button('Stop capture').click())
+    agent.start.mockResolvedValue({ capture: capture({ session_id: 'cap-3', password: 'third-device-secret' }) })
+    await act(async () => button('Start device capture').click())
+    expect(container.textContent).not.toContain('third-device-secret')
+    expect(button('Show password').getAttribute('aria-pressed')).toBe('false')
+
+    // Empty password omits Password row, Show password, and Copy controls
+    agent.getState.mockResolvedValue({
+      interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+      capture: capture({ session_id: 'cap-4', password: '' }),
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(container.querySelector('[data-testid="device-capture-password"]')).toBeNull()
+    expect(button('Show password')).toBeUndefined()
+    expect(button('Copy')).toBeUndefined()
   })
 })

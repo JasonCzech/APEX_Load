@@ -85,6 +85,7 @@ import {
   DEFAULT_MACOS_NETWORK_SERVICE,
   buildMacOSRestoreProxyCommand,
   buildMacOSStartProxyCommand,
+  buildMacOSStartProxyCommandPreview,
   buildWindowsRestoreProxyCommand,
   buildWindowsStartProxyCommand,
   recorderProxyHost,
@@ -195,6 +196,58 @@ function recordingLooksSalesforce(session: RecordingSession): boolean {
     "mulesoft",
     "anypoint",
   ].some((signal) => text.includes(signal));
+}
+
+const PROXY_SETUP_STORAGE_KEY = "apexload.recording.proxySetupOpen";
+
+function readProxySetupPreference(): boolean | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const value = window.localStorage.getItem(PROXY_SETUP_STORAGE_KEY);
+    if (value === "open" || value === "true") return true;
+    if (value === "collapsed" || value === "false") return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeProxySetupPreference(open: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      PROXY_SETUP_STORAGE_KEY,
+      open ? "open" : "collapsed",
+    );
+  } catch {
+    // Storage unavailable (private mode or disabled); keep in-memory state.
+  }
+}
+
+function isWindowsClientOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const uaDataPlatform = (
+    navigator as Navigator & { userAgentData?: { platform?: string } }
+  ).userAgentData?.platform;
+  if (typeof uaDataPlatform === "string" && uaDataPlatform.trim()) {
+    return /\bwin/i.test(uaDataPlatform);
+  }
+  return /\bwin/i.test(
+    `${navigator.userAgent || ""} ${navigator.platform || ""}`,
+  );
+}
+
+function uniqueSessionWarnings(warnings?: string[]): string[] {
+  if (!warnings?.length) return [];
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const warning of warnings) {
+    const trimmed = warning.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    unique.push(trimmed);
+  }
+  return unique;
 }
 
 function mergeRecordingSession(
@@ -701,6 +754,7 @@ export default function RecordingStudio({
   >("macos");
   const [proxyAddr, setProxyAddr] = useState("");
   const [proxyAuthToken, setProxyAuthToken] = useState("");
+  const [proxyPasswordRevealed, setProxyPasswordRevealed] = useState(false);
   const [caCertPath, setCaCertPath] = useState("");
   const [proxyAvailability, setProxyAvailability] =
     useState<RecorderProxyAvailability | null>(null);
@@ -749,6 +803,8 @@ export default function RecordingStudio({
     selectedSession, selectedRequest, requestDraft, setRequestDraft,
     selectSession, selectRequest, clearSelection, beginRequestUpdate, acceptRequestUpdate, isRequestUpdateCurrent, isRequestUpdating, finishRequestUpdate,
   } = useRecordingRequestSelection(JSON.stringify([activeProject?.id, api.browserRecorderRequestScope]));
+  const selectedSessionRef = useRef(selectedSession);
+  selectedSessionRef.current = selectedSession;
   const requestTableRef = useRef<HTMLDivElement | null>(null);
   const selectedRequests = selectedSession?.requests || [];
   const virtualizeSelectedRequests = selectedRequests.length > 100;
@@ -767,6 +823,11 @@ export default function RecordingStudio({
     ? Math.max(0, selectedRequestVirtualizer.getTotalSize() - selectedRequestVirtualRows[selectedRequestVirtualRows.length - 1].end)
     : 0;
   const [showSetup, setShowSetup] = useState(false);
+  const proxySetupInitializedRef = useRef(false);
+  const proxySetupUserToggledRef = useRef(false);
+  useEffect(() => {
+    setProxyPasswordRevealed(false);
+  }, [proxyAuthToken]);
   const [parameterizeInputs, setParameterizeInputs] = useState(false);
   const [browserAvailability, setBrowserAvailability] =
     useState<BrowserRecorderAvailability | null>(null);
@@ -1564,7 +1625,19 @@ export default function RecordingStudio({
         ]);
         if (!isCurrentScope()) return;
         const recorderStatus = statusRes as RecorderStatus;
-        setSessions(listRes.sessions || []);
+        const loadedSessions = listRes.sessions || [];
+        setSessions(loadedSessions);
+        if (!proxySetupInitializedRef.current) {
+          proxySetupInitializedRef.current = true;
+          if (!proxySetupUserToggledRef.current) {
+            const remembered = readProxySetupPreference();
+            if (remembered !== null) {
+              setShowSetup(remembered);
+            } else if (loadedSessions.length === 0) {
+              setShowSetup(true);
+            }
+          }
+        }
         setBrowserSessions(browserListRes.sessions || []);
         setProxyAddr(recorderStatus.proxy_addr || "");
         setProxyAuthToken(recorderStatus.proxy_auth_token || "");
@@ -1730,6 +1803,7 @@ export default function RecordingStudio({
       setRecorderStatusFailed(false);
       setProxyAddr("");
       setProxyAuthToken("");
+      setProxyPasswordRevealed(false);
       setCaCertPath("");
       setProxyAvailability(null);
       setLocalClient(null);
@@ -2196,10 +2270,12 @@ export default function RecordingStudio({
 
   const handleStop = async () => {
     if (!activeSession) return;
+    const stoppingSession = activeSession;
+    const stoppedId = stoppingSession.id;
     try {
-      const stopped = await api.stopRecording(activeSession.id);
+      const stopped = await api.stopRecording(stoppedId);
       if (!isCurrentProject()) return;
-      const blocked = activeSession.rejected_requests ?? 0;
+      const blocked = stoppingSession.rejected_requests ?? 0;
       // Transactions still open at the stop end there.
       const autoClosed = (stopped?.markers ?? [])
         .filter((marker) => marker.auto && marker.kind === "transaction_end")
@@ -2209,9 +2285,17 @@ export default function RecordingStudio({
           ? `${autoClosed.slice(0, 3).join(", ")} and ${autoClosed.length - 3} more`
           : autoClosed.join(", ");
       showFeedback(
-        `Recording stopped — ${activeSession.request_count ?? activeSession.requests?.length ?? 0} requests captured${blocked > 0 ? `, ${blocked} blocked (private address)` : ""}${ended ? `. Ended ${ended}, still open at the stop` : ""}`,
+        `Recording stopped — ${stoppingSession.request_count ?? stoppingSession.requests?.length ?? 0} requests captured${blocked > 0 ? `, ${blocked} blocked (private address)` : ""}${ended ? `. Ended ${ended}, still open at the stop` : ""}`,
       );
       setActiveSession(null);
+      const stoppedSession = stopped ?? stoppingSession;
+      const currentSelection = selectedSessionRef.current;
+      if (!currentSelection || currentSelection.id === stoppedId) {
+        if (currentSelection?.id === stoppedId) {
+          clearSelection(stoppedId);
+        }
+        void handleSelectSession(stoppedSession);
+      }
       void refresh();
     } catch (e: any) {
       if (isCurrentProject()) showFeedback(e.message, "error");
@@ -5352,7 +5436,14 @@ export default function RecordingStudio({
               className="rec-setup-toggle"
               aria-expanded={showSetup}
               aria-controls="recording-proxy-setup-steps"
-              onClick={() => setShowSetup(!showSetup)}
+              onClick={() => {
+                proxySetupUserToggledRef.current = true;
+                setShowSetup((prev) => {
+                  const next = !prev;
+                  writeProxySetupPreference(next);
+                  return next;
+                });
+              }}
             >
               <div className="rec-proxy-header">
                 <svg
@@ -5536,8 +5627,30 @@ export default function RecordingStudio({
                       <div className="rec-step-note">
                         When the browser requests proxy credentials, use
                         username <code>apexload</code> and password{" "}
-                        <code>{proxyAuthToken}</code>. This per-launch password
-                        changes whenever APEX Load restarts.{" "}
+                        <code data-testid="proxy-auth-password">
+                          {proxyPasswordRevealed ? (
+                            proxyAuthToken
+                          ) : (
+                            <>
+                              <span aria-hidden="true">••••••••</span>
+                              <span className="sr-only">Proxy password hidden</span>
+                            </>
+                          )}
+                        </code>
+                        . This per-launch password changes whenever APEX Load
+                        restarts.{" "}
+                        <button
+                          className="rec-inline-action"
+                          type="button"
+                          aria-pressed={proxyPasswordRevealed}
+                          onClick={() =>
+                            setProxyPasswordRevealed((revealed) => !revealed)
+                          }
+                        >
+                          {proxyPasswordRevealed
+                            ? "Hide password"
+                            : "Show password"}
+                        </button>{" "}
                         <button
                           className="rec-inline-action"
                           type="button"
@@ -5640,14 +5753,34 @@ export default function RecordingStudio({
                             >
                               Copy restore proxy command
                             </button>
-                            <button
-                              className="rec-download-alt"
-                              type="button"
-                              onClick={handleOpenMacOSNetworkSettings}
-                            >
-                              Open network settings
-                            </button>
+                            {isDesktopSurface() ? (
+                              <button
+                                className="rec-download-alt"
+                                type="button"
+                                onClick={handleOpenMacOSNetworkSettings}
+                              >
+                                Open network settings
+                              </button>
+                            ) : (
+                              <span className="rec-hint">
+                                Open System Settings &gt; Network manually on this
+                                device.
+                              </span>
+                            )}
                           </div>
+                          <details className="rec-script-preview">
+                            <summary>Preview terminal script</summary>
+                            <pre>
+                              <code>
+                                {buildMacOSStartProxyCommandPreview(
+                                  proxyPort,
+                                  macOSNetworkService,
+                                  proxyHost,
+                                  Boolean(proxyAuthToken.trim()),
+                                )}
+                              </code>
+                            </pre>
+                          </details>
                         </div>
                       ) : (
                         <div className="rec-proxy-platform">
@@ -5673,14 +5806,32 @@ export default function RecordingStudio({
                             >
                               Copy Windows restore command
                             </button>
-                            <button
-                              className="rec-download-alt"
-                              type="button"
-                              onClick={handleOpenWindowsProxySettings}
-                            >
-                              Open Windows proxy settings
-                            </button>
+                            {isDesktopSurface() ? (
+                              <button
+                                className="rec-download-alt"
+                                type="button"
+                                onClick={handleOpenWindowsProxySettings}
+                              >
+                                Open Windows proxy settings
+                              </button>
+                            ) : (
+                              <span className="rec-hint">
+                                Open Windows Settings &gt; Network &amp;
+                                internet &gt; Proxy manually on this device.
+                              </span>
+                            )}
                           </div>
+                          <details className="rec-script-preview">
+                            <summary>Preview terminal script</summary>
+                            <pre>
+                              <code>
+                                {buildWindowsStartProxyCommand(
+                                  proxyPort,
+                                  proxyHost,
+                                )}
+                              </code>
+                            </pre>
+                          </details>
                         </div>
                       )}
                     </div>
@@ -5851,6 +6002,25 @@ export default function RecordingStudio({
                     allow private targets for the recording proxy.
                   </div>
                 )}
+                {(() => {
+                  const activeWarnings = uniqueSessionWarnings(
+                    activeSession.warnings,
+                  );
+                  return (
+                    activeWarnings.length > 0 && (
+                      <ul
+                        className="rec-session-warnings"
+                        aria-label="Active session warnings"
+                      >
+                        {activeWarnings.map((warning) => (
+                          <li key={warning} className="rec-session-warning">
+                            {warning}
+                          </li>
+                        ))}
+                      </ul>
+                    )
+                  );
+                })()}
                 {proxyQuiet && (activeSession.rejected_requests ?? 0) === 0 && (
                   <div className="rec-feedback" role="status" data-testid="recording-proxy-quiet">
                     No requests yet. Check that your browser sends its traffic
@@ -5858,7 +6028,10 @@ export default function RecordingStudio({
                     <button
                       type="button"
                       className="rec-inline-action"
-                      onClick={() => setShowSetup(true)}
+                      onClick={() => {
+                        proxySetupUserToggledRef.current = true;
+                        setShowSetup(true);
+                      }}
                     >
                       Show proxy setup
                     </button>
@@ -5876,20 +6049,29 @@ export default function RecordingStudio({
 
                 {/* Live request feed */}
                 {activeSession.requests &&
-                  activeSession.requests.length > 0 && (
-                    <div className="rec-live-feed">
-                      <div className="rec-feed-header">
-                        <span>Live requests</span>
-                        <span className="rec-feed-count">
-                          {activeSession.request_count ??
-                            activeSession.requests.length}
-                        </span>
-                      </div>
-                      <div className="rec-feed-list">
-                        {[...activeSession.requests]
-                          .reverse()
-                          .slice(0, 20)
-                          .map((req) => (
+                  activeSession.requests.length > 0 && (() => {
+                    const totalLiveCount =
+                      activeSession.request_count ??
+                      activeSession.requests.length;
+                    const visibleLiveRequests = [...activeSession.requests]
+                      .reverse()
+                      .slice(0, 20);
+                    return (
+                      <div className="rec-live-feed">
+                        <div className="rec-feed-header">
+                          <span>Live requests</span>
+                          <span className="rec-feed-count">
+                            {totalLiveCount}
+                          </span>
+                        </div>
+                        {(totalLiveCount > 20 ||
+                          activeSession.requests.length > 20) && (
+                          <div className="rec-feed-cap-note">
+                            Showing latest 20 of {totalLiveCount} requests
+                          </div>
+                        )}
+                        <div className="rec-feed-list">
+                          {visibleLiveRequests.map((req) => (
                             <div key={req.seq} className="rec-feed-item">
                               <span
                                 className={`rec-method ${req.method.toLowerCase()}`}
@@ -5909,9 +6091,10 @@ export default function RecordingStudio({
                               </span>
                             </div>
                           ))}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                 <button
                   className="btn btn-secondary rec-stop-btn"
@@ -5935,20 +6118,38 @@ export default function RecordingStudio({
                     ? "Resume recording"
                     : "Pause recording"}
                 </button>
-                <button
-                  className="btn btn-secondary rec-stop-btn"
-                  type="button"
-                  onClick={() => handleCopyMacOSProxyCommand("restore")}
-                >
-                  Copy restore proxy command
-                </button>
-                <button
-                  className="btn btn-secondary rec-stop-btn"
-                  type="button"
-                  onClick={() => handleCopyWindowsProxyCommand("restore")}
-                >
-                  Copy Windows restore command
-                </button>
+                {(() => {
+                  const windowsPrimary = isWindowsClientOS();
+                  const macRestoreButton = (
+                    <button
+                      className="btn btn-secondary rec-stop-btn"
+                      type="button"
+                      onClick={() => handleCopyMacOSProxyCommand("restore")}
+                    >
+                      Copy restore proxy command
+                    </button>
+                  );
+                  const windowsRestoreButton = (
+                    <button
+                      className="btn btn-secondary rec-stop-btn"
+                      type="button"
+                      onClick={() => handleCopyWindowsProxyCommand("restore")}
+                    >
+                      Copy Windows restore command
+                    </button>
+                  );
+                  return (
+                    <>
+                      {windowsPrimary ? windowsRestoreButton : macRestoreButton}
+                      <details className="rec-other-os">
+                        <summary>Other OS</summary>
+                        <div className="rec-other-os-actions">
+                          {windowsPrimary ? macRestoreButton : windowsRestoreButton}
+                        </div>
+                      </details>
+                    </>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -6095,7 +6296,15 @@ export default function RecordingStudio({
                     </button>
                   </div>
                 </div>
-              ) : (
+              ) : (() => {
+                const sessionRequestCount =
+                  recording.session.request_count ??
+                  recording.session.requests?.length ??
+                  0;
+                const sessionWarnings = uniqueSessionWarnings(
+                  recording.session.warnings,
+                );
+                return (
                 <div
                   key={`proxy:${recording.session.id}`}
                   className={`rec-session-card ${selectedSession?.id === recording.session.id ? "selected" : ""}`}
@@ -6115,9 +6324,7 @@ export default function RecordingStudio({
                     </span>
                     <span className="rec-session-meta">
                       <span>
-                        {recording.session.request_count ??
-                          recording.session.requests?.length ??
-                          0}{" "}
+                        {sessionRequestCount}{" "}
                         requests
                       </span>
                       <span>{recording.session.base_url || "No base URL"}</span>
@@ -6132,6 +6339,26 @@ export default function RecordingStudio({
                       </span>
                     </span>
                   </button>
+                  {sessionWarnings.length > 0 && (
+                    <ul
+                      className="rec-session-warnings"
+                      aria-label="Session warnings"
+                    >
+                      {sessionWarnings.slice(0, 3).map((warning) => (
+                        <li key={warning} className="rec-session-warning">
+                          {warning}
+                        </li>
+                      ))}
+                      {sessionWarnings.length > 3 && (
+                        <li className="rec-session-warning rec-session-warning-more">
+                          +{sessionWarnings.length - 3} more{" "}
+                          {sessionWarnings.length - 3 === 1
+                            ? "warning"
+                            : "warnings"}
+                        </li>
+                      )}
+                    </ul>
+                  )}
                   <div className="rec-session-actions">
                     <button
                       type="button"
@@ -6141,10 +6368,16 @@ export default function RecordingStudio({
                         handleConvert(recording.session);
                       }}
                       disabled={
+                        sessionRequestCount === 0 ||
                         converting ||
                         convertedSaveInProgress ||
                         convertedCredentialActionInProgress ||
                         convertedParameterizationApplying
+                      }
+                      title={
+                        sessionRequestCount === 0
+                          ? "Record at least 1 request before converting"
+                          : undefined
                       }
                     >
                       {converting ? "Converting…" : "Convert to script"}
@@ -6191,14 +6424,19 @@ export default function RecordingStudio({
                     </button>
                   </div>
                 </div>
-              ),
+                );
+              })(),
             )}
           </div>
         </div>
       )}
 
       {/* Selected session detail */}
-      {selectedSession && (
+      {selectedSession && (() => {
+        const selectedSessionWarnings = uniqueSessionWarnings(
+          selectedSession.warnings,
+        );
+        return (
         <div className="rec-detail-section">
           <h3 className="rec-section-title">
             Request detail: {selectedSession.name}
@@ -6209,6 +6447,18 @@ export default function RecordingStudio({
               requests
             </span>
           </h3>
+          {selectedSessionWarnings.length > 0 && (
+            <ul
+              className="rec-session-warnings"
+              aria-label="Selected session warnings"
+            >
+              {selectedSessionWarnings.map((warning) => (
+                <li key={warning} className="rec-session-warning">
+                  {warning}
+                </li>
+              ))}
+            </ul>
+          )}
           <div ref={requestTableRef} className="rec-detail-table-wrap">
             <table className="rec-detail-table" aria-label="Captured HTTP requests">
               <thead>
@@ -6410,7 +6660,8 @@ export default function RecordingStudio({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Convert Result */}
       {convertResult && convertedScript && (

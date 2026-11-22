@@ -71,6 +71,7 @@ export type RecorderSession = {
   // transactions still open.
   markers?: RecorderMarker[]
   open_transactions?: string[]
+  warnings?: string[]
   filters: {
     exclude_static: boolean
     exclude_hosts?: string[]

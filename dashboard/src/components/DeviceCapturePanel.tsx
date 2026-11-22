@@ -99,6 +99,7 @@ export default function DeviceCapturePanel({
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ text: string; tone: 'error' | 'success' } | null>(null)
   const [qrURL, setQrURL] = useState('')
+  const [passwordRevealed, setPasswordRevealed] = useState(false)
   const [preview, setPreview] = useState<RecorderImportResult | null>(null)
   const [saved, setSaved] = useState<StoredScript[] | null>(null)
   // A running capture's last refresh failed: the agent may have stopped.
@@ -162,6 +163,11 @@ export default function DeviceCapturePanel({
   }, [refresh])
 
   const recording = capture?.status === 'recording' || capture?.status === 'paused'
+  const captureSessionId = capture?.session_id
+  const capturePassword = capture?.password
+  useEffect(() => {
+    setPasswordRevealed(false)
+  }, [captureSessionId, capturePassword, recording])
   const deviceCountSummary = recording && capture ? formatDeviceCaptureCountSummary(capture) : ''
   const [announcedDeviceStatus, setAnnouncedDeviceStatus] = useState('')
   const lastAnnouncedDeviceStatusRef = useRef('')
@@ -234,6 +240,7 @@ export default function DeviceCapturePanel({
       ...(outgoingRecordingProfile ? { recording_profile: outgoingRecordingProfile } : {}),
     })
     if (scopeRef.current !== startedScope) return
+    setPasswordRevealed(false)
     setCapture(res.capture)
     setPreview(null)
     setSaved(null)
@@ -242,6 +249,7 @@ export default function DeviceCapturePanel({
 
   const stop = () => run(async () => {
     const res = await api.stop()
+    setPasswordRevealed(false)
     setCapture(res.capture)
     setMessage({ text: 'Capture stopped. On the device, set Configure Proxy back to Off.', tone: 'success' })
   }, 'The device capture did not stop')
@@ -466,11 +474,32 @@ export default function DeviceCapturePanel({
               <dt>Server</dt><dd><code>{capture.host}</code></dd>
               <dt>Port</dt><dd><code>{capture.port}</code></dd>
               <dt>Username</dt><dd><code>{capture.username}</code></dd>
-              <dt>Password</dt>
-              <dd>
-                <code>{capture.password}</code>{' '}
-                <button type="button" className="rec-inline-action" onClick={() => void copy(capture.password)}>Copy</button>
-              </dd>
+              {capture.password && (
+                <>
+                  <dt>Password</dt>
+                  <dd>
+                    <code data-testid="device-capture-password">
+                      {passwordRevealed ? (
+                        capture.password
+                      ) : (
+                        <>
+                          <span aria-hidden="true">••••••••</span>
+                          <span className="sr-only">Device proxy password hidden</span>
+                        </>
+                      )}
+                    </code>{' '}
+                    <button
+                      type="button"
+                      className="rec-inline-action"
+                      aria-pressed={passwordRevealed}
+                      onClick={() => setPasswordRevealed(revealed => !revealed)}
+                    >
+                      {passwordRevealed ? 'Hide password' : 'Show password'}
+                    </button>{' '}
+                    <button type="button" className="rec-inline-action" onClick={() => void copy(capture.password)}>Copy</button>
+                  </dd>
+                </>
+              )}
             </dl>
           </div>
           <ol className="rec-device-steps">
@@ -480,6 +509,10 @@ export default function DeviceCapturePanel({
             <li>Open <strong>Settings › Wi-Fi</strong>, tap <strong>ⓘ</strong> beside the network, then <strong>Configure Proxy › Manual</strong>: the server and port above, <strong>Authentication</strong> on, and the username and password above.</li>
             <li>Open the app and use it. Name each step below as you perform it.</li>
           </ol>
+          <p className="rec-hint rec-device-android-note" data-testid="device-capture-android-note">
+            <strong>Android 7+:</strong> User-installed CA certificates only apply to browsers and apps whose{' '}
+            <code>network_security_config</code> explicitly trusts user certificates; release apps using Android&apos;s default system-only trust reject user CAs.
+          </p>
           {agentSilent && (
             <p className="rec-feedback error" role="alert">
               The Recording Agent stopped answering; these counts may be out of date. Check that the agent is still running.

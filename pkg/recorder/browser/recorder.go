@@ -2772,6 +2772,39 @@ func policeHARFlushUntil(path string, limit int64, flush func() error, abort fun
 	}
 }
 
+// hidePickOverlayBeforeScreenshot clears any active Assert-pick highlight box
+// on every frame of page before capturing a thumbnail, bounded so a hung frame
+// cannot stall screenshot capture past maxBrowserOperationDuration.
+func hidePickOverlayBeforeScreenshot(page playwright.Page, deadline time.Time) {
+	if page == nil {
+		return
+	}
+	frames := page.Frames()
+	if len(frames) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, frame := range frames {
+		if frame == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(f playwright.Frame) {
+			defer wg.Done()
+			_, _ = f.Evaluate(`() => { if (window.__apexloadRecorderHidePickOverlay) window.__apexloadRecorderHidePickOverlay(); }`)
+		}(frame)
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(durationUntil(deadline, maxBrowserOperationDuration/4)):
+	}
+}
+
 // captureThumbnailAsync screenshots the page and attaches a size-capped JPEG
 // thumbnail to the step out-of-band so capture is never blocked. Tracked by a
 // WaitGroup so Stop can drain in-flight screenshots before the session becomes
@@ -2804,11 +2837,17 @@ func (r *Recorder) captureThumbnailAsync(page playwright.Page, seq int) {
 	go func() {
 		defer r.thumbWG.Done()
 		defer func() { <-r.thumbnailSlots }()
+		deadline := time.Now().Add(maxBrowserOperationDuration)
+		hidePickOverlayBeforeScreenshot(page, deadline)
+		remaining := durationUntil(deadline, maxBrowserOperationDuration)
+		if remaining < 500*time.Millisecond {
+			remaining = 500 * time.Millisecond
+		}
 		raw, err := page.Screenshot(playwright.PageScreenshotOptions{
 			Type:    playwright.ScreenshotTypeJpeg,
 			Quality: playwright.Int(45),
 			Scale:   playwright.ScreenshotScaleCss,
-			Timeout: playwright.Float(float64(maxBrowserOperationDuration / time.Millisecond)),
+			Timeout: playwright.Float(float64(remaining / time.Millisecond)),
 		})
 		if err != nil || len(raw) == 0 || len(raw) > maxBrowserThumbnailRawBytes {
 			return

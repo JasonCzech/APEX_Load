@@ -1941,3 +1941,73 @@
 .rec-device-review > .btn {
   align-self: flex-start;
 }
+
+.rec-device-android-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.rec-script-preview {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rec-script-preview summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.rec-script-preview pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  max-height: 240px;
+  overflow: auto;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.rec-other-os {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rec-other-os summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.rec-other-os-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rec-feed-cap-note {
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--bg-hover);
+  border-bottom: 1px solid var(--border);
+}
+
+.rec-session-warnings {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--warning-text);
+}
+
+.rec-session-warning-more {
+  color: var(--text-muted);
+}
