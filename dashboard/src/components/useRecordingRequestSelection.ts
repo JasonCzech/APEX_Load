@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react'
 import type { RecorderRequestRecord as RecordedRequest, RecorderSession as RecordingSession } from '../hooks/api/useRecorderApi'
 
 type RequestDraft = Pick<Required<RecordedRequest>, 'step_name' | 'transaction_name' | 'note' | 'think_time_ms' | 'excluded'>
@@ -22,7 +22,11 @@ export interface RecordingRequestUpdate {
 
 // Selection and edits have separate generations: a completed request may update
 // its session cache without owning either the current selection or newer typing.
-export function useRecordingRequestSelection(scopeKey: string) {
+export function useRecordingRequestSelection(
+  scopeKey: string,
+  options?: { hostRef?: { readonly current: Element | null } },
+) {
+  const hostRef = options?.hostRef
   const scope = useRef({ key: scopeKey })
   if (scope.current.key !== scopeKey) scope.current = { key: scopeKey }
   const [state, setState] = useState({
@@ -45,13 +49,27 @@ export function useRecordingRequestSelection(scopeKey: string) {
     if (sessionId && previous.session?.id !== sessionId) return
     publish({ scope: scope.current, session: null, request: null, draft: draftFor(null), selection: previous.selection + 1, edit: previous.edit + 1, excludedEdit: previous.excludedEdit + 1 })
   }, [publish])
-  useLayoutEffect(clearSelection, [scopeKey, clearSelection])
+  const previousScopeKeyRef = useRef(scopeKey)
   useLayoutEffect(() => {
+    if (previousScopeKeyRef.current === scopeKey) return
+    previousScopeKeyRef.current = scopeKey
+    clearSelection()
+  }, [scopeKey, clearSelection])
+  useEffect(() => {
     mounted.current = true
     const latest = latestUpdates.current
     const pending = pendingUpdates.current
-    return () => { mounted.current = false; latest.clear(); pending.clear() }
-  }, [])
+    const hostNode = hostRef?.current ?? null
+    const wasConnected = Boolean(hostNode?.isConnected)
+    return () => {
+      // React 18 Suspense detaches passive effects while keeping the DOM subtree connected offscreen;
+      // preserve in-flight serialization and detail fetches until genuine unmount (or in detached tests).
+      if (wasConnected && hostNode?.isConnected) return
+      mounted.current = false
+      latest.clear()
+      pending.clear()
+    }
+  }, [hostRef])
 
   const selectSession = async (session: RecordingSession, load: (id: string) => Promise<RecordingSession>) => {
     const previous = current.current

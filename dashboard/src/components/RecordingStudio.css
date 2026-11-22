@@ -2206,7 +2206,8 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px 16px;
-  background: var(--bg-card);
+  /* Layer the translucent card surface over --bg-primary so scrolled content never shows behind sticky headers. */
+  background: linear-gradient(var(--bg-card), var(--bg-card)), var(--bg-primary);
   border: 1px solid var(--border);
   border-radius: 8px;
   min-width: 0;

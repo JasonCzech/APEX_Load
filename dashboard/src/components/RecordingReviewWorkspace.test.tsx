@@ -213,6 +213,7 @@ describe('RecordingReviewWorkspace', () => {
     expect(css).toMatch(/@media\s*\(max-width:\s*768px\)\s*and\s*\(min-width:\s*721px\)\s*\{\s*\.recording-studio\s*\{[^}]*--rec-review-sticky-top:\s*40px;/s)
     expect(css).toMatch(/@media\s*\(max-width:\s*720px\)\s*\{\s*\.recording-studio\s*\{[^}]*--rec-review-sticky-top:\s*0px;/s)
     expect(css).toMatch(/\.brp-standalone\s*\{[^}]*--rec-review-sticky-top:\s*0px;/s)
+    expect(css).toMatch(/\.rec-review-header\s*\{[^}]*background:\s*linear-gradient\(var\(--bg-card\),\s*var\(--bg-card\)\),\s*var\(--bg-primary\);/s)
     expect(css).toMatch(/\.rec-review-header\s*\{[^}]*position:\s*sticky;[^}]*top:\s*var\(--rec-review-sticky-top,\s*0px\);/s)
   })
 })

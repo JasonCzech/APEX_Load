@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, Suspense, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { useRecordingRequestSelection } from './useRecordingRequestSelection'
@@ -183,5 +183,136 @@ describe('recording request ownership', () => {
     })
     expect(selection.selectedSession).toBeNull()
     expect(selection.selectedRequest).toBeNull()
+  })
+
+  it('preserves session, request, and draft across a parent Suspense boundary detach/reattach under the same scope', async () => {
+    let pending: Promise<void> | null = null
+    let resolvePending!: () => void
+    function Sibling() {
+      if (pending) throw pending
+      return <span>ready</span>
+    }
+    const renderSuspendedHarness = async (scope = 'project-a:recorder-a') => {
+      await act(async () => {
+        root.render(
+          <Suspense fallback={<span>loading</span>}>
+            <Harness scope={scope} />
+            <Sibling />
+          </Suspense>,
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    await renderSuspendedHarness()
+    await select('A')
+    await act(async () => selection.setRequestDraft(draft => ({ ...draft, step_name: 'edited step', note: 'keep' })))
+
+    pending = new Promise<void>(resolve => { resolvePending = resolve })
+    await renderSuspendedHarness()
+
+    pending = null
+    await act(async () => {
+      resolvePending()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(selection.selectedSession?.id).toBe('A')
+    expect(selection.selectedRequest?.step_name).toBe('A')
+    expect(selection.requestDraft).toMatchObject({ step_name: 'edited step', note: 'keep' })
+
+    await renderSuspendedHarness('project-b:recorder-a')
+    expect(selection.selectedSession).toBeNull()
+    expect(selection.selectedRequest).toBeNull()
+  })
+
+  it('keeps in-flight request updates and session detail loads intact across a connected parent Suspense detach/reattach', async () => {
+    document.body.appendChild(container)
+    let connectedSelection!: ReturnType<typeof useRecordingRequestSelection>
+    let pending: Promise<void> | null = null
+    let resolvePending!: () => void
+    function ConnectedHarness({ scope = 'project-a:recorder-a' }: { scope?: string }) {
+      const hostRef = useRef<HTMLDivElement | null>(null)
+      connectedSelection = useRecordingRequestSelection(scope, { hostRef })
+      return <div ref={hostRef}>connected</div>
+    }
+    function Sibling() {
+      if (pending) throw pending
+      return <span>ready</span>
+    }
+    const renderTree = async (scope = 'project-a:recorder-a') => {
+      await act(async () => {
+        root.render(
+          <Suspense fallback={<span>loading</span>}>
+            <ConnectedHarness scope={scope} />
+            <Sibling />
+          </Suspense>,
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    try {
+      await renderTree()
+      const detailFetch = deferred<RecordingSession>()
+      await act(async () => {
+        void connectedSelection.selectSession(session('A'), () => detailFetch.promise)
+      })
+
+      let update!: NonNullable<ReturnType<typeof connectedSelection.beginRequestUpdate>>
+      act(() => {
+        update = connectedSelection.beginRequestUpdate('A', 1)!
+      })
+      expect(update).not.toBeNull()
+
+      pending = new Promise<void>(resolve => { resolvePending = resolve })
+      await renderTree()
+
+      // Resolve detailFetch while Suspense is still detached, then unsuspend.
+      await act(async () => {
+        detailFetch.resolve(session('A', [request('Loaded A')]))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      pending = null
+      await act(async () => {
+        resolvePending()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(connectedSelection.selectedSession?.id).toBe('A')
+      expect(connectedSelection.selectedSession?.requests?.[0].step_name).toBe('Loaded A')
+      expect(connectedSelection.isRequestUpdating('A', 1)).toBe(true)
+      expect(connectedSelection.beginRequestUpdate('A', 1)).toBeNull()
+
+      let accepted = false
+      await act(async () => {
+        accepted = connectedSelection.acceptRequestUpdate(update, request('Saved A'))
+        connectedSelection.finishRequestUpdate(update)
+      })
+      expect(accepted).toBe(true)
+      expect(connectedSelection.selectedSession?.requests?.[0].step_name).toBe('Saved A')
+      expect(connectedSelection.isRequestUpdating('A', 1)).toBe(false)
+
+      // Genuine unmount still clears pending serialization locks.
+      let lateUpdate!: NonNullable<ReturnType<typeof connectedSelection.beginRequestUpdate>>
+      act(() => {
+        lateUpdate = connectedSelection.beginRequestUpdate('A', 1)!
+      })
+      expect(lateUpdate).not.toBeNull()
+      expect(connectedSelection.isRequestUpdating('A', 1)).toBe(true)
+      await act(async () => {
+        root.unmount()
+        await Promise.resolve()
+      })
+      expect(connectedSelection.isRequestUpdating('A', 1)).toBe(false)
+      root = createRoot(container)
+    } finally {
+      container.remove()
+    }
   })
 })

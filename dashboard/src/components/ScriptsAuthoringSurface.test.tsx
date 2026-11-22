@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ScriptsAuthoringSurface from './ScriptsAuthoringSurface'
+import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -55,24 +57,40 @@ vi.mock('./JMeterImport', async () => {
 const studioPropsMock = vi.hoisted(() => ({
   mounts: 0,
   unmounts: 0,
+  layoutRuns: 0,
+  layoutCleanups: 0,
   lastProps: null as Record<string, unknown> | null,
 }))
 
+const editorSuspenseMock = vi.hoisted(() => ({
+  promise: null as Promise<void> | null,
+  resolve: null as (() => void) | null,
+}))
+
 vi.mock('./ScriptEditor', () => ({
-  default: (props: { returnTarget?: { label?: string; onReturn?: () => void }; onClose?: () => void; onSave?: (s: { id: string; name: string; version: string; protocol: string; config: { base_url: string }; actions: unknown[] }) => void }) => (
-    <div data-testid="mock-script-editor" data-return-label={props.returnTarget?.label || ''}>
-      <button onClick={() => props.returnTarget?.onReturn?.()}>mock-return-to-source</button>
-      <button onClick={() => props.onClose?.()}>mock-close-editor</button>
-    </div>
-  ),
+  default: (props: { returnTarget?: { label?: string; onReturn?: () => void }; onClose?: () => void; onSave?: (s: { id: string; name: string; version: string; protocol: string; config: { base_url: string }; actions: unknown[] }) => void }) => {
+    if (editorSuspenseMock.promise) throw editorSuspenseMock.promise
+    return (
+      <div data-testid="mock-script-editor" data-return-label={props.returnTarget?.label || ''}>
+        <button onClick={() => props.returnTarget?.onReturn?.()}>mock-return-to-source</button>
+        <button onClick={() => props.onClose?.()}>mock-close-editor</button>
+      </div>
+    )
+  },
 }))
 
 vi.mock('./RecordingStudio', async () => {
-  const { useEffect, useState } = await import('react')
+  const { useEffect, useLayoutEffect, useState } = await import('react')
   return {
     default: function MockRecordingStudio(props: { hidden?: boolean; sessionId?: string | null; onSessionChange?: (id: string | null) => void; destinationControl?: ReactNode; onEdit?: (script: { name: string }) => void; onImported?: (result: { scripts: { id: string }[] }) => void }) {
       const [localDraft, setLocalDraft] = useState('')
       studioPropsMock.lastProps = props as unknown as Record<string, unknown>
+      useLayoutEffect(() => {
+        studioPropsMock.layoutRuns += 1
+        return () => {
+          studioPropsMock.layoutCleanups += 1
+        }
+      }, [])
       useEffect(() => {
         studioPropsMock.mounts += 1
         return () => {
@@ -108,7 +126,11 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
     vi.clearAllMocks()
     studioPropsMock.mounts = 0
     studioPropsMock.unmounts = 0
+    studioPropsMock.layoutRuns = 0
+    studioPropsMock.layoutCleanups = 0
     studioPropsMock.lastProps = null
+    editorSuspenseMock.promise = null
+    editorSuspenseMock.resolve = null
   })
 
   it('uses the Bruno destination control as the single folder source', async () => {
@@ -411,5 +433,99 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
 
     await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'mock-return-to-source')?.click())
     expect(onReturnToDraftSource).toHaveBeenCalledTimes(1)
+  })
+
+  it('isolates ScriptEditor Suspense so retained RecordingStudio keeps layout effects mounted while loading', async () => {
+    await import('./RecordingStudio')
+    await import('./ScriptEditor')
+    const returnTarget = {
+      subView: 'recorder' as const,
+      label: 'Back to recording review',
+      description: 'Return to the recording review without losing captured items, secrets, or verification.',
+      retainedGuardIds: ['RecordingStudio', 'BrowserRecorderControlPanel', 'DeviceCapturePanel', 'recording-profiles'],
+    }
+    let guardRunner!: ReturnType<typeof useNavigationGuardRunner>
+    function CaptureRunner() {
+      guardRunner = useNavigationGuardRunner()
+      return null
+    }
+    const baseProps = {
+      draftScript: { name: 'Wikipedia Flow', version: '1.0', protocol: 'browser', config: { base_url: 'https://en.wikipedia.org' }, actions: [] },
+      draftInitiallyDirty: true,
+      draftEditorFocus: null,
+      authoringNotice: null,
+      editingId: null,
+      editingScript: null,
+      projectId: 'project-1',
+      activeProject: null,
+      onSaved: vi.fn(),
+      onOpenLibrary: vi.fn(),
+      onOpenCreateOptions: vi.fn(),
+      onImported: vi.fn(),
+      onEditDraft: vi.fn(),
+      onReturnToDraftSource: vi.fn(),
+      recordMethod: 'browser' as const,
+      recordSession: 'e2e-wiki-session',
+      onRecordSessionChange: vi.fn(),
+    }
+    const renderSurface = async (subView: 'recorder' | 'create', target: typeof returnTarget | null) => {
+      await act(async () => {
+        root.render(
+          <NavigationGuardProvider>
+            <CaptureRunner />
+            <Suspense fallback={<div data-testid="outer-fallback">Outer suspending</div>}>
+              <ScriptsAuthoringSurface
+                {...baseProps}
+                subView={subView}
+                draftReturnTarget={target}
+              />
+            </Suspense>
+          </NavigationGuardProvider>,
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    await renderSurface('recorder', null)
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="mock-recording-studio-local-state"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'review-in-progress')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(studioPropsMock.layoutRuns).toBe(1)
+    expect(studioPropsMock.layoutCleanups).toBe(0)
+
+    let resolveEditor!: () => void
+    editorSuspenseMock.promise = new Promise<void>(resolve => { resolveEditor = resolve })
+    editorSuspenseMock.resolve = resolveEditor
+
+    await renderSurface('create', returnTarget)
+    expect(container.querySelector('[data-testid="outer-fallback"]')).toBeNull()
+    expect(container.textContent).toContain('Loading authoring tools')
+    expect(studioPropsMock.layoutRuns).toBe(1)
+    expect(studioPropsMock.layoutCleanups).toBe(0)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="mock-recording-studio-local-state"]')?.value).toBe('review-in-progress')
+
+    const leave = vi.fn()
+    await act(async () => { guardRunner.runGuarded(leave, returnTarget.retainedGuardIds) })
+    expect(leave).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Wikipedia Flow')
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Keep editing')?.click()
+    })
+
+    editorSuspenseMock.promise = null
+    await act(async () => {
+      editorSuspenseMock.resolve?.()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[data-testid="mock-script-editor"]')?.getAttribute('data-return-label')).toBe('Back to recording review')
+    expect(studioPropsMock.layoutRuns).toBe(1)
+    expect(studioPropsMock.layoutCleanups).toBe(0)
+    expect(studioPropsMock.mounts).toBe(1)
+    expect(studioPropsMock.unmounts).toBe(0)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="mock-recording-studio-local-state"]')?.value).toBe('review-in-progress')
   })
 })

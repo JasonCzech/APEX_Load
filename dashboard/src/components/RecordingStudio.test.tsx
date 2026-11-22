@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, useEffect, useState } from "react";
+import { act, Suspense, useEffect, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -14550,6 +14550,290 @@ describe("RecordingStudio", () => {
     await flushPromises();
     expect(container.querySelector(".rec-proxy-review .rec-review-title-name")?.textContent).toBe("Session B");
     expect(cardASfBtn().disabled).toBe(false);
+  });
+
+  it("preserves the active browser recording review when a parent Suspense boundary detaches and reattaches layout effects", async () => {
+    const steps = Array.from({ length: 26 }, (_, idx) => ({
+      seq: idx + 1,
+      kind: idx === 0 ? "goto" : "click",
+      title: `Step ${idx + 1}`,
+      timestamp: `2026-05-12T20:00:${String(idx + 1).padStart(2, "0")}Z`,
+      url: "https://en.wikipedia.org/wiki/Main_Page",
+    }));
+    apiMock.getBrowserRecording.mockResolvedValue({
+      session: {
+        id: "brec-suspense",
+        project_id: "proj-1",
+        name: "Suspended Flow",
+        status: "stopped",
+        start_url: "https://en.wikipedia.org/wiki/Main_Page",
+        capture_har: true,
+        started_at: "2026-05-12T20:00:00Z",
+        stopped_at: "2026-05-12T20:02:00Z",
+        step_count: steps.length,
+        navigation_count: 1,
+        network_request_count: 4,
+        websocket_count: 0,
+        warning_count: 0,
+        har_available: true,
+        steps,
+      },
+    });
+    apiMock.previewBrowserRecordingConversion.mockResolvedValue({
+      source_secret_session_id: "src-sec-suspense",
+      script: {
+        name: "Suspended Flow",
+        protocol: "browser",
+        actions: [{ name: "Open Main Page", type: "browser_navigate", url: "https://en.wikipedia.org/wiki/Main_Page" }],
+      },
+      scripts: [
+        {
+          name: "Suspended Flow",
+          protocol: "browser",
+          actions: [{ name: "Open Main Page", type: "browser_navigate", url: "https://en.wikipedia.org/wiki/Main_Page" }],
+        },
+      ],
+      http_script: {
+        name: "Suspended Flow (HTTP)",
+        protocol: "http",
+        actions: [{ name: "GET Main Page", type: "request", method: "GET", url: "https://en.wikipedia.org/wiki/Main_Page" }],
+      },
+      warnings: [],
+      correlations: [],
+      stats: { step_count: steps.length },
+    });
+    const onSessionChange = vi.fn();
+    let suspensePromise: Promise<void> | null = null;
+    function Sibling() {
+      if (suspensePromise) throw suspensePromise;
+      return <div data-testid="sibling-ready">ready</div>;
+    }
+    const project = { id: "proj-1", name: "Web" } as any;
+    const renderTree = async () => {
+      await act(async () => {
+        root.render(
+          <NavigationGuardProvider>
+            <Suspense fallback={<div data-testid="suspense-fallback">Loading</div>}>
+              <RecordingStudio
+                method="browser"
+                sessionId="brec-suspense"
+                activeProject={project}
+                onSessionChange={onSessionChange}
+              />
+              <Sibling />
+            </Suspense>
+          </NavigationGuardProvider>,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    };
+
+    await renderTree();
+    await flushPromises();
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review recorded script");
+    expect(container.textContent).toContain("Suspended Flow");
+
+    // Change HTTP conversion options (Also create HTTP + html script level) before previewing.
+    const alsoHttpLabel = Array.from(container.querySelectorAll("label"))
+      .find((label) => label.textContent?.includes("Also create a protocol-level HTTP script"))!;
+    await act(async () => {
+      alsoHttpLabel.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    });
+    const levelSelect = container.querySelector<HTMLSelectElement>('select[aria-label="HTTP script level"]')!;
+    await act(async () => {
+      levelSelect.value = "html";
+      levelSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(levelSelect.value).toBe("html");
+
+    const previewButton = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+      .find((b) => b.textContent?.trim() === "Preview conversion")!;
+    await act(async () => {
+      previewButton.click();
+    });
+    await flushPromises();
+    expect(container.querySelector('[aria-label="Output 1: Suspended Flow"]')).not.toBeNull();
+
+    const nameInput = container.querySelector<HTMLInputElement>("#browser-recording-script-name")!;
+    await act(async () => {
+      setInput(nameInput, "Suspended Flow Renamed");
+    });
+    expect(container.querySelector('[aria-label="Output 1: Suspended Flow Renamed"]')).not.toBeNull();
+
+    // Expand Captured steps list ("Show all 26 steps") before Suspense detach.
+    const stepsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((t) => t.textContent?.includes("Captured steps"))!;
+    await act(async () => {
+      stepsTab.click();
+    });
+    const showAllBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+      .find((b) => b.textContent?.trim() === "Show all 26 steps")!;
+    await act(async () => {
+      showAllBtn.click();
+    });
+    expect(container.textContent).toContain("Step 26");
+    onSessionChange.mockClear();
+    apiMock.discardImportSecretSession.mockClear();
+
+    let resolveSibling!: () => void;
+    suspensePromise = new Promise<void>((resolve) => {
+      resolveSibling = resolve;
+    });
+    await renderTree();
+    expect(container.querySelector('[data-testid="suspense-fallback"]')).not.toBeNull();
+    expect(apiMock.discardImportSecretSession).not.toHaveBeenCalled();
+
+    suspensePromise = null;
+    await act(async () => {
+      resolveSibling();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(container.querySelector(".rec-stage-heading")?.textContent).toBe("Review recorded script");
+    expect(container.querySelector<HTMLInputElement>("#browser-recording-script-name")?.value).toBe("Suspended Flow Renamed");
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="HTTP script level"]')?.value).toBe("html");
+    expect(container.textContent).not.toContain("Conversion changed. Preview conversion again to review the current outputs.");
+    expect(container.textContent).toContain("Step 26");
+    expect(container.textContent).toContain("Show fewer");
+    expect(container.querySelector('[aria-label="Output 1: Suspended Flow Renamed"]')).not.toBeNull();
+    expect(container.querySelector(".rec-stage-heading")?.textContent).not.toBe("Set up browser recording");
+    expect(onSessionChange).not.toHaveBeenCalledWith(null);
+    expect(apiMock.discardImportSecretSession).not.toHaveBeenCalled();
+
+    await act(async () => {
+      root.unmount();
+    });
+    await flushPromises();
+    expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+      project_id: "proj-1",
+      source_secret_session_id: "src-sec-suspense",
+    });
+    root = createRoot(container);
+  });
+
+  it("completes an in-flight Preview conversion that settles while a parent Suspense boundary is detached without leaving the panel busy", async () => {
+    apiMock.getBrowserRecording.mockResolvedValue({
+      session: {
+        id: "brec-async-suspense",
+        project_id: "proj-1",
+        name: "Async Suspense Flow",
+        status: "stopped",
+        start_url: "https://en.wikipedia.org/wiki/Main_Page",
+        capture_har: true,
+        started_at: "2026-05-12T20:00:00Z",
+        stopped_at: "2026-05-12T20:02:00Z",
+        step_count: 2,
+        navigation_count: 1,
+        network_request_count: 4,
+        websocket_count: 0,
+        warning_count: 0,
+        har_available: true,
+        steps: [
+          { seq: 1, kind: "goto", timestamp: "2026-05-12T20:00:01Z", url: "https://en.wikipedia.org/wiki/Main_Page" },
+          { seq: 2, kind: "click", timestamp: "2026-05-12T20:00:02Z", url: "https://en.wikipedia.org/wiki/Main_Page" },
+        ],
+      },
+    });
+    let resolvePreview!: (value: unknown) => void;
+    apiMock.previewBrowserRecordingConversion.mockImplementation(
+      () => new Promise((resolve) => {
+        resolvePreview = resolve;
+      }),
+    );
+
+    let suspensePromise: Promise<void> | null = null;
+    function Sibling() {
+      if (suspensePromise) throw suspensePromise;
+      return <div data-testid="sibling-ready">ready</div>;
+    }
+    const project = { id: "proj-1", name: "Web" } as any;
+    const renderTree = async () => {
+      await act(async () => {
+        root.render(
+          <NavigationGuardProvider>
+            <Suspense fallback={<div data-testid="suspense-fallback">Loading</div>}>
+              <RecordingStudio
+                method="browser"
+                sessionId="brec-async-suspense"
+                activeProject={project}
+              />
+              <Sibling />
+            </Suspense>
+          </NavigationGuardProvider>,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    };
+
+    await renderTree();
+    await flushPromises();
+    const previewButton = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "Preview conversion")!;
+    await act(async () => {
+      previewButton().click();
+    });
+    expect(previewButton().disabled).toBe(true);
+
+    let resolveSibling!: () => void;
+    suspensePromise = new Promise<void>((resolve) => {
+      resolveSibling = resolve;
+    });
+    await renderTree();
+    expect(container.querySelector('[data-testid="suspense-fallback"]')).not.toBeNull();
+
+    // Settle the in-flight Preview conversion while Suspense is STILL showing fallback.
+    apiMock.discardImportSecretSession.mockClear();
+    await act(async () => {
+      resolvePreview({
+        source_secret_session_id: "src-sec-async",
+        script: {
+          name: "Async Suspense Flow",
+          protocol: "browser",
+          actions: [{ name: "Open Main Page", type: "browser_navigate", url: "https://en.wikipedia.org/wiki/Main_Page" }],
+        },
+        scripts: [
+          {
+            name: "Async Suspense Flow",
+            protocol: "browser",
+            actions: [{ name: "Open Main Page", type: "browser_navigate", url: "https://en.wikipedia.org/wiki/Main_Page" }],
+          },
+        ],
+        warnings: [],
+        correlations: [],
+        stats: { step_count: 2 },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(apiMock.discardImportSecretSession).not.toHaveBeenCalled();
+
+    // Resolve Suspense and verify the completed preview & non-busy buttons are intact.
+    suspensePromise = null;
+    await act(async () => {
+      resolveSibling();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(container.querySelector('[aria-label="Output 1: Async Suspense Flow"]')).not.toBeNull();
+    expect(previewButton().disabled).toBe(false);
+    const saveButton = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+      .find((b) => b.textContent?.includes("Save unverified draft"))!;
+    expect(saveButton.disabled).toBe(false);
+
+    await act(async () => {
+      root.unmount();
+    });
+    await flushPromises();
+    expect(apiMock.discardImportSecretSession).toHaveBeenCalledWith({
+      project_id: "proj-1",
+      source_secret_session_id: "src-sec-async",
+    });
+    root = createRoot(container);
   });
 
 });

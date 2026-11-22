@@ -768,15 +768,20 @@ export default function RecordingStudio({
   const browserURLRef = useRef<HTMLInputElement>(null);
   const api = useRecordingApi();
   const navigationGuardRunner = useNavigationGuardRunner();
+  const studioRootRef = useRef<HTMLDivElement | null>(null);
   const studioActiveRef = useRef(true);
   useEffect(() => {
     studioActiveRef.current = true;
+    const hostNode = studioRootRef.current;
+    const wasConnected = Boolean(hostNode?.isConnected);
     return () => {
+      if (wasConnected && hostNode?.isConnected) return;
       studioActiveRef.current = false;
     };
   }, []);
   const sourceSecretSessions = useSourceSecretSessionLifecycle(
     api.discardImportSecretSession,
+    { hostRef: studioRootRef },
   );
   const [sessions, setSessions] = useState<RecordingSession[]>([]);
   const [activeSession, setActiveSession] = useState<RecordingSession | null>(
@@ -838,7 +843,10 @@ export default function RecordingStudio({
   const {
     selectedSession, selectedRequest, requestDraft, setRequestDraft,
     selectSession, selectRequest, clearSelection, getSelectedSessionId, beginRequestUpdate, acceptRequestUpdate, isRequestUpdateCurrent, isRequestUpdating, finishRequestUpdate,
-  } = useRecordingRequestSelection(JSON.stringify([activeProject?.id, api.browserRecorderRequestScope]));
+  } = useRecordingRequestSelection(
+    JSON.stringify([activeProject?.id, api.browserRecorderRequestScope]),
+    { hostRef: studioRootRef },
+  );
   const selectedSessionRef = useRef(selectedSession);
   selectedSessionRef.current = selectedSession;
   const requestTableRef = useRef<HTMLDivElement | null>(null);
@@ -2278,15 +2286,20 @@ export default function RecordingStudio({
     if (browserOptionsOpen) void refreshStorageStates();
   }, [browserOptionsOpen, refreshStorageStates]);
 
-  const hasMountedScopeResetRef = useRef(false);
+  const previousScopeResetKeyRef = useRef<string | null>(null);
   useLayoutEffect(() => {
+    const scopeResetKey = JSON.stringify([activeProject?.id ?? null, recorderRequestScope]);
     const recorderEndpointChanged =
       previousRecorderRequestScopeRef.current !== recorderRequestScope;
     previousRecorderRequestScopeRef.current = recorderRequestScope;
-    if (!hasMountedScopeResetRef.current) {
-      hasMountedScopeResetRef.current = true;
+    if (
+      previousScopeResetKeyRef.current === null ||
+      previousScopeResetKeyRef.current === scopeResetKey
+    ) {
+      previousScopeResetKeyRef.current = scopeResetKey;
       return;
     }
+    previousScopeResetKeyRef.current = scopeResetKey;
     sourceSecretSessions.clear("converted");
     sourceSecretSessions.clear("salesforce");
     if (feedbackTimerRef.current !== null) {
@@ -6269,7 +6282,7 @@ export default function RecordingStudio({
         : [];
 
   return (
-    <div className="page recording-studio">
+    <div ref={studioRootRef} className="page recording-studio">
       <div
         className={`recording-studio-layout has-recording-right-rail${rightRailCollapsed ? " right-rail-collapsed" : ""}`}
       >

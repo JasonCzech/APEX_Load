@@ -553,6 +553,7 @@ export default function BrowserRecorderControlPanel({
 }: BrowserRecorderControlPanelProps) {
   const api = useRecordingApi()
   const navigationGuardRunner = useNavigationGuardRunner()
+  const panelRootRef = useRef<HTMLDivElement | null>(null)
   const previewBatchSaveRef = useRef<RetainedBatchSaveOperation | null>(null)
   const salesforceBatchSaveRef = useRef<RetainedBatchSaveOperation | null>(null)
   const [pendingBridgeBatchSave, setPendingBridgeBatchSave] = useState(false)
@@ -560,7 +561,10 @@ export default function BrowserRecorderControlPanel({
   const panelActiveRef = useRef(true)
   useEffect(() => {
     panelActiveRef.current = true
+    const rootNode = panelRootRef.current
+    const wasConnected = Boolean(rootNode?.isConnected)
     return () => {
+      if (wasConnected && rootNode?.isConnected) return
       panelActiveRef.current = false
     }
   }, [])
@@ -602,7 +606,7 @@ export default function BrowserRecorderControlPanel({
   const [navigateAddress, setNavigateAddress] = useState('')
   const [splitAtTransactions, setSplitAtTransactions] = useState(false)
   const [alsoCreateHTTP, setAlsoCreateHTTP] = useState(false)
-  const [httpScriptLevel, setHTTPScriptLevel] = useState<'url' | 'html'>('url')
+  const [httpScriptLevel, setHTTPScriptLevel] = useState<'url' | 'html'>(() => recordingProfileHTTPScriptLevel || 'url')
   const [httpVersionMode, setHTTPVersionMode] = useState<HTTPVersionImportMode>('upgrade')
   const [parameterizeInputs, setParameterizeInputs] = useState(false)
   const [suggestions, setSuggestions] = useState<BrowserRecorderTransactionSuggestion[]>([])
@@ -651,8 +655,13 @@ export default function BrowserRecorderControlPanel({
   useEffect(() => {
     onConversionOptionsChangeRef.current?.({ alsoCreateHTTP, httpScriptLevel })
   }, [alsoCreateHTTP, httpScriptLevel])
-  useEffect(() => () => {
-    onConversionOptionsChangeRef.current?.({ alsoCreateHTTP: false, httpScriptLevel: 'url' })
+  useEffect(() => {
+    const rootNode = panelRootRef.current
+    const wasConnected = Boolean(rootNode?.isConnected)
+    return () => {
+      if (wasConnected && rootNode?.isConnected) return
+      onConversionOptionsChangeRef.current?.({ alsoCreateHTTP: false, httpScriptLevel: 'url' })
+    }
   }, [])
   const stepSearchQuery = stepSearch.trim().toLowerCase()
   const visibleSteps = useMemo(() => [...steps].sort((a, b) => session?.status === 'stopped' ? a.seq - b.seq : b.seq - a.seq).filter(step => {
@@ -675,9 +684,6 @@ export default function BrowserRecorderControlPanel({
   )
   const [stepThumbnails, setStepThumbnails] = useState<Record<number, string>>({})
   const [stepThumbnailsLoading, setStepThumbnailsLoading] = useState(false)
-  useEffect(() => {
-    setShowAllSteps(false)
-  }, [sessionId])
   const recorderRequestScope = api.browserRecorderRequestScope
   const refreshInFlightRef = useRef<{ sessionId: string; recorderRequestScope: string; request: Promise<void> } | null>(null)
   const verificationStartScopeRef = useRef<object | null>(null)
@@ -1405,7 +1411,18 @@ export default function BrowserRecorderControlPanel({
     }
   }, [api, sessionId])
 
+  const previousSessionScopeKeyRef = useRef<string | null>(null)
   useLayoutEffect(() => {
+    const sessionScopeKey = JSON.stringify([sessionId, recorderRequestScope])
+    if (previousSessionScopeKeyRef.current === null) {
+      previousSessionScopeKeyRef.current = sessionScopeKey
+      void refresh()
+      return
+    }
+    if (previousSessionScopeKeyRef.current === sessionScopeKey) {
+      return
+    }
+    previousSessionScopeKeyRef.current = sessionScopeKey
     discardEpochRef.current += 1
     conversionActionScopeRef.current = null
     const previousProjectId = sessionProjectIdRef.current
@@ -1481,6 +1498,7 @@ export default function BrowserRecorderControlPanel({
     setSalesforceSaveFeedback(null)
     setStepSearch('')
     setStepSectionFilter('all')
+    setShowAllSteps(false)
     setSelectedStepSeq(null)
     resetReviewTabs('steps')
     setStepThumbnails({})
@@ -1491,7 +1509,7 @@ export default function BrowserRecorderControlPanel({
     setNavigateAddress('')
     setSplitAtTransactions(false)
     setAlsoCreateHTTP(false)
-    setHTTPScriptLevel('url')
+    setHTTPScriptLevel(recordingProfileHTTPScriptLevel || 'url')
     setParameterizeInputs(false)
     void refresh()
   }, [
@@ -1505,6 +1523,7 @@ export default function BrowserRecorderControlPanel({
     publishPreview,
     publishSalesforceDraft,
     recorderRequestScope,
+    recordingProfileHTTPScriptLevel,
     refresh,
     resetReviewTabs,
     sessionId,
@@ -1515,15 +1534,25 @@ export default function BrowserRecorderControlPanel({
     updateSavedScriptName,
   ])
 
-  // A selected recording profile preselects its HTTP script level.
+  // A selected recording profile preselects its HTTP script level when the profile or session changes.
+  const previousProfileLevelScopeRef = useRef<string>(
+    JSON.stringify([recordingProfileHTTPScriptLevel ?? null, sessionId]),
+  )
   useEffect(() => {
+    const nextScope = JSON.stringify([recordingProfileHTTPScriptLevel ?? null, sessionId])
+    if (previousProfileLevelScopeRef.current === nextScope) return
+    previousProfileLevelScopeRef.current = nextScope
     setHTTPScriptLevel(recordingProfileHTTPScriptLevel || 'url')
   }, [recordingProfileHTTPScriptLevel, sessionId])
 
   const discardSourceSecretSessionRef = useRef(discardSourceSecretSession)
   discardSourceSecretSessionRef.current = discardSourceSecretSession
-  useEffect(() => () => {
-    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current)
+  const unmountCleanupRef = useRef<() => void>(() => {})
+  unmountCleanupRef.current = () => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current)
+      feedbackTimerRef.current = null
+    }
     void discardSourceSecretSessionRef.current(
       previewRef.current?.source_secret_session_id,
       sessionProjectIdRef.current,
@@ -1534,6 +1563,16 @@ export default function BrowserRecorderControlPanel({
       sessionProjectIdRef.current,
       salesforceCredentialReviewRef.current,
     ).catch(() => {})
+  }
+  useEffect(() => {
+    const rootNode = panelRootRef.current
+    const wasConnected = Boolean(rootNode?.isConnected)
+    return () => {
+      // React 18 Suspense detaches passive effects while keeping the DOM subtree connected offscreen;
+      // only discard protected secret sessions on genuine unmount (or in detached test containers).
+      if (wasConnected && rootNode?.isConnected) return
+      unmountCleanupRef.current()
+    }
   }, [])
 
   useEffect(() => {
@@ -3569,7 +3608,7 @@ export default function BrowserRecorderControlPanel({
 
   if (loadError && !session) {
     return (
-      <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`} hidden={hidden || undefined}>
+      <div ref={panelRootRef} className={`brp-panel ${standalone ? 'brp-standalone' : ''}`} hidden={hidden || undefined}>
         <div className="rec-feedback error" role="alert">{loadError}</div>
       </div>
     )
@@ -3577,7 +3616,7 @@ export default function BrowserRecorderControlPanel({
 
   if (!session) {
     return (
-      <div className={`brp-panel ${standalone ? 'brp-standalone' : ''}`} hidden={hidden || undefined}>
+      <div ref={panelRootRef} className={`brp-panel ${standalone ? 'brp-standalone' : ''}`} hidden={hidden || undefined}>
         <div className="brp-loading">Loading recording session…</div>
       </div>
     )
@@ -4581,6 +4620,7 @@ export default function BrowserRecorderControlPanel({
 
   return (
     <div
+      ref={panelRootRef}
       className={`brp-panel ${standalone ? (live ? 'brp-standalone' : 'brp-standalone brp-standalone-review') : ''}`}
       data-testid="browser-recorder-panel"
       hidden={hidden || undefined}
