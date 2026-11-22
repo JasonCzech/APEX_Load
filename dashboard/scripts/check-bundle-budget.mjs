@@ -351,6 +351,13 @@ const mib = (value) => value * 1024 * 1024
 // stay inside their existing guards. Recalibrate only the aggregate CSS ceiling
 // to 1190 KiB raw / 221 KiB gzip (~1.16% headroom).
 //
+// 2026-11-21 Scripts UX (feat/scripts-ux stacked PRs after origin/main #407 and
+// #419-#423): measured totals are 11.22 MiB raw / 3.27 MiB gzip JS and CSS
+// 1.15 MiB raw / 218.83 KiB gzip (Initial shell 206.23 KiB <= 208.00 KiB,
+// Scripts library 198.24 KiB <= 238.00 KiB). Keep per-asset, CSS, and route
+// ceilings unchanged while recalibrating aggregate JS totals to 11.35 MiB raw /
+// 3.31 MiB gzip (~1.15% headroom for lazy Scripts UX chunks across PR 1-4).
+//
 // 2026-11-21 Admin support channel & triage inbox (feat/admin-support-teams on
 // origin/main 7d167351a): AdminSupportLauncher, AdminSupportDialog, and
 // AdminSupportSettingsPanel are lazy chunks (with AdminSupportDialog and

@@ -37,6 +37,7 @@ import { useImportDestination } from './importDestinationContext';
 import { isDesktopSurface } from '../desktop/desktopBridge';
 import { BRUNO_DROP_ARCHIVE_EXTENSIONS, filesFromDroppedEntries, nativeFileReadErrorMessage } from '../desktop/desktopFiles';
 import { useDesktopFileDrop } from '../desktop/useDesktopFileDrop';
+import { readDroppedImportSources } from './droppedImportSources';
 import DropIngestOverlay from './DropIngestOverlay';
 import { describeAccepted, describeWorking, useDropIngestFeedback } from './dropIngestFeedback';
 import { ImportSettingsProvider, type SettingChange } from './ImportSettingsContext';
@@ -249,6 +250,7 @@ function BrunoNativeReviewDialog({ candidate, candidateSelected, requirementDest
                 onClose();
         }}>
       <section ref={dialogRef} className="modal-content bruno-native-review-dialog" role="dialog" aria-modal="true" aria-labelledby="bruno-native-review-dialog-title" aria-describedby="bruno-native-review-dialog-source">
+        <h2 className="sr-only">{candidateSelected ? 'Review imported script' : 'Preview detected script'}</h2>
         <header className="bruno-native-review-dialog-header">
           <div>
             <h3 id="bruno-native-review-dialog-title">
@@ -363,6 +365,7 @@ function BrunoNativeSourceDialog({ candidate, importSessionId, projectId, loadSo
                 onClose();
         }}>
       <section ref={dialogRef} className="modal-content bruno-native-review-dialog bruno-native-source-dialog" role="dialog" aria-modal="true" aria-labelledby="bruno-native-source-dialog-title" aria-describedby="bruno-native-source-dialog-source">
+        <h2 className="sr-only">Inspect source API</h2>
         <header className="bruno-native-review-dialog-header">
           <div>
             <h3 id="bruno-native-source-dialog-title">Inspect source API</h3>
@@ -630,6 +633,8 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const [inspecting, setInspecting] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
+    // A drop's own problem, shown on the source card it was dropped on.
+    const [sourceDropError, setSourceDropError] = useState('');
     const operationBusy = loading || folderLoading || creatingFolder;
     useEffect(() => {
         onOperationBusyChange?.(operationBusy);
@@ -647,6 +652,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         const next = sourceGenerationRef.current + 1;
         sourceGenerationRef.current = next;
         setSourceGeneration(next);
+        setSourceDropError('');
         setNativeReviewCandidateId(null);
         setCredentialDestinationState({});
         setNativeCandidatePage(0);
@@ -1200,11 +1206,8 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         const timeout = window.setTimeout(() => setProtectedSessionNow(Date.now()), Math.min(remaining, 2147483647));
         return () => window.clearTimeout(timeout);
     }, [inspection?.import_session_id, protectedSessionExpiry]);
-    // A native drop's own problem, shown on the source card it was dropped on.
-    const [sourceDropError, setSourceDropError] = useState('');
     const selectFiles = (next: File[]) => {
         advanceSourceGeneration();
-        setSourceDropError('');
         setFiles(next);
         folderNameEditedRef.current = false;
         setNewFolderName(suggestedBrunoFolderName(next));
@@ -1227,6 +1230,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     // paths and is read through the bridge.
     const sourceDropRef = useRef<HTMLElement>(null);
     const desktopDrop = isDesktopSurface();
+    const [sourceDragOver, setSourceDragOver] = useState(false);
     const selectFilesRef = useRef(selectFiles);
     selectFilesRef.current = selectFiles;
     // The source card also shows the inspection of what it holds, in the words of
@@ -1235,7 +1239,11 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         workingLabel: loading && inspecting && files.length > 0 ? describeWorking('Inspecting', countLabel(files.length, 'file')) : undefined,
     });
     const sourceDropSequenceRef = useRef(0);
-    const handleNativeSourceDrop = useCallback((paths: string[]) => {
+    const runSourceDrop = useCallback((
+        beginLabel: string | undefined,
+        loadDropped: () => Promise<File[]>,
+        formatError: (cause: unknown) => string,
+    ) => {
         // Only the latest drop applies, and only if nothing else happened to
         // the source while it was read: a pick, Clear, a project switch, or an
         // inspection or save started (whose result it would replace).
@@ -1251,8 +1259,8 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
             return false;
         };
         setSourceDropError('');
-        beginSourceDrop(paths.length > 1 ? `Reading ${paths.length} dropped items…` : 'Reading the dropped item…');
-        void filesFromDroppedEntries(paths, BRUNO_DROP_ARCHIVE_EXTENSIONS).then(dropped => {
+        beginSourceDrop(beginLabel);
+        void loadDropped().then(dropped => {
             if (!current())
                 return;
             if (dropped.length > 0) {
@@ -1266,10 +1274,33 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
             if (!current())
                 return;
             failSourceDrop();
-            setSourceDropError(nativeFileReadErrorMessage(cause));
+            setSourceDropError(formatError(cause));
         });
     }, [beginSourceDrop, succeedSourceDrop, failSourceDrop]);
+    const handleNativeSourceDrop = useCallback((paths: string[]) => {
+        runSourceDrop(
+            paths.length > 1 ? `Reading ${paths.length} dropped items…` : 'Reading the dropped item…',
+            () => filesFromDroppedEntries(paths, BRUNO_DROP_ARCHIVE_EXTENSIONS),
+            nativeFileReadErrorMessage,
+        );
+    }, [runSourceDrop]);
     useDesktopFileDrop(sourceDropRef, handleNativeSourceDrop, desktopDrop && !loading);
+    const handleHtmlSourceDrop = (event: React.DragEvent<HTMLElement>) => {
+        event.preventDefault();
+        setSourceDragOver(false);
+        if (desktopDrop || loading)
+            return;
+        const dataTransfer = event.dataTransfer;
+        const hasEntries = Array.from(dataTransfer?.items || []).some(item => item.kind === 'file');
+        const fallbackFiles = Array.from(dataTransfer?.files || []);
+        if (!hasEntries && fallbackFiles.length === 0)
+            return;
+        runSourceDrop(
+            undefined,
+            () => readDroppedImportSources(dataTransfer).then(({ files: droppedFiles, folders }) => [...droppedFiles, ...folders.flat()]),
+            cause => cause instanceof Error ? cause.message : 'The dropped files could not be read.',
+        );
+    };
     const createDestinationFolder = async (): Promise<string | undefined> => {
         const folderName = newFolderName.trim();
         const sourceProjectId = sourceProjectIdRef.current;
@@ -1579,12 +1610,27 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
       </div>}
       <div hidden={!!inspection && !setupOpen}>
       {inspection && <p role="note">Changing the source replaces this inspection and resets unsaved review choices. Re-inspection creates a new session.</p>}
-      <section className={`bruno-card ${sourceDropHostClassName}`} ref={sourceDropRef} style={desktopDrop ? ({ '--wails-drop-target': 'drop' } as CSSProperties) : undefined}>
+      <section
+        className={`bruno-card ${sourceDropHostClassName}${sourceDragOver ? ' drag-over' : ''}`}
+        ref={sourceDropRef}
+        style={desktopDrop ? ({ '--wails-drop-target': 'drop' } as CSSProperties) : undefined}
+        onDragOver={event => {
+          if (desktopDrop || loading) return;
+          if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return;
+          event.preventDefault();
+          if (!sourceDragOver) setSourceDragOver(true);
+        }}
+        onDragLeave={event => {
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+          setSourceDragOver(false);
+        }}
+        onDrop={handleHtmlSourceDrop}
+      >
         <DropIngestOverlay phase={sourceDropPhase} label={sourceDropLabel}/>
         <div className="bruno-card-heading">
           <div>
             <h3>1. Source bundle</h3>
-            <p>Choose a complete collection directory, deterministic archive, or standalone request file{desktopDrop ? ', or drop one here' : ''}.</p>
+            <p>Choose a complete collection directory, deterministic archive, or standalone request file, or drop one here.</p>
           </div>
           {files.length > 0 && <span className="bruno-stat">{files.length} file{files.length === 1 ? '' : 's'} · {formatBytes(selectedBytes)}</span>}
         </div>
@@ -1824,6 +1870,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
               <ImportReviewTabs idPrefix="bruno-inspection" active={activeInspectionTab} onChange={setActiveInspectionTab} counts={{ review: readiness.findingsToResolve, credentials: readiness.secretsNotConfigured, data: readiness.inputsUnresolved }}>
 
               <section className="bruno-tab-panel" id="bruno-inspection-panel-review" hidden={activeInspectionTab !== 'review'}>
+                  <h3 className="sr-only">Conversion acknowledgements</h3>
                   {nativeReviewFindingIds.length > 0 && (<section className="bruno-card bruno-native-acknowledgements">
                       <h4>Review-gated conversions</h4>
                       <p>Each item below is a separate finding in an affected script. To save these incomplete drafts, acknowledge that you understand each limitation. Acknowledgement records awareness only; it does not approve replay or remove the safety gate.</p>

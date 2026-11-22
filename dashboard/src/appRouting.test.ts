@@ -125,10 +125,39 @@ describe('appRouting', () => {
     expect(viewToLocationHash(har)).toBe('#/scripts?mode=import&launcher=traffic_har&importMode=auto_detect&projectId=p1')
     expect(parseAppViewFromHash(viewToLocationHash(har))).toEqual(har)
     expect(parseAppViewFromHash('#/scripts?mode=import&launcher=jmeter')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'jmeter' })
-    // An unknown launcher opens the create options, which list every importer;
-    // a malformed mode is dropped.
-    expect(parseAppViewFromHash('#/scripts?mode=import&launcher=har-import')).toEqual({ page: 'scripts', mode: 'create' })
+    // An unknown launcher opens the create options source tab, which lists
+    // every importer; a malformed mode is dropped; importLauncher & hyphenated tokens normalize cleanly.
+    expect(parseAppViewFromHash('#/scripts?mode=import&launcher=har-import')).toEqual({ page: 'scripts', mode: 'create', workflow: 'source' })
+    expect(parseAppViewFromHash('#/scripts?mode=import&importLauncher=traffic_har&importMode=auto_detect')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'traffic_har', importMode: 'auto_detect' })
+    expect(parseAppViewFromHash('#/scripts?mode=import&launcher=traffic-har&importMode=java-http')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'traffic_har', importMode: 'java_http' })
     expect(parseAppViewFromHash('#/scripts?mode=import&launcher=sample&importMode=Java%20HTTP')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'sample' })
+    // Saved-script workspace and tab deep-link params round-trip while plain edit omits defaults.
+    const debugEdit = parseAppViewFromHash('#/scripts?mode=edit&scriptId=script-1&workspace=debug&tab=runtime-settings&projectId=p1')
+    expect(debugEdit).toEqual({ page: 'scripts', mode: 'edit', scriptId: 'script-1', scriptWorkspace: 'debug', scriptTab: 'runtime-settings', projectId: 'p1' })
+    expect(viewToLocationHash(debugEdit)).toBe('#/scripts?mode=edit&scriptId=script-1&workspace=debug&tab=runtime-settings&projectId=p1')
+    expect(parseAppViewFromHash(viewToLocationHash(debugEdit))).toEqual(debugEdit)
+    expect(parseAppViewFromHash('#/scripts?mode=edit&scriptId=script-1&workspace=author&tab=configuration&projectId=p1')).toEqual({
+      page: 'scripts',
+      mode: 'edit',
+      scriptId: 'script-1',
+      scriptWorkspace: 'author',
+      scriptTab: 'runtime-settings',
+      projectId: 'p1',
+    })
+    expect(parseAppViewFromHash('#/scripts?mode=edit&scriptId=script-1&tab=script-json')).toEqual({
+      page: 'scripts',
+      mode: 'edit',
+      scriptId: 'script-1',
+      scriptTab: 'source',
+    })
+    expect(parseAppViewFromHash('#/scripts?mode=edit&scriptId=script-1&tab=bogus')).toEqual({
+      page: 'scripts',
+      mode: 'edit',
+      scriptId: 'script-1',
+    })
+    expect(parseAppViewFromHash(viewToLocationHash(scriptsRouteForAuthoringState({ subView: 'edit', editingId: 'script-1', editingWorkspace: 'debug', editingTab: 'source' }, { projectId: 'p1' })))).toEqual({ page: 'scripts', mode: 'edit', scriptId: 'script-1', scriptWorkspace: 'debug', scriptTab: 'source', projectId: 'p1' })
+    expect(scriptsRouteForAuthoringState({ subView: 'edit', editingId: 'script-1', editingWorkspace: 'author', editingTab: 'action-list' }, { projectId: 'p1' }, { scriptWorkspace: 'author', scriptTab: 'action-list' })).toEqual({ page: 'scripts', mode: 'edit', scriptId: 'script-1', scriptWorkspace: 'author', scriptTab: 'action-list', projectId: 'p1' })
+    expect(scriptsRouteForAuthoringState({ subView: 'edit', editingId: 'script-1', editingWorkspace: 'author', editingTab: 'action-list' }, { projectId: 'p1' })).toEqual({ page: 'scripts', mode: 'edit', scriptId: 'script-1', projectId: 'p1' })
     // Changing project keeps the open importer.
     expect(resetProjectScopedAssetView(har, 'p2')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'traffic_har', importMode: 'auto_detect', projectId: 'p2' })
   })

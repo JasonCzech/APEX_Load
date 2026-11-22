@@ -60,7 +60,7 @@ export function ImportReviewTabList<T extends string = ImportReviewTab>({
         tabIndex={isSelected ? 0 : -1}
         className={activeClassName ? (isSelected ? activeClassName : '') : undefined}
         onClick={() => onChange(tab.id)}>
-        {tab.label}{checking ? <span className={badgeClassName} aria-hidden="true" title="Checking…">…</span> : count > 0 && <span className={badgeClassName} aria-hidden="true">{count}</span>}
+        {tab.label}{checking ? <> <span className={badgeClassName} aria-hidden="true" title="Checking…">…</span></> : count > 0 && <> <span className={badgeClassName} aria-hidden="true">{count}</span></>}
       </button>
     })}
   </TabList>

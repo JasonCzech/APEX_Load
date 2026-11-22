@@ -1,7 +1,7 @@
 import { isAccessView, type AccessView } from './components/accessDestinations'
 import { API_GUIDE_DEFAULT_PAGE, isApiGuideContentPageID, type ApiGuideContentPageID } from './apiGuideRouteIds'
 import type { NavPage } from './components/Sidebar'
-import { isScriptImportLauncher, isScriptImportMode, LEGACY_IMPORT_ROUTE_LAUNCHER } from './scriptImportLaunchers'
+import { isScriptImportLauncher, LEGACY_IMPORT_ROUTE_LAUNCHER, normalizeScriptEditorTab, normalizeScriptImportLauncher, normalizeScriptImportMode } from './scriptImportLaunchers'
 import { isSharedAssetsSection, isTestDataKind, LEGACY_LIVE_TABLES_SECTION, sanitizeReturnToOrigin, type SharedAssetsSection, type TestDataKind } from './components/sharedAssetsNavigation'
 import type { ScenarioWizardStep } from './components/scenarioWizardUtils'
 import { settingsDestination, settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from './components/settingsNavigation'
@@ -29,7 +29,7 @@ export type AppView = AppWorkspaceScope & (
   // with its workflow and Start new category), Recording Studio (record,
   // with its method) and an unsaved draft (draft, which a reload cannot
   // restore and so opens the builder).
-  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod }
+  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod }
   | { page: 'swagger'; search?: string; category?: string; method?: string; access?: 'my' }
   | { page: 'recorder-panel'; sessionId: string; folderId?: string }
   | { page: 'test'; testId: string; tab?: TestWorkspaceTabID }
@@ -332,32 +332,28 @@ export function parseAppViewFromHash(hash: string): AppView {
     if (mode === 'assets') return { page: 'shared-assets', section: 'object-repositories', ...workspaceScope }
     const scriptId = params.get('scriptId') || undefined
     if (mode === 'import') {
-      // An import route names its launcher. An address written before routes
-      // did (`mode=import` alone) opens the LoadRunner archive importer it
-      // always opened; an unknown launcher opens the create options, which
-      // list every importer.
-      const launcher = params.get('launcher')
-      if (launcher !== null && !isScriptImportLauncher(launcher)) return { page: 'scripts', mode: 'create', ...workspaceScope }
-      const importMode = params.get('importMode')
-      return {
-        page: 'scripts',
-        mode,
-        importLauncher: launcher ?? LEGACY_IMPORT_ROUTE_LAUNCHER,
-        ...(launcher !== null && isScriptImportMode(importMode) ? { importMode } : {}),
-        ...workspaceScope,
-      }
+      const rawLauncher = params.get('launcher') ?? params.get('importLauncher')
+      const launcher = rawLauncher === null ? LEGACY_IMPORT_ROUTE_LAUNCHER : normalizeScriptImportLauncher(rawLauncher)
+      if (!launcher) return { page: 'scripts', mode: 'create', workflow: 'source', ...workspaceScope }
+      const importMode = rawLauncher === null ? null : normalizeScriptImportMode(params.get('importMode'))
+      return { page: 'scripts', mode, importLauncher: launcher, ...(importMode ? { importMode } : {}), ...workspaceScope }
     }
     const workflow = params.get('workflow')
     const category = params.get('category')
     const method = params.get('method')
+    const editScoped = mode === 'edit' && Boolean(scriptId)
+    const rawWorkspace = editScoped ? params.get('workspace') : null
+    const rawTab = editScoped ? params.get('tab') : null
+    const normalizedTab = normalizeScriptEditorTab(rawTab)
     return {
       page: 'scripts',
       ...(isScriptMode(mode) ? { mode } : {}),
       ...(mode === 'create' && SCRIPTS_BUILDER_WORKFLOWS.includes(workflow as ScriptsBuilderWorkflow) ? { workflow: workflow as ScriptsBuilderWorkflow } : {}),
-      // The Start new tab belongs to that workflow alone.
       ...(mode === 'create' && (workflow === null || workflow === 'start-new') && SCRIPTS_BUILDER_CATEGORIES.includes(category as ScriptsBuilderCategory) ? { category: category as ScriptsBuilderCategory } : {}),
       ...(mode === 'record' && SCRIPTS_RECORD_METHODS.includes(method as ScriptsRecordMethod) ? { method: method as ScriptsRecordMethod } : {}),
       ...(scriptId ? { scriptId } : {}),
+      ...(rawWorkspace === 'author' || rawWorkspace === 'debug' ? { scriptWorkspace: rawWorkspace } : {}),
+      ...(normalizedTab ? { scriptTab: normalizedTab } : {}),
       ...workspaceScope,
     }
   }
@@ -584,6 +580,8 @@ export function viewToLocationHash(view: AppView): string {
     if (view.mode === 'create' && view.category && (!view.workflow || view.workflow === 'start-new')) params.set('category', view.category)
     if (view.mode === 'record' && view.method) params.set('method', view.method)
     if (view.scriptId) params.set('scriptId', view.scriptId)
+    if (view.mode === 'edit' && view.scriptId && view.scriptWorkspace) params.set('workspace', view.scriptWorkspace)
+    if (view.mode === 'edit' && view.scriptId && view.scriptTab) params.set('tab', view.scriptTab)
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/scripts?${query}` : '#/scripts'
@@ -663,6 +661,8 @@ export function scriptsRouteForAuthoringState(
   state: {
     subView: string
     editingId: string | null
+    editingWorkspace?: 'author' | 'debug' | null
+    editingTab?: string | null
     importLauncher?: string | null
     importMode?: string | null
     createWorkflow?: ScriptsBuilderWorkflow | null
@@ -670,9 +670,30 @@ export function scriptsRouteForAuthoringState(
     recordMethod?: ScriptsRecordMethod | null
   },
   scope: AppWorkspaceScope,
+  current?: { scriptWorkspace?: 'author' | 'debug'; scriptTab?: string },
 ): Extract<AppView, { page: 'scripts' }> {
   if (state.subView === 'list') return { page: 'scripts', mode: 'list', ...scope }
-  if (state.subView === 'edit' && state.editingId) return { page: 'scripts', mode: 'edit', scriptId: state.editingId, ...scope }
+  if (state.subView === 'edit' && state.editingId) {
+    const normalizedTab = normalizeScriptEditorTab(state.editingTab)
+    const keepWorkspace =
+      state.editingWorkspace === 'debug'
+        ? 'debug'
+        : state.editingWorkspace === 'author' && current?.scriptWorkspace === 'author'
+          ? 'author'
+          : undefined
+    const keepTab =
+      normalizedTab && (normalizedTab !== 'action-list' || current?.scriptTab === 'action-list')
+        ? normalizedTab
+        : undefined
+    return {
+      page: 'scripts',
+      mode: 'edit',
+      scriptId: state.editingId,
+      ...(keepWorkspace ? { scriptWorkspace: keepWorkspace } : {}),
+      ...(keepTab ? { scriptTab: keepTab } : {}),
+      ...scope,
+    }
+  }
   if (state.importLauncher && isScriptImportLauncher(state.importLauncher)) {
     return { page: 'scripts', mode: 'import', importLauncher: state.importLauncher, ...(state.importMode ? { importMode: state.importMode } : {}), ...scope }
   }

@@ -219,6 +219,7 @@ import {
   computeTransactionBands,
   codePathForDebugRow,
   formatDebugPhaseLabel,
+  normalizeCenterWorkbenchTabId,
   readCenterTabsState,
   scriptActionsForPhase,
   shortcutBreakpointTarget,
@@ -926,6 +927,12 @@ interface Props {
   activity?: ObjectActivitySummary
   /** Opens in this workspace instead of the route's or the last one used. */
   initialWorkspace?: WorkbenchMode
+  /** Initial center tab requested by the route. */
+  initialCenterTab?: string
+  /** Reports Author <-> Debug switches so the parent route updates in lockstep. */
+  onWorkspaceChange?: (workspace: WorkbenchMode) => void
+  /** Reports active center tab changes so the parent route updates in lockstep. */
+  onCenterTabChange?: (tab: CenterWorkbenchTabId) => void
 }
 
 function scriptHasAuthoredActions(script: ScriptData): boolean {
@@ -936,7 +943,21 @@ function scriptHasAuthoredActions(script: ScriptData): boolean {
 const SAVED_SCRIPT_OPENING = 'This script was saved and is opening. Edits made after it was saved are not kept.'
 const REPAIR_APPLIED = 'Repair applied and saved to the script.'
 
-export default function ScriptEditor({ scriptId, initialScript, initialAuthoring, initialRetainedDraft, initialRetainedNeedsReview = false, initialRetainedJsonText, initialRetainedCreatedSecretNames, initiallyDirty = false, initialFocusedActionName, initialFocusedSection, initialFocusedDataSourceName, initialFocusedRuntimeArea, projectId, folderId, takenScriptNames, onSave, onApprovalQueued, onClose, returnTarget, activity, initialWorkspace }: Props) {
+const activateCenterTabInState = (state: CenterTabsState, tabId: CenterWorkbenchTabId | null | undefined): CenterTabsState => {
+  if (!tabId) return state
+  const tabs = state.tabs.includes(tabId) ? state.tabs : [...state.tabs, tabId]
+  return tabs === state.tabs && state.activeTabId === tabId ? state : { tabs, activeTabId: tabId }
+}
+
+const readHashRouteParam = (name: string): string | null => {
+  try {
+    return new URLSearchParams(window.location.hash.split('?')[1] || '').get(name)
+  } catch {
+    return null
+  }
+}
+
+export default function ScriptEditor({ scriptId, initialScript, initialAuthoring, initialRetainedDraft, initialRetainedNeedsReview = false, initialRetainedJsonText, initialRetainedCreatedSecretNames, initiallyDirty = false, initialFocusedActionName, initialFocusedSection, initialFocusedDataSourceName, initialFocusedRuntimeArea, projectId, folderId, takenScriptNames, onSave, onApprovalQueued, onClose, returnTarget, activity, initialWorkspace, initialCenterTab, onWorkspaceChange, onCenterTabChange }: Props) {
   const [authorOverview, setAuthorOverview] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [insertSeed, setInsertSeed] = useState<Action | null>(null)
@@ -1162,6 +1183,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     closeReplayScreenshot,
   } = useScriptEditorState(initialRetainedDraft || initialScript, initialScript)
   const initialSeedRef = useRef(!initialRetainedDraft && initialScript ? initialScript : null)
+  const [hydratedScriptScope, setHydratedScriptScope] = useState<{
+    scriptId?: string | null
+    initialScript: ScriptData | null
+  }>(() => (initialScript ? { scriptId, initialScript } : { scriptId: null, initialScript: null }))
   const formattedScriptJsonRef = useRef(jsonText)
   const runtimeVariablesUnavailable = runtimeEvidenceUnavailable(retainedBrowserReplaySession, retainedReplayReport)
     || unavailableRuntimeSessionId !== null || runtimeAdmission.privacyUnavailable
@@ -1539,21 +1564,34 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 	}, [activeReplaySessionId, browserReplaySession, projectId, replayReport, script])
   const [workspaceTab, setWorkspaceTab] = useState<WorkbenchMode>(() => {
     if (initialWorkspace) return initialWorkspace
+    const routeWorkspace = readHashRouteParam('workspace')
+    if (routeWorkspace === 'debug') return 'debug'
+    if (routeWorkspace === 'author' || !isEditingExisting || readHashRouteParam('mode') === 'draft') return 'author'
     try {
-      const route = new URLSearchParams(window.location.hash.split('?')[1] || '')
-      if (route.get('workspace') === 'debug') return 'debug'
-      if (route.get('workspace') === 'author' || route.get('mode') === 'edit') return 'author'
       const value = window.localStorage.getItem('scriptEditorWorkbenchMode') || window.localStorage.getItem('scriptEditorWorkspaceTab')
       return value === 'debug' ? 'debug' : 'author'
     } catch {
       return 'author'
     }
   })
+  const [mountScriptScope] = useState(scriptId)
+  const [mountCenterTabFallback, setMountCenterTabFallback] = useState<CenterWorkbenchTabId | null>(() => (
+    initialCenterTab === undefined ? normalizeCenterWorkbenchTabId(readHashRouteParam('tab')) : null
+  ))
+  if (mountCenterTabFallback !== null && (scriptId !== mountScriptScope || initialCenterTab !== undefined)) {
+    setMountCenterTabFallback(null)
+  }
+  const resolvedInitialCenterTab = useMemo(
+    () => normalizeCenterWorkbenchTabId(initialCenterTab) ?? (initialCenterTab === undefined ? mountCenterTabFallback : null),
+    [initialCenterTab, mountCenterTabFallback],
+  )
   const centerTabsStorageKey = useMemo(
     () => `${CENTER_TABS_STORAGE_PREFIX}:${scriptId || 'draft'}`,
     [scriptId],
   )
-  const [centerTabsState, setCenterTabsState] = useState<CenterTabsState>(() => readCenterTabsState(centerTabsStorageKey))
+  const [centerTabsState, setCenterTabsState] = useState<CenterTabsState>(() =>
+    activateCenterTabInState(readCenterTabsState(centerTabsStorageKey), resolvedInitialCenterTab),
+  )
   const [centerTabsHydratedKey, setCenterTabsHydratedKey] = useState(centerTabsStorageKey)
   const [centerTabPanelElements, setCenterTabPanelElements] = useState<Partial<Record<CenterWorkbenchTabId, HTMLDivElement | null>>>({})
   const [authorOutlineCollapsed, setAuthorOutlineCollapsed] = useState(false)
@@ -1775,32 +1813,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       window.localStorage.setItem('scriptEditorWorkbenchMode', workspaceTab)
     } catch { /* storage may be unavailable */ }
   }, [workspaceTab])
-  useEffect(() => {
-    setCenterTabsState(prev => {
-      const nextTabs = [
-        ACTION_LIST_TAB_ID,
-        SCRIPT_JSON_TAB_ID,
-        ...prev.tabs.filter(tabId => tabId !== ACTION_LIST_TAB_ID && tabId !== SCRIPT_JSON_TAB_ID && availableCenterTabIds.has(tabId)),
-      ]
-      // A fixed tab is active without being in the open list; any tab this
-      // script offers may stay active.
-      const activeTabId = availableCenterTabIds.has(prev.activeTabId) ? prev.activeTabId : ACTION_LIST_TAB_ID
-      if (activeTabId === prev.activeTabId && nextTabs.length === prev.tabs.length && nextTabs.every((tabId, index) => tabId === prev.tabs[index])) {
-        return prev
-      }
-      return { tabs: nextTabs, activeTabId }
-    })
-  }, [availableCenterTabIds])
-  useEffect(() => {
-    if (workspaceTab === 'debug' && isBrowserScript && (centerTabsState.activeTabId === ACTION_LIST_TAB_ID || DEBUG_HIDDEN_CENTER_TABS.has(centerTabsState.activeTabId))) openCenterTab(BROWSER_REPLAY_TAB_ID)
-    if (workspaceTab === 'author' && (centerTabsState.activeTabId === BROWSER_REPLAY_TAB_ID || centerTabsState.activeTabId === 'debug-summary')) openCenterTab(ACTION_LIST_TAB_ID)
-  }, [centerTabsState.activeTabId, isBrowserScript, openCenterTab, workspaceTab])
-  useEffect(() => {
-    if (centerTabsHydratedKey !== centerTabsStorageKey) return
-    try {
-      window.localStorage.setItem(centerTabsStorageKey, JSON.stringify(centerTabsState))
-    } catch { /* storage may be unavailable */ }
-  }, [centerTabsHydratedKey, centerTabsState, centerTabsStorageKey])
   const isParameterDataTabActive = effectiveActiveCenterTabId === 'parameter-data'
   const parameterMergeSummary = useMemo(() => summarizeParameterSourceMerge(script), [script])
   useEffect(() => {
@@ -2041,17 +2053,52 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     && (projectId === undefined || projectId === ownSavedEditorEchoRef.current.projectId)
     && (folderId ?? null) === ownSavedEditorEchoRef.current.folderId
     && initialScriptDocumentKey === ownSavedEditorEchoRef.current.documentKey)
+  const isInitialScriptHydrated = !isEditingExisting || Boolean(
+    initialScript
+    && (editorOwnsSavedEcho || (hydratedScriptScope.scriptId === scriptId && hydratedScriptScope.initialScript === initialScript)),
+  )
   const prevCenterTabsStorageKeyRef = useRef(centerTabsStorageKey)
   useEffect(() => {
     if (prevCenterTabsStorageKeyRef.current === centerTabsStorageKey) return
     prevCenterTabsStorageKeyRef.current = centerTabsStorageKey
     // Saving a draft in place migrates its open tabs/active tab to the new
     // scriptId storage key instead of snapping back to default tabs.
+    // Navigating between scripts keeps a URL-requested center tab active.
     if (!editorOwnsSavedEcho) {
-      setCenterTabsState(readCenterTabsState(centerTabsStorageKey))
+      setCenterTabsState(activateCenterTabInState(readCenterTabsState(centerTabsStorageKey), resolvedInitialCenterTab))
     }
     setCenterTabsHydratedKey(centerTabsStorageKey)
-  }, [centerTabsStorageKey, editorOwnsSavedEcho])
+  }, [centerTabsStorageKey, editorOwnsSavedEcho, resolvedInitialCenterTab])
+  useEffect(() => {
+    setCenterTabsState(prev => {
+      const keepUnhydratedTab = !isInitialScriptHydrated && Boolean(resolvedInitialCenterTab) && prev.activeTabId === resolvedInitialCenterTab
+      const nextTabs = [
+        ACTION_LIST_TAB_ID,
+        SCRIPT_JSON_TAB_ID,
+        ...prev.tabs.filter(tabId =>
+          tabId !== ACTION_LIST_TAB_ID
+          && tabId !== SCRIPT_JSON_TAB_ID
+          && (availableCenterTabIds.has(tabId) || (!isInitialScriptHydrated && tabId === resolvedInitialCenterTab)),
+        ),
+      ]
+      // A fixed tab is active without being in the open list; any tab this
+      // script offers may stay active. While an existing script is still loading
+      // or hydrating, preserve the deep-linked tab until capabilities settle.
+      const activeTabId = availableCenterTabIds.has(prev.activeTabId) || keepUnhydratedTab
+        ? prev.activeTabId
+        : ACTION_LIST_TAB_ID
+      if (activeTabId === prev.activeTabId && nextTabs.length === prev.tabs.length && nextTabs.every((tabId, index) => tabId === prev.tabs[index])) {
+        return prev
+      }
+      return { tabs: nextTabs, activeTabId }
+    })
+  }, [availableCenterTabIds, isInitialScriptHydrated, resolvedInitialCenterTab])
+  useEffect(() => {
+    if (centerTabsHydratedKey !== centerTabsStorageKey || !isInitialScriptHydrated) return
+    try {
+      window.localStorage.setItem(centerTabsStorageKey, JSON.stringify(centerTabsState))
+    } catch { /* storage may be unavailable */ }
+  }, [centerTabsHydratedKey, centerTabsState, centerTabsStorageKey, isInitialScriptHydrated])
   const sandboxSeedScope = JSON.stringify([projectId || '', scriptId || initialScriptDocumentKey || ''])
   const sandboxSeedScopeRef = useRef(sandboxSeedScope)
   useEffect(() => {
@@ -2176,6 +2223,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setVisitedCenterTabIds(new Set())
         setVisitedRuntimeModes({ author: false, debug: false })
         hydrateEditorState(baselineScript, nextBaselineKey)
+        if (initialScript) {
+          setHydratedScriptScope(prev => (prev.scriptId === scriptId && prev.initialScript === initialScript ? prev : { scriptId, initialScript }))
+        }
         hydratedBaselineOwnerRef.current = currentOwner
       },
       onAdopt: (adopted, baselineScript, reapplied) => {
@@ -2714,6 +2764,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
   useEffect(() => {
     if (!initialScript) return
+    setHydratedScriptScope(prev => (prev.scriptId === scriptId && prev.initialScript === initialScript ? prev : { scriptId, initialScript }))
     const hydrated = hydratedInitialScriptRef.current
     if (hydrated?.script === initialScript && hydrated.scriptId === scriptId) return
     hydratedInitialScriptRef.current = { script: initialScript, scriptId }
@@ -4467,7 +4518,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const workspaceTabRef = useRef<WorkbenchMode>(workspaceTab)
   workspaceTabRef.current = workspaceTab
   useEffect(() => { workspaceDocuments.current = {} }, [scriptId, projectId, folderId])
-  const activateWorkspaceTab = useCallback((nextTab: WorkbenchMode) => {
+  const activateWorkspaceTab = useCallback((nextTab: WorkbenchMode, options?: { skipDefaultTab?: boolean }) => {
     const currentTab = workspaceTabRef.current
     if (nextTab === currentTab) return
     workspaceTabRef.current = nextTab
@@ -4475,11 +4526,95 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const nextDocument = workspaceDocuments.current[nextTab]
       || (nextTab === 'debug' && isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID)
     setWorkspaceTab(nextTab)
-    openCenterTab((nextDocument === BROWSER_REPLAY_TAB_ID || nextDocument === 'debug-summary') && nextTab === 'author' ? ACTION_LIST_TAB_ID : nextDocument)
+    onWorkspaceChange?.(nextTab)
+    if (!options?.skipDefaultTab) {
+      openCenterTab((nextDocument === BROWSER_REPLAY_TAB_ID || nextDocument === 'debug-summary') && nextTab === 'author' ? ACTION_LIST_TAB_ID : nextDocument)
+    }
     if (nextTab === 'debug') {
       setDebuggerTab(prev => (prev === 'help' || prev === 'agent' ? prev : 'request'))
     }
-  }, [effectiveActiveCenterTabId, isBrowserScript, openCenterTab, setDebuggerTab])
+  }, [effectiveActiveCenterTabId, isBrowserScript, onWorkspaceChange, openCenterTab, setDebuggerTab])
+  const prevSyncedRouteRef = useRef<{
+    storageKey: string
+    workspace: WorkbenchMode | undefined
+    tab: CenterWorkbenchTabId | null | undefined
+  }>({
+    storageKey: centerTabsStorageKey,
+    workspace: initialWorkspace,
+    tab: isInitialScriptHydrated && (!resolvedInitialCenterTab || availableCenterTabIds.has(resolvedInitialCenterTab))
+      ? resolvedInitialCenterTab
+      : undefined,
+  })
+  const targetSyncedWorkspace = initialWorkspace || (isEditingExisting ? 'author' : undefined)
+  const workspaceSyncPending = prevSyncedRouteRef.current.workspace !== initialWorkspace
+    && Boolean(targetSyncedWorkspace && targetSyncedWorkspace !== workspaceTab)
+  const routeTargetTab = prevSyncedRouteRef.current.tab === undefined
+    || prevSyncedRouteRef.current.storageKey !== centerTabsStorageKey
+    || prevSyncedRouteRef.current.tab !== resolvedInitialCenterTab
+    ? resolvedInitialCenterTab
+    : undefined
+  const tabSyncPending = routeTargetTab !== undefined
+    && routeTargetTab !== null
+    && (workspaceSyncPending
+      ? availableCenterTabIds.has(routeTargetTab)
+      : currentWorkbenchTabs.some(tab => tab.id === routeTargetTab))
+    && effectiveActiveCenterTabId !== routeTargetTab
+  const pendingRouteSync = (isEditingExisting && !isInitialScriptHydrated) || workspaceSyncPending || tabSyncPending
+  useEffect(() => {
+    if (!isInitialScriptHydrated || pendingRouteSync) return
+    if (workspaceTab === 'debug' && isBrowserScript && (centerTabsState.activeTabId === ACTION_LIST_TAB_ID || DEBUG_HIDDEN_CENTER_TABS.has(centerTabsState.activeTabId))) openCenterTab(BROWSER_REPLAY_TAB_ID)
+    if (workspaceTab === 'author' && (centerTabsState.activeTabId === BROWSER_REPLAY_TAB_ID || centerTabsState.activeTabId === 'debug-summary')) openCenterTab(ACTION_LIST_TAB_ID)
+  }, [centerTabsState.activeTabId, isBrowserScript, isInitialScriptHydrated, openCenterTab, pendingRouteSync, workspaceTab])
+  useEffect(() => {
+    if (!isInitialScriptHydrated) return
+    const prev = prevSyncedRouteRef.current
+    const storageKeyChanged = prev.storageKey !== centerTabsStorageKey
+    const workspaceChanged = prev.workspace !== initialWorkspace
+    const tabChanged = prev.tab === undefined || storageKeyChanged || prev.tab !== resolvedInitialCenterTab
+    prevSyncedRouteRef.current = {
+      storageKey: centerTabsStorageKey,
+      workspace: initialWorkspace,
+      tab: resolvedInitialCenterTab,
+    }
+    const targetWorkspace = workspaceChanged
+      ? (initialWorkspace || (isEditingExisting ? 'author' : undefined))
+      : undefined
+    if (targetWorkspace && targetWorkspace !== workspaceTabRef.current) {
+      activateWorkspaceTab(targetWorkspace, {
+        skipDefaultTab: tabChanged || Boolean(resolvedInitialCenterTab),
+      })
+    }
+    if (tabChanged) {
+      if (resolvedInitialCenterTab) {
+        if (availableCenterTabIds.has(resolvedInitialCenterTab)) {
+          setCenterTabsState(current => activateCenterTabInState(current, resolvedInitialCenterTab))
+        }
+      } else if (prev.tab != null && !storageKeyChanged && !editorOwnsSavedEcho) {
+        const effectiveWorkspace = targetWorkspace || workspaceTabRef.current
+        const fallbackTabId = effectiveWorkspace === 'debug' && isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID
+        openCenterTab(fallbackTabId)
+      }
+    }
+  }, [
+    activateWorkspaceTab,
+    availableCenterTabIds,
+    centerTabsStorageKey,
+    editorOwnsSavedEcho,
+    initialWorkspace,
+    isBrowserScript,
+    isEditingExisting,
+    isInitialScriptHydrated,
+    openCenterTab,
+    resolvedInitialCenterTab,
+  ])
+  useEffect(() => {
+    if (!isEditingExisting || !isInitialScriptHydrated || pendingRouteSync) return
+    onWorkspaceChange?.(workspaceTab)
+  }, [isEditingExisting, isInitialScriptHydrated, onWorkspaceChange, pendingRouteSync, workspaceTab])
+  useEffect(() => {
+    if (!isEditingExisting || !isInitialScriptHydrated || pendingRouteSync) return
+    onCenterTabChange?.(effectiveActiveCenterTabId)
+  }, [effectiveActiveCenterTabId, isEditingExisting, isInitialScriptHydrated, onCenterTabChange, pendingRouteSync])
 
   // Leaves Debug for the same document in Author; selections are editor state and stay as they are.
   const editInAuthor = useCallback((tabId: CenterWorkbenchTabId) => {
@@ -7901,7 +8036,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         // Red only when something blocks; warnings alone (placeholders) do not.
         tone: problemErrorCount > 0 ? 'danger' : problemCount > 0 ? 'warning' : 'success',
         onClick: () => topbarActionHandlersRef.current.openProblems(),
-        ariaLabel: `View ${problemCount} script issue ${problemCount === 1 ? 'detail' : 'details'}`,
+        ariaLabel: `${problemCount} issue${problemCount === 1 ? '' : 's'}. View script issue ${problemCount === 1 ? 'detail' : 'details'}`,
       },
     ],
     controls: (
@@ -7918,7 +8053,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     ),
     secondaryActions: [
       { id: 'script-history', label: 'History', ariaLabel: 'Script history', title: scriptId ? 'View script history' : 'Save the script to view its history', disabled: !scriptId, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.openHistory() } },
-      { id: 'close-script-editor', label: 'Close editor', ariaLabel: 'Close script editor', hidden: !hasCloseHandler, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.handleCloseEditor() } },
+      { id: 'close-script-editor', label: 'Close', ariaLabel: 'Close script editor', hidden: !hasCloseHandler, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.handleCloseEditor() } },
       { id: 'save-script', label: saving ? 'Saving…' : 'Save', title: saveScriptTitle, ariaLabel: 'Save script', disabled: saveScriptDisabled, tone: 'primary', onClick: () => { void topbarActionHandlersRef.current.handleSave() } },
     ],
   }), [currentDraftScript.name, debugWorkspaceStatusLabel, duplicateScriptName, duplicateScriptNameNotice, hasCloseHandler, script.name, problemCount, problemErrorCount, saving, saveScriptDisabled, saveScriptTitle, scriptId, workspaceTab])
@@ -8334,7 +8469,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     <section className="center-document center-document-blocked" aria-label={title}>
       <div className="center-document-header">
         <div>
-          <h3 className="panel-title">{title}</h3>
+          <h2 className="panel-title">{title}</h2>
           <p>Structured editing is paused until the DSL JSON parses again.</p>
         </div>
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => selectCenterTab(SCRIPT_JSON_TAB_ID)}>
@@ -9159,7 +9294,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         <button type="button" className="btn btn-sm btn-primary" onClick={() => addAction(authorCodeFocus?.phase || 'action')}>+ Add Action</button>
       </div>
       {<div hidden={!authorOverview}>{renderBulkActionTools()}</div>}
-      <div hidden={authorOverview}>{activeInspectorScope ? renderActionInspectorContent() : <div className="action-list-center-empty"><h3>Select an action to start editing</h3><p>Use the outline to navigate init, actions, teardown, and nested blocks, or add an action.</p></div>}</div>
+      <div hidden={authorOverview}>{activeInspectorScope ? renderActionInspectorContent() : <div className="action-list-center-empty"><h2>Select an action to start editing</h2><p>Use the outline to navigate init, actions, teardown, and nested blocks, or add an action.</p></div>}</div>
     </section>
   ))
 
@@ -10668,7 +10803,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             </li>)}
           </ul>
           {!hasTopbarContributionProvider && onClose && (
-            <button type="button" className="btn btn-sm btn-secondary" aria-label="Close script editor" onClick={handleCloseEditor}>Close editor</button>
+            <button type="button" className="btn btn-sm btn-secondary" aria-label="Close script editor" onClick={handleCloseEditor}>Close</button>
           )}
           {!hasTopbarContributionProvider && (
             <button
@@ -10785,7 +10920,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           >
             <div className="editor-dialog-header">
               <div>
-                <h3 className="panel-title">Server Parameterization Scan</h3>
+                <h2 className="panel-title">Server Parameterization Scan</h2>
                 <p className="editor-dialog-subtitle">
                   {serverParameterization.note || 'Review and apply the detected data parameters and secrets.'}
                 </p>
@@ -10820,7 +10955,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           >
             <div className="editor-dialog-header">
               <div>
-                <h3 className="panel-title">Save as Reusable Block</h3>
+                <h2 className="panel-title">Save as Reusable Block</h2>
                 <p className="editor-dialog-subtitle">
                   {blockScopesToSave.length} action{blockScopesToSave.length === 1 ? '' : 's'} will be saved to this project's block library.
                 </p>
@@ -10890,7 +11025,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               <button
                 type="button"
                 className="topbar-meta-chip issue-pill-button"
-                aria-label={`View ${problemCount} script issue ${problemCount === 1 ? 'detail' : 'details'}`}
+                aria-label={`${problemCount} issue${problemCount === 1 ? '' : 's'}. View script issue ${problemCount === 1 ? 'detail' : 'details'}`}
                 onClick={() => setShowAuthorProblems(true)}
               >
                 {problemCount} issue{problemCount === 1 ? '' : 's'}
@@ -11337,7 +11472,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               <section className="center-document config-panel center-document-conversion" style={{ padding: 0 }} aria-label="Browser To HTTP Conversion Review">
                 <div className="center-document-header">
                   <div>
-                    <h3 className="panel-title">Browser To HTTP Conversion Review</h3>
+                    <h2 className="panel-title">Browser To HTTP Conversion Review</h2>
                     <p>Gate generated HTTP load scripts behind replay, network, correlation, and approval evidence.</p>
                   </div>
                 </div>
@@ -11365,7 +11500,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   </div>
                 </div>
                 <div className="import-correlation-section">
-                  <h4>Conversion Gate</h4>
+                  <h3>Conversion Gate</h3>
                   <p>Keep Web 2.0 browser scripts as canaries until an HTTP draft is generated from captured traffic and passes validation/replay independently.</p>
                   <div className="import-correlation-list">
                     {httpConversionReview.findings.map((finding, index) => (
@@ -11379,7 +11514,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 {httpConversionError && <div className="error-message">{httpConversionError}</div>}
                 {httpConversionPreview && (
                   <div className="import-correlation-section">
-                    <h4>Generated HTTP Draft Preview</h4>
+                    <h3>Generated HTTP Draft Preview</h3>
 					<p>
 					  {httpConversionPreview.generated_script?.name || 'HTTP draft'}{' '}
 					  {httpConversionBlockingFindings.length > 0
@@ -11632,23 +11767,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 ...(!authorRightSidebarCollapsed && authorUtilityWidth != null ? { '--author-utility-requested': `${authorUtilityWidth}px` } : {}),
               } as React.CSSProperties}
             >
-              {!authorOutlineCollapsed && (
-                <div
-                  className={`author-rail-resize ${authorRailResizing ? 'resizing' : ''}`}
-                  role="separator"
-                  tabIndex={0}
-                  aria-orientation="vertical"
-                  aria-controls="script-outline-panel"
-                  aria-valuemin={200}
-                  aria-valuemax={620}
-                  aria-valuenow={clampAuthorRail(authorRailWidth ?? (authorRailRef.current?.offsetWidth || 280))}
-                  aria-label="Resize outline panel (double-click to fit content)"
-                  title="Drag to resize · double-click to fit content"
-                  onPointerDown={startAuthorRailDrag}
-                  onKeyDownCapture={handleAuthorRailResizeKey}
-                  onDoubleClick={fitAuthorRailToContent}
-                />
-              )}
               <div className={`actions-sidebar ${authorOutlineCollapsed ? 'collapsed' : ''}`} ref={authorRailRef} id="script-outline-panel">
                 {authorOutlineCollapsed ? (
                   <PanelToggle className="actions-sidebar-restore ux-panel-rail" expanded={false} panelName="outline side panel" collapsedLabel="Outline" controls="script-outline-panel" onToggle={() => setAuthorOutlineCollapsed(false)} />
@@ -11694,6 +11812,23 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 </>
                 )}
               </div>
+              {!authorOutlineCollapsed && (
+                <div
+                  className={`author-rail-resize ${authorRailResizing ? 'resizing' : ''}`}
+                  role="separator"
+                  tabIndex={0}
+                  aria-orientation="vertical"
+                  aria-controls="script-outline-panel"
+                  aria-valuemin={200}
+                  aria-valuemax={620}
+                  aria-valuenow={clampAuthorRail(authorRailWidth ?? (authorRailRef.current?.offsetWidth || 280))}
+                  aria-label="Resize outline panel (double-click to fit content)"
+                  title="Drag to resize · double-click to fit content"
+                  onPointerDown={startAuthorRailDrag}
+                  onKeyDownCapture={handleAuthorRailResizeKey}
+                  onDoubleClick={fitAuthorRailToContent}
+                />
+              )}
 
               {renderCenterWorkbench('author-code-center', 'Author center workbench', 'author')}
 
@@ -11716,6 +11851,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   <PanelToggle className="utility-sidebar-restore ux-panel-rail" side="end" expanded={false} panelName="right sidebar" collapsedLabel={authorRightSidebarContext.railLabel} controls="script-details-panel" onToggle={() => setAuthorRightSidebarCollapsed(false)} />
                 ) : (
                 <>
+                <h2 className="sr-only">{authorRightSidebarContext.title}</h2>
                 <div className="side-pane-header">
                   {effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID ? (
                     <ScriptJsonCompanionHeader
@@ -12041,7 +12177,7 @@ function ReplayScreenshotDialog({ alt, onClose, src }: ReplayScreenshotDialogPro
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Replay Screenshot</h3>
+            <h2 className="panel-title">Replay Screenshot</h2>
             <p className="editor-dialog-subtitle">Inspect the captured browser replay screenshot at full size.</p>
           </div>
           <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>

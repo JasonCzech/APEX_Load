@@ -31,6 +31,9 @@ function LoadingDraftGuard({ name }: { name: string }) {
 interface Props {
   initialCreateWorkflow?: CreateWorkflow
   authoringState: AuthoringState
+  initialEditTab?: string
+  onEditWorkspaceChange?: (workspace: 'author' | 'debug') => void
+  onEditTabChange?: (tab: string | null) => void
   projectId?: string
   policyRefreshSignal?: number
   activeProject?: Project | null
@@ -58,6 +61,9 @@ interface Props {
 export default function ScriptsAuthoringShell({
   initialCreateWorkflow,
   authoringState,
+  initialEditTab,
+  onEditWorkspaceChange,
+  onEditTabChange,
   projectId,
   policyRefreshSignal,
   activeProject,
@@ -162,6 +168,9 @@ export default function ScriptsAuthoringShell({
             editingRetainedCreatedSecretNames={authoringState.editingRetainedCreatedSecretNames}
             editingActivity={authoringState.editingActivity}
             editingWorkspace={authoringState.editingWorkspace}
+            initialEditTab={initialEditTab}
+            onEditWorkspaceChange={onEditWorkspaceChange}
+            onEditTabChange={onEditTabChange}
             projectId={projectId}
             activeProject={activeProject}
             libraryScripts={scripts}
