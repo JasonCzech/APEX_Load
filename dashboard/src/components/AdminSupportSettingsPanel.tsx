@@ -585,7 +585,7 @@ export default function AdminSupportSettingsPanel({
           onChange={event => update({ entra_auth_mode: event.target.value })}
         >
           <option value="client_secret">Entra client secret</option>
-          <option value="workload_identity">AKS workload identity</option>
+          <option value="workload_identity">AKS Workload Identity</option>
         </select>
         {authModeField.issues}
       </div>
@@ -685,11 +685,11 @@ export default function AdminSupportSettingsPanel({
       {authMode === 'workload_identity' ? (
         <div className="settings-manager-summary">
           <div>
-            <span className="setting-label">AKS workload identity status</span>
+            <span className="setting-label">AKS Workload Identity status</span>
             <span className="setting-desc">
               {value.workload_identity_available
                 ? 'Detected AZURE_FEDERATED_TOKEN_FILE on the controller pod.'
-                : 'AZURE_FEDERATED_TOKEN_FILE is not mounted on the controller pod. Mount AKS workload identity or switch to Entra client secret.'}
+                : 'AZURE_FEDERATED_TOKEN_FILE is not mounted on the controller pod. Mount AKS Workload Identity or switch to Entra client secret.'}
             </span>
           </div>
           <strong>{value.workload_identity_available ? 'Ready' : 'Unavailable'}</strong>

@@ -1520,7 +1520,7 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     whatItDoes: 'Selects how the controller acquires Microsoft Entra OAuth2 bearer tokens before invoking the Teams Workflows HTTP trigger.',
     options: [
       { value: 'client_secret', label: 'Entra client secret', description: 'Exchanges a sealed or environment-supplied Microsoft Entra client secret via OAuth2 client_credentials.' },
-      { value: 'workload_identity', label: 'AKS workload identity', description: 'Exchanges the pod’s federated token (AZURE_FEDERATED_TOKEN_FILE) via Microsoft Entra workload identity.' },
+      { value: 'workload_identity', label: 'AKS Workload Identity', description: 'Exchanges the pod’s federated token (AZURE_FEDERATED_TOKEN_FILE) via Microsoft Entra workload identity.' },
     ],
   },
   {
