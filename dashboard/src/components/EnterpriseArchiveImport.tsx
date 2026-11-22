@@ -8,13 +8,14 @@ import { ImportGuidedRepair, type RepairResult } from './ImportGuidedRepair'
 import ImportSaveConfirmation from './ImportSaveConfirmation'
 import { importScenarioName, useImportScenario } from './useImportScenario'
 import { type ImportSaveDestination } from './useImportSaveOutcome'
+import { usePublishReviewedImportScript } from './importRightRailState'
 import { ImportReviewTabList } from './ImportReviewTabs'
 import DialogLayer from './ux/DialogLayer'
 import { useCallback, useEffect, useMemo, useState, useRef, type CSSProperties } from 'react'
 import { useApi } from '../hooks/useApi'
 import { ApiError } from '../hooks/apiClient'
 import { isDesktopSurface } from '../desktop/desktopBridge'
-import { canUseNativeDialogs, filesFromDroppedPaths, nativeFileReadErrorMessage, pickFilesViaBridge, shouldUseBrowserFileFallback } from '../desktop/desktopFiles'
+import { canUseNativeDialogs, filesFromDroppedEntries, nativeFileReadErrorMessage, pickFilesViaBridge, shouldUseBrowserFileFallback } from '../desktop/desktopFiles'
 import { useDesktopFileDrop } from '../desktop/useDesktopFileDrop'
 import { type DetectedSourceProtocol, type ImportRepairSuggestion, type EnterpriseArchiveImportResult, type EnterpriseArchiveImportSummary, type EnterpriseArchiveJavaSupportEntry, type EnterpriseArchiveMigrationReadiness, type EnterpriseArchiveProtocolSupportEntry, type EnterpriseArchiveReviewArtifact, type EnterpriseArchiveSupportMatrixEntry, type EnterpriseArchiveSupportMatrixExample, type EnterpriseArchiveSupportMatrixResponse, type ImportUpdateTarget, type SalesforceReview, type SecretBindingSelection, type SharedValues, type TrueClient2CompatReport } from '../types/scriptImports'
 import { type BrowserReplayEvent, type BrowserReplaySession, type StoredScript } from '../types'
@@ -64,6 +65,21 @@ import { formatBytes } from './settingsPageFormatters'
 import './EnterpriseArchiveImport.css'
 import { useSuggestImportFolderName } from './importDestinationContext'
 import { importWarningsText } from './importSaveWarnings'
+import {
+  validateEnterpriseArchiveAttachmentSizes,
+  validateImportFilesTotalSize,
+  validateImportFileSize,
+} from '../utils/importSizeLimits'
+
+function primaryFilesForItemSize(item: {
+  file: File
+  archiveFile?: File
+  folderFiles?: File[]
+  archiveMember?: string
+}): File[] {
+  if (item.folderFiles) return item.folderFiles
+  return [item.archiveFile || item.file]
+}
 
 interface ImportMetadata {
   source?: string
@@ -682,9 +698,14 @@ interface Props {
   onImported?: (result: ImportedSaveResult) => void
   /** Opens a generated script in the script editor. Callbacks distinguish a library save from a queued approval session. */
   onEdit?: (script: ScriptDefinition, focus?: DraftEditorFocus, onSaved?: (saved: StoredScript) => void, onQueued?: (approval: ScriptApprovalQueued) => boolean) => void
+  onHandoffFilesToImporter?: (launcher: string, files: File[], mode?: string | null) => void
   onClose?: () => void
   onOperationBusyChange?: (busy: boolean) => void
 }
+
+type CrossImporterSuggestion =
+  | { kind: 'handoff'; launcher: string; mode?: string | null; buttonLabel: string; summary: string }
+  | { kind: 'replay-log-only'; fileName: string; entryName: string }
 
 type ReviewMode = 'validation' | 'conversion'
 type EnterpriseArchiveImportQueueStatus = 'queued' | 'validating' | 'validated' | 'converting' | 'converted' | 'failed'
@@ -1077,7 +1098,7 @@ type ValidationReviewTab = typeof validationReviewTabs[number]['id']
 const ENTERPRISE_QUEUE_PAGE_SIZE = 50
 const ENTERPRISE_RESULT_PAGE_SIZE = 50
 
-export default function EnterpriseArchiveImport({ initialFiles, projectId, folderId, onImported, onEdit, onClose, onOperationBusyChange }: Props) {
+export default function EnterpriseArchiveImport({ initialFiles, projectId, folderId, onImported, onEdit, onHandoffFilesToImporter, onClose, onOperationBusyChange }: Props) {
   const api = useApi()
   const importScenario = useImportScenario(projectId)
   const apiRef = useRef(api)
@@ -1504,7 +1525,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
   pendingItemReviewCountRef.current = pendingItemReviewCount
   const reviewHasPendingDrafts = (items: readonly EnterpriseArchiveImportQueueItem[]) =>
     items.some(item => pendingItemReviewCountRef.current(item) > 0)
-  const { markClean: markNavigationGuardClean } = useNavigationGuardRunner()
+  const { markClean: markNavigationGuardClean, runGuarded: runNavigationGuarded } = useNavigationGuardRunner()
   useUnsavedWorkGuard(ENTERPRISE_ARCHIVE_REVIEW_GUARD_ID, 'LoadRunner import review', pendingReviewScriptCount > 0, () => {
     invalidateOperationScopes()
     setImportItems([])
@@ -1682,6 +1703,106 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
   }
   // A database import held review_only by its driver follows the draft's live driver.
   const detectedProtocol = withEffectiveImportMode(result?.detected_protocol ?? result?.summary?.detected_protocol ?? null, importedScript)
+  const [asyncZipSuggestion, setAsyncZipSuggestion] = useState<{ itemId: string; file: File; suggestion: CrossImporterSuggestion } | null>(null)
+  const selectedQueueItemId = selectedItem?.id || ''
+  const selectedQueueFile = selectedItem && !selectedItem.folderFiles && !selectedItem.archiveMember ? selectedItem.file : null
+  useEffect(() => {
+    if (!selectedQueueFile) {
+      setAsyncZipSuggestion(null)
+      return
+    }
+    const lowerName = selectedQueueFile.name.toLowerCase()
+    if (!lowerName.endsWith('.zip') && !lowerName.endsWith('.usz')) {
+      setAsyncZipSuggestion(null)
+      return
+    }
+    let cancelled = false
+    void import('../nativeImportRouting').then(async routing => {
+      let nextSuggestion: CrossImporterSuggestion | null = null
+      if (await routing.archiveIsJMeterProject(selectedQueueFile)) {
+        nextSuggestion = {
+          kind: 'handoff',
+          launcher: 'jmeter',
+          buttonLabel: 'Open in JMeter Importer',
+          summary: `${selectedQueueFile.name} is a JMeter test plan archive. Open it in the JMeter Importer for full sampler, CSV, and Thread Group conversion.`,
+        }
+      } else if (!lowerName.endsWith('.bruno.zip') && await routing.archiveIsZippedHARCapture(selectedQueueFile)) {
+        nextSuggestion = {
+          kind: 'handoff',
+          launcher: 'traffic_har',
+          mode: 'auto_detect',
+          buttonLabel: 'Open in HAR Importer',
+          summary: `${selectedQueueFile.name} contains recorded HAR traffic rather than a VuGen project. Open it in the HAR Importer.`,
+        }
+      } else if (await routing.archiveContainsRAMLRoot(selectedQueueFile)) {
+        nextSuggestion = {
+          kind: 'handoff',
+          launcher: 'raml',
+          buttonLabel: 'Open in RAML Importer',
+          summary: `${selectedQueueFile.name} is a RAML API bundle. Open it in the RAML Importer to preserve !includes and OAuth2 policies.`,
+        }
+      } else if (await routing.archiveContainsWSDL(selectedQueueFile)) {
+        nextSuggestion = {
+          kind: 'handoff',
+          launcher: 'wsdl',
+          buttonLabel: 'Open in WSDL Importer',
+          summary: `${selectedQueueFile.name} contains WSDL service definitions. Open it in the WSDL Importer.`,
+        }
+      } else if (await routing.archiveIsCloudTestXML(selectedQueueFile)) {
+        nextSuggestion = {
+          kind: 'handoff',
+          launcher: 'cloudtest',
+          buttonLabel: 'Open in CloudTest Importer',
+          summary: `${selectedQueueFile.name} contains Akamai CloudTest definitions. Open it in the CloudTest Importer.`,
+        }
+      } else if (await routing.archiveContainsBrunoCollection(selectedQueueFile)) {
+        nextSuggestion = {
+          kind: 'handoff',
+          launcher: 'bruno',
+          buttonLabel: 'Open in Bruno Importer',
+          summary: `${selectedQueueFile.name} is a Bruno API collection archive. Open it in the Bruno Importer.`,
+        }
+      } else {
+        const logOnlyEntry = await routing.archiveIsReplayLogOnly(selectedQueueFile)
+        if (logOnlyEntry) {
+          nextSuggestion = {
+            kind: 'replay-log-only',
+            fileName: selectedQueueFile.name,
+            entryName: logOnlyEntry,
+          }
+        }
+      }
+      if (cancelled) return
+      setAsyncZipSuggestion(nextSuggestion ? { itemId: selectedQueueItemId, file: selectedQueueFile, suggestion: nextSuggestion } : null)
+    }).catch(() => {
+      if (!cancelled) setAsyncZipSuggestion(null)
+    })
+    return () => { cancelled = true }
+  }, [selectedQueueFile, selectedQueueItemId])
+  const canonicalProtocol = detectedProtocol?.canonical_source_protocol
+  const crossImporterSuggestion: CrossImporterSuggestion | null = (() => {
+    if (!selectedItem || selectedItem.folderFiles || selectedItem.archiveMember) return null
+    if (canonicalProtocol === 'jmeter') {
+      return {
+        kind: 'handoff',
+        launcher: 'jmeter',
+        buttonLabel: 'Open in JMeter Importer',
+        summary: `${selectedItem.file.name} was classified as a JMeter test plan. Open it in the JMeter Importer for executable conversion.`,
+      }
+    }
+    if (canonicalProtocol === 'devweb') {
+      return {
+        kind: 'handoff',
+        launcher: 'devweb',
+        buttonLabel: 'Open in DevWeb Importer',
+        summary: `${selectedItem.file.name} was classified as a DevWeb script. Open it in the DevWeb Importer for executable conversion.`,
+      }
+    }
+    if (asyncZipSuggestion && asyncZipSuggestion.itemId === selectedItem.id && asyncZipSuggestion.file === selectedItem.file) {
+      return asyncZipSuggestion.suggestion
+    }
+    return null
+  })()
   const reviewArtifact = result?.review_artifact ?? result?.summary?.review_artifact ?? null
   const dependencyBundle = javaDependencyInventory(reviewArtifact?.metadata)?.classification === 'java_dependency_bundle'
   const fidelityReport = archiveScriptFidelityReport(importedScript, result)
@@ -1787,6 +1908,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     if (header) observer.observe(header)
     return () => observer.disconnect()
   }, [importedScript, validationReviewTab, guidedRepairScope])
+  usePublishReviewedImportScript(importedScript, validationReviewTab === 'data' ? 'parameter-data' : 'imported-metadata')
   // Until the protected draft's repair inspection answers, the issue list is
   // the draft's provisional one and its counts change when the answer lands.
   // Before an answer exists the repair panel is busy only with that
@@ -2765,15 +2887,37 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
 
   // Returns the number of archives actually queued, so drop handlers can tell
   // the drop animation whether the drop was accepted.
-  const addFilesToQueue = useCallback((fileList?: FileList | File[] | null): number => {
+  const applyQueueBatchError = useCallback((message: string, preserveExistingError = false) => {
+    if (!message) {
+      if (!preserveExistingError) setError('')
+      return
+    }
+    setError(prev => (preserveExistingError && prev ? prev : message))
+  }, [])
+
+  const addFilesToQueue = useCallback((fileList?: FileList | File[] | null, batchOptions?: { preserveError?: boolean }): number => {
     if (sourceMutationLockedRef.current) return 0
+    const preserveError = Boolean(batchOptions?.preserveError)
     // A .DS_Store or ._ file dropped beside the archives is not a source.
     const incomingFiles = Array.from(fileList || []).filter(file => !importJunkReason(file.webkitRelativePath || file.name))
     if (incomingFiles.length === 0) return 0
 
     const zipFiles = incomingFiles.filter(isEnterpriseArchiveZipFile)
     if (zipFiles.length === 0) {
-      setError('Please upload ZIP or USZ archives containing VuGen projects.')
+      applyQueueBatchError('Please upload ZIP or USZ archives containing VuGen projects.', preserveError)
+      return 0
+    }
+    const oversizedErrors: string[] = []
+    const validZipFiles = zipFiles.filter(file => {
+      const check = validateImportFileSize('enterprise_archive', file)
+      if (!check.ok) {
+        oversizedErrors.push(check.message)
+        return false
+      }
+      return true
+    })
+    if (validZipFiles.length === 0) {
+      applyQueueBatchError(oversizedErrors[0], preserveError)
       return 0
     }
 
@@ -2785,7 +2929,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
       invalidateOperationScopes(retainedItemIds)
     }
 
-    const nextItems = zipFiles.map((nextFile) => {
+    const nextItems = validZipFiles.map((nextFile) => {
       itemCounterRef.current += 1
       const randomItemId = createReplaySessionId()
       return buildEnterpriseArchiveImportQueueItem(
@@ -2795,13 +2939,20 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     })
     setImportItems(items => [...items, ...nextItems])
     setSelectedItemId(nextItems[0].id)
-    setError(zipFiles.length === incomingFiles.length ? '' : `${incomingFiles.length - zipFiles.length} unsupported file${incomingFiles.length - zipFiles.length === 1 ? '' : 's'} skipped.`)
+    applyQueueBatchError(
+      oversizedErrors[0]
+        || (zipFiles.length === incomingFiles.length
+          ? ''
+          : `${incomingFiles.length - zipFiles.length} unsupported file${incomingFiles.length - zipFiles.length === 1 ? '' : 's'} skipped.`),
+      preserveError,
+    )
     setNotice('')
-    return zipFiles.length
-  }, [invalidateOperationScopes])
+    return validZipFiles.length
+  }, [applyQueueBatchError, invalidateOperationScopes])
 
-  const addFolderToQueue = useCallback(async (pickedFiles: File[]): Promise<boolean> => {
+  const addFolderToQueue = useCallback(async (pickedFiles: File[], batchOptions?: { preserveError?: boolean }): Promise<boolean> => {
     if (sourceMutationLockedRef.current) return false
+    const preserveError = Boolean(batchOptions?.preserveError)
     // Filter OS/VCS junk and unreferenced VuGen local replay output (result*/, *.bak, *.idx, unreferenced replay.har).
     const filtered = await filterVuGenFolderFiles(pickedFiles)
     if (sourceMutationLockedRef.current) return false
@@ -2809,13 +2960,18 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     const roots = new Set(files.map(file => (file.webkitRelativePath || '').split('/')[0]))
     if (files.length === 0 || roots.size !== 1 || files.some(file => !file.webkitRelativePath) ||
         files.filter(file => file.name.toLowerCase().endsWith('.usr')).length !== 1) {
-      setError(`${Array.from(roots)[0] || 'That folder'} is not a VuGen script folder: it must contain exactly one .usr project file.`)
+      applyQueueBatchError(`${Array.from(roots)[0] || 'That folder'} is not a VuGen script folder: it must contain exactly one .usr project file.`, preserveError)
+      return false
+    }
+    const folderName = Array.from(roots)[0]
+    const sizeCheck = validateImportFilesTotalSize('enterprise_archive', files, folderName || 'Selected VuGen folder')
+    if (!sizeCheck.ok) {
+      applyQueueBatchError(sizeCheck.message, preserveError)
       return false
     }
     const retainedItemIds = retainedAtomicSaveRef.current?.entries.map(entry => entry.itemId) || []
     if (retainedItemIds.length > 0) invalidateOperationScopes(retainedItemIds)
     itemCounterRef.current += 1
-    const folderName = Array.from(roots)[0]
     const displayFile = new File([], folderName, { type: 'application/x-directory' })
     const id = `lr-import-${createReplaySessionId() || `${Date.now()}-${itemCounterRef.current}`}`
     const item = buildEnterpriseArchiveImportQueueItem(displayFile, id, files)
@@ -2832,10 +2988,10 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         },
       }))
     }
-    setError('')
+    applyQueueBatchError('', preserveError)
     setNotice('')
     return true
-  }, [invalidateOperationScopes])
+  }, [applyQueueBatchError, invalidateOperationScopes])
 
   // Dropping a folder needs a pointer; this picker is the keyboard and
   // desktop-app path to the same queue.
@@ -2848,26 +3004,64 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
   }
 
   useEffect(() => {
-    if (initialFiles && initialFiles.length > 0) {
-      addFilesToQueue(initialFiles)
+    if (!initialFiles || initialFiles.length === 0) return
+    const folderGroups = new Map<string, File[]>()
+    const archiveFiles: File[] = []
+    for (const file of initialFiles) {
+      const relativePath = (file.webkitRelativePath || '').replace(/\\/g, '/')
+      const topFolder = relativePath.includes('/') ? relativePath.split('/')[0] : ''
+      if (topFolder) {
+        const group = folderGroups.get(topFolder)
+        if (group) group.push(file)
+        else folderGroups.set(topFolder, [file])
+      } else {
+        archiveFiles.push(file)
+      }
     }
-  }, [addFilesToQueue, initialFiles])
+    if (!sourceMutationLockedRef.current) setError('')
+    if (archiveFiles.length > 0) addFilesToQueue(archiveFiles, { preserveError: true })
+    if (folderGroups.size === 0) return
+    let cancelled = false
+    void (async () => {
+      for (const group of folderGroups.values()) {
+        if (cancelled) break
+        await addFolderToQueue(group, { preserveError: true })
+      }
+    })()
+    return () => { cancelled = true }
+  }, [addFilesToQueue, addFolderToQueue, initialFiles])
 
   // Desktop shell: prefer the native multi-file dialog and accept native file
   // drops (absolute paths via Wails OnFileDrop), reconstructing File objects for
   // the existing queue. Browser keeps the <input type=file> + HTML5 drop path.
   const handleNativeArchivePaths = useCallback((paths: string[]) => {
     beginIngest(describeReading(paths.length))
-    void filesFromDroppedPaths(paths).then(files => {
+    void filesFromDroppedEntries(paths).then(async files => {
       setDragOver(false)
-      // The native drop hands over paths only, so a dropped folder cannot be read.
       if (files.length === 0) {
         failIngest()
-        setError('Drop .zip or .usz archives here. To add an unpacked VuGen folder, choose it with the folder picker in this drop zone.')
+        setError('Drop .zip or .usz archives here. To add an unpacked VuGen folder, drop its folder here or choose it with the folder picker.')
         return
       }
-      const queued = addFilesToQueue(files)
-      if (queued > 0) succeedIngest(describeAccepted(queued))
+      const folderGroups = new Map<string, File[]>()
+      const archiveFiles: File[] = []
+      for (const file of files) {
+        const relativePath = (file.webkitRelativePath || '').replace(/\\/g, '/')
+        const topFolder = relativePath.includes('/') ? relativePath.split('/')[0] : ''
+        if (topFolder) {
+          const group = folderGroups.get(topFolder)
+          if (group) group.push(file)
+          else folderGroups.set(topFolder, [file])
+        } else {
+          archiveFiles.push(file)
+        }
+      }
+      if (!sourceMutationLockedRef.current) setError('')
+      let addedCount = archiveFiles.length > 0 ? addFilesToQueue(archiveFiles, { preserveError: true }) : 0
+      for (const group of folderGroups.values()) {
+        if (await addFolderToQueue(group, { preserveError: true })) addedCount += 1
+      }
+      if (addedCount > 0) succeedIngest(describeAccepted(addedCount))
       else failIngest()
     }).catch(error => {
       setDragOver(false)
@@ -2875,7 +3069,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
       setError(nativeFileReadErrorMessage(error))
       if (shouldUseBrowserFileFallback(error)) setBrowserPickerFallback(true)
     })
-  }, [addFilesToQueue, beginIngest, succeedIngest, failIngest])
+  }, [addFilesToQueue, addFolderToQueue, beginIngest, succeedIngest, failIngest])
   useDesktopFileDrop(dropzoneRef, handleNativeArchivePaths, desktop)
 
   const handleBrowseArchives = useCallback(() => {
@@ -2946,9 +3140,11 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     beginIngest(folderDropped ? 'Reading folder…' : describeReading(droppedCount))
     // A dropped VuGen folder queues as one source, the same as an archive.
     void readDroppedImportSources(e.dataTransfer).then(async ({ files, folders }) => {
-      const folderResults = await Promise.all(folders.map(folder => addFolderToQueue(folder)))
+      if (sourceMutationLockedRef.current) return
+      if (folders.length + files.length > 0) setError('')
+      const folderResults = await Promise.all(folders.map(folder => addFolderToQueue(folder, { preserveError: true })))
       const queuedFolders = folderResults.filter(Boolean).length
-      const queuedFiles = files.length > 0 ? addFilesToQueue(files) : 0
+      const queuedFiles = files.length > 0 ? addFilesToQueue(files, { preserveError: true }) : 0
       if (queuedFolders + queuedFiles === 0) failIngest()
       else if (queuedFiles === 0) succeedIngest(queuedFolders === 1 ? 'Folder added' : `${queuedFolders} folders added`)
       else succeedIngest(describeAccepted(queuedFolders + queuedFiles))
@@ -2991,6 +3187,16 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     if (!activeFolderFilterSummary?.replayHarFile) return
     const targetItem = importItemsRef.current.find(item => item.id === activeFolderFilterSummary.itemId)
     if (!targetItem) return
+    const sizeCheck = validateEnterpriseArchiveAttachmentSizes({
+      primaryFiles: primaryFilesForItemSize(targetItem),
+      harFile: activeFolderFilterSummary.replayHarFile,
+      supplementalFiles: targetItem.supplementalFiles || [],
+      bundleLabel: targetItem.file.name,
+    })
+    if (!sizeCheck.ok) {
+      updateImportItem(targetItem.id, { error: sizeCheck.message })
+      return
+    }
     invalidateOperationScopes([targetItem.id])
     updateImportItem(targetItem.id, queuedItemResetPatch(targetItem, { harFile: activeFolderFilterSummary.replayHarFile }))
     setSelectedItemId(targetItem.id)
@@ -3005,6 +3211,16 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     const nextFile = Array.from(e.target.files || [])[0]
     e.target.value = ''
     if (!selectedItem || !nextFile) return
+    const sizeCheck = validateEnterpriseArchiveAttachmentSizes({
+      primaryFiles: primaryFilesForItemSize(selectedItem),
+      harFile: nextFile,
+      supplementalFiles: selectedItem.supplementalFiles || [],
+      bundleLabel: selectedItem.file.name,
+    })
+    if (!sizeCheck.ok) {
+      updateImportItem(selectedItem.id, { error: sizeCheck.message })
+      return
+    }
     if (!isHARFile(nextFile)) {
       updateImportItem(selectedItem.id, {
         error: 'Please attach a HAR or JSON file captured from the same Salesforce recording.',
@@ -3059,6 +3275,23 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     const incomingFiles = Array.from(e.target.files || [])
     e.target.value = ''
     if (!selectedItem || incomingFiles.length === 0) return
+    const mergedPreview = new Map<string, File>()
+    ;(selectedItem.supplementalFiles || []).forEach(file => {
+      mergedPreview.set(file.name.toLowerCase(), file)
+    })
+    incomingFiles.forEach(file => {
+      mergedPreview.set(file.name.toLowerCase(), file)
+    })
+    const sizeCheck = validateEnterpriseArchiveAttachmentSizes({
+      primaryFiles: primaryFilesForItemSize(selectedItem),
+      harFile: selectedItem.harFile,
+      supplementalFiles: Array.from(mergedPreview.values()),
+      bundleLabel: selectedItem.file.name,
+    })
+    if (!sizeCheck.ok) {
+      updateImportItem(selectedItem.id, { error: sizeCheck.message })
+      return
+    }
 
     // Java sources renamed to .txt to survive a mail gateway are restored to
     // their .java name here, matching the authoritative rename the archive
@@ -5109,6 +5342,36 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
               Attach replay.har ({formatBytes(activeFolderFilterSummary.replayHarFile.size)})
             </button>
           )}
+        </div>
+      )}
+
+      {crossImporterSuggestion?.kind === 'handoff' && selectedItem && !selectedItem.folderFiles && !selectedItem.archiveMember && (
+        <div className="settings-notice lr-cross-importer-handoff" role="status">
+          <span>{crossImporterSuggestion.summary}</span>
+          {onHandoffFilesToImporter && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={operationBusy || sourceMutationLocked}
+              onClick={() => {
+                const targetFile = selectedItem.file
+                runNavigationGuarded(() => {
+                  invalidateOperationScopes()
+                  onHandoffFilesToImporter(crossImporterSuggestion.launcher, [targetFile], crossImporterSuggestion.mode)
+                })
+              }}
+            >
+              {crossImporterSuggestion.buttonLabel}
+            </button>
+          )}
+        </div>
+      )}
+      {crossImporterSuggestion?.kind === 'replay-log-only' && (
+        <div className="lr-error lr-replay-log-only-notice" role="status">
+          <strong>Replay log only — not a VuGen script archive</strong>
+          <p>
+            {crossImporterSuggestion.fileName} contains only a replay log (<code>{crossImporterSuggestion.entryName}</code>) and no VuGen script source files (<code>.usr</code>, <code>.c</code>, <code>.java</code>). Export the complete VuGen project folder or Runtime ZIP instead.
+          </p>
         </div>
       )}
 

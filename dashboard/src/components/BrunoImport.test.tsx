@@ -3195,4 +3195,48 @@ describe('BrunoImport in the desktop app', () => {
     })
     expect(card.querySelector('[role="alert"]')).toBeNull()
   })
+
+  it('rejects Bruno bundles exceeding 64 MiB before inspecting', async () => {
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" />)
+    })
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!
+    const hugeBruno = new File(['zip'], 'huge.bruno.zip', { type: 'application/zip' })
+    Object.defineProperty(hugeBruno, 'size', { configurable: true, value: 64 * 1024 * 1024 + 1 })
+
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [hugeBruno] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('64.0 MB')
+    expect(apiMock.inspectBrunoImport).not.toHaveBeenCalled()
+  })
+
+  it('ignores OS junk and macOS Icon\\r entries in folder initialFiles and directory selections without crashing', async () => {
+    const withRelPath = (content: string, name: string, relPath: string) => {
+      const file = new File([content], name)
+      Object.defineProperty(file, 'webkitRelativePath', { configurable: true, value: relPath })
+      return file
+    }
+    const iconCr = withRelPath('icon', 'Icon\r', 'MyBruno/Icon\r')
+    const dsStore = withRelPath('meta', '.DS_Store', 'MyBruno/.DS_Store')
+    const brunoJson = withRelPath('{"name":"MyBruno","type":"collection"}', 'bruno.json', 'MyBruno/bruno.json')
+    const ordersBru = withRelPath('meta { name: Orders }', 'orders.bru', 'MyBruno/orders.bru')
+
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={[iconCr, dsStore, brunoJson, ordersBru]} />)
+    })
+
+    expect(container.textContent).toContain('2 files')
+    expect(container.textContent).toContain('MyBruno/bruno.json')
+    expect(container.textContent).toContain('MyBruno/orders.bru')
+    expect(container.textContent).not.toContain('.DS_Store')
+
+    const dirInput = container.querySelector<HTMLInputElement>('input[type="file"][webkitdirectory]')!
+    await act(async () => {
+      Object.defineProperty(dirInput, 'files', { configurable: true, value: [iconCr, dsStore] })
+      dirInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Nothing to import was found there')
+  })
 })

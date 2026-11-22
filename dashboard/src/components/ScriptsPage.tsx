@@ -27,6 +27,8 @@ import { type ImportedSaveResult, type ScriptsAuthoringEntryView, type ScriptsAu
 import type { ScriptsBuilderCategory, ScriptsBuilderWorkflow, ScriptsPageStep, ScriptsRecordMethod } from '../appRouting'
 import type { ScriptImportLauncherDescriptor } from '../scriptImportLaunchers'
 import { getErrorMessage } from '../utils/errorUtils'
+import { importJunkReason } from '../utils/importJunkFiles'
+import { readDroppedImportSources } from './droppedImportSources'
 import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
 import StoredScriptSecretBindingsDialog from './StoredScriptSecretBindingsDialog'
 import { requestSettingsFocus } from './settingsSectionLayout'
@@ -592,11 +594,17 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       return next.workflow === previous.workflow && next.category === previous.category && next.method === previous.method ? previous : next
     })
   }, [routedCategory, routedMethod, routedWorkflow])
-  // The page holds the tabs whenever it reports its route, so the route can
-  // name them from wherever the builder was reached.
-  const builderRouted = Boolean(onAuthoringStateChange)
   const setCreateWorkflow = useCallback((workflow: ScriptsBuilderWorkflow) => setBuilderTabs(previous => previous.workflow === workflow ? previous : { ...previous, workflow }), [])
   const setCreateCategory = useCallback((category: ScriptsBuilderCategory) => setBuilderTabs(previous => previous.category === category ? previous : { ...previous, category }), [])
+  useEffect(() => {
+    if (!routedWorkflow && initialCreateWorkflow) {
+      setCreateWorkflow(initialCreateWorkflow)
+    }
+  }, [initialCreateWorkflow, routedWorkflow, setCreateWorkflow])
+  const openImportCatalog = useCallback(() => {
+    setCreateWorkflow('source')
+    openCreateOptions()
+  }, [openCreateOptions, setCreateWorkflow])
   // Only a method the tester chose is remembered, not the studio's own
   // fallback when the proxy is unavailable.
   const setRecordMethod = useCallback((method: ScriptsRecordMethod, choice?: { byUser: boolean }) => {
@@ -607,7 +615,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     acceptSavedScript(...args)
     const options = args[3]
     const source = args[4] === undefined ? authoringState.draftReturnTarget : args[4]
-    const keepAuthoringOpen = options?.laterEdits || options?.configureSecrets || options?.keepAuthoringOpen || source?.subView === 'import' || source?.subView === 'protocol-import'
+    const keepAuthoringOpen = options?.laterEdits || options?.configureSecrets || options?.keepAuthoringOpen || source?.subView === 'import' || source?.subView === 'protocol-import' || source?.subView === 'jmeter-import' || source?.subView === 'sample'
     if (keepAuthoringOpen) onScriptSaved?.(args[0], { keepAuthoringOpen: true })
     else onScriptSaved?.(args[0])
   }, [acceptSavedScript, authoringState.draftReturnTarget, onScriptSaved])
@@ -651,12 +659,24 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
   const libraryDropGenerationRef = useRef(0)
   const [libraryDragOver, setLibraryDragOver] = useState(false)
   const handleLibraryFileDrop = useCallback((files: File[]) => {
-    const usable = files.filter(Boolean)
-    if (usable.length === 0) return
+    const rawFiles = files.filter(Boolean)
+    if (rawFiles.length === 0) return
+    const usable = rawFiles.filter(file => !importJunkReason(file.webkitRelativePath || file.name))
+    if (usable.length === 0) {
+      setLibraryNotice(`${rawFiles.length === 1 ? rawFiles[0].name : `${rawFiles.length} dropped files`} ${rawFiles.length === 1 ? 'is' : 'are'} not a supported script import format.`)
+      return
+    }
     const requestID = ++libraryDropGenerationRef.current
     const isCurrent = (candidate: number) => libraryDropGenerationRef.current === candidate
     void import('../nativeImportRouting')
-      .then(async ({ fileIsHARCapture, resolveNativeImportRequest }) => {
+      .then(async ({ fileHasRelativeFolderPath, fileIsHARCapture, resolveNativeImportRequest }) => {
+        if (usable.some(fileHasRelativeFolderPath)) {
+          const folderRequest = await resolveNativeImportRequest(usable, requestID, isCurrent)
+          if (!isCurrent(requestID)) return undefined
+          if (folderRequest && (folderRequest.launcher === 'enterprise_archive' || folderRequest.launcher === 'bruno')) {
+            return folderRequest
+          }
+        }
         // A zipped capture (the capture guide's advice) is a HAR as well.
         const harFlags = await Promise.all(usable.map(fileIsHARCapture))
         if (!isCurrent(requestID)) return undefined
@@ -903,6 +923,14 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       controls: scriptPageControls,
       secondaryActions: [
         {
+          id: 'import-scripts',
+          label: 'Import',
+          compactLabel: 'Import',
+          onClick: openImportCatalog,
+          hidden: authoringState.subView !== 'list' || !canManageScripts,
+          tone: 'secondary' as const,
+        },
+        {
           id: 'github-import',
           label: 'Import from GitHub',
           compactLabel: 'GitHub',
@@ -922,7 +950,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       ],
       priority: 10,
     } : null
-  ), [authoringState.subView, canManageScripts, githubAutomationReady, githubBulkRunning, githubReady, handleGithubBulkImport, scriptPageControls, scriptPageTab, showScriptPageToggle])
+  ), [authoringState.subView, canManageScripts, githubAutomationReady, githubBulkRunning, githubReady, handleGithubBulkImport, openImportCatalog, scriptPageControls, scriptPageTab, showScriptPageToggle])
 
   useTopbarContribution(scriptsTopbarContribution)
 
@@ -1298,14 +1326,12 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       )}
       <ScriptsAuthoringShell
         initialCreateWorkflow={initialCreateWorkflow}
-        {...(builderRouted ? {
-          createWorkflow: builderTabs.workflow,
-          onCreateWorkflowChange: setCreateWorkflow,
-          createCategory: builderTabs.category,
-          onCreateCategoryChange: setCreateCategory,
-          recordMethod: builderTabs.method,
-          onRecordMethodChange: setRecordMethod,
-        } : {})}
+        createWorkflow={builderTabs.workflow}
+        onCreateWorkflowChange={setCreateWorkflow}
+        createCategory={builderTabs.category}
+        onCreateCategoryChange={setCreateCategory}
+        recordMethod={builderTabs.method}
+        onRecordMethodChange={setRecordMethod}
         authoringState={authoringState}
         initialEditTab={authoringState.editingTab !== undefined ? (authoringState.editingTab || undefined) : initialEditTab}
         onEditWorkspaceChange={setEditingWorkspace}
@@ -1322,6 +1348,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
         onEditDraft={handleDraftEdit}
         onReturnToDraftSource={returnToDraftSource}
         onStartExistingScript={handleStartExistingScript}
+        onHandoffFilesToImporter={openImportFiles}
         canManageScripts={canManageScripts}
         canMigrateSecrets={canMigrateSecrets}
       >
@@ -1338,11 +1365,26 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
         }}
         onDrop={event => {
           if (!canManageScripts || isHostedDesktopSurface()) return
-          const dropped = Array.from(event.dataTransfer?.files || [])
-          if (dropped.length === 0) return
+          const dataTransfer = event.dataTransfer
+          const items = Array.from(dataTransfer?.items || []).filter(item => item.kind === 'file')
+          const hasDirectory = items.some(item => typeof item.webkitGetAsEntry === 'function' && item.webkitGetAsEntry()?.isDirectory)
+          const fallbackFiles = Array.from(dataTransfer?.files || [])
+          if (items.length === 0 && fallbackFiles.length === 0) return
           event.preventDefault()
           setLibraryDragOver(false)
-          handleLibraryFileDrop(dropped)
+          if (!hasDirectory && fallbackFiles.length > 0) {
+            handleLibraryFileDrop(fallbackFiles)
+            return
+          }
+          if (!dataTransfer) return
+          void readDroppedImportSources(dataTransfer)
+            .then(({ files, folders }) => {
+              const combined = [...folders.flat(), ...files]
+              if (combined.length > 0) handleLibraryFileDrop(combined)
+            })
+            .catch(error => {
+              setLibraryNotice(getErrorMessage(error, 'Unable to read dropped import files or folders.'))
+            })
         }}
       >
         <div className="page-header">
@@ -1352,6 +1394,11 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           </div>
           {!hasTopbarContributionProvider && (
             <div className="settings-inline-actions" style={{ alignItems: 'center' }}>
+              {canManageScripts && (
+                <button className="btn btn-secondary" type="button" onClick={openImportCatalog}>
+                  Import
+                </button>
+              )}
               {canManageScripts && githubReady && (
                 <button className="btn btn-secondary" type="button" onClick={() => setGithubImportOpen(true)}>
                   Import from GitHub
@@ -1512,7 +1559,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
             canManageScripts={canManageScripts}
             emptyMessage={scriptsLoading ? 'Loading scripts…' : scriptsLoadFailed ? 'Scripts unavailable. Use Refresh to retry.' : assignedApplicationFilter !== 'all' || assignedReleaseFilter !== 'all' || libraryQuery.trim() || healthFilter !== 'all' || releaseFilter !== 'all' || folderFilter !== 'all' ? 'No scripts match these filters.' : 'No scripts yet.'}
             onCreate={!scriptsLoading && !scriptsLoadFailed && scripts.length === 0 && !libraryQuery.trim() && healthFilter === 'all' && releaseFilter === 'all' && folderFilter === 'all' ? openCreateOptions : undefined}
-            onImport={() => { setCreateWorkflow('source'); openCreateOptions() }}
+            onImport={openImportCatalog}
             folders={scriptFolders}
             federation={scriptFederation}
             github={canManageScripts && githubReady ? { enabled: true, onPush: setGithubPushScript, statusByScript: githubStatusByScript } : undefined}
@@ -1522,6 +1569,11 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
             onRetrySecretStatus={retryScriptSecretStatus}
             onValidateScriptDetails={api.validateScript}
           />
+          {canManageScripts && !isHostedDesktopSurface() && (
+            <p className="muted library-drop-hint" style={{ marginTop: 8, fontSize: 12 }}>
+              Drop <code>.zip</code> / <code>.usz</code> archives, VuGen folders, Bruno collections, <code>.har</code>, <code>.jmx</code>, or API specs anywhere on this library to import.
+            </p>
+          )}
         </div>
       </div>
       {assignmentScripts && activeProjectId && canManageScripts && <LibraryAssignmentDialog key={activeProjectId} projectId={activeProjectId} kind="scripts" items={assignmentScripts} onClose={() => setAssignmentScripts(null)} onBusy={ids => setMovingScriptIds(new Set(ids))} onResult={(values, notice) => {

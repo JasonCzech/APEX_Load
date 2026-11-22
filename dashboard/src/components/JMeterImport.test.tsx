@@ -2366,4 +2366,21 @@ describe('JMeterImport runtime settings for each generated script', () => {
     expect(container.textContent).not.toContain('slow.xml')
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
+
+  it('rejects JMeter files exceeding 50 MiB before validating or uploading', async () => {
+    await act(async () => {
+      root.render(<JMeterImport projectId="project-1" />)
+    })
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    const hugeJmx = new File(['<jmeterTestPlan/>'], 'huge.jmx', { type: 'application/xml' })
+    Object.defineProperty(hugeJmx, 'size', { configurable: true, value: 50 * 1024 * 1024 + 1 })
+
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [hugeJmx] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('50.0 MB')
+    expect(apiMock.importJMeter).not.toHaveBeenCalled()
+    expect(apiMock.validateJMeterImport).not.toHaveBeenCalled()
+  })
 })

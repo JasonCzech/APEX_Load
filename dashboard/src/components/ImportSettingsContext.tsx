@@ -281,7 +281,7 @@ export function SettingValue({ category, path, parameter, value, label, type = '
  const props = { 'aria-label': label, disabled: context?.disabled || context?.busy, 'aria-invalid': !!editor.errors[key] }
  // A map or list editor holds several inputs, so it sits in a group, not a label.
  const Shell = structured && !clearOnly ? 'div' : 'label'
- return <Shell className="import-setting-input">{Shell === 'label' && <span className="sr-only">{label}</span>}
+ return <Shell className="import-setting-input" data-dsl-field={!parameter && path.startsWith('config.') ? path : undefined}>{Shell === 'label' && <span className="sr-only">{label}</span>}
   {clearOnly ? <span className="import-setting-value">{formatSettingValue(currentValue, path)}</span>
    : type === 'key_value_map' ? <KeyValueMapField label={label} path={path} value={stringMap(currentValue)} onChange={next => change(next ?? null)} keyPlaceholder="Name" valuePlaceholder="Value" addLabel="Add entry" />
    : type === 'object_list' || type === 'object' ? <JsonSettingInput {...props} kind={type} value={currentValue} onChange={change} />

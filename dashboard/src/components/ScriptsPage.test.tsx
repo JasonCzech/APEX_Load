@@ -213,6 +213,7 @@ vi.mock('./SampleScriptImport', () => ({
   default: ({ onEdit, preset }: { onEdit?: (script: { name: string, version: string, protocol: string, config: { base_url: string }, actions: unknown[] }) => void, preset?: string }) => (
     <div data-testid="sample-import">
       <span>sample-import:{preset || 'default'}</span>
+      <input aria-label="mock-sample-state" defaultValue="pasted-sample" />
       <button onClick={() => onEdit?.({
         name: 'Sample Draft',
         version: '1.0.0',
@@ -3200,6 +3201,271 @@ describe('ScriptsPage', () => {
     expect(onScriptSaved).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'saved-script-1' }), undefined)
     expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
     expect(container.textContent).toContain('Scenario draft')
+  })
+
+  it('keeps an Import action in the populated library header and routes dropped VuGen folders to EnterpriseArchiveImport', async () => {
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [scriptRecord('s1', 'Existing Flow', 'project-1')],
+    })
+    await act(async () => {
+      root.render(<ScriptsPage />)
+    })
+    await flushPromises()
+
+    const importBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.page-header button'))
+      .find(button => button.textContent?.trim() === 'Import')
+    expect(importBtn).toBeTruthy()
+    await act(async () => { importBtn!.click() })
+    await flushPromises()
+    expect(container.textContent).toContain('OpenAPI / Swagger')
+
+    await act(async () => { root.unmount() })
+    await act(async () => {
+      root = createRoot(container)
+      root.render(<ScriptsPage />)
+    })
+    await flushPromises()
+    const page = container.querySelector<HTMLElement>('.page')!
+    const folder = {
+      isFile: false,
+      isDirectory: true,
+      name: 'BB_BuyFlow_21OctRel',
+      createReader: () => {
+        let done = false
+        return {
+          readEntries: (resolve: (entries: unknown[]) => void) => {
+            if (done) { resolve([]); return }
+            done = true
+            resolve([
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'BB_BuyFlow.usr',
+                fullPath: '/BB_BuyFlow_21OctRel/BB_BuyFlow.usr',
+                file: (cb: (file: File) => void) => cb(new File(['[General]\nType=Multi'], 'BB_BuyFlow.usr')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'Action.c',
+                fullPath: '/BB_BuyFlow_21OctRel/Action.c',
+                file: (cb: (file: File) => void) => cb(new File(['Action(){}'], 'Action.c')),
+              },
+            ])
+          },
+        }
+      },
+    }
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(drop, 'dataTransfer', {
+      value: { items: [{ kind: 'file', webkitGetAsEntry: () => folder, getAsFile: () => null }], files: [] },
+    })
+    await act(async () => { page.dispatchEvent(drop) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="enterprise-archive-import"]')).not.toBeNull()
+    }, { timeout: 5000 })
+  })
+
+  it('routes an unpacked VuGen folder containing replay.har to enterprise archive instead of rejecting it as a mixed HAR drop', async () => {
+    apiMock.listScripts.mockResolvedValue({ scripts: [] })
+    await act(async () => { root.render(<ScriptsPage />) })
+    await flushPromises()
+    const page = container.querySelector<HTMLElement>('.page')!
+
+    const folder = {
+      isFile: false,
+      isDirectory: true,
+      name: 'BB_BuyFlow_21OctRel',
+      fullPath: '/BB_BuyFlow_21OctRel',
+      createReader: () => {
+        let done = false
+        return {
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            if (done) {
+              cb([])
+              return
+            }
+            done = true
+            cb([
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'BB_BuyFlow.usr',
+                fullPath: '/BB_BuyFlow_21OctRel/BB_BuyFlow.usr',
+                file: (callback: (file: File) => void) => callback(new File(['[General]\nType=Multi'], 'BB_BuyFlow.usr')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'Action.c',
+                fullPath: '/BB_BuyFlow_21OctRel/Action.c',
+                file: (callback: (file: File) => void) => callback(new File(['Action(){}'], 'Action.c')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'replay.har',
+                fullPath: '/BB_BuyFlow_21OctRel/replay.har',
+                file: (callback: (file: File) => void) => callback(new File(['{"log":{"entries":[]}}'], 'replay.har')),
+              },
+            ])
+          },
+        }
+      },
+    }
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(drop, 'dataTransfer', {
+      value: { items: [{ kind: 'file', webkitGetAsEntry: () => folder, getAsFile: () => null }], files: [] },
+    })
+    await act(async () => { page.dispatchEvent(drop) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="enterprise-archive-import"]')).not.toBeNull()
+    }, { timeout: 5000 })
+    const alertText = container.querySelector('[role="alert"]')?.textContent || ''
+    expect(alertText).not.toContain('Drop HAR captures on their own')
+  })
+
+  it('ignores OS junk files when a flat or folder drop contains HAR captures', async () => {
+    apiMock.listScripts.mockResolvedValue({ scripts: [] })
+    await act(async () => { root.render(<ScriptsPage />) })
+    await flushPromises()
+    let page = container.querySelector<HTMLElement>('.page')!
+
+    const flatDrop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(flatDrop, 'dataTransfer', {
+      value: {
+        items: [],
+        files: [
+          new File(['junk'], '.DS_Store', { type: 'application/octet-stream' }),
+          new File(['icon'], 'Icon\r', { type: 'application/octet-stream' }),
+          new File(['{"log":{"entries":[]}}'], 'capture.har', { type: 'application/json' }),
+        ],
+      },
+    })
+    await act(async () => { page.dispatchEvent(flatDrop) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="protocol-import-har"]')).not.toBeNull()
+    }, { timeout: 5000 })
+    expect(container.querySelector('.settings-notice')?.textContent || '').not.toContain('Drop HAR captures on their own')
+
+    await act(async () => { root.unmount() })
+    await act(async () => {
+      root = createRoot(container)
+      root.render(<ScriptsPage />)
+    })
+    await flushPromises()
+    page = container.querySelector<HTMLElement>('.page')!
+
+    const harFolder = {
+      isFile: false,
+      isDirectory: true,
+      name: 'Capture',
+      fullPath: '/Capture',
+      createReader: () => {
+        let done = false
+        return {
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            if (done) {
+              cb([])
+              return
+            }
+            done = true
+            cb([
+              {
+                isFile: true,
+                isDirectory: false,
+                name: '.DS_Store',
+                fullPath: '/Capture/.DS_Store',
+                file: (callback: (file: File) => void) => callback(new File(['junk'], '.DS_Store')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'Icon\r',
+                fullPath: '/Capture/Icon\r',
+                file: (callback: (file: File) => void) => callback(new File(['icon'], 'Icon\r')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'recording.har',
+                fullPath: '/Capture/recording.har',
+                file: (callback: (file: File) => void) => callback(new File(['{"log":{"entries":[]}}'], 'recording.har')),
+              },
+            ])
+          },
+        }
+      },
+    }
+    const folderDrop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(folderDrop, 'dataTransfer', {
+      value: { items: [{ kind: 'file', webkitGetAsEntry: () => harFolder, getAsFile: () => null }], files: [] },
+    })
+    await act(async () => { page.dispatchEvent(folderDrop) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="protocol-import-har"]')).not.toBeNull()
+    }, { timeout: 5000 })
+    expect(container.querySelector('.settings-notice')?.textContent || '').not.toContain('Drop HAR captures on their own')
+  })
+
+  it('retains JMeterImport and SampleScriptImport behind the draft editor via Back to JMeter import and Back to sample import', async () => {
+    await act(async () => { root.render(<ScriptsPage initialMode="create-options" />) })
+    await flushPromises()
+    await clickButton('Import')
+
+    const jmeterBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))!
+    await act(async () => { jmeterBtn.click() })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="jmeter-import"]')).not.toBeNull()
+
+    const jmeterEditBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('mock-jmeter-edit'))!
+    await act(async () => { jmeterEditBtn.click() })
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+
+    await clickButton('Back to JMeter import')
+    expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
+    expect(container.querySelector('[data-testid="jmeter-import"]')).not.toBeNull()
+
+    await act(async () => { root.unmount() })
+    await act(async () => {
+      root = createRoot(container)
+      root.render(<ScriptsPage initialMode="create-options" />)
+    })
+    await flushPromises()
+    await clickButton('Import')
+
+    const sampleBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Request / Response Sample'))!
+    await act(async () => { sampleBtn.click() })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="sample-import"]')).not.toBeNull()
+
+    const sampleInput = container.querySelector<HTMLInputElement>('input[aria-label="mock-sample-state"]')!
+    await act(async () => {
+      setInputValue(sampleInput, 'preserved-sample-body')
+    })
+
+    const sampleEditBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('mock-sample-edit'))!
+    await act(async () => { sampleEditBtn.click() })
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+
+    await clickButton('Back to sample import')
+    expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
+    expect(container.querySelector('[data-testid="sample-import"]')).not.toBeNull()
+    const restoredInput = container.querySelector<HTMLInputElement>('input[aria-label="mock-sample-state"]')!
+    expect(restoredInput).toBe(sampleInput)
+    expect(restoredInput.value).toBe('preserved-sample-body')
   })
 })
 

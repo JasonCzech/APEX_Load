@@ -56,6 +56,7 @@ import type { HTTPVersionImportMode } from './httpVersionModel'
 import './SampleScriptImport.css'
 import { countLabel } from '../utils/numberFormat'
 import { useSuggestImportFolderName } from './importDestinationContext'
+import { validateHARPairSize, validateImportFilesTotalSize, validateImportFileSize } from '../utils/importSizeLimits'
 
 export type ImportKind = 'devweb' | 'har' | 'recorder-export' | 'openapi' | 'raml' | 'postman' | 'wsdl' | 'asyncapi' | 'k6' | 'cloudtest' | 'eventhubs-capture' | 'broker-config'
 
@@ -129,9 +130,9 @@ const copy = {
   },
   wsdl: {
     title: importSourceName('wsdl'),
-    subtitle: 'Upload a WSDL document and generate SOAP request actions with SOAPAction, namespace, payload, and fault review guidance.',
-    accept: '.wsdl,.xml,text/xml,application/xml',
-    drop: 'Drop a .wsdl or .xml file here',
+    subtitle: 'Upload a WSDL document (or .zip bundle) and generate SOAP request actions with SOAPAction, namespace, payload, and fault review guidance.',
+    accept: '.wsdl,.xml,.zip,text/xml,application/xml,application/zip',
+    drop: 'Drop a .wsdl, .xml, or .zip bundle here',
     button: 'Convert WSDL',
   },
   asyncapi: {
@@ -171,18 +172,7 @@ const copy = {
   },
 } satisfies Record<ImportKind, Record<string, string>>
 
-const IMPORT_FILE_MAX_BYTES = 50 * 1024 * 1024
-// The controller's per-capture HAR limit (harImportMaxFileBytes). The baseline
-// and the comparison capture are each held to it, and the controller's request
-// limit fits both of them plus the multipart overhead.
-const HAR_FILE_MAX_BYTES = 300 * 1024 * 1024
 const POSTMAN_ENVIRONMENT_ACCEPT = '.postman_environment.json,.json,application/json'
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${bytes} B`
-}
 
 function acceptTokens(accept: string): string[] {
   return accept.split(',').map(token => token.trim().toLowerCase()).filter(Boolean)
@@ -198,27 +188,44 @@ function fileMatchesAccept(file: File, accept: string): boolean {
   })
 }
 
-function validateImportFile(kind: ImportKind, file: File): string | null {
-  const maxBytes = kind === 'har' ? HAR_FILE_MAX_BYTES : IMPORT_FILE_MAX_BYTES
-  if (file.size > maxBytes) {
-    return `${file.name} is ${formatBytes(file.size)}; imports are limited to ${formatBytes(maxBytes)}.`
+function validateImportFile(kind: ImportKind, file: File, companionFile?: File | null): string | null {
+  const sizeCheck = validateImportFileSize(kind, file)
+  if (!sizeCheck.ok) {
+    return sizeCheck.message
   }
   if (!fileMatchesAccept(file, copy[kind].accept)) {
     const extensions = acceptTokens(copy[kind].accept).filter(token => token.startsWith('.')).join(', ')
     return `${file.name} is not a supported ${copy[kind].title} file${extensions ? ` (${extensions})` : ''}.`
   }
+  if (kind === 'postman' && companionFile) {
+    const combined = validateImportFilesTotalSize(
+      'postman',
+      [file, companionFile],
+      'Postman collection and environment',
+    )
+    if (!combined.ok) return combined.message
+  }
+  if (kind === 'har' && companionFile) {
+    const paired = validateHARPairSize(file, companionFile)
+    if (!paired.ok) return paired.message
+  }
   return null
 }
 
-function validatePostmanEnvironmentFile(file: File): string | null {
-  if (file.size > IMPORT_FILE_MAX_BYTES) {
-    return `${file.name} is ${formatBytes(file.size)}; imports are limited to ${formatBytes(IMPORT_FILE_MAX_BYTES)}.`
+function validatePostmanEnvironmentFile(file: File, collectionFile?: File | null): string | null {
+  const sizeCheck = validateImportFileSize('postman', file)
+  if (!sizeCheck.ok) {
+    return sizeCheck.message
   }
   if (file.name.toLowerCase().endsWith('.postman_collection.json')) {
     return `${file.name} is a Postman collection; choose a Postman environment file for this field.`
   }
   if (!fileMatchesAccept(file, POSTMAN_ENVIRONMENT_ACCEPT)) {
     return `${file.name} is not a supported Postman environment file (.postman_environment.json, .json).`
+  }
+  if (collectionFile) {
+    const combined = validateImportFilesTotalSize('postman', [collectionFile, file], 'Postman collection and environment')
+    if (!combined.ok) return combined.message
   }
   return null
 }
@@ -1169,8 +1176,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     if (!initialFile && !initialComparisonFile) return
     invalidateConversionSource()
     // Handed-off files skip the dropzone, so they get its checks here.
-    const rejection = (initialFile && validateImportFile(kind, initialFile))
-      || (kind === 'har' && initialComparisonFile && validateImportFile('har', initialComparisonFile))
+    const rejection = (initialFile && validateImportFile(kind, initialFile, kind === 'har' ? initialComparisonFile : null))
+      || (kind === 'har' && initialComparisonFile && validateImportFile('har', initialComparisonFile, initialFile))
       || null
     if (rejection) {
       setMessageError(rejection)
@@ -2783,12 +2790,19 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               accept={labels.accept}
               file={file}
               onFile={next => replaceConversionSource(() => setFile(next))}
-              onPairFiles={kind === 'har' ? (primary, secondary) => replaceConversionSource(() => {
-                setFile(primary)
-                setSecondaryHARFile(secondary)
-              }) : undefined}
+              onPairFiles={kind === 'har' ? (primary, secondary) => {
+                const pairErr = validateImportFile('har', primary, secondary) || validateImportFile('har', secondary, primary)
+                if (pairErr) {
+                  setMessageError(pairErr)
+                  return
+                }
+                replaceConversionSource(() => {
+                  setFile(primary)
+                  setSecondaryHARFile(secondary)
+                })
+              } : undefined}
               dropHint={labels.drop}
-              validate={candidate => validateImportFile(kind, candidate)}
+              validate={candidate => validateImportFile(kind, candidate, kind === 'postman' ? postmanEnvironmentFile : kind === 'har' ? secondaryHARFile : null)}
               onError={setMessageError}
               disabled={sourceMutationLocked}
               workingLabel={sourceWorkingLabel(file)}
@@ -2803,7 +2817,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   file={postmanEnvironmentFile}
                   onFile={next => { invalidateConversionSource(); setPostmanEnvironmentFile(next) }}
                   dropHint="Drop an optional Postman environment JSON file here"
-                  validate={validatePostmanEnvironmentFile}
+                  validate={candidate => validatePostmanEnvironmentFile(candidate, file)}
                   onError={setMessageError}
                   disabled={sourceMutationLocked}
                   workingLabel={sourceWorkingLabel(postmanEnvironmentFile)}
@@ -2897,7 +2911,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   file={secondaryHARFile}
                   onFile={next => replaceConversionSource(() => setSecondaryHARFile(next))}
                   dropHint="Drop an optional comparison HAR file here"
-                  validate={candidate => validateImportFile('har', candidate)}
+                  validate={candidate => validateImportFile('har', candidate, file)}
                   onError={setMessageError}
                   disabled={sourceMutationLocked}
                   workingLabel={sourceWorkingLabel(secondaryHARFile)}
@@ -3100,6 +3114,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             title={reviewMode === 'validation' ? 'Validation Review' : 'Review Generated Script'}
             reviewGeneration={reviewScope}
             subtitleInline={kind === 'har'}
+            hideHeaderActions={kind === 'har' && secretBindingRequirements.length === 0 && !savedResult}
             showOriginalDiagnostics={kind !== 'har'}
             subtitle={savedResult && !asyncAPIMultiScript ? 'Saved to the script library. Open a saved script above or import more files.' : `${countLabel(actionCount, 'action')} generated from ${generatedFromLabel(kind)}.${reviewMode === 'validation' ? ` This preview came from a dry-run validation; nothing has been saved.${kind === 'har' ? ' A saved validation draft keeps no full source text and cannot move recorded credentials into project secrets; use Inspect & review to save with both.' : ' You can still save the reviewed script if the output looks correct.'}` : ''}`}
             saveLabel={savedResult && !asyncAPIMultiScript ? 'Saved to script library' : asyncAPISelectedSaveLabel || cloudTestSaveLabel || ((kind === 'postman' && postmanSaveMode === 'replace') || (kind === 'openapi' && openAPISaveMode === 'replace') ? 'Replace script' : 'Save draft')}

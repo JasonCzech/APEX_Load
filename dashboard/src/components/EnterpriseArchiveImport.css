@@ -1131,3 +1131,4 @@
    the table's column headings stick below the edit bar, as before. */
 .lr-validation-review-panel .import-category-editbar { top: var(--lr-review-content-top); }
 .lr-validation-review-panel .import-runtime-content .import-runtime-table thead th { top: calc(var(--lr-review-content-top) + 3rem); }
+.lr-cross-importer-handoff { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.75rem 0; }

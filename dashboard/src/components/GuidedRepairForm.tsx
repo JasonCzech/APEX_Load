@@ -53,7 +53,7 @@ export function RepairPreview({ preview, blockers, apply }: {
  * the fields (so a draft survives navigation) and sends the operation; the
  * preview, when there is one, follows the form.
  */
-export function GuidedRepairForm({ finding, occurrences, options, entries, fields, onChange, onOccurrence, locked, busy, onPreview, previewBlockedReason, subject = 'draft', eventHub, connectionFormat, children }: {
+export function GuidedRepairForm({ finding, occurrences, options, entries, fields, onChange, onOccurrence, locked, busy, onPreview, onApplyDirect, previewBlockedReason, subject = 'draft', eventHub, connectionFormat, children }: {
   finding: ImportFinding
   // The issue's findings; a consumer picker shows when there are several.
   occurrences: ImportFinding[]
@@ -67,6 +67,7 @@ export function GuidedRepairForm({ finding, occurrences, options, entries, field
   locked: boolean
   busy: boolean
   onPreview: (operation: RepairOperation) => void
+  onApplyDirect?: (operation: RepairOperation) => void
   // Why Preview cannot run now while the fields stay editable, as its title.
   previewBlockedReason?: string
   // What a script-wide repair changes: the import draft or the saved script.
@@ -83,6 +84,8 @@ export function GuidedRepairForm({ finding, occurrences, options, entries, field
   const credentialBinding = CREDENTIAL_BINDINGS.has(kind)
   const clientIdSecret = fields.clientIdSecret || ''
   const preceding = entries.slice(0, entries.findIndex(e => e.path === finding.action_path)).filter(e => !!e.action.target && e.action.type !== 'http_sequence')
+  const actionDisabled = locked || Boolean(previewBlockedReason) || (!proxyExclusion && kind !== 'restore_body' && kind !== 'select_tls' && !value.trim()) || (kind === 'add_extractor' && !responsePath) || (kind === 'bind_kafka_credentials' && !clientIdSecret.trim())
+  const directApplyEligible = Boolean(onApplyDirect && !children && options.length === 1 && (proxyExclusion || kind === 'select_tls'))
   return <div className="lr-repair-form"><h5>Fix this issue</h5>
     <label>Repair operation<select aria-label="Repair operation" value={kind} disabled={locked} onChange={e => onChange({ kind: e.target.value, value: '' })}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
     {occurrences.length > 1 && <label>Consumer to repair<select aria-label="Repair finding" value={finding.action_path || ''} disabled={locked} onChange={e => onOccurrence(e.target.value)}>{occurrences.map(f => <option key={f.action_path} value={f.action_path}>{f.source_ref || f.action_path} — {entries.find(e => e.path === f.action_path)?.action.name || f.action_path}</option>)}</select></label>}
@@ -95,7 +98,13 @@ export function GuidedRepairForm({ finding, occurrences, options, entries, field
     {credentialBinding ? <label>{labels[kind]}<input aria-label={labels[kind]} autoComplete="off" value={value} onChange={e => onChange({ value: e.target.value })} disabled={locked} aria-describedby={kind === 'bind_eventhubs_credentials' ? formatId : undefined} /></label>
       : kind === 'select_tls' ? <label>Minimum TLS<select value={value || '1.2'} disabled={locked} onChange={e => onChange({ value: e.target.value })}><option value="1.2">TLS 1.2 (up to 1.3)</option><option value="1.3">TLS 1.3 only</option></select><span>This records an intentional migration change, not exact SSL 2/3 parity.</span></label> : !proxyExclusion && <label>{labels[kind]}<textarea aria-label="Repair value" autoComplete="off" value={value} onChange={e => onChange({ value: e.target.value })} disabled={locked} rows={kind === 'restore_body' ? 6 : 3} /></label>}
     {kind === 'bind_eventhubs_credentials' && <EventHubsConnectionFormat id={formatId} context={connectionFormat} eventHub={eventHub} />}
-    <div className="lr-issue-action-row"><button className="btn btn-primary" type="button" disabled={locked || Boolean(previewBlockedReason) || (!proxyExclusion && kind !== 'restore_body' && kind !== 'select_tls' && !value.trim()) || (kind === 'add_extractor' && !responsePath) || (kind === 'bind_kafka_credentials' && !clientIdSecret.trim())} title={previewBlockedReason} onClick={() => onPreview(buildRepairOperation(kind, finding, fields))}>{busy ? 'Checking repair…' : 'Preview repair'}</button><span>Preview first. Nothing changes until you apply.</span></div>
+    <div className="lr-issue-action-row">
+      <button className="btn btn-primary" type="button" disabled={actionDisabled} title={previewBlockedReason} onClick={() => onPreview(buildRepairOperation(kind, finding, fields))}>{busy ? 'Checking repair…' : 'Preview repair'}</button>
+      {directApplyEligible && (
+        <button className="btn btn-secondary" type="button" disabled={busy || actionDisabled} title={previewBlockedReason} onClick={() => onApplyDirect?.(buildRepairOperation(kind, finding, fields))}>{busy ? 'Applying…' : 'Apply fix'}</button>
+      )}
+      <span>{directApplyEligible ? 'Apply directly, or preview first to inspect every changed field.' : 'Preview first. Nothing changes until you apply.'}</span>
+    </div>
     {children}
   </div>
 }

@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
+import { type StoredScript } from '../types'
 import { type ScriptDefinition } from '../types/scripts'
 import { type DraftEditorFocus, type ImportedSaveResult } from './useScriptsAuthoringState'
+import { importJunkReason } from '../utils/importJunkFiles'
 import BrunoImport from './BrunoImport'
 import ProtocolAssetImport from './ProtocolAssetImport'
 
@@ -11,28 +13,55 @@ interface Props {
   folderId?: string | null
   onFolderChange?: (folderId: string) => void
   onImported?: (result: ImportedSaveResult) => void
-  onEdit?: (script: ScriptDefinition, focus?: DraftEditorFocus) => void
+  onEdit?: (script: ScriptDefinition, focus?: DraftEditorFocus, onDraftSaved?: (saved: StoredScript) => void) => void
   onClose?: () => void
   onOperationBusyChange?: (busy: boolean) => void
+  onChoiceChange?: (choice: 'bruno' | 'openapi' | null) => void
 }
 
-export default function YAMLImportChooser({ initialFiles, projectId, folderId, onFolderChange, onImported, onEdit, onClose, onOperationBusyChange }: Props) {
+export default function YAMLImportChooser({ initialFiles, projectId, folderId, onFolderChange, onImported, onEdit, onClose, onOperationBusyChange, onChoiceChange }: Props) {
   const [selection, setSelection] = useState<{
     source: File[] | null | undefined
+    retainedFiles: File[]
     choice: 'bruno' | 'openapi' | null
-  }>(() => ({ source: initialFiles, choice: null }))
-  const choice = selection.source === initialFiles ? selection.choice : null
+  }>(() => ({
+    source: initialFiles,
+    retainedFiles: initialFiles && initialFiles.length > 0 ? initialFiles : [],
+    choice: null,
+  }))
+  const hasIncomingFiles = Boolean(initialFiles && initialFiles.length > 0)
+  const resetForNewFiles = hasIncomingFiles && selection.source !== initialFiles
+  const choice = resetForNewFiles ? null : selection.choice
+  const activeFiles = useMemo(
+    () => (initialFiles && initialFiles.length > 0 ? initialFiles : selection.retainedFiles),
+    [initialFiles, selection.retainedFiles],
+  )
   const setChoice = (nextChoice: 'bruno' | 'openapi' | null) => {
-    setSelection({ source: initialFiles, choice: nextChoice })
+    setSelection({ source: initialFiles, retainedFiles: activeFiles, choice: nextChoice })
+    onChoiceChange?.(nextChoice)
   }
   useEffect(() => {
-    if (selection.source !== initialFiles) setSelection({ source: initialFiles, choice: null })
-  }, [initialFiles, selection.source])
+    if (selection.source === initialFiles) return
+    if (initialFiles && initialFiles.length > 0) {
+      setSelection({ source: initialFiles, retainedFiles: initialFiles, choice: null })
+      onChoiceChange?.(null)
+      return
+    }
+    setSelection(previous => ({ ...previous, source: initialFiles }))
+  }, [initialFiles, onChoiceChange, selection.source])
+  const cleanFiles = useMemo(
+    () => activeFiles.filter(file => Boolean(file) && !importJunkReason(file.webkitRelativePath || file.name)),
+    [activeFiles],
+  )
+  const openAPIInitialFile = useMemo(
+    () => cleanFiles.find(file => /\.(?:openapi\.(?:ya?ml|json)|ya?ml|json)$/i.test(file.name)) || cleanFiles[0] || null,
+    [cleanFiles],
+  )
   if (choice === 'bruno') {
-    return <BrunoImport initialFiles={initialFiles} projectId={projectId} folderId={folderId} onFolderChange={onFolderChange} destinationFolderManagedExternally onImported={onImported} onClose={() => setChoice(null)} onOperationBusyChange={onOperationBusyChange} />
+    return <BrunoImport initialFiles={cleanFiles.length > 0 ? cleanFiles : undefined} projectId={projectId} folderId={folderId} onFolderChange={onFolderChange} destinationFolderManagedExternally onImported={onImported} onClose={() => setChoice(null)} onOperationBusyChange={onOperationBusyChange} />
   }
   if (choice === 'openapi') {
-    return <ProtocolAssetImport kind="openapi" initialFile={initialFiles?.[0] || null} projectId={projectId} folderId={folderId} onImported={onImported} onEdit={onEdit} onClose={() => setChoice(null)} onOperationBusyChange={onOperationBusyChange} />
+    return <ProtocolAssetImport kind="openapi" initialFile={openAPIInitialFile} projectId={projectId} folderId={folderId} onImported={onImported} onEdit={onEdit} onClose={() => setChoice(null)} onOperationBusyChange={onOperationBusyChange} />
   }
   return (
     <div className="bruno-import">

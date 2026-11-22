@@ -10,6 +10,7 @@ import { useAsyncTask } from '../hooks/useAsyncTask'
 import { useApi } from '../hooks/useApi'
 import { type OracleEBusinessReviewResponse } from '../types/scriptImports'
 import { getErrorMessage } from '../utils/errorUtils'
+import { validateImportFilesTotalSize, validateUtf8PayloadByteSize } from '../utils/importSizeLimits'
 import { type IssueDetailSeverity } from './IssueDetailsDialog'
 import './SampleScriptImport.css'
 import './ScriptImportReview.css'
@@ -73,11 +74,24 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
 
   const handleFiles = async (nextFiles: FileList | null) => {
     if (!nextFiles?.length || operationBusy) return
+    const selectedFiles = Array.from(nextFiles)
+    const sizeCheck = validateImportFilesTotalSize('oracle', selectedFiles, 'Review files')
+    if (!sizeCheck.ok) {
+      setMessageError(sizeCheck.message)
+      return
+    }
+    const sourceTextBytes = new TextEncoder().encode(sourceText).byteLength
+    const incomingBytes = selectedFiles.reduce((sum, file) => sum + (file.size || 0), 0)
+    const combinedCheck = validateUtf8PayloadByteSize('oracle', sourceTextBytes + incomingBytes, 'Review source text and files')
+    if (!combinedCheck.ok) {
+      setMessageError(combinedCheck.message)
+      return
+    }
     const generation = ++fileReadGeneration.current
     invalidateReview()
     setReadingFiles(true)
     try {
-      const loaded = await Promise.all(Array.from(nextFiles).map(async file => ({ name: file.name, content: await file.text() })))
+      const loaded = await Promise.all(selectedFiles.map(async file => ({ name: file.name, content: await file.text() })))
       if (generation !== fileReadGeneration.current) return
       setFiles(loaded)
     } catch (error: unknown) {
@@ -94,16 +108,22 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
       setMessageError('Provide source text or upload at least one review file.')
       return
     }
+    const payload = {
+      project_id: projectId,
+      name: name || undefined,
+      package: packageName || undefined,
+      source_text: sourceText || undefined,
+      files,
+    }
+    const payloadCheck = validateUtf8PayloadByteSize('oracle', new TextEncoder().encode(JSON.stringify(payload)).byteLength, 'Review request payload')
+    if (!payloadCheck.ok) {
+      setMessageError(payloadCheck.message)
+      return
+    }
     setMessageError('')
     setActiveTab('review')
     try {
-      await reviewTask.run(async () => api.reviewOracleEBusiness({
-        project_id: projectId,
-        name: name || undefined,
-        package: packageName || undefined,
-        source_text: sourceText || undefined,
-        files,
-      }), { clearValue: true })
+      await reviewTask.run(async () => api.reviewOracleEBusiness(payload), { clearValue: true })
     } catch {
       // useAsyncTask owns the error and discards stale project responses.
     }
