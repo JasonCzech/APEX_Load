@@ -55,9 +55,22 @@ export function isScriptImportLauncher(value: string | null | undefined): value 
   return SCRIPT_IMPORT_LAUNCHERS.includes(value as ScriptImportLauncher)
 }
 
+const SCRIPT_IMPORT_TOKEN = /^[a-z][a-z0-9_-]{0,39}$/
+
+/** Normalize a launcher mode as a route may carry it: lowercase, underscores/hyphens mapped to underscores. */
+export function normalizeScriptImportMode(value: string | null | undefined): string | null {
+  const trimmed = typeof value === 'string' ? value.trim() : ''
+  return SCRIPT_IMPORT_TOKEN.test(trimmed) ? trimmed.replace(/-/g, '_') : null
+}
+
+export function normalizeScriptImportLauncher(value: string | null | undefined): ScriptImportLauncher | null {
+  const normalized = normalizeScriptImportMode(value)
+  return normalized && isScriptImportLauncher(normalized) ? normalized : null
+}
+
 /** A launcher mode as a route may carry it: a short lower-case token. */
 export function isScriptImportMode(value: string | null | undefined): value is string {
-  return typeof value === 'string' && /^[a-z][a-z0-9_]{0,39}$/.test(value)
+  return normalizeScriptImportMode(value) !== null
 }
 
 /** The sub-view that renders a launcher; every other launcher is a protocol import. */
@@ -74,4 +87,29 @@ export function launcherForImportSurface(subView: string | undefined): ScriptImp
 /** A descriptor with its launcher and mode trimmed (a blank mode is none). */
 export function scriptImportLauncherDescriptor(launcher: string, mode?: string | null): ScriptImportLauncherDescriptor {
   return { launcher: launcher.trim(), mode: mode?.trim() || null }
+}
+
+export const SCRIPT_EDITOR_TAB_IDS = [
+  'action-list',
+  'source',
+  'request-body',
+  'runtime-settings',
+  'imported-metadata',
+  'metadata-json',
+  'parameter-data',
+  'browser-replay',
+  'object-descriptors',
+  'http-conversion',
+  'debug-summary',
+] as const
+
+export type ScriptEditorTabId = (typeof SCRIPT_EDITOR_TAB_IDS)[number]
+
+/** Normalize a script editor center-tab ID or legacy route alias; returns null for unknown values. */
+export function normalizeScriptEditorTab(value: unknown): ScriptEditorTabId | null {
+  if (value === 'configuration') return 'runtime-settings'
+  if (value === 'script-json') return 'source'
+  return typeof value === 'string' && (SCRIPT_EDITOR_TAB_IDS as readonly string[]).includes(value)
+    ? (value as ScriptEditorTabId)
+    : null
 }

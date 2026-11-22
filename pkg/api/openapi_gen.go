@@ -1848,7 +1848,12 @@ func renderAccessRoles(req accessRequirement) string {
 	appendRoles("project", req.ProjectRoles)
 	appendRoles("domain", req.DomainRoles)
 	appendRoles("repository", req.RepositoryRoles)
-	if req.ServiceAccountScope != "" {
+	if req.EntraScopedRead {
+		parts = append(parts, "Entra sessions may read authorized scopes")
+	}
+	if req.RefuseServiceAccounts {
+		parts = append(parts, "service accounts refused")
+	} else if req.ServiceAccountScope != "" {
 		parts = append(parts, "service-account scope: "+req.ServiceAccountScope)
 	} else if req.ServiceAccountScopeLookup != nil {
 		parts = append(parts, "service-account scope: determined from the request")

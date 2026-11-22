@@ -62,6 +62,8 @@ interface Props {
   /** The importer the route names; it takes precedence over initialMode. */
   initialImport?: ScriptImportLauncherDescriptor | null
   initialEditId?: string
+  initialWorkspace?: 'author' | 'debug'
+  initialEditTab?: string
   nativeImportRequest?: {
     id: number
     launcher: string
@@ -74,6 +76,8 @@ interface Props {
   onAuthoringStateChange?: (state: {
     subView: ScriptsAuthoringSubView
     editingId: string | null
+    editingWorkspace?: 'author' | 'debug' | null
+    editingTab?: string | null
     importLauncher?: string | null
     importMode?: string | null
     createWorkflow?: ScriptsBuilderWorkflow | null
@@ -229,7 +233,7 @@ function githubSyncWarnings(job: { summary_json?: string }): string[] {
   }
 }
 
-export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
+export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, initialWorkspace, initialEditTab, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectId = activeProject?.id
@@ -555,6 +559,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     openCreateOptions,
     openCreateOptionsWithNotice,
     handleEdit,
+    setEditingWorkspace,
+    setEditingTab,
     handleSavedScript: acceptSavedScript,
     handleDraftEdit,
     returnToDraftSource,
@@ -564,6 +570,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     initialMode,
     initialImport,
     initialEditId,
+    initialWorkspace,
+    initialEditTab,
     projectId: activeProjectId,
     builderStep: builderRoute?.step ?? null,
   })
@@ -1047,6 +1055,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     onAuthoringStateChange?.({
       subView: authoringState.subView,
       editingId: authoringState.editingId,
+      editingWorkspace: authoringState.editingWorkspace,
+      editingTab: authoringState.editingTab,
       importLauncher: authoringState.importLauncher,
       importMode: authoringState.importMode,
       createWorkflow: builderTabs.workflow,
@@ -1054,7 +1064,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       recordMethod: builderTabs.method,
       recordSession: authoringState.subView === 'recorder' ? recordSession : null,
     })
-  }, [authoringState.editingId, authoringState.importLauncher, authoringState.importMode, authoringState.subView, builderTabs, onAuthoringStateChange, recordSession])
+  }, [authoringState.editingId, authoringState.editingTab, authoringState.editingWorkspace, authoringState.importLauncher, authoringState.importMode, authoringState.subView, builderTabs, onAuthoringStateChange, recordSession])
 
   const handleDelete = async (id: string) => {
     if (!canManageScripts || movingScriptIds.has(id)) return
@@ -1326,6 +1336,9 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
         recordSession={recordSession}
         onRecordSessionChange={setRecordSession}
         authoringState={authoringState}
+        initialEditTab={authoringState.editingTab !== undefined ? (authoringState.editingTab || undefined) : initialEditTab}
+        onEditWorkspaceChange={setEditingWorkspace}
+        onEditTabChange={setEditingTab}
         projectId={activeProject?.id}
         policyRefreshSignal={featurePolicySignal}
         activeProject={activeProject}
@@ -1349,7 +1362,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           if (!libraryDragOver) setLibraryDragOver(true)
         }}
         onDragLeave={event => {
-          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
           setLibraryDragOver(false)
         }}
         onDrop={event => {
@@ -1404,6 +1417,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           )}
           <LibraryFederationControls
             kind="script"
+            headingLevel="h2"
             filtersActive={archiveState !== 'active' || assignedApplicationFilter !== 'all' || assignedReleaseFilter !== 'all' || Boolean(libraryQuery.trim()) || healthFilter !== 'all' || releaseFilter !== 'all' || folderFilter !== 'all' || federation.sourceFilter !== 'all'}
             onResetFilters={() => { setArchiveState('active'); setAssignedApplicationFilter('all'); setAssignedReleaseFilter('all'); setLibraryQuery(''); setHealthFilter('all'); setReleaseFilter('all'); setFolderFilter('all'); federation.setSourceFilter('all') }}
             filterCount={[archiveState !== 'active', assignedApplicationFilter !== 'all', assignedReleaseFilter !== 'all', releaseFilter !== 'all', folderFilter !== 'all'].filter(Boolean).length}

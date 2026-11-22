@@ -317,16 +317,24 @@ type UserFilter struct {
 }
 
 type User struct {
-	ID          string             `json:"id"`
-	Subject     string             `json:"subject"`
-	Email       string             `json:"email,omitempty"`
-	DisplayName string             `json:"display_name,omitempty"`
-	Active      bool               `json:"active"`
-	Bindings    []*UserRoleBinding `json:"bindings,omitempty"`
-	CreatedAt   time.Time          `json:"created_at"`
-	UpdatedAt   time.Time          `json:"updated_at"`
-	LastSeenAt  *time.Time         `json:"last_seen_at,omitempty"`
-	DisabledAt  *time.Time         `json:"disabled_at,omitempty"`
+	ID                string             `json:"id"`
+	Subject           string             `json:"subject"`
+	Email             string             `json:"email,omitempty"`
+	DisplayName       string             `json:"display_name,omitempty"`
+	Active            bool               `json:"active"`
+	Bindings          []*UserRoleBinding `json:"bindings,omitempty"`
+	CreatedAt         time.Time          `json:"created_at"`
+	UpdatedAt         time.Time          `json:"updated_at"`
+	LastSeenAt        *time.Time         `json:"last_seen_at,omitempty"`
+	DisabledAt        *time.Time         `json:"disabled_at,omitempty"`
+	IdentityProvider  string             `json:"identity_provider,omitempty"`
+	EntraCloud        string             `json:"entra_cloud,omitempty"`
+	EntraTenantID     string             `json:"entra_tenant_id,omitempty"`
+	EntraObjectID     string             `json:"entra_object_id,omitempty"`
+	UserPrincipalName string             `json:"user_principal_name,omitempty"`
+	ProvisionedBy     string             `json:"provisioned_by,omitempty"`
+	DirectoryBindings []*UserRoleBinding `json:"directory_bindings,omitempty"`
+
 	// SessionEpoch is a monotonic counter embedded in the user's OIDC session cookie
 	// at login and compared on each request; bumping it (BumpUserSessionEpoch) revokes
 	// that user's existing sessions without disabling the account or rotating the
@@ -335,13 +343,17 @@ type User struct {
 }
 
 type UserRoleBinding struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"user_id"`
-	ScopeType string    `json:"scope_type"`
-	ScopeID   string    `json:"scope_id,omitempty"`
-	Role      string    `json:"role"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         string    `json:"id"`
+	UserID     string    `json:"user_id"`
+	ScopeType  string    `json:"scope_type"`
+	ScopeID    string    `json:"scope_id,omitempty"`
+	Role       string    `json:"role"`
+	MappingID  string    `json:"mapping_id,omitempty"`
+	SourceType string    `json:"source_type,omitempty"`
+	SourceName string    `json:"source_name,omitempty"`
+	ExternalID string    `json:"external_id,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // LocalAuthCredential and LocalAuthSession are internal non-production login

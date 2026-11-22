@@ -87,6 +87,17 @@ func evaluateOriginPolicyWithAuth(allowedOrigins []string, r *http.Request, auth
 	if parseErr == nil && parsed.Host != "" && strings.EqualFold(parsed.Scheme, requestScheme) && strings.EqualFold(parsed.Host, r.Host) {
 		return originPolicyDecision{allowed: true}
 	}
+	// The registered Entra callback pins the public origin when ingress
+	// terminates TLS. Match the configured origin and the request host without
+	// trusting client-supplied forwarding headers.
+	if auth != nil && isEntraAuth(*auth) && parseErr == nil &&
+		parsed.Scheme == "https" && parsed.User == nil && parsed.Path == "" && parsed.RawQuery == "" &&
+		!parsed.ForceQuery && parsed.Fragment == "" && parsed.Host != "" {
+		callback, err := entraRedirectURL(auth.RedirectURL)
+		if err == nil && entraSameHTTPSHost(parsed.Host, r.Host) && entraSameHTTPSHost(parsed.Host, callback.Host) {
+			return originPolicyDecision{allowed: true}
+		}
+	}
 	wildcard := false
 	for _, o := range allowedOrigins {
 		o = strings.TrimSpace(o)

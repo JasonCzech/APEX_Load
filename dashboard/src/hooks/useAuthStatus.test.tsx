@@ -27,7 +27,7 @@ function Harness() {
     return <div>error:{state.message}</div>
   }
 
-  return <div>ready:{state.auth.user?.subject || 'anonymous'}</div>
+  return <div data-session-status={state.auth.session_status}>ready:{state.auth.user?.subject || 'anonymous'}</div>
 }
 
 describe('useAuthStatus', () => {
@@ -111,6 +111,27 @@ describe('useAuthStatus', () => {
 
     expect(authApiMock.getAuthStatus).toHaveBeenCalledTimes(2)
     expect(container.textContent).toContain('ready:anonymous')
+  })
+
+  it.each([
+    { expiresAt: '2026-08-11T12:00:05Z', recheckMs: 5_250, response: 'missing', expected: 'expired' },
+    { expiresAt: '2026-08-11T12:01:05Z', recheckMs: 60_000, response: 'missing', expected: 'missing' },
+    { expiresAt: '2026-08-11T12:00:05Z', recheckMs: 5_250, response: 'revoked', expected: 'revoked' },
+  ])('reports $expected after Entra returns $response at the scheduled recheck', async ({ expiresAt, recheckMs, response, expected }) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-11T12:00:00Z'))
+    const entraAuth = { enabled: true, mode: 'oidc', provider: 'entra' }
+    authApiMock.getAuthStatus
+      .mockResolvedValueOnce({ ...entraAuth, authenticated: true, session_status: 'active', session_expires_at: expiresAt, user: { subject: 'entra:user' } })
+      .mockResolvedValueOnce({ ...entraAuth, authenticated: false, session_status: response })
+
+    await act(async () => root.render(<Harness />))
+    expect(container.textContent).toContain('ready:entra:user')
+    await act(async () => { await vi.advanceTimersByTimeAsync(recheckMs) })
+
+    expect(authApiMock.getAuthStatus).toHaveBeenCalledTimes(2)
+    expect(container.textContent).toContain('ready:anonymous')
+    expect(container.querySelector('[data-session-status]')?.getAttribute('data-session-status')).toBe(expected)
   })
 
   it('polls active local sessions so external revocation re-arms the gate', async () => {

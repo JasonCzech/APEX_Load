@@ -81,6 +81,9 @@ func TestDatabaseBrowserRoutesAreSystemAdminOnly(t *testing.T) {
 		if !authorizeAccessRequirement(httptest.NewRecorder(), request, store, admin, requirement) {
 			t.Errorf("%s refused a system admin", path)
 		}
+		if !requirement.RefuseServiceAccounts || !strings.Contains(renderAccessRoles(requirement), "service accounts refused") {
+			t.Errorf("%s does not refuse service accounts at the middleware", path)
+		}
 		if scope := requiredServiceAccountScope(request); scope == "system:read" {
 			t.Errorf("%s falls back to the system:read service-account scope", path)
 		}

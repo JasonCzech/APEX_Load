@@ -1018,6 +1018,9 @@ type fakeOIDCProvider struct {
 	key            *rsa.PrivateKey
 	keyID          string
 	discoveryCalls atomic.Int64
+	clientID       string
+	extraClaims    map[string]any
+	checkVerifier  func(string)
 }
 
 func newFakeOIDCProvider(t *testing.T) *fakeOIDCProvider {
@@ -1055,6 +1058,9 @@ func newFakeOIDCProvider(t *testing.T) *fakeOIDCProvider {
 			writeError(w, http.StatusBadRequest, "invalid token request")
 			return
 		}
+		if provider.checkVerifier != nil {
+			provider.checkVerifier(r.Form.Get("code_verifier"))
+		}
 		nonce := strings.TrimSpace(r.Form.Get("code"))
 		if nonce == "" {
 			writeError(w, http.StatusBadRequest, "code is required")
@@ -1083,6 +1089,10 @@ func (p *fakeOIDCProvider) Close() {
 }
 
 func (p *fakeOIDCProvider) signIDToken(nonce string) (string, error) {
+	return p.signIDTokenWithClaims(nonce, p.extraClaims)
+}
+
+func (p *fakeOIDCProvider) signIDTokenWithClaims(nonce string, extraClaims map[string]any) (string, error) {
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: p.key}, (&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", p.keyID))
 	if err != nil {
 		return "", err
@@ -1091,7 +1101,7 @@ func (p *fakeOIDCProvider) signIDToken(nonce string) (string, error) {
 	return jwt.Signed(signer).Claims(jwt.Claims{
 		Issuer:   p.Issuer,
 		Subject:  "alice",
-		Audience: jwt.Audience{"apexload-dashboard"},
+		Audience: jwt.Audience{firstNonEmpty(p.clientID, "apexload-dashboard")},
 		IssuedAt: jwt.NewNumericDate(now),
 		Expiry:   jwt.NewNumericDate(now.Add(time.Hour)),
 	}).Claims(map[string]any{
@@ -1102,7 +1112,7 @@ func (p *fakeOIDCProvider) signIDToken(nonce string) (string, error) {
 		"project_roles": map[string][]string{
 			"project-a": {RoleEditor},
 		},
-	}).Serialize()
+	}).Claims(extraClaims).Serialize()
 }
 
 func oidcCallbackURL(code string, state string) string {

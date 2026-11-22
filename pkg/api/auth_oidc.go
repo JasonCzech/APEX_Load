@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/storage"
 	"golang.org/x/oauth2"
 )
 
@@ -49,16 +52,18 @@ type oidcSessionToken struct {
 	DomainRoles     map[string][]string `json:"domain_roles,omitempty"`
 	RepositoryRoles map[string][]string `json:"application_repository_roles,omitempty"`
 	SessionEpoch    int                 `json:"sepoch,omitempty"`
+	AuthGeneration  int64               `json:"auth_generation,omitempty"`
 	ExpiresAt       time.Time           `json:"exp"`
 	IssuedAt        time.Time           `json:"iat"`
 }
 
 type oidcStateToken struct {
-	State     string    `json:"state"`
-	Nonce     string    `json:"nonce"`
-	ReturnTo  string    `json:"return_to"`
-	ExpiresAt time.Time `json:"exp"`
-	IssuedAt  time.Time `json:"iat"`
+	State          string    `json:"state"`
+	Nonce          string    `json:"nonce"`
+	ReturnTo       string    `json:"return_to"`
+	AuthGeneration int64     `json:"auth_generation,omitempty"`
+	ExpiresAt      time.Time `json:"exp"`
+	IssuedAt       time.Time `json:"iat"`
 }
 
 type oidcLogoutCSRFToken struct {
@@ -81,15 +86,15 @@ func authStatusURLs(settings AuthSettings) (string, string) {
 	return settings.LoginURL, settings.LogoutURL
 }
 
-func authenticatedUserFromOIDCSession(r *http.Request, settings AuthSettings) (*AuthenticatedUser, error) {
-	resolution := resolveOIDCSession(r, settings)
+func authenticatedUserFromOIDCSession(r *http.Request, settings AuthSettings, generation int64) (*AuthenticatedUser, error) {
+	resolution := resolveOIDCSession(r, settings, generation)
 	if resolution.User == nil {
 		return nil, fmt.Errorf("authentication required")
 	}
 	return resolution.User, nil
 }
 
-func resolveOIDCSession(r *http.Request, settings AuthSettings) oidcSessionResolution {
+func resolveOIDCSession(r *http.Request, settings AuthSettings, generation int64) oidcSessionResolution {
 	secret, err := authSessionSecret(settings)
 	if err != nil {
 		return oidcSessionResolution{Status: "unavailable"}
@@ -108,6 +113,9 @@ func resolveOIDCSession(r *http.Request, settings AuthSettings) oidcSessionResol
 	if time.Now().UTC().After(session.ExpiresAt) {
 		return oidcSessionResolution{Session: session, Status: "expired"}
 	}
+	if session.AuthGeneration != generation {
+		return oidcSessionResolution{Session: session, Status: "revoked"}
+	}
 	return oidcSessionResolution{Status: "active", Session: session, User: &AuthenticatedUser{
 		ID:               strings.TrimSpace(session.UserID),
 		Subject:          session.Subject,
@@ -124,7 +132,15 @@ func resolveOIDCSession(r *http.Request, settings AuthSettings) oidcSessionResol
 }
 
 func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
-	settings := s.authSettingsForRequest()
+	settings, generation, authorityErr := resolveEntraAuthority(r.Context(), s.authSettingsForRequest(), s.store)
+	if authorityErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "authentication is unavailable")
+		return
+	}
+	if isEntraAuth(settings) {
+		s.handleEntraLogin(w, r, settings, generation)
+		return
+	}
 	if settings.Mode != authModeOIDC {
 		writeError(w, http.StatusNotFound, "oidc login is not enabled")
 		return
@@ -155,11 +171,12 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	loginState := oidcStateToken{
-		State:     state,
-		Nonce:     nonce,
-		ReturnTo:  sanitizeReturnTo(r.URL.Query().Get("return_to")),
-		ExpiresAt: now.Add(oidcStateTTL),
-		IssuedAt:  now,
+		State:          state,
+		Nonce:          nonce,
+		ReturnTo:       sanitizeReturnTo(r.URL.Query().Get("return_to")),
+		AuthGeneration: generation,
+		ExpiresAt:      now.Add(oidcStateTTL),
+		IssuedAt:       now,
 	}
 	if s.desktopMode {
 		capability, ok := s.requireDesktopBrowserCapability(w, r)
@@ -205,7 +222,15 @@ func writeAuthNavigation(w http.ResponseWriter, r *http.Request, redirectURL str
 }
 
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
-	settings := s.authSettingsForRequest()
+	settings, generation, authorityErr := resolveEntraAuthority(r.Context(), s.authSettingsForRequest(), s.store)
+	if authorityErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "authentication is unavailable")
+		return
+	}
+	if isEntraAuth(settings) {
+		s.handleEntraCallback(w, r, settings, generation)
+		return
+	}
 	if settings.Mode != authModeOIDC {
 		writeError(w, http.StatusNotFound, "oidc callback is not enabled")
 		return
@@ -269,6 +294,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
+	if loginState.AuthGeneration != generation {
+		s.recordOIDCCallbackFailure(r, "auth_generation_changed", nil)
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	if code == "" {
 		s.recordOIDCCallbackFailure(r, "missing_authorization_code", nil)
@@ -310,6 +340,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
+	session.AuthGeneration = generation
 	// Bind the cookie to the immutable local user id as well as the current
 	// session epoch. A subject can be renamed and later reused by a different
 	// principal; subject-only cookies would otherwise transfer to that new user.
@@ -319,7 +350,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			session.SessionEpoch = local.SessionEpoch
 			user.ID = session.UserID
 			user.SessionEpoch = local.SessionEpoch
-		} else if resolved, resolveErr := applyLocalUserBindings(user, s.store); resolveErr == nil && resolved != nil {
+		} else if resolved, resolveErr := applyLocalUserBindingsAtGeneration(r.Context(), user, s.store, &generation); resolveErr == nil && resolved != nil {
 			// The production first-admin path provisions on first authentication.
 			// Doing that before signing the cookie lets the initial session carry
 			// the same immutable binding as every later login. Dev/no-store flows
@@ -327,7 +358,24 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			session.UserID = strings.TrimSpace(resolved.ID)
 			session.SessionEpoch = resolved.SessionEpoch
 			user = resolved
+		} else if errors.Is(resolveErr, storage.ErrEntraGenerationChanged) {
+			writeAdmittedAuthAuthorityError(w, resolveErr)
+			return
 		}
+	}
+	if !s.desktopMode {
+		if err := s.recordLegacySignInAudit(r, user, generation, "auth.oidc.login"); rejectChangedUserAuthority(w, err) {
+			return
+		}
+	}
+	currentSettings, currentGeneration, authorityErr := resolveEntraAuthority(r.Context(), settings, s.store)
+	if authorityErr != nil {
+		writeAdmittedAuthAuthorityError(w, authorityErr)
+		return
+	}
+	if currentGeneration != generation || isEntraAuth(currentSettings) {
+		writeAdmittedAuthAuthorityError(w, storage.ErrEntraGenerationChanged)
+		return
 	}
 	encodedSession, err := encodeSignedCookieValue(session, runtime.sessionSecret)
 	if err != nil {
@@ -341,6 +389,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "desktop browser capability expired before the session could be established")
 			return
 		}
+		_ = s.recordLegacySignInAudit(r, user, generation, "auth.oidc.login")
 	} else {
 		s.setSignedAuthCookie(w, settings, &http.Cookie{
 			Name:     oidcSessionCookieName,
@@ -353,7 +402,6 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		})
 		s.clearAuthCookie(w, settings, oidcStateCookieName, "/api/v1/auth")
 	}
-	s.recordAuditEvent(withAuthenticatedContext(r, authResolution{User: user}), "auth.oidc.login", "success", "auth_session", user.Subject, "", nil)
 	if s.desktopMode {
 		writeJSON(w, http.StatusOK, map[string]string{"redirect_url": loginState.ReturnTo})
 		return
@@ -370,18 +418,67 @@ func (s *Server) recordOIDCCallbackFailure(r *http.Request, reason string, detai
 		}
 		safeDetails[normalizedKey] = value
 	}
-	s.recordAuditEvent(r, "auth.oidc.callback", "failure", "auth_session", "", "", safeDetails)
+	if r.Context().Err() != nil {
+		return
+	}
+	store, supported := s.store.(interface {
+		SaveAuditEventContext(context.Context, *storage.AuditEvent) error
+	})
+	if !supported {
+		s.recordAuditEvent(r, "auth.oidc.callback", "failure", "auth_session", "", "", safeDetails)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), defaultCacheWriteTimeout)
+	defer cancel()
+	if err := store.SaveAuditEventContext(ctx, &storage.AuditEvent{
+		ID: uuid.NewString(), Action: "auth.oidc.callback", Status: "failure", ResourceType: "auth_session",
+		ActorType: "anonymous", ActorSubject: "anonymous", ProjectID: storage.DefaultProjectID, Details: safeDetails, CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		slog.Warn("failed to persist OIDC callback failure", "reason", reason)
+	}
+}
+
+func (s *Server) recordLegacySignInAudit(r *http.Request, user *AuthenticatedUser, generation int64, action string) error {
+	store, supported := s.store.(interface {
+		SaveLegacySignInAudit(context.Context, int64, *storage.AuditEvent) error
+	})
+	if !supported {
+		s.recordAuditEvent(withAuthenticatedContext(r, authResolution{User: user}), action, "success", "auth_session", user.Subject, "", nil)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), defaultCacheWriteTimeout)
+	defer cancel()
+	err := store.SaveLegacySignInAudit(ctx, generation, &storage.AuditEvent{
+		ID: uuid.NewString(), Action: action, Status: "success", ResourceType: "auth_session", ResourceID: user.Subject,
+		ActorType: "user", ActorSubject: user.Subject, ActorDisplayName: user.DisplayName, ProjectID: storage.DefaultProjectID, CreatedAt: time.Now().UTC(),
+	})
+	if err != nil && !errors.Is(err, storage.ErrEntraGenerationChanged) {
+		slog.Warn("failed to persist legacy sign-in audit", "action", action)
+	}
+	return err
 }
 
 func (s *Server) handleOIDCLogout(w http.ResponseWriter, r *http.Request) {
-	settings := s.authSettingsForRequest()
+	settings, generation, authorityErr := resolveEntraAuthority(r.Context(), s.authSettingsForRequest(), s.store)
+	if authorityErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "authentication is unavailable")
+		return
+	}
+	if isEntraAuth(settings) {
+		s.handleEntraLogout(w, r, settings)
+		return
+	}
 	if settings.Mode != authModeOIDC {
 		writeError(w, http.StatusNotFound, "oidc logout is not enabled")
 		return
 	}
-	user, err := authenticatedUserFromOIDCSession(r, settings)
-	if err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
+	session := resolveOIDCSession(r, settings, generation)
+	user := session.User
+	if user == nil && session.Status == "revoked" {
+		user = &AuthenticatedUser{Subject: session.Session.Subject}
+	}
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	if err := validateOIDCLogoutCSRFToken(r, user, settings); err != nil {
@@ -396,13 +493,14 @@ func (s *Server) handleOIDCLogout(w http.ResponseWriter, r *http.Request) {
 		s.clearAuthCookie(w, settings, oidcStateCookieName, "/api/v1/auth")
 	}
 	destination := settings.LogoutURL
-	if strings.TrimSpace(destination) == "" {
+	if session.Status == "revoked" || strings.TrimSpace(destination) == "" {
 		destination = defaultOIDCReturnTo
 	}
 	writeJSON(w, http.StatusOK, AuthLogoutResponse{RedirectURL: destination})
 }
 
 type oidcRuntime struct {
+	logoutURL     string
 	oauth2Config  oauth2.Config
 	verifier      *oidc.IDTokenVerifier
 	sessionSecret string
@@ -434,7 +532,8 @@ func newOIDCRuntime(ctx context.Context, settings AuthSettings) (*oidcRuntime, e
 		}
 	}
 	var metadata struct {
-		JWKSURL string `json:"jwks_uri"`
+		JWKSURL   string `json:"jwks_uri"`
+		LogoutURL string `json:"end_session_endpoint"`
 	}
 	if err := provider.Claims(&metadata); err != nil {
 		return nil, fmt.Errorf("oidc discovery metadata is invalid: %w", err)
@@ -442,7 +541,18 @@ func newOIDCRuntime(ctx context.Context, settings AuthSettings) (*oidcRuntime, e
 	if err := validateOIDCSecureURL("jwks endpoint", metadata.JWKSURL); err != nil {
 		return nil, err
 	}
+	if isEntraAuth(settings) {
+		for _, raw := range []string{endpoint.AuthURL, endpoint.TokenURL, metadata.JWKSURL} {
+			if err := validateEntraProviderEndpoint(settings.EntraCloud, raw); err != nil {
+				return nil, err
+			}
+		}
+		if validateEntraProviderEndpoint(settings.EntraCloud, metadata.LogoutURL) != nil {
+			metadata.LogoutURL = ""
+		}
+	}
 	return &oidcRuntime{
+		logoutURL: metadata.LogoutURL,
 		oauth2Config: oauth2.Config{
 			ClientID:     settings.ClientID,
 			ClientSecret: clientSecret,
@@ -456,7 +566,7 @@ func newOIDCRuntime(ctx context.Context, settings AuthSettings) (*oidcRuntime, e
 	}, nil
 }
 
-func (runtime *oidcRuntime) exchange(ctx context.Context, code string) (*oauth2.Token, error) {
+func (runtime *oidcRuntime) exchange(ctx context.Context, code string, opts ...oauth2.AuthCodeOption) (*oauth2.Token, error) {
 	if runtime == nil || runtime.httpClient == nil {
 		return nil, fmt.Errorf("oidc runtime is not configured")
 	}
@@ -464,7 +574,7 @@ func (runtime *oidcRuntime) exchange(ctx context.Context, code string) (*oauth2.
 		ctx = context.Background()
 	}
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, runtime.httpClient)
-	return runtime.oauth2Config.Exchange(ctx, code)
+	return runtime.oauth2Config.Exchange(ctx, code, opts...)
 }
 
 type oidcBoundedRoundTripper struct {
@@ -583,6 +693,7 @@ func (s *Server) cachedOIDCRuntime(ctx context.Context, settings AuthSettings) (
 
 func oidcRuntimeConfigurationKey(settings AuthSettings) string {
 	parts := []string{
+		settings.Provider,
 		settings.IssuerURL,
 		settings.ClientID,
 		settings.RedirectURL,

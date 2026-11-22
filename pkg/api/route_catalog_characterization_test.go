@@ -230,6 +230,17 @@ func TestAuthoringCapabilitiesAccessRequirementIncludesServiceAccountScope(t *te
 // accessRequirementGolden is the captured pre-refactor authz fingerprint for
 // each characterization case. See TestAccessRequirementSnapshotStable.
 var accessRequirementGolden = map[string]string{
+	"GET /api/v1/auth/directory-mappings":              "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/auth/directory-mappings/sample-id":    "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/auth/directory-mappings":             "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"PATCH /api/v1/auth/directory-mappings/sample-id":  "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"DELETE /api/v1/auth/directory-mappings/sample-id": "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/auth/directory/groups":                "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/auth/directory/users":                 "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/auth/directory/status":                "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/auth/directory/sync":                 "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/auth/users/sample-id/entra-link":     "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/auth/users/sample-id/bindings/batch": "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	// LLM inference performance routes.
 	"GET /api/v1/monitoring/prometheus-packs":                                                                              "auth=false global=viewer,editor,project_admin,system_admin project=viewer,editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"GET /api/v1/tests/sample-id/archive/capacity-sweep":                                                                   "auth=false global=viewer,editor,project_admin,system_admin project=viewer,editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=0 featureID=",
@@ -413,6 +424,13 @@ var accessRequirementGolden = map[string]string{
 	"POST /api/v1/system/deployment-lease/acquire": "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=32768 featureID=",
 	"POST /api/v1/system/deployment-lease/renew":   "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=32768 featureID=",
 	"POST /api/v1/system/deployment-lease/release": "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=32768 featureID=",
+	// Database browser and orphan audit: system administrators only.
+	"GET /api/v1/system/database/capabilities":                        "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/database/tables":                              "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/database/tables/sample-table/rows":            "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/database/tables/sample-table/rows/sample-key": "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/database/orphans":                             "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/system/database/orphans/repair":                     "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=4096 featureID=",
 	// Capacity reservations (timeslots). Approve/reject are project-admin-gated so
 	// approval cannot be self-granted by an editor.
 	"POST /api/v1/capacity/timeslots":                   "auth=false global=editor,project_admin,system_admin project=editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=65536 featureID=",

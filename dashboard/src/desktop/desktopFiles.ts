@@ -21,18 +21,15 @@ export function fileNameFromPath(path: string): string {
 // the JSON filter list the Go bridge expects. Extension tokens become a single
 // "*.zip;*.json" pattern; MIME tokens are ignored (native dialogs filter by
 // extension). Returns "" when there are no usable extensions.
-export function acceptToFiltersJson(accept: string): string {
-  const exts = (accept || "")
-    .split(",")
-    .map((token) => token.trim())
-    .filter((token) => token.startsWith("."))
-    .map((token) => `*${token}`);
-  if (exts.length === 0) {
-    return "";
-  }
-  return JSON.stringify([
-    { displayName: "Supported files", pattern: exts.join(";") },
-  ]);
+export function acceptToFiltersJson(accept: string, expandCase = false): string {
+  const exts = Array.from(new Set(
+    (accept || "")
+      .split(",")
+      .map((token) => token.trim())
+      .filter((token) => token.startsWith("."))
+      .flatMap((token) => expandCase ? [`*${token}`, `*${token.toUpperCase()}`, `*${token.toLowerCase()}`] : [`*${token}`]),
+  ));
+  return exts.length ? JSON.stringify([{ displayName: "Supported files", pattern: exts.join(";") }]) : "";
 }
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
@@ -173,7 +170,7 @@ export async function pickFilesViaBridge(
   if (!bridge?.OpenFileDialogNative) {
     return [];
   }
-  const filters = acceptToFiltersJson(accept);
+  const filters = acceptToFiltersJson(accept, true);
   let paths: string[] = [];
   if (multiple && bridge.OpenFilesDialogNative) {
     paths = (await bridge.OpenFilesDialogNative("Select files", filters)) || [];

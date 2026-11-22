@@ -351,14 +351,23 @@ const mib = (value) => value * 1024 * 1024
 // stay inside their existing guards. Recalibrate only the aggregate CSS ceiling
 // to 1190 KiB raw / 221 KiB gzip (~1.16% headroom).
 //
-// 2026-11-22 Recording UX (Slices 1-5 on feat/recording-ux): deferred
-// RecordingStudio, RecordingReviewWorkspace, BrowserRecorderControlPanel,
-// DeviceCapturePanel, and RecordingProfilesCard UI grows aggregate JS to
-// 11.31 MiB raw / 3.29 MiB gzip while Initial shell (207.99 KiB <= 208.00 KiB),
-// Scripts route (197.70 KiB <= 238.00 KiB), Test execution route (486.39 KiB <=
-// 520.00 KiB), per-asset JS/CSS, and aggregate CSS (1.16 MiB / 220.15 KiB <=
-// 1190 KiB / 221 KiB) remain within their existing guards. Recalibrate only the
-// aggregate JS ceiling to 11.42 MiB raw / 3.33 MiB gzip (~1% headroom).
+//
+// 2026-11-21 Scripts UX (feat/scripts-ux stacked PRs after origin/main #407 and
+// #419-#423): measured totals are 11.22 MiB raw / 3.27 MiB gzip JS and CSS
+// 1.15 MiB raw / 218.83 KiB gzip (Initial shell 206.23 KiB <= 208.00 KiB,
+// Scripts library 198.24 KiB <= 238.00 KiB). Keep per-asset, CSS, and route
+// ceilings unchanged while recalibrating aggregate JS totals to 11.35 MiB raw /
+// 3.31 MiB gzip (~1.15% headroom for lazy Scripts UX chunks across PR 1-4).
+//
+// 2026-11-22 Recording UX (Slices 1-6 merged with origin/main 7cce5b9ce on
+// feat/recording-ux): deferred RecordingStudio, RecordingReviewWorkspace,
+// BrowserRecorderControlPanel, DeviceCapturePanel, RecordingProfilesCard, and
+// lazy RecordingRightRail UI alongside origin/main Scripts UX + Entra chunks
+// measures 11.40 MiB raw / 3.32 MiB gzip JS and 1.16 MiB raw / 220.60 KiB gzip
+// CSS while keeping Initial shell (207.93 KiB <= 208.00 KiB), Scripts route
+// (198.42 KiB <= 238.00 KiB), Test execution route (486.91 KiB <= 520.00 KiB),
+// per-asset JS/CSS, and aggregate CSS limits unchanged. Hold aggregate JS at
+// 11.42 MiB raw / 3.33 MiB gzip.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',

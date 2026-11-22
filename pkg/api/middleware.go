@@ -133,6 +133,8 @@ func storageListProjectScope(projectID string) string {
 }
 
 type AuthenticatedUser struct {
+	EntraIdentity   bool
+	EntraGrants     []*storage.UserRoleBinding
 	ID              string
 	Subject         string
 	DisplayName     string
@@ -174,6 +176,8 @@ type accessRequirement struct {
 	DomainLookup      func(*http.Request, storage.Store) (string, int, string)
 	RepositoryRoles   []string
 	RepositoryLookup  func(*http.Request, storage.Store) (string, int, string)
+	// EntraScopedRead is reserved for filtered catalogs and domain metadata.
+	EntraScopedRead bool
 	// RequireUnrestrictedViewer marks an unfiltered project-data collection or
 	// stream. Local Test Login's baseline viewer must select a bound scope; true
 	// global viewers from the established auth providers remain unrestricted.
@@ -182,7 +186,11 @@ type accessRequirement struct {
 	// the route. Some routes compute this dynamically from the request body.
 	ServiceAccountScope       string
 	ServiceAccountScopeLookup func(*http.Request) string
-	MaxBodyBytes              int64
+	// RefuseServiceAccounts admits people only: a request authenticated by a
+	// service account is refused whatever its scopes, and the generated API
+	// docs say so instead of naming a scope.
+	RefuseServiceAccounts bool
+	MaxBodyBytes          int64
 	// NonMultipartMaxBodyBytes, when set, replaces MaxBodyBytes for a body
 	// that is not multipart/form-data. A route whose multipart reader streams
 	// a large envelope part by part sets it so its JSON and raw transports,
@@ -202,8 +210,10 @@ type requestCoordinationStore interface {
 }
 
 type authResolution struct {
-	User           *AuthenticatedUser
-	ServiceAccount *AuthenticatedServiceAccount
+	User            *AuthenticatedUser
+	ServiceAccount  *AuthenticatedServiceAccount
+	AuthSettings    *AuthSettings
+	EntraGeneration int64
 }
 
 // authAuditRecorder records authentication/authorization events (denials and
@@ -248,11 +258,18 @@ func isRawScriptDebugRequest(r *http.Request) bool {
 		(strings.HasSuffix(path, "/debug/sessions") || strings.HasSuffix(path, "/replay/sessions"))
 }
 
-func (o authMiddlewareOptions) requestSettings(r *http.Request, fallback func() AuthSettings) (AuthSettings, error) {
+func (o authMiddlewareOptions) requestSettings(r *http.Request, fallback func() AuthSettings, store storage.Store) (AuthSettings, error) {
 	if o.debugAuthSettings != nil && isRawScriptDebugRequest(r) {
 		return o.debugAuthSettings(r.Context())
 	}
-	return normalizeAuthSettings(fallback()), nil
+	settings := normalizeAuthSettings(fallback())
+	if productionMode() && isAuthBypassMode(settings.Mode) {
+		// A stale cache can still hold the pre-activation default. Check the
+		// durable authority before admitting any request through that branch.
+		durable, _, err := resolveEntraAuthority(r.Context(), settings, store)
+		return durable, err
+	}
+	return settings, nil
 }
 
 func (o authMiddlewareOptions) resolveRequestAuth(r *http.Request, settings AuthSettings, store storage.Store) (authResolution, error) {
@@ -292,14 +309,16 @@ func authMiddleware(settings func() AuthSettings, store storage.Store, coordinat
 				return
 			}
 
-			current, settingsErr := options.requestSettings(r, settings)
+			current, settingsErr := options.requestSettings(r, settings, store)
 			if settingsErr != nil {
 				// Do not write an audit event through the same unavailable store:
 				// that would defeat the bounded admission on this failure path.
 				writeError(w, http.StatusServiceUnavailable, "authentication settings unavailable")
 				return
 			}
-			if r.Method == http.MethodGet && r.URL.Path == "/api/v1/ws" {
+			websocketRequest := r.Method == http.MethodGet && (r.URL.Path == "/api/v1/ws" ||
+				routePathTemplateMatches("/api/v1/tests/{id}/stream", r.URL.Path))
+			if websocketRequest {
 				// The WebSocket must be bound to the same provider configuration
 				// that authenticated its upgrade, even if settings change between
 				// this middleware and the handler constructing its authorizer.
@@ -331,6 +350,9 @@ func authMiddleware(settings func() AuthSettings, store storage.Store, coordinat
 				recordDenial(r, authResolution{}, http.StatusUnauthorized, err.Error())
 				writeError(w, http.StatusUnauthorized, err.Error())
 				return
+			}
+			if websocketRequest && resolution.AuthSettings != nil {
+				r = r.WithContext(context.WithValue(r.Context(), websocketAuthSettingsContextKey{}, *resolution.AuthSettings))
 			}
 			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount) {
 				return
@@ -372,7 +394,7 @@ func projectScopedAuthMiddleware(settings func() AuthSettings, store storage.Sto
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			current, settingsErr := options.requestSettings(r, settings)
+			current, settingsErr := options.requestSettings(r, settings, store)
 			if settingsErr != nil {
 				// This is a service failure, not an authorization denial. Avoid an
 				// unbounded audit write to the store whose admission just failed.
@@ -587,6 +609,15 @@ func authorizeAccessRequirement(w http.ResponseWriter, r *http.Request, store st
 		bindMutationRequirementProjectBestEffort(r, store, requirement)
 		return grantIfScopeAllows(w, r, store, resolution, requirement)
 	}
+	if user.EntraIdentity && requirement.EntraScopedRead {
+		if requirement.DomainLookup == nil {
+			return grantIfScopeAllows(w, r, store, resolution, requirement)
+		}
+		domainID, status, _ := requirement.DomainLookup(r, store)
+		if status == 0 && userCanSeeEntraDomainContainer(store, user, domainID) {
+			return grantIfScopeAllows(w, r, store, resolution, requirement)
+		}
+	}
 
 	if requirement.ProjectLookup != nil {
 		projectID, projectResolved, ok := resolveRequirementProject(w, r, store, requirement)
@@ -680,7 +711,7 @@ func userProjectRoleGrantSource(store storage.Store, user *AuthenticatedUser, pr
 	if user.hasProjectRole(projectID, roles...) {
 		return "project", true
 	}
-	if store == nil || !user.LocalScopeBoundViewer {
+	if store == nil || (!user.LocalScopeBoundViewer && !user.EntraIdentity) {
 		return "", false
 	}
 	project, err := store.GetProject(projectID)
@@ -742,6 +773,10 @@ func scopedLookupFailureResponse(status int, msg string) (int, string) {
 func grantIfScopeAllows(w http.ResponseWriter, r *http.Request, store storage.Store, resolution authResolution, requirement accessRequirement) bool {
 	// Only a service account carries token scopes. Computing them for a person
 	// costs route resolutions and, for library imports, extra bundle decodes.
+	if resolution.ServiceAccount != nil && requirement.RefuseServiceAccounts {
+		writeError(w, http.StatusForbidden, "service accounts cannot use this operation")
+		return false
+	}
 	if resolution.ServiceAccount != nil && !serviceAccountAllowsScopes(resolution.ServiceAccount, scopesForRequirement(r, requirement)) {
 		writeError(w, http.StatusForbidden, "service account token scope does not allow this operation")
 		return false
@@ -787,7 +822,7 @@ func decodeRequestBody(r *http.Request, target any) error {
 	return json.Unmarshal(body, target)
 }
 
-func corsMiddleware(allowedOrigins []string, authSettings ...func() AuthSettings) func(http.Handler) http.Handler {
+func corsMiddleware(allowedOrigins []string, authSettings ...func(context.Context) AuthSettings) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
@@ -803,7 +838,7 @@ func corsMiddleware(allowedOrigins []string, authSettings ...func() AuthSettings
 			// replica killed ~43s in, long before the run-driver panic backstop's
 			// durable-write extension could ride the failover out.
 			if origin != "" && len(authSettings) > 0 && authSettings[0] != nil {
-				settings := authSettings[0]()
+				settings := authSettings[0](r.Context())
 				auth = &settings
 			}
 			originPolicy := applyCORSOriginHeadersWithAuth(w, r, allowedOrigins, auth)

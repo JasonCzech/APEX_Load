@@ -258,7 +258,11 @@ func (s *Server) allowLocalLoginAttempt(w http.ResponseWriter, r *http.Request, 
 // OpenAPI-Responses: 429
 func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	settings := s.authSettingsForRequest()
+	settings, authGeneration, authorityErr := resolveEntraAuthority(r.Context(), s.authSettingsForRequest(), s.store)
+	if authorityErr != nil {
+		writeAdmittedAuthAuthorityError(w, authorityErr)
+		return
+	}
 	if settings.Mode != authModeLocal || productionMode() {
 		writeError(w, http.StatusNotFound, "local login is not enabled")
 		return
@@ -318,6 +322,22 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create local session")
 		return
 	}
+	resolved := authenticatedUserFromStoredUser(user)
+	// A failed authority check leaves only an unpublished handle, which the
+	// login path's expiry cleanup removes without another lock wait here.
+	if !s.desktopMode {
+		if err := s.recordLegacySignInAudit(r, resolved, authGeneration, "auth.local.login"); rejectChangedUserAuthority(w, err) {
+			return
+		}
+	}
+	current, currentAuthGeneration, authorityErr := resolveEntraAuthority(r.Context(), settings, s.store)
+	if authorityErr != nil || currentAuthGeneration != authGeneration || current.Mode != authModeLocal {
+		if authorityErr == nil {
+			authorityErr = storage.ErrEntraGenerationChanged
+		}
+		writeAdmittedAuthAuthorityError(w, authorityErr)
+		return
+	}
 	if s.desktopMode {
 		capability := desktopBrowserCapabilityFromRequest(r)
 		if !s.bindDesktopLocalSession(capability, token) {
@@ -325,16 +345,19 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "desktop capability is missing or invalid")
 			return
 		}
+		_ = s.recordLegacySignInAudit(r, resolved, authGeneration, "auth.local.login")
 	} else {
 		setLocalAuthCookie(w, r, settings, &http.Cookie{Name: localSessionCookieName, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: session.ExpiresAt, MaxAge: int(localSessionTTL.Seconds())})
 	}
-	resolved := authenticatedUserFromStoredUser(user)
-	s.recordAuditEvent(withAuthenticatedContext(r, authResolution{User: resolved}), "auth.local.login", "success", "auth_session", user.Subject, "", nil)
 	writeJSON(w, http.StatusOK, LocalLoginResponse{Authenticated: true})
 }
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
-	settings := s.authSettingsForRequest()
+	settings, _, authorityErr := resolveEntraAuthority(r.Context(), s.authSettingsForRequest(), s.store)
+	if authorityErr != nil {
+		writeAdmittedAuthAuthorityError(w, authorityErr)
+		return
+	}
 	if settings.Mode == authModeLocal {
 		s.handleLocalLogout(w, r)
 		return

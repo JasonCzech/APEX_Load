@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -387,5 +388,54 @@ func TestBrowserResourceFinalAuthFixedScopeMatchesCatalogAndActualMiddleware(t *
 		if browserResourceSnapshotRevalidator(outside, storage.DefaultProjectID, AuthSettings{Mode: authModeDev}, nil, "")() {
 			t.Fatal("fixed resource revalidator admitted unrelated method or route")
 		}
+	}
+}
+
+func TestBrowserResourceFinalAuthRejectsRetiredInteractiveProvider(t *testing.T) {
+	t.Setenv("APEXLOAD_ENV", "production")
+	server, store := resourceAuthTestServer(t, authModeTrustedHeaders)
+	const runID = "cutover-archive"
+	resourceAuthTestArchiveAuthority(t, store, runID)
+	user, _ := resourceAuthTestUser(t, store, "project", storage.DefaultProjectID)
+	legacy := normalizeAuthSettings(AuthSettings{Mode: authModeTrustedHeaders, TrustedProxyCIDRs: []string{"192.0.2.0/24"}})
+	server.runner.settings.Auth = legacy
+	protected := authMiddleware(func() AuthSettings { return legacy }, store, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recheck, err := server.browserResourceAuthorizer(r, storage.DefaultProjectID)
+		if err != nil || !recheck() {
+			t.Fatalf("legacy authorization before cutover: %v", err)
+		}
+		raw, err := json.Marshal(SystemSettings{Auth: entraGovernanceTestAuth()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seeded, err := store.SeedEntraSettings(r.Context(), "", string(raw), nil,
+			&storage.AuditEvent{ID: "archive-auth-cutover", Action: "auth.settings.seeded_from_env", Status: "success", CreatedAt: time.Now().UTC()})
+		if err != nil || !seeded {
+			t.Fatalf("activate Entra: %t, %v", seeded, err)
+		}
+		if recheck() {
+			t.Fatal("final archive authorization retained the retired provider after cutover")
+		}
+		legacyRaw, err := json.Marshal(SystemSettings{Auth: legacy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, err := store.CompareAndSwapSettingWithCapacityFence(systemSettingsStoreKey, string(raw), string(legacyRaw), time.Now().UTC(),
+			func(string, []*storage.CapacityReservation) error { return nil })
+		if err != nil || !changed {
+			t.Fatalf("restore trusted headers: %t, %v", changed, err)
+		}
+		if recheck() {
+			t.Fatal("final archive authorization resumed a request from before Entra activation")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/tests/"+runID+"/archive/browser-resources", nil)
+	request.SetPathValue("id", runID)
+	request.Header.Set(legacy.UserHeader, user.Subject)
+	response := httptest.NewRecorder()
+	protected.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("archive route did not reach the final authorization check: %d %s", response.Code, response.Body.String())
 	}
 }

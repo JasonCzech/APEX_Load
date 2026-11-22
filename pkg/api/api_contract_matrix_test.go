@@ -411,7 +411,9 @@ func buildQAAPIContractMatrix(t *testing.T) []byte {
 				row.RoleAssertion = "each listed role allowed; unlisted role denied with HTTP 403"
 				row.DeniedRole = qaContractDeniedRole
 			}
-			row.ServiceAccountScope = requiredServiceAccountScope(req)
+			if !requirement.RefuseServiceAccounts {
+				row.ServiceAccountScope = requiredServiceAccountScope(req)
+			}
 		default:
 			t.Fatalf("route %s %s is neither public nor authenticated", documented.Method, documented.Path)
 		}

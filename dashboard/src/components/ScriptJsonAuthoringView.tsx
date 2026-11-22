@@ -722,7 +722,7 @@ export function ScriptJsonInsightsView({
               <button
                 type="button"
                 className="script-health-token danger issue-pill-button"
-                aria-label={`View ${errorCount} error ${errorCount === 1 ? 'detail' : 'details'}`}
+                aria-label={`${errorCount} error${errorCount === 1 ? '' : 's'} — view details`}
                 onClick={onOpenErrorDetails}
               >
                 {errorCount} error{errorCount === 1 ? '' : 's'}
@@ -735,7 +735,7 @@ export function ScriptJsonInsightsView({
               <button
                 type="button"
                 className="script-health-token warning issue-pill-button"
-                aria-label={`View ${warningCount} warning ${warningCount === 1 ? 'detail' : 'details'}`}
+                aria-label={`${warningCount} warning${warningCount === 1 ? '' : 's'} — view details`}
                 onClick={onOpenWarningDetails}
               >
                 {warningCount} warning{warningCount === 1 ? '' : 's'}

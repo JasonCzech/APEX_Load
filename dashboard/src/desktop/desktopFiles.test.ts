@@ -93,14 +93,34 @@ describe("pickFilesViaBridge", () => {
   });
 
   it("reads a single picked file through the bridge", async () => {
+    const open = vi.fn().mockResolvedValue("/tmp/order.json");
     setBridge({
-      OpenFileDialogNative: vi.fn().mockResolvedValue("/tmp/order.json"),
+      OpenFileDialogNative: open,
       ReadFileBase64: vi.fn().mockResolvedValue(btoa("hello")),
     });
     const files = await pickFilesViaBridge(".json");
     expect(files).toHaveLength(1);
     expect(files[0].name).toBe("order.json");
     expect(await files[0].text()).toBe("hello");
+    expect(open).toHaveBeenCalledWith(
+      "Select file",
+      JSON.stringify([{ displayName: "Supported files", pattern: "*.json;*.JSON" }]),
+    );
+  });
+
+  it("expands uppercase extension variants for desktop file dialogs", async () => {
+    const openMulti = vi.fn().mockResolvedValue(["/tmp/CHECKOUT.USZ"]);
+    setBridge({
+      OpenFileDialogNative: vi.fn(),
+      OpenFilesDialogNative: openMulti,
+      ReadFileBase64: vi.fn().mockResolvedValue(btoa("zip")),
+    });
+    const files = await pickFilesViaBridge(".zip,.usz", true);
+    expect(files.map(f => f.name)).toEqual(["CHECKOUT.USZ"]);
+    expect(openMulti).toHaveBeenCalledWith(
+      "Select files",
+      JSON.stringify([{ displayName: "Supported files", pattern: "*.zip;*.ZIP;*.usz;*.USZ" }]),
+    );
   });
 
   it("returns [] when the user cancels (empty path)", async () => {

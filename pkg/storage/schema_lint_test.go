@@ -204,7 +204,7 @@ var schemaLintAllowances = map[schemaLintKey]string{
 	{schemaLintRuleScopeForeignKey, "replay_session_leases.project_id"}:               "lease outlives its project (project delete only expires it), so no foreign key (WP4.5: leave)",
 	{schemaLintRuleScopeForeignKey, "reusable_blocks.project_id"}:                     "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
 	{schemaLintRuleScopeForeignKey, "run_evidence_receipts.test_id"}:                  "Tombstoned in deleteTestGraphTx; they outlive the run so a late upload is refused; retained after run delete, so no foreign key (WP4.5: leave)",
-	{schemaLintRuleScopeForeignKey, "runtime_secret_provisioning_attempts.test_id"}:   "run-owned; deleteTestGraphTx removes the rows explicitly; WP4.5 pre-classifies test_id as cascade",
+	{schemaLintRuleScopeForeignKey, "runtime_secret_provisioning_attempts.test_id"}:   "polymorphic recovery journal: by resource_type test_id holds a run, scenario or retire:<uuid> id, written before its parent; no foreign key (WP4.5: leave)",
 	{schemaLintRuleScopeForeignKey, "scenario_comparison_policies.project_id"}:        "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
 	{schemaLintRuleScopeForeignKey, "scenario_drafts.project_id"}:                     "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",
 	{schemaLintRuleScopeForeignKey, "scenario_schedule_approvals.project_id"}:         "project-owned; deleteProjectGraphTx removes the rows explicitly and nothing constrains project_id; WP4.5 classifies it",

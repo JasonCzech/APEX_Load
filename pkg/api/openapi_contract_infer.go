@@ -173,6 +173,7 @@ func inferRouteContracts(serverGoPath string, routes []discoveredRoute) (map[str
 		applyProjectLiveTableRequestContract(route, analysis)
 		contract := inferredContractForAnalysis(route, analysis)
 		applySystemSettingsConcurrencyContract(route, &contract)
+		applyDirectoryMappingContract(route, &contract)
 		applyScriptAuthoringContract(route, &contract, typeDefinitions)
 		applyScenarioAuthoringContract(route, &contract, typeDefinitions)
 		applyAuthoringIdempotencyContract(route, &contract)
@@ -395,6 +396,9 @@ var explicitRouteContractTypes = map[string]struct {
 	"POST /api/v1/auth/ci/github/exchange": {
 		requestType: "githubCIExchangeRequest",
 	},
+	"POST /api/v1/auth/directory-mappings":       {responseTypes: map[int]string{http.StatusCreated: "storage.DirectoryRoleMapping"}},
+	"GET /api/v1/auth/directory-mappings/{id}":   {responseTypes: map[int]string{http.StatusOK: "storage.DirectoryRoleMapping"}},
+	"PATCH /api/v1/auth/directory-mappings/{id}": {responseTypes: map[int]string{http.StatusOK: "storage.DirectoryRoleMapping"}},
 	// These handlers use the shared bounded decoder, so the local AST walker
 	// cannot see their request types without an explicit contract.
 	"POST /api/v1/projects/{id}/monitoring/prometheus-connections":                                          {requestType: "PrometheusConnectionRequest", responseTypes: map[int]string{201: "PrometheusConnectionResponse"}},
@@ -894,6 +898,62 @@ func applySystemSettingsConcurrencyContract(route discoveredRoute, contract *inf
 	}
 }
 
+func applyDirectoryMappingContract(route discoveredRoute, contract *inferredRouteContract) {
+	const collection = "/api/v1/auth/directory-mappings"
+	isMapping := route.Path == collection+"/{id}"
+	if route.Path != collection && !isMapping {
+		return
+	}
+	if contract.Responses == nil {
+		contract.Responses = make(map[string]oasResponse)
+	}
+	responses := contract.Responses
+	responses["401"] = jsonErrorResponse("Authentication required or invalid.")
+	responses["403"] = jsonErrorResponse("Authenticated principal cannot manage the requested grants.")
+	conflict := "The Entra directory is inactive or the authentication configuration changed after admission."
+	if route.Method != http.MethodGet {
+		conflict = "The Entra directory is inactive or the change conflicts with the current directory, access, or settings."
+	}
+	responses["409"] = jsonErrorResponse(conflict)
+	responses["503"] = jsonErrorResponse("The Entra directory authority is unavailable.")
+	if isMapping {
+		responses["404"] = jsonErrorResponse("The mapping does not exist or has no grants visible to the caller.")
+	}
+	if route.Method == http.MethodPatch || route.Method == http.MethodDelete {
+		contract.HeaderParameters = appendOrReplaceHeaderParameter(contract.HeaderParameters, oasParameter{
+			Name:        "If-Match",
+			In:          "header",
+			Description: "The quoted positive mapping revision returned in the ETag header.",
+			Required:    true,
+			Schema:      oasParamSchema{Type: "string"},
+		})
+		responses["400"] = jsonErrorResponse("The mapping revision or request is invalid.")
+		responses["412"] = jsonErrorResponse("The mapping revision no longer matches the current revision.")
+		responses["428"] = jsonErrorResponse("A mapping revision in the If-Match header is required.")
+	}
+	if route.Method == http.MethodDelete {
+		delete(responses, "2XX")
+		responses["204"] = oasResponse{Description: "The directory mapping was deleted."}
+		return
+	}
+	if route.Path == collection && route.Method == http.MethodGet {
+		return
+	}
+	status := "200"
+	if route.Method == http.MethodPost {
+		status = "201"
+	}
+	response := responses[status]
+	if response.Headers == nil {
+		response.Headers = make(map[string]oasHeader)
+	}
+	response.Headers["ETag"] = oasHeader{
+		Description: "The quoted mapping revision. Send it in If-Match when changing this mapping.",
+		Schema:      oasParamSchema{Type: "string"},
+	}
+	responses[status] = response
+}
+
 func addSystemSettingsWebhookTokenProjectionField(schema *oasSchema, description string) {
 	if schema == nil {
 		return
@@ -1087,7 +1147,7 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 		}
 
 		switch callName {
-		case "decodeJSONBody", "decodeJSONBodyRefusingUnknownRuntimeSettings", "decodeStrictJSONBody", "decodeRequestBody", "decodeAnalysisDefinitionJSON", "decodeAnalysisQueryRequest", "decodeClientRenderReport", "decodeProjectTableBody", "decodeProjectTableMutationBody":
+		case "decodeJSONBody", "decodeJSONBodyRefusingUnknownRuntimeSettings", "decodeStrictJSONBody", "decodeEntraMutationJSON", "decodeRequestBody", "decodeAnalysisDefinitionJSON", "decodeAnalysisQueryRequest", "decodeClientRenderReport", "decodeProjectTableBody", "decodeProjectTableMutationBody":
 			analysis.jsonRequest = true
 			setInferredRequestSchema(call, variableTypes, typeDefinitions, analysis)
 		case "decodeOptionalJSONBody", "decodeOptionalJSONBodyAllowingUnknownFields", "decodeReplayStartBody":

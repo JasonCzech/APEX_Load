@@ -385,28 +385,31 @@ export function ScriptRuntimeSettingsView({
         onSelectField(null)
       }
     }
-    const subsection = (section: RuntimeSettingsSectionId, body: ReactNode, isHidden = false) => (
-      <section
-        key={section}
-        className="runtime-group-subsection"
-        data-runtime-section={section}
-        aria-labelledby={headed && section !== 'http' ? `runtime-subsection-${section}` : undefined}
-        hidden={isHidden || undefined}
-      >
-        {headed && section !== 'http' && (
-          <h4 id={`runtime-subsection-${section}`} className="runtime-group-subsection-heading">
-            {section === 'jms' ? formatScriptProtocolLabel(script.protocol) : RUNTIME_SUBSECTION_HEADINGS[section]}
-            {sectionStatus(section) && <span className="repository-status-pill runtime-subsection-status" data-testid={`runtime-subsection-status-${section}`}>{sectionStatus(section)}</span>}
-          </h4>
-        )}
-        {sectionTimingIssues(section).length > 0 && (
-          <ul className="runtime-timing-issues" role="alert" data-testid={`runtime-timing-issues-${section}`}>
-            {sectionTimingIssues(section).map(issue => <li key={issue.message}>{issue.message}</li>)}
-          </ul>
-        )}
-        {body}
-      </section>
-    )
+    const subsection = (section: RuntimeSettingsSectionId, body: ReactNode, isHidden = false) => {
+      const subsectionTitle = section === 'jms' ? formatScriptProtocolLabel(script.protocol) : RUNTIME_SUBSECTION_HEADINGS[section]
+      return (
+        <section
+          key={section}
+          className="runtime-group-subsection"
+          data-runtime-section={section}
+          aria-labelledby={section !== 'http' ? `runtime-subsection-${section}` : undefined}
+          hidden={isHidden || undefined}
+        >
+          {section !== 'http' && (
+            <h4 id={`runtime-subsection-${section}`} className={headed ? 'runtime-group-subsection-heading' : 'sr-only'}>
+              {subsectionTitle}
+              {headed && sectionStatus(section) && <span className="repository-status-pill runtime-subsection-status" data-testid={`runtime-subsection-status-${section}`}>{sectionStatus(section)}</span>}
+            </h4>
+          )}
+          {sectionTimingIssues(section).length > 0 && (
+            <ul className="runtime-timing-issues" role="alert" data-testid={`runtime-timing-issues-${section}`}>
+              {sectionTimingIssues(section).map(issue => <li key={issue.message}>{issue.message}</li>)}
+            </ul>
+          )}
+          {body}
+        </section>
+      )
+    }
     const sectionProps = { script, sectionIsActive, onSelectSection: selectRuntimeSettingsSection, onUpdateField: updateField }
     const renderSection = (section: RuntimeSettingsSectionId): ReactNode => {
       switch (section) {
@@ -558,13 +561,16 @@ export function ScriptRuntimeSettingsView({
             </p>
           )
         })}
-        <RuntimeFieldEvidence script={script} baseline={baselineConfig} fields={evidenceFields} sectionId={sections[0] ?? activeSection} sectionLabel={group.label} readOnly={readOnly} />
+        {evidenceFields.length > 0 && (
+          <RuntimeFieldEvidence script={script} baseline={baselineConfig} fields={evidenceFields} sectionId={sections[0] ?? activeSection} sectionLabel={group.label} readOnly={readOnly} />
+        )}
       </div>
     )
   }
 
   const workspaceContent = (groupId: CanonicalRuntimeGroupId) => (
     <>
+  <h2 className="sr-only">Runtime settings</h2>
   {!(hideSave || readOnly) && <div className="center-document-header runtime-settings-save-header">
     <div className="runtime-settings-header-actions">
       <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saveScriptDisabled} title={saveScriptTitle}>

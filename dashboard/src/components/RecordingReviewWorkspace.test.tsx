@@ -96,8 +96,8 @@ describe('RecordingReviewWorkspace', () => {
     // Hidden tab is omitted from DOM; visible tabs all mount simultaneously via boolean hidden.
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
     expect(tabs.map(t => t.textContent)).toEqual([
-      'Review2',
-      'Credentials1',
+      'Review 2',
+      'Credentials 1',
       'Data & parameters',
     ])
     const panels = Array.from(container.querySelectorAll<HTMLElement>('[role="tabpanel"]'))

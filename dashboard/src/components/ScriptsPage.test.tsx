@@ -1019,7 +1019,7 @@ describe('ScriptsPage', () => {
     expect(container.textContent).not.toContain('Salesforce HAR')
 
     const countImportOption = (label: string) =>
-      Array.from(container.querySelectorAll('.script-create-option h3')).filter(heading => heading.textContent === label).length
+      Array.from(container.querySelectorAll('.script-create-option :is(h3, h4)')).filter(heading => heading.textContent === label).length
 
     expect(countImportOption('OpenAPI / Swagger')).toBe(1)
     expect(countImportOption('Postman Collection')).toBe(1)
@@ -1350,7 +1350,7 @@ describe('ScriptsPage', () => {
     })
     await flushPromises()
     await clickButton('Import')
-    const reviews = Array.from(container.querySelectorAll('.script-create-import-group')).find(group => group.querySelector('h4')?.textContent === 'Reviews')
+    const reviews = Array.from(container.querySelectorAll('.script-create-import-group')).find(group => group.querySelector('h3, h4')?.textContent === 'Reviews')
     expect(reviews?.textContent).toContain('Oracle E-Business / Siebel Review')
     expect(reviews?.querySelector('.script-create-group-note')?.textContent).toContain('they do not create a script')
   })

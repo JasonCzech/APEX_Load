@@ -73,6 +73,21 @@ workloadIdentity:
   controllerClientId: ""
   generatorClientId: ""
 
+# Seed Microsoft Entra sign-in on a new controller database.
+auth:
+  entra:
+    enabled: false
+    tenantId: ""
+    clientId: ""
+    cloud: public
+    redirectUrl: ""
+    logoutUrl: ""
+    adminGroupId: ""
+    existingSecret: ""
+    clientSecretKey: APEXLOAD_ENTRA_CLIENT_SECRET
+    sessionSecretKey: APEXLOAD_AUTH_SESSION_SECRET
+    graphClientSecretKey: APEXLOAD_ENTRA_GRAPH_CLIENT_SECRET
+
 controller:
   # Keep one active controller unless HA is explicitly enabled below. Replicas
   # above one require APEXLOAD_CONTROLLER_HA plus shared PostgreSQL/Redis.

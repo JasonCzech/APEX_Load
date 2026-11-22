@@ -298,6 +298,7 @@ export default function ScriptBlockerRepairPanel({
   }
 
   return <section className="script-blocker-repair" data-blocker-repair aria-labelledby={headingId}>
+    <h3 className="sr-only">Replay blocker</h3>
     <h4 id={headingId}>{findings.length === 1 ? 'This step blocks replay' : `${findings.length} problems on this step block replay`}</h4>
     <ul className="script-blocker-repair-reasons">
       {findings.map(item => <li key={item.code}>

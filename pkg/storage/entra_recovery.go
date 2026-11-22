@@ -1,0 +1,113 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+var ErrEntraRecoveryCommitUncertain = errors.New("could not confirm the offline recovery commit")
+
+// OpenEntraRecoveryStore opens an existing database without running migrations
+// or starting the online schema builder. Recovery uses the deployed schema.
+func OpenEntraRecoveryStore(ctx context.Context, config StoreConfig) (*SQLiteStore, error) {
+	var db *sql.DB
+	var dialect storeDialect
+	var err error
+	switch config.Backend {
+	case StoreBackendSQLite:
+		if !filepath.IsAbs(config.SQLitePath) || config.DatabaseURL != "" {
+			return nil, errors.New("SQLite recovery requires an absolute APEXLOAD_DB path and no APEXLOAD_DATABASE_URL")
+		}
+		info, statErr := os.Stat(config.SQLitePath)
+		if statErr != nil || !info.Mode().IsRegular() {
+			return nil, errors.New("APEXLOAD_DB must identify an existing SQLite database file")
+		}
+		path := filepath.ToSlash(config.SQLitePath)
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		databaseURL := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)"}
+		db, err = sql.Open("sqlite", databaseURL.String())
+		dialect = storeDialectSQLite
+	case StoreBackendPostgres, "postgresql":
+		if strings.TrimSpace(config.DatabaseURL) == "" {
+			return nil, errors.New("PostgreSQL recovery requires APEXLOAD_DATABASE_URL")
+		}
+		if err := config.Connections.validatePostgres(); err != nil {
+			return nil, errors.New("invalid PostgreSQL connection settings")
+		}
+		db, err = openPostgresDB(config.DatabaseURL, config.Connections)
+		dialect = storeDialectPostgres
+	default:
+		return nil, errors.New("recovery requires APEXLOAD_STORE to select sqlite or postgres")
+	}
+	if err != nil {
+		return nil, errors.New("could not open the configured recovery database")
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	store := newSQLStore(db, dialect, StoreBackendInfo{Type: config.Backend})
+	release := currentSchemaRelease()
+	var version int
+	var fingerprint string
+	err = store.db.QueryRowContext(ctx, `SELECT version, fingerprint FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version, &fingerprint)
+	if err != nil || version != release.Version || fingerprint != release.Fingerprint {
+		_ = db.Close()
+		return nil, fmt.Errorf("cannot verify the recovery database schema; use the controller build for the deployed schema (expected %d)", release.Version)
+	}
+	return store, nil
+}
+
+// RecoverEntraAuth commits the complete settings CAS, authority generation,
+// temporary service account and audit as one operation. The caller validates
+// the replacement provider and changes only the auth section of next.
+func (s *SQLiteStore) RecoverEntraAuth(ctx context.Context, expected, next string, generation int64, account *ServiceAccount, event *AuditEvent) error {
+	if expected == "" || next == "" || generation <= 0 || account == nil || event == nil {
+		return errors.New("recovery requires active Entra authority, a service account, and an audit event")
+	}
+	if err := normalizeServiceAccountAuthorization(account); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	bound := contextAuthMutationTx{ctx: ctx, storeTransaction: tx}
+	changed, err := casSystemSettingsTx(bound, expected, next, event.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return ErrEntraGenerationChanged
+	}
+	if err := lockEntraGeneration(ctx, tx, generation); err != nil {
+		return err
+	}
+	if err := syncEntraAuthority(bound, next); err != nil {
+		return err
+	}
+	// Normal settings validation advances the generation only for security
+	// configuration changes. Recovery also retires sessions if auth is identical.
+	if _, err := bound.Exec(`UPDATE entra_auth_runtime SET generation = ? WHERE id = ?`, generation+1, entraRuntimeID); err != nil {
+		return err
+	}
+	if err := s.insertServiceAccount(bound, account); err != nil {
+		return err
+	}
+	if err := saveEntraAudit(bound, event); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		// A disconnected PostgreSQL client cannot know whether COMMIT reached
+		// the server. Retain the caller's key so a successful commit is usable.
+		return ErrEntraRecoveryCommitUncertain
+	}
+	return nil
+}

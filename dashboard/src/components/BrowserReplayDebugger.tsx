@@ -288,9 +288,15 @@ export default function BrowserReplayDebugger({
 
   return (
     <div className={`browser-debugger${mainVariant ? ' browser-debugger-main' : ''}`}>
+      {mainVariant && (
+        <>
+          <h2 className="sr-only">Browser Replay Cockpit</h2>
+          <h3 className="sr-only">Replay cockpit details</h3>
+        </>
+      )}
       <div className="browser-debugger-header">
         <div>
-          <h4>{mainVariant ? 'Browser Replay Cockpit' : 'Browser Debugger'}</h4>
+          {mainVariant ? <h4>Browser Replay Cockpit</h4> : <h3>Browser Debugger</h3>}
           <p>{pageURL || sessionId || 'Waiting for the first browser event'}</p>
           {mainVariant && runtimeChips.length > 0 && (
             <details><summary>Replay runtime</summary><div className="browser-debugger-runtime-chips" aria-label="Replay runtime">
@@ -677,7 +683,7 @@ export function BrowserReplayScreenshotDialog({ onClose, src }: BrowserReplayScr
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Browser Replay Screenshot</h3>
+            <h2 className="panel-title">Browser Replay Screenshot</h2>
             <p className="editor-dialog-subtitle">Inspect the current browser debugger viewport at full size.</p>
           </div>
           <button ref={closeButtonRef} type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>

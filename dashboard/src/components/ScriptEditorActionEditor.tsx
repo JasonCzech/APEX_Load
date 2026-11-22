@@ -127,6 +127,7 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
         {['request', 'checks', 'timing', 'metadata'].map(value => <button type="button" role="tab" key={value} id={`${sectionIdBase}-${value}-tab`} aria-controls={`${sectionIdBase}-${value}-panel`} aria-selected={section === value} tabIndex={section === value ? 0 : -1} onClick={() => setSection(value)}>{value === 'checks' ? `Correlation & checks (${(action.extractors?.length || 0) + (action.assertions?.length || 0)})` : value === 'request' ? catalogDriven ? 'Settings' : isControlAction(action) ? 'Control flow' : isHTTPRuntimeControl ? 'State control' : isNativeRendezvous ? 'Rendezvous' : isNativeScript ? 'Host JavaScript' : isSourceFunction ? 'Source call' : 'Request' : value === 'timing' ? 'Timing' : 'Metadata'}</button>)}
       </TabList>}
       <div hidden={inspector && section !== 'request'} {...sectionPanel('request')}>
+      <h3 className="sr-only">Request</h3>
       <OpenActionBody.Provider value={inspector ? onOpenBody : undefined}>
       {isHTTPSequence ? (
         <HTTPSequenceFields action={action} index={index} onUpdate={onUpdate} />
@@ -238,6 +239,7 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
       {inspector && (isHTTPRuntimeControl || isHTTPSequence || isControlAction(action)) && <div hidden={section !== 'checks'} className="sub-section" {...sectionPanel('checks')}><p>{isHTTPSequence ? 'Select an individual request to configure its correlation and checks.' : isHTTPRuntimeControl ? 'This action changes HTTP state and has no response to extract or check.' : 'Select a request inside this block to configure response extraction and checks.'}</p></div>}
       {inspector && NO_RESPONSE_ACTION_TYPES.has(action.type) && <div hidden={section !== 'checks'} className="sub-section" {...sectionPanel('checks')}><p>This action has no response to extract from or check{action.type === 'live_table' ? '; a live-table step’s results are the variables under its “Save results as” name' : ''}.</p></div>}
       {inspector && !isHTTPRuntimeControl && !isHTTPSequence && !isControlAction(action) && !NO_RESPONSE_ACTION_TYPES.has(action.type) && <div hidden={section !== 'checks'} {...sectionPanel('checks')}>
+        <h3 className="sr-only">Correlation and checks</h3>
         <ActionChecks action={action} index={index} protocol={protocol} isBrowserScript={isBrowserScript} replay={checksReplay} unavailable={checksUnavailable} onAddExtractor={onAddExtractor} onUpdateExtractor={onUpdateExtractor} onRemoveExtractor={onRemoveExtractor} onAddAssertion={onAddAssertion} onUpdateAssertion={onUpdateAssertion} onRemoveAssertion={onRemoveAssertion} />
       </div>}
       <div hidden={inspector && section !== 'metadata'} {...sectionPanel('metadata')}>
@@ -395,7 +397,7 @@ function ActionEditorHeader({ action, issues, methodColor }: ActionEditorHeaderP
     <>
       <div className="action-editor-top">
         <span className={`action-badge${reviewAction ? ' action-badge-review' : ''}`} style={reviewAction ? undefined : { color: methodColor(action.type) }}>{badgeLabel}</span>
-        <h3 tabIndex={-1} data-inspector-focus>{action.name || 'Unnamed Action'}</h3>
+        <h2 tabIndex={-1} data-inspector-focus>{action.name || 'Unnamed Action'}</h2>
         {(isControlAction(action) || reviewGated || executionBlocked || fallbackCount > 0) && (
           <div className="action-editor-issue-pills">
             {isControlAction(action) && <span className="action-signal-pill control">control</span>}
