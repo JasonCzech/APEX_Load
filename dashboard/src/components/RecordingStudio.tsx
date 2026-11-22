@@ -2,6 +2,8 @@ import { useRecordingRequestSelection, type RecordingRequestUpdate } from "./use
 import type { RecorderRequestRecord as RecordedRequest, RecorderSession as RecordingSession } from "../hooks/api/useRecorderApi";
 import { confirmAction } from './ux/confirmAction'
 import {
+  lazy,
+  Suspense,
   useState,
   useEffect,
   useCallback,
@@ -53,8 +55,14 @@ import {
 } from "../utils/httpUrlInput";
 import { withFallbackPersistedScript } from "./importSaveUtils";
 import { useSourceSecretSessionLifecycle } from "./sourceSecretSessionLifecycle";
-import BrowserRecorderControlPanel from "./BrowserRecorderControlPanel";
+import BrowserRecorderControlPanel, {
+  type SelectedRecordingStepSummary,
+} from "./BrowserRecorderControlPanel";
 import DeviceCapturePanel from "./DeviceCapturePanel";
+import RecordingHelpPopover, {
+  type RecordingHelpFieldId,
+} from "./RecordingHelpPopover";
+import { readStoredString, writeStoredString } from "../utils/browserStorage";
 import RecordingMarkerControls from "./RecordingMarkerControls";
 import {
   CLIENT_DOWNLOAD_PLATFORMS,
@@ -116,6 +124,9 @@ import type { RecordingProfile } from "../types/recordingProfiles";
 import { formatDateTime } from "../utils/dateTime";
 import { importWarningsText } from "./importSaveWarnings";
 import type { ScriptsRecordMethod } from "../appRouting";
+
+const RecordingRightRail = lazy(() => import("./RecordingRightRail"));
+const RECORDING_RIGHT_RAIL_COLLAPSED_KEY = "apexload.recording.rightRailCollapsed";
 
 type RecentRecording =
   | { kind: "browser"; session: BrowserRecorderSession; at: string }
@@ -938,6 +949,40 @@ export default function RecordingStudio({
   // Hover steps are opt-in for each recording.
   const [browserCaptureHovers, setBrowserCaptureHovers] = useState(false);
   const [browserOptionsOpen, setBrowserOptionsOpen] = useState(false);
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(
+    () => readStoredString(RECORDING_RIGHT_RAIL_COLLAPSED_KEY) === "true",
+  );
+  const toggleRightRailCollapsed = useCallback(() => {
+    setRightRailCollapsed((previous) => {
+      const next = !previous;
+      writeStoredString(RECORDING_RIGHT_RAIL_COLLAPSED_KEY, String(next));
+      return next;
+    });
+  }, []);
+  const [selectedHelpField, setSelectedHelpField] =
+    useState<RecordingHelpFieldId | null>(null);
+  const [detailsFocusTrigger, setDetailsFocusTrigger] = useState(0);
+  const [helpFocusTrigger, setHelpFocusTrigger] = useState(0);
+  const handleSelectHelpField = useCallback((fieldId: RecordingHelpFieldId) => {
+    setSelectedHelpField(fieldId);
+    setHelpFocusTrigger((count) => count + 1);
+  }, []);
+  const handleClearHelpField = useCallback(() => {
+    setSelectedHelpField(null);
+  }, []);
+  const [selectedBrowserStepSummary, setSelectedBrowserStepSummary] =
+    useState<SelectedRecordingStepSummary | null>(null);
+  const handleBrowserStepSelected = useCallback(() => {
+    setDetailsFocusTrigger((count) => count + 1);
+  }, []);
+  const [browserConversionOptions, setBrowserConversionOptions] = useState<{
+    alsoCreateHTTP: boolean;
+    httpScriptLevel: "url" | "html";
+  }>({ alsoCreateHTTP: false, httpScriptLevel: "url" });
+  const [deviceIncludeHosts, setDeviceIncludeHosts] = useState<string[]>([]);
+  const [resolvedFolderName, setResolvedFolderName] = useState<string | null>(
+    null,
+  );
   const [installState, setInstallState] = useState<{
     status: string;
     error?: string;
@@ -2255,6 +2300,8 @@ export default function RecordingStudio({
     setBrowserSessions([]);
     setBrowserPanelSessionId(null);
     setBrowserPanelState(null);
+    setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
+    setSelectedHelpField(null);
     restoredBrowserSessionRef.current = null;
     pendingRestoreRef.current = null;
     clearedStaleSessionRef.current = null;
@@ -2724,6 +2771,7 @@ export default function RecordingStudio({
       if (!isCurrentProject()) return;
       if (browserPanelSessionId === session.id) {
         setBrowserPanelSessionId(null);
+        setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
       }
       setBrowserSessions((prev) =>
         prev.filter((item) => item.id !== session.id),
@@ -5643,6 +5691,7 @@ export default function RecordingStudio({
       restoredBrowserSessionRef.current = null;
       setBrowserPanelSessionId(null);
       setBrowserPanelState(null);
+      setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
       showFeedback(browserPanelState.loadError, "error");
     }
   }, [browserPanelSessionId, browserPanelState, showFeedback]);
@@ -5676,6 +5725,7 @@ export default function RecordingStudio({
       if (recordingMode === "browser" || prevPropMethod === "browser") {
         setBrowserPanelSessionId(null);
         setBrowserPanelState(null);
+        setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
       }
       if (recordingMode === "proxy" || prevPropMethod === "proxy") {
         discardStudioUnsavedWork();
@@ -5857,6 +5907,27 @@ export default function RecordingStudio({
   const stageHeadingRef = useRef<HTMLHeadingElement>(null);
   const prevStageRef = useRef(stage);
   const [stageAnnouncement, setStageAnnouncement] = useState("");
+  useEffect(() => {
+    const projectId = activeProject?.id;
+    if (!folderId || !projectId || typeof api.listFolders !== "function") {
+      setResolvedFolderName(null);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listFolders(projectId, "scripts")
+      .then((response) => {
+        if (cancelled) return;
+        const matched = (response.folders || []).find((f) => f.id === folderId);
+        setResolvedFolderName(matched?.name ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedFolderName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProject?.id, api, folderId]);
   useEffect(() => {
     const prevStage = prevStageRef.current;
     prevStageRef.current = stage;
@@ -6169,8 +6240,40 @@ export default function RecordingStudio({
     });
   };
 
+  const targetFolderName = folderId
+    ? resolvedFolderName || folderId
+    : "Project root";
+  const browserStorageStateName = browserStorageState
+    ? storageStates.find((state) => state.path === browserStorageState)?.name ||
+      "Saved login state"
+    : undefined;
+  const activeDetailsItem =
+    recordingMode === "browser" &&
+    browserPanelSessionId &&
+    selectedBrowserStepSummary
+      ? ({ kind: "step", step: selectedBrowserStepSummary } as const)
+      : recordingMode === "proxy" && selectedSession && selectedRequest
+        ? ({ kind: "request", request: selectedRequest } as const)
+        : null;
+  const activeFormIncludeHosts =
+    recordingMode === "browser"
+      ? parseHostList(browserIncludeHosts)
+      : recordingMode === "proxy"
+        ? parseHostList(includeHosts)
+        : deviceIncludeHosts;
+  const activeFormExcludeHosts =
+    recordingMode === "browser"
+      ? parseHostList(browserExcludeHosts)
+      : recordingMode === "proxy"
+        ? parseHostList(excludeHosts)
+        : [];
+
   return (
     <div className="page recording-studio">
+      <div
+        className={`recording-studio-layout has-recording-right-rail${rightRailCollapsed ? " right-rail-collapsed" : ""}`}
+      >
+        <div className="recording-studio-main">
       <div className="page-header">
         <div>
           <h2>Recording Studio</h2>
@@ -6261,12 +6364,21 @@ export default function RecordingStudio({
           <h2 className="rec-stage-heading" tabIndex={-1} ref={stageHeadingRef}>
             {stageHeadingText}
           </h2>
+          <button
+            type="button"
+            className="rec-inline-action"
+            aria-expanded={!rightRailCollapsed}
+            onClick={toggleRightRailCollapsed}
+          >
+            Help &amp; context
+          </button>
         </div>
       </div>
       <RecordingProfilesCard
         projectId={activeProject?.id}
         selectedId={recordingProfileId}
         onSelect={selectRecordingProfile}
+        onSelectHelpField={handleSelectHelpField}
         hidden={Boolean(hidden) || stage === "capture"}
       />
       <div className="rec-recorder-options-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
@@ -6287,10 +6399,15 @@ export default function RecordingStudio({
               onEdit={onEdit}
               onSessionStateChange={handleBrowserSessionStateChange}
               onOperationBusyChange={setBrowserPanelOperationBusy}
+              onSelectHelpField={handleSelectHelpField}
+              onSelectedStepSummaryChange={setSelectedBrowserStepSummary}
+              onStepSelected={handleBrowserStepSelected}
+              onConversionOptionsChange={setBrowserConversionOptions}
               onDiscard={() => {
                 setBrowserPanelOperationBusy(false);
                 setBrowserPanelSessionId(null);
                 setBrowserPanelState(null);
+                setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
                 restoredBrowserSessionRef.current = null;
                 lastReportedSessionRef.current = null;
                 onSessionChange?.(null);
@@ -6300,6 +6417,7 @@ export default function RecordingStudio({
                 setBrowserPanelOperationBusy(false);
                 setBrowserPanelSessionId(null);
                 setBrowserPanelState(null);
+                setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
                 restoredBrowserSessionRef.current = null;
                 refresh();
               }}
@@ -6566,25 +6684,37 @@ export default function RecordingStudio({
                         : "Capture WebSocket frame payloads"}
                     </span>
                   </label>
-                  <label className="rec-checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={scrubSensitive}
-                      onChange={(e) => {
-                        userChangedScrubRef.current = true;
-                        setScrubSensitive(e.target.checked);
-                      }}
+                  <div className="rec-field-with-help">
+                    <label className="rec-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={scrubSensitive}
+                        onChange={(e) => {
+                          userChangedScrubRef.current = true;
+                          setScrubSensitive(e.target.checked);
+                        }}
+                      />
+                      <span>Scrub sensitive credentials and headers</span>
+                    </label>
+                    <RecordingHelpPopover
+                      fieldId="scrub_sensitive"
+                      onSelectHelpField={handleSelectHelpField}
                     />
-                    <span>Scrub sensitive credentials and headers</span>
-                  </label>
-                  <label className="rec-checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={browserDisableQUIC}
-                      onChange={(e) => setBrowserDisableQUIC(e.target.checked)}
+                  </div>
+                  <div className="rec-field-with-help">
+                    <label className="rec-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={browserDisableQUIC}
+                        onChange={(e) => setBrowserDisableQUIC(e.target.checked)}
+                      />
+                      <span>Disable HTTP/3 (QUIC) in the recorded browser</span>
+                    </label>
+                    <RecordingHelpPopover
+                      fieldId="disable_quic"
+                      onSelectHelpField={handleSelectHelpField}
                     />
-                    <span>Disable HTTP/3 (QUIC) in the recorded browser</span>
-                  </label>
+                  </div>
                   <div className="rec-form-row">
                     <div>
                       <label className="rec-label" htmlFor="rec-browser-include-hosts">
@@ -6634,12 +6764,18 @@ export default function RecordingStudio({
                   </div>
                   {storageStatesListed && (
                     <div className="rec-form-row">
-                      <label className="rec-label" htmlFor="rec-browser-storage-state">
-                        Start signed in{" "}
-                        <span className="rec-hint">
-                          (a login state saved from an earlier recording)
-                        </span>
-                      </label>
+                      <div className="rec-field-with-help">
+                        <label className="rec-label" htmlFor="rec-browser-storage-state">
+                          Start signed in{" "}
+                          <span className="rec-hint">
+                            (a login state saved from an earlier recording)
+                          </span>
+                        </label>
+                        <RecordingHelpPopover
+                          fieldId="start_signed_in"
+                          onSelectHelpField={handleSelectHelpField}
+                        />
+                      </div>
                       <select
                         id="rec-browser-storage-state"
                         className="rec-input"
@@ -6710,6 +6846,7 @@ export default function RecordingStudio({
               onImported={onImported}
               recordingProfile={recordingProfile}
               scrubSensitive={scrubSensitive}
+              onIncludeHostsChange={setDeviceIncludeHosts}
             />
           </div>
         ) : (
@@ -7260,17 +7397,23 @@ export default function RecordingStudio({
                   />
                   <span>Capture cookies (may include secrets)</span>
                 </label>
-                <label className="rec-checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={scrubSensitive}
-                    onChange={(e) => {
-                      userChangedScrubRef.current = true;
-                      setScrubSensitive(e.target.checked);
-                    }}
+                <div className="rec-field-with-help">
+                  <label className="rec-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={scrubSensitive}
+                      onChange={(e) => {
+                        userChangedScrubRef.current = true;
+                        setScrubSensitive(e.target.checked);
+                      }}
+                    />
+                    <span>Scrub sensitive credentials and headers</span>
+                  </label>
+                  <RecordingHelpPopover
+                    fieldId="scrub_sensitive"
+                    onSelectHelpField={handleSelectHelpField}
                   />
-                  <span>Scrub sensitive credentials and headers</span>
-                </label>
+                </div>
                 <button
                   className="btn btn-primary rec-start-btn"
                   onClick={handleStart}
@@ -8385,7 +8528,10 @@ export default function RecordingStudio({
                                   type="button"
                                   className="rec-request-select"
                                   aria-pressed={selectedRequest?.seq === req.seq}
-                                  onClick={() => selectRequest(req)}
+                                  onClick={() => {
+                                    selectRequest(req);
+                                    setDetailsFocusTrigger((count) => count + 1);
+                                  }}
                                 >
                                   {visibleLabel}
                                 </button>
@@ -8636,7 +8782,7 @@ export default function RecordingStudio({
                     convertedProjectSecretsConfiguredForReview && (
                       <div className="rec-feedback" role="status">
                         Project-secret values configured during this review remain
-                        in Project Secrets independently of script saving. If
+                        in Project secrets independently of script saving. If
                         script saving fails, retrying this save reuses those
                         configured values. Any atomic-save promise on this page
                         applies to scripts, not external secret-store writes.
@@ -8932,7 +9078,7 @@ export default function RecordingStudio({
                       {salesforceProjectSecretsConfiguredForReview && (
                         <div className="rec-feedback" role="status">
                           Project-secret values configured during this review
-                          remain in Project Secrets independently of script
+                          remain in Project secrets independently of script
                           saving. If script saving fails, retrying this save
                           reuses those configured values. Any atomic-save
                           promise on this page applies to scripts, not external
@@ -9129,6 +9275,39 @@ export default function RecordingStudio({
           onCancel={() => setUnappliedParamPrompt(null)}
         />
       )}
+        </div>
+        <Suspense fallback={null}>
+          <RecordingRightRail
+            recordingMode={recordingMode}
+            stage={stage}
+            detailsItem={activeDetailsItem}
+            selectedHelpField={selectedHelpField}
+            onClearHelpField={handleClearHelpField}
+            detailsFocusTrigger={detailsFocusTrigger}
+            helpFocusTrigger={helpFocusTrigger}
+            collapsed={rightRailCollapsed}
+            onToggleCollapsed={toggleRightRailCollapsed}
+            recordingProfile={recordingProfile}
+            profileIncludeHosts={profileIncludeHosts}
+            profileExcludeHosts={profileExcludeHosts}
+            formIncludeHosts={activeFormIncludeHosts}
+            formExcludeHosts={activeFormExcludeHosts}
+            browserAlsoCreateHTTP={Boolean(browserPanelSessionId) && browserConversionOptions.alsoCreateHTTP}
+            browserHTTPScriptLevel={browserPanelSessionId ? browserConversionOptions.httpScriptLevel : undefined}
+            scrubSensitive={scrubSensitive}
+            captureCookies={
+              recordingMode === "proxy"
+                ? captureCookies
+                : recordingMode === "device"
+                  ? recordingProfile?.capture_cookies === true
+                  : false
+            }
+            browserDisableQUIC={browserDisableQUIC}
+            browserStorageStateName={browserStorageStateName}
+            targetFolderName={targetFolderName}
+          />
+        </Suspense>
+      </div>
     </div>
   );
 }

@@ -1458,7 +1458,7 @@ describe('BrowserRecorderControlPanel', () => {
       value: 'write-only-browser-value',
     }])
     expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain(
-      'Project-secret values configured during this review remain in Project Secrets independently of script saving',
+      'Project-secret values configured during this review remain in Project secrets independently of script saving',
     )
     expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('retrying this save reuses those configured values')
     expect(container.querySelector('.brp-credentials-panel')?.textContent).toContain('applies to scripts, not external secret-store writes')
@@ -5373,7 +5373,7 @@ describe('BrowserRecorderControlPanel', () => {
     await openReviewTab('Data & parameters')
     const paramCheckbox = container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-review .paramize-item input[type="checkbox"]')!
     await act(async () => { paramCheckbox.click() })
-    await clickButton('Apply Selected (1)')
+    await clickButton('Apply selected (1)')
     await flushPromises()
 
     expect(nameInput().disabled).toBe(false)
@@ -6797,7 +6797,7 @@ describe('BrowserRecorderControlPanel', () => {
       await openReviewTab('Data & parameters')
       const paramCheckbox = container.querySelector<HTMLInputElement>('.brp-data-panel .paramize-review .paramize-item input[type="checkbox"]')!
       await act(async () => { paramCheckbox.click() })
-      await clickButton('Apply Selected (1)')
+      await clickButton('Apply selected (1)')
       await flushPromises()
 
       // Advance wall clock past T0 -> multi-script preview MUST still be valid under rotated T1!
@@ -6934,7 +6934,7 @@ describe('BrowserRecorderControlPanel', () => {
         '.brp-data-panel .paramize-review .paramize-item input[type="checkbox"]',
       )!
       await act(async () => { previewParamCheckbox.click() })
-      await clickButton('Apply Selected (1)')
+      await clickButton('Apply selected (1)')
       await flushPromises()
 
       expect(container.textContent).not.toContain('This credential-preserving import draft has expired')
@@ -7000,7 +7000,7 @@ describe('BrowserRecorderControlPanel', () => {
       const sfParamCheckbox = sfParamReview.querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!
       await act(async () => { sfParamCheckbox.click() })
       const sfApplyBtn = Array.from(sfParamReview.querySelectorAll<HTMLButtonElement>('button'))
-        .find(b => b.textContent?.includes('Apply Selected (1)'))!
+        .find(b => b.textContent?.includes('Apply selected (1)'))!
       await act(async () => { sfApplyBtn.click() })
       await flushPromises()
 
@@ -7417,7 +7417,7 @@ describe('BrowserRecorderControlPanel', () => {
 
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>('.brp-data-panel .paramize-review-header button'))
-        .find(b => b.textContent?.includes('Apply Selected'))!
+        .find(b => b.textContent?.includes('Apply selected'))!
         .click()
     })
     await flushPromises()
@@ -7544,7 +7544,7 @@ describe('BrowserRecorderControlPanel', () => {
     })
     await act(async () => {
       Array.from(previewParamPanel().querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
-        .find(b => b.textContent?.includes('Apply Selected'))!
+        .find(b => b.textContent?.includes('Apply selected'))!
         .click()
     })
     await flushPromises()
@@ -7574,7 +7574,7 @@ describe('BrowserRecorderControlPanel', () => {
     })
     await act(async () => {
       Array.from(sfParamPanel().querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
-        .find(b => b.textContent?.includes('Apply Selected'))!
+        .find(b => b.textContent?.includes('Apply selected'))!
         .click()
     })
     await flushPromises()
@@ -7717,7 +7717,7 @@ describe('BrowserRecorderControlPanel', () => {
     })
     await act(async () => {
       Array.from(previewParamPanel().querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
-        .find(b => b.textContent?.includes('Apply Selected'))!
+        .find(b => b.textContent?.includes('Apply selected'))!
         .click()
     })
     await flushPromises()
@@ -7729,7 +7729,7 @@ describe('BrowserRecorderControlPanel', () => {
     })
     await act(async () => {
       Array.from(sfParamPanel().querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
-        .find(b => b.textContent?.includes('Apply Selected'))!
+        .find(b => b.textContent?.includes('Apply selected'))!
         .click()
     })
     await flushPromises()
@@ -7991,7 +7991,7 @@ describe('BrowserRecorderControlPanel', () => {
     })
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>('.paramize-review-header button'))
-        .find(b => b.textContent?.includes('Apply Selected'))!
+        .find(b => b.textContent?.includes('Apply selected'))!
         .click()
     })
     await flushPromises()
@@ -8413,6 +8413,60 @@ describe('BrowserRecorderControlPanel', () => {
     expect(diagPanel.textContent).toContain('Browser exited unexpectedly')
     expect(diagPanel.textContent).toContain('Session warning one')
     expect(diagPanel.textContent).not.toContain('No console errors')
+  })
+
+  it('emits step selection summary read-only on click without stealing focus and wires sibling help popovers', async () => {
+    const onSelectHelpField = vi.fn()
+    const onSelectedStepSummaryChange = vi.fn()
+    const onStepSelected = vi.fn()
+    apiMock.browserRecorderBridge = { origin: 'http://127.0.0.1:27777', token: 'tok', session_id: 's-1' }
+    apiMock.getBrowserRecording.mockResolvedValue({ session: stoppedSession })
+    await renderPanel({
+      onSelectHelpField,
+      onSelectedStepSummaryChange,
+      onStepSelected,
+    })
+
+    const stepSelectBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Select step #"]')
+    expect(stepSelectBtn).not.toBeNull()
+    stepSelectBtn!.focus()
+    await act(async () => {
+      stepSelectBtn!.click()
+    })
+    await flushPromises()
+    expect(onStepSelected).toHaveBeenCalledTimes(1)
+    expect(onSelectedStepSummaryChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seq: expect.any(Number), kind: expect.any(String) }),
+    )
+    expect(document.activeElement).toBe(stepSelectBtn)
+
+    await act(async () => {
+      stepSelectBtn!.click()
+    })
+    await flushPromises()
+    expect(onSelectedStepSummaryChange).toHaveBeenLastCalledWith(null)
+
+    const httpCheckbox = Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(label => label.textContent?.includes('Also create a protocol-level HTTP script from the recorded HAR'))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+    expect(httpCheckbox).toBeDefined()
+    await act(async () => {
+      httpCheckbox!.click()
+    })
+
+    for (const [label, fieldId] of [
+      ['About HTTP script level', 'http_script_level'],
+      ['About split into one script per transaction', 'split_at_transactions'],
+      ['About verify in a visible browser', 'verify_visible_browser'],
+    ] as const) {
+      const trigger = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+      expect(trigger, label).not.toBeNull()
+      expect(trigger!.closest('label')).toBeNull()
+      await act(async () => {
+        trigger!.click()
+      })
+      expect(onSelectHelpField).toHaveBeenLastCalledWith(fieldId)
+    }
   })
 
 })

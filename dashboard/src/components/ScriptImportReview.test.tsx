@@ -144,7 +144,7 @@ describe('ScriptImportReview', () => {
     apiMock.applyImportParameterization.mockResolvedValue({ script, diffs: [], applied_count: 1 })
     act(() => root.render(<ScriptImportReview title="Native Aura review" script={script} parameterization={parameterization} onParameterizationApplied={onApplied} />))
     const panel = container.querySelector('.paramize-review')!
-    expect(panel.textContent).not.toContain('Apply Selected')
+    expect(panel.textContent).not.toContain('Apply selected')
     const previewButton = [...panel.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Preview parameter changes')!
     expect(previewButton.disabled).toBe(true)
     act(() => panel.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
@@ -1090,7 +1090,7 @@ describe('ScriptImportReview', () => {
       )
     })
     const apply = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find(button => button.textContent?.includes('Apply Selected'))
+      .find(button => button.textContent?.includes('Apply selected'))
     await act(async () => {
       apply?.click()
       await Promise.resolve()

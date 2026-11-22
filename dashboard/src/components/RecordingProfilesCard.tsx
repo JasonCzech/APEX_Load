@@ -8,6 +8,7 @@ import { dialogBackdropProps } from './dialogBackdropProps'
 import PageViewToggle from './PageViewToggle'
 import DialogLayer from './ux/DialogLayer'
 import { confirmAction } from './ux/confirmAction'
+import RecordingHelpPopover, { type RecordingHelpFieldId } from './RecordingHelpPopover'
 import type {
   CorrelationRuleInfo,
   RecordingProfile,
@@ -26,6 +27,7 @@ type Props = {
   onSelect: (id: string, profile?: RecordingProfile) => void
   disabled?: boolean
   hidden?: boolean
+  onSelectHelpField?: (fieldId: RecordingHelpFieldId) => void
 }
 
 function summarizeProfile(profile: RecordingProfile): string {
@@ -186,12 +188,15 @@ function UserRulesEditor({ rules, onChange, disabled }: {
 // whose /aura POST batches a HAR import omits when every sub-action matches.
 type EditableRecordingProfile = RecordingProfile & { excluded_aura_descriptors?: string[] }
 
-function ProfileEditor({ profile, rules, onChange, disabled }: {
+function ProfileEditor({ profile, rules, onChange, disabled, onSelectHelpField }: {
   profile: EditableRecordingProfile
   rules: CorrelationRuleInfo[]
   onChange: (profile: EditableRecordingProfile) => void
   disabled?: boolean
+  onSelectHelpField?: (fieldId: RecordingHelpFieldId) => void
 }) {
+  const httpLevelId = useId()
+  const resourceModeId = useId()
   const set = (patch: Partial<EditableRecordingProfile>) => onChange({ ...profile, ...patch })
   const correlation = profile.correlation || {}
   const setCorrelation = (patch: Partial<RecordingProfileCorrelation>) => set({ correlation: { ...correlation, ...patch } })
@@ -214,23 +219,29 @@ function ProfileEditor({ profile, rules, onChange, disabled }: {
           <span className="rec-label">Description</span>
           <input className="rec-input" aria-label="Profile description" value={profile.description || ''} disabled={disabled} onChange={event => set({ description: event.target.value || undefined })} />
         </label>
-        <label className="rec-profile-field">
-          <span className="rec-label">HTTP script level</span>
-          <select className="rec-input" aria-label="Profile HTTP script level" value={profile.http_script_level || ''} disabled={disabled} onChange={event => set({ http_script_level: (event.target.value || undefined) as RecordingProfile['http_script_level'] })}>
+        <div className="rec-profile-field">
+          <div className="rec-field-with-help">
+            <label className="rec-label" htmlFor={httpLevelId}>HTTP script level</label>
+            <RecordingHelpPopover fieldId="http_script_level" onSelectHelpField={onSelectHelpField} />
+          </div>
+          <select id={httpLevelId} className="rec-input" aria-label="Profile HTTP script level" value={profile.http_script_level || ''} disabled={disabled} onChange={event => set({ http_script_level: (event.target.value || undefined) as RecordingProfile['http_script_level'] })}>
             <option value="">Recorder default (URL-based)</option>
             <option value="url">URL-based</option>
             <option value="html">HTML-based</option>
           </select>
-        </label>
-        <label className="rec-profile-field">
-          <span className="rec-label">Non-HTML resources</span>
-          <select className="rec-input" aria-label="Profile non-HTML resources" value={profile.resource_mode || ''} disabled={disabled} onChange={event => set({ resource_mode: (event.target.value || undefined) as RecordingProfile['resource_mode'] })}>
+        </div>
+        <div className="rec-profile-field">
+          <div className="rec-field-with-help">
+            <label className="rec-label" htmlFor={resourceModeId}>Non-HTML resources</label>
+            <RecordingHelpPopover fieldId="resource_mode" onSelectHelpField={onSelectHelpField} />
+          </div>
+          <select id={resourceModeId} className="rec-input" aria-label="Profile non-HTML resources" value={profile.resource_mode || ''} disabled={disabled} onChange={event => set({ resource_mode: (event.target.value || undefined) as RecordingProfile['resource_mode'] })}>
             <option value="">Recorder default (downloaded at replay)</option>
             <option value="runtime">Downloaded at replay (not recorded)</option>
             <option value="in_step">In the page step (EXTRARES)</option>
             <option value="separate">Separate steps</option>
           </select>
-        </label>
+        </div>
         <NumberInput label="Think-time threshold (ms)" value={profile.think_time_threshold_ms} placeholder="500" disabled={disabled} onChange={value => set({ think_time_threshold_ms: value })} />
       </fieldset>
 
@@ -270,10 +281,13 @@ function ProfileEditor({ profile, rules, onChange, disabled }: {
           <input type="checkbox" checked={profile.capture_cookies === true} disabled={disabled} onChange={event => set({ capture_cookies: event.target.checked ? true : undefined })} />
           <span>Record Cookie headers (replay's cookie jar sends them otherwise)</span>
         </label>
-        <label className="rec-checkbox-row">
-          <input type="checkbox" checked={profile.scrub_sensitive === true} disabled={disabled} onChange={event => set({ scrub_sensitive: event.target.checked ? true : undefined })} />
-          <span>Scrub sensitive credentials and headers in recorded script</span>
-        </label>
+        <div className="rec-field-with-help">
+          <label className="rec-checkbox-row">
+            <input type="checkbox" checked={profile.scrub_sensitive === true} disabled={disabled} onChange={event => set({ scrub_sensitive: event.target.checked ? true : undefined })} />
+            <span>Scrub sensitive credentials and headers in recorded script</span>
+          </label>
+          <RecordingHelpPopover fieldId="scrub_sensitive" onSelectHelpField={onSelectHelpField} />
+        </div>
       </fieldset>
 
       <fieldset className="rec-profile-group">
@@ -323,7 +337,7 @@ function ProfileEditor({ profile, rules, onChange, disabled }: {
   )
 }
 
-export default function RecordingProfilesCard({ projectId, selectedId, onSelect, disabled, hidden = false }: Props) {
+export default function RecordingProfilesCard({ projectId, selectedId, onSelect, disabled, hidden = false, onSelectHelpField }: Props) {
   const api = useApi()
   const modalRef = useRef<HTMLDivElement>(null)
   const modalTitleId = useId()
@@ -623,6 +637,7 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
                       profile={editing}
                       rules={rules}
                       disabled={saving}
+                      onSelectHelpField={onSelectHelpField}
                       onChange={next => setDraft(draft.map(profile => (profile.id === editing.id ? next : profile)))}
                     />
                   ) : (

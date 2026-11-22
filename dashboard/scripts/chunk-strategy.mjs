@@ -83,6 +83,11 @@ const sharedRouteModuleChunks = new Map([
   ['/src/utils/scriptAuthoringRevision.ts', 'script-authoring'],
   ['/src/utils/scenarioAuthoringRevision.ts', 'script-authoring'],
   ['/src/importLogicalPath.ts', 'script-authoring'],
+  // Keep InfoPopover and BadgeIcon paired in one non-shell chunk so adding an
+  // extra lazy InfoPopover caller does not split BadgeIcon into a new chunk
+  // entry inside the shell preload table.
+  ['/src/components/ux/InfoPopover.tsx', 'info-popover'],
+  ['/src/components/ux/BadgeIcon.tsx', 'info-popover'],
 ])
 
 export function chunkNameForModule(id) {

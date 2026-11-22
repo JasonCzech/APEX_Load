@@ -67,6 +67,7 @@ import { HTTPVersionModeField } from './HTTPVersionModeField'
 import type { HTTPVersionImportMode } from './httpVersionModel'
 import './RecordingStudio.css'
 import { importWarningsText } from './importSaveWarnings'
+import RecordingHelpPopover, { type RecordingHelpFieldId } from './RecordingHelpPopover'
 
 const SECTIONS: { value: string; label: string }[] = [
   { value: 'init', label: 'Init' },
@@ -333,6 +334,152 @@ function correlationSummary(correlations: PreviewCorrelation[]): string {
   return [`${applied} applied`, toReview > 0 ? `${toReview} to review` : ''].filter(Boolean).join(', ')
 }
 
+export interface SelectedRecordingStepSummary {
+  seq: number
+  kind: string
+  actionType: string
+  labelOrTarget: string
+  value?: string
+  masked: boolean
+  url?: string
+  title?: string
+  section: string
+  transaction?: string
+  frameSelector?: string
+  excluded: boolean
+  candidates: Array<{ kind: string; value: string; confidence: number; reason?: string }>
+  verificationStatus?: 'passed' | 'failed' | 'blocked' | 'warning'
+  verificationNote?: string
+  annotations?: Array<{ kind: string; text: string }>
+}
+
+function stepTransactionAt(
+  step: BrowserRecorderStep,
+  markers: BrowserRecorderSession['markers'],
+): string | undefined {
+  if (!markers?.length) return undefined
+  const stepMs = Date.parse(step.timestamp)
+  if (!Number.isFinite(stepMs)) return undefined
+  const open: string[] = []
+  for (const marker of markers) {
+    const markerMs = Date.parse(marker.timestamp)
+    if (!Number.isFinite(markerMs) || markerMs > stepMs) continue
+    if (marker.kind === 'transaction_start' && marker.name) {
+      open.push(marker.name)
+    } else if (marker.kind === 'transaction_end' && marker.name) {
+      const idx = open.lastIndexOf(marker.name)
+      if (idx >= 0) open.splice(idx, 1)
+    }
+  }
+  return open.length > 0 ? open.join(' / ') : undefined
+}
+
+function stepHost(url?: string): string {
+  if (!url) return ''
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+function buildSelectedStepSummary(
+  step: BrowserRecorderStep,
+  session: BrowserRecorderSession,
+  outputReports: Record<number, BrowserReplayReport>,
+  outputStartErrors: Record<number, { message: string; issues: string[] | null }>,
+): SelectedRecordingStepSummary {
+  const masked = Boolean(step.masked || step.mark_secret)
+  const labelOrTarget =
+    step.element?.aria_label
+    || step.element?.text
+    || step.element?.name
+    || step.element?.placeholder
+    || step.element?.id
+    || step.candidates?.[0]?.value
+    || step.title
+    || step.url
+    || ''
+  const primarySelector = step.candidates?.[0]?.value
+  const reports = Object.values(outputReports)
+  let verificationStatus: SelectedRecordingStepSummary['verificationStatus']
+  let verificationNote: string | undefined
+
+  for (const report of reports) {
+    const repair = report.repair_suggestions?.find(
+      suggestion => suggestion.fields?.recorder_step_seq !== undefined
+        && Number(suggestion.fields.recorder_step_seq) === step.seq,
+    )
+    const matchedEvent = report.events?.find(
+      event => event.source_step_index === step.seq || (primarySelector && event.selector === primarySelector),
+    )
+    if (matchedEvent) {
+      if (!matchedEvent.success) {
+        verificationStatus = 'failed'
+        verificationNote = matchedEvent.error_message || 'Replay verification step failed.'
+        break
+      }
+      if (repair) {
+        verificationStatus = 'warning'
+        verificationNote = repair.title || repair.description
+      } else if (!verificationStatus) {
+        verificationStatus = 'passed'
+        verificationNote = 'Verified in latest replay.'
+      }
+    } else if (repair && !verificationStatus) {
+      verificationStatus = 'warning'
+      verificationNote = repair.title || repair.description
+    }
+  }
+
+  if (!verificationStatus) {
+    const host = stepHost(step.url)
+    for (const failure of Object.values(outputStartErrors)) {
+      if (!failure.issues?.length) continue
+      const matchingIssue = failure.issues.find(issue => {
+        const lower = issue.toLowerCase()
+        if (host && lower.includes(host)) return true
+        if (primarySelector && issue.includes(primarySelector)) return true
+        return false
+      })
+      if (matchingIssue) {
+        verificationStatus = 'blocked'
+        verificationNote = matchingIssue
+        break
+      }
+    }
+  }
+
+  const annotations = (session.annotations || [])
+    .filter(annotation => annotation.near_step === step.seq)
+    .slice(0, 5)
+    .map(annotation => ({ kind: annotation.kind, text: annotation.text }))
+
+  return {
+    seq: step.seq,
+    kind: step.kind,
+    actionType: STEP_KIND_LABELS[step.kind] || step.kind,
+    labelOrTarget,
+    value: masked ? '•••••• (masked)' : step.value,
+    masked,
+    url: step.url,
+    title: step.title,
+    section: step.section || 'actions',
+    transaction: stepTransactionAt(step, session.markers),
+    frameSelector: step.frame_selector,
+    excluded: Boolean(step.excluded),
+    candidates: (step.candidates || []).map(candidate => ({
+      kind: candidate.kind,
+      value: candidate.value,
+      confidence: candidate.confidence,
+      reason: candidate.reason,
+    })),
+    verificationStatus,
+    verificationNote,
+    annotations: annotations.length > 0 ? annotations : undefined,
+  }
+}
+
 export interface BrowserRecorderControlPanelProps {
   sessionId: string
   /** Rendered as its own chrome-less page (popup window route). */
@@ -361,6 +508,10 @@ export interface BrowserRecorderControlPanelProps {
   recordingProfileId?: string
   /** The profile's HTTP script level, which preselects the level control. */
   recordingProfileHTTPScriptLevel?: 'url' | 'html'
+  onSelectHelpField?: (fieldId: RecordingHelpFieldId) => void
+  onSelectedStepSummaryChange?: (summary: SelectedRecordingStepSummary | null) => void
+  onStepSelected?: () => void
+  onConversionOptionsChange?: (options: { alsoCreateHTTP: boolean; httpScriptLevel: 'url' | 'html' }) => void
 }
 
 function HistoricalVerification(props: BrowserReplayProgressProps) {
@@ -395,6 +546,10 @@ export default function BrowserRecorderControlPanel({
   onOperationBusyChange,
   recordingProfileId,
   recordingProfileHTTPScriptLevel,
+  onSelectHelpField,
+  onSelectedStepSummaryChange,
+  onStepSelected,
+  onConversionOptionsChange,
 }: BrowserRecorderControlPanelProps) {
   const api = useRecordingApi()
   const navigationGuardRunner = useNavigationGuardRunner()
@@ -462,7 +617,9 @@ export default function BrowserRecorderControlPanel({
   const [stepSearch, setStepSearch] = useState('')
   const [stepSectionFilter, setStepSectionFilter] = useState<'all' | 'init' | 'actions' | 'teardown'>('all')
   const [showAllSteps, setShowAllSteps] = useState(false)
+  const [selectedStepSeq, setSelectedStepSeq] = useState<number | null>(null)
   const [showAllIssues, setShowAllIssues] = useState(false)
+  const httpScriptLevelId = useId()
   const {
     activeTab: activeReviewTab,
     setActiveTab: setActiveReviewTab,
@@ -489,6 +646,14 @@ export default function BrowserRecorderControlPanel({
   }, [rawSteps.length, session?.navigation_count, session?.step_count, steps])
   const [emptyConversionResult, setEmptyConversionResult] = useState(false)
   const emptyStepsReasonId = useId()
+  const onConversionOptionsChangeRef = useRef(onConversionOptionsChange)
+  onConversionOptionsChangeRef.current = onConversionOptionsChange
+  useEffect(() => {
+    onConversionOptionsChangeRef.current?.({ alsoCreateHTTP, httpScriptLevel })
+  }, [alsoCreateHTTP, httpScriptLevel])
+  useEffect(() => () => {
+    onConversionOptionsChangeRef.current?.({ alsoCreateHTTP: false, httpScriptLevel: 'url' })
+  }, [])
   const stepSearchQuery = stepSearch.trim().toLowerCase()
   const visibleSteps = useMemo(() => [...steps].sort((a, b) => session?.status === 'stopped' ? a.seq - b.seq : b.seq - a.seq).filter(step => {
     if (stepSectionFilter !== 'all' && (step.section || 'actions') !== stepSectionFilter) return false
@@ -669,6 +834,27 @@ export default function BrowserRecorderControlPanel({
   // Why verification could not start, per output: the message and, when the
   // script's review gates refused it, each gate.
   const [outputStartErrors, setOutputStartErrors] = useState<Record<number, { message: string; issues: string[] | null }>>({})
+  const selectedStepSummary = useMemo(() => {
+    if (!session || selectedStepSeq === null) return null
+    const step = steps.find(candidate => candidate.seq === selectedStepSeq)
+    if (!step) return null
+    return buildSelectedStepSummary(step, session, outputReports, outputStartErrors)
+  }, [outputReports, outputStartErrors, selectedStepSeq, session, steps])
+  const onSelectedStepSummaryChangeRef = useRef(onSelectedStepSummaryChange)
+  onSelectedStepSummaryChangeRef.current = onSelectedStepSummaryChange
+  const lastEmittedStepSummaryRef = useRef<string>('null')
+  useEffect(() => {
+    const serialized = selectedStepSummary ? JSON.stringify(selectedStepSummary) : 'null'
+    if (lastEmittedStepSummaryRef.current === serialized) return
+    lastEmittedStepSummaryRef.current = serialized
+    onSelectedStepSummaryChangeRef.current?.(selectedStepSummary)
+  }, [selectedStepSummary])
+  useEffect(() => () => {
+    if (lastEmittedStepSummaryRef.current !== 'null') {
+      lastEmittedStepSummaryRef.current = 'null'
+      onSelectedStepSummaryChangeRef.current?.(null)
+    }
+  }, [])
   // A replay is followed only once its start was accepted (or its answer was
   // lost), so its progress never polls a session that does not exist yet.
   const [replayAccepted, setReplayAccepted] = useState(false)
@@ -1295,6 +1481,7 @@ export default function BrowserRecorderControlPanel({
     setSalesforceSaveFeedback(null)
     setStepSearch('')
     setStepSectionFilter('all')
+    setSelectedStepSeq(null)
     resetReviewTabs('steps')
     setStepThumbnails({})
     setStepThumbnailsLoading(false)
@@ -3684,12 +3871,27 @@ export default function BrowserRecorderControlPanel({
             {renderedSteps.map(step => {
               const quality = selectorQuality(step)
               const thumbnail = stepThumbnails[step.seq]
+              const detail = stepDetail(step)
+              const isSelected = selectedStepSeq === step.seq
               return (
-                <div key={step.seq} className={`rec-feed-item brp-step ${step.excluded ? 'brp-step-excluded' : ''}`}>
+                <div key={step.seq} className={`rec-feed-item brp-step${step.excluded ? ' brp-step-excluded' : ''}${isSelected ? ' selected' : ''}`}>
                   {thumbnail && <img className="brp-step-thumbnail" src={thumbnail} alt="" />}
                   <span className="brp-step-seq">#{step.seq}</span>
                   <span className={`brp-step-kind brp-step-kind-${step.kind}`}>{STEP_KIND_LABELS[step.kind] || step.kind}</span>
-                  <span className="rec-path" title={stepDetail(step)}>{stepDetail(step)}</span>
+                  <button
+                    type="button"
+                    className="rec-request-select rec-path"
+                    title={detail || undefined}
+                    aria-label={detail ? `Select step #${step.seq} — ${detail}` : `Select step #${step.seq}`}
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      const nextSeq = isSelected ? null : step.seq
+                      setSelectedStepSeq(nextSeq)
+                      if (nextSeq !== null) onStepSelected?.()
+                    }}
+                  >
+                    {detail || STEP_KIND_LABELS[step.kind] || step.kind}
+                  </button>
                   <details><summary>Step details</summary><div>Section: {step.section || 'actions'}</div><div>{step.frame_selector ? `Frame: ${step.frame_selector}` : 'Main page'}</div>{step.candidates?.map((candidate, index) => <div key={index}>{candidate.kind}: {candidate.value} — {candidate.reason || 'Captured locator'}</div>)}</details>
                   {step.masked && <span className="brp-masked" title="Value masked at capture">masked</span>}
                   {step.mark_secret && <span className="brp-masked" title="Marked as a runtime secret">secret</span>}
@@ -3939,36 +4141,45 @@ export default function BrowserRecorderControlPanel({
         </label>
       )}
       {session.har_available && alsoCreateHTTP && (
-        <label className="rec-checkbox-row">
-          <span>HTTP script level</span>
-          <select aria-label="HTTP script level" value={httpScriptLevel} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
-            <option value="url">URL-based: replay recorded requests</option>
-            <option value="html">HTML-based: follow links and submit forms on the page</option>
-          </select>
-        </label>
+        <div className="rec-field-with-help">
+          <label className="rec-checkbox-row" htmlFor={httpScriptLevelId}>
+            <span>HTTP script level</span>
+            <select id={httpScriptLevelId} aria-label="HTTP script level" value={httpScriptLevel} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
+              <option value="url">URL-based: replay recorded requests</option>
+              <option value="html">HTML-based: follow links and submit forms on the page</option>
+            </select>
+          </label>
+          <RecordingHelpPopover fieldId="http_script_level" onSelectHelpField={onSelectHelpField} />
+        </div>
       )}
       {session.har_available && alsoCreateHTTP && (
         <HTTPVersionModeField className="rec-checkbox-row rec-http-version-mode" value={httpVersionMode} disabled={busy || previewParameterizationApplying}
           onChange={mode => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPVersionMode(mode) }} />
       )}
-      <label className="rec-checkbox-row">
-        <input type="checkbox" checked={splitAtTransactions} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
-        <span>Split into one script per transaction</span>
-      </label>
+      <div className="rec-field-with-help">
+        <label className="rec-checkbox-row">
+          <input type="checkbox" checked={splitAtTransactions} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
+          <span>Split into one script per transaction</span>
+        </label>
+        <RecordingHelpPopover fieldId="split_at_transactions" onSelectHelpField={onSelectHelpField} />
+      </div>
       <label className="rec-checkbox-row">
         <input type="checkbox" checked={parameterizeInputs} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setParameterizeInputs(e.target.checked) }} />
         <span>Parameterize inputs</span>
       </label>
       {visibleVerifyOffered && (
-        <label className="rec-checkbox-row">
-          <input
-            type="checkbox"
-            checked={verifyVisibleBrowser}
-            disabled={busy}
-            onChange={event => setVerifyVisibleBrowser(event.target.checked)}
-          />
-          <span>Verify in a visible browser on your computer (some sites refuse a headless one)</span>
-        </label>
+        <div className="rec-field-with-help">
+          <label className="rec-checkbox-row">
+            <input
+              type="checkbox"
+              checked={verifyVisibleBrowser}
+              disabled={busy}
+              onChange={event => setVerifyVisibleBrowser(event.target.checked)}
+            />
+            <span>Verify in a visible browser on your computer (some sites refuse a headless one)</span>
+          </label>
+          <RecordingHelpPopover fieldId="verify_visible_browser" onSelectHelpField={onSelectHelpField} />
+        </div>
       )}
       {hasCurrentPreview && (
         <button
@@ -4137,7 +4348,7 @@ export default function BrowserRecorderControlPanel({
           )}
           {previewProjectSecretsConfiguredForReview && (
             <div className="rec-feedback" role="status">
-              Project-secret values configured during this review remain in Project Secrets independently of script saving.
+              Project-secret values configured during this review remain in Project secrets independently of script saving.
               {' '}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
             </div>
           )}
@@ -4315,7 +4526,7 @@ export default function BrowserRecorderControlPanel({
               )}
               {salesforceProjectSecretsConfiguredForReview && (
                 <div className="rec-feedback" role="status">
-                  Project-secret values configured during this review remain in Project Secrets independently of script saving.
+                  Project-secret values configured during this review remain in Project secrets independently of script saving.
                   {' '}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
                 </div>
               )}

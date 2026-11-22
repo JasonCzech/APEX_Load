@@ -46,6 +46,7 @@ interface DeviceCapturePanelProps {
   recordingProfile?: RecordingProfile
   // Whether "Scrub sensitive credentials and headers" is enabled in Recording Studio.
   scrubSensitive?: boolean
+  onIncludeHostsChange?: (hosts: string[]) => void
 }
 
 interface DeviceCaptureSaveOperation {
@@ -102,6 +103,7 @@ export default function DeviceCapturePanel({
   onImported,
   recordingProfile,
   scrubSensitive,
+  onIncludeHostsChange,
 }: DeviceCapturePanelProps) {
   const api = useMemo(() => deviceCaptureApi(connection), [connection])
   const navigationGuardRunner = useNavigationGuardRunner()
@@ -110,6 +112,14 @@ export default function DeviceCapturePanel({
   const [address, setAddress] = useState('')
   const [name, setName] = useState('Device capture')
   const [includeHosts, setIncludeHosts] = useState('')
+  const onIncludeHostsChangeRef = useRef(onIncludeHostsChange)
+  onIncludeHostsChangeRef.current = onIncludeHostsChange
+  useEffect(() => {
+    onIncludeHostsChangeRef.current?.(hostList(includeHosts))
+  }, [includeHosts])
+  useEffect(() => () => {
+    onIncludeHostsChangeRef.current?.([])
+  }, [])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ text: string; tone: 'error' | 'success' } | null>(null)
   const [qrURL, setQrURL] = useState('')

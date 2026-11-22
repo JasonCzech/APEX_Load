@@ -96,7 +96,7 @@ test('parameterization review applies a recorded input and saves it into the sel
     await page.getByRole('tab',{name:/^Data & parameters/}).click()
     const review=page.locator('.paramize-review')
     await review.locator('input[type=checkbox]').first().check()
-    await review.getByRole('button',{name:/^Apply Selected/}).click()
+    await review.getByRole('button',{name:/^Apply selected/}).click()
     await expect(review.locator('.paramize-applied-badge')).toContainText('Applied 3 change(s)')
     await page.getByRole('tab',{name:/^Review/}).click()
     await verifyOutputs(page,1)

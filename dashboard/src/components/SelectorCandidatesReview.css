@@ -3,9 +3,9 @@
   flex-direction: column;
   gap: 12px;
   padding: 16px;
-  border: 1px solid var(--border-color, #2a3245);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-color, transparent);
+  background: var(--bg-card);
 }
 
 .selector-candidates-review h3 {
@@ -73,10 +73,10 @@
 }
 
 .selector-promote {
-  border: 1px solid var(--border-color, #2a3245);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 2px 8px;
-  background: var(--surface-color, transparent);
+  background: var(--bg-card);
   color: var(--text-primary, inherit);
   font-size: 11px;
   cursor: pointer;

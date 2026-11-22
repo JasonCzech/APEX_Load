@@ -1566,7 +1566,7 @@ describe("RecordingStudio", () => {
       value: "write-only-recorder-value",
     }]);
     expect(container.textContent).toContain(
-      "Project-secret values configured during this review remain in Project Secrets independently of script saving",
+      "Project-secret values configured during this review remain in Project secrets independently of script saving",
     );
     expect(container.textContent).toContain(
       "retrying this save reuses those configured values",
@@ -8642,7 +8642,7 @@ describe("RecordingStudio", () => {
     const paramCheckbox = container.querySelector<HTMLInputElement>('.rec-proxy-review .rec-data-panel .paramize-item input[type="checkbox"]')!;
     await act(async () => paramCheckbox.click());
     const applyParamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-data-panel button")).find(
-      (b) => b.textContent?.trim() === "Apply Selected (1)",
+      (b) => b.textContent?.trim() === "Apply selected (1)",
     )!;
     await act(async () => applyParamBtn.click());
     await flushPromises();
@@ -9000,7 +9000,7 @@ describe("RecordingStudio", () => {
     const proxyCheckbox = proxyDataPanel().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
     await act(async () => proxyCheckbox.click());
     const proxyApplyBtn = Array.from(proxyDataPanel().querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "Apply Selected (1)",
+      (b) => b.textContent?.trim() === "Apply selected (1)",
     )!;
     await act(async () => proxyApplyBtn.click());
     await flushPromises();
@@ -9013,7 +9013,7 @@ describe("RecordingStudio", () => {
     const sfCheckbox = sfPanel().querySelector<HTMLInputElement>('.paramize-item input[type="checkbox"]')!;
     await act(async () => sfCheckbox.click());
     const sfApplyBtn = Array.from(sfPanel().querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "Apply Selected (1)",
+      (b) => b.textContent?.trim() === "Apply selected (1)",
     )!;
     await act(async () => sfApplyBtn.click());
     await flushPromises();
@@ -9206,7 +9206,7 @@ describe("RecordingStudio", () => {
     await act(async () => suggestionCheckbox.click());
 
     const applyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-proxy-review .rec-data-panel button")).find(
-      (b) => b.textContent?.trim() === "Apply Selected (1)",
+      (b) => b.textContent?.trim() === "Apply selected (1)",
     )!;
     await act(async () => applyBtn.click());
     await flushPromises();
@@ -9797,7 +9797,7 @@ describe("RecordingStudio", () => {
     });
     await act(async () => {
       Array.from(proxyDataPanel().querySelectorAll<HTMLButtonElement>("button"))
-        .find((b) => b.textContent?.trim() === "Apply Selected (1)")!
+        .find((b) => b.textContent?.trim() === "Apply selected (1)")!
         .click();
     });
     await flushPromises();
@@ -9808,7 +9808,7 @@ describe("RecordingStudio", () => {
     });
     await act(async () => {
       Array.from(sfPanel().querySelectorAll<HTMLButtonElement>("button"))
-        .find((b) => b.textContent?.trim() === "Apply Selected (1)")!
+        .find((b) => b.textContent?.trim() === "Apply selected (1)")!
         .click();
     });
     await flushPromises();
@@ -10221,7 +10221,7 @@ describe("RecordingStudio", () => {
     });
     await act(async () => {
       Array.from(proxyDataPanel().querySelectorAll<HTMLButtonElement>("button"))
-        .find((b) => b.textContent?.trim() === "Apply Selected (1)")!
+        .find((b) => b.textContent?.trim() === "Apply selected (1)")!
         .click();
     });
     await flushPromises();
@@ -10253,7 +10253,7 @@ describe("RecordingStudio", () => {
 
     await act(async () => {
       Array.from(sfPanel().querySelectorAll<HTMLButtonElement>("button"))
-        .find((b) => b.textContent?.trim() === "Apply Selected (1)")!
+        .find((b) => b.textContent?.trim() === "Apply selected (1)")!
         .click();
     });
     await flushPromises();
@@ -12568,6 +12568,177 @@ describe("RecordingStudio", () => {
     expect(sfPanel).not.toBeNull();
     expect(sfPanel!.hidden).toBe(false);
     expect(sfPanel!.querySelector(".rec-salesforce-panel")?.textContent).toContain("Aura");
+  });
+
+  it("integrates the lazy RecordingRightRail with Help popovers, proxy Details inspection, and persisted collapse state without stealing focus", async () => {
+    window.localStorage.removeItem("apexload.recording.rightRailCollapsed");
+    window.localStorage.removeItem("apexload.recording.rightRailTab");
+    const session = {
+      id: "rec-rail-proxy",
+      name: "Rail Proxy Session",
+      status: "stopped" as const,
+      started_at: "2026-05-12T20:00:00Z",
+      request_count: 1,
+      filters: { exclude_static: true },
+      requests: [recordedSelectionRequest("Cart")],
+    };
+    apiMock.listRecordings.mockResolvedValue({ sessions: [session] });
+    apiMock.getRecording.mockResolvedValue(session);
+
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await act(async () => {
+      await import("./RecordingRightRail");
+    });
+    await flushPromises();
+
+    expect(container.querySelector(".recording-studio-layout.has-recording-right-rail")).not.toBeNull();
+    expect(container.querySelector('[data-testid="recording-right-rail"]')).not.toBeNull();
+
+    // Opening a help popover updates selectedHelpField in the rail while keeping focus in the popover dialog.
+    const advButton = container.querySelector<HTMLButtonElement>('button[aria-controls="rec-browser-options"]')!;
+    expect(advButton).not.toBeNull();
+    await act(async () => {
+      advButton.click();
+    });
+
+    const quicTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="About disable HTTP/3 (QUIC)"]')!;
+    expect(quicTrigger).not.toBeNull();
+    expect(quicTrigger.closest("label")).toBeNull();
+    await act(async () => {
+      quicTrigger.click();
+    });
+    await flushPromises();
+
+    const fieldHelp = container.querySelector('[data-testid="recording-field-help"]');
+    expect(fieldHelp).not.toBeNull();
+    expect(fieldHelp!.textContent).toContain("Disable HTTP/3 (QUIC)");
+    const popoverDialog = document.body.querySelector<HTMLElement>(".ux-info-popover-panel");
+    expect(popoverDialog).not.toBeNull();
+    expect(document.activeElement).toBe(popoverDialog);
+
+    // Selecting a proxy request updates the Details tab read-only without stealing focus.
+    await clickRecordingControl("Select recording session Rail Proxy Session");
+    await flushPromises();
+    const requestBtn = container.querySelector<HTMLButtonElement>(".rec-request-select")!;
+    expect(requestBtn).not.toBeNull();
+    requestBtn.focus();
+    await act(async () => {
+      requestBtn.click();
+    });
+    await flushPromises();
+    expect(document.activeElement).toBe(requestBtn);
+    const detailsPanel = container.querySelector('[data-testid="recording-panel-details"]');
+    expect(detailsPanel).not.toBeNull();
+    expect(detailsPanel!.textContent).toContain("GET");
+    expect(detailsPanel!.textContent).toContain("https://shop.example.com/Cart");
+
+    // Collapsing via Help & context persists across remount.
+    const toggleBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-stage-header button"))
+      .find((b) => b.textContent?.includes("Help & context"))!;
+    expect(toggleBtn).toBeDefined();
+    await act(async () => {
+      toggleBtn.click();
+    });
+    expect(window.localStorage.getItem("apexload.recording.rightRailCollapsed")).toBe("true");
+    expect(container.querySelector('[data-testid="recording-right-rail"]')).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+      root = createRoot(container);
+      root.render(<RecordingStudio />);
+    });
+    await act(async () => {
+      await import("./RecordingRightRail");
+    });
+    await flushPromises();
+    expect(container.querySelector('[data-testid="recording-right-rail"]')).toBeNull();
+    expect(container.querySelector(".recording-studio-layout.right-rail-collapsed")).not.toBeNull();
+
+    window.localStorage.removeItem("apexload.recording.rightRailCollapsed");
+    window.localStorage.removeItem("apexload.recording.rightRailTab");
+  });
+
+  it("clears browser conversion options in RecordingRightRail Configured tab when dismissing a stopped browser recording", async () => {
+    window.localStorage.removeItem("apexload.recording.rightRailCollapsed");
+    window.localStorage.removeItem("apexload.recording.rightRailTab");
+    const stoppedSession = {
+      id: "brec-stopped-cfg",
+      name: "Checkout Browser",
+      status: "stopped" as const,
+      start_url: "https://shop.example/login",
+      capture_har: true,
+      started_at: "2026-05-12T20:00:00Z",
+      stopped_at: "2026-05-12T20:05:00Z",
+      step_count: 1,
+      navigation_count: 1,
+      network_request_count: 3,
+      websocket_count: 0,
+      warning_count: 0,
+      har_available: true,
+      steps: [
+        { seq: 1, timestamp: "2026-05-12T20:00:01Z", kind: "goto" as const, url: "https://shop.example/login", title: "Login" },
+      ],
+    };
+    apiMock.listBrowserRecordings.mockResolvedValue({ sessions: [stoppedSession], count: 1 });
+    apiMock.getBrowserRecording.mockResolvedValue({ session: stoppedSession });
+
+    await act(async () => {
+      root.render(<RecordingStudio />);
+    });
+    await act(async () => {
+      await import("./RecordingRightRail");
+    });
+    await flushPromises();
+
+    const recoveryList = container.querySelector('[data-testid="recent-recordings"]')!;
+    const openButton = Array.from(recoveryList.querySelectorAll("button"))
+      .find((button) => button.textContent?.trim() === "Open")!;
+    expect(openButton).toBeDefined();
+    await act(async () => {
+      openButton.click();
+    });
+    await flushPromises();
+
+    const alsoCreateHTTP = Array.from(container.querySelectorAll<HTMLLabelElement>("label"))
+      .find((label) => label.textContent?.includes("Also create a protocol-level HTTP script from the recorded HAR"))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(alsoCreateHTTP).toBeDefined();
+    await act(async () => {
+      alsoCreateHTTP!.click();
+    });
+
+    const levelSelect = container.querySelector<HTMLSelectElement>('select[aria-label="HTTP script level"]')!;
+    expect(levelSelect).not.toBeNull();
+    await act(async () => {
+      levelSelect.value = "html";
+      levelSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushPromises();
+
+    const configuredTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="recording-right-rail"] [role="tab"]'))
+      .find((tab) => tab.textContent?.includes("Configured"))!;
+    await act(async () => {
+      configuredTab.click();
+    });
+    const configuredBefore = container.querySelector('[data-testid="recording-configured-panel"]')!;
+    expect(configuredBefore.textContent).toContain("HTML-based (HTTP companion)");
+
+    const dismissButton = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="browser-recorder-panel"] button'))
+      .find((button) => button.textContent?.trim() === "Dismiss")!;
+    expect(dismissButton).toBeDefined();
+    await act(async () => {
+      dismissButton.click();
+    });
+    await flushPromises();
+
+    const configuredAfter = container.querySelector('[data-testid="recording-configured-panel"]')!;
+    expect(configuredAfter.textContent).toContain("URL-based (default)");
+    expect(configuredAfter.textContent).not.toContain("HTML-based (HTTP companion)");
+
+    window.localStorage.removeItem("apexload.recording.rightRailCollapsed");
+    window.localStorage.removeItem("apexload.recording.rightRailTab");
   });
 
   it("scopes Proxy Review strictly to selectedSession and preserves per-session Script name across session switches (A -> B -> A)", async () => {

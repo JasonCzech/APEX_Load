@@ -210,7 +210,7 @@ describe('ParameterizationReview', () => {
     expect(container.textContent).toContain('corr_token')
     expect(container.textContent).toContain('high risk')
     const applyButton = container.querySelector('.paramize-review-header button')
-    expect(applyButton?.textContent).toContain('Apply Selected (1)')
+    expect(applyButton?.textContent).toContain('Apply selected (1)')
   })
 
   it('shows generated values, and any kind it has no label for, so no checked row is hidden', () => {
@@ -313,7 +313,7 @@ describe('ParameterizationReview', () => {
     })
     expect(container.textContent).not.toContain('Applied 1 change(s)')
     applyButton = container.querySelector<HTMLButtonElement>('.paramize-review-header button')
-    expect(applyButton?.textContent).toContain('Apply Selected (1)')
+    expect(applyButton?.textContent).toContain('Apply selected (1)')
     await act(async () => {
       applyButton!.click()
     })
@@ -361,7 +361,7 @@ describe('ParameterizationReview', () => {
       )
     })
     expect(container.textContent).not.toContain('Applied 1 change(s)')
-    expect(container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.textContent).toContain('Apply Selected (1)')
+    expect(container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.textContent).toContain('Apply selected (1)')
   })
 
   it('preserves applied state when the parent advances its stale-request generation after apply', async () => {
@@ -397,7 +397,7 @@ describe('ParameterizationReview', () => {
     })
 
     expect(container.textContent).toContain('Applied 1 change(s)')
-    expect(container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.textContent).toContain('Reapply Selected (1)')
+    expect(container.querySelector<HTMLButtonElement>('.paramize-review-header button')?.textContent).toContain('Reapply selected (1)')
   })
 
   it('drops a late apply response after the review generation changes', async () => {
@@ -591,7 +591,7 @@ describe('ParameterizationReview', () => {
     const applyButton = () => container.querySelector<HTMLButtonElement>('.paramize-review-header button')!
     expect(applyButton().className).toContain('btn-secondary')
     expect(applyButton().className).toContain('btn-sm')
-    expect(applyButton().textContent).toBe('Apply Selected (1)')
+    expect(applyButton().textContent).toBe('Apply selected (1)')
     // Pre-selected auto_apply rows do not count as userModified until the user toggles a checkbox.
     expect(handleRef.current?.userModified).toBe(false)
     expect(handleRef.current?.unappliedCount).toBe(1)
@@ -635,7 +635,7 @@ describe('ParameterizationReview', () => {
     expect(handleRef.current?.userModified).toBe(true)
     expect(handleRef.current?.unappliedCount).toBe(1)
     expect(applyButton().disabled).toBe(false)
-    expect(applyButton().textContent).toBe('Apply Selected (1)')
+    expect(applyButton().textContent).toBe('Apply selected (1)')
 
     applyMock.mockResolvedValueOnce({
       script: { ...script, name: 'Parameterized A+B' },

@@ -673,4 +673,44 @@ describe('RecordingProfilesCard', () => {
     expect(apiMock.saveRecordingProfiles).toHaveBeenCalledTimes(1)
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
   })
+
+  it('renders sibling help popovers on complex profile fields and notifies onSelectHelpField without nesting inside labels', async () => {
+    const onSelectHelpField = vi.fn()
+    apiMock.getRecordingProfiles.mockResolvedValue({
+      profiles: [{ id: 'p1', name: 'Profile One' }],
+      rules,
+      updated_at: '2026-10-09T01:00:00Z',
+    })
+    await act(async () => root.render(
+      <RecordingProfilesCard
+        projectId="proj-1"
+        selectedId="p1"
+        onSelect={vi.fn()}
+        onSelectHelpField={onSelectHelpField}
+      />,
+    ))
+    await flush()
+
+    await act(async () => button(container, 'Manage profiles').click())
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!
+    expect(dialog).not.toBeNull()
+
+    const cases: Array<[string, 'http_script_level' | 'resource_mode' | 'scrub_sensitive']> = [
+      ['About HTTP script level', 'http_script_level'],
+      ['About non-HTML resources', 'resource_mode'],
+      ['About scrub sensitive credentials and headers', 'scrub_sensitive'],
+    ]
+    for (const [label, fieldId] of cases) {
+      const trigger = dialog.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+      expect(trigger, label).not.toBeNull()
+      expect(trigger!.closest('label')).toBeNull()
+      await act(async () => {
+        trigger!.click()
+      })
+      expect(onSelectHelpField).toHaveBeenLastCalledWith(fieldId)
+      const popoverPanel = document.body.querySelector<HTMLElement>('.ux-info-popover-panel')
+      expect(popoverPanel).not.toBeNull()
+      expect(popoverPanel!.textContent).not.toBe('')
+    }
+  })
 })

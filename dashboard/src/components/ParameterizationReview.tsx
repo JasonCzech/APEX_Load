@@ -48,7 +48,7 @@ interface Props {
 const kindLabels: Record<string, string> = {
   correlation: 'Correlations',
   generated: 'Generated values',
-  data_param: 'Data Parameters',
+  data_param: 'Data parameters',
   secret: 'Secrets',
 }
 
@@ -329,7 +329,7 @@ const ParameterizationReview = forwardRef<ParameterizationReviewHandle, Props>(f
             : 'No selectable parameter suggestions were produced. Inspection coverage is shown below.'}</p>
         </div>
         {!guided && suggestions.length > 0 && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { void handleApply() }} disabled={disabled || applying || pendingIds.length === 0}>
-          {applying ? 'Applying…' : `${applied ? 'Reapply' : 'Apply'} Selected (${applied && pendingIds.length === 0 ? selectedIds.length : pendingIds.length})`}
+          {applying ? 'Applying…' : `${applied ? 'Reapply' : 'Apply'} selected (${applied && pendingIds.length === 0 ? selectedIds.length : pendingIds.length})`}
         </button>}
         {applied && <span className="paramize-applied-badge">Applied {diffs.length} change(s)</span>}
       </div>
@@ -452,7 +452,7 @@ const ParameterizationReview = forwardRef<ParameterizationReviewHandle, Props>(f
 
       {applied && diffs.length > 0 && (
         <details className="paramize-diffs" open>
-          <summary><span>Applied Changes</span><small>{diffs.length}</small></summary>
+          <summary><span>Applied changes</span><small>{diffs.length}</small></summary>
           {diffs.length > DIFF_PAGE_SIZE && (
             <nav className="paramize-pagination" aria-label="Applied parameterization change pages">
               <button
