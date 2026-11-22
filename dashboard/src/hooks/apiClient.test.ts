@@ -11,6 +11,8 @@ import {
   apiFetch,
   apiFetchFromOrigin,
   buildDevPreviewHeaders,
+  clearRecentApiFailures,
+  getRecentApiFailures,
   initializeDesktopApiOrigin,
   hasDesktopApiCapability,
   openDesktopBrowserWithPreview,
@@ -721,5 +723,63 @@ describe('browser-side failure reporting', () => {
     await expect(apiFetch('/tests/slow', { timeoutMs: 5 })).rejects.toThrow('Request timed out after 5ms')
     expect(reports).toHaveLength(1)
     expect(reports[0]).toMatchObject({ kind: 'network', message: 'Request timed out after 5ms', request_path: '/api/v1/tests/slow' })
+  })
+
+  it('attributes parsed error messages to the exact Response when concurrent requests with the same HTTP status finish out of order', async () => {
+    clearRecentApiFailures()
+
+    let resolveBodyA!: (text: string) => void
+    let resolveBodyB!: (text: string) => void
+    const bodyPromiseA = new Promise<string>(resolve => { resolveBodyA = resolve })
+    const bodyPromiseB = new Promise<string>(resolve => { resolveBodyB = resolve })
+
+    const resA = {
+      ok: false,
+      status: 500,
+      statusText: 'Internal Server Error',
+      headers: new Headers({ 'X-Request-ID': 'req-a', 'Content-Type': 'application/json' }),
+      text: () => bodyPromiseA,
+    } as unknown as Response
+
+    const resB = {
+      ok: false,
+      status: 500,
+      statusText: '',
+      headers: new Headers({ 'X-Request-ID': 'req-b', 'Content-Type': 'application/json' }),
+      text: () => bodyPromiseB,
+    } as unknown as Response
+
+    const resC = {
+      ok: false,
+      status: 502,
+      statusText: '',
+      headers: new Headers({ 'X-Request-ID': 'req-c', 'Content-Type': 'application/json' }),
+      text: () => Promise.resolve('{}'),
+    } as unknown as Response
+
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(resA)
+      .mockResolvedValueOnce(resB)
+      .mockResolvedValueOnce(resC)
+
+    const pA = request('/scripts/a').catch(() => undefined)
+    const pB = request('/scripts/b').catch(() => undefined)
+    const pC = request('/scripts/c').catch(() => undefined)
+
+    // Allow all fetch() headers to settle so Entries A, B, C are pushed into recentApiFailures.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await pC
+
+    // Finish body B first, then body A out of order!
+    resolveBodyB(JSON.stringify({ error: 'Failure message for B' }))
+    await pB
+    resolveBodyA(JSON.stringify({ error: 'Failure message for A' }))
+    await pA
+
+    const recorded = getRecentApiFailures()
+    expect(recorded).toHaveLength(3)
+    expect(recorded[0]).toMatchObject({ path: '/api/v1/scripts/a', request_id: 'req-a', message: 'Failure message for A' })
+    expect(recorded[1]).toMatchObject({ path: '/api/v1/scripts/b', request_id: 'req-b', message: 'Failure message for B' })
+    expect(recorded[2]).toMatchObject({ path: '/api/v1/scripts/c', request_id: 'req-c', message: 'HTTP 502' })
   })
 })

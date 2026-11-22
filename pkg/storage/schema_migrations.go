@@ -131,6 +131,7 @@ var schemaReleases = []schemaRelease{
 	// PostgreSQL; dead and duplicate indexes dropped.
 	{Version: 96, Name: "index-wave", Fingerprint: "62b4a01a1ccf38b49ead71f970f4eb637cf1fe1aa846cfc9760655da55b7ab57"},
 	{Version: 97, Name: "entra-directory-auth", Fingerprint: "5cc535de043b0bee777c46c0b9be9da68d9915a63e1f79a54e54db4650c0e107"},
+	{Version: 98, Name: "admin-support-requests", Fingerprint: "eb1bb7f85091408f72de49ffedf8e0a16877273f8b8efc6b86f7c310c6192118"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets

@@ -31,6 +31,7 @@ const cases: [AppView, string, string, string?][] = [
   [{ page: 'settings', setting: 'elk-capture' }, 'user-guide', 'elastic-monitoring'],
   [{ page: 'settings', setting: 'github' }, 'general', 'github'],
   [{ page: 'settings', setting: 'ai-agent' }, 'user-guide', 'ai-workflows'],
+  [{ page: 'settings', setting: 'admin-support' }, 'admin-guide', 'administration', 'admin-support-channel'],
   [{ page: 'settings', setting: 'powerbi' }, 'user-guide', 'powerbi'],
   [{ page: 'report', testId: 'run', section: 'diagnostics' }, 'user-guide', 'root-cause'], [{ page: 'settings', setting: 'analysis' }, 'user-guide', 'root-cause'],
   [{ page: 'access' }, 'admin-guide', 'administration', 'the-access-console'],

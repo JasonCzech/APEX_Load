@@ -125,6 +125,7 @@ import GitHubIntegrationPanel from './GitHubIntegrationPanel'
 import ImportedDashboardsPanel from './ImportedDashboardsPanel'
 import PowerBIIntegrationPanel from './PowerBIIntegrationPanel'
 import AIAgentIntegrationPanel from './AIAgentIntegrationPanel'
+import { notifyAdminSupportStatusChanged } from '../hooks/AdminSupportContext'
 import ConfluenceConnectionsCard from './ConfluenceConnectionsCard'
 import PersonalSettings from './PersonalSettings'
 import { isDesktopSurface } from '../desktop/desktopBridge'
@@ -141,11 +142,13 @@ import AccessRightRail, { ACCESS_RIGHT_RAIL_COLLAPSED_KEY } from './AccessRightR
 import { type ConfiguredSettingEntry } from './settingsConfiguredSummaryModel'
 import { type SelectedSettingTarget } from './settingsHelpCatalog'
 import SettingsRightRail from './SettingsRightRail'
+import LoadingState from './ux/LoadingState'
 import { useSettingFieldSelection } from './useSettingFieldSelection'
 import { useSectionListKeys } from './ux/useSectionListKeys'
 
 // Loaded only when a system administrator opens it, to keep it out of the Settings chunk.
 const DatabaseBrowserPage = lazy(() => import('./DatabaseBrowserPage'))
+const AdminSupportSettingsPanel = lazy(() => import('./AdminSupportSettingsPanel'))
 
 const NOTIFICATION_FORMAT_OPTIONS = [
   { value: 'slack', label: 'Slack Block Kit' },
@@ -341,7 +344,7 @@ interface SettingsPageProps {
   accessCounts?: AccessNavigationCounts
   onOpenAccessView?: (view: AccessView) => void
   onOpenServiceAccounts?: () => void
-  onDestinationChange?: (id: string, focusControl?: string, options?: { preserveDraft?: boolean; replace?: boolean }) => void
+  onDestinationChange?: (id: string, focusControl?: string, options?: { preserveDraft?: boolean; replace?: boolean; resourceId?: string | null }) => void
   focusRequest?: { destination: string; control: string } | null
   onFocusHandled?: () => void
   theme: DashboardThemePreference
@@ -699,7 +702,7 @@ export default function SettingsPage({
   const [usageActionError, setUsageActionError] = useState('')
   const [usageActionMessage, setUsageActionMessage] = useState('')
   const settingsLoadGenerationRef = useRef(0)
-  const loadedSettingsStateRef = useRef<{ api: unknown; loadedReadable: boolean } | null>(null)
+  const loadedSettingsStateRef = useRef<{ api: unknown; loadedReadable: boolean; loadedManageable: boolean } | null>(null)
   const settingsMutationBusyRef = useRef(false)
   const applicationCreateBusyRef = useRef(false)
   const releaseCreateBusyRef = useRef(false)
@@ -1045,7 +1048,7 @@ export default function SettingsPage({
     if (authorityWritesHeld || effectiveAuthAccessLoading) return
     const generation = ++settingsLoadGenerationRef.current
     if (!canReadSystemSettings) {
-      loadedSettingsStateRef.current = { api, loadedReadable: false }
+      loadedSettingsStateRef.current = { api, loadedReadable: false, loadedManageable: false }
       setSettings(DEFAULT_SETTINGS)
       setSavedSettings(DEFAULT_SETTINGS)
       clampSelectedRowBounds(DEFAULT_SETTINGS)
@@ -1058,7 +1061,7 @@ export default function SettingsPage({
       setLoading(false)
       return
     }
-    loadedSettingsStateRef.current = { api, loadedReadable: true }
+    loadedSettingsStateRef.current = { api, loadedReadable: true, loadedManageable: canManageSystem }
     setLoading(true)
     setRequestError('')
     setSaveRecovery('')
@@ -1089,16 +1092,20 @@ export default function SettingsPage({
     } finally {
       if (generation === settingsLoadGenerationRef.current) setLoading(false)
     }
-  }, [api, authorityWritesHeld, canReadSystemSettings, clampSelectedRowBounds, effectiveAuthAccessLoading])
+  }, [api, authorityWritesHeld, canManageSystem, canReadSystemSettings, clampSelectedRowBounds, effectiveAuthAccessLoading])
 
   useEffect(() => {
     if (authorityWritesHeld || effectiveAuthAccessLoading) return
     const previous = loadedSettingsStateRef.current
-    if (previous?.api === api && previous.loadedReadable === canReadSystemSettings) {
+    if (
+      previous?.api === api
+      && previous.loadedReadable === canReadSystemSettings
+      && previous.loadedManageable === canManageSystem
+    ) {
       return
     }
     void loadSettings()
-  }, [api, authorityWritesHeld, canReadSystemSettings, effectiveAuthAccessLoading, loadSettings])
+  }, [api, authorityWritesHeld, canManageSystem, canReadSystemSettings, effectiveAuthAccessLoading, loadSettings])
 
   useEffect(() => () => {
     settingsLoadGenerationRef.current += 1
@@ -1198,7 +1205,15 @@ export default function SettingsPage({
     }
   }, [api, shouldLoadServiceAccounts])
 
-  const canSave = validationErrors.length === 0 && !loading && !loadFailed && !settingsMutationBusy && hasUnsavedChanges && canManageSystem
+  const canSave = (
+    validationErrors.length === 0
+    && !loading
+    && !loadFailed
+    && !settingsMutationBusy
+    && hasUnsavedChanges
+    && canManageSystem
+    && !settings.notifications.webhooks.some(webhook => webhook.url_redacted)
+  )
   const formDisabled = loading || loadFailed || settingsMutationBusy || effectiveAuthAccessLoading || !canManageSystem
   const markFieldsTouched = (...fields: string[]) => {
     setTouchedFields(prev => {
@@ -1405,7 +1420,8 @@ export default function SettingsPage({
     confluence: activeProject?.name || 'Project scoped',
     'ai-agent': settings.ai_agent?.enabled ? 'Enabled' : 'Disabled',
     notifications: `${notificationWebhookCount} webhook${notificationWebhookCount === 1 ? '' : 's'}`,
-  }), [activeProject?.name, notificationWebhookCount, settings.github.enabled, settings.prometheus.enabled, settings.powerbi?.enabled, settings.ai_agent?.enabled, settings.opensearch?.enabled, settings.grafana?.enabled])
+    'admin-support': settings.admin_support?.enabled ? 'Enabled' : 'Disabled',
+  }), [activeProject?.name, notificationWebhookCount, settings.github.enabled, settings.prometheus.enabled, settings.powerbi?.enabled, settings.ai_agent?.enabled, settings.admin_support?.enabled, settings.opensearch?.enabled, settings.grafana?.enabled])
 
   useEffect(() => {
     setSectionOrder(prev => mergeSettingsOrder(prev))
@@ -2080,6 +2096,7 @@ export default function SettingsPage({
       setSaveAttempted(false)
       setSaveRecovery('')
       await refreshAuthDiagnostics()
+      notifyAdminSupportStatusChanged()
       setSaveMessage('Settings saved.')
       setRequestError('')
       return true
@@ -2125,6 +2142,7 @@ export default function SettingsPage({
       setSaveAttempted(false)
       setSaveRecovery('')
       await refreshAuthDiagnostics()
+      notifyAdminSupportStatusChanged()
       setSaveMessage('Settings reset to defaults.')
       setRequestError('')
       setConfirmingResetAll(false)
@@ -6777,13 +6795,21 @@ export default function SettingsPage({
                         <label className="project-redaction-rule-field" data-setting-field="notifications.webhooks.url" data-setting-row-index={index}>
                           <span>Destination URL</span>
                           <input
-                            {...fieldAccessibility(`notifications.webhooks.${index}.url`)}
+                            {...fieldAccessibility(
+                              `notifications.webhooks.${index}.url`,
+                              webhook.url_redacted ? fieldDescId(`notifications.webhooks.${index}.url`) : undefined,
+                            )}
                             className="settings-input"
                             value={webhook.url}
-                            onChange={event => updateNotificationWebhook(index, { url: event.target.value })}
+                            onChange={event => updateNotificationWebhook(index, { url: event.target.value, url_redacted: undefined })}
                             placeholder={webhook.format === 'dynatrace' ? 'https://{environment}.live.dynatrace.com/api/v2/events/ingest' : webhook.format === 'grafana' ? 'https://grafana.example.com/api/annotations' : 'https://hooks.slack.com/services/...'}
                           />
                         </label>
+                        {webhook.url_redacted && (
+                          <p id={fieldDescId(`notifications.webhooks.${index}.url`)} className="setting-desc">
+                            Destination URL path and query are hidden for non-administrators.
+                          </p>
+                        )}
                         {renderFieldIssues(`notifications.webhooks.${index}.url`)}
                       </div>
 
@@ -6910,6 +6936,75 @@ export default function SettingsPage({
               </div>
             </div>
               </div>
+            </section>
+
+            <section
+              id="settings-integrations-panel-admin-support"
+              className="settings-subpanel"
+              role="tabpanel"
+              aria-labelledby="settings-integrations-tab-admin-support"
+              hidden={activeIntegrationSubsection !== 'admin-support'}
+            >
+              {activeIntegrationSubsection === 'admin-support' && (
+              <div className="settings-group">
+                <Suspense fallback={<LoadingState what="admin support settings" inline />}>
+                <AdminSupportSettingsPanel
+                  canEdit={canManageSystem && !authorityWritesHeld}
+                  canManage={canManageSystem}
+                  savedRevision={savedSettings.revision}
+                  hasUnsavedChanges={JSON.stringify(settings.admin_support) !== JSON.stringify(savedSettings.admin_support)}
+                  fieldIssues={field => (isIssueAlwaysVisible(field) || touchedFields[field] || saveAttempted) ? settingsIssuesForField(validationIssues, field) : []}
+                  onFieldBlur={field => markFieldsTouched(field)}
+                  value={settings.admin_support || DEFAULT_SETTINGS.admin_support!}
+                  selectedResourceId={activeIntegrationSubsection === 'admin-support' ? resourceId : undefined}
+                  onSelectResourceId={(nextResourceId) => {
+                    onDestinationChangeRef.current?.('admin-support', undefined, {
+                      preserveDraft: true,
+                      resourceId: nextResourceId ?? null,
+                    })
+                  }}
+                  onChange={(next) => {
+                    setSettings(prev => ({ ...prev, admin_support: next }))
+                    setSaveMessage('')
+                    setRequestError('')
+                  }}
+                  onCredentialsChanged={(patch) => {
+                    const applyCredentialPatch = (base: DashboardSystemSettings['admin_support']) => {
+                      const current = base || DEFAULT_SETTINGS.admin_support!
+                      const activeSource = patch.has_stored_webhook_url
+                        ? 'stored'
+                        : current.has_env_webhook_url
+                          ? 'env'
+                          : 'none'
+                      const secretSource = current.entra_auth_mode === 'workload_identity'
+                        ? (current.workload_identity_available ? 'workload_identity' : 'none')
+                        : patch.has_stored_client_secret
+                          ? 'stored'
+                          : current.has_env_client_secret
+                            ? 'env'
+                            : 'none'
+                      return {
+                        ...current,
+                        has_stored_webhook_url: patch.has_stored_webhook_url,
+                        has_stored_client_secret: patch.has_stored_client_secret,
+                        webhook_host: patch.webhook_host,
+                        active_source: activeSource,
+                        client_secret_source: secretSource,
+                      }
+                    }
+                    setSettings(prev => ({
+                      ...prev,
+                      admin_support: applyCredentialPatch(prev.admin_support),
+                    }))
+                    setSavedSettings(prev => ({
+                      ...prev,
+                      admin_support: applyCredentialPatch(prev.admin_support),
+                    }))
+                  }}
+                />
+                </Suspense>
+              </div>
+              )}
             </section>
             </fieldset>
           </div>

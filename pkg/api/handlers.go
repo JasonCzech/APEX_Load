@@ -2135,15 +2135,65 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 	s.writeSystemSettingsResponseForRequest(r.Context(), w, http.StatusOK, result.Updated)
 }
 
+func (s *Server) requestCanReadUnredactedWebhookURLs(ctx context.Context, settings SystemSettings) bool {
+	user, hasUser := AuthenticatedUserFromContext(ctx)
+	sa, hasSA := AuthenticatedServiceAccountFromContext(ctx)
+	effectiveAuth := normalizeAuthSettings(settings.Auth)
+	if s != nil {
+		effectiveAuth = s.authSettingsForRuntime(settings.Auth)
+	}
+	if !hasUser && !hasSA {
+		return !productionMode() && isAuthBypassMode(effectiveAuth.Mode)
+	}
+	return hasUser && user != nil && user.hasGlobalRole(RoleSystemAdmin) && serviceAccountAllowsScopes(sa, []string{"settings:manage"})
+}
+
+func redactNotificationWebhookURLsInResponse(response map[string]any) {
+	notifications, _ := response["notifications"].(map[string]any)
+	webhooks, _ := notifications["webhooks"].([]any)
+	for _, item := range webhooks {
+		webhook, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		rawURL, _ := webhook["url"].(string)
+		if strings.TrimSpace(rawURL) != "" {
+			webhook["url"] = redactURL(rawURL)
+			webhook[redactedWebhookURLField] = true
+		}
+	}
+}
+
 func (s *Server) writeSystemSettingsResponseForRequest(ctx context.Context, w http.ResponseWriter, status int, settings SystemSettings) {
 	revision := systemSettingsRevision(settings)
 	w.Header().Set("ETag", systemSettingsETag(revision))
+	w.Header().Set("Cache-Control", "no-store")
 	response := redactedSystemSettingsResponse(settings)
+	canReadSecretsMeta := s.requestCanReadUnredactedWebhookURLs(ctx, settings)
+	if !canReadSecretsMeta {
+		redactNotificationWebhookURLsInResponse(response)
+	}
 	if aiAgent, ok := response["ai_agent"].(map[string]any); ok {
 		normalizedAgent := normalizeAIAgentSettings(settings.AIAgent)
 		aiAgent["has_stored_api_key"] = s.hasActiveAIAgentStoredKey(ctx, normalizedAgent)
 		aiAgent["has_env_api_key"] = normalizedAgent.hasEnvAPIKey()
 		aiAgent["key_storage_available"] = s.aiAgentKeyStorageAvailable()
+	}
+	if adminSupport, ok := response["admin_support"].(map[string]any); ok {
+		normalizedSupport := normalizeAdminSupportSettings(settings.AdminSupport)
+		proj := s.projectAdminSupportCredentialStatus(ctx, normalizedSupport)
+		adminSupport["active_source"] = proj.ActiveWebhookSource
+		adminSupport["has_stored_webhook_url"] = proj.HasStoredWebhookURL
+		adminSupport["has_env_webhook_url"] = proj.HasEnvWebhookURL
+		adminSupport["webhook_host"] = proj.WebhookHost
+		adminSupport["client_secret_source"] = proj.ActiveClientSecretSource
+		adminSupport["has_stored_client_secret"] = proj.HasStoredClientSecret
+		adminSupport["has_env_client_secret"] = proj.HasEnvClientSecret
+		adminSupport["workload_identity_available"] = proj.WorkloadIdentityAvailable
+		adminSupport["key_storage_available"] = proj.KeyStorageAvailable
+		if !canReadSecretsMeta {
+			redactAdminSupportSettingsInResponse(response)
+		}
 	}
 	response["revision"] = revision
 	writeJSON(w, status, response)
@@ -2152,7 +2202,10 @@ func (s *Server) writeSystemSettingsResponseForRequest(ctx context.Context, w ht
 func writeSystemSettingsResponse(w http.ResponseWriter, status int, settings SystemSettings) {
 	revision := systemSettingsRevision(settings)
 	w.Header().Set("ETag", systemSettingsETag(revision))
+	w.Header().Set("Cache-Control", "no-store")
 	response := redactedSystemSettingsResponse(settings)
+	redactNotificationWebhookURLsInResponse(response)
+	redactAdminSupportSettingsInResponse(response)
 	response["revision"] = revision
 	writeJSON(w, status, response)
 }

@@ -26,6 +26,7 @@ describe('chunkNameForModule', () => {
     'hooks/NavigationGuardProvider.tsx',
     'hooks/TopbarContributionProvider.tsx',
     'hooks/KeyboardShortcutProvider.tsx',
+    'hooks/AdminSupportContext.ts',
     'hooks/useModalDialog.ts',
     'components/dialogBackdropProps.ts',
     'components/ux/DialogLayer.tsx',

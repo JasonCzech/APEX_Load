@@ -55834,6 +55834,107 @@ export interface operations {
       };
     };
   };
+  "handleCreateSupportRequest": {
+    parameters: {
+      "header"?: {
+        "Idempotency-Key"?: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "ai_companion_turns"?: Array<{
+            "content"?: string;
+            "role"?: string;
+            "timestamp"?: string;
+          }>;
+          "api_failures"?: Array<{
+            "message"?: string;
+            "method"?: string;
+            "path"?: string;
+            "request_id"?: string;
+            "status"?: number;
+            "timestamp"?: string;
+          }>;
+          "attach_diagnostics"?: (boolean) | null;
+          "category"?: string;
+          "client_errors"?: Array<{
+            "component_stack"?: string;
+            "kind"?: string;
+            "message"?: string;
+            "path"?: string;
+            "stack"?: string;
+            "timestamp"?: string;
+          }>;
+          "contact_note"?: string;
+          "description"?: string;
+          "desktop_diagnostics"?: Record<string, unknown>;
+          "page_route"?: string;
+          "project_id"?: string;
+          "replay_session_id"?: string;
+          "script_id"?: string;
+          "severity"?: string;
+          "source"?: string;
+          "surface"?: string;
+          "test_id"?: string;
+          "title"?: string;
+        };
+      };
+    };
+    responses: {
+      "201": {
+        content: {
+          "application/json": {
+            "channel_label"?: string;
+            "created_at": string;
+            "delivery_error"?: string;
+            "delivery_status": string;
+            "id": string;
+            "status": string;
+            "truncation_notes"?: Array<string>;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleCreateTest": {
     parameters: {
       "header"?: {
@@ -64612,6 +64713,50 @@ export interface operations {
             "ok": boolean;
             "updated_at"?: (string) | null;
           };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleDeleteAdminSupportCredentials": {
+    parameters: {
+      "query"?: {
+        "target"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "has_stored_client_secret": boolean;
+            "has_stored_webhook_url": boolean;
+            "ok": boolean;
+            "updated_at"?: (string) | null;
+            "webhook_host"?: string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -77948,6 +78093,153 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetAdminSupportRequest": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "diagnostic_bundle"?: ({
+              "app_build": {
+                "commit"?: string;
+                "surface": string;
+                "user_agent"?: string;
+                "version": string;
+              };
+              "client_reported": {
+                "ai_companion_turns": Array<{
+                  "content": string;
+                  "role": string;
+                  "timestamp"?: string;
+                }>;
+                "api_failures": Array<{
+                  "message"?: string;
+                  "method": string;
+                  "path": string;
+                  "request_id"?: string;
+                  "status": number;
+                  "timestamp"?: string;
+                }>;
+                "client_errors": Array<{
+                  "component_stack"?: string;
+                  "kind": string;
+                  "message": string;
+                  "path"?: string;
+                  "stack"?: string;
+                  "timestamp"?: string;
+                }>;
+                "desktop_diagnostics"?: Record<string, unknown>;
+                "trust_notice": string;
+                "unverified_context"?: Record<string, string>;
+              };
+              "generated_at": string;
+              "replay_diagnostics": ({
+                "error"?: string;
+                "failed_events"?: Array<string>;
+                "kind": string;
+                "protocol"?: string;
+                "script_id"?: string;
+                "session_id": string;
+                "status": string;
+              }) | null;
+              "reporter": {
+                "application_repository_roles"?: Array<string>;
+                "contact_note"?: string;
+                "display_name"?: string;
+                "domain_roles"?: Array<string>;
+                "email"?: string;
+                "global_roles"?: Array<string>;
+                "id"?: string;
+                "principal_type": string;
+                "project_roles"?: Array<string>;
+                "subject": string;
+              };
+              "run_diagnostics": ({
+                "failure_reason"?: string;
+                "name": string;
+                "recent_errors"?: Array<{
+                  "action"?: string;
+                  "count": number;
+                  "error": string;
+                  "group"?: string;
+                  "status_code"?: number;
+                }>;
+                "status": string;
+                "telemetry_conditions"?: Array<string>;
+                "telemetry_status"?: string;
+                "test_id": string;
+              }) | null;
+              "schema_version": string;
+              "truncation_notes": Array<string>;
+              "verified_context": {
+                "page_route"?: string;
+                "project_id"?: string;
+                "project_name"?: string;
+                "replay_session_id"?: string;
+                "script_id"?: string;
+                "test_id"?: string;
+              };
+            }) | null;
+            "request": {
+              "category": string;
+              "created_at": string;
+              "delivery_attempts": number;
+              "delivery_error"?: string;
+              "delivery_status": string;
+              "description": string;
+              "diagnostic_bundle_json"?: string;
+              "id": string;
+              "page_route"?: string;
+              "project_id"?: string;
+              "reporter_contact_note"?: string;
+              "reporter_display_name"?: string;
+              "reporter_email"?: string;
+              "reporter_id"?: string;
+              "reporter_subject": string;
+              "reporter_type": string;
+              "script_id"?: string;
+              "severity": string;
+              "source": string;
+              "status": string;
+              "status_updated_at"?: (string) | null;
+              "status_updated_by"?: string;
+              "test_id"?: string;
+              "title": string;
+              "updated_at": string;
+            };
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -114164,6 +114456,36 @@ export interface operations {
       };
     };
   };
+  "handleGetSupportStatus": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "allow_agent_requests": boolean;
+            "channel_label"?: string;
+            "configured": boolean;
+            "enabled": boolean;
+            "guidance"?: string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetSystemInventory": {
     parameters?: never;
     requestBody?: never;
@@ -114421,6 +114743,30 @@ export interface operations {
         };
         content: {
           "application/json": {
+            "admin_support": {
+              "active_source"?: string;
+              "allow_agent_requests": boolean;
+              "auth_base_url"?: string;
+              "channel_label"?: string;
+              "client_id"?: string;
+              "client_secret_env_var"?: string;
+              "client_secret_source"?: string;
+              "dashboard_base_url"?: string;
+              "enabled": boolean;
+              "entra_auth_mode"?: string;
+              "guidance"?: string;
+              "has_env_client_secret"?: boolean;
+              "has_env_webhook_url"?: boolean;
+              "has_stored_client_secret"?: boolean;
+              "has_stored_webhook_url"?: boolean;
+              "key_storage_available"?: boolean;
+              "retention_days"?: number;
+              "scope"?: string;
+              "tenant_id"?: string;
+              "webhook_host"?: string;
+              "webhook_url_env_var"?: string;
+              "workload_identity_available"?: boolean;
+            };
             "ai_agent": {
               "api_key_env_var"?: string;
               "base_url"?: string;
@@ -114561,6 +114907,7 @@ export interface operations {
                 "name"?: string;
                 "timeout_minutes"?: number;
                 "url": string;
+                "url_redacted"?: boolean;
               }>;
             };
             "opensearch": {
@@ -132133,6 +132480,78 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListAdminSupportRequests": {
+    parameters: {
+      "query"?: {
+        "delivery_status"?: string;
+        "limit"?: number;
+        "offset"?: number;
+        "status"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "limit": number;
+            "offset": number;
+            "requests": Array<{
+              "category": string;
+              "created_at": string;
+              "delivery_attempts": number;
+              "delivery_error"?: string;
+              "delivery_status": string;
+              "description": string;
+              "diagnostic_bundle_json"?: string;
+              "id": string;
+              "page_route"?: string;
+              "project_id"?: string;
+              "reporter_contact_note"?: string;
+              "reporter_display_name"?: string;
+              "reporter_email"?: string;
+              "reporter_id"?: string;
+              "reporter_subject": string;
+              "reporter_type": string;
+              "script_id"?: string;
+              "severity": string;
+              "source": string;
+              "status": string;
+              "status_updated_at"?: (string) | null;
+              "status_updated_by"?: string;
+              "test_id"?: string;
+              "title": string;
+              "updated_at": string;
+            }>;
+            "total": number;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -163714,6 +164133,58 @@ export interface operations {
       };
     };
   };
+  "handlePutAdminSupportCredentials": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": {
+          "client_secret"?: (string) | null;
+          "webhook_url"?: (string) | null;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "has_stored_client_secret": boolean;
+            "has_stored_webhook_url": boolean;
+            "ok": boolean;
+            "updated_at"?: (string) | null;
+            "webhook_host"?: string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handlePutBaselineComparisonPolicy": {
     parameters: {
       "path": {
@@ -193905,6 +194376,177 @@ export interface operations {
       };
     };
   };
+  "handleRetryAdminSupportDelivery": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "diagnostic_bundle"?: ({
+              "app_build": {
+                "commit"?: string;
+                "surface": string;
+                "user_agent"?: string;
+                "version": string;
+              };
+              "client_reported": {
+                "ai_companion_turns": Array<{
+                  "content": string;
+                  "role": string;
+                  "timestamp"?: string;
+                }>;
+                "api_failures": Array<{
+                  "message"?: string;
+                  "method": string;
+                  "path": string;
+                  "request_id"?: string;
+                  "status": number;
+                  "timestamp"?: string;
+                }>;
+                "client_errors": Array<{
+                  "component_stack"?: string;
+                  "kind": string;
+                  "message": string;
+                  "path"?: string;
+                  "stack"?: string;
+                  "timestamp"?: string;
+                }>;
+                "desktop_diagnostics"?: Record<string, unknown>;
+                "trust_notice": string;
+                "unverified_context"?: Record<string, string>;
+              };
+              "generated_at": string;
+              "replay_diagnostics": ({
+                "error"?: string;
+                "failed_events"?: Array<string>;
+                "kind": string;
+                "protocol"?: string;
+                "script_id"?: string;
+                "session_id": string;
+                "status": string;
+              }) | null;
+              "reporter": {
+                "application_repository_roles"?: Array<string>;
+                "contact_note"?: string;
+                "display_name"?: string;
+                "domain_roles"?: Array<string>;
+                "email"?: string;
+                "global_roles"?: Array<string>;
+                "id"?: string;
+                "principal_type": string;
+                "project_roles"?: Array<string>;
+                "subject": string;
+              };
+              "run_diagnostics": ({
+                "failure_reason"?: string;
+                "name": string;
+                "recent_errors"?: Array<{
+                  "action"?: string;
+                  "count": number;
+                  "error": string;
+                  "group"?: string;
+                  "status_code"?: number;
+                }>;
+                "status": string;
+                "telemetry_conditions"?: Array<string>;
+                "telemetry_status"?: string;
+                "test_id": string;
+              }) | null;
+              "schema_version": string;
+              "truncation_notes": Array<string>;
+              "verified_context": {
+                "page_route"?: string;
+                "project_id"?: string;
+                "project_name"?: string;
+                "replay_session_id"?: string;
+                "script_id"?: string;
+                "test_id"?: string;
+              };
+            }) | null;
+            "request": {
+              "category": string;
+              "created_at": string;
+              "delivery_attempts": number;
+              "delivery_error"?: string;
+              "delivery_status": string;
+              "description": string;
+              "diagnostic_bundle_json"?: string;
+              "id": string;
+              "page_route"?: string;
+              "project_id"?: string;
+              "reporter_contact_note"?: string;
+              "reporter_display_name"?: string;
+              "reporter_email"?: string;
+              "reporter_id"?: string;
+              "reporter_subject": string;
+              "reporter_type": string;
+              "script_id"?: string;
+              "severity": string;
+              "source": string;
+              "status": string;
+              "status_updated_at"?: (string) | null;
+              "status_updated_by"?: string;
+              "test_id"?: string;
+              "title": string;
+              "updated_at": string;
+            };
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "502": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleRetryProvisioningRequest": {
     parameters: {
       "path": {
@@ -218998,6 +219640,65 @@ export interface operations {
       };
     };
   };
+  "handleTestAdminSupportWebhook": {
+    parameters?: never;
+    requestBody?: {
+      content: {
+        "application/json": {
+          "expected_revision"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "delivery_status": string;
+            "ok": boolean;
+            "webhook_host"?: string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "502": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleTestCloudConnection": {
     parameters: {
       "path": {
@@ -226775,6 +227476,175 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleUpdateAdminSupportRequest": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "expected_status"?: string;
+          "status"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "diagnostic_bundle"?: ({
+              "app_build": {
+                "commit"?: string;
+                "surface": string;
+                "user_agent"?: string;
+                "version": string;
+              };
+              "client_reported": {
+                "ai_companion_turns": Array<{
+                  "content": string;
+                  "role": string;
+                  "timestamp"?: string;
+                }>;
+                "api_failures": Array<{
+                  "message"?: string;
+                  "method": string;
+                  "path": string;
+                  "request_id"?: string;
+                  "status": number;
+                  "timestamp"?: string;
+                }>;
+                "client_errors": Array<{
+                  "component_stack"?: string;
+                  "kind": string;
+                  "message": string;
+                  "path"?: string;
+                  "stack"?: string;
+                  "timestamp"?: string;
+                }>;
+                "desktop_diagnostics"?: Record<string, unknown>;
+                "trust_notice": string;
+                "unverified_context"?: Record<string, string>;
+              };
+              "generated_at": string;
+              "replay_diagnostics": ({
+                "error"?: string;
+                "failed_events"?: Array<string>;
+                "kind": string;
+                "protocol"?: string;
+                "script_id"?: string;
+                "session_id": string;
+                "status": string;
+              }) | null;
+              "reporter": {
+                "application_repository_roles"?: Array<string>;
+                "contact_note"?: string;
+                "display_name"?: string;
+                "domain_roles"?: Array<string>;
+                "email"?: string;
+                "global_roles"?: Array<string>;
+                "id"?: string;
+                "principal_type": string;
+                "project_roles"?: Array<string>;
+                "subject": string;
+              };
+              "run_diagnostics": ({
+                "failure_reason"?: string;
+                "name": string;
+                "recent_errors"?: Array<{
+                  "action"?: string;
+                  "count": number;
+                  "error": string;
+                  "group"?: string;
+                  "status_code"?: number;
+                }>;
+                "status": string;
+                "telemetry_conditions"?: Array<string>;
+                "telemetry_status"?: string;
+                "test_id": string;
+              }) | null;
+              "schema_version": string;
+              "truncation_notes": Array<string>;
+              "verified_context": {
+                "page_route"?: string;
+                "project_id"?: string;
+                "project_name"?: string;
+                "replay_session_id"?: string;
+                "script_id"?: string;
+                "test_id"?: string;
+              };
+            }) | null;
+            "request": {
+              "category": string;
+              "created_at": string;
+              "delivery_attempts": number;
+              "delivery_error"?: string;
+              "delivery_status": string;
+              "description": string;
+              "diagnostic_bundle_json"?: string;
+              "id": string;
+              "page_route"?: string;
+              "project_id"?: string;
+              "reporter_contact_note"?: string;
+              "reporter_display_name"?: string;
+              "reporter_email"?: string;
+              "reporter_id"?: string;
+              "reporter_subject": string;
+              "reporter_type": string;
+              "script_id"?: string;
+              "severity": string;
+              "source": string;
+              "status": string;
+              "status_updated_at"?: (string) | null;
+              "status_updated_by"?: string;
+              "test_id"?: string;
+              "title": string;
+              "updated_at": string;
+            };
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -240467,6 +241337,30 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
+          "admin_support"?: {
+            "active_source"?: string;
+            "allow_agent_requests"?: boolean;
+            "auth_base_url"?: string;
+            "channel_label"?: string;
+            "client_id"?: string;
+            "client_secret_env_var"?: string;
+            "client_secret_source"?: string;
+            "dashboard_base_url"?: string;
+            "enabled"?: boolean;
+            "entra_auth_mode"?: string;
+            "guidance"?: string;
+            "has_env_client_secret"?: boolean;
+            "has_env_webhook_url"?: boolean;
+            "has_stored_client_secret"?: boolean;
+            "has_stored_webhook_url"?: boolean;
+            "key_storage_available"?: boolean;
+            "retention_days"?: number;
+            "scope"?: string;
+            "tenant_id"?: string;
+            "webhook_host"?: string;
+            "webhook_url_env_var"?: string;
+            "workload_identity_available"?: boolean;
+          };
           "ai_agent"?: {
             "api_key_env_var"?: string;
             "base_url"?: string;
@@ -240608,6 +241502,7 @@ export interface operations {
               "name"?: string;
               "timeout_minutes"?: number;
               "url"?: string;
+              "url_redacted"?: boolean;
             }>;
           };
           "opensearch"?: {
@@ -240681,6 +241576,30 @@ export interface operations {
         };
         content: {
           "application/json": {
+            "admin_support": {
+              "active_source"?: string;
+              "allow_agent_requests": boolean;
+              "auth_base_url"?: string;
+              "channel_label"?: string;
+              "client_id"?: string;
+              "client_secret_env_var"?: string;
+              "client_secret_source"?: string;
+              "dashboard_base_url"?: string;
+              "enabled": boolean;
+              "entra_auth_mode"?: string;
+              "guidance"?: string;
+              "has_env_client_secret"?: boolean;
+              "has_env_webhook_url"?: boolean;
+              "has_stored_client_secret"?: boolean;
+              "has_stored_webhook_url"?: boolean;
+              "key_storage_available"?: boolean;
+              "retention_days"?: number;
+              "scope"?: string;
+              "tenant_id"?: string;
+              "webhook_host"?: string;
+              "webhook_url_env_var"?: string;
+              "workload_identity_available"?: boolean;
+            };
             "ai_agent": {
               "api_key_env_var"?: string;
               "base_url"?: string;
@@ -240821,6 +241740,7 @@ export interface operations {
                 "name"?: string;
                 "timeout_minutes"?: number;
                 "url": string;
+                "url_redacted"?: boolean;
               }>;
             };
             "opensearch": {
@@ -247809,6 +248729,10 @@ export interface paths {
   "/api/v1/generator-gateway/connect": {
     "get": operations["handleGeneratorGatewayConnect"];
   };
+  "/api/v1/integrations/admin-support/credentials": {
+    "put": operations["handlePutAdminSupportCredentials"];
+    "delete": operations["handleDeleteAdminSupportCredentials"];
+  };
   "/api/v1/integrations/ai-agent/credentials": {
     "put": operations["handlePutAIAgentCredentials"];
     "delete": operations["handleDeleteAIAgentCredentials"];
@@ -248824,6 +249748,12 @@ export interface paths {
   "/api/v1/selectors/diagnose": {
     "post": operations["handleDiagnoseSelectors"];
   };
+  "/api/v1/support/requests": {
+    "post": operations["handleCreateSupportRequest"];
+  };
+  "/api/v1/support/status": {
+    "get": operations["handleGetSupportStatus"];
+  };
   "/api/v1/system/acceptance-records": {
     "get": operations["handleListFeatureAcceptanceRecords"];
     "post": operations["handleCreateFeatureAcceptanceRecord"];
@@ -248969,6 +249899,9 @@ export interface paths {
     "get": operations["handleGetSystemSettings"];
     "put": operations["handleUpdateSystemSettings"];
   };
+  "/api/v1/system/settings/admin-support/test": {
+    "post": operations["handleTestAdminSupportWebhook"];
+  };
   "/api/v1/system/settings/connections/test": {
     "post": operations["handleConnectionTest"];
   };
@@ -248980,6 +249913,16 @@ export interface paths {
   };
   "/api/v1/system/settings/notifications/test": {
     "post": operations["handleNotificationTest"];
+  };
+  "/api/v1/system/support/requests": {
+    "get": operations["handleListAdminSupportRequests"];
+  };
+  "/api/v1/system/support/requests/{id}": {
+    "get": operations["handleGetAdminSupportRequest"];
+    "patch": operations["handleUpdateAdminSupportRequest"];
+  };
+  "/api/v1/system/support/requests/{id}/retry": {
+    "post": operations["handleRetryAdminSupportDelivery"];
   };
   "/api/v1/system/usage": {
     "get": operations["handleGetUsageAccounting"];

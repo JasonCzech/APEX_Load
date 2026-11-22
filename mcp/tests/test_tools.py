@@ -855,3 +855,127 @@ async def test_data_pool_delete_sends_if_columns_as_one_json_array(columns, sent
     result = json.loads(await run_endpoint_tool(tool("data_pool_delete"), path_params={"id": "pool-1"}, query={"if_columns": columns}, confirm=True, reason="retired", client=client))
     assert result["ok"] is True
     assert seen == [[("if_columns", sent)]]
+
+
+@pytest.mark.asyncio
+async def test_support_tools_expose_only_caller_routes_and_scope_default_project():
+    paths = {spec.path for spec in ENDPOINT_TOOLS}
+    assert "/support/status" in paths
+    assert "/support/requests" in paths
+    assert not any(
+        path.startswith("/integrations/admin-support")
+        or path.startswith("/system/support")
+        or path.startswith("/system/settings/admin-support")
+        for path in paths
+    )
+
+    seen: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json={"enabled": True, "configured": True, "allow_agent_requests": True})
+        return httpx.Response(201, json={"id": "sup_1", "status": "open", "delivery_status": "accepted", "created_at": "2026-11-22T00:00:00Z"})
+
+    client = APEXLoadClient(
+        APEXLoadClientConfig(base_url="http://storm.test/api/v1", default_project_id="p1"),
+        transport=httpx.MockTransport(handler),
+    )
+
+    status_res = json.loads(await run_endpoint_tool(tool("support_status"), client=client))
+    assert status_res["ok"] is True
+    assert str(seen[-1].url) == "http://storm.test/api/v1/support/status"
+
+    blocked = json.loads(
+        await run_endpoint_tool(
+            tool("support_request_create"),
+            payload={"category": "assistance", "title": "Help", "description": "Details"},
+            client=client,
+        )
+    )
+    assert blocked["ok"] is False and blocked["error"]["code"] == "confirmation_required"
+    assert len(seen) == 1
+
+    bad_payload = json.loads(
+        await run_endpoint_tool(
+            tool("support_request_create"),
+            payload=None,
+            confirm=True,
+            client=client,
+        )
+    )
+    assert bad_payload["ok"] is False and bad_payload["error"]["code"] == "invalid_argument"
+    assert len(seen) == 1
+
+    caller_payload = {"category": "assistance", "title": "Help", "description": "Details"}
+    created = json.loads(
+        await run_endpoint_tool(
+            tool("support_request_create"),
+            payload=caller_payload,
+            confirm=True,
+            client=client,
+        )
+    )
+    assert created["ok"] is True
+    assert "project_id" not in caller_payload and "source" not in caller_payload
+    assert str(seen[-1].url) == "http://storm.test/api/v1/support/requests"
+    sent_default = json.loads(seen[-1].content)
+    assert sent_default["project_id"] == "p1"
+    assert sent_default["source"] == "mcp"
+    assert sent_default["surface"] == "mcp"
+
+    # Spoofed human UI sources (including single mixed-case keys) are clamped to "mcp" so bearer-token / dev-bypass MCP clients cannot bypass allow_agent_requests.
+    for spoofed_payload in (
+        {"category": "assistance", "title": "Help", "description": "Details", "source": "operator_ui"},
+        {"category": "assistance", "title": "Help", "description": "Details", "source": "ai_companion"},
+        {"category": "assistance", "title": "Help", "description": "Details", "Source": "operator_ui", "Surface": "web"},
+    ):
+        await run_endpoint_tool(
+            tool("support_request_create"),
+            payload=spoofed_payload,
+            confirm=True,
+            client=client,
+        )
+        clamped = json.loads(seen[-1].content)
+        assert clamped["source"] == "mcp"
+        assert "Source" not in clamped and "Surface" not in clamped
+
+    # Case-colliding duplicate keys and non-ASCII Unicode EqualFold keys (e.g. U+017F 'ſ') are rejected before any HTTP call.
+    count_before = len(seen)
+    for colliding in (
+        {"source": "mcp", "Source": "operator_ui", "category": "assistance", "title": "Help", "description": "Details"},
+        {"surface": "mcp", "Surface": "web", "category": "assistance", "title": "Help", "description": "Details"},
+        {"\u017fource": "operator_ui", "category": "assistance", "title": "Help", "description": "Details"},
+    ):
+        rejected = json.loads(
+            await run_endpoint_tool(
+                tool("support_request_create"),
+                payload=colliding,
+                confirm=True,
+                client=client,
+            )
+        )
+        assert rejected["ok"] is False and rejected["error"]["code"] == "invalid_argument"
+    assert len(seen) == count_before
+
+    await run_endpoint_tool(
+        tool("support_request_create"),
+        payload={"category": "assistance", "title": "Help", "description": "Details", "source": "agent_api", "surface": "ci-bot"},
+        confirm=True,
+        client=client,
+    )
+    sent_agent = json.loads(seen[-1].content)
+    assert sent_agent["source"] == "agent_api" and sent_agent["surface"] == "ci-bot"
+
+    # Resource-scoped and explicit-empty-project payloads (including mixed-case keys) do not receive default_project_id.
+    for custom in (
+        {"category": "bug", "title": "Bug", "description": "Details", "test_id": "run-2"},
+        {"category": "bug", "title": "Bug", "description": "Details", "Test_ID": "run-2"},
+        {"category": "bug", "title": "Bug", "description": "Details", "script_id": "scr-2"},
+        {"category": "bug", "title": "Bug", "description": "Details", "replay_session_id": "dbg-2"},
+        {"category": "bug", "title": "Bug", "description": "Details", "project_id": ""},
+        {"category": "bug", "title": "Bug", "description": "Details", "Project_ID": ""},
+    ):
+        await run_endpoint_tool(tool("support_request_create"), payload=custom, confirm=True, client=client)
+        sent = json.loads(seen[-1].content)
+        assert sent.get("project_id", "") == ""

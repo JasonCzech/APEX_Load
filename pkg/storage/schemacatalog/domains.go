@@ -123,7 +123,7 @@ var Domains = []Domain{
 		Title:   "Audit, lifecycle & system",
 		Summary: "Audit and activity events point at any resource by resource type and ID, so they carry no foreign keys. Archiving a script or scenario writes an object_archive_states row rather than changing the object's own row; the row counts only while its incarnation matches the object's created_at. Releases and shared data pools archive through their own archived_at column. A deleted run keeps its project in deleted_test_identities, so its ID cannot be reused in another project.",
 		Tables: []string{"audit_events", "object_activity_events", "object_activity_migrations", "object_archive_states",
-			"deleted_test_identities", "app_settings", "schema_migrations", "schema_backfills"},
+			"deleted_test_identities", "admin_support_requests", "app_settings", "schema_migrations", "schema_backfills"},
 	},
 }
 

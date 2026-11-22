@@ -146,7 +146,10 @@ import {
   buildNavigationShortcuts,
   focusCurrentPageSearch,
 } from "./appKeyboardShortcuts";
-import { openDesktopBrowserWithPreview } from "./hooks/apiClient";
+import { clearRecentApiFailures, openDesktopBrowserWithPreview } from "./hooks/apiClient";
+import { clearRecentClientErrors } from "./utils/clientErrorReporting";
+import { useAdminSupport } from "./hooks/AdminSupportContext";
+import { AdminSupportProvider } from "./hooks/AdminSupportRoot";
 import {
   appendProjectTelemetryDiagnostic,
   dashboardSnapshotAudience,
@@ -212,6 +215,12 @@ const SharedAssetsPage = lazy(() => import("./components/SharedAssetsPage"));
 const SettingsPage = lazy(() => import("./components/SettingsPage"));
 const BrowserRecorderControlPanel = lazy(
   () => import("./components/BrowserRecorderControlPanel"),
+);
+const AdminSupportLauncher = lazy(
+  () => import("./components/AdminSupportLauncher"),
+);
+const AdminSupportDialog = lazy(
+  () => import("./components/AdminSupportDialog"),
 );
 
 const getWailsDesktopBridge = getDesktopBridge;
@@ -2134,7 +2143,7 @@ function AppShell({
   const handleSettingsDestinationChange = (
     setting: string,
     control?: string,
-    options?: { preserveDraft?: boolean; replace?: boolean },
+    options?: { preserveDraft?: boolean; replace?: boolean; resourceId?: string | null },
   ) => {
     const section = sharedAssetsSectionForSetting(setting);
     if (section) {
@@ -2158,7 +2167,12 @@ function AppShell({
         ? (preservedReturnTo ?? currentViewHash)
         : preservedReturnTo;
     setGuardedView(
-      { page: targetOwner, setting, ...(nextReturnTo ? { returnTo: nextReturnTo } : {}) },
+      {
+        page: targetOwner,
+        setting,
+        ...(options?.resourceId ? { resourceId: options.resourceId } : {}),
+        ...(nextReturnTo ? { returnTo: nextReturnTo } : {}),
+      },
       () => setSettingsFocusRequest(control ? { destination: setting, control } : null),
       options?.preserveDraft && settingsRouteActive
         ? { retainedGuardIds: ["system-settings"], replace: options.replace }
@@ -3597,12 +3611,21 @@ function AppShell({
     ),
   );
 
+  const appLayoutClassName = [
+    "app-layout",
+    view.page === "tests" ? "has-sticky-footer" : "",
+    (view.page === "scripts" && (scriptsTopbarState?.subView === "edit" || scriptsTopbarState?.subView === "create"))
+      || (view.page === "tests" && scenarioScriptWorkflow)
+      ? "has-parameter-editor"
+      : "",
+  ].filter(Boolean).join(" ");
+
   return (
     <ScopedAppContextProviders
       projectValue={scopedProjectContextValue}
       applicationValue={scopedApplicationContextValue}
     >
-      <div className="app-layout">
+      <div className={appLayoutClassName}>
         <a
           className="app-skip-link"
           href="#app-main"
@@ -4239,8 +4262,43 @@ function AppShell({
             </Suspense>
           </LazyLoadBoundary>
         </main>
+        <Suspense fallback={null}>
+          <AdminSupportLauncher
+            canManageSystem={canManageSystem}
+            isDevUserPreview={isDevUserPreview}
+            currentHash={viewToLocationHash(view)}
+            viewingAdminSupportSetting={view.page === "settings" && view.setting === "admin-support"}
+          />
+        </Suspense>
+        <AdminSupportDialogGate
+          authStatus={authStatus}
+          canManageSystem={canManageSystem && !isDevUserPreview}
+          currentHash={viewToLocationHash(view)}
+          activeProjectId={activeProject?.id}
+          activeProjectName={activeProject?.name}
+          activeTestId={testIdForAppView(view) || undefined}
+          activeScriptId={scriptsTopbarState?.editingId || ("scriptId" in view ? view.scriptId : undefined)}
+        />
       </div>
     </ScopedAppContextProviders>
+  );
+}
+
+function AdminSupportDialogGate(props: {
+  authStatus?: import("./types").DashboardAuthStatus;
+  canManageSystem?: boolean;
+  currentHash?: string;
+  activeProjectId?: string;
+  activeProjectName?: string;
+  activeTestId?: string;
+  activeScriptId?: string;
+}) {
+  const { dialogOpen, activeReplaySessionId } = useAdminSupport();
+  if (!dialogOpen) return null;
+  return (
+    <Suspense fallback={null}>
+      <AdminSupportDialog {...props} activeReplaySessionId={activeReplaySessionId} />
+    </Suspense>
   );
 }
 
@@ -4266,13 +4324,17 @@ function AppContent() {
   const authState = useAuthStatus();
   const auth = authState.status === "ready" ? authState.auth : undefined;
   const hadEntraWorkspace = useRef(false);
+  const hadAuthenticatedWorkspace = useRef(false);
   useLayoutEffect(() => {
     if (auth && (!auth.enabled || auth.authenticated)) {
       hadEntraWorkspace.current = auth.enabled && auth.provider === "entra";
+      hadAuthenticatedWorkspace.current = auth.enabled;
     }
   }, [auth]);
   const entraSessionUnverified = hadEntraWorkspace.current &&
     (authState.status === "error" || Boolean(auth?.enabled && !auth.authenticated));
+  const sessionRecoveryActive = entraSessionUnverified || (hadAuthenticatedWorkspace.current &&
+    (authState.status === "error" || Boolean(auth?.enabled && !auth.authenticated)));
   const workspaceAuth = entraSessionUnverified
     ? { enabled: true, authenticated: false, mode: "oidc", provider: "entra" } as const
     : auth;
@@ -4319,6 +4381,8 @@ function AppContent() {
         onAuthenticationChanged={() => window.location.reload()}
         devPersonaSignedOut={devPersonaSignedOut}
         onDevPersonaLogin={(mode) => {
+          clearRecentClientErrors();
+          clearRecentApiFailures();
           setDevViewMode(mode);
           removeStoredItem("apexload.devPersonaSignedOut");
           setDevPersonaSignedOut(false);
@@ -4327,23 +4391,30 @@ function AppContent() {
         <ProjectProvider authorityKey={entraAccessKey} authorityUnavailable={entraSessionUnverified}>
           <ApplicationProvider>
             <KeyboardShortcutProvider>
-              <TopbarContributionProvider>
-                <NavigationGuardProvider>
-                  <TablePaginationManager />
-                  <AppShell
-                    authStatus={workspaceAuth}
-                    entraAccessKey={entraAccessKey}
-                    entraSessionUnverified={entraSessionUnverified}
-                    desktopHandlerCoordinator={desktopHandlerCoordinator}
-                    onDevPreviewLogout={() => {
-                      // Signed out: notes about data pools a script editor left behind are forgotten.
-                      clearPoolSessionNotes();
-                      writeStoredString("apexload.devPersonaSignedOut", "true");
-                      setDevPersonaSignedOut(true);
-                    }}
-                  />
-                </NavigationGuardProvider>
-              </TopbarContributionProvider>
+              <AdminSupportProvider
+                refreshKey={entraSessionUnverified ? undefined : entraAccessKey}
+                suspended={sessionRecoveryActive}
+              >
+                <TopbarContributionProvider>
+                  <NavigationGuardProvider>
+                    <TablePaginationManager />
+                    <AppShell
+                      authStatus={workspaceAuth}
+                      entraAccessKey={entraAccessKey}
+                      entraSessionUnverified={entraSessionUnverified}
+                      desktopHandlerCoordinator={desktopHandlerCoordinator}
+                      onDevPreviewLogout={() => {
+                        // Signed out: notes about data pools a script editor left behind are forgotten.
+                        clearPoolSessionNotes();
+                        clearRecentClientErrors();
+                        clearRecentApiFailures();
+                        writeStoredString("apexload.devPersonaSignedOut", "true");
+                        setDevPersonaSignedOut(true);
+                      }}
+                    />
+                  </NavigationGuardProvider>
+                </TopbarContributionProvider>
+              </AdminSupportProvider>
             </KeyboardShortcutProvider>
           </ApplicationProvider>
         </ProjectProvider>

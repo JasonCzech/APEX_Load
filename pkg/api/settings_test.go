@@ -1191,6 +1191,7 @@ func TestMergeOmittedSystemSettingsSectionsIsComplete(t *testing.T) {
 	current.Prometheus.Enabled = true
 	current.Grafana.Enabled = true
 	current.PowerBI.Enabled = true
+	current.AdminSupport.Enabled = true
 
 	merged := mergeOmittedSystemSettingsSections(SystemSettings{}, current, []byte(`{}`))
 
@@ -1508,4 +1509,312 @@ func TestAppendTelemetryBudgetDiagnosticSkipsDisabledBudget(t *testing.T) {
 	if len(conditions) != 1 || severity != "warning" {
 		t.Fatalf("active budget did not fire: conditions=%v severity=%s", conditions, severity)
 	}
+}
+
+func TestSystemSettingsNotificationWebhookURLRedactionPersonaMatrix(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 4, Addr: ":8080"})
+	seed := server.runner.GetSystemSettings()
+	slackSecretURL := "https://hooks.slack.com/services/T111/B222/secret-slack-token"
+	teamsSecretURL := "https://outlook.office.com/webhook/1111/IncomingWebhook/secret-teams-token?sig=xyz"
+	seed.Notifications = NotificationsSettings{
+		Webhooks: []NotificationWebhookSettings{
+			{Name: "Slack Alerts", Enabled: true, URL: slackSecretURL, Format: notificationFormatSlack},
+			{Name: "Teams Alerts", Enabled: true, URL: teamsSecretURL, Format: notificationFormatTeams},
+		},
+	}
+	if _, err := server.runner.UpdateSystemSettings(seed); err != nil {
+		t.Fatalf("seed webhooks: %v", err)
+	}
+
+	decodeGet := func(rec *httptest.ResponseRecorder) (SystemSettings, []map[string]any) {
+		t.Helper()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("Cache-Control = %q, want no-store", cc)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("decode GET doc: %v", err)
+		}
+		rawHooks := doc["notifications"].(map[string]any)["webhooks"].([]any)
+		hooks := make([]map[string]any, len(rawHooks))
+		for i, item := range rawHooks {
+			hooks[i] = item.(map[string]any)
+		}
+		var typed SystemSettings
+		if err := json.Unmarshal(rec.Body.Bytes(), &typed); err != nil {
+			t.Fatalf("decode typed GET doc: %v", err)
+		}
+		return typed, hooks
+	}
+
+	assertRedacted := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		_, hooks := decodeGet(rec)
+		body := rec.Body.String()
+		if strings.Contains(body, "secret-slack-token") || strings.Contains(body, "secret-teams-token") || strings.Contains(body, "sig=xyz") {
+			t.Fatalf("redacted response leaked webhook secret: %s", body)
+		}
+		if len(hooks) != 2 {
+			t.Fatalf("hooks count = %d, want 2", len(hooks))
+		}
+		if hooks[0]["url"] != "https://hooks.slack.com/[redacted]" || hooks[0][redactedWebhookURLField] != true {
+			t.Fatalf("slack redacted hook = %#v", hooks[0])
+		}
+		if hooks[1]["url"] != "https://outlook.office.com/[redacted]" || hooks[1][redactedWebhookURLField] != true {
+			t.Fatalf("teams redacted hook = %#v", hooks[1])
+		}
+	}
+
+	assertUnredacted := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		_, hooks := decodeGet(rec)
+		if len(hooks) != 2 {
+			t.Fatalf("hooks count = %d, want 2", len(hooks))
+		}
+		if hooks[0]["url"] != slackSecretURL || hooks[0][redactedWebhookURLField] != nil {
+			t.Fatalf("slack unredacted hook = %#v", hooks[0])
+		}
+		if hooks[1]["url"] != teamsSecretURL || hooks[1][redactedWebhookURLField] != nil {
+			t.Fatalf("teams unredacted hook = %#v", hooks[1])
+		}
+	}
+
+	// Dev bypass mode: no header and Dev View admin see unredacted URLs; Dev View user sees redacted URLs.
+	for _, tc := range []struct {
+		name     string
+		devView  string
+		redacted bool
+	}{
+		{name: "dev default", devView: "", redacted: false},
+		{name: "dev admin", devView: devViewModeAdmin, redacted: false},
+		{name: "dev user preview", devView: devViewModeUser, redacted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil)
+			if tc.devView != "" {
+				req.Header.Set(devViewHeader, tc.devView)
+			}
+			rec := httptest.NewRecorder()
+			server.mux.ServeHTTP(rec, req)
+			if tc.redacted {
+				assertRedacted(t, rec)
+			} else {
+				assertUnredacted(t, rec)
+			}
+		})
+	}
+
+	// Service account authorization check: settings:manage scope required alongside system_admin.
+	t.Run("service account system:read redacted", func(t *testing.T) {
+		req := withAuthenticatedContext(
+			httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil),
+			authResolution{
+				User:           &AuthenticatedUser{Subject: "sa:reader", GlobalRoles: map[string]struct{}{RoleSystemAdmin: {}}},
+				ServiceAccount: &AuthenticatedServiceAccount{ID: "sa-read", Scopes: []string{"system:read"}},
+			},
+		)
+		rec := httptest.NewRecorder()
+		server.handleGetSystemSettings(rec, req)
+		assertRedacted(t, rec)
+	})
+	t.Run("service account settings:manage unredacted", func(t *testing.T) {
+		req := withAuthenticatedContext(
+			httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil),
+			authResolution{
+				User:           &AuthenticatedUser{Subject: "sa:mgr", GlobalRoles: map[string]struct{}{RoleSystemAdmin: {}}},
+				ServiceAccount: &AuthenticatedServiceAccount{ID: "sa-mgr", Scopes: []string{"system:read", "settings:manage"}},
+			},
+		)
+		rec := httptest.NewRecorder()
+		server.handleGetSystemSettings(rec, req)
+		assertUnredacted(t, rec)
+	})
+
+	// Trusted headers mode: system_admin unredacted; viewer/editor/project_admin redacted.
+	enableTrustedHeaderAuth(t, server)
+	for _, tc := range []struct {
+		role     string
+		redacted bool
+	}{
+		{role: RoleSystemAdmin, redacted: false},
+		{role: RoleViewer, redacted: true},
+		{role: RoleEditor, redacted: true},
+		{role: RoleProjectAdmin, redacted: true},
+	} {
+		t.Run("trusted headers "+tc.role, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil)
+			req.Header.Set("X-Auth-Request-User", "user-"+tc.role)
+			req.Header.Set("X-APEXLoad-Roles", tc.role)
+			rec := httptest.NewRecorder()
+			server.mux.ServeHTTP(rec, req)
+			if tc.redacted {
+				assertRedacted(t, rec)
+			} else {
+				assertUnredacted(t, rec)
+			}
+		})
+	}
+
+	// Non-bypass mode with nil user and nil service account fails closed.
+	t.Run("non-bypass direct unauthenticated fails closed", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil)
+		rec := httptest.NewRecorder()
+		server.handleGetSystemSettings(rec, req)
+		assertRedacted(t, rec)
+	})
+
+	// OIDC mode: role-based access in context and contextless writeSystemSettingsResponse fail closed.
+	t.Run("oidc context and helper", func(t *testing.T) {
+		oidcSettings := cloneSystemSettings(server.runner.GetSystemSettings())
+		oidcSettings.Auth.Mode = authModeOIDC
+		if server.requestCanReadUnredactedWebhookURLs(httptest.NewRequest(http.MethodGet, "/", nil).Context(), oidcSettings) {
+			t.Fatal("unauthenticated OIDC context allowed unredacted webhook URLs")
+		}
+		adminCtx := withAuthenticatedContext(
+			httptest.NewRequest(http.MethodGet, "/", nil),
+			authResolution{User: &AuthenticatedUser{Subject: "oidc-admin", GlobalRoles: map[string]struct{}{RoleSystemAdmin: {}}}},
+		).Context()
+		if !server.requestCanReadUnredactedWebhookURLs(adminCtx, oidcSettings) {
+			t.Fatal("OIDC system_admin denied unredacted webhook URLs")
+		}
+		rec := httptest.NewRecorder()
+		writeSystemSettingsResponse(rec, http.StatusOK, oidcSettings)
+		assertRedacted(t, rec)
+	})
+
+	// Local auth mode: admin sees full URLs, user/dev/domainadmin see redacted URLs.
+	t.Run("local auth personas", func(t *testing.T) {
+		localServer, _ := newLocalAuthTestServer(t, false)
+		localSeed := localServer.runner.GetSystemSettings()
+		localSeed.Notifications = seed.Notifications
+		if _, err := localServer.runner.UpdateSystemSettings(localSeed); err != nil {
+			t.Fatalf("seed local server webhooks: %v", err)
+		}
+		for _, tc := range []struct {
+			username string
+			redacted bool
+		}{
+			{username: "admin", redacted: false},
+			{username: "domainadmin", redacted: true},
+			{username: "dev", redacted: true},
+			{username: "user", redacted: true},
+		} {
+			_, cookie := localLogin(t, localServer, tc.username, tc.username)
+			if cookie == nil {
+				t.Fatalf("login failed for %s", tc.username)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil)
+			req.AddCookie(cookie)
+			rec := httptest.NewRecorder()
+			localServer.mux.ServeHTTP(rec, req)
+			if tc.redacted {
+				assertRedacted(t, rec)
+			} else {
+				assertUnredacted(t, rec)
+			}
+		}
+	})
+
+	// PUT rejects masked placeholder URLs and preserves saved URLs.
+	for _, placeholderURL := range []string{
+		"https://hooks.slack.com/[redacted]",
+		"https://hooks.slack.com/%5Bredacted%5D",
+	} {
+		t.Run("PUT rejects placeholder "+placeholderURL, func(t *testing.T) {
+			adminGet := httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil)
+			adminGet.Header.Set("X-Auth-Request-User", "alice")
+			adminGet.Header.Set("X-APEXLoad-Roles", RoleSystemAdmin)
+			adminRec := httptest.NewRecorder()
+			server.mux.ServeHTTP(adminRec, adminGet)
+
+			payload := map[string]any{
+				"notifications": map[string]any{
+					"webhooks": []map[string]any{{
+						"name":         "Slack Alerts",
+						"enabled":      true,
+						"url":          placeholderURL,
+						"url_redacted": true,
+						"format":       notificationFormatSlack,
+					}},
+				},
+			}
+			body, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			putReq := httptest.NewRequest(http.MethodPut, "/api/v1/system/settings", bytes.NewReader(body))
+			putReq.Header.Set("X-Auth-Request-User", "alice")
+			putReq.Header.Set("X-APEXLoad-Roles", RoleSystemAdmin)
+			putReq.Header.Set("If-Match", adminRec.Header().Get("ETag"))
+			putRec := httptest.NewRecorder()
+			server.mux.ServeHTTP(putRec, putReq)
+			if putRec.Code != http.StatusBadRequest {
+				t.Fatalf("PUT status = %d, want 400 body=%s", putRec.Code, putRec.Body.String())
+			}
+			if got := server.runner.GetSystemSettings().Notifications.Webhooks[0].URL; got != slackSecretURL {
+				t.Fatalf("rejected PUT overwrote stored webhook URL: got %q, want %q", got, slackSecretURL)
+			}
+		})
+	}
+
+	// PUT tolerates url_redacted: true when paired with a valid replacement URL.
+	t.Run("PUT accepts url_redacted compatibility flag with real URL", func(t *testing.T) {
+		adminGet := httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil)
+		adminGet.Header.Set("X-Auth-Request-User", "alice")
+		adminGet.Header.Set("X-APEXLoad-Roles", RoleSystemAdmin)
+		adminRec := httptest.NewRecorder()
+		server.mux.ServeHTTP(adminRec, adminGet)
+
+		replacementURL := "https://hooks.slack.com/services/T111/B222/fresh-secret-token"
+		payload := map[string]any{
+			"notifications": map[string]any{
+				"webhooks": []map[string]any{{
+					"name":         "Slack Alerts",
+					"enabled":      true,
+					"url":          replacementURL,
+					"url_redacted": true,
+					"format":       notificationFormatSlack,
+				}},
+			},
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		putReq := httptest.NewRequest(http.MethodPut, "/api/v1/system/settings", bytes.NewReader(body))
+		putReq.Header.Set("X-Auth-Request-User", "alice")
+		putReq.Header.Set("X-APEXLoad-Roles", RoleSystemAdmin)
+		putReq.Header.Set("If-Match", adminRec.Header().Get("ETag"))
+		putRec := httptest.NewRecorder()
+		server.mux.ServeHTTP(putRec, putReq)
+		if putRec.Code != http.StatusOK {
+			t.Fatalf("PUT status = %d, want 200 body=%s", putRec.Code, putRec.Body.String())
+		}
+		if got := server.runner.GetSystemSettings().Notifications.Webhooks[0].URL; got != replacementURL {
+			t.Fatalf("stored webhook URL = %q, want %q", got, replacementURL)
+		}
+	})
+
+	// Production posture: fail closed even if a stale settings snapshot still says dev bypass.
+	t.Run("production posture fails closed on stale dev snapshot", func(t *testing.T) {
+		t.Setenv("APEXLOAD_ENV", "production")
+		staleDev := cloneSystemSettings(server.runner.GetSystemSettings())
+		staleDev.Auth.Mode = authModeDev
+		if server.requestCanReadUnredactedWebhookURLs(httptest.NewRequest(http.MethodGet, "/", nil).Context(), staleDev) {
+			t.Fatal("production posture allowed unredacted webhook URLs for unauthenticated stale dev snapshot")
+		}
+		var nilServer *Server
+		if nilServer.requestCanReadUnredactedWebhookURLs(httptest.NewRequest(http.MethodGet, "/", nil).Context(), staleDev) {
+			t.Fatal("nil server in production posture allowed unredacted webhook URLs")
+		}
+	})
 }

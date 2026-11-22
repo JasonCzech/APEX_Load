@@ -822,14 +822,17 @@ func applyDataPoolImportExportContract(route discoveredRoute, contract *inferred
 	}
 }
 
-// redactedSystemSettingsResponse adds has_api_token dynamically after encoding
-// SystemSettings. Keep that response projection in the generated schema.
+// redactedSystemSettingsResponse adds has_api_token and url_redacted
+// dynamically after encoding SystemSettings. Keep those response projections in
+// the generated schema.
 func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
-	addSystemSettingsWebhookTokenProjectionField(
+	addSystemSettingsWebhookProjectionFields(
 		schema,
 		"True when a write-only Dynatrace API token is stored for this webhook.",
+		"True when the webhook destination URL path and query have been redacted for a caller without system-settings management access.",
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, false)
+	addSystemSettingsAdminSupportProjectionFields(schema, false)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -840,15 +843,17 @@ func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
 	schema.Required = mergeOpenAPIRequiredFields(schema.Required, []string{"revision"})
 }
 
-// addSystemSettingsUpdateCompatibilityFields documents the one response
-// projection accepted by the strict PUT decoder. The value is ignored; it is
-// admitted only so clients can safely echo a GET response.
+// addSystemSettingsUpdateCompatibilityFields documents the response
+// projections accepted by the strict PUT decoder. Their values are ignored;
+// they are admitted only so clients can safely echo a GET response.
 func addSystemSettingsUpdateCompatibilityFields(schema *oasSchema) {
-	addSystemSettingsWebhookTokenProjectionField(
+	addSystemSettingsWebhookProjectionFields(
 		schema,
+		"Response projection accepted and ignored when echoing system settings.",
 		"Response projection accepted and ignored when echoing system settings.",
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, true)
+	addSystemSettingsAdminSupportProjectionFields(schema, true)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -954,7 +959,7 @@ func applyDirectoryMappingContract(route discoveredRoute, contract *inferredRout
 	responses[status] = response
 }
 
-func addSystemSettingsWebhookTokenProjectionField(schema *oasSchema, description string) {
+func addSystemSettingsWebhookProjectionFields(schema *oasSchema, tokenDescription, urlRedactedDescription string) {
 	if schema == nil {
 		return
 	}
@@ -971,7 +976,11 @@ func addSystemSettingsWebhookTokenProjectionField(schema *oasSchema, description
 	}
 	webhooks.Items.Properties[redactedSecretConfiguredField] = oasSchema{
 		Type:        "boolean",
-		Description: description,
+		Description: tokenDescription,
+	}
+	webhooks.Items.Properties[redactedWebhookURLField] = oasSchema{
+		Type:        "boolean",
+		Description: urlRedactedDescription,
 	}
 }
 
@@ -1003,6 +1012,60 @@ func addSystemSettingsAIAgentProjectionFields(schema *oasSchema, compatibilityOn
 		Description: "True when controller key wrapping is available to store write-only AI agent API keys." + suffix,
 	}
 	schema.Properties["ai_agent"] = aiAgent
+}
+
+func addSystemSettingsAdminSupportProjectionFields(schema *oasSchema, compatibilityOnly bool) {
+	if schema == nil {
+		return
+	}
+	adminSupport, ok := schema.Properties["admin_support"]
+	if !ok {
+		return
+	}
+	if adminSupport.Properties == nil {
+		adminSupport.Properties = map[string]oasSchema{}
+	}
+	suffix := ""
+	if compatibilityOnly {
+		suffix = " (Response projection accepted and ignored when echoing system settings.)"
+	}
+	adminSupport.Properties["active_source"] = oasSchema{
+		Type:        "string",
+		Description: "Active Teams Workflows webhook URL source ('stored', 'env', or 'none')." + suffix,
+	}
+	adminSupport.Properties["has_stored_webhook_url"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when an encrypted Teams Workflows webhook URL is stored via pkg/keywrap." + suffix,
+	}
+	adminSupport.Properties["has_env_webhook_url"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when webhook_url_env_var resolves to a valid Teams Workflows webhook URL." + suffix,
+	}
+	adminSupport.Properties["webhook_host"] = oasSchema{
+		Type:        "string",
+		Description: "Scheme and host of the active Teams Workflows webhook URL (blanked for non-admin callers)." + suffix,
+	}
+	adminSupport.Properties["client_secret_source"] = oasSchema{
+		Type:        "string",
+		Description: "Active Microsoft Entra credential source ('stored', 'env', 'workload_identity', or 'none')." + suffix,
+	}
+	adminSupport.Properties["has_stored_client_secret"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when an encrypted Microsoft Entra client secret is stored for the active tenant and client ID." + suffix,
+	}
+	adminSupport.Properties["has_env_client_secret"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when client_secret_env_var resolves to a non-empty environment variable value." + suffix,
+	}
+	adminSupport.Properties["workload_identity_available"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when AZURE_FEDERATED_TOKEN_FILE is mounted for AKS workload identity authentication." + suffix,
+	}
+	adminSupport.Properties["key_storage_available"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when controller key wrapping is available to store write-only credentials." + suffix,
+	}
+	schema.Properties["admin_support"] = adminSupport
 }
 
 // closeStructuredOpenAPISchema mirrors json.Decoder.DisallowUnknownFields for

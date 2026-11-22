@@ -258,6 +258,18 @@ type Server struct {
 	telemetryNotificationCancel       context.CancelFunc
 	telemetryNotificationSlotsOnce    sync.Once
 	telemetryNotificationSlots        chan struct{}
+	adminSupportDeliverySlotsOnce     sync.Once
+	adminSupportDeliverySlots         chan struct{}
+	adminSupportHTTPClient            func(time.Duration) *http.Client
+	adminSupportCredMu                sync.Mutex
+	adminSupportTokenMu               sync.Mutex
+	adminSupportTokens                map[string]adminSupportCachedToken
+	adminSupportIdempMu               sync.Mutex
+	adminSupportIdempotency           map[string]*adminSupportIdempotencyEntry
+	adminSupportReplayProvMu          sync.Mutex
+	adminSupportReplayProvenance      map[string]supportReplayRedactionEntry
+	adminSupportRateMu                sync.Mutex
+	adminSupportRateWindows           map[string]adminSupportRateWindow
 	accessReviewNotifyCancel          context.CancelFunc
 	entraAuthPruneCancel              context.CancelFunc
 	authAudit                         auditThrottle
@@ -1246,6 +1258,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(archiveRetentionAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(powerBIAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(aiAgentAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(adminSupportAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(confluenceAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(recordingProfileAPIRouteCatalog, standardRouteMiddleware)
 

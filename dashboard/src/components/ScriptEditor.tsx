@@ -1,5 +1,6 @@
 import DebugCompletionSummary, { DebugSummaryRecordingDiff, type DebugSummaryTabRequest } from './DebugCompletionSummary'
 import DebugReadOnlyBanner from './DebugReadOnlyBanner'
+import { useAdminSupport } from '../hooks/AdminSupportContext'
 import type { DataGridPaste } from './ux/DataRowGrid'
 import { applyInlineDataCellEdits, hasHeaderRow, isDelimitedDataSource, withInlineDataRows } from './inlineDataCodec'
 import { replayFrameForEvent, type ReplaySourceFrame } from './waterfall/replaySourceFrame'
@@ -1259,6 +1260,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const currentRunRef = useRef<Omit<DebugRunRecord, 'report'> | null>(null)
   const effectiveBrowserReplaySession = nativeReplayStarting ? null : browserReplaySession
   const effectiveReplayReport = nativeReplayStarting ? null : replayReport
+  const { setActiveReplaySessionId: setSupportReplaySessionId } = useAdminSupport()
+  const supportReplaySessionId = activeReplaySessionId || browserReplaySession?.id || nativeReplaySessionId || effectiveReplayReport?.replay_session_id || undefined
+  useEffect(() => {
+    setSupportReplaySessionId(supportReplaySessionId)
+    return () => setSupportReplaySessionId(undefined)
+  }, [setSupportReplaySessionId, supportReplaySessionId])
   const [replayStartRefusal, setReplayStartRefusal] = useState<ReplayStartRefusalRecord | null>(null)
   const replayStartInFlightRef = useRef<object | null>(null)
   const replayStartAttemptRef = useRef<{

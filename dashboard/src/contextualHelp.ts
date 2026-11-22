@@ -17,6 +17,7 @@ const SETTINGS_HELP_BY_ID: Record<string, HelpTarget> = Object.assign(
     'elk-capture': userGuide('elastic-monitoring'),
     github: generalGuide('github'),
     'ai-agent': userGuide('ai-workflows'),
+    'admin-support': adminGuide('administration', 'admin-support-channel'),
     powerbi: userGuide('powerbi'),
   },
 )
