@@ -27,9 +27,9 @@ export type AppView = AppWorkspaceScope & (
   | { page: 'new-test'; scenarioId?: string; prefillStartLocal?: string }
   // The Script builder's steps are routes of one page: the builder (create,
   // with its workflow and Start new category), Recording Studio (record,
-  // with its method) and an unsaved draft (draft, which a reload cannot
-  // restore and so opens the builder).
-  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod }
+  // with its method and optional open session) and an unsaved draft (draft,
+  // which a reload cannot restore and so opens the builder).
+  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod; session?: string }
   | { page: 'swagger'; search?: string; category?: string; method?: string; access?: 'my' }
   | { page: 'recorder-panel'; sessionId: string; folderId?: string }
   | { page: 'test'; testId: string; tab?: TestWorkspaceTabID }
@@ -56,10 +56,10 @@ const NAV_PAGES: NavPage[] = [
 const SCRIPT_MODES = ['list', 'create', 'record', 'draft', 'edit', 'import'] as const
 export type ScriptsBuilderWorkflow = 'existing' | 'start-new' | 'source'
 export type ScriptsBuilderCategory = 'templates' | 'editors' | 'blocks'
-export type ScriptsRecordMethod = 'browser' | 'proxy'
+export type ScriptsRecordMethod = 'browser' | 'proxy' | 'device'
 const SCRIPTS_BUILDER_WORKFLOWS: readonly ScriptsBuilderWorkflow[] = ['existing', 'start-new', 'source']
 const SCRIPTS_BUILDER_CATEGORIES: readonly ScriptsBuilderCategory[] = ['templates', 'editors', 'blocks']
-const SCRIPTS_RECORD_METHODS: readonly ScriptsRecordMethod[] = ['browser', 'proxy']
+const SCRIPTS_RECORD_METHODS: readonly ScriptsRecordMethod[] = ['browser', 'proxy', 'device']
 // The Scripts page's steps, the ones it moves between without remounting,
 // by depth: the library, the Script builder, Recording Studio or an importer
 // (both opened from the builder), and an unsaved draft (which can open from
@@ -341,6 +341,7 @@ export function parseAppViewFromHash(hash: string): AppView {
     const workflow = params.get('workflow')
     const category = params.get('category')
     const method = params.get('method')
+    const session = params.get('session')?.trim() || undefined
     const editScoped = mode === 'edit' && Boolean(scriptId)
     const rawWorkspace = editScoped ? params.get('workspace') : null
     const rawTab = editScoped ? params.get('tab') : null
@@ -351,6 +352,7 @@ export function parseAppViewFromHash(hash: string): AppView {
       ...(mode === 'create' && SCRIPTS_BUILDER_WORKFLOWS.includes(workflow as ScriptsBuilderWorkflow) ? { workflow: workflow as ScriptsBuilderWorkflow } : {}),
       ...(mode === 'create' && (workflow === null || workflow === 'start-new') && SCRIPTS_BUILDER_CATEGORIES.includes(category as ScriptsBuilderCategory) ? { category: category as ScriptsBuilderCategory } : {}),
       ...(mode === 'record' && SCRIPTS_RECORD_METHODS.includes(method as ScriptsRecordMethod) ? { method: method as ScriptsRecordMethod } : {}),
+      ...(mode === 'record' && session ? { session } : {}),
       ...(scriptId ? { scriptId } : {}),
       ...(rawWorkspace === 'author' || rawWorkspace === 'debug' ? { scriptWorkspace: rawWorkspace } : {}),
       ...(normalizedTab ? { scriptTab: normalizedTab } : {}),
@@ -579,6 +581,7 @@ export function viewToLocationHash(view: AppView): string {
     if (view.mode === 'create' && view.workflow) params.set('workflow', view.workflow)
     if (view.mode === 'create' && view.category && (!view.workflow || view.workflow === 'start-new')) params.set('category', view.category)
     if (view.mode === 'record' && view.method) params.set('method', view.method)
+    if (view.mode === 'record' && view.session) params.set('session', view.session)
     if (view.scriptId) params.set('scriptId', view.scriptId)
     if (view.mode === 'edit' && view.scriptId && view.scriptWorkspace) params.set('workspace', view.scriptWorkspace)
     if (view.mode === 'edit' && view.scriptId && view.scriptTab) params.set('tab', view.scriptTab)
@@ -668,6 +671,7 @@ export function scriptsRouteForAuthoringState(
     createWorkflow?: ScriptsBuilderWorkflow | null
     createCategory?: ScriptsBuilderCategory | null
     recordMethod?: ScriptsRecordMethod | null
+    recordSession?: string | null
   },
   scope: AppWorkspaceScope,
   current?: { scriptWorkspace?: 'author' | 'debug'; scriptTab?: string },
@@ -697,7 +701,15 @@ export function scriptsRouteForAuthoringState(
   if (state.importLauncher && isScriptImportLauncher(state.importLauncher)) {
     return { page: 'scripts', mode: 'import', importLauncher: state.importLauncher, ...(state.importMode ? { importMode: state.importMode } : {}), ...scope }
   }
-  if (state.subView === 'recorder') return { page: 'scripts', mode: 'record', ...(state.recordMethod ? { method: state.recordMethod } : {}), ...scope }
+  if (state.subView === 'recorder') {
+    return {
+      page: 'scripts',
+      mode: 'record',
+      ...(state.recordMethod ? { method: state.recordMethod } : {}),
+      ...(state.recordSession ? { session: state.recordSession } : {}),
+      ...scope,
+    }
+  }
   if (state.subView === 'create') return { page: 'scripts', mode: 'draft', ...scope }
   const workflow = state.createWorkflow || undefined
   return {

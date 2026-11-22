@@ -57,4 +57,28 @@ describe('label casing', () => {
     }
     expect(offenders).toEqual([])
   })
+
+  it('keeps ParameterizationReview and recording surfaces in sentence case', () => {
+    const paramReview = sources['./components/ParameterizationReview.tsx'] ?? ''
+    expect(paramReview).toContain('Data parameters')
+    expect(paramReview).toContain('Applied changes')
+    expect(paramReview).toContain("'Apply'} selected")
+    expect(paramReview).toContain("'Reapply'")
+    expect(paramReview).not.toMatch(/Apply Selected|Reapply Selected|Data Parameters|Applied Changes/)
+
+    const recordingSources = [
+      './components/RecordingStudio.tsx',
+      './components/BrowserRecorderControlPanel.tsx',
+      './components/RecordingProfilesCard.tsx',
+      './components/DeviceCapturePanel.tsx',
+      './components/RecordingRightRail.tsx',
+      './components/recordingHelpCatalog.ts',
+    ]
+    for (const file of recordingSources) {
+      const text = sources[file] ?? ''
+      expect(text, file).not.toMatch(/Apply Selected|Reapply Selected|Data Parameters|Applied Changes|Project Secrets/)
+    }
+    expect(sources['./components/RecordingStudio.tsx']).toContain('Data & parameters')
+    expect(sources['./components/RecordingStudio.tsx']).toContain('Project secrets')
+  })
 })

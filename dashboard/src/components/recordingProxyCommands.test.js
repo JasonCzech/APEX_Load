@@ -14,8 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  MASKED_PROXY_PASSWORD_PREVIEW,
   buildMacOSRestoreProxyCommand,
   buildMacOSStartProxyCommand,
+  buildMacOSStartProxyCommandPreview,
+  buildWindowsStartProxyCommand,
 } from "./recordingProxyCommands";
 
 const itOnMacOS = process.platform === "darwin" ? it : it.skip;
@@ -903,4 +906,51 @@ describe("recording proxy command execution", () => {
       execFileSync("bash", ["-c", command], { env: environment });
     },
   );
+
+  it("masks PROXY_PASSWORD in macOS start script previews and never embeds proxy credentials in Windows start scripts (C17)", () => {
+    const rawSecret = "super-secret-per-launch-token";
+    const runnable = buildMacOSStartProxyCommand(
+      "8081",
+      "Wi-Fi",
+      "localhost",
+      rawSecret,
+    );
+    expect(runnable).toContain(`PROXY_PASSWORD='${rawSecret}'`);
+
+    const previewFromFlag = buildMacOSStartProxyCommandPreview(
+      "8081",
+      "Wi-Fi",
+      "localhost",
+      true,
+    );
+    expect(previewFromFlag).toContain(
+      `PROXY_PASSWORD='${MASKED_PROXY_PASSWORD_PREVIEW}'`,
+    );
+    expect(previewFromFlag).toContain(`on "$PROXY_USER" "$PROXY_PASSWORD"`);
+    expect(previewFromFlag).not.toContain(rawSecret);
+
+    const previewFromSecret = buildMacOSStartProxyCommandPreview(
+      "8081",
+      "Wi-Fi",
+      "localhost",
+      rawSecret,
+    );
+    expect(previewFromSecret).toBe(previewFromFlag);
+    expect(previewFromSecret).not.toContain(rawSecret);
+
+    const previewUnauthenticated = buildMacOSStartProxyCommandPreview(
+      "8081",
+      "Wi-Fi",
+      "localhost",
+      false,
+    );
+    expect(previewUnauthenticated).toContain(`PROXY_PASSWORD=''`);
+    expect(previewUnauthenticated).not.toContain(
+      `on "$PROXY_USER" "$PROXY_PASSWORD"`,
+    );
+
+    const windowsStart = buildWindowsStartProxyCommand("8081", "localhost");
+    expect(windowsStart).not.toContain("PROXY_PASSWORD");
+    expect(windowsStart).not.toContain(rawSecret);
+  });
 });

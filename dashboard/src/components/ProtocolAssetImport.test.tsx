@@ -1036,7 +1036,7 @@ describe('ProtocolAssetImport', () => {
     await flushPromises()
 
     const applyParameterization = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find(button => button.textContent?.includes('Apply Selected'))
+      .find(button => button.textContent?.includes('Apply selected'))
     expect(applyParameterization).toBeDefined()
     await act(async () => applyParameterization?.click())
     await flushPromises()
@@ -3420,7 +3420,7 @@ describe('ProtocolAssetImport', () => {
       .find(button => button.textContent?.includes('Save Selected Script'))!
     const saveAll = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.includes('Save All 2 Scripts'))!
-    const applyParameterization = container.querySelector<HTMLButtonElement>('.paramize-review button.btn-primary')!
+    const applyParameterization = container.querySelector<HTMLButtonElement>('.paramize-review-header button')!
     expect(saveSelected.disabled).toBe(true)
     expect(saveAll.disabled).toBe(true)
     expect(applyParameterization.disabled).toBe(true)
@@ -3616,7 +3616,7 @@ describe('ProtocolAssetImport', () => {
     })
     await flushPromises()
 
-    const apply = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Apply Selected'))!
+    const apply = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Apply selected'))!
     act(() => apply.click())
     await flushPromises()
     const pendingSaveAll = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Save All 2 Scripts'))!
@@ -4479,7 +4479,7 @@ describe('ProtocolAssetImport', () => {
 
     await completeReplay()
     const applyParameterization = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find(button => button.textContent?.includes('Apply Selected'))!
+      .find(button => button.textContent?.includes('Apply selected'))!
     await act(async () => applyParameterization.click())
     await flushPromises()
     expect(apiMock.applyImportParameterization).toHaveBeenCalled()
@@ -5830,7 +5830,7 @@ describe('ProtocolAssetImport', () => {
       let settle!: (value: unknown) => void
       apiMock.excludeImportDraftActions.mockImplementationOnce(() => new Promise(resolve => { settle = resolve }))
       await inspect()
-      const applySelected = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Apply Selected'))!
+      const applySelected = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Apply selected'))!
       expect(applySelected().disabled).toBe(false)
       await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Exclude action from draft')!.click() })
       expect(applySelected().disabled).toBe(true)

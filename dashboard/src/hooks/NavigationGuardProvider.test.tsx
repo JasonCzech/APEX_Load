@@ -586,6 +586,53 @@ describe('NavigationGuardProvider', () => {
     expect(proceed).toHaveBeenCalledTimes(1)
   })
 
+  it('waits until UnsavedChangesModal has unmounted from the DOM when afterPromptClose is called inside proceed', async () => {
+    let runnerApi!: ReturnType<typeof useNavigationGuardRunner>
+    const snapshots: Array<{ stage: string; modalMounted: boolean }> = []
+    const guard = makeGuard({ id: 'proceed-after-close-guard', label: 'Recording review', dirty: true })
+
+    function ProceedProbe() {
+      runnerApi = useNavigationGuardRunner()
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            runnerApi.runGuarded(() => {
+              snapshots.push({
+                stage: 'during-proceed',
+                modalMounted: document.body.querySelector('.unsaved-changes-modal') !== null,
+              })
+              runnerApi.afterPromptClose?.(() => {
+                snapshots.push({
+                  stage: 'afterPromptClose',
+                  modalMounted: document.body.querySelector('.unsaved-changes-modal') !== null,
+                })
+              })
+            })
+          }}
+        >
+          Leave guarded page
+        </button>
+      )
+    }
+
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <ProceedProbe />
+        <Publisher guard={guard} dirty />
+      </NavigationGuardProvider>,
+    ))
+
+    await click('Leave guarded page')
+    expect(document.body.querySelector('.unsaved-changes-modal')).not.toBeNull()
+
+    await click('Discard changes')
+    expect(snapshots).toEqual([
+      { stage: 'during-proceed', modalMounted: true },
+      { stage: 'afterPromptClose', modalMounted: false },
+    ])
+  })
+
   function installDesktopShell() {
     const listeners = new Map<string, (...data: unknown[]) => void>()
     const confirmClose = vi.fn().mockResolvedValue(undefined)

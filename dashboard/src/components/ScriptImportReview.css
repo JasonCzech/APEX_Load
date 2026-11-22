@@ -764,3 +764,13 @@
   .script-import-review-compact .script-import-review-actions { grid-column: 1; grid-row: auto; }
   .script-import-review-compact .script-import-review-actions { justify-content: flex-start; }
 }
+
+.import-review-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
+.import-review-toolbar > label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-primary); min-width: 0; }
+.import-review-toolbar > label:has(input[type=search]) { flex: 1 1 260px; max-width: 600px; }
+.import-review-toolbar input[type=search], .import-review-toolbar select { min-height: 40px; width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; color: var(--text-primary); background: var(--bg-primary); font: inherit; }
+.import-review-toolbar > label:has(input[type=checkbox]) { flex-direction: row; align-items: center; min-height: 40px; }
+@media (max-width: 760px) {
+  .import-review-toolbar > label { flex: 1 1 180px; }
+  .import-review-toolbar > label:has(input[type=search]) { max-width: none; }
+}

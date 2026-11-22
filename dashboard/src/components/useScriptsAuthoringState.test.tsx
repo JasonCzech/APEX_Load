@@ -586,6 +586,16 @@ describe('useScriptsAuthoringState', () => {
     expect(readTestId('authoring-notice')).toBe('network down')
   })
 
+  it('preserves RECORDING_STUDIO_RETURN_TARGET metadata across draft save and edit until returning or opening library', async () => {
+    const { RECORDING_STUDIO_RETURN_TARGET } = await import('./useScriptsAuthoringState')
+    expect(RECORDING_STUDIO_RETURN_TARGET).toEqual({
+      subView: 'recorder',
+      label: 'Back to recording review',
+      description: 'Return to the recording review without losing captured items, secrets, or verification.',
+      retainedGuardIds: ['RecordingStudio', 'BrowserRecorderControlPanel', 'DeviceCapturePanel', 'recording-profiles'],
+    })
+  })
+
   it('preserves an imperative handleEdit transition across echoed initialEditId updates without duplicate fetches', async () => {
     const script2 = deferred<{ script: { id: string; name: string; protocol: string } }>()
     const api = {

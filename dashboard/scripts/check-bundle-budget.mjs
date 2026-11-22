@@ -351,6 +351,7 @@ const mib = (value) => value * 1024 * 1024
 // stay inside their existing guards. Recalibrate only the aggregate CSS ceiling
 // to 1190 KiB raw / 221 KiB gzip (~1.16% headroom).
 //
+//
 // 2026-11-21 Scripts UX (feat/scripts-ux stacked PRs after origin/main #407 and
 // #419-#423): measured totals are 11.22 MiB raw / 3.27 MiB gzip JS and CSS
 // 1.15 MiB raw / 218.83 KiB gzip (Initial shell 206.23 KiB <= 208.00 KiB,
@@ -372,13 +373,24 @@ const mib = (value) => value * 1024 * 1024
 // <= 520 KiB), and all per-asset JS/CSS ceilings stay unchanged. Move Initial
 // shell to 212 KiB gzip and aggregate totals to 11.45 MiB raw / 3.34 MiB gzip
 // JS and 1204 KiB raw / 224 KiB gzip CSS (~1.4% headroom).
+//
+// 2026-11-22 Recording UX (Slices 1-6 merged with origin/main cc70a48d4 on
+// feat/recording-ux): deferred RecordingStudio, RecordingReviewWorkspace,
+// BrowserRecorderControlPanel, DeviceCapturePanel, RecordingProfilesCard, and
+// lazy RecordingRightRail UI alongside origin/main AdminSupport, Scripts UX,
+// and Entra chunks measures 11.48 MiB raw / 3.34 MiB gzip JS and 1.17 MiB raw
+// (1194.18 KiB) / 222.58 KiB gzip CSS while keeping Initial shell (209.21 KiB
+// <= 212.00 KiB), Scripts route (199.07 KiB <= 238.00 KiB), Test execution route
+// (487.52 KiB <= 520.00 KiB), per-asset JS/CSS, and aggregate CSS limits
+// unchanged. Recalibrate aggregate JS totals to 11.60 MiB raw / 3.38 MiB gzip
+// (~1.1–1.2% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.45),
-    maxTotalGzipBytes: mib(3.34),
+    maxTotalBytes: mib(11.60),
+    maxTotalGzipBytes: mib(3.38),
   }),
   '.css': Object.freeze({
     label: 'CSS',

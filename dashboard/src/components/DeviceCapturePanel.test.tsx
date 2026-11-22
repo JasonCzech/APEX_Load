@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DeviceCapture } from '../hooks/api/deviceCaptureApi'
 import DeviceCapturePanel from './DeviceCapturePanel'
 import { ApiError } from '../hooks/apiClient'
+import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -24,7 +26,7 @@ const agent = vi.hoisted(() => ({
 }))
 
 vi.mock('../hooks/api/deviceCaptureApi', () => ({
-  deviceCaptureApi: () => agent,
+  deviceCaptureApi: () => ({ ...agent }),
   attestDeviceCaptureImport: (...args: unknown[]) => agent.attest(...args),
 }))
 
@@ -156,6 +158,10 @@ describe('DeviceCapturePanel', () => {
       : 'folder not found', rejection === 'expired' ? 409 : 404))
     await act(async () => button('Save to script library').click())
     const originalId = commit.mock.calls[0][0].operation_id
+    const staleNotice = container.querySelector<HTMLElement>('[data-testid="device-capture-stale"]')
+    expect(staleNotice).not.toBeNull()
+    expect(staleNotice!.textContent).toBe('This draft cannot be saved as-is. Run Convert to script again before saving.')
+    expect(staleNotice!.textContent).not.toContain('Conversion options changed.')
     expect(button('Save to script library').disabled).toBe(true)
     expect(button('Convert to script').disabled).toBe(false)
     await act(async () => button('Convert to script').click())
@@ -188,7 +194,13 @@ describe('DeviceCapturePanel', () => {
 
     await act(async () => button('Start device capture').click())
     expect(agent.start).toHaveBeenCalledWith({ name: 'Device capture', address: '192.168.1.20', include_hosts: [] })
+    expect(container.textContent).not.toContain('abcd-efgh-jkmn-pqrs')
+    expect(container.querySelector('[data-testid="device-capture-password"]')?.textContent).toContain('••••••••')
+    expect(button('Show password').getAttribute('aria-pressed')).toBe('false')
+    expect(container.querySelector('[data-testid="device-capture-android-note"]')?.textContent).toContain('network_security_config')
+    await act(async () => button('Show password').click())
     expect(container.textContent).toContain('abcd-efgh-jkmn-pqrs')
+    expect(button('Hide password').getAttribute('aria-pressed')).toBe('true')
     expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:qr')
     expect(container.querySelector('[data-testid="device-capture-count"]')?.textContent)
       .toBe('3 requests recorded from the device (latest: acme.my.salesforce.com); 2 left out by the host filter (latest: apple.com)')
@@ -206,7 +218,11 @@ describe('DeviceCapturePanel', () => {
 
     agent.previewConversion.mockResolvedValue({ scripts: [script], warnings: ['The Salesforce sign-in runs in init (13 steps)'] })
     await act(async () => button('Convert to script').click())
-    expect(agent.previewConversion).toHaveBeenCalledWith('cap-1', 'iPad')
+    expect(agent.previewConversion).toHaveBeenCalledWith('cap-1', {
+      name: 'iPad',
+      parameterize: false,
+      http_version_mode: 'upgrade',
+    })
     expect(container.querySelector('[data-testid="device-capture-review"]')?.textContent).toContain('/services/data/v66.0/limits')
 
     // A save whose response is lost is retried with the same batch id.
@@ -281,6 +297,12 @@ describe('DeviceCapturePanel', () => {
       ],
     })
     await act(async () => button('Convert to script').click())
+    const credentialsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes('Credentials'))!
+    await act(async () => credentialsTab.click())
+    expect(credentialsTab.getAttribute('aria-selected')).toBe('true')
+    const credsPanel = document.getElementById(credentialsTab.getAttribute('aria-controls')!)
+    expect(credsPanel?.hidden).toBe(false)
     expect(container.querySelector('[data-testid="device-capture-credentials"]')?.textContent)
       .toContain('3 recorded credentials as recorded (Authorization request header, Request body)')
   })
@@ -312,6 +334,12 @@ describe('DeviceCapturePanel', () => {
       ],
     })
     await act(async () => button('Convert to script').click())
+    const credentialsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes('Credentials'))!
+    await act(async () => credentialsTab.click())
+    expect(credentialsTab.getAttribute('aria-selected')).toBe('true')
+    const credsPanel = document.getElementById(credentialsTab.getAttribute('aria-controls')!)
+    expect(credsPanel?.hidden).toBe(false)
     const credentialNotice = container.querySelector('[data-testid="device-capture-credentials"]')?.textContent || ''
     expect(credentialNotice).toContain('The script replaced 2 recorded credentials with project secret placeholders (Authorization request header, Request body)')
     expect(credentialNotice).not.toContain('keeps 2 recorded credentials as recorded')
@@ -335,5 +363,452 @@ describe('DeviceCapturePanel', () => {
     expect(agent.start).toHaveBeenLastCalledWith(expect.objectContaining({
       recording_profile: { id: 'strict-mobile', name: 'Strict mobile', scrub_sensitive: false },
     }))
+  })
+
+  it('guards unsaved converted device capture drafts and pending saves until saved', async () => {
+    const leave = vi.fn()
+    function LeaveButton() {
+      const runner = useNavigationGuardRunner()
+      return <button type="button" onClick={() => runner.runGuarded(leave)}>Leave capture</button>
+    }
+    const commit = vi.fn()
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture({ status: 'stopped' }) })
+    agent.previewConversion.mockResolvedValue({ scripts: [script] })
+    agent.attest.mockImplementation(async () => ({
+      scripts: [{ ...script, project_id: 'p1', metadata: { import: { preserved: { server_import_attestation_v1: 'token-1' } } } }],
+    }))
+
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <LeaveButton />
+        <DeviceCapturePanel connection={connection} projectId="p1" folderId="f1" commitGenericImportBatch={commit} />
+      </NavigationGuardProvider>,
+    ))
+
+    // Before converting, navigation is unblocked.
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(1)
+
+    // Converting marks DeviceCapturePanel dirty and blocks navigation.
+    await act(async () => button('Convert to script').click())
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('Device capture review has work that is not saved yet')
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Keep editing')!.click()
+    })
+
+    // A lost save response leaves pendingSave non-null, so navigation stays guarded.
+    commit.mockRejectedValueOnce(new Error('response lost'))
+    await act(async () => button('Save to script library').click())
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('Device capture review has work that is not saved yet')
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Keep editing')!.click()
+    })
+
+    // Completing the save clears the guard.
+    commit.mockResolvedValueOnce({ scripts: [{ id: 'stored', name: 'iPad' }], count: 1 })
+    await act(async () => button('Save to script library').click())
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(2)
+
+    // Converting again and choosing "Discard changes" on a non-unmounting action genuinely clears the unsaved review.
+    await act(async () => button('Convert to script').click())
+    expect(container.querySelector('[data-testid="device-capture-review"]')).not.toBeNull()
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(3)
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(4)
+  })
+
+  it('ignores in-flight convert() and save() settlements after Discard changes without resurrecting state or surfacing stale errors', async () => {
+    const leave = vi.fn()
+    const onImported = vi.fn()
+    function LeaveButton() {
+      const runner = useNavigationGuardRunner()
+      return <button type="button" onClick={() => runner.runGuarded(leave)}>Leave capture</button>
+    }
+    const commit = vi.fn()
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture({ status: 'stopped' }) })
+    agent.previewConversion.mockResolvedValueOnce({ scripts: [script] })
+    agent.attest.mockImplementation(async () => ({
+      scripts: [{ ...script, project_id: 'p1', metadata: { import: { preserved: { server_import_attestation_v1: 'token-1' } } } }],
+    }))
+
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <LeaveButton />
+        <DeviceCapturePanel connection={connection} projectId="p1" folderId="f1" commitGenericImportBatch={commit} onImported={onImported} />
+      </NavigationGuardProvider>,
+    ))
+
+    // 1) Seed an unsaved preview, then start a new convert() in flight and Discard changes before it settles!
+    await act(async () => button('Convert to script').click())
+    expect(container.querySelector('[data-testid="device-capture-review"]')).not.toBeNull()
+
+    let rejectInFlightConvert!: (reason?: unknown) => void
+    agent.previewConversion.mockImplementationOnce(() => new Promise((_yes, no) => { rejectInFlightConvert = no }))
+    await act(async () => { button('Convert to script').click() })
+    await act(async () => button('Leave capture').click())
+    expect(leave).not.toHaveBeenCalled()
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+
+    await act(async () => { rejectInFlightConvert(new Error('stale convert failed')) })
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+
+    // Also test a late-resolving convert() after Discard changes:
+    agent.previewConversion.mockResolvedValueOnce({ scripts: [script] })
+    await act(async () => button('Convert to script').click())
+    let resolveInFlightConvert!: (value: unknown) => void
+    agent.previewConversion.mockImplementationOnce(() => new Promise(yes => { resolveInFlightConvert = yes }))
+    await act(async () => { button('Convert to script').click() })
+    await act(async () => button('Leave capture').click())
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(2)
+    await act(async () => { resolveInFlightConvert({ scripts: [script] }) })
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+
+    // 2) Convert again, start save() in flight, and Discard changes before commitGenericImportBatch settles!
+    agent.previewConversion.mockResolvedValueOnce({ scripts: [script] })
+    await act(async () => button('Convert to script').click())
+
+    let rejectInFlightSave!: (reason?: unknown) => void
+    commit.mockImplementationOnce(() => new Promise((_yes, no) => { rejectInFlightSave = no }))
+    await act(async () => { button('Save to script library').click() })
+    await act(async () => button('Leave capture').click())
+    expect(leave).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(3)
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+
+    // Late save rejection must NOT resurrect pendingSave or surface a stale error alert
+    await act(async () => { rejectInFlightSave(new Error('stale save timeout')) })
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.textContent).not.toContain('previous save has not been confirmed')
+    expect(onImported).not.toHaveBeenCalled()
+
+    // A late save resolution after Discard changes publishes durable scripts with stayInImportReview: true
+    // while keeping the discarded review UI closed and clean
+    agent.previewConversion.mockResolvedValueOnce({ scripts: [script] })
+    await act(async () => button('Convert to script').click())
+    let resolveInFlightSave!: (value: unknown) => void
+    commit.mockImplementationOnce(() => new Promise(yes => { resolveInFlightSave = yes }))
+    await act(async () => { button('Save to script library').click() })
+    await act(async () => button('Leave capture').click())
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')!.click()
+    })
+    expect(leave).toHaveBeenCalledTimes(4)
+    await act(async () => { resolveInFlightSave({ scripts: [{ id: 'stored', name: 'iPad' }], count: 1, warnings: ['Pool relink needed'] }) })
+    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({
+      stayInImportReview: true,
+      scripts: [{ id: 'stored', name: 'iPad' }],
+      warnings: ['Pool relink needed'],
+    }))
+    expect(container.querySelector('[data-testid="device-capture-review"]')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('announces device counts in a polite status region only when counts or hosts change across 2s polls (R-19)', async () => {
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture() })
+    await act(async () => root.render(
+      <DeviceCapturePanel connection={connection} projectId="p1" commitGenericImportBatch={vi.fn()} />,
+    ))
+
+    const liveStatus = container.querySelector('[data-testid="device-capture-live-status"]')!
+    expect(liveStatus.getAttribute('role')).toBe('status')
+    expect(liveStatus.getAttribute('aria-live')).toBe('polite')
+    expect(liveStatus.getAttribute('aria-atomic')).toBe('true')
+    expect(liveStatus.textContent).toBe(
+      '3 requests recorded from the device (latest: acme.my.salesforce.com); 2 left out by the host filter (latest: apple.com)',
+    )
+    expect(container.querySelector('[data-testid="device-capture-count"]')?.getAttribute('role')).toBeNull()
+
+    const mutations: MutationRecord[] = []
+    const observer = new MutationObserver(records => {
+      mutations.push(...records)
+    })
+    observer.observe(liveStatus, { childList: true, characterData: true, subtree: true })
+
+    try {
+      // Unchanged counts/hosts across repeated 2s polls (even with a new object/open_transactions) emit zero mutations
+      agent.getState.mockResolvedValue({
+        interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+        capture: capture({ open_transactions: ['Login'] }),
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(mutations).toHaveLength(0)
+
+      // Changing request_count emits a live-region update once
+      agent.getState.mockResolvedValue({
+        interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+        capture: capture({ request_count: 5, last_host: 'checkout.example.com' }),
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(mutations.length).toBeGreaterThan(0)
+      expect(liveStatus.textContent).toBe(
+        '5 requests recorded from the device (latest: checkout.example.com); 2 left out by the host filter (latest: apple.com)',
+      )
+    } finally {
+      observer.disconnect()
+    }
+  })
+
+  it('masks device password by default, copies raw secret when hidden, toggles reveal, and resets on session/password/stop change', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture() })
+    await act(async () => root.render(
+      <DeviceCapturePanel connection={connection} projectId="p1" commitGenericImportBatch={vi.fn()} />,
+    ))
+
+    // Hidden by default, Copy still copies raw password
+    expect(container.textContent).not.toContain('abcd-efgh-jkmn-pqrs')
+    expect(container.querySelector('[data-testid="device-capture-password"]')?.textContent).toContain('••••••••')
+    expect(button('Show password').getAttribute('aria-pressed')).toBe('false')
+    await act(async () => button('Copy').click())
+    expect(writeText).toHaveBeenCalledWith('abcd-efgh-jkmn-pqrs')
+
+    // Reveal stays open across same-session count polls
+    await act(async () => button('Show password').click())
+    expect(container.textContent).toContain('abcd-efgh-jkmn-pqrs')
+    expect(button('Hide password').getAttribute('aria-pressed')).toBe('true')
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture({ request_count: 6 }) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(container.textContent).toContain('abcd-efgh-jkmn-pqrs')
+
+    // Password change resets reveal to hidden
+    agent.getState.mockResolvedValue({
+      interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+      capture: capture({ session_id: 'cap-2', password: 'next-device-secret' }),
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(container.textContent).not.toContain('next-device-secret')
+    expect(button('Show password').getAttribute('aria-pressed')).toBe('false')
+
+    // Reveal again, then stop + restart resets reveal
+    await act(async () => button('Show password').click())
+    expect(container.textContent).toContain('next-device-secret')
+    agent.stop.mockResolvedValue({ capture: capture({ session_id: 'cap-2', status: 'stopped', password: '' }) })
+    await act(async () => button('Stop capture').click())
+    agent.start.mockResolvedValue({ capture: capture({ session_id: 'cap-3', password: 'third-device-secret' }) })
+    await act(async () => button('Start device capture').click())
+    expect(container.textContent).not.toContain('third-device-secret')
+    expect(button('Show password').getAttribute('aria-pressed')).toBe('false')
+
+    // Empty password omits Password row, Show password, and Copy controls
+    agent.getState.mockResolvedValue({
+      interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+      capture: capture({ session_id: 'cap-4', password: '' }),
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(container.querySelector('[data-testid="device-capture-password"]')).toBeNull()
+    expect(button('Show password')).toBeUndefined()
+    expect(button('Copy')).toBeUndefined()
+  })
+
+  it('reports capture stages and rechecks preview expiry when unhidden (hidden true -> false)', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse('2026-11-22T12:00:00Z'))
+    const onStageChange = vi.fn()
+    try {
+      agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: capture({ status: 'stopped' }) })
+      agent.previewConversion.mockResolvedValue({
+        scripts: [script],
+        warnings: [],
+        import_draft_expires_at: '2026-11-22T12:05:00Z',
+      })
+
+      await act(async () => root.render(
+        <DeviceCapturePanel connection={connection} projectId="p1" hidden={false} onStageChange={onStageChange} commitGenericImportBatch={vi.fn()} />,
+      ))
+      expect(onStageChange).toHaveBeenLastCalledWith('review')
+
+      await act(async () => button('Convert to script').click())
+      expect(button('Save to script library').disabled).toBe(false)
+
+      // Hide while returning from ScriptEditor and advance past draft expiry.
+      await act(async () => root.render(
+        <DeviceCapturePanel connection={connection} projectId="p1" hidden={true} onStageChange={onStageChange} commitGenericImportBatch={vi.fn()} />,
+      ))
+      expect(container.querySelector<HTMLElement>('[data-testid="device-capture-panel"]')!.hidden).toBe(true)
+
+      vi.setSystemTime(Date.parse('2026-11-22T12:06:00Z'))
+      await act(async () => root.render(
+        <DeviceCapturePanel connection={connection} projectId="p1" hidden={false} onStageChange={onStageChange} commitGenericImportBatch={vi.fn()} />,
+      ))
+      expect(container.querySelector<HTMLElement>('[data-testid="device-capture-panel"]')!.hidden).toBe(false)
+      expect(button('Save to script library').disabled).toBe(true)
+      expect(container.querySelector('.rec-review-header [role="alert"]')?.textContent).toContain(
+        'This converted script draft has expired. Run Convert to script again before saving.',
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('threads HTTPVersionModeField and Parameterize inputs, marks stale conversion on option change, surfaces correlation badges, and renders stale notice above active tabs', async () => {
+    const commit = vi.fn().mockResolvedValue({ scripts: [{ id: 's-opt', name: 'iPad' }], count: 1 })
+    agent.getState.mockResolvedValue({
+      interfaces: [{ name: 'en0', address: '192.168.1.20' }],
+      capture: capture({ status: 'stopped', request_count: 3 }),
+    })
+    agent.previewConversion
+      .mockResolvedValueOnce({
+        scripts: [script],
+        warnings: ['Check correlation before running'],
+        correlations: [
+          { name: 'csrf_token', found_in_seq: 1, used_in_seqs: [2], pre_applied: true },
+          { name: 'order_id', found_in_seq: 2, used_in_seqs: [3], review_action: 'manual_review_required' },
+        ],
+        secret_binding_requirements: [{
+          id: 'dev-sec-1',
+          kind: 'bearer_token',
+          path: '/actions/0/headers/Authorization',
+          label: 'Device bearer token',
+          suggested_name: 'DEVICE_TOKEN',
+          required: true,
+        }],
+      })
+      .mockResolvedValueOnce({
+        scripts: [{ ...script, actions: [...script.actions] }],
+        warnings: [],
+        correlations: [],
+        secret_binding_requirements: [],
+      })
+
+    await act(async () => root.render(
+      <DeviceCapturePanel connection={connection} projectId="p1" hidden={false} commitGenericImportBatch={commit} />,
+    ))
+
+    const httpSelect = container.querySelector<HTMLSelectElement>('select[aria-labelledby]')!
+    expect(httpSelect).not.toBeNull()
+    const paramCheckbox = Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(l => l.textContent?.includes('Parameterize inputs'))!
+      .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+      setter.call(httpSelect, 'exact')
+      httpSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      paramCheckbox.click()
+    })
+
+    await act(async () => button('Convert to script').click())
+    expect(agent.previewConversion).toHaveBeenNthCalledWith(1, 'cap-1', {
+      name: 'iPad',
+      parameterize: true,
+      http_version_mode: 'exact',
+    })
+
+    // Credentials tab surfaces detected credential count badge and kept-secret guidance without leaving stale state.
+    const tabByLabel = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(t => t.textContent?.includes(label))!
+    const credentialsTab = tabByLabel('Credentials')
+    expect(credentialsTab.textContent).toContain('1')
+    await act(async () => credentialsTab.click())
+    expect(credentialsTab.getAttribute('aria-selected')).toBe('true')
+    const credentialsPanel = document.getElementById(credentialsTab.getAttribute('aria-controls')!)
+    expect(credentialsPanel).not.toBeNull()
+    expect(credentialsPanel!.hidden).toBe(false)
+    expect(credentialsPanel!.querySelector('[data-testid="device-capture-credentials"]')?.textContent).toContain('Device bearer token')
+
+    // Click Data & parameters tab first and assert server pre_applied and manual_review_required correlation badges visibly.
+    const dataTab = tabByLabel('Data & parameters')
+    await act(async () => dataTab.click())
+    expect(dataTab.getAttribute('aria-selected')).toBe('true')
+    const dataPanel = document.getElementById(dataTab.getAttribute('aria-controls')!)
+    expect(dataPanel).not.toBeNull()
+    expect(dataPanel!.hidden).toBe(false)
+    const dataText = dataPanel!.querySelector('.rec-correlations')?.textContent || ''
+    expect(dataText).toContain('Auto-applied')
+    expect(dataText).toContain('Manual review required')
+
+    // Diagnostics tab surfaces preview warnings count and details.
+    const diagnosticsTab = tabByLabel('Diagnostics')
+    await act(async () => diagnosticsTab.click())
+    expect(diagnosticsTab.getAttribute('aria-selected')).toBe('true')
+    const diagnosticsPanel = document.getElementById(diagnosticsTab.getAttribute('aria-controls')!)
+    expect(diagnosticsPanel).not.toBeNull()
+    expect(diagnosticsPanel!.hidden).toBe(false)
+    expect(diagnosticsPanel!.textContent).toContain('Check correlation before running')
+
+    // Changing option when preview already exists marks conversion stale inside the header (outside [hidden] panels) even when Diagnostics tab is active.
+    await act(async () => {
+      paramCheckbox.click()
+    })
+    const staleNotice = container.querySelector<HTMLElement>('[data-testid="device-capture-stale"]')
+    expect(staleNotice).not.toBeNull()
+    expect(staleNotice!.closest('[hidden]')).toBeNull()
+    expect(staleNotice!.textContent).toContain('Conversion options changed. Run Convert to script again before saving.')
+    expect(button('Convert to script').className).toContain('btn-primary')
+    expect(button('Save to script library').disabled).toBe(true)
+    await act(async () => button('Convert to script').click())
+    expect(agent.previewConversion).toHaveBeenNthCalledWith(2, 'cap-1', {
+      name: 'iPad',
+      parameterize: false,
+      http_version_mode: 'exact',
+    })
+  })
+
+  it('keeps the review workspace and Save to script library retry available if capture becomes null after an uncertain save', async () => {
+    const commit = vi.fn().mockRejectedValueOnce(new Error('network timeout'))
+    const onImported = vi.fn()
+    await prepare(commit, onImported)
+
+    await act(async () => button('Save to script library').click())
+    expect(button('Save to script library').disabled).toBe(false)
+    const originalPayload = JSON.parse(JSON.stringify(commit.mock.calls[0][0]))
+
+    agent.getState.mockResolvedValue({ interfaces: [{ name: 'en0', address: '192.168.1.20' }], capture: null })
+    await act(async () => root.render(
+      <DeviceCapturePanel
+        connection={{ ...connection, session_id: 'repaired', token: 'new-token' }}
+        projectId="p1"
+        folderId="f1"
+        commitGenericImportBatch={commit}
+        onImported={onImported}
+      />,
+    ))
+
+    expect(container.querySelector('.rec-review-workspace')).not.toBeNull()
+    expect(container.querySelector('[data-testid="device-capture-review"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Device capture conversion options"]')).toBeNull()
+    expect(button('Convert to script').disabled).toBe(true)
+    expect(button('Export HAR').disabled).toBe(true)
+    expect(button('Save to script library').disabled).toBe(false)
+
+    commit.mockResolvedValueOnce({ scripts: [{ id: 's-retried', name: 'iPad' }], count: 1 })
+    await act(async () => button('Save to script library').click())
+
+    expect(commit).toHaveBeenCalledTimes(2)
+    expect(commit.mock.calls[1][0]).toEqual(originalPayload)
+    expect(agent.attest).toHaveBeenCalledTimes(1)
+    expect(button('Saved').disabled).toBe(true)
+    expect(onImported).toHaveBeenCalledWith({ scripts: [{ id: 's-retried', name: 'iPad' }] })
   })
 })

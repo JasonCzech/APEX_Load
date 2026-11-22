@@ -11528,7 +11528,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         <small>{httpConversionPreview.review.generated_http_actions} HTTP actions generated</small>
                       </div>
                       <div className="import-metadata-card">
-                        <span>Captured Requests</span>
+                        <span>Captured requests</span>
                         <strong>{httpConversionPreview.review.captured_requests}</strong>
                         <small>{httpConversionPreview.review.skipped_static_assets} static assets skipped</small>
                       </div>

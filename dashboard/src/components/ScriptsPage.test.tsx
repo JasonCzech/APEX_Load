@@ -200,11 +200,25 @@ vi.mock('./JMeterImport', () => ({
 }))
 
 vi.mock('./RecordingStudio', () => ({
-  default: ({ method, onMethodChange }: { method?: string, onMethodChange?: (method: 'browser' | 'proxy', choice: { byUser: boolean }) => void }) => (
-    <div data-testid="recording-studio">
-      recording-studio:{method}
+  default: ({ method, onMethodChange, sessionId, onSessionChange, hidden, onEdit, onImported }: {
+    method?: string
+    onMethodChange?: (method: 'browser' | 'proxy' | 'device', choice: { byUser: boolean }) => void
+    sessionId?: string | null
+    onSessionChange?: (sessionId: string | null) => void
+    hidden?: boolean
+    onEdit?: (script: { name: string; version: string; protocol: string; config: { base_url: string }; actions: unknown[] }) => void
+    onImported?: (result: { scripts: Array<{ id: string; name: string; protocol: string }> }) => void
+  }) => (
+    <div data-testid="recording-studio" data-hidden={String(Boolean(hidden))} data-session-id={sessionId || ''}>
+      recording-studio:{method}:{sessionId || 'none'}
+      <input aria-label="mock-recording-studio-state" defaultValue="live-review" />
       <button onClick={() => onMethodChange?.('proxy', { byUser: true })}>mock-record-proxy</button>
+      <button onClick={() => onMethodChange?.('device', { byUser: true })}>mock-record-device</button>
       <button onClick={() => onMethodChange?.('browser', { byUser: false })}>mock-fallback-browser</button>
+      <button onClick={() => onSessionChange?.('brec-42')}>mock-session-open</button>
+      <button onClick={() => onSessionChange?.(null)}>mock-session-clear</button>
+      <button onClick={() => onEdit?.({ name: 'Recorded Draft', version: '1.0.0', protocol: 'http', config: { base_url: 'https://shop.example.com' }, actions: [] })}>mock-recording-edit</button>
+      <button onClick={() => onImported?.({ scripts: [{ id: 'saved-rec-1', name: 'Recorded Saved', protocol: 'http' }] })}>mock-recording-imported</button>
     </div>
   ),
 }))
@@ -1131,6 +1145,139 @@ describe('ScriptsPage', () => {
     await renderRecorder()
     expect(container.querySelector('[data-testid="recording-studio"]')?.textContent).toContain('recording-studio:proxy')
     expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ subView: 'recorder', recordMethod: 'proxy' }))
+  })
+
+  it('remembers device method, routes recordSession, preserves RecordingStudio behind ScriptEditor across saves, and clears session on project change', async () => {
+    const onAuthoringStateChange = vi.fn()
+    const onScriptSaved = vi.fn()
+    await act(async () => {
+      root.render(
+        <ScriptsPage
+          initialMode="create"
+          builderRoute={{ step: 'record', method: 'device', session: 'brec-99' }}
+          onAuthoringStateChange={onAuthoringStateChange}
+          onScriptSaved={onScriptSaved}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
+    await flushPromises()
+
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-session-id')).toBe('brec-99')
+    expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      subView: 'recorder',
+      recordMethod: 'device',
+      recordSession: 'brec-99',
+    }))
+
+    // Selecting device interactively remembers it in localStorage
+    await clickButton('mock-record-device')
+    expect(window.localStorage.getItem('apexload.recordingMethod')).toBe('device')
+
+    // Mutate local state inside RecordingStudio, update session, then open ScriptEditor from recording
+    await clickButton('mock-session-open')
+    expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      subView: 'recorder',
+      recordSession: 'brec-42',
+    }))
+    const studioInput = () => container.querySelector<HTMLInputElement>('input[aria-label="mock-recording-studio-state"]')!
+    setInputValue(studioInput(), 'unsaved-review-preserved')
+
+    await clickButton('mock-recording-edit')
+    await flushPromises()
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-hidden')).toBe('true')
+    expect(studioInput().value).toBe('unsaved-review-preserved')
+    expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent === 'Back to recording review')).toBe(true)
+
+    expect(container.querySelector('[data-testid="script-editor"]')?.getAttribute('data-retained-guards')).toBe(
+      'RecordingStudio,BrowserRecorderControlPanel,DeviceCapturePanel,recording-profiles',
+    )
+
+    // Saving from the draft editor transitions create -> edit while keeping RecordingStudio retained and keepAuthoringOpen=true
+    const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'mock-save')!
+    await act(async () => saveBtn.click())
+    await flushPromises()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(onScriptSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 'saved-script-1' }), { keepAuthoringOpen: true })
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-hidden')).toBe('true')
+    expect(studioInput().value).toBe('unsaved-review-preserved')
+
+    // Returning via Back to recording review unhides the retained studio with brec-42 restored
+    const returnBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Back to recording review')!
+    await act(async () => returnBtn.click())
+    await flushPromises()
+    expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-hidden')).toBe('false')
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-session-id')).toBe('brec-42')
+    expect(studioInput().value).toBe('unsaved-review-preserved')
+    expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      subView: 'recorder',
+      recordSession: 'brec-42',
+    }))
+
+    // Switching projects closes the active recorder and clears recordSession cleanly
+    const previousProject = projectState.activeProject
+    try {
+      projectState.activeProject = { id: 'project-2', name: 'Catalog', created_at: '', updated_at: '' }
+      await act(async () => {
+        root.render(
+          <ScriptsPage
+            initialMode="create"
+            builderRoute={{ step: 'record', method: 'device', session: 'brec-42' }}
+            onAuthoringStateChange={onAuthoringStateChange}
+            onScriptSaved={onScriptSaved}
+          />,
+        )
+      })
+      await flushPromises()
+      expect(container.querySelector('[data-testid="recording-studio"]')).toBeNull()
+      expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+        subView: 'list',
+        recordSession: null,
+      }))
+    } finally {
+      projectState.activeProject = previousProject
+    }
+  })
+
+  it('clears recordSession when navigating from a sessioned record route to a sessionless record route', async () => {
+    const onAuthoringStateChange = vi.fn()
+    await act(async () => {
+      root.render(
+        <ScriptsPage
+          initialMode="create"
+          builderRoute={{ step: 'record', method: 'browser', session: 'brec-99' }}
+          onAuthoringStateChange={onAuthoringStateChange}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-session-id')).toBe('brec-99')
+
+    await act(async () => {
+      root.render(
+        <ScriptsPage
+          initialMode="create"
+          builderRoute={{ step: 'record', method: 'browser' }}
+          onAuthoringStateChange={onAuthoringStateChange}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-session-id')).toBe('')
+    expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      subView: 'recorder',
+      recordMethod: 'browser',
+      recordSession: null,
+    }))
   })
 
   it('says when templates and blocks are loading or failed, and retries, instead of an empty catalog', async () => {

@@ -191,6 +191,12 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
   color: var(--accent-text, var(--text-primary));
 }
 
+.settings-companion-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .settings-help-kv {
   display: grid;
   gap: 6px;

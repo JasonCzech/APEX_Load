@@ -1230,11 +1230,11 @@ describe('JMeterImport', () => {
     await act(async () => validate.click())
     await flushPromises()
 
-    const applyButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).filter(button => button.textContent?.includes('Apply Selected'))
+    const applyButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).filter(button => button.textContent?.includes('Apply selected'))
     expect(applyButtons).toHaveLength(1)
     const nextScript = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Next script'))!
     await act(async () => nextScript.click())
-    const secondApply = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Apply Selected'))!
+    const secondApply = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Apply selected'))!
     await act(async () => secondApply.click())
     await flushPromises()
     const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => /^Save \d+ drafts?/.test(button.textContent || ''))!

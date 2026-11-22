@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, Suspense, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -98,5 +98,60 @@ describe('useSourceSecretSessionLifecycle', () => {
     })
 
     expect(discard).not.toHaveBeenCalled()
+  })
+
+  it('keeps active sessions alive across a connected Suspense hide and discards on genuine unmount', async () => {
+    let hostLifecycle!: Lifecycle
+    let pending: Promise<void> | null = null
+    let resolvePending!: () => void
+    function ConnectedHarness() {
+      const hostRef = useRef<HTMLDivElement | null>(null)
+      hostLifecycle = useSourceSecretSessionLifecycle(discard, { hostRef })
+      return <div ref={hostRef}>connected host</div>
+    }
+    function Sibling() {
+      if (pending) throw pending
+      return <span>ready</span>
+    }
+    const renderSuspended = async () => {
+      await act(async () => {
+        root.render(
+          <Suspense fallback={<span>loading</span>}>
+            <ConnectedHarness />
+            <Sibling />
+          </Suspense>,
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    await renderSuspended()
+    await act(async () => {
+      hostLifecycle.replace('conversion', 'project-1', 'suspense-session')
+    })
+
+    pending = new Promise<void>(resolve => { resolvePending = resolve })
+    await renderSuspended()
+    await act(async () => { await Promise.resolve() })
+    expect(discard).not.toHaveBeenCalled()
+
+    pending = null
+    await act(async () => {
+      resolvePending()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(discard).not.toHaveBeenCalled()
+
+    await act(async () => {
+      root.unmount()
+      mounted = false
+      await Promise.resolve()
+    })
+    expect(discard).toHaveBeenCalledWith({
+      project_id: 'project-1',
+      source_secret_session_id: 'suspense-session',
+    })
   })
 })
