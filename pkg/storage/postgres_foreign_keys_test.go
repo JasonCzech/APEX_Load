@@ -12,7 +12,7 @@ func TestPostgresForeignKeySpecsCoverDeclaredSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("postgresForeignKeySpecs returned error: %v", err)
 	}
-	if got, want := len(specs), 155; got != want {
+	if got, want := len(specs), 159; got != want {
 		t.Fatalf("foreign key count = %d, want %d", got, want)
 	}
 
@@ -35,6 +35,10 @@ func TestPostgresForeignKeySpecsCoverDeclaredSchema(t *testing.T) {
 	}
 
 	for key, want := range map[string]string{
+		"directory_role_mapping_grants.mapping_id":              "directory_role_mappings.id",
+		"entra_sessions.user_id":                                "users.id",
+		"user_directory_memberships.user_id":                    "users.id",
+		"user_directory_observations.user_id":                   "users.id",
 		"telemetry_notification_publications.test_id":           "tests.id",
 		"test_telemetry_policy_segments.test_id":                "tests.id",
 		"telemetry_notification_publications.project_id":        "projects.id",

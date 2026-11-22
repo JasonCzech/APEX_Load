@@ -590,7 +590,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin"
     },
     {
       "method": "POST",
@@ -824,6 +824,96 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/auth/directory-mappings",
+      "operationId": "handleListEntraDirectoryMappings",
+      "summary": "List Entra Directory Mappings",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/directory-mappings",
+      "operationId": "handleCreateEntraDirectoryMapping",
+      "summary": "Create Entra Directory Mapping",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/directory-mappings/{id}",
+      "operationId": "handleDeleteEntraDirectoryMapping",
+      "summary": "Delete Entra Directory Mapping",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory-mappings/{id}",
+      "operationId": "handleGetEntraDirectoryMapping",
+      "summary": "Get Entra Directory Mapping",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/auth/directory-mappings/{id}",
+      "operationId": "handlePatchEntraDirectoryMapping",
+      "summary": "Patch Entra Directory Mapping",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory/groups",
+      "operationId": "handleSearchEntraGroups",
+      "summary": "Search Entra Groups",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory/status",
+      "operationId": "handleGetEntraGraphStatus",
+      "summary": "Get Entra Graph Status",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/directory/sync",
+      "operationId": "handleRequestEntraGraphSync",
+      "summary": "Request Entra Graph Sync",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory/users",
+      "operationId": "handleSearchEntraUsers",
+      "summary": "Search Entra Users",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/auth/effective-access",
       "operationId": "handleGetAuthEffectiveAccess",
       "summary": "Get Auth Effective Access",
@@ -1043,6 +1133,16 @@
       "access": "Requires authentication; service-account scope: service_accounts:manage"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/auth/users/{id}/bindings/batch",
+      "operationId": "handleBatchEntraUserBindings",
+      "summary": "Batch Entra User Bindings",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v1/auth/users/{id}/bindings/{binding_id}",
       "operationId": "handleDeleteUserBinding",
@@ -1071,6 +1171,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/users/{id}/entra-link",
+      "operationId": "handleLinkEntraUser",
+      "summary": "Link Entra User",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage"
     },
     {
       "method": "POST",
@@ -1833,7 +1943,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read"
     },
     {
       "method": "POST",
@@ -1863,7 +1973,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes"
     },
     {
       "method": "PUT",
@@ -1883,7 +1993,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes"
     },
     {
       "method": "PUT",
@@ -1903,7 +2013,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes"
     },
     {
       "method": "POST",
@@ -3473,7 +3583,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read"
     },
     {
       "method": "POST",

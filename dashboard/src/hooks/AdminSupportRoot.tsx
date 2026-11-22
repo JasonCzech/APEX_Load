@@ -7,7 +7,15 @@ import {
 } from './AdminSupportContext'
 import { request } from './apiClient'
 
-export function AdminSupportProvider({ children }: { children: ReactNode }) {
+export function AdminSupportProvider({
+  children,
+  refreshKey,
+  suspended = false,
+}: {
+  children: ReactNode
+  refreshKey?: string
+  suspended?: boolean
+}) {
   const [supportStatus, setSupportStatus] = useState<SupportStatusResponse | null>(null)
   const [loadingStatus, setLoadingStatus] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -27,12 +35,13 @@ export function AdminSupportProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
+    if (suspended) return undefined
     void refreshSupportStatus()
     if (typeof window === 'undefined') return undefined
     const handleChanged = () => { void refreshSupportStatus() }
     window.addEventListener(ADMIN_SUPPORT_STATUS_CHANGED_EVENT, handleChanged)
     return () => window.removeEventListener(ADMIN_SUPPORT_STATUS_CHANGED_EVENT, handleChanged)
-  }, [refreshSupportStatus])
+  }, [refreshKey, refreshSupportStatus, suspended])
 
   const openSupportDialog = useCallback((prefill?: AdminSupportDialogPrefill) => {
     setDialogPrefill(prefill ?? null)
@@ -47,6 +56,7 @@ export function AdminSupportProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AdminSupportContextValue>(() => ({
     supportStatus,
     loadingStatus,
+    suspended,
     dialogOpen,
     dialogPrefill,
     activeReplaySessionId,
@@ -54,7 +64,7 @@ export function AdminSupportProvider({ children }: { children: ReactNode }) {
     openSupportDialog,
     closeSupportDialog,
     refreshSupportStatus,
-  }), [activeReplaySessionId, closeSupportDialog, dialogOpen, dialogPrefill, loadingStatus, openSupportDialog, refreshSupportStatus, supportStatus])
+  }), [activeReplaySessionId, closeSupportDialog, dialogOpen, dialogPrefill, loadingStatus, openSupportDialog, refreshSupportStatus, supportStatus, suspended])
 
   return (
     <AdminSupportContext.Provider value={value}>

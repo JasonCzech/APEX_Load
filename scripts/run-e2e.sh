@@ -42,9 +42,13 @@ port="${APEXLOAD_E2E_PORT:-18081}"
 base_url="http://127.0.0.1:${port}"
 profile="${APEXLOAD_E2E_PROFILE:-dev-admin}"
 
-if [[ "$profile" != "dev-admin" && "$profile" != "local-auth" ]]; then
-  echo "ERROR: APEXLOAD_E2E_PROFILE must be dev-admin or local-auth, got $profile" >&2
+if [[ "$profile" != "dev-admin" && "$profile" != "local-auth" && "$profile" != "oidc-entra" ]]; then
+  echo "ERROR: APEXLOAD_E2E_PROFILE must be dev-admin, local-auth, or oidc-entra, got $profile" >&2
   exit 1
+fi
+
+if [[ "$profile" == "oidc-entra" ]]; then
+  exec scripts/run-entra-e2e.sh "$@"
 fi
 
 have_lsof() {

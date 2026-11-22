@@ -890,6 +890,79 @@ describe('SettingsPage', () => {
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
   })
 
+  it('keeps an Entra project draft through revalidation of the same catalog row', async () => {
+    const authStatus = { enabled: true, authenticated: true, mode: 'oidc', provider: 'entra' } as const
+    const render = (pending: boolean, authorityKey = 'original grants') => root.render(
+      <SettingsPage theme="dark" onThemeChange={vi.fn()} authStatus={authStatus} authorityRefreshPending={pending} authorityKey={authorityKey} />,
+    )
+    await act(async () => render(false))
+    await flushPromises()
+    await selectTopLevelSettingsTab('Projects')
+    const draft = container.querySelector<HTMLInputElement>('input[aria-label="Edit project name"]')!
+    expect(draft).not.toBeNull()
+    await setFieldValue(draft, 'Unsaved Entra project name')
+
+    apiMock.getAuthEffectiveAccess.mockRejectedValueOnce(new Error('Permissions temporarily unavailable'))
+    await act(async () => render(true, 'updated grants'))
+    expect(container.querySelector('.settings-page')?.hasAttribute('inert')).toBe(true)
+    seedProjectCatalog(projectContextMock.projects.map(project => ({ ...project })))
+    await act(async () => render(false, 'updated grants'))
+    expect(container.querySelector('.settings-page')?.hasAttribute('inert')).toBe(true)
+    const retry = findButton('Retry access check')!
+    expect(retry).not.toBeNull()
+    await act(async () => retry.click())
+    await flushPromises()
+    expect(findButton('Retry access check')).toBeFalsy()
+    expect(container.querySelector('.settings-page')?.hasAttribute('inert')).toBe(false)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Edit project name"]')?.value).toBe('Unsaved Entra project name')
+  })
+
+  it('closes an open mutation confirmation when Entra authority is rechecked', async () => {
+    const authStatus = { enabled: true, authenticated: true, mode: 'oidc', provider: 'entra' } as const
+    const render = (pending: boolean) => root.render(
+      <SettingsPage theme="dark" onThemeChange={vi.fn()} authStatus={authStatus} authorityRefreshPending={pending} />,
+    )
+    await act(async () => render(false))
+    await flushPromises()
+    await selectTopLevelSettingsTab('Projects')
+    const editor = container.querySelector('[aria-label="Edit selected project"]')!
+    const remove = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Delete')!
+    await act(async () => remove.click())
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    await act(async () => render(true))
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    await act(async () => render(false))
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(projectContextMock.deleteProject).not.toHaveBeenCalled()
+  })
+
+  it('drops a queued project deletion after an Entra authority transition', async () => {
+    const render = (pending: boolean) => root.render(
+      <NavigationGuardProvider>
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} authorityRefreshPending={pending} />
+      </NavigationGuardProvider>,
+    )
+    await act(async () => render(false))
+    await flushPromises()
+    await selectTopLevelSettingsTab('Projects')
+    const editor = container.querySelector('[aria-label="Edit selected project"]')!
+    const name = editor.querySelector<HTMLInputElement>('input[aria-label="Edit project name"]')!
+    await setFieldValue(name, 'Unsaved project name')
+    const remove = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Delete')!
+    await act(async () => remove.click())
+    const prompt = document.querySelector('.unsaved-changes-modal')
+    expect(prompt).not.toBeNull()
+
+    await act(async () => render(true))
+    await act(async () => render(false))
+    const discard = Array.from(prompt?.querySelectorAll('button') || []).find(button => button.textContent === 'Discard changes')!
+    await act(async () => discard.click())
+    expect(document.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(projectContextMock.deleteProject).not.toHaveBeenCalled()
+  })
+
   it('locks duplicate project deletion requests and unlocks retry after failure', async () => {
     let rejectDelete!: (error: Error) => void
     projectContextMock.deleteProject.mockImplementationOnce(() => new Promise((_, reject) => { rejectDelete = reject }))
@@ -2579,7 +2652,7 @@ describe('SettingsPage', () => {
     expect(projectApiMock.updateProject).not.toHaveBeenCalled()
   })
 
-	it('preserves project governance and pool-quota drafts when Save Changes commits both', async () => {
+	it.each(['unchanged', 'recheck', 'unmount'] as const)('fences a compound project and pool-quota save when authority is %s', async (transition) => {
 		const original = {
 			id: 'project-pool',
 			name: 'Pooled Project',
@@ -2592,18 +2665,25 @@ describe('SettingsPage', () => {
 		}
 		projectContextMock.activeProject = original
 		seedProjectCatalog([original])
-		projectApiMock.updateProject.mockImplementation(async (id: string, data: { name: string; settings?: ProjectSettings }) => ({
+		const updatedProject = (id: string, data: { name: string; settings?: ProjectSettings }) => ({
 			...original,
 			id,
 			name: data.name,
 			settings: data.settings,
 			updated_at: '2026-05-16T00:00:00Z',
-		}))
+		})
+		let finishCompliance: (() => void) | undefined
+		projectApiMock.updateProject
+			.mockImplementation(async (id: string, data: { name: string; settings?: ProjectSettings }) => updatedProject(id, data))
+			.mockImplementationOnce((id: string, data: { name: string; settings?: ProjectSettings }) => (
+				new Promise(resolve => { finishCompliance = () => resolve(updatedProject(id, data)) })
+			))
 		fleetApiMock.listFleetPools.mockResolvedValue({ fleet_pools: [{ id: 'pool-east', name: 'East', status: 'active' }], count: 1 })
 
-		await act(async () => {
-			renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
-		})
+		const render = (pending: boolean) => renderWithSettingsTopbar(root, (
+			<SettingsPage theme="dark" onThemeChange={vi.fn()} authorityRefreshPending={pending} />
+		))
+		await act(async () => render(false))
 		await flushPromises()
 		await flushPromises()
 		await selectTopLevelSettingsTab('Projects & compliance')
@@ -2624,8 +2704,25 @@ describe('SettingsPage', () => {
 		const saveAll = findButton('Save pending settings')
 		expect(saveAll?.disabled).toBe(false)
 		await act(async () => saveAll?.click())
+		expect(projectApiMock.updateProject).toHaveBeenCalledTimes(1)
+		if (transition === 'recheck') {
+			await act(async () => render(true))
+		} else if (transition === 'unmount') {
+			await act(async () => root.render(null))
+		}
+		if (!finishCompliance) throw new Error('Project compliance write did not start')
+		await act(async () => finishCompliance?.())
 		await flushPromises()
 		await flushPromises()
+
+		if (transition !== 'unchanged') {
+			expect(projectApiMock.updateProject).toHaveBeenCalledTimes(1)
+			if (transition === 'recheck') {
+				await act(async () => render(false))
+				expect(quotaInput.value).toBe('250')
+			}
+			return
+		}
 
 		expect(projectApiMock.updateProject).toHaveBeenCalledTimes(2)
 		const firstSettings = projectApiMock.updateProject.mock.calls[0][1].settings as ProjectSettings
@@ -3052,14 +3149,30 @@ describe('SettingsPage', () => {
     const logoutInput = findSettingInput(generalSection, 'Post-Logout Redirect URL')
 
     expect(providerInput?.value).toBe('Microsoft Entra ID')
-    expect(scopesInput?.value).toBe('openid, profile, email')
-    expect(rolesClaimInput?.value).toBe('roles')
-    expect(projectRolesClaimInput?.value).toBe('project_roles')
-    expect(logoutInput?.value).toBe('/')
-    expect(issuerInput.value).toBe('https://idp.example.test/tenant')
+    expect(providerInput?.readOnly).toBe(true)
+    expect(scopesInput).toBeFalsy()
+    expect(rolesClaimInput).toBeFalsy()
+    expect(projectRolesClaimInput).toBeFalsy()
+    expect(logoutInput?.value).toBe(window.location.protocol === 'https:' ? window.location.origin + '/?signed_out=1' : '')
+    expect(findSettingInput(generalSection, 'Issuer URL')).toBeFalsy()
+    const tenantInput = generalSection.querySelector<HTMLInputElement>('input[aria-label="Tenant ID"]')!
+    const cloudSelect = generalSection.querySelector<HTMLSelectElement>('select[aria-label="Microsoft cloud"]')!
+    const issuerOutput = generalSection.querySelector('output[aria-label="Derived issuer"]')
+    expect(issuerOutput?.textContent).toBe('Enter a valid tenant ID to see the issuer URL.')
+    const tenant = 'a1234567-1234-1234-1234-123456789abc'
+    await setFieldValue(tenantInput, tenant.toUpperCase())
+    expect(issuerOutput?.textContent).toBe(`https://login.microsoftonline.com/${tenant}/v2.0`)
+    await setFieldValue(cloudSelect, 'usgov')
+    expect(issuerOutput?.textContent).toBe(`https://login.microsoftonline.us/${tenant}/v2.0`)
+    await setFieldValue(cloudSelect, 'china')
+    expect(issuerOutput?.textContent).toBe(`https://login.partner.microsoftonline.cn/${tenant}/v2.0`)
     expect(clientIDInput.value).toBe('existing-client')
     expect(redirectURLInput.value).toBe('https://apexload.example.test/api/v1/auth/callback')
-    expect(generalSection.textContent).toContain('Issuer URL, client ID, and redirect URL stay deployment-specific.')
+    expect(generalSection.textContent).toContain('Microsoft Entra derives the issuer from the tenant ID and cloud.')
+
+    const genericPresetButton = findButton('Generic OIDC')!
+    await act(async () => genericPresetButton.click())
+    expect(findSettingInput(generalSection, 'Provider Label')?.readOnly).toBe(false)
   })
 
   it('shows dev-mode auth admin panels and links service-account management to Access', async () => {
@@ -5325,7 +5438,7 @@ describe('SettingsPage', () => {
     expect(Array.from(releaseRow?.querySelectorAll('button') || []).some(button => button.textContent === 'Archive')).toBe(false)
   })
 
-  it('saves an application rename draft through the page navigation guard', async () => {
+  it.each(['unchanged', 'recheck', 'unmount'] as const)('fences a guarded application rename when authority is %s', async (transition) => {
     const registered: Array<{ guard: NavigationGuard; dirty: boolean }> = []
     const registrar = (guard: NavigationGuard, dirty: boolean) => {
       registered.push({ guard, dirty })
@@ -5336,16 +5449,17 @@ describe('SettingsPage', () => {
     Object.assign(applicationContextMock, { applications: [original], activeApplication: original })
     applicationApiMock.updateApplication.mockResolvedValue(updated)
 
-    await act(async () => {
+    const render = (pending: boolean) => {
       root.render(
         <NavigationGuardRegisterContext.Provider value={registrar}>
           <TopbarContributionProvider>
             <SettingsTopbarHarness />
-            <SettingsPage theme="dark" onThemeChange={vi.fn()} />
+            <SettingsPage theme="dark" onThemeChange={vi.fn()} authorityRefreshPending={pending} />
           </TopbarContributionProvider>
         </NavigationGuardRegisterContext.Provider>,
       )
-    })
+    }
+    await act(async () => render(false))
     await flushPromises()
     await selectTopLevelSettingsTab('Applications & releases')
     const applicationSection = container.querySelector('#settings-section-applications')
@@ -5354,14 +5468,29 @@ describe('SettingsPage', () => {
     const rename = Array.from(currentRow?.querySelectorAll('button') || [])
       .find(button => button.textContent === 'Edit') as HTMLButtonElement | undefined
     await act(async () => rename?.click())
-    const input = currentRow?.querySelector('input') as HTMLInputElement | null
-    expect(input).toBeTruthy()
-    if (!input) return
+    const input = currentRow?.querySelector<HTMLInputElement>('input')
+    if (!input) throw new Error('Application name editor did not open')
     await setFieldValue(input, updated.name)
 
     const latest = registered.filter(entry => entry.guard.id === 'system-settings').pop()
     expect(latest?.dirty).toBe(true)
     expect(latest?.guard.isDirty()).toBe(true)
+    if (transition === 'unmount') {
+      await act(async () => root.render(null))
+      await act(async () => {
+        expect(await latest?.guard.save()).toBe(false)
+      })
+      expect(applicationApiMock.updateApplication).not.toHaveBeenCalled()
+      return
+    }
+    if (transition === 'recheck') {
+      await act(async () => render(true))
+      await act(async () => {
+        expect(await latest?.guard.save()).toBe(false)
+      })
+      expect(applicationApiMock.updateApplication).not.toHaveBeenCalled()
+      await act(async () => render(false))
+    }
     await act(async () => {
       expect(await latest?.guard.save()).toBe(true)
     })

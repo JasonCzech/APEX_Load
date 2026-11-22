@@ -31,6 +31,7 @@ const apiMock = {
   revokeAuthUserSessions: vi.fn(),
   deleteAuthUser: vi.fn(),
   createAuthUserBinding: vi.fn(),
+  applyEntraUserBindings: vi.fn(),
   deleteAuthUserBinding: vi.fn(),
   getAuthUserActivity: vi.fn(),
   downloadAuthUserActivity: vi.fn(),
@@ -55,6 +56,13 @@ const projects = [
 const domains = [
   { id: 'domain-1', name: 'Payments', created_at: '', updated_at: '' },
 ]
+
+const entraAuth = { enabled: true, authenticated: true, mode: 'oidc', provider: 'entra' } as const
+const entraBinding = { id: 'entra-binding', user_id: 'entra-user', scope_type: 'project' as const, scope_id: 'project-1', role: 'viewer', created_at: '', updated_at: '' }
+const entraUser = {
+  id: 'entra-user', display_name: 'Entra User', subject: 'entra:tenant:object',
+  identity_provider: 'entra' as const, active: true, email: 'entra@example.test', created_at: '', updated_at: '', bindings: [entraBinding],
+}
 
 async function flushPromises() {
   await act(async () => {
@@ -1418,6 +1426,158 @@ describe('AccessPage', () => {
       ['user-1', { scope_type: 'project', scope_id: 'project-2', role: 'viewer' }],
     ])
     expect(apiMock.deleteAuthUserBinding).not.toHaveBeenCalled()
+  })
+
+  it.each(['editor', 'navigation'] as const)('rejects an incomplete Entra scope when saving through %s', async (saveThrough) => {
+    apiMock.listAuthUsers.mockResolvedValue({ users: [entraUser], count: 1, total: 1 })
+    apiMock.applyEntraUserBindings.mockResolvedValue({ bindings: [] })
+    const leave = vi.fn()
+    function GuardedEntraAccess() {
+      const { runGuarded } = useNavigationGuardRunner()
+      return <>
+        <button type="button" onClick={() => runGuarded(leave)}>Leave Access</button>
+        <AccessPage projects={projects} domains={domains} authStatus={entraAuth}
+          canManageUserLifecycle={false} canManageUserBindings canViewUserActivity={false} canManageServiceAccounts={false} />
+      </>
+    }
+    await act(async () => root.render(<NavigationGuardProvider><GuardedEntraAccess /></NavigationGuardProvider>))
+    await flushPromises()
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit Entra User"]')!.click())
+    const editor = container.querySelector<HTMLElement>('#access-user-editor')!
+    changeInput(editor.querySelector<HTMLInputElement>('.access-binding-draft-row input')!, '')
+
+    if (saveThrough === 'navigation') {
+      await clickButton(container, 'Leave Access')
+      await clickScopedButton(document.body.querySelector<HTMLElement>('.unsaved-changes-modal')!, 'Save changes')
+      expect(leave).not.toHaveBeenCalled()
+    } else {
+      await clickScopedButton(editor, 'Save changes')
+    }
+    expect(container.textContent).toContain('Enter a scope ID for each grant')
+    expect(apiMock.applyEntraUserBindings).not.toHaveBeenCalled()
+
+    if (saveThrough === 'editor') {
+      await clickScopedButton(editor, 'Remove grant')
+      await clickScopedButton(editor, 'Save changes')
+      await flushPromises()
+      expect(apiMock.applyEntraUserBindings).toHaveBeenCalledWith(entraUser.id, [], ['entra-binding'])
+    }
+  })
+
+  it.each(['linked', 'legacy'])('preserves concurrent grants and profile updates for a %s user during a binding-only save', async (identity) => {
+    const editedUser = identity === 'linked' ? entraUser : { ...entraUser, identity_provider: undefined, subject: 'legacy:existing' }
+    const concurrent = { ...entraBinding, id: 'other-grant', scope_id: 'project-2' }
+    const ownReplacement = { ...entraBinding, id: 'saved-editor-grant', role: 'editor' }
+    const updatedProfile = { ...editedUser, display_name: 'Updated Entra profile' }
+    apiMock.listAuthUsers
+      .mockResolvedValue({ users: [{ ...updatedProfile, bindings: [ownReplacement, concurrent] }], count: 1, total: 1 })
+      .mockResolvedValueOnce({ users: [editedUser], count: 1, total: 1 })
+      .mockResolvedValueOnce({ users: [{ ...updatedProfile, bindings: [entraBinding, concurrent] }], count: 1, total: 1 })
+    apiMock.applyEntraUserBindings.mockResolvedValue({ bindings: [ownReplacement, concurrent] })
+    await act(async () => root.render(
+      <AccessPage projects={projects} domains={domains} authStatus={entraAuth}
+        canManageUserLifecycle canManageUserBindings canViewUserActivity={false} canManageServiceAccounts={false} />,
+    ))
+    await flushPromises()
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit Entra User"]')!.click())
+    const editor = container.querySelector<HTMLElement>('#access-user-editor')!
+    changeSelect(editor.querySelectorAll<HTMLSelectElement>('.access-binding-draft-row select')[1], 'editor')
+    changeInput(inputByPlaceholder(container, 'name, email, role, scope')!, 'Entra')
+    await flushPromises()
+    expect(apiMock.listAuthUsers).toHaveBeenLastCalledWith({ limit: 50, offset: 0, q: 'Entra' })
+    await clickScopedButton(editor, 'Save changes')
+    await flushPromises()
+    expect(apiMock.applyEntraUserBindings).toHaveBeenCalledTimes(1)
+    expect(apiMock.applyEntraUserBindings).toHaveBeenCalledWith(entraUser.id,
+      [{ scope_type: 'project', scope_id: 'project-1', role: 'editor' }], ['entra-binding'])
+    expect(apiMock.updateAuthUser).not.toHaveBeenCalled()
+    expect(container.querySelector('#access-user-details')?.textContent).toContain('Updated Entra profile')
+    expect(container.querySelector('#access-user-details')?.textContent).toContain('Search')
+  })
+
+  it('rejects an incomplete grant for a legacy user on an Entra deployment', async () => {
+    const legacyUser = { ...entraUser, subject: 'legacy:existing', identity_provider: undefined,
+      bindings: [entraBinding, { ...entraBinding, id: 'other-grant', scope_id: 'project-2' }] }
+    apiMock.listAuthUsers.mockResolvedValue({ users: [legacyUser], count: 1, total: 1 })
+    await act(async () => root.render(
+      <AccessPage projects={projects} domains={domains} authStatus={entraAuth}
+        canManageUserLifecycle={false} canManageUserBindings canViewUserActivity={false} canManageServiceAccounts={false} />,
+    ))
+    await flushPromises()
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit Entra User"]')!.click())
+    const editor = container.querySelector<HTMLElement>('#access-user-editor')!
+    changeInput(editor.querySelector<HTMLInputElement>('.access-binding-draft-row input')!, '')
+    await clickScopedButton(editor, 'Save changes')
+    expect(container.textContent).toContain('Enter a scope ID for each grant')
+    expect(apiMock.applyEntraUserBindings).not.toHaveBeenCalled()
+    expect(apiMock.deleteAuthUserBinding).not.toHaveBeenCalled()
+  })
+
+  it('sends only the changed Entra profile field and permits clearing it', async () => {
+    apiMock.listAuthUsers.mockResolvedValue({ users: [entraUser], count: 1, total: 1 })
+    apiMock.updateAuthUser.mockResolvedValue({ ...entraUser, email: '' })
+    await act(async () => root.render(
+      <AccessPage projects={projects} domains={domains} authStatus={entraAuth}
+        canManageUserLifecycle canManageUserBindings canViewUserActivity={false} canManageServiceAccounts={false} />,
+    ))
+    await flushPromises()
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit Entra User"]')!.click())
+    const editor = container.querySelector<HTMLElement>('#access-user-editor')!
+    changeInput(editor.querySelector<HTMLInputElement>('input[type="email"]')!, '')
+    await clickScopedButton(editor, 'Save changes')
+    await flushPromises()
+    expect(apiMock.updateAuthUser).toHaveBeenCalledWith(entraUser.id, { email: '' })
+    expect(apiMock.applyEntraUserBindings).not.toHaveBeenCalled()
+  })
+
+  it('allows an incremental Entra edit on a user with 100 existing grants', async () => {
+    const existing = Array.from({ length: 100 }, (_, index) => ({ ...entraBinding, id: `grant-${index}`, scope_id: `scope-${index}` }))
+    apiMock.listAuthUsers.mockResolvedValue({ users: [{ ...entraUser, bindings: existing }], count: 1, total: 1 })
+    apiMock.applyEntraUserBindings.mockResolvedValue({ bindings: existing })
+    await act(async () => root.render(
+      <AccessPage projects={projects} domains={domains} authStatus={entraAuth}
+        canManageUserLifecycle={false} canManageUserBindings canViewUserActivity={false} canManageServiceAccounts={false} />,
+    ))
+    await flushPromises()
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit Entra User"]')!.click())
+    const editor = container.querySelector<HTMLElement>('#access-user-editor')!
+    await clickScopedButton(editor, 'Add grant')
+    const inputs = editor.querySelectorAll<HTMLInputElement>('.access-binding-draft-row input')
+    changeInput(inputs[inputs.length - 1], 'scope-next')
+    await clickScopedButton(editor, 'Save changes')
+    await flushPromises()
+    expect(apiMock.applyEntraUserBindings).toHaveBeenCalledWith(entraUser.id,
+      [{ scope_type: 'project', scope_id: 'scope-next', role: 'viewer' }], [])
+  })
+
+  it('does not restore a concurrently removed grant when retrying a failed profile write', async () => {
+    const editedGrant = { ...entraBinding, id: 'edited-grant', scope_id: 'project-2' }
+    const replacement = { ...editedGrant, id: 'replacement-grant', role: 'editor' }
+    const savedUser = { ...entraUser, email: 'new-profile@example.test', bindings: [replacement] }
+    apiMock.listAuthUsers
+      .mockResolvedValue({ users: [savedUser], count: 1, total: 1 })
+      .mockResolvedValueOnce({ users: [{ ...entraUser, bindings: [entraBinding, editedGrant] }], count: 1, total: 1 })
+    apiMock.applyEntraUserBindings.mockResolvedValue({ bindings: [replacement] })
+    apiMock.updateAuthUser.mockRejectedValueOnce(new Error('Profile changed concurrently')).mockResolvedValueOnce(savedUser)
+    await act(async () => root.render(
+      <AccessPage projects={projects} domains={domains} authStatus={entraAuth}
+        canManageUserLifecycle canManageUserBindings canViewUserActivity={false} canManageServiceAccounts={false} />,
+    ))
+    await flushPromises()
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit Entra User"]')!.click())
+    const editor = container.querySelector<HTMLElement>('#access-user-editor')!
+    const grantRows = editor.querySelectorAll('.access-binding-draft-row')
+    changeSelect(grantRows[1].querySelectorAll<HTMLSelectElement>('select')[1], 'editor')
+    changeInput(editor.querySelector<HTMLInputElement>('input[type="email"]')!, savedUser.email)
+    await clickScopedButton(editor, 'Save changes')
+    await flushPromises()
+    expect(apiMock.applyEntraUserBindings).toHaveBeenCalledWith(entraUser.id,
+      [{ scope_type: 'project', scope_id: 'project-2', role: 'editor' }], ['edited-grant'])
+    expect(container.textContent).toContain('Profile changed concurrently')
+    await clickScopedButton(editor, 'Save changes')
+    await flushPromises()
+    expect(apiMock.updateAuthUser).toHaveBeenCalledTimes(2)
+    expect(apiMock.applyEntraUserBindings).toHaveBeenCalledTimes(1)
   })
 
   it('lets binding-only access users edit scoped bindings without lifecycle controls', async () => {

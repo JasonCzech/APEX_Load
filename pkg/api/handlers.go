@@ -2138,12 +2138,12 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 func (s *Server) requestCanReadUnredactedWebhookURLs(ctx context.Context, settings SystemSettings) bool {
 	user, hasUser := AuthenticatedUserFromContext(ctx)
 	sa, hasSA := AuthenticatedServiceAccountFromContext(ctx)
-	authMode := normalizeAuthSettings(settings.Auth).Mode
+	effectiveAuth := normalizeAuthSettings(settings.Auth)
 	if s != nil {
-		authMode = s.authSettingsForRuntime(settings.Auth).Mode
+		effectiveAuth = s.authSettingsForRuntime(settings.Auth)
 	}
 	if !hasUser && !hasSA {
-		return isAuthBypassMode(authMode)
+		return !productionMode() && isAuthBypassMode(effectiveAuth.Mode)
 	}
 	return hasUser && user != nil && user.hasGlobalRole(RoleSystemAdmin) && serviceAccountAllowsScopes(sa, []string{"settings:manage"})
 }
@@ -2255,7 +2255,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.serveProjectWS(w, r, projectID, func() bool { return authorize(context.Background(), projectID, false, false) }, func(parent context.Context, eventProjectID string) bool {
 		return s.debugWSMayDeliver(parent, eventProjectID, authorize)
-	})
+	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
 
 func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
@@ -2266,7 +2266,10 @@ func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := normalizeProjectID(test.ProjectID)
-	s.hub.serveTestWS(w, r, id, projectID, s.websocketAuthorizer(r, projectID))
+	authorize := s.websocketBoundedScopedAuthorizer(r)
+	s.hub.serveTestWS(w, r, id, projectID, func() bool {
+		return authorize(context.Background(), projectID, false, false)
+	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
 
 var validateScript = importreview.ValidateScript

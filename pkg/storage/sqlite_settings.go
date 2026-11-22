@@ -65,6 +65,20 @@ func (s *SQLiteStore) GetSettingContext(ctx context.Context, key string) (string
 // than part of the broad Store interface; reset workflows that need it can opt
 // in without forcing unrelated compatibility stores to implement deletion.
 func (s *SQLiteStore) DeleteSetting(key string) error {
+	if key == "system_settings" {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`DELETE FROM app_settings WHERE key = ?`, key); err != nil {
+			return err
+		}
+		if err := syncEntraAuthority(tx, ""); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	_, err := s.db.Exec(`DELETE FROM app_settings WHERE key = ?`, key)
 	return err
 }
@@ -224,6 +238,11 @@ func (s *SQLiteStore) CompareAndSwapSettingWithCapacityFence(
 	}
 	if affected != 1 {
 		return false, nil
+	}
+	if key == "system_settings" {
+		if err := syncEntraAuthority(tx, value); err != nil {
+			return false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err

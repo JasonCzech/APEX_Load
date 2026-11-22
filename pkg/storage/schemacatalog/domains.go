@@ -24,6 +24,9 @@ var Domains = []Domain{
 		Summary: "Each domain has at most one application repository, which holds the domain's repository categories. A project belongs to a domain and is the scope for almost every other table. A role binding grants a user a role on one scope, named by scope_type (`global`, `domain`, `application_repository` or `project`) and scope_id.",
 		Tables: []string{"domains", "application_repositories", "repository_categories", "projects", "domain_feature_policies",
 			"users", "user_role_bindings", "service_accounts", "local_auth_credentials", "local_auth_sessions",
+			"entra_auth_runtime", "entra_login_attempts", "entra_sessions", "entra_offboarded_identities",
+			"directory_role_mappings", "directory_role_mapping_grants", "user_directory_observations",
+			"user_directory_memberships", "entra_graph_refreshes", "entra_graph_sync_requests",
 			"local_auth_runtime", "project_secrets", "project_secret_provider_metadata", "business_key_project_keys"},
 	},
 	{
@@ -131,6 +134,7 @@ type ColumnRef struct{ Table, Column string }
 // FOREIGN KEY constraint, mapped to the table they hold IDs of. Nothing keeps
 // the referenced row in place, so it may be missing.
 var LogicalRefs = map[ColumnRef]string{
+	{"entra_graph_refreshes", "user_id"}:                     "users",
 	{"analysis_attempt_journal", "import_id"}:                "analysis_imports",
 	{"analysis_upload_writers", "import_id"}:                 "analysis_imports",
 	{"appdynamics_inspections", "connection_id"}:             "appdynamics_connections",

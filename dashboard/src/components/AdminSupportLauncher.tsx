@@ -17,7 +17,7 @@ export default function AdminSupportLauncher({
   currentHash = '',
   viewingAdminSupportSetting = false,
 }: AdminSupportLauncherProps) {
-  const { supportStatus, loadingStatus, openSupportDialog } = useAdminSupport()
+  const { supportStatus, loadingStatus, suspended, openSupportDialog } = useAdminSupport()
   const ready = Boolean(supportStatus?.enabled && supportStatus?.configured)
   const effectiveAdmin = canManageSystem && !isDevUserPreview
 
@@ -28,15 +28,15 @@ export default function AdminSupportLauncher({
       description: 'Send an assistance request or bug report to the administrator Microsoft Teams channel',
       keys: 'mod+shift+h',
       group: 'Global' as const,
-      disabled: !ready,
-      hidden: !ready,
+      disabled: suspended || !ready,
+      hidden: suspended || !ready,
       onTrigger: () => openSupportDialog({ source: 'operator_ui' }),
     },
-  ], [openSupportDialog, ready])
+  ], [openSupportDialog, ready, suspended])
 
   useKeyboardShortcuts(shortcuts)
 
-  if (loadingStatus && !supportStatus) {
+  if (suspended || (loadingStatus && !supportStatus)) {
     return null
   }
 

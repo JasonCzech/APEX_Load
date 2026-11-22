@@ -65,6 +65,7 @@ function makeSupportContext(overrides: Partial<AdminSupportContextValue> = {}): 
       channel_label: '#apex-admin-triage',
     },
     loadingStatus: false,
+    suspended: false,
     dialogOpen: false,
     dialogPrefill: null,
     activeReplaySessionId: undefined,

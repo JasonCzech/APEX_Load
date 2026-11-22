@@ -71,6 +71,7 @@ export default function AdminSupportDialog({
 }: AdminSupportDialogProps) {
   const {
     supportStatus,
+    suspended,
     dialogOpen,
     dialogPrefill,
     activeReplaySessionId: contextReplaySessionId,
@@ -219,7 +220,7 @@ export default function AdminSupportDialog({
 
   // Open natively with showModal() and wire close/cancel + Safari/WKWebView light-dismiss fallback.
   useEffect(() => {
-    if (!dialogOpen) return undefined
+    if (!dialogOpen || suspended) return undefined
     const el = dialogRef.current
     if (!el) return undefined
 
@@ -230,7 +231,7 @@ export default function AdminSupportDialog({
         el.setAttribute('open', '')
       }
     }
-    titleInputRef.current?.focus()
+    ;(confirmationCloseBtnRef.current ?? titleInputRef.current)?.focus()
 
     const handleNativeClose = () => {
       el.returnValue = ''
@@ -305,7 +306,7 @@ export default function AdminSupportDialog({
       el.removeEventListener('cancel', handleNativeCancel)
       detachLightDismiss?.()
     }
-  }, [closeSupportDialog, dialogOpen])
+  }, [closeSupportDialog, dialogOpen, suspended])
 
   useEffect(() => {
     if (!submittedResponse) return
@@ -397,7 +398,7 @@ export default function AdminSupportDialog({
     }
   }
 
-  if (!dialogOpen) {
+  if (!dialogOpen || suspended) {
     return null
   }
 

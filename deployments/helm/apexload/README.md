@@ -247,3 +247,19 @@ out of band.
 | `networkPolicy.egress.enabled` | `false` | Restricts controller and generator egress to `dns`, `targets` (TCP 80/443 and UDP 443 by default), control-plane gRPC, and explicit `controllerExtraRules` / `generatorExtraRules` (must list PostgreSQL, Redis, telemetry, and any non-443 Kubernetes API endpoint before enabling). |
 | `http3.enabled`, `http3.preflight`, `http3.quic.*` | `false`, `report`, `0`/`false` | Enables HTTP/3 (`auto+h3` and exact `3`), controls pre-run QUIC handshake preflight (`off`, `report`, or `block`), and tunes `APEXLOAD_QUIC_*` window/packet limits (`0` keeps built-in defaults). |
 | `tracing.enabled`, `tracing.endpoint`, `tracing.headersSecretName` | `false`, `""`, `""` | Enables opt-in OTLP trace export across controller and generators; collector auth headers are projected from `tracing.headersSecretName` (`tracing.headersSecretKey`, default `OTEL_EXPORTER_OTLP_HEADERS`) and never stored in values or the ConfigMap. |
+
+### Microsoft Entra sign-in
+
+Set `auth.entra.enabled` and provide the tenant ID, client ID, registered callback
+and sign-out return URLs, and the name of an existing Kubernetes Secret. Use
+`https://<dashboard-host>/api/v1/auth/callback` and
+`https://<dashboard-host>/?signed_out=1`. Populate the Secret with
+`APEXLOAD_ENTRA_CLIENT_SECRET` and a strong shared
+`APEXLOAD_AUTH_SESSION_SECRET`. For Graph with a client secret, also set
+`APEXLOAD_ENTRA_GRAPH_CLIENT_SECRET`.
+
+Set `auth.entra.adminGroupId` to seed the first administrator mapping. All HA
+replicas use the same Secret. Existing databases keep their configured provider
+until an explicit settings change. Follow the
+[authentication runbook](../../../docs/AUTH_RBAC_OPERATIONS_RUNBOOK.md) for
+migration and recovery.

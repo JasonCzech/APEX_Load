@@ -160,6 +160,7 @@ const (
 // reference list identical; a reference missing here is reported only.
 var orphanRepairPolicies = map[schemacatalog.ColumnRef]orphanRepairPolicy{
 	// Logical references (schemacatalog.LogicalRefs).
+	orphanRef("entra_graph_refreshes", "user_id"):         orphanReportOnly("Entra user deletion removes its Graph refresh outcomes transactionally"),
 	orphanRef("appdynamics_inspections", "collector_id"):  orphanReportOnly(orphanReasonInspection),
 	orphanRef("appdynamics_inspections", "connection_id"): orphanReportOnly(orphanReasonInspection),
 	orphanRef("dynatrace_operations", "collector_id"):     orphanReportOnly(orphanReasonInspection),

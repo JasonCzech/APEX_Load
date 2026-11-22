@@ -12,6 +12,7 @@ export function notifyAdminSupportStatusChanged(): void {
 export interface AdminSupportContextValue {
   supportStatus: SupportStatusResponse | null
   loadingStatus: boolean
+  suspended: boolean
   dialogOpen: boolean
   dialogPrefill: AdminSupportDialogPrefill | null
   activeReplaySessionId?: string
@@ -24,6 +25,7 @@ export interface AdminSupportContextValue {
 export const AdminSupportContext = createContext<AdminSupportContextValue>({
   supportStatus: null,
   loadingStatus: false,
+  suspended: false,
   dialogOpen: false,
   dialogPrefill: null,
   activeReplaySessionId: undefined,

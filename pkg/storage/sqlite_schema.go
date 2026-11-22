@@ -2031,7 +2031,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL
 		)`,
-	}, append(append(liveTableSchemaStatements(), projectLiveTableSchemaStatements()...), rendezvousSchemaStatements()...)...)
+	}, append(append(append(liveTableSchemaStatements(), projectLiveTableSchemaStatements()...), rendezvousSchemaStatements()...), entraSchemaStatements()...)...)
 }
 
 // schemaColumnMigrations returns the additive ALTER TABLE ... ADD COLUMN statements
@@ -2040,6 +2040,12 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 // columns added here (e.g. boolean flags added to existing tables).
 func schemaColumnMigrations() []optionalSchemaMigration {
 	return []optionalSchemaMigration{
+		{name: "users.identity_provider", query: `ALTER TABLE users ADD COLUMN identity_provider TEXT NOT NULL DEFAULT ''`},
+		{name: "users.entra_cloud", query: `ALTER TABLE users ADD COLUMN entra_cloud TEXT NOT NULL DEFAULT ''`},
+		{name: "users.entra_tenant_id", query: `ALTER TABLE users ADD COLUMN entra_tenant_id TEXT NOT NULL DEFAULT ''`},
+		{name: "users.entra_object_id", query: `ALTER TABLE users ADD COLUMN entra_object_id TEXT NOT NULL DEFAULT ''`},
+		{name: "users.user_principal_name", query: `ALTER TABLE users ADD COLUMN user_principal_name TEXT NOT NULL DEFAULT ''`},
+		{name: "users.provisioned_by", query: `ALTER TABLE users ADD COLUMN provisioned_by TEXT NOT NULL DEFAULT ''`},
 		{name: "scenario_data_pool_bindings.scope", query: `ALTER TABLE scenario_data_pool_bindings ADD COLUMN scope TEXT`},
 		{name: "scenario_data_pool_bindings.project_table_id", query: `ALTER TABLE scenario_data_pool_bindings ADD COLUMN project_table_id TEXT`},
 		{name: "scenario_data_pool_bindings.live_options_json", query: `ALTER TABLE scenario_data_pool_bindings ADD COLUMN live_options_json TEXT`},
@@ -2399,6 +2405,12 @@ var schemaIndexesAfterIndexWave = []schemaIndex{
 }
 
 var schemaIndexesBeforeIndexWave = []schemaIndex{
+	{name: "idx_users_entra_identity", query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_entra_identity ON users(entra_tenant_id, entra_object_id) WHERE entra_object_id <> ''`},
+	{name: "idx_entra_login_attempts_expiry", query: `CREATE INDEX IF NOT EXISTS idx_entra_login_attempts_expiry ON entra_login_attempts(expires_at)`},
+	{name: "idx_entra_sessions_expiry", query: `CREATE INDEX IF NOT EXISTS idx_entra_sessions_expiry ON entra_sessions(expires_at)`},
+	{name: "idx_entra_sessions_user", query: `CREATE INDEX IF NOT EXISTS idx_entra_sessions_user ON entra_sessions(user_id, expires_at)`},
+	{name: "idx_directory_grants_scope", query: `CREATE INDEX IF NOT EXISTS idx_directory_grants_scope ON directory_role_mapping_grants(scope_type, scope_id)`},
+	{name: "idx_directory_memberships_source", query: `CREATE INDEX IF NOT EXISTS idx_directory_memberships_source ON user_directory_memberships(kind, external_id)`},
 	{query: `CREATE INDEX IF NOT EXISTS idx_telemetry_notification_run ON telemetry_notification_events(test_id,id)`, name: "idx_telemetry_notification_run"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_telemetry_notification_due ON telemetry_notification_deliveries(state,next_attempt,event_id,destination)`, name: "idx_telemetry_notification_due"},
 
@@ -2717,7 +2729,7 @@ func (s *SQLiteStore) init() error {
 	}); err != nil {
 		return err
 	}
-	// Step 22, gated inside its transaction: every INSERT INTO scripts rejects
+	// Step 22, gated inside its transaction: every script insert rejects
 	// a blank id first (SaveScript, createScriptAuthoringIfAbsent,
 	// CommitBrunoImport, CommitGitHubScriptImport) and no UPDATE changes id.
 	if err := run("scripts", s.backfillBlankScriptIDs); err != nil {

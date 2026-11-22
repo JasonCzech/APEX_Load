@@ -1075,4 +1075,232 @@ describe('Admin support launcher, dialog, settings panel & diagnostics', () => {
     })
     expect(container.querySelector('[data-testid="admin-support-inspector"]')).toBeNull()
   })
+
+  it('suspends top-layer AdminSupportDialog during session recovery without losing draft state, and fences AdminSupportSettingsPanel across canEdit/canManage transitions', async () => {
+    supportApiMocks.getSupportStatus.mockResolvedValue({
+      enabled: true,
+      configured: true,
+      allow_agent_requests: false,
+      channel_label: '#ops-support',
+    })
+
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <AdminSupportProvider suspended={false}>
+            <AdminSupportLauncher canManageSystem={false} />
+            <DialogTriggerHarness />
+            <AdminSupportDialog />
+          </AdminSupportProvider>
+        </KeyboardShortcutProvider>,
+      )
+    })
+
+    const openBtn = container.querySelector('[data-testid="open-prefilled-support"]') as HTMLButtonElement
+    await act(async () => {
+      openBtn.click()
+    })
+    expect(container.querySelector('[data-testid="admin-support-launcher"]')).not.toBeNull()
+
+    let dialog = document.querySelector('dialog.admin-support-dialog') as HTMLDialogElement
+    expect(dialog).not.toBeNull()
+    const titleInput = dialog.querySelector('input[type="text"]') as HTMLInputElement
+    const detailsInput = dialog.querySelector('textarea') as HTMLTextAreaElement
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    const nativeTextareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+    await act(async () => {
+      nativeInputSetter?.call(titleInput, 'Draft before session expiry')
+      titleInput.dispatchEvent(new Event('input', { bubbles: true }))
+      nativeTextareaSetter?.call(detailsInput, 'Important unsaved repro details')
+      detailsInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // Transition into session interruption: top-layer dialog & floating launcher unmount so SessionExpiredDialog is unobstructed.
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <AdminSupportProvider suspended={true}>
+            <AdminSupportLauncher canManageSystem={false} />
+            <DialogTriggerHarness />
+            <AdminSupportDialog />
+          </AdminSupportProvider>
+        </KeyboardShortcutProvider>,
+      )
+    })
+    expect(document.querySelector('dialog.admin-support-dialog')).toBeNull()
+    expect(container.querySelector('[data-testid="admin-support-launcher"]')).toBeNull()
+
+    // Session recovers: dialog re-opens automatically with exact unsaved draft intact.
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <AdminSupportProvider suspended={false}>
+            <AdminSupportLauncher canManageSystem={false} />
+            <DialogTriggerHarness />
+            <AdminSupportDialog />
+          </AdminSupportProvider>
+        </KeyboardShortcutProvider>,
+      )
+    })
+    dialog = document.querySelector('dialog.admin-support-dialog') as HTMLDialogElement
+    expect(dialog).not.toBeNull()
+    expect((dialog.querySelector('input[type="text"]') as HTMLInputElement).value).toBe('Draft before session expiry')
+    expect((dialog.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Important unsaved repro details')
+
+    // Panel fencing: testAdminSupportWebhook populates webhook_host; in-flight listAdminSupportRequests & demotion clear cleanly.
+    const baseAdminSupport: DashboardAdminSupportSettings = {
+      enabled: true,
+      dashboard_base_url: 'https://apexload.corp.example',
+      entra_auth_mode: 'client_secret',
+      tenant_id: '11111111-2222-3333-4444-555555555555',
+      client_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      auth_base_url: 'https://login.microsoftonline.com',
+      scope: 'https://service.flow.microsoft.com/.default',
+      allow_agent_requests: false,
+      retention_days: 30,
+      key_storage_available: true,
+    }
+    let resolveList!: (val: unknown) => void
+    supportApiMocks.listAdminSupportRequests.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveList = resolve
+    }))
+    supportApiMocks.testAdminSupportWebhook.mockResolvedValue({
+      ok: true,
+      delivery_status: 'accepted',
+      webhook_host: 'https://prod-01.westus.logic.azure.com',
+    })
+
+    await act(async () => {
+      root.render(
+        <AdminSupportSettingsPanel
+          value={baseAdminSupport}
+          savedRevision="rev-1"
+          canEdit={true}
+          canManage={true}
+          onChange={vi.fn()}
+        />,
+      )
+    })
+
+    const sendTestBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Send test card')!
+    await act(async () => {
+      sendTestBtn.click()
+    })
+    expect(container.querySelector('[data-testid="admin-support-test-result"]')?.textContent).toContain('prod-01.westus.logic.azure.com')
+
+    // Flip canEdit false while listAdminSupportRequests is still in flight; keep canManage true (transient hold).
+    await act(async () => {
+      root.render(
+        <AdminSupportSettingsPanel
+          value={baseAdminSupport}
+          savedRevision="rev-1"
+          canEdit={false}
+          canManage={true}
+          onChange={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      resolveList({
+        requests: [{
+          id: 'sup_late', category: 'bug', severity: 'normal', source: 'operator_ui', status: 'open',
+          delivery_status: 'accepted', delivery_attempts: 1, reporter_type: 'user', reporter_subject: 'oidc:late',
+          title: 'Stale late list row', description: 'Should be ignored', created_at: '2026-11-21T20:00:00Z', updated_at: '2026-11-21T20:00:00Z',
+        }],
+        total: 1, limit: 50, offset: 0,
+      })
+    })
+    expect(container.querySelector('[data-testid="admin-support-test-result"]')).toBeNull()
+    expect(container.textContent).not.toContain('Stale late list row')
+
+    // Permanent demotion (canManage = false) wipes testResult even if props ever changed back.
+    await act(async () => {
+      root.render(
+        <AdminSupportSettingsPanel
+          value={baseAdminSupport}
+          savedRevision="rev-1"
+          canEdit={false}
+          canManage={false}
+          onChange={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      root.render(
+        <AdminSupportSettingsPanel
+          value={baseAdminSupport}
+          savedRevision="rev-1"
+          canEdit={true}
+          canManage={true}
+          onChange={vi.fn()}
+        />,
+      )
+    })
+    expect(container.querySelector('[data-testid="admin-support-test-result"]')).toBeNull()
+
+    // In-flight retryDelivery settling after canEdit becomes false must not issue stale list/detail GETs via closures.
+    let resolveRetryHold!: (val: unknown) => void
+    supportApiMocks.listAdminSupportRequests.mockResolvedValue({
+      requests: [{
+        id: 'sup_hold', category: 'bug', severity: 'normal', source: 'operator_ui', status: 'open',
+        delivery_status: 'failed', delivery_attempts: 1, reporter_type: 'user', reporter_subject: 'oidc:hold',
+        title: 'Held retry request', description: 'Held body', created_at: '2026-11-21T20:00:00Z', updated_at: '2026-11-21T20:00:00Z',
+      }],
+      total: 1, limit: 50, offset: 0,
+    })
+    supportApiMocks.getAdminSupportRequest.mockResolvedValue({
+      request: {
+        id: 'sup_hold', category: 'bug', severity: 'normal', source: 'operator_ui', status: 'open',
+        delivery_status: 'failed', delivery_attempts: 1, reporter_type: 'user', reporter_subject: 'oidc:hold',
+        title: 'Held retry request', description: 'Held body', created_at: '2026-11-21T20:00:00Z', updated_at: '2026-11-21T20:00:00Z',
+      },
+    })
+    supportApiMocks.retryAdminSupportDelivery.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveRetryHold = resolve
+    }))
+
+    await act(async () => {
+      root.render(
+        <AdminSupportSettingsPanel
+          value={baseAdminSupport}
+          savedRevision="rev-1"
+          canEdit={true}
+          canManage={true}
+          selectedResourceId="sup_hold"
+          onChange={vi.fn()}
+        />,
+      )
+    })
+    const listCallsBeforeHold = supportApiMocks.listAdminSupportRequests.mock.calls.length
+    const detailCallsBeforeHold = supportApiMocks.getAdminSupportRequest.mock.calls.length
+    const retryBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Retry delivery')!
+    await act(async () => {
+      retryBtn.click()
+    })
+
+    // Enter transient hold while retryAdminSupportDelivery is still in flight.
+    await act(async () => {
+      root.render(
+        <AdminSupportSettingsPanel
+          value={baseAdminSupport}
+          savedRevision="rev-1"
+          canEdit={false}
+          canManage={true}
+          selectedResourceId="sup_hold"
+          onChange={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      resolveRetryHold({
+        request: {
+          id: 'sup_hold', category: 'bug', severity: 'normal', source: 'operator_ui', status: 'open',
+          delivery_status: 'accepted', delivery_attempts: 2, reporter_type: 'user', reporter_subject: 'oidc:hold',
+          title: 'Held retry request', description: 'Held body', created_at: '2026-11-21T20:00:00Z', updated_at: '2026-11-21T20:00:01Z',
+        },
+      })
+    })
+    expect(supportApiMocks.listAdminSupportRequests.mock.calls.length).toBe(listCallsBeforeHold)
+    expect(supportApiMocks.getAdminSupportRequest.mock.calls.length).toBe(detailCallsBeforeHold)
+  })
 })

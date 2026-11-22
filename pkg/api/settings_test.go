@@ -1803,4 +1803,18 @@ func TestSystemSettingsNotificationWebhookURLRedactionPersonaMatrix(t *testing.T
 			t.Fatalf("stored webhook URL = %q, want %q", got, replacementURL)
 		}
 	})
+
+	// Production posture: fail closed even if a stale settings snapshot still says dev bypass.
+	t.Run("production posture fails closed on stale dev snapshot", func(t *testing.T) {
+		t.Setenv("APEXLOAD_ENV", "production")
+		staleDev := cloneSystemSettings(server.runner.GetSystemSettings())
+		staleDev.Auth.Mode = authModeDev
+		if server.requestCanReadUnredactedWebhookURLs(httptest.NewRequest(http.MethodGet, "/", nil).Context(), staleDev) {
+			t.Fatal("production posture allowed unredacted webhook URLs for unauthenticated stale dev snapshot")
+		}
+		var nilServer *Server
+		if nilServer.requestCanReadUnredactedWebhookURLs(httptest.NewRequest(http.MethodGet, "/", nil).Context(), staleDev) {
+			t.Fatal("nil server in production posture allowed unredacted webhook URLs")
+		}
+	})
 }

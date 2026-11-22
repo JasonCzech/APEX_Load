@@ -151,14 +151,16 @@ type SupportBundleAppBuild struct {
 }
 
 type SupportBundleReporter struct {
-	PrincipalType string   `json:"principal_type"`
-	ID            string   `json:"id,omitempty"`
-	Subject       string   `json:"subject"`
-	DisplayName   string   `json:"display_name,omitempty"`
-	Email         string   `json:"email,omitempty"`
-	ContactNote   string   `json:"contact_note,omitempty"`
-	GlobalRoles   []string `json:"global_roles,omitempty"`
-	ProjectRoles  []string `json:"project_roles,omitempty"`
+	PrincipalType   string   `json:"principal_type"`
+	ID              string   `json:"id,omitempty"`
+	Subject         string   `json:"subject"`
+	DisplayName     string   `json:"display_name,omitempty"`
+	Email           string   `json:"email,omitempty"`
+	ContactNote     string   `json:"contact_note,omitempty"`
+	GlobalRoles     []string `json:"global_roles,omitempty"`
+	DomainRoles     []string `json:"domain_roles,omitempty"`
+	RepositoryRoles []string `json:"application_repository_roles,omitempty"`
+	ProjectRoles    []string `json:"project_roles,omitempty"`
 }
 
 type SupportBundleVerifiedContext struct {
@@ -942,7 +944,7 @@ func (s *Server) requestCanViewSupportProject(r *http.Request, projectID string)
 	user, hasUser := AuthenticatedUserFromContext(r.Context())
 	sa, hasSA := AuthenticatedServiceAccountFromContext(r.Context())
 	if !hasUser && !hasSA {
-		return isAuthBypassMode(s.authSettingsForRequest().Mode)
+		return !productionMode() && isAuthBypassMode(s.authSettingsForRequest().Mode)
 	}
 	if !hasUser || user == nil {
 		return false
@@ -1067,26 +1069,46 @@ func (s *Server) resolveReporterIdentity(r *http.Request, verifiedProjectID stri
 	user, hasUser := AuthenticatedUserFromContext(r.Context())
 	sa, hasSA := AuthenticatedServiceAccountFromContext(r.Context())
 
-	extractRoles := func(u *AuthenticatedUser) ([]string, []string) {
+	extractRoles := func(u *AuthenticatedUser) (globalRoles, domainRoles, repoRoles, projectRoles []string) {
 		if u == nil {
-			return nil, nil
+			return nil, nil, nil, nil
 		}
-		var globalRoles, projectRoles []string
 		for role := range u.GlobalRoles {
 			globalRoles = append(globalRoles, role)
 		}
-		if verifiedProjectID != "" && u.ProjectRoles != nil {
-			for role := range u.ProjectRoles[normalizeProjectID(verifiedProjectID)] {
-				projectRoles = append(projectRoles, role)
+		if verifiedProjectID != "" {
+			normProj := normalizeProjectID(verifiedProjectID)
+			if u.ProjectRoles != nil {
+				for role := range u.ProjectRoles[normProj] {
+					projectRoles = append(projectRoles, role)
+				}
+			}
+			if (u.LocalScopeBoundViewer || u.EntraIdentity) && s != nil && s.store != nil && (len(u.DomainRoles) > 0 || len(u.RepositoryRoles) > 0) {
+				if proj, err := s.store.GetProject(normProj); err == nil && proj != nil {
+					if domID := normalizeDomainID(proj.DomainID); domID != "" && u.DomainRoles != nil {
+						for role := range u.DomainRoles[domID] {
+							domainRoles = append(domainRoles, role)
+						}
+					}
+					if len(u.RepositoryRoles) > 0 {
+						if repoID := repositoryIDForProject(s.store, proj); repoID != "" {
+							for role := range u.RepositoryRoles[repoID] {
+								repoRoles = append(repoRoles, role)
+							}
+						}
+					}
+				}
 			}
 		}
 		sort.Strings(globalRoles)
+		sort.Strings(domainRoles)
+		sort.Strings(repoRoles)
 		sort.Strings(projectRoles)
-		return globalRoles, projectRoles
+		return globalRoles, domainRoles, repoRoles, projectRoles
 	}
 
 	if hasSA && sa != nil {
-		globalRoles, projectRoles := extractRoles(user)
+		globalRoles, domainRoles, repoRoles, projectRoles := extractRoles(user)
 		email := ""
 		if s != nil && s.store != nil {
 			if storedSA, err := s.store.GetServiceAccount(sa.ID); err == nil && storedSA != nil {
@@ -1100,18 +1122,20 @@ func (s *Server) resolveReporterIdentity(r *http.Request, verifiedProjectID stri
 			label = fmt.Sprintf("%s (%s)", displayName, subject)
 		}
 		return storage.AdminSupportReporterServiceAccount, SupportBundleReporter{
-			PrincipalType: storage.AdminSupportReporterServiceAccount,
-			ID:            sa.ID,
-			Subject:       subject,
-			DisplayName:   displayName,
-			Email:         email,
-			GlobalRoles:   globalRoles,
-			ProjectRoles:  projectRoles,
+			PrincipalType:   storage.AdminSupportReporterServiceAccount,
+			ID:              sa.ID,
+			Subject:         subject,
+			DisplayName:     displayName,
+			Email:           email,
+			GlobalRoles:     globalRoles,
+			DomainRoles:     domainRoles,
+			RepositoryRoles: repoRoles,
+			ProjectRoles:    projectRoles,
 		}, label
 	}
 
 	if hasUser && user != nil {
-		globalRoles, projectRoles := extractRoles(user)
+		globalRoles, domainRoles, repoRoles, projectRoles := extractRoles(user)
 		subject := strings.TrimSpace(user.Subject)
 		if subject == "" {
 			subject = user.ID
@@ -1122,13 +1146,15 @@ func (s *Server) resolveReporterIdentity(r *http.Request, verifiedProjectID stri
 			label = fmt.Sprintf("%s (%s)", displayName, subject)
 		}
 		return storage.AdminSupportReporterUser, SupportBundleReporter{
-			PrincipalType: storage.AdminSupportReporterUser,
-			ID:            user.ID,
-			Subject:       subject,
-			DisplayName:   displayName,
-			Email:         strings.TrimSpace(user.Email),
-			GlobalRoles:   globalRoles,
-			ProjectRoles:  projectRoles,
+			PrincipalType:   storage.AdminSupportReporterUser,
+			ID:              user.ID,
+			Subject:         subject,
+			DisplayName:     displayName,
+			Email:           strings.TrimSpace(user.Email),
+			GlobalRoles:     globalRoles,
+			DomainRoles:     domainRoles,
+			RepositoryRoles: repoRoles,
+			ProjectRoles:    projectRoles,
 		}, label
 	}
 

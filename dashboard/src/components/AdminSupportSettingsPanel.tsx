@@ -27,6 +27,7 @@ export interface AdminSupportSettingsPanelProps {
   }) => void
   hasUnsavedChanges?: boolean
   canEdit?: boolean
+  canManage?: boolean
   fieldIssues?: (field: string) => string[]
   onFieldBlur?: (field: string) => void
   selectedResourceId?: string
@@ -59,11 +60,17 @@ export default function AdminSupportSettingsPanel({
   onCredentialsChanged,
   hasUnsavedChanges = false,
   canEdit = true,
+  canManage,
   fieldIssues,
   onFieldBlur,
   selectedResourceId,
   onSelectResourceId,
 }: AdminSupportSettingsPanelProps) {
+  const effectiveCanManage = canManage ?? canEdit
+  const canEditRef = useRef(canEdit)
+  canEditRef.current = canEdit
+  const canManageRef = useRef(effectiveCanManage)
+  canManageRef.current = effectiveCanManage
   const idPrefix = useId()
   const domId = (name: string) => `${idPrefix}-${name}`
   const descId = (name: string) => `${domId(name)}-desc`
@@ -154,9 +161,37 @@ export default function AdminSupportSettingsPanel({
     }
   }, [selectedResourceId])
 
+  useEffect(() => {
+    if (effectiveCanManage) return
+    listReqSeqRef.current += 1
+    detailReqSeqRef.current += 1
+    setRequests([])
+    setRequestsTotal(0)
+    setRequestsError('')
+    setRequestsLoading(false)
+    setDetail(null)
+    setDetailError('')
+    setDetailLoading(false)
+    setWebhookInput('')
+    setClientSecretInput('')
+    setCredMessage('')
+    setCredError('')
+    setTestResult(null)
+    setTestError('')
+    setActionFeedback('')
+    setActionError('')
+    setCopyFeedback('')
+  }, [effectiveCanManage])
+
   const loadRequests = useCallback(async () => {
-    if (!canEdit) return
     const seq = ++listReqSeqRef.current
+    if (!canEdit || !canEditRef.current) {
+      setRequests([])
+      setRequestsTotal(0)
+      setRequestsError('')
+      setRequestsLoading(false)
+      return
+    }
     setRequestsLoading(true)
     setRequestsError('')
     try {
@@ -164,11 +199,11 @@ export default function AdminSupportSettingsPanel({
         status: statusFilter === 'all' ? undefined : statusFilter,
         limit: 50,
       })
-      if (seq !== listReqSeqRef.current) return
+      if (seq !== listReqSeqRef.current || !canEditRef.current) return
       setRequests(response.requests || [])
       setRequestsTotal(response.total || 0)
     } catch (error) {
-      if (seq !== listReqSeqRef.current) return
+      if (seq !== listReqSeqRef.current || !canEditRef.current) return
       setRequestsError(getErrorMessage(error, 'Failed to load support requests'))
     } finally {
       if (seq === listReqSeqRef.current) {
@@ -183,7 +218,7 @@ export default function AdminSupportSettingsPanel({
 
   const loadRequestDetail = useCallback(async (requestId: string) => {
     const seq = ++detailReqSeqRef.current
-    if (!canEdit || !requestId) {
+    if (!canEdit || !canEditRef.current || !requestId) {
       setDetail(null)
       setDetailError('')
       setDetailLoading(false)
@@ -193,15 +228,15 @@ export default function AdminSupportSettingsPanel({
     setDetailError('')
     try {
       const loaded = await getAdminSupportRequest(requestId)
-      if (seq !== detailReqSeqRef.current || activeRequestIdRef.current !== requestId) return
+      if (seq !== detailReqSeqRef.current || !canEditRef.current || activeRequestIdRef.current !== requestId) return
       setDetail(loaded)
       window.setTimeout(() => {
-        if (seq === detailReqSeqRef.current && activeRequestIdRef.current === requestId) {
+        if (seq === detailReqSeqRef.current && canEditRef.current && activeRequestIdRef.current === requestId) {
           inspectorHeadingRef.current?.focus({ preventScroll: false })
         }
       }, 0)
     } catch (error) {
-      if (seq !== detailReqSeqRef.current || activeRequestIdRef.current !== requestId) return
+      if (seq !== detailReqSeqRef.current || !canEditRef.current || activeRequestIdRef.current !== requestId) return
       setDetail(null)
       setDetailError(getErrorMessage(error, 'Failed to load support diagnostic bundle'))
     } finally {
@@ -260,7 +295,7 @@ export default function AdminSupportSettingsPanel({
 
   const saveWebhookURL = async () => {
     const trimmed = webhookInput.trim()
-    if (!trimmed) return
+    if (!canEditRef.current || !trimmed) return
     setCredBusy(true)
     setCredMessage('')
     setCredError('')
@@ -268,10 +303,12 @@ export default function AdminSupportSettingsPanel({
     setTestError('')
     try {
       const res = await saveAdminSupportCredentials({ webhook_url: trimmed })
+      if (!canManageRef.current) return
       setWebhookInput('')
       applyCredentialResponse(res)
       setCredMessage('Stored Teams Workflows webhook URL saved.')
     } catch (error) {
+      if (!canManageRef.current) return
       setCredError(getErrorMessage(error, 'Failed to save Teams Workflows webhook URL'))
     } finally {
       setCredBusy(false)
@@ -279,6 +316,7 @@ export default function AdminSupportSettingsPanel({
   }
 
   const removeWebhookURL = async () => {
+    if (!canEditRef.current) return
     setCredBusy(true)
     setCredMessage('')
     setCredError('')
@@ -286,9 +324,11 @@ export default function AdminSupportSettingsPanel({
     setTestError('')
     try {
       const res = await deleteAdminSupportCredentials('webhook_url')
+      if (!canManageRef.current) return
       applyCredentialResponse(res)
       setCredMessage('Stored Teams Workflows webhook URL removed.')
     } catch (error) {
+      if (!canManageRef.current) return
       setCredError(getErrorMessage(error, 'Failed to remove stored webhook URL'))
     } finally {
       setCredBusy(false)
@@ -297,7 +337,7 @@ export default function AdminSupportSettingsPanel({
 
   const saveClientSecret = async () => {
     const trimmed = clientSecretInput.trim()
-    if (!trimmed) return
+    if (!canEditRef.current || !trimmed) return
     setCredBusy(true)
     setCredMessage('')
     setCredError('')
@@ -305,10 +345,12 @@ export default function AdminSupportSettingsPanel({
     setTestError('')
     try {
       const res = await saveAdminSupportCredentials({ client_secret: trimmed })
+      if (!canManageRef.current) return
       setClientSecretInput('')
       applyCredentialResponse(res)
       setCredMessage('Stored Microsoft Entra client secret saved.')
     } catch (error) {
+      if (!canManageRef.current) return
       setCredError(getErrorMessage(error, 'Failed to save Microsoft Entra client secret'))
     } finally {
       setCredBusy(false)
@@ -316,6 +358,7 @@ export default function AdminSupportSettingsPanel({
   }
 
   const removeClientSecret = async () => {
+    if (!canEditRef.current) return
     setCredBusy(true)
     setCredMessage('')
     setCredError('')
@@ -323,9 +366,11 @@ export default function AdminSupportSettingsPanel({
     setTestError('')
     try {
       const res = await deleteAdminSupportCredentials('client_secret')
+      if (!canManageRef.current) return
       applyCredentialResponse(res)
       setCredMessage('Stored Microsoft Entra client secret removed.')
     } catch (error) {
+      if (!canManageRef.current) return
       setCredError(getErrorMessage(error, 'Failed to remove stored Microsoft Entra client secret'))
     } finally {
       setCredBusy(false)
@@ -333,13 +378,16 @@ export default function AdminSupportSettingsPanel({
   }
 
   const sendTestCard = async () => {
+    if (!canEditRef.current) return
     setTesting(true)
     setTestError('')
     setTestResult(null)
     try {
       const res = await testAdminSupportWebhook(savedRevision)
+      if (!canManageRef.current) return
       setTestResult(res)
     } catch (error) {
+      if (!canManageRef.current) return
       setTestError(getErrorMessage(error, 'Teams Workflows test card failed'))
     } finally {
       setTesting(false)
@@ -347,12 +395,14 @@ export default function AdminSupportSettingsPanel({
   }
 
   const transitionStatus = async (item: AdminSupportRequestItem, nextStatus: AdminSupportStatus) => {
+    if (!canEditRef.current) return
     setActionBusy(true)
     setActionFeedback('')
     setActionError('')
     try {
       const updated = await updateAdminSupportRequestStatus(item.id, item.status, nextStatus)
-      if (activeRequestIdRef.current === item.id) {
+      if (!canManageRef.current) return
+      if (canEditRef.current && activeRequestIdRef.current === item.id) {
         detailReqSeqRef.current += 1
         setDetailLoading(false)
         setDetail(prev => ({
@@ -361,23 +411,28 @@ export default function AdminSupportSettingsPanel({
         }))
       }
       setActionFeedback(`Request ${item.id} marked ${nextStatus}.`)
-      await loadRequests()
+      if (canEditRef.current) await loadRequests()
     } catch (error) {
+      if (!canManageRef.current) return
       setActionError(`Request ${item.id}: ${getErrorMessage(error, 'Unable to update request status')}`)
-      await loadRequests()
-      if (activeRequestIdRef.current === item.id) await loadRequestDetail(item.id)
+      if (canEditRef.current) {
+        await loadRequests()
+        if (canEditRef.current && activeRequestIdRef.current === item.id) await loadRequestDetail(item.id)
+      }
     } finally {
       setActionBusy(false)
     }
   }
 
   const retryDelivery = async (requestId: string) => {
+    if (!canEditRef.current) return
     setActionBusy(true)
     setActionFeedback('')
     setActionError('')
     try {
       const updated = await retryAdminSupportDelivery(requestId)
-      if (activeRequestIdRef.current === requestId) {
+      if (!canManageRef.current) return
+      if (canEditRef.current && activeRequestIdRef.current === requestId) {
         detailReqSeqRef.current += 1
         setDetailLoading(false)
         setDetail(prev => ({
@@ -386,11 +441,14 @@ export default function AdminSupportSettingsPanel({
         }))
       }
       setActionFeedback(`Teams Workflows delivery succeeded for ${requestId}.`)
-      await loadRequests()
+      if (canEditRef.current) await loadRequests()
     } catch (error) {
+      if (!canManageRef.current) return
       setActionError(`Request ${requestId}: ${getErrorMessage(error, 'Teams Workflows delivery retry failed')}`)
-      await loadRequests()
-      if (activeRequestIdRef.current === requestId) await loadRequestDetail(requestId)
+      if (canEditRef.current) {
+        await loadRequests()
+        if (canEditRef.current && activeRequestIdRef.current === requestId) await loadRequestDetail(requestId)
+      }
     } finally {
       setActionBusy(false)
     }
@@ -786,8 +844,8 @@ export default function AdminSupportSettingsPanel({
         </div>
       </div>
 
-      {credError && <div className="settings-error" role="alert">{credError}</div>}
-      {credMessage && <div className="settings-notice" role="status">{credMessage}</div>}
+      {canEdit && credError && <div className="settings-error" role="alert">{credError}</div>}
+      {canEdit && credMessage && <div className="settings-notice" role="status">{credMessage}</div>}
 
       <div className="setting-row" data-setting-field="admin_support.allow_agent_requests">
         <div className="setting-info">
@@ -873,8 +931,8 @@ export default function AdminSupportSettingsPanel({
           </button>
         </div>
       </div>
-      {testError && <div className="settings-error" role="alert">{testError}</div>}
-      {testResult && (
+      {canEdit && testError && <div className="settings-error" role="alert">{testError}</div>}
+      {canEdit && testResult && (
         <div className="settings-manager-summary" data-testid="admin-support-test-result" role="status">
           <div className="setting-info">
             <span className="setting-label">{testResult.ok ? 'Test card accepted' : 'Test card failed'}</span>
@@ -1094,6 +1152,7 @@ export default function AdminSupportSettingsPanel({
                           {JSON.stringify(
                             {
                               app_build: detail.diagnostic_bundle.app_build,
+                              reporter: detail.diagnostic_bundle.reporter,
                               verified_context: detail.diagnostic_bundle.verified_context,
                               run_diagnostics: detail.diagnostic_bundle.run_diagnostics,
                               replay_diagnostics: detail.diagnostic_bundle.replay_diagnostics,

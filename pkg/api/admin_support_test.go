@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -2829,4 +2830,275 @@ type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return fn(r)
+}
+
+func TestEntraAdminSupportScopedProjectAccessAndBundle(t *testing.T) {
+	s, db := newEntraGovernanceTestServer(t)
+	harness := newMockEntraAndTeamsHarness(t)
+	harnessURL, err := url.Parse(harness.server.URL)
+	if err != nil {
+		t.Fatalf("parse harness URL: %v", err)
+	}
+	s.clusterSecretWrapper = testKeyWrapper(t)
+	s.adminSupportHTTPClient = func(timeout time.Duration) *http.Client {
+		transport := harness.server.Client().Transport
+		if transport == nil {
+			transport = http.DefaultTransport
+		}
+		return &http.Client{
+			Timeout: timeout,
+			Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				cloned := req.Clone(req.Context())
+				cloned.URL.Scheme = harnessURL.Scheme
+				cloned.URL.Host = harnessURL.Host
+				cloned.Host = harnessURL.Host
+				return transport.RoundTrip(cloned)
+			}),
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	}
+	t.Setenv("APEXLOAD_ADMIN_SUPPORT_WEBHOOK_URL", "https://prod-01.westus.logic.azure.com/workflows/teams-trigger")
+	t.Setenv("APEXLOAD_ADMIN_SUPPORT_CLIENT_SECRET", "super-secret-entra-client-secret")
+	seedSupport := s.runner.GetSystemSettings()
+	seedSupport.AdminSupport = AdminSupportSettings{
+		Enabled:            true,
+		ChannelLabel:       "#apex-admin-triage",
+		Guidance:           "Include the failing run or script if applicable.",
+		DashboardBaseURL:   "https://apexload.corp.example",
+		EntraAuthMode:      adminSupportEntraAuthClientSecret,
+		TenantID:           testSupportTenantID,
+		ClientID:           testSupportClientID,
+		AuthBaseURL:        "https://login.microsoftonline.com",
+		Scope:              defaultAdminSupportScope,
+		ClientSecretEnvVar: "APEXLOAD_ADMIN_SUPPORT_CLIENT_SECRET",
+		WebhookURLEnvVar:   "APEXLOAD_ADMIN_SUPPORT_WEBHOOK_URL",
+		RetentionDays:      30,
+	}
+	if _, err := s.runner.UpdateSystemSettings(seedSupport); err != nil {
+		t.Fatalf("UpdateSystemSettings(AdminSupport): %v", err)
+	}
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+	const (
+		allowedDomainID   = "dom-entra-allowed"
+		allowedRepoID     = "repo-entra-allowed"
+		forbiddenDomainID = "dom-entra-forbidden"
+		forbiddenRepoID   = "repo-entra-forbidden"
+		allowedProjectID  = "proj-entra-allowed"
+		inheritedProjID   = "proj-entra-inherited"
+		forbiddenProjID   = "proj-entra-forbidden"
+	)
+	for _, dom := range []struct {
+		id, repoID, catID, projID, projName string
+	}{
+		{allowedDomainID, allowedRepoID, "cat-entra-allowed", allowedProjectID, "Allowed Entra Project"},
+		{forbiddenDomainID, forbiddenRepoID, "cat-entra-forbidden", forbiddenProjID, "Forbidden Entra Project"},
+	} {
+		if err := db.CreateDomainHierarchy(
+			&storage.Domain{ID: dom.id, Name: dom.id},
+			&storage.ApplicationRepository{ID: dom.repoID, DomainID: dom.id, Name: dom.repoID},
+			&storage.RepositoryCategory{ID: dom.catID, DomainID: dom.id, RepositoryID: dom.repoID, Name: dom.catID},
+		); err != nil {
+			t.Fatalf("CreateDomainHierarchy(%s): %v", dom.id, err)
+		}
+		if err := db.SaveProject(&storage.Project{
+			ID:         dom.projID,
+			DomainID:   dom.id,
+			CategoryID: dom.catID,
+			Name:       dom.projName,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		}); err != nil {
+			t.Fatalf("SaveProject(%s): %v", dom.projID, err)
+		}
+	}
+	if err := db.SaveProject(&storage.Project{
+		ID:         inheritedProjID,
+		DomainID:   allowedDomainID,
+		CategoryID: "cat-entra-allowed",
+		Name:       "Inherited Domain Project",
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}); err != nil {
+		t.Fatalf("SaveProject(%s): %v", inheritedProjID, err)
+	}
+
+	settings := s.runner.GetSystemSettings()
+	_, generation, err := db.EntraAuthority(ctx)
+	if err != nil || generation == 0 {
+		t.Fatalf("EntraAuthority = (%d, %v)", generation, err)
+	}
+	directory := entraDirectory(settings.Auth, generation)
+	const (
+		entraOperatorOID    = "aaaaaaaa-1111-2222-3333-444444444444"
+		entraOperatorUserID = "entra-support-operator"
+		sessionHandle       = "entra-support-session-handle"
+	)
+	if err := db.OnboardEntraUser(ctx, storage.EntraUserMutation{
+		Directory: directory,
+		Actor:     storage.EntraDirectoryActor{ServiceAccountID: "test-recovery", KeyHash: hashAPIKey(entraGovernanceTestAPIKey)},
+		User: &storage.User{
+			ID:          entraOperatorUserID,
+			DisplayName: "Entra Support Operator",
+			Email:       "operator@corp.example",
+			Active:      true,
+		},
+		ObjectID: entraOperatorOID,
+		Add: []storage.DirectoryRoleGrant{
+			{ID: "grant-dom-viewer", ScopeType: "domain", ScopeID: allowedDomainID, Role: RoleViewer},
+			{ID: "grant-repo-viewer", ScopeType: "application_repository", ScopeID: allowedRepoID, Role: RoleViewer},
+			{ID: "grant-proj-editor", ScopeType: "project", ScopeID: allowedProjectID, Role: RoleEditor},
+		},
+		Now: now,
+		Event: &storage.AuditEvent{
+			ID:        "audit-onboard-support-operator",
+			Action:    "auth.user.onboard",
+			Status:    "success",
+			CreatedAt: now,
+		},
+	}); err != nil {
+		t.Fatalf("OnboardEntraUser: %v", err)
+	}
+	expires := now.Add(time.Hour)
+	entraSubject := "entra:" + entraTestTenant + ":" + entraOperatorOID
+	if status, err := db.CompleteEntraLogin(ctx, storage.EntraLogin{
+		Directory:   directory,
+		UserID:      entraOperatorUserID,
+		ObjectID:    entraOperatorOID,
+		Subject:     entraSubject,
+		Name:        "Entra Support Operator",
+		Email:       "operator@corp.example",
+		SessionHash: entraTokenHash(sessionHandle),
+		Now:         now,
+		ExpiresAt:   expires,
+	}); err != nil || status != "active" {
+		t.Fatalf("CompleteEntraLogin = (%q, %v)", status, err)
+	}
+	secret, err := authSessionSecret(settings.Auth)
+	if err != nil {
+		t.Fatalf("authSessionSecret: %v", err)
+	}
+	cookieRec := httptest.NewRecorder()
+	if err := s.setEntraCookie(cookieRec, settings.Auth, secret, entraSessionCookie, sessionHandle, "/", expires); err != nil {
+		t.Fatalf("setEntraCookie: %v", err)
+	}
+	sessionCookie := findResponseCookie(t, cookieRec.Result().Cookies(), entraSessionCookie)
+
+	// 1) Status check succeeds for an authenticated Entra operator without global roles.
+	statusReq := httptest.NewRequest(http.MethodGet, "/api/v1/support/status", nil)
+	statusReq.AddCookie(sessionCookie)
+	statusRec := httptest.NewRecorder()
+	s.mux.ServeHTTP(statusRec, statusReq)
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("GET /support/status = %d body=%s", statusRec.Code, statusRec.Body.String())
+	}
+
+	// 2) Creating a request for a granted project includes verified project context and Entra reporter metadata.
+	allowedBody := fmt.Sprintf(`{"category":"assistance","severity":"normal","title":"Entra scoped help","description":"Need help in granted project","project_id":%q}`, allowedProjectID)
+	allowedReq := httptest.NewRequest(http.MethodPost, "/api/v1/support/requests", strings.NewReader(allowedBody))
+	allowedReq.Header.Set("Content-Type", "application/json")
+	allowedReq.AddCookie(sessionCookie)
+	allowedRec := httptest.NewRecorder()
+	s.mux.ServeHTTP(allowedRec, allowedReq)
+	if allowedRec.Code != http.StatusCreated {
+		t.Fatalf("POST /support/requests (allowed) = %d body=%s", allowedRec.Code, allowedRec.Body.String())
+	}
+	var allowedResp CreateSupportRequestResponse
+	if err := json.Unmarshal(allowedRec.Body.Bytes(), &allowedResp); err != nil {
+		t.Fatalf("decode allowed response: %v", err)
+	}
+	storedAllowed, err := db.GetAdminSupportRequest(ctx, allowedResp.ID)
+	if err != nil {
+		t.Fatalf("GetAdminSupportRequest(allowed): %v", err)
+	}
+	if storedAllowed.ProjectID != allowedProjectID || storedAllowed.ReporterType != storage.AdminSupportReporterUser || storedAllowed.ReporterSubject != entraSubject {
+		t.Fatalf("stored allowed record = %+v", storedAllowed)
+	}
+	var allowedBundle SupportDiagnosticBundle
+	if err := json.Unmarshal([]byte(storedAllowed.DiagnosticBundleJSON), &allowedBundle); err != nil {
+		t.Fatalf("decode allowed bundle: %v", err)
+	}
+	if allowedBundle.VerifiedContext.ProjectID != allowedProjectID || allowedBundle.VerifiedContext.ProjectName != "Allowed Entra Project" {
+		t.Fatalf("allowed bundle context = %+v", allowedBundle.VerifiedContext)
+	}
+	if len(allowedBundle.Reporter.ProjectRoles) != 1 || allowedBundle.Reporter.ProjectRoles[0] != RoleEditor {
+		t.Fatalf("expected direct project role [editor] in bundle, got %v", allowedBundle.Reporter.ProjectRoles)
+	}
+	if len(allowedBundle.Reporter.DomainRoles) != 1 || allowedBundle.Reporter.DomainRoles[0] != RoleViewer {
+		t.Fatalf("expected domain role [viewer] in allowed bundle, got %v", allowedBundle.Reporter.DomainRoles)
+	}
+	if len(allowedBundle.Reporter.RepositoryRoles) != 1 || allowedBundle.Reporter.RepositoryRoles[0] != RoleViewer {
+		t.Fatalf("expected repository role [viewer] in allowed bundle, got %v", allowedBundle.Reporter.RepositoryRoles)
+	}
+
+	// 3) Domain-inherited project grant (without direct project binding) also attaches verified project context.
+	inheritedBody := fmt.Sprintf(`{"category":"assistance","severity":"normal","title":"Domain inherited project help","description":"Checking Entra parent-domain inheritance","project_id":%q}`, inheritedProjID)
+	inheritedReq := httptest.NewRequest(http.MethodPost, "/api/v1/support/requests", strings.NewReader(inheritedBody))
+	inheritedReq.Header.Set("Content-Type", "application/json")
+	inheritedReq.AddCookie(sessionCookie)
+	inheritedRec := httptest.NewRecorder()
+	s.mux.ServeHTTP(inheritedRec, inheritedReq)
+	if inheritedRec.Code != http.StatusCreated {
+		t.Fatalf("POST /support/requests (inherited) = %d body=%s", inheritedRec.Code, inheritedRec.Body.String())
+	}
+	var inheritedResp CreateSupportRequestResponse
+	if err := json.Unmarshal(inheritedRec.Body.Bytes(), &inheritedResp); err != nil {
+		t.Fatalf("decode inherited response: %v", err)
+	}
+	storedInherited, err := db.GetAdminSupportRequest(ctx, inheritedResp.ID)
+	if err != nil {
+		t.Fatalf("GetAdminSupportRequest(inherited): %v", err)
+	}
+	if storedInherited.ProjectID != inheritedProjID {
+		t.Fatalf("expected domain-inherited project_id %q, got %q", inheritedProjID, storedInherited.ProjectID)
+	}
+	var inheritedBundle SupportDiagnosticBundle
+	if err := json.Unmarshal([]byte(storedInherited.DiagnosticBundleJSON), &inheritedBundle); err != nil {
+		t.Fatalf("decode inherited bundle: %v", err)
+	}
+	if inheritedBundle.VerifiedContext.ProjectID != inheritedProjID || len(inheritedBundle.Reporter.ProjectRoles) != 0 {
+		t.Fatalf("unexpected inherited bundle context/direct roles: ctx=%+v project_roles=%v", inheritedBundle.VerifiedContext, inheritedBundle.Reporter.ProjectRoles)
+	}
+	if len(inheritedBundle.Reporter.DomainRoles) != 1 || inheritedBundle.Reporter.DomainRoles[0] != RoleViewer {
+		t.Fatalf("expected inherited domain role [viewer] in bundle, got %v", inheritedBundle.Reporter.DomainRoles)
+	}
+	if len(inheritedBundle.Reporter.RepositoryRoles) != 1 || inheritedBundle.Reporter.RepositoryRoles[0] != RoleViewer {
+		t.Fatalf("expected inherited repository role [viewer] in bundle, got %v", inheritedBundle.Reporter.RepositoryRoles)
+	}
+
+	// 4) Creating a request referencing a forbidden domain's project withholds that project's metadata.
+	forbiddenBody := fmt.Sprintf(`{"category":"bug","severity":"normal","title":"Entra foreign project check","description":"Checking isolation","project_id":%q}`, forbiddenProjID)
+	forbiddenReq := httptest.NewRequest(http.MethodPost, "/api/v1/support/requests", strings.NewReader(forbiddenBody))
+	forbiddenReq.Header.Set("Content-Type", "application/json")
+	forbiddenReq.AddCookie(sessionCookie)
+	forbiddenRec := httptest.NewRecorder()
+	s.mux.ServeHTTP(forbiddenRec, forbiddenReq)
+	if forbiddenRec.Code != http.StatusCreated {
+		t.Fatalf("POST /support/requests (forbidden) = %d body=%s", forbiddenRec.Code, forbiddenRec.Body.String())
+	}
+	var forbiddenResp CreateSupportRequestResponse
+	if err := json.Unmarshal(forbiddenRec.Body.Bytes(), &forbiddenResp); err != nil {
+		t.Fatalf("decode forbidden response: %v", err)
+	}
+	storedForbidden, err := db.GetAdminSupportRequest(ctx, forbiddenResp.ID)
+	if err != nil {
+		t.Fatalf("GetAdminSupportRequest(forbidden): %v", err)
+	}
+	if storedForbidden.ProjectID != "" {
+		t.Fatalf("expected forbidden project_id to be withheld, got %q", storedForbidden.ProjectID)
+	}
+	var forbiddenBundle SupportDiagnosticBundle
+	if err := json.Unmarshal([]byte(storedForbidden.DiagnosticBundleJSON), &forbiddenBundle); err != nil {
+		t.Fatalf("decode forbidden bundle: %v", err)
+	}
+	if forbiddenBundle.VerifiedContext.ProjectID != "" || forbiddenBundle.VerifiedContext.ProjectName != "" {
+		t.Fatalf("expected forbidden project metadata withheld, got %+v", forbiddenBundle.VerifiedContext)
+	}
+	if len(forbiddenBundle.Reporter.DomainRoles) != 0 || len(forbiddenBundle.Reporter.RepositoryRoles) != 0 || len(forbiddenBundle.Reporter.ProjectRoles) != 0 {
+		t.Fatalf("expected no scoped roles recorded for forbidden project, got domain=%v repo=%v proj=%v",
+			forbiddenBundle.Reporter.DomainRoles, forbiddenBundle.Reporter.RepositoryRoles, forbiddenBundle.Reporter.ProjectRoles)
+	}
 }

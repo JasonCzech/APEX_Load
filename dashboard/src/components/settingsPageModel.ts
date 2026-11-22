@@ -12,6 +12,7 @@ import type {
   SystemInventoryResponse,
 } from '../types'
 import type { FleetPool } from '../types/fleet'
+import type { DashboardAuthSettings } from '../types/auth'
 import {
   normalizeDashboardAuthMode,
   normalizeProjectRedactionRules,
@@ -23,6 +24,23 @@ import {
 import type { CapacitySettingsSubsectionId, SettingsSectionId } from './settingsSectionLayout'
 
 export type AIAgentProviderId = 'openai_compatible' | 'anthropic' | 'gemini'
+
+const entraAuthorityHosts = {
+  public: 'login.microsoftonline.com',
+  usgov: 'login.microsoftonline.us',
+  china: 'login.partner.microsoftonline.cn',
+}
+
+function canonicalEntraGUID(value?: string): string {
+  const guid = value?.trim().toLowerCase() || ''
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(guid) && guid !== '00000000-0000-0000-0000-000000000000' ? guid : ''
+}
+
+export function deriveEntraIssuer(tenantID?: string, cloud: DashboardAuthSettings['entra_cloud'] = 'public'): string {
+  const tenant = canonicalEntraGUID(tenantID)
+  const host = entraAuthorityHosts[cloud]
+  return tenant && host ? `https://${host}/${tenant}/v2.0` : ''
+}
 
 export const AI_AGENT_DEFAULT_BASE_URLS: Record<AIAgentProviderId, string> = {
   openai_compatible: 'https://api.openai.com/v1',
@@ -214,10 +232,10 @@ export const OIDC_PROVIDER_PRESETS = [
     scopes: ['openid', 'profile', 'email'],
     roles_claim: 'roles',
     project_roles_claim: 'project_roles',
-    client_secret_env_var: 'APEXLOAD_OIDC_CLIENT_SECRET',
+    client_secret_env_var: 'APEXLOAD_ENTRA_CLIENT_SECRET',
     session_secret_env_var: 'APEXLOAD_AUTH_SESSION_SECRET',
-    logout_url: '/',
-    description: 'Uses Entra application roles or shaped group claims for APEX Load RBAC.',
+    logout_url: '/?signed_out=1',
+    description: 'Maps Microsoft Entra security groups and app roles to APEX Load access.',
   },
   {
     id: 'generic',
@@ -839,7 +857,7 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
     })
   }
   if (settings.auth.mode === 'oidc') {
-    if (!settings.auth.issuer_url?.trim()) {
+    if (settings.auth.provider !== 'entra' && !settings.auth.issuer_url?.trim()) {
       push('general', 'authentication', 'auth.issuer_url', 'OIDC auth requires an issuer URL.')
     }
     if (!settings.auth.client_id?.trim()) {
@@ -857,6 +875,29 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
     if (!settings.auth.scopes || settings.auth.scopes.length === 0) {
       push('general', 'authentication', 'auth.scopes', 'OIDC auth requires at least one scope.')
     }
+    if (settings.auth.provider === 'entra') {
+      if (!canonicalEntraGUID(settings.auth.entra_tenant_id)) push('general', 'authentication', 'auth.entra_tenant_id', 'Enter the Microsoft Entra tenant GUID.')
+      if (!canonicalEntraGUID(settings.auth.client_id)) push('general', 'authentication', 'auth.client_id', 'Enter the Microsoft Entra application client GUID.')
+      try {
+        const callback = new URL(settings.auth.redirect_url || '')
+        const logout = new URL(settings.auth.logout_url || '')
+        if (callback.protocol !== 'https:' || callback.pathname !== '/api/v1/auth/callback' || callback.search || callback.hash) {
+          push('general', 'authentication', 'auth.redirect_url', 'Use the absolute HTTPS controller callback URL.')
+        }
+        if (logout.origin !== callback.origin || logout.pathname !== '/' || logout.search !== '?signed_out=1' || logout.hash) {
+          push('general', 'authentication', 'auth.logout_url', 'Use the dashboard HTTPS origin with ?signed_out=1.')
+        }
+      } catch {
+        push('general', 'authentication', 'auth.logout_url', 'Register the absolute HTTPS callback and sign-out URLs.')
+      }
+      const lifetime = settings.auth.session_max_age_seconds ?? 28800
+      if (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > 43200) {
+        push('general', 'authentication', 'auth.session_max_age_seconds', 'Enter a session lifetime between 1 and 43200 seconds.')
+      }
+      if (settings.auth.graph_enabled && !canonicalEntraGUID(settings.auth.graph_client_id)) {
+        push('general', 'authentication', 'auth.graph_client_id', 'Enter the Graph application client GUID.')
+      }
+    }
     // Each URL error names its field, so it is shown on (and announced for) that input.
     const oidcURLFields: Array<[string, string, string | undefined, boolean]> = [
       ['Issuer URL', 'auth.issuer_url', settings.auth.issuer_url, false],
@@ -864,6 +905,7 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
       ['Post-Logout Redirect URL', 'auth.logout_url', settings.auth.logout_url, true],
     ]
     oidcURLFields.forEach(([label, field, value, allowAbsolutePath]) => {
+      if (settings.auth.provider === 'entra' && field === 'auth.issuer_url') return
       const error = validateAuthURL(label, value, allowAbsolutePath)
       if (error) {
         push('general', 'authentication', field, error)

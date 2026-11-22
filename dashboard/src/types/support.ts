@@ -111,6 +111,8 @@ export interface SupportDiagnosticBundle {
     email?: string
     contact_note?: string
     global_roles?: string[]
+    domain_roles?: string[]
+    application_repository_roles?: string[]
     project_roles?: string[]
   }
   verified_context: {

@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 822,
+    "routes": 833,
     "public": 31,
-    "protected": 791,
-    "rbac": 786,
+    "protected": 802,
+    "rbac": 797,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 822,
+    "green": 833,
     "partial": 0,
     "missing": 0
   },
@@ -1516,7 +1516,7 @@
       "authenticated": true,
       "state": "GREEN",
       "enforcement": "authentication middleware and access catalog",
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin",
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin",
       "anonymous_assertion": "HTTP 401 before handler",
       "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
       "allowed_roles": {
@@ -2036,6 +2036,142 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/auth/directory-mappings",
+      "operation_id": "handleListEntraDirectoryMappings",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/directory-mappings",
+      "operation_id": "handleCreateEntraDirectoryMapping",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/directory-mappings/{id}",
+      "operation_id": "handleDeleteEntraDirectoryMapping",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory-mappings/{id}",
+      "operation_id": "handleGetEntraDirectoryMapping",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/auth/directory-mappings/{id}",
+      "operation_id": "handlePatchEntraDirectoryMapping",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory/groups",
+      "operation_id": "handleSearchEntraGroups",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory/status",
+      "operation_id": "handleGetEntraGraphStatus",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/directory/sync",
+      "operation_id": "handleRequestEntraGraphSync",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory/users",
+      "operation_id": "handleSearchEntraUsers",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/auth/effective-access",
       "operation_id": "handleGetAuthEffectiveAccess",
       "public": true,
@@ -2366,6 +2502,20 @@
       "service_account_scope": "service_accounts:manage"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/auth/users/{id}/bindings/batch",
+      "operation_id": "handleBatchEntraUserBindings",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "any authenticated identity allowed",
+      "allowed_roles": {},
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v1/auth/users/{id}/bindings/{binding_id}",
       "operation_id": "handleDeleteUserBinding",
@@ -2405,6 +2555,25 @@
       "anonymous_assertion": "HTTP 401 before handler",
       "role_assertion": "any authenticated identity allowed",
       "allowed_roles": {},
+      "service_account_scope": "service_accounts:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/users/{id}/entra-link",
+      "operation_id": "handleLinkEntraUser",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
       "service_account_scope": "service_accounts:manage"
     },
     {
@@ -4235,7 +4404,7 @@
       "authenticated": true,
       "state": "GREEN",
       "enforcement": "authentication middleware and access catalog",
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read",
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read",
       "anonymous_assertion": "HTTP 401 before handler",
       "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
       "allowed_roles": {
@@ -4295,7 +4464,7 @@
       "authenticated": true,
       "state": "GREEN",
       "enforcement": "authentication middleware and access catalog",
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin",
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes",
       "anonymous_assertion": "HTTP 401 before handler",
       "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
       "allowed_roles": {
@@ -4341,7 +4510,7 @@
       "authenticated": true,
       "state": "GREEN",
       "enforcement": "authentication middleware and access catalog",
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin",
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes",
       "anonymous_assertion": "HTTP 401 before handler",
       "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
       "allowed_roles": {
@@ -4394,7 +4563,7 @@
       "authenticated": true,
       "state": "GREEN",
       "enforcement": "authentication middleware and access catalog",
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin",
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes",
       "anonymous_assertion": "HTTP 401 before handler",
       "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
       "allowed_roles": {
@@ -7821,7 +7990,7 @@
       "authenticated": true,
       "state": "GREEN",
       "enforcement": "authentication middleware and access catalog",
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read",
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read",
       "anonymous_assertion": "HTTP 401 before handler",
       "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
       "allowed_roles": {
