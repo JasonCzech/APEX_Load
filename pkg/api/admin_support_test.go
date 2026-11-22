@@ -842,7 +842,7 @@ func TestAdminSupportAdversarialRegressions(t *testing.T) {
 		SchemaVersion: supportBundleSchemaVersion,
 		GeneratedAt:   now.Format(time.RFC3339),
 		RunDiagnostics: &SupportBundleRunDiagnostics{
-			TestID: "run-big",
+			TestID:       "run-big",
 			RecentErrors: make([]SupportBundleRunErrorItem, 10),
 		},
 		ReplayDiagnostics: &SupportBundleReplayDiag{

@@ -26,13 +26,13 @@ import (
 )
 
 const (
-	supportBundleSchemaVersion         = "apexload.support_bundle.v1"
-	maxDiagnosticBundleJSONBytes       = 65536
-	maxRetainedAdminSupportRequests    = 1000
-	adminSupportPrincipalRateLimit     = 6
-	adminSupportPrincipalRateWindow    = 5 * time.Minute
-	adminSupportGlobalRateLimit        = 30
-	adminSupportGlobalRateWindow       = time.Hour
+	supportBundleSchemaVersion              = "apexload.support_bundle.v1"
+	maxDiagnosticBundleJSONBytes            = 65536
+	maxRetainedAdminSupportRequests         = 1000
+	adminSupportPrincipalRateLimit          = 6
+	adminSupportPrincipalRateWindow         = 5 * time.Minute
+	adminSupportGlobalRateLimit             = 30
+	adminSupportGlobalRateWindow            = time.Hour
 	adminSupportIdempotencyDigestKeySetting = "security.admin_support_idempotency_hmac_key.v1"
 	adminSupportIdempotencyKeyDomain        = "apexload:admin-support:idempotency-key:v1"
 	adminSupportIdempotencyRequestDomain    = "apexload:admin-support:idempotency-request:v1"
@@ -40,9 +40,9 @@ const (
 	adminSupportReplayPendingPollInterval   = 100 * time.Millisecond
 	adminSupportReplayUnclaimedGrace        = 2 * time.Second
 	maxAdminSupportIdempotencyKeyBytes      = 128
-	maxAdminSupportReplayProvenanceEntries = 1024
-	adminSupportReplayProvenanceTTL        = 24 * time.Hour
-	adminSupportCompletionTimeout          = 5 * time.Second
+	maxAdminSupportReplayProvenanceEntries  = 1024
+	adminSupportReplayProvenanceTTL         = 24 * time.Hour
+	adminSupportCompletionTimeout           = 5 * time.Second
 
 	maxSupportClientErrors       = 25
 	maxSupportAPIFailures        = 25
@@ -132,15 +132,15 @@ type CreateSupportRequestResponse struct {
 }
 
 type SupportDiagnosticBundle struct {
-	SchemaVersion     string                        `json:"schema_version"`
-	GeneratedAt       string                        `json:"generated_at"`
-	AppBuild          SupportBundleAppBuild         `json:"app_build"`
-	Reporter          SupportBundleReporter         `json:"reporter"`
-	VerifiedContext   SupportBundleVerifiedContext  `json:"verified_context"`
-	RunDiagnostics    *SupportBundleRunDiagnostics  `json:"run_diagnostics"`
-	ReplayDiagnostics *SupportBundleReplayDiag      `json:"replay_diagnostics"`
-	ClientReported    SupportBundleClientReported   `json:"client_reported"`
-	TruncationNotes   []string                      `json:"truncation_notes"`
+	SchemaVersion     string                       `json:"schema_version"`
+	GeneratedAt       string                       `json:"generated_at"`
+	AppBuild          SupportBundleAppBuild        `json:"app_build"`
+	Reporter          SupportBundleReporter        `json:"reporter"`
+	VerifiedContext   SupportBundleVerifiedContext `json:"verified_context"`
+	RunDiagnostics    *SupportBundleRunDiagnostics `json:"run_diagnostics"`
+	ReplayDiagnostics *SupportBundleReplayDiag     `json:"replay_diagnostics"`
+	ClientReported    SupportBundleClientReported  `json:"client_reported"`
+	TruncationNotes   []string                     `json:"truncation_notes"`
 }
 
 type SupportBundleAppBuild struct {
@@ -1705,9 +1705,9 @@ func (s *Server) buildSupportDiagnosticBundle(
 			ReplaySessionID: verifiedReplaySessionID,
 		},
 		ClientReported: SupportBundleClientReported{
-			TrustNotice: "Submitted by the client browser or agent; not independently verified by the controller.",
-			ClientErrors: []SupportClientErrorItem{},
-			APIFailures:  []SupportAPIFailureItem{},
+			TrustNotice:      "Submitted by the client browser or agent; not independently verified by the controller.",
+			ClientErrors:     []SupportClientErrorItem{},
+			APIFailures:      []SupportAPIFailureItem{},
 			AICompanionTurns: []SupportAICompanionTurn{},
 		},
 		TruncationNotes: truncationNotes,

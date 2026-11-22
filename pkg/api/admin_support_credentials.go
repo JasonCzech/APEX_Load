@@ -168,16 +168,16 @@ func storedAdminSupportClientSecretMatches(entry *storedAdminSupportSealedValue,
 }
 
 type adminSupportCredentialStatusProjection struct {
-	ActiveWebhookSource        string
-	HasStoredWebhookURL        bool
-	HasEnvWebhookURL           bool
-	WebhookHost                string
-	ActiveClientSecretSource   string
-	HasStoredClientSecret      bool
-	HasEnvClientSecret         bool
-	WorkloadIdentityAvailable  bool
-	KeyStorageAvailable        bool
-	ReadyForDelivery           bool
+	ActiveWebhookSource       string
+	HasStoredWebhookURL       bool
+	HasEnvWebhookURL          bool
+	WebhookHost               string
+	ActiveClientSecretSource  string
+	HasStoredClientSecret     bool
+	HasEnvClientSecret        bool
+	WorkloadIdentityAvailable bool
+	KeyStorageAvailable       bool
+	ReadyForDelivery          bool
 }
 
 func (s *Server) projectAdminSupportCredentialStatus(ctx context.Context, raw AdminSupportSettings) adminSupportCredentialStatusProjection {

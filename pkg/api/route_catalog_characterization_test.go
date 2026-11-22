@@ -1015,13 +1015,13 @@ var accessRequirementGolden = map[string]string{
 	"POST /api/v1/ai/agent/chat":                         "auth=false global=editor,project_admin,system_admin project=editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=4194304 featureID=",
 
 	// Admin support channel & triage inbox routes.
-	"GET /api/v1/support/status":                              "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
-	"POST /api/v1/support/requests":                           "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=65536 featureID=",
-	"PUT /api/v1/integrations/admin-support/credentials":      "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=8192 featureID=",
-	"DELETE /api/v1/integrations/admin-support/credentials":   "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
-	"POST /api/v1/system/settings/admin-support/test":         "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=4096 featureID=",
-	"GET /api/v1/system/support/requests":                     "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
-	"GET /api/v1/system/support/requests/sample-id":           "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
-	"PATCH /api/v1/system/support/requests/sample-id":         "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=4096 featureID=",
-	"POST /api/v1/system/support/requests/sample-id/retry":    "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=4096 featureID=",
+	"GET /api/v1/support/status":                            "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/support/requests":                         "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=65536 featureID=",
+	"PUT /api/v1/integrations/admin-support/credentials":    "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=8192 featureID=",
+	"DELETE /api/v1/integrations/admin-support/credentials": "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/system/settings/admin-support/test":       "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=4096 featureID=",
+	"GET /api/v1/system/support/requests":                   "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/support/requests/sample-id":         "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"PATCH /api/v1/system/support/requests/sample-id":       "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=4096 featureID=",
+	"POST /api/v1/system/support/requests/sample-id/retry":  "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=4096 featureID=",
 }

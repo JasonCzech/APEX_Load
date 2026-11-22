@@ -212,6 +212,9 @@ func seedIndexWavePlanTables(t *testing.T, f *scaleFixture) {
 		}
 		runs = append(runs, id)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	var scenarios []string
 	rows, err = f.store.db.Query(`SELECT id FROM scenarios ORDER BY id`)
@@ -224,6 +227,9 @@ func seedIndexWavePlanTables(t *testing.T, f *scaleFixture) {
 			t.Fatal(err)
 		}
 		scenarios = append(scenarios, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	rows.Close()
 
