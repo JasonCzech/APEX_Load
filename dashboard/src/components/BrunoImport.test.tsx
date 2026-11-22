@@ -3059,4 +3059,140 @@ describe('BrunoImport in the desktop app', () => {
     })
     await vi.waitFor(() => expect(heading.closest('section')?.querySelector('[role="alert"]')?.textContent).toContain('Nothing to import was found there'))
   })
+
+  it('accepts HTML5 dropped Bruno collection files in web mode', async () => {
+    delete (window as DesktopWindow).go
+    delete (window as DesktopWindow).runtime
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" />)
+      await Promise.resolve()
+    })
+    const card = container.querySelector<HTMLElement>('section.bruno-card')!
+    const bruFile = new File(['meta { name: get-order }'], 'get-order.bru', { type: 'text/plain' })
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(dropEvent, 'dataTransfer', { value: { files: [bruFile], items: [] } })
+    await act(async () => {
+      card.dispatchEvent(dropEvent)
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(container.querySelector('.bruno-stat')?.textContent).toContain('1 file'))
+    expect(container.textContent).toContain('get-order.bru')
+  })
+
+  it('ignores non-Node relatedTarget values on source card dragleave', async () => {
+    delete (window as DesktopWindow).go
+    delete (window as DesktopWindow).runtime
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" />)
+      await Promise.resolve()
+    })
+    const card = container.querySelector<HTMLElement>('section.bruno-card')!
+    const leaveEvent = new MouseEvent('dragleave', { bubbles: true })
+    Object.defineProperty(leaveEvent, 'relatedTarget', { value: new EventTarget() })
+    await act(async () => {
+      card.dispatchEvent(leaveEvent)
+    })
+    expect(card.className).not.toContain('drag-over')
+  })
+
+  it('clears the ingest overlay when Clear supersedes an in-flight HTML5 drop read', async () => {
+    delete (window as DesktopWindow).go
+    delete (window as DesktopWindow).runtime
+    const seededFile = new File(['meta { name: seed }'], 'seed.bru', { type: 'text/plain' })
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={[seededFile]} />)
+      await Promise.resolve()
+    })
+    const card = container.querySelector<HTMLElement>('section.bruno-card')!
+    const entryDeferred: { resolve?: (entries: unknown[]) => void } = {}
+    const pendingDirEntry = {
+      isDirectory: true,
+      isFile: false,
+      name: 'slow-collection',
+      createReader: () => ({
+        readEntries: (onSuccess: (entries: unknown[]) => void) => {
+          if (!entryDeferred.resolve) {
+            entryDeferred.resolve = onSuccess
+          } else {
+            onSuccess([])
+          }
+        },
+      }),
+    }
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        files: [],
+        items: [{ kind: 'file', webkitGetAsEntry: () => pendingDirEntry }],
+      },
+    })
+    await act(async () => {
+      card.dispatchEvent(dropEvent)
+    })
+    expect(container.querySelector('.drop-ingest-overlay')?.textContent).toContain('Reading')
+
+    const clearBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Clear')!
+    await act(async () => {
+      clearBtn.click()
+    })
+    await act(async () => {
+      entryDeferred.resolve?.([{
+        isDirectory: false,
+        isFile: true,
+        name: 'late.bru',
+        file: (cb: (f: File) => void) => cb(new File(['meta { name: late }'], 'late.bru')),
+      }])
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('.drop-ingest-overlay')?.textContent || '').not.toContain('Reading')
+    expect(container.textContent).not.toContain('late.bru')
+  })
+
+  it('clears stale sourceDropError when projectId switches or Inspect starts', async () => {
+    delete (window as DesktopWindow).go
+    delete (window as DesktopWindow).runtime
+    const validFile = new File(['meta { name: ok }'], 'ok.bru', { type: 'text/plain' })
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={[validFile]} />)
+      await Promise.resolve()
+    })
+    const card = container.querySelector<HTMLElement>('section.bruno-card')!
+    const emptyDir = {
+      isDirectory: true,
+      isFile: false,
+      name: 'empty',
+      createReader: () => ({ readEntries: (cb: (entries: unknown[]) => void) => cb([]) }),
+    }
+    const emptyDrop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(emptyDrop, 'dataTransfer', {
+      value: { files: [], items: [{ kind: 'file', webkitGetAsEntry: () => emptyDir }] },
+    })
+    await act(async () => {
+      card.dispatchEvent(emptyDrop)
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(card.querySelector('[role="alert"]')?.textContent).toContain('Nothing to import was found there'))
+
+    // Inspect clears stale sourceDropError via advanceSourceGeneration().
+    apiMock.inspectBrunoImport.mockResolvedValueOnce(nativeInspectionFixture())
+    const inspectBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Inspect & review')!
+    await act(async () => {
+      inspectBtn.click()
+      await Promise.resolve()
+    })
+    expect(card.querySelector('[role="alert"]')).toBeNull()
+
+    // Trigger sourceDropError again, then switch projectId: error clears.
+    await act(async () => {
+      card.dispatchEvent(emptyDrop)
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(card.querySelector('[role="alert"]')?.textContent).toContain('Nothing to import was found there'))
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-2" initialFiles={[validFile]} />)
+      await Promise.resolve()
+    })
+    expect(card.querySelector('[role="alert"]')).toBeNull()
+  })
 })

@@ -623,7 +623,6 @@ export function ScriptReplayDebuggerView({
                 }}
               >
                 <span>Debug options ({debugOverrideCount(replayOptions) + sessionOverrides})</span>
-                <span className="debug-session-summary">· {debugOptionsSummary}</span>
               </button>
               <button
                 type="button"
@@ -658,6 +657,7 @@ export function ScriptReplayDebuggerView({
               >
                 Session overrides ({sessionOverrides})
               </button>
+              <span className="debug-session-summary" title={debugOptionsSummary}>{debugOptionsSummary}</span>
               {(replaying || replayReport) ? (
                 <div className={`debugger-live-strip ${debuggerStatusState}`}>
                   <span className="replay-live-badge">{replaying ? (startPending ? 'Starting' : isReplayPaused ? 'Paused' : browserReplaySession?.status === 'stopped' ? 'Stopping' : 'Running') : replayReport?.stopped ? 'Stopped' : replayReport?.success ? 'Passed' : 'Failed'}</span>
@@ -679,7 +679,7 @@ export function ScriptReplayDebuggerView({
                   aria-label="Close script editor"
                   onClick={onCloseEditor}
                 >
-                  Close editor
+                  Close
                 </button>
               )}
               {!hideFrameActions && (
@@ -825,6 +825,7 @@ export function ScriptReplayDebuggerView({
             )}
 
             <div className="debugger-body">
+              <h2 className="sr-only">Replay debugger</h2>
               <div className="debug-session-row">
               <div className="debug-session-tools debug-selection-status">
                 {(() => {
@@ -1001,6 +1002,7 @@ export function ScriptReplayDebuggerView({
                     />
                   </div>
                   <div className="debugger-center-body">
+                    <h3 className="sr-only">Debug detail</h3>
                     {debuggerTab === 'help' ? (
                       <div role="tabpanel" aria-labelledby="debug-companion-tab-help">
                         {companionHelpContent}
@@ -1208,7 +1210,7 @@ export function ScriptReplayDebuggerView({
                             <DebugVariableWatches script={script} replaying={replaying} events={debugEvents} seed={seedVariables} latest={replayVariableInspector} evidenceUnavailable={runtimeVariablesUnavailable} historyIncomplete={Boolean(replaying || replayReport?.dropped_event_count || replayReport?.truncated_event_evidence_count || browserReplaySession?.dropped_event_count || browserReplaySession?.report?.truncated_event_evidence_count)} selected={selectedReplayEventIndex} onSelect={jumpToEvent} snapshot={currentRuntimeSnapshot} currentReason={currentRuntimeReason} mode={runtimeInspectionMode} onModeChange={onRuntimeInspectionMode} completed={Boolean(replayReport?.completed_at)} finalValuesRecorded={Boolean(replayReport?.completed_at && replayReport?.final_variables)} canInspectFrame={canInspectRuntimeFrame} onInspectFrame={frame => { onInspectRuntimeFrame(frame); setNarrowPane('editor') }} onSelectParameter={name => { onSelectDebugParameter(name); setVariablesSubtab('values') }} />
                             {replayVariableTimeline.length > 0 && (
                               <div className="replay-variable-timeline">
-                                <h5>Variable Timeline</h5>
+                                <h4>Variable Timeline</h4>
                                 {replayVariableTimeline.map(item => (
                                   <button
                                     key={item.key}
@@ -1237,6 +1239,7 @@ export function ScriptReplayDebuggerView({
                 </section>
                 {!isBrowserScript && debugDetailHost && createPortal(
                   <div className="debugger-center-body debugger-request-body">
+                    <h3 className="sr-only">Request and response</h3>
                     {!replayReport ? (
                       <div className="debugger-empty">No debugger session yet. Set breakpoints in the action list (a row's gutter, F9, or Cmd/Ctrl+B), review Debug options, then run one iteration.</div>
                     ) : selectedReplayEvent && selectedReplayEventIndex != null ? (
@@ -1347,6 +1350,7 @@ export function ScriptReplayDebuggerView({
                     aria-valuemin={DEBUGGER_LAYOUT_LIMITS.bottom.min}
                     aria-valuenow={Math.min(debuggerBottomMaximumHeight, Math.max(DEBUGGER_LAYOUT_LIMITS.bottom.min, debuggerBottomHeight))}
                   />
+                  <h3 className="sr-only">Debug logs and problems</h3>
                   <div className="debugger-bottom-tabs">
                     <button type="button" aria-label={dockCollapsed ? "Expand logs and problems" : "Collapse logs and problems"} onClick={() => setDockCollapsed(value => !value)}>{dockCollapsed ? "Expand" : "Collapse"}</button>
                     <TabList role="tablist" aria-label="Debug logs and problems" className="debugger-bottom-tab-list ux-underline-tabs" onKeyDown={handleTabKey}>
@@ -1354,7 +1358,7 @@ export function ScriptReplayDebuggerView({
                     <TooltipButton type="button" role="tab" aria-selected={debuggerBottomTab === 'timeline'} className={debuggerBottomTab === 'timeline' ? 'active' : ''} onClick={() => { setDockCollapsed(false); setDebuggerBottomTab('timeline') }} title="Flow log — actions, transactions, and variable changes in order" tabIndex={(debuggerBottomTab === 'timeline') ? 0 : -1}>Timeline</TooltipButton>
                     <button type="button" role="tab" aria-selected={debuggerBottomTab === 'problems'} className={debuggerBottomTab === 'problems' ? 'active' : ''} onClick={() => { setDockCollapsed(false); setDebuggerBottomTab('problems') }} tabIndex={(debuggerBottomTab === 'problems') ? 0 : -1} aria-label={`Problems: ${problemCount} script ${problemCount === 1 ? 'issue' : 'issues'}${runtimeFailures.length ? `, ${runtimeFailures.length} failed ${runtimeFailures.length === 1 ? 'execution' : 'executions'}` : ''}`}>
                       {/* The script's problems are the count Author shows; run failures are their own badge, never added in. */}
-                      Problems{problemCount > 0 ? ` ${problemCount}` : ''}{runtimeFailures.length > 0 && <span className="debugger-tab-failed-count"> · {runtimeFailures.length} failed</span>}
+                      Problems{problemCount > 0 ? ` ${problemCount}` : ''}{runtimeFailures.length > 0 && <span className="debugger-tab-failed-count" aria-hidden="true"> · {runtimeFailures.length} failed</span>}
                     </button>
 
                     </TabList>

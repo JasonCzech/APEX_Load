@@ -65,6 +65,10 @@
   background: var(--bg-card);
   box-sizing: border-box;
 }
+.bruno-card.drag-over {
+  border-color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.04);
+}
 
 .bruno-stat,
 .bruno-active-pill {

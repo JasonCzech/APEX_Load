@@ -9,8 +9,21 @@
 /* Drop zone */
 .lr-dropzone {
   border: 2px dashed var(--border); border-radius: var(--radius);
-  padding: 40px 24px; text-align: center; cursor: pointer;
+  padding: 40px 24px; text-align: center;
   transition: all 0.2s; background: var(--bg-card);
+}
+.lr-dropzone-empty-trigger {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 10px;
+  border: 0; padding: 6px 12px; border-radius: 8px;
+  background: transparent; color: var(--text-secondary);
+  font: inherit; font-size: 14px; cursor: pointer;
+}
+.lr-dropzone-empty-trigger:disabled { cursor: not-allowed; opacity: 0.7; }
+.lr-dropzone-empty-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
+.lr-folder-filter-notice {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg-secondary); color: var(--text-secondary); font-size: 13px; text-align: left;
 }
 .lr-dropzone:hover, .lr-dropzone.drag-over {
   border-color: var(--accent); background: rgba(var(--accent-rgb), 0.04);
@@ -25,6 +38,13 @@
   gap: 14px;
 }
 .lr-file-info { display: flex; align-items: center; gap: 14px; justify-content: center; }
+.lr-file-info-trigger {
+  display: inline-flex; align-items: center; gap: 14px;
+  border: 0; padding: 4px 8px; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.lr-file-info-trigger:disabled { cursor: not-allowed; opacity: 0.7; }
+.lr-file-info-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .lr-filename { font-weight: 600; font-size: 14px; display: block; }
 .lr-filesize { color: var(--text-muted); font-size: 12px; }
 .lr-file-list {
@@ -200,7 +220,7 @@
   border-radius: 8px;
   background: var(--bg-secondary);
 }
-.lr-har-panel h4 {
+.lr-har-panel :is(h3, h4) {
   margin: 0 0 3px;
   color: var(--text-secondary);
   font-size: 12px;
@@ -240,7 +260,7 @@
   border-radius: 8px;
   background: var(--bg-secondary);
 }
-.lr-required-files-panel h4 {
+.lr-required-files-panel :is(h3, h4) {
   margin: 0 0 3px;
   color: var(--text-secondary);
   font-size: 12px;
@@ -905,7 +925,8 @@
 .lr-issue-row-title { font-weight: 600; font-size: 14px; }
 .lr-issue-row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 12px; color: var(--text-secondary); }
 .lr-issue-detail { min-width: 0; border: 1px solid var(--border); padding: 20px; border-radius: 8px; background: var(--bg-secondary); }
-.lr-issue-detail h4:focus { outline: none; }
+.lr-issue-detail h4:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
+.lr-issue-detail h4:focus:not(:focus-visible) { outline: none; }
 .lr-issue-detail details { margin: 14px 0; }
 .lr-issue-detail summary { cursor: pointer; padding: 8px 0; color: var(--text-primary); }
 .lr-issue-occurrences ul { max-height: 300px; overflow: auto; padding-left: 20px; }

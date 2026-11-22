@@ -5,7 +5,7 @@ import ImportWorkflowGuide from './ImportWorkflowGuide'
 
 describe('import workflow orientation', () => {
   it.each([
-    ['source', 'Provide source'], ['review', 'Review and resolve'], ['saved', 'Debug one iteration'],
+    ['source', 'Provide source'], ['review', 'Review and resolve'], ['save', 'Save scripts'], ['saved', 'Debug one iteration'],
   ] as const)('identifies the next task at %s', (stage, label) => {
     const container = document.createElement('div')
     container.innerHTML = renderToStaticMarkup(<ImportWorkflowGuide stage={stage} />)

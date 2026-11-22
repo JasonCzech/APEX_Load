@@ -1716,11 +1716,25 @@
   font-size: 16px;
 }
 
+.script-workflow-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.script-workflow-card-detail {
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .script-workflow-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: 132px;
+  min-height: 64px;
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1819,7 +1833,7 @@
   text-transform: var(--label-case, uppercase);
 }
 
-.script-create-lane-header h3 {
+.script-create-lane-header :is(h2, h3) {
   margin: 0;
   font-size: 18px;
   color: var(--text-primary);
@@ -1947,8 +1961,8 @@
   gap: 10px;
 }
 
-.script-create-choice-group h4,
-.script-create-import-group h4 {
+.script-create-choice-group :is(h3, h4),
+.script-create-import-group :is(h3, h4) {
   margin: 0;
   color: var(--text-secondary);
   font-size: 12px;
@@ -2174,7 +2188,7 @@
   transform: translateY(0) scale(0.98);
 }
 
-.script-create-option h3 {
+.script-create-option :is(h3, h4) {
   margin: 0 0 8px;
   font-size: 16px;
   font-weight: 600;

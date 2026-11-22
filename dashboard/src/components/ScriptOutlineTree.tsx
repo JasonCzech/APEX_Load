@@ -538,8 +538,10 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
     const labelFits = !(width > 0) || measure(fontOf(row), row.label) <= room
     const shown = !labelFits && row.short ? row.short : row.label
     const truncated = !labelFits && (!row.short || measure(fontOf(row), row.short) > room)
-    // The name read out is the whole one, whatever fits on screen.
-    const spoken = [row.label, occurrence, row.badge, breakpoint ? 'Breakpoint' : '', gutter ? BREAKPOINT_TEXT[gutter.state] : '', status ? STATUS_TEXT[status] : '', issue ? 'Needs attention' : ''].filter(Boolean).join(' ')
+    // Keep full label prefix when it already contains the visible short text (e.g. Aura names),
+    // otherwise lead with the visible label to satisfy WCAG 2.5.3.
+    const labelIncludesShown = row.label.toLowerCase().includes(shown.toLowerCase())
+    const spoken = [labelIncludesShown ? row.label : shown, !labelIncludesShown ? row.label : '', occurrence, row.badge, breakpoint ? 'Breakpoint' : '', gutter ? BREAKPOINT_TEXT[gutter.state] : '', status ? STATUS_TEXT[status] : '', issue ? 'Needs attention' : ''].filter(Boolean).join(' ')
     const toggleBreakpoint = () => { if (gutter) debug?.onToggleBreakpoint(row) }
     return (
       <div
@@ -621,8 +623,8 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
         ) : <span className="script-outline-gutter" aria-hidden="true" />)}
         <span className="script-outline-toggle" aria-hidden="true">{row.expandable ? (row.expanded ? '▾' : '▸') : ''}</span>
         <span className="script-outline-name">{shown}</span>
-        {occurrence && <span className="script-outline-occurrence">{occurrence}</span>}
-        {row.badge && <small>{row.badge}</small>}
+        {occurrence && <>{' '}<span className="script-outline-occurrence">{occurrence}</span></>}
+        {row.badge && <>{' '}<small>{row.badge}</small></>}
         {status && <span className={`script-outline-status ${status}`} aria-hidden="true" />}
         {breakpoint && <span className="script-outline-flag breakpoint" aria-hidden="true" />}
         {issue && <span className="script-outline-flag attention" aria-hidden="true" />}

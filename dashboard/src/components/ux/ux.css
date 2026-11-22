@@ -160,7 +160,7 @@
 .ux-bulk-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; margin-block: 12px; }
 .library-source-controls { gap: 8px; }
 .library-source-controls .ux-library-toolbar { margin-block: 4px; gap: 4px; }
-.library-source-controls .library-source-header h3 { margin-bottom: 4px; font-size: 14px; }
+.library-source-controls .library-source-header :is(h2, h3) { margin-bottom: 4px; font-size: 14px; }
 .library-source-controls .library-toolbar-subtitle { margin-bottom: 0; }
 
 .settings-filter-field { display: grid; gap: 6px; flex: 1 1 180px; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text-secondary); }

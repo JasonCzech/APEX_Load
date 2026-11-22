@@ -157,7 +157,7 @@ interface SelectedParameterDetailsProps {
 
 export function SelectedParameterDetails({ parameter, referenceLines, usages, dataInfo, onJumpToLine, onEditInDataTab }: SelectedParameterDetailsProps) {
   return <section className="selected-parameter-details" aria-label={`Parameter ${parameter.name}`}>
-    <h3 tabIndex={-1} data-inspector-focus>{parameter.name} <small>{parameter.type}</small></h3>
+    <h2 tabIndex={-1} data-inspector-focus>{parameter.name} <small>{parameter.type}</small></h2>
     <p>Current draft definition</p>
     <dl className="sidebar-definition">
       <dt>Value source</dt><dd>{parameter.data_source ? `${parameter.data_source}.${parameter.column || ''}` : parameter.values?.length ? `${parameter.values.length} inline values` : `${parameter.type} generator`}</dd>
@@ -166,9 +166,9 @@ export function SelectedParameterDetails({ parameter, referenceLines, usages, da
       {dataInfo && <><dt>Dataset</dt><dd>{dataInfo.fileName}{dataInfo.rows !== null ? ` · ${dataInfo.rows} rows` : ''}</dd></>}
     </dl>
     <button type="button" className="btn btn-sm btn-primary" onClick={onEditInDataTab}>Edit in Parameters →</button>
-    <h4>Usages ({referenceLines.length})</h4>
+    <h3>Usages ({referenceLines.length})</h3>
     {!referenceLines.length && <p>No references in the current source.</p>}
-    {(usages?.length ? usages : referenceLines.map(line => ({ line, path: 'Full script', label: 'Full script' }))).map(({ line, path, label }, index) => <button key={`${path}:${index}`} type="button" className="selected-parameter-ref" onClick={() => onJumpToLine(line, path)} aria-label={`Open ${parameter.name} usage in ${path} at line ${line}`}>{label || path} · line {line}</button>)}
+    {(usages?.length ? usages : referenceLines.map(line => ({ line, path: 'Full script', label: 'Full script' }))).map(({ line, path, label }, index) => <button key={`${path}:${index}`} type="button" className="selected-parameter-ref" onClick={() => onJumpToLine(line, path)} aria-label={`${label || path} · line ${line} — open ${parameter.name} usage`}>{label || path} · line {line}</button>)}
   </section>
 }
 
@@ -351,7 +351,7 @@ export function ExistingParameterDialog({
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Use existing parameter</h3>
+            <h2 className="panel-title">Use existing parameter</h2>
             <p className="editor-dialog-subtitle">
               Replace <span className="cell-mono">{draft.selectedText}</span> with an existing parameter token.
             </p>
@@ -454,7 +454,7 @@ export function JsonOccurrenceReviewDialog({
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Review matching occurrences</h3>
+            <h2 className="panel-title">Review matching occurrences</h2>
             <p className="editor-dialog-subtitle">
               The original selection is always replaced. Choose which matching JSON string values should also use the parameter.
             </p>
@@ -555,7 +555,7 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Parameterize selection</h3>
+            <h2 className="panel-title">Parameterize selection</h2>
             <p className="editor-dialog-subtitle">
               Replace <span className="cell-mono">{draft.selectedText}</span> with a parameter.
             </p>

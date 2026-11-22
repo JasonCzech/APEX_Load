@@ -135,7 +135,7 @@ function MetadataJsonDialog({ metadata, onClose }: { metadata: ScriptImportMetad
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Imported Metadata JSON</h3>
+            <h2 className="panel-title">Imported Metadata JSON</h2>
             <p className="editor-dialog-subtitle">
               Read-only view of the preserved import metadata. Opened on demand to keep the editor fast on large imports.
             </p>
@@ -170,7 +170,7 @@ function ImportedParameterMappingsDialog({
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Parameter File Mappings</h3>
+            <h2 className="panel-title">Parameter File Mappings</h2>
             <p className="editor-dialog-subtitle">
               Review the preserved source parameter definitions without shrinking the source and DSL mapping workspace.
             </p>
@@ -407,7 +407,7 @@ export function ObjectDescriptorReviewDocument({
     <section className="center-document config-panel center-document-object" style={{ padding: 0 }} aria-label="Object Descriptors">
       <div className="center-document-header">
         <div>
-          <h3 className="panel-title">Object Descriptors</h3>
+          <h2 className="panel-title">Object Descriptors</h2>
           <p>Review imported TruClient object IDs, current selectors, and extracted fallback candidates.</p>
         </div>
       </div>
@@ -469,8 +469,10 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
   if (!importSummary.runtimeSettingReadiness && importSummary.runtimeSettingsParity.length === 0) return null
   const blockingCount = importSummary.runtimeSettingReadiness?.blocking_settings.length || 0
   return (
-    <details className="imported-runtime-parity" open={blockingCount > 0 ? undefined : false}>
-      <summary>
+    <div className="imported-runtime-parity-shell">
+      <h2 className="sr-only">Imported runtime settings</h2>
+      <h3 className="sr-only">Parity details</h3>
+      <div className="imported-runtime-parity-bar">
         <span>
           Imported runtime settings{importSummary.runtimeSettingReadiness ? ` · ${controller.runtimeSettingReadinessSummary}` : ''}
         </span>
@@ -478,16 +480,16 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
           <button
             type="button"
             className="btn btn-sm btn-ghost"
-            onClick={event => {
-              event.preventDefault()
-              event.stopPropagation()
-              onOpenSourceMapping()
-            }}
+            onClick={onOpenSourceMapping}
           >
             Review in Source Mapping →
           </button>
         )}
-      </summary>
+      </div>
+      <details className="imported-runtime-parity" open={blockingCount > 0 ? undefined : false}>
+        <summary>
+          View migration readiness &amp; parity details ({importSummary.runtimeSettingsParity.length})
+        </summary>
       {importSummary.runtimeSettingReadiness && (
         <div className="import-correlation-section">
           <h4>Migration Readiness</h4>
@@ -523,7 +525,8 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
           </div>
         </div>
       )}
-    </details>
+      </details>
+    </div>
   )
 }
 
@@ -561,6 +564,8 @@ export function SourceMappingReviewDocument({
   return (
     <section id="imported-metadata-section" className="center-document import-metadata-panel config-panel imported-metadata-section open" aria-label="Source Mapping">
       <div className="import-metadata-body">
+        <h2 className="sr-only">Source Mapping</h2>
+        <h3 className="sr-only">{activeView === 'runtime-archive' ? 'Runtime archive' : 'Action and correlation mapping'}</h3>
         {hasRuntimeArchive && (
           <div className="import-metadata-view-switcher">
             <div className="ux-segmented-control" role="group" aria-label="Source Mapping view">

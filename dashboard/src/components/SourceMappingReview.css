@@ -491,6 +491,9 @@
 
 .linked-code-pane .cm-editor {
   flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   background: var(--bg-primary);
   height: 100%;
   min-height: 0;
@@ -499,7 +502,8 @@
 }
 
 .linked-code-pane .cm-editor.cm-focused {
-  outline: none;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .linked-code-pane .cm-scroller {
@@ -535,8 +539,11 @@
 .mapping-review-details fieldset { display: grid; gap: 10px; border: 0; padding: 12px 0; }
 .mapping-review-details textarea { min-height: 72px; }
 .source-map-origin-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 180px; overflow: auto; }
-.source-map-source-cell button { color: inherit; background: transparent; border: 0; text-align: left; cursor: pointer; font: inherit; }
+.source-map-source-cell button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: inherit; background: transparent; border: 0; border-radius: 4px; text-align: left; cursor: pointer; font: inherit; }
+.with-navigator .source-map-table .source-map-source-cell button { white-space: normal; overflow-wrap: anywhere; }
 .source-map-review button:focus-visible, .source-map-review summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.source-map-source-cell button:focus-visible { outline-offset: -2px; }
+.source-map-table tbody tr:has([data-mapping-select]:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .source-map-panel-header > div { flex-wrap: wrap; }
 .source-map-review-controls, .source-map-selected-details { flex-shrink: 0; font-size: 12px; }
 .source-map-review-controls select { font-size: 12px; padding: 5px 8px; min-height: 30px; }

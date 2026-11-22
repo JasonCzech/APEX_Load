@@ -91,7 +91,40 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
   useEffect(() => { formDrafts.current.clear(); setReviewed(new Set()) }, [scope])
   const [now, setNow] = useState(Date.now())
   const detailRef = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { if (view === 'overview') detailRef.current?.focus() }, [selection, view])
+  const workspaceSectionRef = useRef<HTMLElement | null>(null)
+  const [detailFocusRequest, setDetailFocusRequest] = useState(0)
+  const consumedDetailFocusRef = useRef(0)
+  useEffect(() => {
+    if (view !== 'overview') {
+      consumedDetailFocusRef.current = detailFocusRequest
+      return
+    }
+    if (detailFocusRequest > consumedDetailFocusRef.current) {
+      consumedDetailFocusRef.current = detailFocusRequest
+      detailRef.current?.focus()
+    }
+  }, [detailFocusRequest, view])
+  useEffect(() => {
+    const workspace = workspaceSectionRef.current
+    if (!workspace) return undefined
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const target = event.target as HTMLElement | null
+      const section = target?.closest('.lr-issue-detail')
+      if (!section || target?.tagName === 'SELECT' || target?.closest('[role="dialog"], [aria-expanded="true"]')) return
+      const activeIssue = section.closest('.lr-issue-layout')?.querySelector<HTMLButtonElement>('.lr-issue-row[aria-pressed="true"]')
+      if (!activeIssue || activeIssue.disabled) return
+      const groupDetails = activeIssue.closest('details')
+      const returnTarget = groupDetails && !groupDetails.open
+        ? (groupDetails.firstElementChild?.tagName === 'SUMMARY' ? groupDetails.firstElementChild as HTMLElement : null)
+        : activeIssue
+      if (!returnTarget) return
+      event.preventDefault()
+      returnTarget.focus()
+    }
+    workspace.addEventListener('keydown', handleKeyDown)
+    return () => workspace.removeEventListener('keydown', handleKeyDown)
+  }, [])
   const entries = useMemo(() => importActionEntries(script), [script])
   const selected = issues.find(i => i.id === selection) || resolved.find(i => i.id === selection)
   // A configuration reference reads as its configuration finding, whichever
@@ -171,11 +204,13 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
     const saved = formDrafts.current.get(issue.id)
     // A configuration reference keeps no step occurrence, so no step form opens for it now or later.
     const config = isConfigReferenceIssue(issue)
+    setDetailFocusRequest(n => n + 1)
     setSelection(issue.id); setOccurrence(config ? '' : focusPath)
     setKind(saved?.kind || issueRepairOptions((config ? issue.findings[0] : issue.findings.find(f => f.action_path === focusPath))?.code || '')[0]?.value || '')
     setValue(saved?.value || ''); setResponsePath(saved?.responsePath || ''); setExtractorType(saved?.extractorType || 'jsonpath'); resetPreview()
   }, [focusPath, focusRequest, issues])
   function choose(issue: ImportIssue) {
+    setDetailFocusRequest(n => n + 1)
     const saved = formDrafts.current.get(issue.id)
     setSelection(issue.id); setOccurrence(isConfigReferenceIssue(issue) ? '' : saved?.occurrence || issue.findings[0]?.action_path || ''); setKind(saved?.kind || issueRepairOptions(issue.findings[0]?.code || '')[0]?.value || '')
     setValue(saved?.value || ''); setResponsePath(saved?.responsePath || ''); setExtractorType(saved?.extractorType || 'jsonpath'); setError(''); resetPreview()
@@ -220,7 +255,7 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
   const previewIssues = useMemo(() => preview ? regroup(preview) : [], [preview, regroup])
   const previewBlockers = readinessCounts(previewIssues).blockers
   const previewContent = preview && <RepairPreview preview={preview} blockers={previewBlockers} apply={pending && pending.operation.type !== 'preview_allocation' ? { disabled: locked, onApply: () => run(pending.operation, true) } : undefined} />
-  return <section className="lr-issue-workspace" aria-label={view === 'data' ? 'Preview unique data allocation' : 'Guided import repair'} hidden={view === 'hidden' || (view === 'data' && (!hasUniqueParameters || (!!settings && settings.dataView !== 'allocation')))}>
+  return <section ref={workspaceSectionRef} className="lr-issue-workspace" aria-label={view === 'data' ? 'Preview unique data allocation' : 'Guided import repair'} hidden={view === 'hidden' || (view === 'data' && (!hasUniqueParameters || (!!settings && settings.dataView !== 'allocation')))}>
     <p className="lr-repair-announcement" role="status">{announcement}</p>
     {view !== 'data' ? <>
       <ImportReviewSectionHeader title="Resolve import issues" description={`${resolved.length} resolved${counts.reviewed ? ` and ${counts.reviewed} reviewed` : ''} in this session. Repeated findings are grouped; request locations are available within each issue.`} actions={
@@ -253,7 +288,7 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
         {!shown.length && <p>{hiddenAsReviewed ? 'Every issue in this view is marked reviewed. Show "Reviewed with limitation" to reopen one.' : search ? 'No issues match this search.' : filter === 'resolved' ? 'Applied repairs will appear here when their issues are resolved.' : 'No issues in this view.'}</p>}
       </div><section className="lr-issue-detail" aria-label="Selected issue">
         {!selected || !finding ? <><h4>Select an issue to get started</h4><p>See its impact, inspect the source, and preview the repair before applying it.</p></> : <>
-          <header className="lr-issue-detail-heading"><h4 tabIndex={-1} ref={detailRef} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.closest('.lr-issue-layout')?.querySelector<HTMLButtonElement>('.lr-issue-row[aria-pressed="true"]')?.focus() } }}>{selected.title}</h4>
+          <header className="lr-issue-detail-heading"><h4 tabIndex={-1} ref={detailRef}>{selected.title}</h4>
           <p><span>{selectedResolved ? 'Resolved · ' : reviewed.has(selected.id) ? 'Reviewed with limitation · this session · ' : ''}{issueScope(selected)}</span></p></header>
           <section aria-label="Problem and impact"><h5>Why this matters</h5><p>{issueImpact}</p></section>
           {narrowerAssertion && <dl className="lr-issue-comparison"><div><dt>Source behavior</dt><dd>Search all response content</dd></div><div><dt>Current replay behavior</dt><dd>Search the main response body only</dd></div></dl>}

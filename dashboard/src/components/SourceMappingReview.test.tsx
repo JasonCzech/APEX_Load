@@ -480,8 +480,8 @@ describe('SourceMappingReview', () => {
     await act(async () => { showButton.click() })
     const sourceRevealBeforeRow = Number(sourcePane().dataset.revealRequest)
     const dslRevealBeforeRow = Number(dslPane().dataset.revealRequest)
-    const catalogRow = container.querySelector<HTMLTableRowElement>('tr[data-mapping-id="catalog"]')!
-    await act(async () => { catalogRow.click() })
+    const catalogSelect = container.querySelector<HTMLButtonElement>('tr[data-mapping-id="catalog"] [data-mapping-select]')!
+    await act(async () => { catalogSelect.click() })
     await flushPromises()
     expect(Number(sourcePane().dataset.revealRequest)).toBe(sourceRevealBeforeRow + 1)
     expect(Number(dslPane().dataset.revealRequest)).toBe(dslRevealBeforeRow + 1)
@@ -1259,6 +1259,31 @@ describe('SourceMappingReview', () => {
     expect(stylesheet).toContain('.linked-code-pane .cm-scroller {\n  overflow: auto;')
   })
 
+  it('keeps row focus indicators unclipped without pseudo-element overlays over sibling cells', async () => {
+    const stylesheet = await readSourceMappingStylesheet()
+    expect(stylesheet).not.toContain('[data-mapping-select]::after')
+    expect(stylesheet).toContain('.source-map-source-cell button:focus-visible { outline-offset: -2px; }')
+    expect(stylesheet).toContain('.source-map-table tbody tr:has([data-mapping-select]:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus-ring); }')
+
+    const onSelectMapping = vi.fn()
+    await act(async () => {
+      root.render(<SourceMappingReview sourceReview={sourceReview} script={script} onSelectMapping={onSelectMapping} />)
+    })
+    await flushPromises()
+
+    const showButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.startsWith('Show mappings'))!
+    await act(async () => { showButton.click() })
+    await flushPromises()
+
+    const logoutRow = container.querySelector<HTMLTableRowElement>('tr[data-mapping-id="logout"]')!
+    const functionCell = logoutRow.querySelector<HTMLTableCellElement>('.source-map-function-cell')!
+    expect(functionCell.getAttribute('title')).toBe('web_url')
+    await act(async () => {
+      functionCell.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(onSelectMapping).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'logout' }))
+  })
+
   it('uses Reset for returning a maximized source or DSL pane to the split view', async () => {
     await act(async () => {
       root.render(<SourceMappingReview sourceReview={sourceReview} script={script} />)
@@ -1314,12 +1339,12 @@ describe('SourceMappingReview', () => {
     })
     await flushPromises()
 
-    const logoutRow = container.querySelector('tr[data-mapping-id="logout"]') as HTMLTableRowElement | null
-    expect(logoutRow).toBeTruthy()
-    if (!logoutRow) return
+    const logoutSelect = container.querySelector('tr[data-mapping-id="logout"] [data-mapping-select]') as HTMLButtonElement | null
+    expect(logoutSelect).toBeTruthy()
+    if (!logoutSelect) return
 
     await act(async () => {
-      logoutRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      logoutSelect.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flushPromises()
     expect(container.querySelector('tr.active')?.getAttribute('data-mapping-id')).toBe('logout')
@@ -1402,7 +1427,7 @@ describe('SourceMappingReview', () => {
     await act(async () => { renderWithRequest(1) })
     await flushPromises()
     await act(async () => {
-      container.querySelector('tr[data-mapping-id="homepage"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      container.querySelector('tr[data-mapping-id="homepage"] [data-mapping-select]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(container.querySelector('tr.active')?.getAttribute('data-mapping-id')).toBe('homepage')
 
@@ -1426,7 +1451,7 @@ describe('SourceMappingReview', () => {
     await act(async () => { renderWithRevision(1) })
     await flushPromises()
     await act(async () => {
-      container.querySelector('tr[data-mapping-id="homepage"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      container.querySelector('tr[data-mapping-id="homepage"] [data-mapping-select]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const copySource = () => Array.from(container.querySelectorAll('button')).find(button => /^(Copy mapped source|Copied)$/.test(button.textContent || ''))
     await act(async () => { copySource()?.click() })
@@ -1474,7 +1499,7 @@ describe('SourceMappingReview', () => {
     tableScroller.scrollTop = 0
 
     await act(async () => {
-      homepageRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      homepageRow.querySelector('[data-mapping-select]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flushPromises()
 
@@ -1777,6 +1802,27 @@ describe('SourceMappingReview', () => {
       destSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(onSelectMapping).toHaveBeenLastCalledWith(expect.objectContaining({ id: sourceReview.mappings[0].id }))
+  })
+
+  it('disables Word Wrap accurately when a document exceeds 250k characters', async () => {
+    const hugeSource = 'a'.repeat(250_005)
+    const hugeReview = {
+      ...sourceReview,
+      source_files: [{ ...sourceReview.source_files[0], content: hugeSource }],
+    }
+    await act(async () => {
+      root.render(<SourceMappingReview sourceReview={hugeReview} script={script} />)
+    })
+    await flushPromises()
+    const wrapBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.startsWith('Word Wrap:'))!
+    expect(wrapBtn.disabled).toBe(true)
+    expect(wrapBtn.textContent).toBe('Word Wrap: Off')
+    const codePanes = Array.from(container.querySelectorAll<HTMLElement>('pre[data-wrap-lines]'))
+    expect(codePanes.length).toBeGreaterThan(0)
+    for (const pane of codePanes) {
+      expect(pane.getAttribute('data-wrap-lines')).toBe('false')
+    }
   })
 
 })

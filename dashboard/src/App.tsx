@@ -179,10 +179,7 @@ import {
 import type { ScriptsAuthoringSubView } from "./components/useScriptsAuthoringState";
 import type { MonitorCategoryId } from "./components/MonitoringPage";
 import { commitGuardedNavigation } from "./guardedNavigation";
-import {
-  resolveNativeImportRequest,
-  type NativeImportRequest,
-} from "./nativeImportRouting";
+import type { NativeImportRequest } from "./nativeImportRouting";
 import "./App.css";
 import "./components/Pages.css";
 
@@ -343,6 +340,8 @@ function AppShell({
     if (!returningCommandCenter && !retainedCommandCenter) setDetailsOrigin(null);
   }, [returningCommandCenter, retainedCommandCenter]);
   const viewRef = useRef(view);
+  const renderedViewRef = useRef(view);
+  renderedViewRef.current = view;
   const routeSyncInitialized = useRef(false);
   const appHistoryIndex = useRef(
     typeof window === "undefined"
@@ -421,8 +420,7 @@ function AppShell({
     view.page === "scripts" && view.mode === "import" && view.importLauncher
       ? { launcher: view.importLauncher, mode: view.importMode || null }
       : null;
-  const scriptEditId =
-    view.page === "scripts" && "scriptId" in view ? view.scriptId : undefined;
+
   const [scriptsNavigationVersion, setScriptsNavigationVersion] = useState(0);
   const [scenarioScriptWorkflow, setScenarioScriptWorkflow] = useState(false);
   const [scriptsTopbarState, setScriptsTopbarState] = useState<{
@@ -2397,6 +2395,7 @@ function AppShell({
     if (page === "scripts") {
       setScriptsNavigationVersion((version) => version + 1);
       setScriptsTopbarState(null);
+      lastScriptsState.current = null;
     }
     replaceRouteTargetHash.current = null;
     setView(mergeAppViewWithWorkspace({ page }, currentWorkspaceScope));
@@ -2417,14 +2416,18 @@ function AppShell({
       const requestID = ++nativeImportRequestGenerationRef.current;
       const isCurrent = (candidate: number) =>
         nativeImportRequestGenerationRef.current === candidate;
-      void resolveNativeImportRequest(usable, requestID, isCurrent).then(
-        (request) => {
+      void import("./nativeImportRouting")
+        .then(({ resolveNativeImportRequest }) =>
+          resolveNativeImportRequest(usable, requestID, isCurrent),
+        )
+        .then((request) => {
           if (!request) return;
           runGuarded(() => {
             if (!isCurrent(requestID)) return;
             setNativeImportRequest(request);
             setScriptsNavigationVersion((version) => version + 1);
             setScriptsTopbarState(null);
+            lastScriptsState.current = null;
             setView(
               mergeAppViewWithWorkspace(
                 { page: "scripts" },
@@ -2432,8 +2435,12 @@ function AppShell({
               ),
             );
           });
-        },
-      );
+        })
+        .catch((error: unknown) => {
+          if (isCurrent(requestID)) {
+            setDesktopImportError(nativeFileReadErrorMessage(error));
+          }
+        });
     },
     [currentWorkspaceScope, runGuarded],
   );
@@ -2568,6 +2575,8 @@ function AppShell({
     (state: {
       subView: ScriptsAuthoringSubView;
       editingId: string | null;
+      editingWorkspace?: "author" | "debug" | null;
+      editingTab?: string | null;
       importLauncher?: string | null;
       importMode?: string | null;
       createWorkflow?: ScriptsBuilderWorkflow | null;
@@ -2581,36 +2590,41 @@ function AppShell({
       // step) so a refresh, a shared link or Back returns to it.
       const located = parseAppViewFromHash(window.location.hash);
       if (located.page !== "scripts") return;
-      const nextView = scriptsRouteForAuthoringState(state, workspaceScopeForAppView(located));
+      const scope = workspaceScopeForAppView(located);
+      const nextView = scriptsRouteForAuthoringState(state, scope, located);
       const next = viewToLocationHash(nextView);
       if (next === window.location.hash) return;
-      const keyedStep = scriptsPageStep(viewRef.current);
       const nextStep = scriptsPageStep(nextView);
-      if (!keyedStep || !nextStep) {
-        // The page is keyed by its route: entering or leaving a saved
-        // script's editor through a view change would remount it, so only
-        // the URL follows.
-        window.history.replaceState(window.history.state, "", next);
-        return;
-      }
-      // Page steps keep the page mounted, so they are history entries:
-      // a deeper step is a new one, closing a step goes back to the entry it
-      // came from, and a tab within a step replaces the current one.
-      if (surfaceMoved && scriptsBuilderParents.current.get(appHistoryIndex.current) === next) {
+      const curView = renderedViewRef.current;
+      if (
+        curView !== viewRef.current &&
+        curView.page === "scripts" &&
+        scriptsPageStep(curView) === nextStep &&
+        (!curView.mode || curView.mode === nextView.mode)
+      ) return;
+      const parentHash = scriptsBuilderParents.current.get(appHistoryIndex.current);
+      if (
+        surfaceMoved &&
+        parentHash &&
+        (parentHash === next || (nextView.mode === "list" && parentHash === viewToLocationHash({ page: "scripts", ...scope })))
+      ) {
         pendingScriptsSurfaceReturn.current = {
-          originIndex: appHistoryIndex.current, originHash: viewToLocationHash(viewRef.current),
-          targetHash: next, targetView: nextView,
+          originIndex: appHistoryIndex.current,
+          originHash: viewToLocationHash(viewRef.current),
+          targetHash: parentHash,
+          targetView: parseAppViewFromHash(parentHash),
         };
         window.history.back();
         return;
       }
       const locatedStep = scriptsPageStep(located);
-      const deeper = locatedStep !== null && scriptsPageStepDepth(nextStep) > scriptsPageStepDepth(locatedStep);
-      if (deeper) {
-        pendingScriptsBuilderParent.current = window.location.hash;
-      } else {
-        replaceRouteOnNextViewSync.current = true;
-      }
+      const deeper = locatedStep !== null && (
+        nextView.mode === "edit" && Boolean(nextView.scriptId)
+          ? locatedStep !== "draft"
+          : nextStep !== null && scriptsPageStepDepth(nextStep) > scriptsPageStepDepth(locatedStep)
+      );
+      if (deeper) pendingScriptsBuilderParent.current = window.location.hash;
+      else replaceRouteOnNextViewSync.current = true;
       // Always a new view object: the route sync writes the URL even when the
       // view it last saw already names this step (the URL had moved on to an
       // editor or importer since).
@@ -3426,7 +3440,7 @@ function AppShell({
             page: "monitoring",
             ...(view.projectId ? { projectId: view.projectId } : {}),
           }
-      : view.page === "docs" || view.page === "swagger"
+      : view.page === "docs" || view.page === "swagger" || view.page === "scripts"
         ? { page: view.page, ...(view.projectId ? { projectId: view.projectId } : {}) }
         : {
           ...view,
@@ -3445,8 +3459,6 @@ function AppShell({
           ...(view.page === "activity" ? { activityQuery: undefined } : {}),
           // Command Center analysis views switch in place.
           ...(view.page === "command-center" ? { ccView: undefined } : {}),
-          // The Scripts page's steps and tabs move one mounted page.
-          ...(view.page === "scripts" && scriptsPageStep(view) ? { mode: "create" as const, workflow: undefined, category: undefined, method: undefined, importLauncher: undefined, importMode: undefined } : {}),
           applicationId: undefined,
           releaseId: undefined,
         };
@@ -3500,7 +3512,7 @@ function AppShell({
       return;
     }
     (returnTarget || mainContentRef.current)?.focus({ preventScroll: true });
-  }, [routeBoundaryKey, view.page, monitoringCategoryView, returningCommandCenter]);
+  }, [routeBoundaryKey, view.page, monitoringCategoryView, returningCommandCenter, scriptsNavigationVersion]);
 
 
   // The recorder control panel renders chrome-less so it works as a compact
@@ -3989,12 +4001,14 @@ function AppShell({
               {view.page === "scripts" && !routeAssetScopeBlocked && (
                 <ScriptsPage
                   featurePolicySignal={featurePolicySignal}
-                  key={`scripts-${scriptsNavigationVersion}-${scriptsStep ? "steps" : `${scriptMode || "list"}-${scriptEditId || ""}`}`}
+                  key={`scripts-${scriptsNavigationVersion}`}
                   applicationRepository={applicationRepository}
                   initialMode={scriptsStep ? "create" : scriptMode === "edit" ? "edit" : undefined}
                   builderRoute={scriptsBuilderRoute}
                   initialImport={scriptImport}
-                  initialEditId={scriptEditId}
+                  initialEditId={view.scriptId}
+                  initialWorkspace={view.scriptWorkspace}
+                  initialEditTab={view.scriptTab}
                   nativeImportRequest={nativeImportRequest}
                   onNativeImportRequestHandled={() =>
                     setNativeImportRequest(null)
