@@ -392,6 +392,17 @@ async function errorMessageFromResponse(res: Response): Promise<string> {
   return res.statusText
 }
 
+async function postCanonicalMultipartImport<T>(endpoint: string, body: FormData): Promise<T> {
+  const res = await apiFetch(canonicalImportURL(endpoint), {
+    method: 'POST',
+    body,
+  })
+  if (!res.ok) {
+    throw new Error(await errorMessageFromResponse(res))
+  }
+  return restoreImportAliases(await res.json() as T)
+}
+
 const enterpriseArchiveImportTimeoutMs = 210_000
 
 // The controller bounds HAR processing at five minutes. The client waits a
@@ -1001,14 +1012,7 @@ export function useScriptApi() {
       if (options?.timezone) formData.append('timezone', options.timezone)
       if (options?.variable_bindings) formData.append('variable_bindings', JSON.stringify(options.variable_bindings))
 
-      const res = await apiFetch('/scripts/import/jmeter', {
-        method: 'POST',
-        body: formData,
-      })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<JMeterImportResult>
+      return postCanonicalMultipartImport<JMeterImportResult>('/scripts/import/jmeter', formData)
     },
     [],
   )
@@ -1026,14 +1030,7 @@ export function useScriptApi() {
       if (options?.timezone) formData.append('timezone', options.timezone)
       if (options?.variable_bindings) formData.append('variable_bindings', JSON.stringify(options.variable_bindings))
 
-      const res = await apiFetch('/scripts/import/jmeter/validate', {
-        method: 'POST',
-        body: formData,
-      })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<JMeterImportResult>
+      return postCanonicalMultipartImport<JMeterImportResult>('/scripts/import/jmeter/validate', formData)
     },
     [],
   )
@@ -1233,11 +1230,7 @@ export function useScriptApi() {
       if (options?.name) formData.append('name', options.name)
       if (options?.base_url) formData.append('base_url', options.base_url)
 
-      const res = await apiFetch('/scripts/import/devweb', { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<DevWebImportResult>
+      return postCanonicalMultipartImport<DevWebImportResult>('/scripts/import/devweb', formData)
     },
     [],
   )
@@ -1250,11 +1243,7 @@ export function useScriptApi() {
       if (options?.base_url) formData.append('base_url', options.base_url)
       if (options?.name) formData.append('script_name', options.name)
 
-      const res = await apiFetch('/scripts/import/k6', { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<K6ImportResult>
+      return postCanonicalMultipartImport<K6ImportResult>('/scripts/import/k6', formData)
     },
     [],
   )
@@ -1265,11 +1254,7 @@ export function useScriptApi() {
       if (options?.project_id) formData.append('project_id', options.project_id)
       formData.append('file', file)
 
-      const res = await apiFetch('/scripts/import/cloudtest', { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<CloudTestImportResult>
+      return postCanonicalMultipartImport<CloudTestImportResult>('/scripts/import/cloudtest', formData)
     },
     [],
   )
@@ -1284,11 +1269,10 @@ export function useScriptApi() {
       if (typeof options?.max_events === 'number') query.set('max_events', String(options.max_events))
       const suffix = query.toString()
 
-      const res = await apiFetch(`/scripts/import/eventhubs-capture${suffix ? `?${suffix}` : ''}`, { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<EventHubsCaptureImportResult>
+      return postCanonicalMultipartImport<EventHubsCaptureImportResult>(
+        `/scripts/import/eventhubs-capture${suffix ? `?${suffix}` : ''}`,
+        formData,
+      )
     },
     [],
   )
@@ -1303,11 +1287,10 @@ export function useScriptApi() {
       if (typeof options?.max_destinations === 'number') query.set('max_destinations', String(options.max_destinations))
       const suffix = query.toString()
 
-      const res = await apiFetch(`/scripts/import/broker-config${suffix ? `?${suffix}` : ''}`, { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<BrokerConfigImportResult>
+      return postCanonicalMultipartImport<BrokerConfigImportResult>(
+        `/scripts/import/broker-config${suffix ? `?${suffix}` : ''}`,
+        formData,
+      )
     },
     [],
   )
@@ -1439,11 +1422,7 @@ export function useScriptApi() {
       if (options?.name) formData.append('name', options.name)
       if (options?.base_url) formData.append('base_url', options.base_url)
 
-      const res = await apiFetch('/scripts/import/recorder', { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<BrowserRecordingImportResult>
+      return postCanonicalMultipartImport<BrowserRecordingImportResult>('/scripts/import/recorder', formData)
     },
     [],
   )
@@ -1456,11 +1435,7 @@ export function useScriptApi() {
       if (options?.name) formData.append('name', options.name)
       if (options?.base_url) formData.append('base_url', options.base_url)
 
-      const res = await apiFetch('/scripts/import/recorder/validate', { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<BrowserRecordingImportResult>
+      return postCanonicalMultipartImport<BrowserRecordingImportResult>('/scripts/import/recorder/validate', formData)
     },
     [],
   )
@@ -1473,11 +1448,7 @@ export function useScriptApi() {
       if (options?.name) formData.append('name', options.name)
       if (options?.base_url) formData.append('base_url', options.base_url)
 
-      const res = await apiFetch('/scripts/import/recorder/replay', { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<BrowserRecordingImportResult & BrowserReplayStartResponse>
+      return postCanonicalMultipartImport<BrowserRecordingImportResult & BrowserReplayStartResponse>('/scripts/import/recorder/replay', formData)
     },
     [],
   )
@@ -1491,11 +1462,10 @@ export function useScriptApi() {
       if (options?.name) formData.append('script_name', options.name)
       if (options?.base_url) formData.append('base_url', options.base_url)
 
-      const res = await apiFetch(`/scripts/import/openapi${options?.agentforce_transform ? '?agentforce_transform=true' : ''}`, { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<OpenAPIImportResult>
+      return postCanonicalMultipartImport<OpenAPIImportResult>(
+        `/scripts/import/openapi${options?.agentforce_transform ? '?agentforce_transform=true' : ''}`,
+        formData,
+      )
     },
     [],
   )
@@ -1508,11 +1478,10 @@ export function useScriptApi() {
       if (options?.name) formData.append('script_name', options.name)
       if (options?.base_url) formData.append('base_url', options.base_url)
 
-      const res = await apiFetch(`/scripts/import/raml${options?.agentforce_transform ? '?agentforce_transform=true' : ''}`, { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<RAMLImportResult>
+      return postCanonicalMultipartImport<RAMLImportResult>(
+        `/scripts/import/raml${options?.agentforce_transform ? '?agentforce_transform=true' : ''}`,
+        formData,
+      )
     },
     [],
   )
@@ -1534,11 +1503,7 @@ export function useScriptApi() {
       const query = new URLSearchParams()
       if (options?.project_id) query.set('project_id', options.project_id)
       if (options?.agentforce_transform) query.set('agentforce_transform', 'true')
-      const res = await apiFetch(`${endpoint}${query.size ? `?${query}` : ''}`, { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<PostmanImportResult>
+      return postCanonicalMultipartImport<PostmanImportResult>(`${endpoint}${query.size ? `?${query}` : ''}`, formData)
     },
     [],
   )
@@ -1564,11 +1529,7 @@ export function useScriptApi() {
       if (options?.base_url) formData.append('base_url', options.base_url)
       if (options?.soap_version) formData.append('soap_version', options.soap_version)
 
-      const res = await apiFetch('/scripts/import/wsdl', { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<WSDLImportResult>
+      return postCanonicalMultipartImport<WSDLImportResult>('/scripts/import/wsdl', formData)
     },
     [],
   )
@@ -1601,11 +1562,7 @@ export function useScriptApi() {
       if (options?.subject) formData.append('subject', options.subject)
       if (options?.serialization) formData.append('serialization', options.serialization)
 
-      const res = await apiFetch('/scripts/import/asyncapi', { method: 'POST', body: formData })
-      if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
-      }
-      return res.json() as Promise<AsyncAPIImportResult>
+      return postCanonicalMultipartImport<AsyncAPIImportResult>('/scripts/import/asyncapi', formData)
     },
     [],
   )

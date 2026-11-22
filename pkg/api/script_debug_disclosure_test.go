@@ -86,7 +86,7 @@ func TestDebuggerWebSocketFiltersLiveMessages(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hub.serveProjectWS(w, r, "project-a", func() bool { return true }, func(_ context.Context, projectID string) bool {
 			return permitted.Load() && projectID == "project-a"
-		})
+		}, nil)
 	}))
 	defer server.Close()
 	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)

@@ -136,7 +136,7 @@ const SURFACE_GUIDES: Record<ContextualHelpSurface, SurfaceGuideTuple> = {
     'Review browser selectors in this script and suggest sturdier locators.',
   ],
   'http-conversion': [
-    'HTTP Conversion',
+    'HTTP conversion',
     'Browser → HTTP',
     'Convert captured browser network traces into a high-scale HTTP draft.',
     ['Run a debug replay first when live network evidence is needed, then correlate dynamic tokens.'],

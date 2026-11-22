@@ -2,6 +2,7 @@ import type { RecordingProfile } from '../../types/recordingProfiles'
 import type { RecorderImportResult } from '../../types/scriptImports'
 import { request } from '../apiClient'
 import { bridgeFetch, bridgeRequest, type BrowserRecorderBridgeConnection } from './browserRecorderBridge'
+import { canonicalImportURL, restoreImportAliases } from './importResponse'
 
 // A network interface of the Recording Agent's workstation that a phone or
 // tablet on the same network can reach.
@@ -77,7 +78,7 @@ export function deviceCaptureApi(connection: BrowserRecorderBridgeConnection) {
     addNote: (sessionId: string, text: string) =>
       bridgeRequest(connection, `/recorder/${encodeURIComponent(sessionId)}/notes`, { method: 'POST', body: JSON.stringify({ text }) }),
     previewConversion: (sessionId: string, name: string) =>
-      bridgeRequest<RecorderImportResult>(connection, `/recorder/${encodeURIComponent(sessionId)}/convert/preview`, { method: 'POST', body: JSON.stringify({ name }) }),
+      bridgeRequest<RecorderImportResult>(connection, canonicalImportURL(`/recorder/${encodeURIComponent(sessionId)}/convert/preview`), { method: 'POST', body: JSON.stringify({ name }) }).then(restoreImportAliases),
     exportHAR: (sessionId: string) => bridgeFetch(connection, `/recorder/${encodeURIComponent(sessionId)}/export`),
   }
 }
@@ -85,8 +86,8 @@ export function deviceCaptureApi(connection: BrowserRecorderBridgeConnection) {
 // attestDeviceCaptureImport hands a draft the agent converted to this
 // dashboard's controller, which issues its own attestation for the save.
 export function attestDeviceCaptureImport(scripts: RecorderImportResult['scripts'], projectId?: string) {
-  return request<RecorderImportResult>('/scripts/import/browser-recorder/attest', {
+  return request<RecorderImportResult>(canonicalImportURL('/scripts/import/browser-recorder/attest'), {
     method: 'POST',
     body: JSON.stringify({ scripts, project_id: projectId, origin: 'device' }),
-  })
+  }).then(restoreImportAliases)
 }

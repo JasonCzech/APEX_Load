@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { formatImportLimitBytes, IMPORT_MAX_FILE_BYTES, type ImportSizeKind } from '../utils/importSizeLimits'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import PanelToggle from './ux/PanelToggle'
 import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import type { DslCursorContext } from './dslCursorContext'
@@ -504,14 +505,16 @@ export default function ImportRightRail({
         </article>
 
         {(reviewedScript || focusedDslCursorContext) && (
-          <Suspense fallback={null}>
-            <ScriptContextualHelpPanel
-              surface={focusedDslCursorContext ? 'source' : reviewedSurface}
-              script={reviewedScript ?? { protocol: 'http', actions: [] }}
-              dslCursorContext={focusedDslCursorContext}
-              onClearFieldSelection={focusedDslCursorContext ? () => setFocusedConfigPath(null) : undefined}
-            />
-          </Suspense>
+          <LazyLoadBoundary title="The import contextual help panel could not be loaded.">
+            <Suspense fallback={null}>
+              <ScriptContextualHelpPanel
+                surface={focusedDslCursorContext ? 'source' : reviewedSurface}
+                script={reviewedScript ?? { protocol: 'http', actions: [] }}
+                dslCursorContext={focusedDslCursorContext}
+                onClearFieldSelection={focusedDslCursorContext ? () => setFocusedConfigPath(null) : undefined}
+              />
+            </Suspense>
+          </LazyLoadBoundary>
         )}
       </section>
 

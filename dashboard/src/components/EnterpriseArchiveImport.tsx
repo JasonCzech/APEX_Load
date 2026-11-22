@@ -5784,7 +5784,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           {resultScripts.length > 1 && (
             <div className="lr-output-selector" aria-label="Generated scripts">
               <div className="lr-output-selector-header">
-                <strong>Generated Scripts</strong>
+                <strong>Generated scripts</strong>
                 <span>{resultScripts.length} scripts</span>
               </div>
               {resultScripts.length > ENTERPRISE_RESULT_PAGE_SIZE && (
@@ -6180,7 +6180,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                       <dd>{salesforceDomainSummary(salesforceReview)}</dd>
                     </div>
                     <div>
-                      <dt>HAR Coverage</dt>
+                      <dt>HAR coverage</dt>
                       <dd>{formatSalesforceCoverage(salesforceReview)}</dd>
                     </div>
                   </dl>
@@ -6523,7 +6523,7 @@ function formatJavaCoverageStatus(entry: EnterpriseArchiveJavaSupportEntry): str
   return [
     formatRuntimeSettingStatusLabel(entry.status),
     entry.execution_status ? formatRuntimeSettingStatusLabel(entry.execution_status) : '',
-    entry.review_required ? 'Review Required' : '',
+    entry.review_required ? 'Review required' : '',
   ].filter(Boolean).join(' / ')
 }
 

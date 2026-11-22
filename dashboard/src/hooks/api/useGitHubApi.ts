@@ -20,6 +20,7 @@ import type {
 } from '../../types/github'
 import { ScriptImportResult } from '../../types/scriptImports'
 import { BASE, request } from '../apiClient'
+import { canonicalImportURL, restoreImportAliases } from './importResponse'
 
 const GITHUB_BASE = '/integrations/github'
 
@@ -87,7 +88,7 @@ export function useGitHubApi() {
 
   const importScript = useCallback(
     (body: GitHubImportRequest) =>
-      request<ScriptImportResult>('/scripts/import/github', { method: 'POST', body: JSON.stringify(body) }),
+      request<ScriptImportResult>(canonicalImportURL('/scripts/import/github'), { method: 'POST', body: JSON.stringify(body) }).then(restoreImportAliases),
     [],
   )
 

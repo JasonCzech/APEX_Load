@@ -1,7 +1,7 @@
 import type { ScriptDefinition } from '../types/scripts'
 import { isDelimitedDataSource } from './inlineDataCodec'
 import { isLinkedDataset, linkedDatasetSubtitle } from './linkedDatasetModel'
-import { parameterUsages } from './parameterIntegrity'
+import { allParameterUsagesByCanonicalName } from './parameterIntegrity'
 import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
 import { usesTableSteps, type DataAliasUsage } from './scriptDataUsageModel'
 import { findDataSourceIndexByName, normalizeParameterDataLookup } from './scriptEditorImportModel'
@@ -89,11 +89,12 @@ export function buildDataWorkspaceNav({
 }: BuildDataWorkspaceNavOptions): DataWorkspaceNav {
   const unboundKeys = new Set(Array.from(unboundAliases || [], alias => normalizeParameterDataLookup(alias)))
   const mismatchKeys = new Set(Array.from(mismatchAliases || [], alias => normalizeParameterDataLookup(alias)))
+  const usagesByName = allParameterUsagesByCanonicalName(script)
 
   const parameters: DataWorkspaceNavItem[] = (script.parameters || []).map((parameter, index) => {
     const label = parameter.name?.trim() || `Parameter ${index + 1}`
     const paramType = (parameter.type || 'list').trim() || 'list'
-    const usages = parameter.name?.trim() ? parameterUsages(script, parameter.name) : []
+    const usages = parameter.name?.trim() ? (usagesByName.get(parameter.name.trim().toLowerCase()) || []) : []
     const actionKeys = new Set(usages.map(u => /^(init|actions|teardown)\[\d+\]/.exec(u.path)?.[0] || u.path))
     const refSummary = usages.length === 0
       ? '0 refs'

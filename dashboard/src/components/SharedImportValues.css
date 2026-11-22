@@ -131,16 +131,6 @@
   font-size: 12px;
 }
 
-.shared-values-credential {
-  margin: 8px 0 0;
-  padding: 6px 10px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--warning) 10%, transparent);
-  color: var(--warning-text);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
 .shared-values-name-error {
   margin: 4px 0 0;
   color: var(--danger-text);

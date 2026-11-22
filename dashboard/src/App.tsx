@@ -12,6 +12,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -118,7 +119,6 @@ import {
   openImportFilesFromDisk,
 } from "./desktop/desktopFiles";
 import { useDesktopRoutePersistence } from "./desktop/useDesktopRoutePersistence";
-import AboutDialog from "./components/AboutDialog";
 import LazyLoadBoundary from "./components/LazyLoadBoundary";
 import type { DesktopQuickAction } from "./components/DesktopHome";
 import {
@@ -193,7 +193,7 @@ const TestHub = lazy(() => import("./components/TestHub"));
 const TestExecution = lazy(() => import("./components/TestExecution"));
 const RunReportPage = lazy(() => import("./components/RunReportPage"));
 import ActivityWarning from "./components/ActivityWarning";
-import DesktopStatusMenu from "./components/DesktopStatusMenu";
+const DesktopStatusMenu = lazy(() => import("./components/DesktopStatusMenu"));
 import LoadingState from "./components/ux/LoadingState";
 import { isLegacyApplicationId, isLegacyReleaseId } from "./utils/legacyPlacement";
 const ActivityPage = lazy(() => import("./components/ActivityPage"));
@@ -212,8 +212,12 @@ const SettingsPage = lazy(() => import("./components/SettingsPage"));
 const BrowserRecorderControlPanel = lazy(
   () => import("./components/BrowserRecorderControlPanel"),
 );
+const AboutDialog = lazy(() => import("./components/AboutDialog"));
 
 const getWailsDesktopBridge = getDesktopBridge;
+const NO_EFFECTIVE_ACCESS_RESOURCES: import("./types").DashboardAuthEffectiveAccessResource[] = [];
+const NO_VISIBLE_PROJECTS: import("./types").Project[] = [];
+
 const PROTECTED_METRICS_STATUSES = new Set([
   "SHAKEOUT",
   "SHAKEOUT_REVIEW",
@@ -313,10 +317,14 @@ function syncHelpHashForPage(page: AppView["page"]) {
 
 function AppShell({
   authStatus,
+  entraAccessKey,
+  entraSessionUnverified,
   desktopHandlerCoordinator,
   onDevPreviewLogout,
 }: {
   authStatus?: import("./types").DashboardAuthStatus;
+  entraAccessKey?: string;
+  entraSessionUnverified: boolean;
   desktopHandlerCoordinator: DesktopShellHandlerCoordinator;
   onDevPreviewLogout?: () => void;
 }) {
@@ -434,6 +442,15 @@ function AppShell({
   >([]);
   const [effectiveAccessLoaded, setEffectiveAccessLoaded] = useState(false);
   const [loadedEffectiveAccessScope, setLoadedEffectiveAccessScope] = useState<string | null>(null);
+  const accessAuthority = useMemo(() => entraAccessKey ? { key: entraAccessKey } : undefined, [entraAccessKey]);
+  const liveAccessAuthority = useRef<typeof accessAuthority>();
+  useLayoutEffect(() => {
+    liveAccessAuthority.current = accessAuthority;
+    return () => { liveAccessAuthority.current = undefined; };
+  }, [accessAuthority]);
+  const canUseDomainAuthority = useCallback(() => !entraSessionUnverified &&
+    (!accessAuthority || liveAccessAuthority.current === accessAuthority), [accessAuthority, entraSessionUnverified]);
+  const [loadedEffectiveAccessAuthority, setLoadedEffectiveAccessAuthority] = useState<typeof accessAuthority>();
   const [accessPermissionsInitialized, setAccessPermissionsInitialized] = useState(false);
   const [effectiveAccessError, setEffectiveAccessError] = useState(false);
   const [domains, setDomains] = useState<import("./types").Domain[]>([]);
@@ -654,6 +671,7 @@ function AppShell({
   const outerProjectContext = useProject();
   const {
     projects,
+    projectsAuthorized = true,
     projectsLoading,
     projectsError,
     activeProject: selectedProject,
@@ -681,6 +699,10 @@ function AppShell({
     );
   }, [activeDomain?.id, projects]);
   const activeProject = projectForActiveDomain(activeDomain, selectedProject);
+  const projectAuthorityVersion = useRef(0);
+  useLayoutEffect(() => {
+    projectAuthorityVersion.current += 1;
+  }, [entraAccessKey]);
   const setActiveProject = useCallback<ProjectContextValue["setActiveProject"]>(
     (project) => {
       if (projectForActiveDomain(activeDomain, project)) {
@@ -702,12 +724,14 @@ function AppShell({
     ProjectContextValue["createAndSelectProject"]
   >(
     async (project) => {
+      const authorityVersion = projectAuthorityVersion.current;
       const domainID = activeDomain?.id;
       const payload =
         typeof project === "string"
           ? { name: project, domain_id: domainID }
           : { ...project, domain_id: project.domain_id || domainID };
       const created = await createOuterProject(payload);
+      if (authorityVersion !== projectAuthorityVersion.current) return created;
       setView((current) =>
         scopeAppViewToWorkspace(
           resetProjectScopedAssetView(current, created.id),
@@ -743,8 +767,9 @@ function AppShell({
 		async (projectID) => {
 			if (!domainProjects.some((candidate) => candidate.id === projectID))
 				return Promise.reject(new Error("The project belongs to a different domain."));
+			const authorityVersion = projectAuthorityVersion.current;
 			const deleted = await deleteOuterProject(projectID);
-			if (selectedProject?.id === projectID) {
+			if (authorityVersion === projectAuthorityVersion.current && selectedProject?.id === projectID) {
 				setView((current) =>
 					scopeAppViewToWorkspace(resetProjectScopedAssetView(current), {}),
 				);
@@ -1230,25 +1255,40 @@ function AppShell({
   loadedEffectiveAccessScopeRef.current = loadedEffectiveAccessScope;
   const currentScopeAccessLoaded =
     effectiveAccessLoaded && loadedEffectiveAccessScope === effectiveAccessScope;
-  const effectiveAccessReady = currentScopeAccessLoaded && !effectiveAccessError;
+  const settingsAuthorityPending = Boolean(
+    accessAuthority && currentScopeAccessLoaded && (entraSessionUnverified || loadedEffectiveAccessAuthority !== accessAuthority),
+  );
+  const effectiveAccessChecking = !currentScopeAccessLoaded || (settingsAuthorityPending && !effectiveAccessError);
+  const effectiveAccessReady = currentScopeAccessLoaded && !settingsAuthorityPending && !effectiveAccessError && !entraSessionUnverified;
+  const visibleEffectiveAccessResources = accessAuthority && !effectiveAccessReady
+    ? NO_EFFECTIVE_ACCESS_RESOURCES
+    : effectiveAccessResources;
+  const visibleProjects = projectsAuthorized ? projects : NO_VISIBLE_PROJECTS;
+  const visibleActiveProject = projectsAuthorized ? activeProject : null;
   const canAccessOp = (op: string) =>
     !isDevUserPreview &&
     effectiveAccessReady &&
     hasEffectiveOp(effectiveAccessResources, op);
   const canManageServiceAccounts = canAccessOp("manage_service_accounts");
   const canManageUserLifecycle = canAccessOp("manage_users");
+  const entraPrincipal = authStatus?.provider === "entra" ? authStatus.user : undefined;
+  const canDelegateEntraBindings = !!entraPrincipal && [
+    entraPrincipal.project_roles,
+    entraPrincipal.domain_roles,
+    entraPrincipal.application_repository_roles,
+  ].some((roles) => Object.values(roles ?? {}).some((grants) => grants.includes("project_admin")));
   const canManageUserBindings =
-    canManageUserLifecycle || canAccessOp("manage_user_bindings");
+    canManageUserLifecycle || canAccessOp("manage_user_bindings") || canDelegateEntraBindings;
   const canViewUserActivity = canAccessOp("view_user_activity");
   const canUseAccessWorkspace =
     canManageServiceAccounts || canManageUserBindings || canViewUserActivity;
-  const canManageRepositoryProjects = hasEffectiveOp(effectiveAccessResources, "manage_repository_projects");
-  const canManageRepositoryReleases = hasEffectiveOp(effectiveAccessResources, "manage_repository_releases");
+  const canManageRepositoryProjects = hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_projects");
+  const canManageRepositoryReleases = hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_releases");
   const canManageApplications =
     effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_applications");
   const canCreateReleases =
     effectiveAccessReady && (canManageApplications || canManageRepositoryReleases);
-  const canManageRepository = hasEffectiveOp(effectiveAccessResources, "manage_application_repository");
+  const canManageRepository = hasEffectiveOp(visibleEffectiveAccessResources, "manage_application_repository");
   const canManageSystem = canAccessOp("manage_system");
   const canManageProjects =
     effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_projects");
@@ -1266,13 +1306,13 @@ function AppShell({
     !isDevUserPreview && effectiveAccessReady && canViewAudit;
   const canEnterAccessSurface =
     canUseAccessWorkspace || canAccessSecurityPolicies || canOpenAccessAuditSetting;
-  const canOpenAdminSettingsPage =
-    !isDevUserPreview &&
-    effectiveAccessReady &&
-    (canManageSystem ||
-      canManageDomains ||
-      canManageProjects ||
-      (canViewAudit && hasEffectiveOp(effectiveAccessResources, "view_system")));
+  const hasSettingsManagement = ["manage_system", "manage_domains", "manage_projects"].some(
+    (operation) => hasEffectiveOp(effectiveAccessResources, operation),
+  );
+  const canOpenAdminSettingsPage = !isDevUserPreview && (effectiveAccessReady || settingsAuthorityPending) &&
+    (hasSettingsManagement || (hasEffectiveOp(effectiveAccessResources, "view_audit") && hasEffectiveOp(effectiveAccessResources, "view_system")));
+  const retainAccessSettings = settingsAuthorityPending && (hasSettingsManagement ||
+    (view.page === "access" && view.setting === "audit" && hasEffectiveOp(effectiveAccessResources, "view_audit")));
   const currentViewHash =
     view.page === "access" ||
     view.page === "settings" ||
@@ -1339,6 +1379,7 @@ function AppShell({
   }, [effectiveAccessReady, effectiveAccessResources]);
   const selectProjectScopeForRoute = useCallback(
     (projectID: string) => {
+      if (!projectsAuthorized) return false;
       const project = projects.find((candidate) => candidate.id === projectID);
       if (!project) return false;
 
@@ -1353,7 +1394,7 @@ function AppShell({
       setOuterActiveProject(project);
       return true;
     },
-    [activeDomain?.id, domains, projects, setActiveDomain, setOuterActiveProject],
+    [activeDomain?.id, domains, projects, projectsAuthorized, setActiveDomain, setOuterActiveProject],
   );
   const requestedRouteProjectID = projectIdForAppView(view);
   const requestedRouteApplicationID = view.applicationId;
@@ -1370,6 +1411,7 @@ function AppShell({
   );
   const routeProjectUnlisted = Boolean(
     requestedRouteProjectID &&
+      projectsAuthorized &&
       !projectsLoading &&
       !requestedRouteProject,
   );
@@ -2127,6 +2169,7 @@ function AppShell({
 
   const handleSidebarDomainChange = useCallback(
     (domain: import("./types").Domain) => {
+      if (!canUseDomainAuthority()) return;
       // Settings also routes domain mutations (rename/save) through this
       // handler. A same-id call is a metadata refresh, not a switch: take the
       // new object without guards, project moves, or a view rewrite — the
@@ -2137,7 +2180,10 @@ function AppShell({
         setActiveDomain(domain);
         return;
       }
+      if (!projectsAuthorized) return;
+      const authorityVersion = projectAuthorityVersion.current;
       runGuarded(() => {
+        if (!canUseDomainAuthority() || authorityVersion !== projectAuthorityVersion.current) return;
         const targetProject = projects.find(
           (project) => (project.domain_id || "default") === domain.id,
         );
@@ -2156,12 +2202,14 @@ function AppShell({
         );
       });
     },
-    [activeDomain?.id, projects, runGuarded, setActiveDomain, setOuterActiveProject],
+    [activeDomain?.id, canUseDomainAuthority, projects, projectsAuthorized, runGuarded, setActiveDomain, setOuterActiveProject],
   );
   const handleSidebarProjectChange = useCallback(
     (project: import("./types").Project) => {
+      const authorityVersion = projectAuthorityVersion.current;
       runGuarded(() => {
-        setActiveProject(project);
+        if (authorityVersion !== projectAuthorityVersion.current) return;
+        if (!selectProjectScopeForRoute(project.id)) return;
         replaceRouteTargetHash.current = null;
         setView((current) =>
           scopeAppViewToWorkspace(
@@ -2171,7 +2219,7 @@ function AppShell({
         );
       });
     },
-    [runGuarded, setActiveProject],
+    [runGuarded, selectProjectScopeForRoute],
   );
   const handleSidebarApplicationChange = useCallback(
     (application: import("./types").Application) => {
@@ -3039,8 +3087,9 @@ function AppShell({
         removeDomainId?: string;
       },
     ) => {
+      if (!canUseDomainAuthority()) return domainsRef.current;
       const requestGeneration = ++domainsRequestGenerationRef.current;
-      const requestIsCurrent = () =>
+      const requestIsCurrent = () => canUseDomainAuthority() &&
         isCurrentCatalogRequest(
           requestGeneration,
           domainsRequestGenerationRef.current,
@@ -3101,7 +3150,7 @@ function AppShell({
         throw cause;
       }
     },
-    [repositoryApi],
+    [canUseDomainAuthority, repositoryApi],
   );
 
   const refreshRepository = useCallback(async () => {
@@ -3174,7 +3223,7 @@ function AppShell({
 
   useEffect(() => {
     void refreshDomains().catch(() => undefined);
-  }, [refreshDomains]);
+  }, [entraAccessKey, refreshDomains]);
 
   // Fetch the project and domain lists again before a link's project is called
   // missing. Once the route's project and its domain are listed (or there is
@@ -3222,6 +3271,7 @@ function AppShell({
   );
 
   useEffect(() => {
+    if (entraSessionUnverified) return;
     let cancelled = false;
     const shouldPreserveAccessResults =
       loadedEffectiveAccessScopeRef.current === effectiveAccessScope;
@@ -3238,6 +3288,7 @@ function AppShell({
         if (!cancelled) {
           setEffectiveAccessResources(response.resources || []);
           setEffectiveAccessError(false);
+          setLoadedEffectiveAccessAuthority(accessAuthority);
         }
       } catch {
         if (!cancelled) {
@@ -3264,6 +3315,8 @@ function AppShell({
     activeDomain?.id,
     applicationRepository?.id,
     authStatus?.mode,
+    accessAuthority,
+    entraSessionUnverified,
     accessReviewSignal,
     devViewMode,
     effectiveAccessScope,
@@ -3278,7 +3331,7 @@ function AppShell({
     if (view.page !== "dashboard") setAccessRedirectNotice(false);
   }, [view.page]);
   useEffect(() => {
-    if (view.page !== "access") return;
+    if (view.page !== "access" || settingsAuthorityPending) return;
     const redirectAccess = (page: AppView) => {
       setView((current) => {
         const target = scopeAppViewToWorkspace(page, workspaceScopeForAppView(current));
@@ -3318,7 +3371,7 @@ function AppShell({
           : { page: "settings", setting: "preferences" },
       );
     }
-  }, [canAccessSecurityPolicies, canManageDomains, canManageProjects, canOpenAccessAuditSetting, canUseAccessWorkspace, canViewAudit, canViewUserActivity, currentScopeAccessLoaded, effectiveAccessReady, isDevUserPreview, view]);
+  }, [canAccessSecurityPolicies, canManageDomains, canManageProjects, canOpenAccessAuditSetting, canUseAccessWorkspace, canViewAudit, canViewUserActivity, currentScopeAccessLoaded, effectiveAccessReady, isDevUserPreview, settingsAuthorityPending, view]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3527,9 +3580,11 @@ function AppShell({
         projectValue={scopedProjectContextValue}
         applicationValue={scopedApplicationContextValue}
       >
-        <Suspense fallback={<LoadingState what="page" />}>
-          <BrowserRecorderControlPanel sessionId={view.sessionId} folderId={view.folderId} standalone />
-        </Suspense>
+        <LazyLoadBoundary title="The recording control panel could not be loaded.">
+          <Suspense fallback={<LoadingState what="page" />}>
+            <BrowserRecorderControlPanel sessionId={view.sessionId} folderId={view.folderId} standalone />
+          </Suspense>
+        </LazyLoadBoundary>
       </ScopedAppContextProviders>
     );
   }
@@ -3564,8 +3619,8 @@ function AppShell({
           onNavigate={handleNavigate}
           connectionState={connectionState}
           authStatus={authStatus}
-          projects={domainProjects}
-          activeProject={activeProject}
+          projects={authStatus?.provider === "entra" ? visibleProjects : domainProjects}
+          activeProject={visibleActiveProject}
           onProjectChange={handleSidebarProjectChange}
           onCreateProject={createAndSelectProject}
           domains={domains}
@@ -3708,12 +3763,16 @@ function AppShell({
                 </div>
               )}
               {showDesktopStatus && (
-                <DesktopStatusMenu
-                  status={desktopStatus}
-                  onOpenBrowser={desktopBridge?.OpenInBrowser ? () => void handleOpenDesktopBrowser() : undefined}
-                  onOpenLogs={desktopBridge?.OpenLogsFolder ? () => void desktopBridge.OpenLogsFolder?.() : undefined}
-                  onOpenAppData={desktopBridge?.OpenAppDataFolder ? () => void desktopBridge.OpenAppDataFolder?.() : undefined}
-                />
+                <LazyLoadBoundary title="The desktop status menu could not be loaded.">
+                  <Suspense fallback={null}>
+                    <DesktopStatusMenu
+                      status={desktopStatus}
+                      onOpenBrowser={desktopBridge?.OpenInBrowser ? () => void handleOpenDesktopBrowser() : undefined}
+                      onOpenLogs={desktopBridge?.OpenLogsFolder ? () => void desktopBridge.OpenLogsFolder?.() : undefined}
+                      onOpenAppData={desktopBridge?.OpenAppDataFolder ? () => void desktopBridge.OpenAppDataFolder?.() : undefined}
+                    />
+                  </Suspense>
+                </LazyLoadBoundary>
               )}
               {showTopbarClientDownloads && <ClientDownloadsMenu />}
               <DeploymentBanner />
@@ -3753,6 +3812,14 @@ function AppShell({
                 }}
               >
                 Retry workspace catalogs
+              </button>
+            </div>
+          )}
+          {settingsRouteActive && settingsAuthorityPending && effectiveAccessError && (
+            <div className="main-topbar-feedback" role="alert">
+              <span>Settings access could not be verified. Your draft is still open.</span>
+              <button className="btn btn-sm btn-secondary" type="button" onClick={() => setAccessReviewSignal(signal => signal + 1)}>
+                Retry access check
               </button>
             </div>
           )}
@@ -3895,7 +3962,7 @@ function AppShell({
                   onOpenOverview={() => navigateToCommandCenter()}
                   overviewActions={{
                     onNewTest: () => handleNavigate("new-test"),
-                    newTestDisabledReason: !currentScopeAccessLoaded ? "Checking permissions…" : effectiveAccessError ? "Permissions could not be verified. Open New run from the sidebar to retry." : !canManageTests ? "Your current role cannot create test runs." : undefined,
+                    newTestDisabledReason: effectiveAccessChecking ? "Checking permissions…" : effectiveAccessError ? "Permissions could not be verified. Open New run from the sidebar to retry." : !canManageTests ? "Your current role cannot create test runs." : undefined,
                     onBrowseScenarios: () => handleNavigate("tests"),
                     releases,
                     onSelectRelease: handleSidebarReleaseChange,
@@ -4045,9 +4112,7 @@ function AppShell({
                   onSelectTest={openRun}
                   canManageSystem={canManageSystem}
                   canManageProjects={canManageProjects}
-                  // An access lookup that failed leaves the observers to the
-                  // controller to refuse, as before; loading asks for nothing yet.
-                  globalObservers={!currentScopeAccessLoaded ? "loading" : effectiveAccessError || isEffectiveOperationAllowed(effectiveAccessResources, "view_global_observers", true) ? "allowed" : "denied"}
+                  globalObservers={effectiveAccessChecking ? "loading" : accessAuthority && !effectiveAccessReady ? "denied" : effectiveAccessError || isEffectiveOperationAllowed(visibleEffectiveAccessResources, "view_global_observers", true) ? "allowed" : "denied"}
                   onScheduleForDate={navigateToScheduleForDate}
                   activeCategoryId={monitorCategoryForView(view)}
                   onCategoryChange={navigateToMonitorCategory}
@@ -4060,16 +4125,16 @@ function AppShell({
                   activePage={view.guidePage}
                   onNavigate={handleNavigate}
                   onReplaceRoute={handleReplaceHelpRoute}
-                  effectiveAccessResources={effectiveAccessResources}
-                  effectiveAccessLoaded={currentScopeAccessLoaded}
+                  effectiveAccessResources={visibleEffectiveAccessResources}
+                  effectiveAccessLoaded={!effectiveAccessChecking}
                   effectiveAccessError={effectiveAccessError}
                 />
               )}
               {view.page === "swagger" && !routeAssetScopeBlocked && (
                 <SwaggerDocsPage
                   onReplaceRoute={handleReplaceHelpRoute}
-                  effectiveAccessResources={effectiveAccessResources}
-                  effectiveAccessLoaded={currentScopeAccessLoaded}
+                  effectiveAccessResources={visibleEffectiveAccessResources}
+                  effectiveAccessLoaded={!effectiveAccessChecking}
                   effectiveAccessError={effectiveAccessError}
                 />
               )}
@@ -4078,11 +4143,11 @@ function AppShell({
                   domains={domains}
                   activeDomain={activeDomain}
                   activeApplication={activeApplication}
-                  activeProject={activeProject}
+                  activeProject={visibleActiveProject}
                   activeRelease={activeRelease}
                   applicationRepository={applicationRepository}
                   categories={repositoryCategories}
-                  projects={projects}
+                  projects={visibleProjects}
                   canManageRepository={canManageRepository}
                   canManageProjects={canManageRepositoryProjects}
                   canManageReleases={canManageRepositoryReleases}
@@ -4109,11 +4174,11 @@ function AppShell({
                   )}
                   onDestinationChange={handleSettingsDestinationChange}
                   authStatus={authStatus}
-                  projects={projects}
+                  projects={visibleProjects}
                   domains={domains}
                   applicationRepository={applicationRepository}
                   activeDomain={activeDomain}
-                  activeProject={activeProject}
+                  activeProject={visibleActiveProject}
                   canManageUserLifecycle={canManageUserLifecycle}
                   canManageUserBindings={canManageUserBindings}
                   canViewUserActivity={canViewUserActivity}
@@ -4122,7 +4187,7 @@ function AppShell({
                   canAccessSecurityPolicies={canAccessSecurityPolicies}
                   canViewAudit={canViewAudit}
                   canManageProjects={canManageProjects}
-                  effectiveAccessLoading={!currentScopeAccessLoaded}
+                  effectiveAccessLoading={effectiveAccessChecking}
                   currentHash={currentViewHash}
                   summaryCounts={accessSummaryCounts}
                   onCountsChange={handleAccessCountsChange}
@@ -4148,7 +4213,7 @@ function AppShell({
                   ? <p className="page" role="status">Redirecting to Audit &amp; review…</p>
                   : (view.page === "settings"
                       ? canOpenAdminSettingsPage
-                      : (canAccessSecurityPolicies || (view.setting === "audit" && canOpenAccessAuditSetting))) ? <SettingsPage
+                      : (canAccessSecurityPolicies || (view.setting === "audit" && canOpenAccessAuditSetting) || retainAccessSettings)) ? <SettingsPage
                   destinationId={view.setting}
                   resourceId={"resourceId" in view ? view.resourceId : undefined}
                   returnTo={viewReturnTo}
@@ -4161,6 +4226,8 @@ function AppShell({
                   theme={theme}
                   onThemeChange={setTheme}
                   authStatus={authStatus}
+                  authorityRefreshPending={settingsAuthorityPending}
+                  authorityKey={entraAccessKey}
                   onNavigate={handleNavigate}
                   allProjects={projects}
                   domains={domains}
@@ -4201,6 +4268,25 @@ export default function App() {
 
 function AppContent() {
   const authState = useAuthStatus();
+  const auth = authState.status === "ready" ? authState.auth : undefined;
+  const hadEntraWorkspace = useRef(false);
+  useLayoutEffect(() => {
+    if (auth && (!auth.enabled || auth.authenticated)) {
+      hadEntraWorkspace.current = auth.enabled && auth.provider === "entra";
+    }
+  }, [auth]);
+  const entraSessionUnverified = hadEntraWorkspace.current &&
+    (authState.status === "error" || Boolean(auth?.enabled && !auth.authenticated));
+  const workspaceAuth = entraSessionUnverified
+    ? { enabled: true, authenticated: false, mode: "oidc", provider: "entra" } as const
+    : auth;
+  const entraUser = auth?.provider === "entra" && auth.authenticated ? auth.user : undefined;
+  // The server serializes sorted effective role sets. Profile changes and
+  // session countdowns do not change this authorization key.
+  const entraAccessKey = entraSessionUnverified ? "unverified-entra-session" : entraUser && JSON.stringify([
+    entraUser.subject, entraUser.global_roles, entraUser.project_roles,
+    entraUser.domain_roles, entraUser.application_repository_roles,
+  ]);
   const { setMode: setDevViewMode } = useDevView();
   const [devPersonaSignedOut, setDevPersonaSignedOut] = useState(
     () => readStoredString("apexload.devPersonaSignedOut") === "true",
@@ -4242,16 +4328,16 @@ function AppContent() {
           setDevPersonaSignedOut(false);
         }}
       >
-        <ProjectProvider>
+        <ProjectProvider authorityKey={entraAccessKey} authorityUnavailable={entraSessionUnverified}>
           <ApplicationProvider>
             <KeyboardShortcutProvider>
               <TopbarContributionProvider>
                 <NavigationGuardProvider>
                   <TablePaginationManager />
                   <AppShell
-                    authStatus={
-                      authState.status === "ready" ? authState.auth : undefined
-                    }
+                    authStatus={workspaceAuth}
+                    entraAccessKey={entraAccessKey}
+                    entraSessionUnverified={entraSessionUnverified}
                     desktopHandlerCoordinator={desktopHandlerCoordinator}
                     onDevPreviewLogout={() => {
                       // Signed out: notes about data pools a script editor left behind are forgotten.
@@ -4266,7 +4352,13 @@ function AppContent() {
           </ApplicationProvider>
         </ProjectProvider>
       </AuthGate>
-      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      {aboutOpen && (
+        <LazyLoadBoundary dialog title="The application version dialog could not be loaded." onDismiss={() => setAboutOpen(false)}>
+          <Suspense fallback={null}>
+            <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
     </>
   );
 }

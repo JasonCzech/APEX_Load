@@ -6,7 +6,7 @@
 .import-review-panel { padding:16px 20px; min-width:0; }
 .import-review-panel [hidden] { display:none !important; }
 .import-review-empty { padding:20px; color:var(--text-secondary); }
-.import-review-links { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+
 .import-review-readiness { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:12px 0; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg-secondary); color:var(--text-secondary); }
 .import-review-readiness button { border:0; padding:0; background:transparent; color:var(--accent-text); font:inherit; cursor:pointer; }
 .import-review-readiness button:hover { text-decoration:underline; }

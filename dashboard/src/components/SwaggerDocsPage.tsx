@@ -15,6 +15,7 @@ import { parseSwaggerDocument, type SwaggerOperation, type SwaggerDocument } fro
 import { canSaveApiResourceViaBridge, saveApiResourceViaBridge } from '../desktop/desktopFiles'
 import { downloadTextFile } from '../utils/fileUtils'
 import SwaggerOperationDetail from './SwaggerOperationDetail'
+import LazyLoadBoundary from './LazyLoadBoundary'
 
 const HelpRightRail = lazy(() => import('./HelpRightRail'))
 
@@ -294,32 +295,34 @@ export default function SwaggerDocsPage({
   useEffect(() => { window.document.querySelector('.main-content')?.scrollTo?.({ top: 0, behavior: 'instant' }) }, [])
 
   const rightRail = docsState ? (
-    <Suspense fallback={null}>
-      <HelpRightRail
-        collapsed={railCollapsed}
-        onToggleCollapsed={toggleRailCollapsed}
-        isDesktopWide={isDesktopWide}
-        mode={{
-          kind: 'swagger',
-          title: document.title,
-          version: document.version,
-          serverUrl: document.serverUrl,
-          totalOperations: document.operations.length,
-          filteredCount: filteredOperations.length,
-          categories: categoryStats,
-          selectedCategory: category,
-          onSelectCategory: nextCategory => commitFilters({ query, category: nextCategory, method, myAccessOnly }),
-          onDownloadOpenApi: handleDownloadOpenApi,
-          downloadStatus: downloadMessage,
-          accessSummary: {
-            accessible: accessEligibleCount,
-            total: operationsWithCatalog.length,
-            loaded: effectiveAccessLoaded,
-            error: effectiveAccessError,
-          },
-        }}
-      />
-    </Suspense>
+    <LazyLoadBoundary title="The API reference companion panel could not be loaded.">
+      <Suspense fallback={null}>
+        <HelpRightRail
+          collapsed={railCollapsed}
+          onToggleCollapsed={toggleRailCollapsed}
+          isDesktopWide={isDesktopWide}
+          mode={{
+            kind: 'swagger',
+            title: document.title,
+            version: document.version,
+            serverUrl: document.serverUrl,
+            totalOperations: document.operations.length,
+            filteredCount: filteredOperations.length,
+            categories: categoryStats,
+            selectedCategory: category,
+            onSelectCategory: nextCategory => commitFilters({ query, category: nextCategory, method, myAccessOnly }),
+            onDownloadOpenApi: handleDownloadOpenApi,
+            downloadStatus: downloadMessage,
+            accessSummary: {
+              accessible: accessEligibleCount,
+              total: operationsWithCatalog.length,
+              loaded: effectiveAccessLoaded,
+              error: effectiveAccessError,
+            },
+          }}
+        />
+      </Suspense>
+    </LazyLoadBoundary>
   ) : undefined
 
   return (

@@ -394,6 +394,57 @@ func TestLocalAuthModeTransitionTakesEffectOnlyAfterRestart(t *testing.T) {
 	}
 }
 
+func TestLocalAuthRestartGateAfterEntraRollback(t *testing.T) {
+	t.Setenv("APEXLOAD_ENV", "development")
+	t.Setenv("APEXLOAD_REQUIRE_AUTH", "false")
+	t.Setenv("APEXLOAD_ENTRA_CLIENT_SECRET", "fixture-client-secret")
+	t.Setenv("APEXLOAD_AUTH_SESSION_SECRET", "fixture-session-secret-local-test-only")
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "entra-local-restart.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	server := NewServer(ServerConfig{Store: store})
+	setAuth := func(server *Server, auth AuthSettings) {
+		t.Helper()
+		settings := server.runner.GetSystemSettings()
+		settings.Auth = auth
+		if _, err := server.runner.UpdateSystemSettings(settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(server *Server, wantMode string, wantSettingsStatus int) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		server.mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil))
+		var status AuthStatusResponse
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &status) != nil || status.Mode != wantMode {
+			t.Fatalf("auth status = %d %s, want mode %q", response.Code, response.Body.String(), wantMode)
+		}
+		response = httptest.NewRecorder()
+		server.mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/system/settings", nil))
+		if response.Code != wantSettingsStatus {
+			t.Fatalf("settings access = %d %s, want %d", response.Code, response.Body.String(), wantSettingsStatus)
+		}
+	}
+	setAuth(server, entraGovernanceTestAuth())
+	setAuth(server, AuthSettings{Mode: authModeDev})
+	setAuth(server, AuthSettings{Mode: authModeLocal})
+	check(server, authModeDev, http.StatusOK)
+
+	restarted := NewServer(ServerConfig{Store: store})
+	check(restarted, authModeLocal, http.StatusUnauthorized)
+	setAuth(restarted, entraGovernanceTestAuth())
+	response := httptest.NewRecorder()
+	restarted.mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, oidcLoginPath, nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("local sign-in while Entra is active = %d %s", response.Code, response.Body.String())
+	}
+	setAuth(restarted, AuthSettings{Mode: authModeDev})
+	check(restarted, authModeLocal, http.StatusUnauthorized)
+	check(NewServer(ServerConfig{Store: store}), authModeDev, http.StatusOK)
+}
+
 func TestServerStartSeedsLocalAuthFixturesAndInvalidatesSessionsBeforeServing(t *testing.T) {
 	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "local-auth-start.db"))
 	if err != nil {

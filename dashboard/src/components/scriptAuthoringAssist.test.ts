@@ -11,6 +11,7 @@ import {
   buildProtocolStarterTemplates,
   buildScriptRepairSuggestions,
   collectAuthoringIssues,
+  collectSingleActionAuthoringIssues,
   groupIssuesByAction,
   groupIssuesByPhaseAction,
   normalizeImportedActionNames,
@@ -731,4 +732,74 @@ it('checks nested browser locator alternatives without requiring WebSocket targe
   expect(nested({ type: 'browser_ws_wait' })).toEqual([])
   expect(nested({ type: 'browser_click', object_ref: 'checkout' })).toEqual([])
   expect(nested({ type: 'browser_click' })).toHaveLength(1)
+})
+
+it('computes single-action authoring issues with rewritten index/ids and excludes duplicate-name/script checks', () => {
+  const multi = {
+    ...importedScript,
+    config: { ...importedScript.config, base_url: '' },
+    parameters: [],
+    data_sources: [],
+    actions: [
+      { name: 'Dup', type: 'GET', target: '/ok' },
+      { name: 'Dup', type: 'GET', target: '', params: undefined, body: '{{param.missing}}' },
+    ],
+    teardown: [{ name: '', type: 'POST', target: '/bye' }],
+  } as ScriptDefinition
+  const stepOneIssues = collectSingleActionAuthoringIssues(multi, 'action', 1)
+  expect(stepOneIssues.map(issue => issue.id)).toEqual(['action:1:target', 'action:1:param:missing'])
+  expect(stepOneIssues.every(issue => issue.actionIndex === 1 && issue.phase === 'action')).toBe(true)
+  expect(collectSingleActionAuthoringIssues(multi, 'teardown', 0).map(issue => issue.id)).toEqual(['teardown:0:name'])
+  expect(collectSingleActionAuthoringIssues(multi, 'action', 99)).toEqual([])
+})
+
+it('preserves exact indices, parameter/data checks, and duplicate names across WeakMap-cached large-script mutations', () => {
+  const cloneAction = (action: ScriptDefinition['actions'][number]) => JSON.parse(JSON.stringify(action)) as ScriptDefinition['actions'][number]
+  const cloneWholeScript = (value: ScriptDefinition) => JSON.parse(JSON.stringify(value)) as ScriptDefinition
+  const baseActions: ScriptDefinition['actions'] = Array.from({ length: 150 }, (_, index) => ({
+    name: `Step_${index}`,
+    type: 'GET',
+    target: `/item/${index}?p={{param.shared}}&d={{data.pool.col}}`,
+    body: index === 120 ? '{{param.later}} {{data.extra.col}}' : '',
+  }))
+  const baseScript: ScriptDefinition = {
+    ...importedScript,
+    config: { ...importedScript.config, base_url: 'https://example.test' },
+    parameters: [{ name: 'shared', type: 'csv', data_source: 'pool', column: 'col' }],
+    data_sources: [{ name: 'pool', type: 'csv', path: '', strategy: 'sequential', first_row_header: true, columns: ['col'], inline_data: 'col\na' }],
+    actions: baseActions,
+  }
+  const initialIssues = collectAuthoringIssues(baseScript)
+  expect(initialIssues.map(issue => issue.id)).toEqual(['action:120:param:later', 'action:120:data:extra'])
+
+  // Insert an action near the front while reusing unchanged action object identities
+  const inserted: ScriptDefinition = {
+    ...baseScript,
+    actions: [
+      { name: 'Step_10', type: 'GET', target: '' },
+      ...baseActions,
+    ],
+  }
+  expect(collectAuthoringIssues(inserted)).toEqual(collectAuthoringIssues(cloneWholeScript(inserted)))
+
+  // Delete an action, reorder, and add missing parameter / data source
+  const reorderedWithBindings: ScriptDefinition = {
+    ...baseScript,
+    parameters: [
+      ...(baseScript.parameters || []),
+      { name: 'later', type: 'random_number' },
+    ],
+    data_sources: [
+      ...(baseScript.data_sources || []),
+      { name: 'extra', type: 'csv', path: '', strategy: 'sequential', first_row_header: true, columns: ['col'], inline_data: 'col\nb' },
+    ],
+    actions: [
+      baseActions[120],
+      ...baseActions.slice(1, 120),
+      cloneAction({ ...baseActions[5], name: 'Step_120' }),
+    ],
+  }
+  expect(collectAuthoringIssues(reorderedWithBindings)).toEqual(
+    collectAuthoringIssues(cloneWholeScript(reorderedWithBindings)),
+  )
 })

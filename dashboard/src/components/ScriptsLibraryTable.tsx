@@ -21,6 +21,7 @@ import type { IssueDetail } from './IssueDetailsDialog'
 import { scriptContainsSecretReferences } from './scriptSecretReferenceModel'
 import { secretBindingDisplayNames, secretDisplayName } from './secretBindingUtils'
 import SelectAllCheckbox from './SelectAllCheckbox'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import StatusBadge from './StatusBadge'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 
@@ -644,7 +645,7 @@ export default function ScriptsLibraryTable({
                             <table data-table-pagination="on" className="scripts-library-runs-table">
                               <thead>
                                 <tr>
-                                  <SortHeader field="name" activeField={innerSortField} direction={innerSortDirection} label="Run Name" onActivate={onInnerSort} />
+                                  <SortHeader field="name" activeField={innerSortField} direction={innerSortDirection} label="Run name" onActivate={onInnerSort} />
                                   <SortHeader field="status" activeField={innerSortField} direction={innerSortDirection} label="Status" onActivate={onInnerSort} />
                                   <SortHeader field="scenario_id" activeField={innerSortField} direction={innerSortDirection} label="Scenario ID" onActivate={onInnerSort} />
                                   <SortHeader field="release_id" activeField={innerSortField} direction={innerSortDirection} label="Release ID" onActivate={onInnerSort} />
@@ -750,13 +751,15 @@ export default function ScriptsLibraryTable({
         </tbody>
       </table>
       {issueDialog && (
-        <Suspense fallback={null}>
-          <IssueDetailsDialog
-            title={issueDialog.title}
-            issues={issueDialog.issues}
-            onClose={() => setIssueDialog(null)}
-          />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The script issue details dialog could not be loaded." onDismiss={() => setIssueDialog(null)}>
+          <Suspense fallback={null}>
+            <IssueDetailsDialog
+              title={issueDialog.title}
+              issues={issueDialog.issues}
+              onClose={() => setIssueDialog(null)}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
     </div>
   )

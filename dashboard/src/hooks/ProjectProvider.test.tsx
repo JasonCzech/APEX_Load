@@ -26,12 +26,13 @@ vi.mock('./api/useProjectApi', () => ({
 }))
 
 function Probe() {
-	const { projects, projectsLoading, projectsError, activeProject, setActiveProject, removeProject, refreshProjects, createAndSelectProject, updateProject, deleteProject } = useProject()
+	const { projects, projectsAuthorized, projectsLoading, projectsError, activeProject, setActiveProject, removeProject, refreshProjects, createAndSelectProject, updateProject, deleteProject } = useProject()
 
   return (
     <div>
       <span data-testid="project-count">{projects.length}</span>
       <span data-testid="projects">{projects.map(project => project.name).join(',')}</span>
+      <span data-testid="projects-authorized">{String(projectsAuthorized)}</span>
       <span data-testid="active-project">{activeProject?.name || ''}</span>
       <span data-testid="projects-loading">{String(projectsLoading)}</span>
       <span data-testid="projects-error">{projectsError}</span>
@@ -93,6 +94,62 @@ describe('ProjectProvider', () => {
     })
     container.remove()
     vi.clearAllMocks()
+  })
+
+  it('uses a fresh project catalog when the Entra grants change', async () => {
+    await act(async () => {
+      root.render(<ProjectProvider authorityKey="first grants"><Probe /></ProjectProvider>)
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button:last-child')?.click()
+    })
+    expect(container.querySelector('[data-testid="projects"]')?.textContent).toBe('Renamed Project')
+
+    let finishRefresh: (response: { projects: Project[]; count: number }) => void = () => undefined
+    projectApiMock.listProjects.mockImplementationOnce(() => new Promise(resolve => {
+      finishRefresh = resolve
+    }))
+    await act(async () => {
+      root.render(<ProjectProvider authorityKey="new grants"><Probe /></ProjectProvider>)
+    })
+    expect(container.querySelector('[data-testid="projects-authorized"]')?.textContent).toBe('false')
+    expect(container.querySelector('[data-testid="active-project"]')?.textContent).toBe('Renamed Project')
+    await act(async () => {
+      finishRefresh({ projects: [{ id: 'billing', name: 'Billing', created_at: '', updated_at: '' }], count: 1 })
+    })
+    expect(container.querySelector('[data-testid="projects"]')?.textContent).toBe('Billing')
+    expect(container.querySelector('[data-testid="active-project"]')?.textContent).toBe('Billing')
+
+    await act(async () => {
+      root.render(<ProjectProvider authorityKey="new grants"><Probe /></ProjectProvider>)
+    })
+    expect(projectApiMock.listProjects).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores a late project mutation after the Entra grants change and return', async () => {
+    await act(async () => {
+      root.render(<ProjectProvider authorityKey="first grants"><Probe /></ProjectProvider>)
+    })
+    let finishUpdate: (project: Project) => void = () => undefined
+    projectApiMock.updateProject.mockImplementationOnce(() => new Promise(resolve => {
+      finishUpdate = resolve
+    }))
+    await act(async () => {
+      const update = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Update project')
+      expect(update).toBeDefined()
+      update?.click()
+    })
+    const billing = { id: 'billing', name: 'Billing', created_at: '', updated_at: '' }
+    projectApiMock.listProjects.mockResolvedValue({ projects: [billing], count: 1 })
+    for (const grants of ['new grants', 'first grants']) {
+      await act(async () => {
+        root.render(<ProjectProvider authorityKey={grants}><Probe /></ProjectProvider>)
+      })
+    }
+    await act(async () => {
+      finishUpdate({ id: 'project-1', name: 'Old response', created_at: '', updated_at: '' })
+    })
+    expect(container.querySelector('[data-testid="projects"]')?.textContent).toBe('Billing')
   })
 
   it('loads projects once during initial activation', async () => {

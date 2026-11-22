@@ -120,10 +120,10 @@ export function summarizeImportExtractors(scripts: ScriptDefinition[]): ImportEx
 
   const summaries: ImportExtractorSummary[] = []
   for (const script of scripts) {
-    const scriptName = typeof script?.name === 'string' && script.name ? script.name : 'Imported Script'
+    const scriptName = typeof script?.name === 'string' && script.name ? script.name : 'Imported script'
     const actions: ScriptActionDefinition[] = Array.isArray(script?.actions) ? script.actions : []
     for (const action of actions) {
-      const actionName = typeof action?.name === 'string' && action.name ? action.name : 'Unnamed Action'
+      const actionName = typeof action?.name === 'string' && action.name ? action.name : 'Unnamed action'
       const extractors: ScriptExtractorDefinition[] = Array.isArray(action?.extractors) ? action.extractors : []
       for (const extractor of extractors) {
         if (!extractor?.name || !extractor?.type) {

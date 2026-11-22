@@ -6,6 +6,7 @@ import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGua
 import { ObjectRepository, RepositoryObject } from '../types'
 import './parityPanels.css'
 import ScriptPicker, { type ScriptOption } from './ScriptPicker'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import SharedAssetUsedBy from './SharedAssetUsedBy'
 import { useSharedAssetUsage } from './useSharedAssetUsage'
 import { useDisclosedFormFocus } from './useDisclosedFormFocus'
@@ -431,35 +432,37 @@ export default function ObjectRepositoryPanel({ projectId, canManage = false, sc
       </div>
 
       {deleteTarget && (
-        <Suspense fallback={null}>
-          <ConfirmDestructiveModal
-            title="Delete object repository"
-            description={`This permanently deletes “${deleteTarget.name}” and its ${deleteTarget.objects?.length || 0} objects.`}
-            blocked={repositoryUses(deleteTarget.id)?.length ? 'Scripts point at its objects, so it cannot be deleted. Open each script and point those actions elsewhere first.' : undefined}
-            affects={projectId && repositoryUses(deleteTarget.id)?.length ? <SharedAssetUsedBy kind="script" projectId={projectId} uses={repositoryUses(deleteTarget.id)!} none="" /> : undefined}
-            target={deleteTarget.name}
-            targetLabel="Repository"
-            confirmLabel="Delete repository"
-            loading={busy}
-            error={error}
-            onCancel={() => setDeleteTarget(null)}
-            onConfirm={() => {
-              const target = deleteTarget
-              void runAction(
-                () => api.deleteObjectRepository(target.id),
-                () => {
-                  deletedRepositoryIDsRef.current.add(target.id)
-                  committedRepositoriesRef.current.delete(target.id)
-                  setRepositories(current => current.filter(repository => repository.id !== target.id))
-                  setDeleteTarget(null)
-                },
-              ).then(deleted => {
-                // A refused delete usually means a script points at it now.
-                if (!deleted) refreshUsage()
-              })
-            }}
-          />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The delete confirmation dialog could not be loaded." onDismiss={() => setDeleteTarget(null)}>
+          <Suspense fallback={null}>
+            <ConfirmDestructiveModal
+              title="Delete object repository"
+              description={`This permanently deletes “${deleteTarget.name}” and its ${deleteTarget.objects?.length || 0} objects.`}
+              blocked={repositoryUses(deleteTarget.id)?.length ? 'Scripts point at its objects, so it cannot be deleted. Open each script and point those actions elsewhere first.' : undefined}
+              affects={projectId && repositoryUses(deleteTarget.id)?.length ? <SharedAssetUsedBy kind="script" projectId={projectId} uses={repositoryUses(deleteTarget.id)!} none="" /> : undefined}
+              target={deleteTarget.name}
+              targetLabel="Repository"
+              confirmLabel="Delete repository"
+              loading={busy}
+              error={error}
+              onCancel={() => setDeleteTarget(null)}
+              onConfirm={() => {
+                const target = deleteTarget
+                void runAction(
+                  () => api.deleteObjectRepository(target.id),
+                  () => {
+                    deletedRepositoryIDsRef.current.add(target.id)
+                    committedRepositoriesRef.current.delete(target.id)
+                    setRepositories(current => current.filter(repository => repository.id !== target.id))
+                    setDeleteTarget(null)
+                  },
+                ).then(deleted => {
+                  // A refused delete usually means a script points at it now.
+                  if (!deleted) refreshUsage()
+                })
+              }}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
     </section>
   )

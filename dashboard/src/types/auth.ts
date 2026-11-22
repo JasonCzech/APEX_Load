@@ -5,6 +5,18 @@ import type { UsageAccountingBucket, UsageAccountingResponse } from './system'
 
 export interface DashboardAuthSettings {
   mode: 'dev' | 'disabled' | 'local' | 'trusted_headers' | 'oidc'
+  provider?: 'entra'
+  auto_redirect?: boolean
+  entra_tenant_id?: string
+  entra_cloud?: 'public' | 'usgov' | 'china'
+  session_max_age_seconds?: number
+  jit_provisioning?: boolean
+  single_sign_out?: boolean
+  graph_enabled?: boolean
+  graph_sync_interval_seconds?: number
+  graph_credential_type?: 'client_secret' | 'workload_identity'
+  graph_client_id?: string
+  graph_client_secret_env_var?: string
   provider_name?: string
   login_url?: string
   logout_url?: string
@@ -44,6 +56,9 @@ export interface DashboardAuthenticatedUser {
 export interface DashboardAuthStatus {
   enabled: boolean
   mode: DashboardAuthSettings['mode']
+  provider?: 'entra'
+  graph_enabled?: boolean
+  auto_redirect?: boolean
   provider_name?: string
   login_url?: string
   logout_url?: string
@@ -121,6 +136,7 @@ export interface DashboardAuthEffectiveAccessOperation {
   label: string
   allowed: boolean
   grant_source?: string
+  grant_source_details?: string[]
 }
 
 export interface DashboardAuthEffectiveAccessResource {
@@ -179,6 +195,10 @@ export interface DashboardUserRoleBinding {
   scope_type: DashboardUserRoleScopeType
   scope_id?: string
   role: string
+  mapping_id?: string
+  source_type?: 'group' | 'app_role'
+  source_name?: string
+  external_id?: string
   created_at: string
   updated_at: string
 }
@@ -193,6 +213,11 @@ export interface DashboardUser {
   updated_at: string
   last_seen_at?: string
   disabled_at?: string
+  identity_provider?: 'entra'
+  entra_object_id?: string
+  user_principal_name?: string
+  provisioned_by?: string
+  directory_bindings?: DashboardUserRoleBinding[]
   bindings?: DashboardUserRoleBinding[]
 }
 
@@ -257,7 +282,10 @@ export interface DashboardCreateUserBindingRequest {
   role: string
 }
 
-export interface DashboardOnboardUserRequest extends DashboardCreateUserRequest {
+export interface DashboardOnboardUserRequest extends Omit<DashboardCreateUserRequest, 'subject'> {
+  subject?: string
+  entra_object_id?: string
+  restore_offboarded?: boolean
   bindings: DashboardCreateUserBindingRequest[]
 }
 
@@ -345,4 +373,21 @@ export interface DashboardAuditEventFilter {
   status?: string
   created_after?: string
   created_before?: string
+}
+
+export interface DirectoryGrantInput {
+  scope_type: DashboardUserRoleScopeType
+  scope_id: string
+  role: string
+}
+
+export interface DirectoryMapping {
+  id: string
+  source_type: 'group' | 'app_role'
+  external_id: string
+  display_name: string
+  description: string
+  revision: number
+  grants: Array<DirectoryGrantInput & { id: string }>
+  hidden_grant_count?: number
 }

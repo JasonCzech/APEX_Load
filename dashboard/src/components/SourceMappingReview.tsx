@@ -1,4 +1,5 @@
 import TooltipButton from './ux/TooltipButton'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import ImportReviewSectionHeader from './ImportReviewSectionHeader'
 import { MappingReviewDetails, SourceMapPopupDialog } from './MappingReviewDetails'
 import { useMappingReviewState } from './useMappingReviewState'
@@ -1200,23 +1201,25 @@ export default function SourceMappingReview({
           </div>
           {selectedFile && !noOriginTarget && sourceTextNote && <p className="source-map-text-limit" role="status">{sourceTextNote}</p>}
           {selectedFile && !noOriginTarget ? (
-            <Suspense fallback={<PaneFallback />}>
-              <LinkedCodePane
-                value={sourceText}
-                language={selectedFile.language}
-                searchQuery={filter}
-                gutterStatuses={sourceGutter}
-                activeRange={sourceActiveRange}
-                onLineClick={handleSourceLineClick}
-                ariaLabel={`${selectedFile.path} source`}
-                maxHeight="100%"
-                wrapLines={effectiveWrapLines}
-                contextLines={contextOnly ? 4 : undefined}
-                revealMode="request"
-                revealRequestId={sourceRevealRequestId}
-                revealOnMount
-              />
-            </Suspense>
+            <LazyLoadBoundary title="The source code comparison pane could not be loaded.">
+              <Suspense fallback={<PaneFallback />}>
+                <LinkedCodePane
+                  value={sourceText}
+                  language={selectedFile.language}
+                  searchQuery={filter}
+                  gutterStatuses={sourceGutter}
+                  activeRange={sourceActiveRange}
+                  onLineClick={handleSourceLineClick}
+                  ariaLabel={`${selectedFile.path} source`}
+                  maxHeight="100%"
+                  wrapLines={effectiveWrapLines}
+                  contextLines={contextOnly ? 4 : undefined}
+                  revealMode="request"
+                  revealRequestId={sourceRevealRequestId}
+                  revealOnMount
+                />
+              </Suspense>
+            </LazyLoadBoundary>
           ) : (
             <div className="source-map-empty">{noOriginTarget ? 'This destination item has no source mapping.' : 'No source file content was captured.'}</div>
           )}
@@ -1238,24 +1241,26 @@ export default function SourceMappingReview({
             </div>
           </div>
           {dslDocument && destinationPath && dslActiveRange ? (
-            <Suspense fallback={<PaneFallback />}>
-              <LinkedCodePane
-                value={dslDocument.text}
-                language="json"
-                semanticMode="apex-dsl"
-                searchQuery={filter}
-                gutterStatuses={dslStatus.lines}
-                activeRange={dslActiveRange}
-                onLineClick={handleDslLineClick}
-                ariaLabel="Generated DSL"
-                maxHeight="100%"
-                wrapLines={effectiveWrapLines}
-                contextLines={contextOnly ? 4 : undefined}
-                revealMode="request"
-                revealRequestId={destinationRevealRequestId}
-                revealOnMount
-              />
-            </Suspense>
+            <LazyLoadBoundary title="The generated DSL comparison pane could not be loaded.">
+              <Suspense fallback={<PaneFallback />}>
+                <LinkedCodePane
+                  value={dslDocument.text}
+                  language="json"
+                  semanticMode="apex-dsl"
+                  searchQuery={filter}
+                  gutterStatuses={dslStatus.lines}
+                  activeRange={dslActiveRange}
+                  onLineClick={handleDslLineClick}
+                  ariaLabel="Generated DSL"
+                  maxHeight="100%"
+                  wrapLines={effectiveWrapLines}
+                  contextLines={contextOnly ? 4 : undefined}
+                  revealMode="request"
+                  revealRequestId={destinationRevealRequestId}
+                  revealOnMount
+                />
+              </Suspense>
+            </LazyLoadBoundary>
           ) : (
             <div className="source-map-empty">{!dslDocument ? 'Destination is not available yet.' : identity.checking ? 'Verifying mapping identity…' : !selectedMapping ? unmappedIssueFocus ? 'No destination mapping is linked to this finding. Other mappings for this source file are listed above.' : 'This captured file has no destination mappings. Select a mapped file or inspect destination items without source origin.' : !selectedMapping.target_path && !identity.resolved[selectedMapping.id]?.path && isWholeConfigMapping(selectedMapping) ? 'This source element shaped the script configuration as a whole rather than one field, so there is no single destination to highlight. Its notes say where its values went.' : !selectedMapping.target_path && !identity.resolved[selectedMapping.id]?.path ? 'This source construct has no mapped destination. Its conversion status and review notes explain what needs attention.' : 'No verified destination. Inspect mapping details to re-link an edited, removed, or ambiguous target.'}</div>
           )}

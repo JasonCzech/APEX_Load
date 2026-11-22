@@ -140,7 +140,7 @@ test('fixture teardown joins running processes before removing their files', {ti
 })
 
 for (const failDev of [false, true]) {
-  test(`workflow wrapper runs both profiles and returns ${failDev ? 'failure' : 'success'}`, {timeout:30000, skip:process.platform === 'win32'}, async t => {
+  test(`workflow wrapper runs all profiles and returns ${failDev ? 'failure' : 'success'}`, {timeout:30000, skip:process.platform === 'win32'}, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'apex-e2e-wrapper-'))
     let child, done
     t.after(async () => {
@@ -159,7 +159,7 @@ set -eu
 printf '{"profile":"%s","port":"%s"}\\n' "$APEXLOAD_E2E_PROFILE" "$APEXLOAD_E2E_PORT" >> "$RUNNER_AUDIT"
 if [[ "$APEXLOAD_E2E_PROFILE" == dev-admin && "$RUNNER_FAIL_DEV" == 1 ]]; then exit 1; fi
 `, {mode:0o755})
-    child = spawn('bash', [wrapper], {cwd:dir, env:{...process.env, APEXLOAD_E2E_PROFILES:'', APEXLOAD_E2E_PORT:'18111', APEXLOAD_E2E_AUTH_PORT:'18112', RUNNER_AUDIT:audit, RUNNER_FAIL_DEV:failDev ? '1' : ''}, stdio:['ignore','pipe','pipe']})
+    child = spawn('bash', [wrapper], {cwd:dir, env:{...process.env, APEXLOAD_E2E_PROFILES:'', APEXLOAD_E2E_PORT:'18111', APEXLOAD_E2E_AUTH_PORT:'18112', APEXLOAD_E2E_ENTRA_PORT:'18113', RUNNER_AUDIT:audit, RUNNER_FAIL_DEV:failDev ? '1' : ''}, stdio:['ignore','pipe','pipe']})
     let output = ''
     child.stdout.on('data', data => {output += data})
     child.stderr.on('data', data => {output += data})
@@ -169,6 +169,7 @@ if [[ "$APEXLOAD_E2E_PROFILE" == dev-admin && "$RUNNER_FAIL_DEV" == 1 ]]; then e
     assert.deepEqual(readFileSync(audit, 'utf8').trim().split('\n').map(line => JSON.parse(line)), [
       {profile:'dev-admin', port:'18111'},
       {profile:'local-auth', port:'18112'},
+      {profile:'oidc-entra', port:'18113'},
     ])
   })
 }

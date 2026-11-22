@@ -1,0 +1,1 @@
+function e(e,t){return{role:`button`,tabIndex:0,"aria-label":t,onClick(t){t.defaultPrevented||e(t)},onKeyDown(t){t.target===t.currentTarget&&(t.key===`Enter`||t.key===` `)&&(t.preventDefault(),e(t))}}}export{e as t};

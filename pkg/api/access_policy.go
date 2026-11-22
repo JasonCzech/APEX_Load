@@ -153,9 +153,10 @@ func accessRequirementForRequest(r *http.Request) (accessRequirement, bool) {
 			switch method {
 			case http.MethodGet:
 				return accessRequirement{
-					GlobalRoles:  []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin},
-					DomainRoles:  []string{RoleViewer, RoleEditor, RoleProjectAdmin},
-					DomainLookup: resolveDomainIDFromPath,
+					EntraScopedRead: true,
+					GlobalRoles:     []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin},
+					DomainRoles:     []string{RoleViewer, RoleEditor, RoleProjectAdmin},
+					DomainLookup:    resolveDomainIDFromPath,
 				}, true
 			case http.MethodPost:
 				return accessRequirement{
@@ -171,9 +172,10 @@ func accessRequirementForRequest(r *http.Request) (accessRequirement, bool) {
 			switch method {
 			case http.MethodGet:
 				return accessRequirement{
-					GlobalRoles:  []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin},
-					DomainRoles:  []string{RoleViewer, RoleEditor, RoleProjectAdmin},
-					DomainLookup: resolveDomainIDFromPath,
+					EntraScopedRead: true,
+					GlobalRoles:     []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin},
+					DomainRoles:     []string{RoleViewer, RoleEditor, RoleProjectAdmin},
+					DomainLookup:    resolveDomainIDFromPath,
 				}, true
 			case http.MethodPut:
 				return accessRequirement{
@@ -188,9 +190,10 @@ func accessRequirementForRequest(r *http.Request) (accessRequirement, bool) {
 		switch method {
 		case http.MethodGet:
 			return accessRequirement{
-				GlobalRoles:  []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin},
-				DomainRoles:  []string{RoleViewer, RoleEditor, RoleProjectAdmin},
-				DomainLookup: resolveDomainIDFromPath,
+				EntraScopedRead: true,
+				GlobalRoles:     []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin},
+				DomainRoles:     []string{RoleViewer, RoleEditor, RoleProjectAdmin},
+				DomainLookup:    resolveDomainIDFromPath,
 			}, true
 		case http.MethodPut, http.MethodDelete:
 			return accessRequirement{GlobalRoles: []string{RoleSystemAdmin}}, true
@@ -263,7 +266,7 @@ func accessRequirementForRequest(r *http.Request) (accessRequirement, bool) {
 		switch method {
 		case http.MethodGet:
 			if strings.TrimSpace(r.URL.Query().Get("project_id")) == "" {
-				return accessRequirement{GlobalRoles: []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin}}, true
+				return entraScopedCatalogAccess(), true
 			}
 			return accessRequirement{
 				GlobalRoles:   []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin},

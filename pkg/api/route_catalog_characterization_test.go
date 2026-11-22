@@ -230,6 +230,17 @@ func TestAuthoringCapabilitiesAccessRequirementIncludesServiceAccountScope(t *te
 // accessRequirementGolden is the captured pre-refactor authz fingerprint for
 // each characterization case. See TestAccessRequirementSnapshotStable.
 var accessRequirementGolden = map[string]string{
+	"GET /api/v1/auth/directory-mappings":              "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/auth/directory-mappings/sample-id":    "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/auth/directory-mappings":             "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"PATCH /api/v1/auth/directory-mappings/sample-id":  "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"DELETE /api/v1/auth/directory-mappings/sample-id": "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/auth/directory/groups":                "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/auth/directory/users":                 "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/auth/directory/status":                "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/auth/directory/sync":                 "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/auth/users/sample-id/entra-link":     "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/auth/users/sample-id/bindings/batch": "auth=true global= project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	// LLM inference performance routes.
 	"GET /api/v1/monitoring/prometheus-packs":                                                                              "auth=false global=viewer,editor,project_admin,system_admin project=viewer,editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"GET /api/v1/tests/sample-id/archive/capacity-sweep":                                                                   "auth=false global=viewer,editor,project_admin,system_admin project=viewer,editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=0 featureID=",

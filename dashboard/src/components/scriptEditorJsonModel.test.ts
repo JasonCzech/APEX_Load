@@ -14,6 +14,7 @@ import {
   findCandidateLiteralRangeInJson,
   findParameterReferencesInJson,
   formatScriptJson,
+  formatScriptJsonCached,
   formatScriptJsonDraft,
   formatScriptJsonOnce,
   formatParameterCandidateOccurrence,
@@ -304,9 +305,65 @@ describe('large Script JSON documents', () => {
       method: 'GET',
       target: `/items/{{param.item_${index}}}`,
     }))
-    const summary = buildScriptOutlineSummary(script({ actions }))
-    expect(summary.actionCount).toBe(1_000)
-    expect(summary.parameterRefCount).toBe(1_000)
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      stringify.mockClear()
+      const summary = buildScriptOutlineSummary(script({ actions }))
+      expect(summary.actionCount).toBe(1_000)
+      expect(summary.parameterRefCount).toBe(1_000)
+      expect(stringify).not.toHaveBeenCalled()
+    } finally {
+      stringify.mockRestore()
+    }
+  })
+
+  it('extracts sequence/nested parameter refs and formats piecewise identically to formatScriptJson', () => {
+    const actionOne: ScriptActionDefinition = {
+      name: 'Sequence step',
+      type: 'http_sequence',
+      target: '/root/{{var.root_token}}',
+      headers: { 'X-{{param.hdr_key}}': 'Bearer {{data.pool.secret_col}}' },
+      params: { requests: [{ name: 'Sub', type: 'GET', target: '/sub/{{param.sub_id}}' }] },
+      metadata: { note: 'line1\n"quoted"\t{{var.meta_val}}' },
+    }
+    const actionTwo: ScriptActionDefinition = {
+      name: 'Sibling',
+      type: 'GET',
+      target: '/plain',
+      metadata: { unused: undefined } as unknown as Record<string, unknown>,
+    }
+    const base = {
+      name: 'Piecewise',
+      version: '1.0.0',
+      metadata: { import: { source: 'har', preserved: { raw: 'a\nb\\"c\\u2028' } } },
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      init: [],
+      actions: [actionOne, actionTwo],
+      optionalEmpty: undefined,
+    } as unknown as ScriptDefinition
+
+    expect(formatScriptJsonCached(base)).toBe(formatScriptJson(base))
+    const outline = buildScriptOutlineSummary(base)
+    expect(outline.actions[0].parameterRefs).toEqual(['root_token', 'hdr_key', 'pool.secret_col', 'sub_id', 'meta_val'])
+
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      stringify.mockClear()
+      const edited: ScriptDefinition = {
+        ...base,
+        actions: [actionOne, { ...actionTwo, name: 'Sibling renamed' }],
+      }
+      const cachedText = formatScriptJsonCached(edited)
+      // Reuses WeakMap-cached metadata/config/actionOne strings rather than re-stringifying them.
+      expect(cachedText.length).toBeGreaterThan(0)
+      const callsAfterWarmup = stringify.mock.calls.length
+      stringify.mockRestore()
+      expect(cachedText).toBe(formatScriptJson(edited))
+      expect(callsAfterWarmup).toBeLessThan(12)
+    } finally {
+      stringify.mockRestore()
+    }
   })
 })
 

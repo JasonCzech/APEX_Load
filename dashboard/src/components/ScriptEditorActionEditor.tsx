@@ -320,8 +320,8 @@ function HTTPSequenceFields({ action, index, onUpdate }: HTTPSequenceFieldsProps
     <>
       <div className="form-grid">
         <label data-dsl-field="name"><span>Name</span><input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} /></label>
-        <label data-dsl-field="type"><span>Action Type</span><input value="HTTP sequence" readOnly /></label>
-        <label className="full-width"><span>Source Transaction</span><input value={sourceTransaction || action.name || ''} readOnly /></label>
+        <label data-dsl-field="type"><span>Action type</span><input value="HTTP sequence" readOnly /></label>
+        <label className="full-width"><span>Source transaction</span><input value={sourceTransaction || action.name || ''} readOnly /></label>
       </div>
       <div className="sub-section http-sequence-section">
         <div className="sub-header">
@@ -390,7 +390,7 @@ function ActionEditorHeader({ action, issues, methodColor }: ActionEditorHeaderP
     <>
       <div className="action-editor-top">
         <span className={`action-badge${reviewAction ? ' action-badge-review' : ''}`} style={reviewAction ? undefined : { color: methodColor(action.type) }}>{badgeLabel}</span>
-        <h2 tabIndex={-1} data-inspector-focus>{action.name || 'Unnamed Action'}</h2>
+        <h2 tabIndex={-1} data-inspector-focus>{action.name || 'Unnamed action'}</h2>
         {(isControlAction(action) || reviewGated || executionBlocked || fallbackCount > 0) && (
           <div className="action-editor-issue-pills">
             {isControlAction(action) && <span className="action-signal-pill control">control</span>}
@@ -517,6 +517,8 @@ interface ControlBranchEditorProps {
   depth?: number
 }
 
+const CONTROL_BRANCH_STEP_WINDOW = 100
+
 // Structured editor for a control block's child steps (then/else/loop). Each step
 // is an editable row (type / name / target) with add / remove / reorder. A step
 // whose type is control_if/control_switch/control_loop expands inline into a nested control
@@ -530,8 +532,9 @@ export function ControlBranchEditor({ label, steps, onChange, depth = 0 }: Contr
   const availableTypes = types.length ? types : [...HTTP_ACTION_TYPES, 'request', 'control_break', 'control_continue']
   const list = steps || []
   const [mode, setMode] = useState<'structured' | 'json'>('structured')
-  const [jsonDraft, setJsonDraft] = useState(() => formatControlActions(list))
+  const [jsonDraft, setJsonDraft] = useState('')
   const [jsonInvalid, setJsonInvalid] = useState(false)
+  const [visibleStepCount, setVisibleStepCount] = useState(CONTROL_BRANCH_STEP_WINDOW)
 
   useEffect(() => {
     if (mode === 'json') {
@@ -546,7 +549,15 @@ export function ControlBranchEditor({ label, steps, onChange, depth = 0 }: Contr
     if (parsed !== null) onChange(parsed)
   }
 
-  const addStep = (step: Action) => onChange(appendActionStep(list, step))
+  const effectiveVisibleCount = Math.max(CONTROL_BRANCH_STEP_WINDOW, visibleStepCount)
+  const visibleSteps = list.length > effectiveVisibleCount ? list.slice(0, effectiveVisibleCount) : list
+  const remainingStepCount = Math.max(0, list.length - visibleSteps.length)
+  const addStep = (step: Action) => {
+    if (list.length >= effectiveVisibleCount) {
+      setVisibleStepCount(list.length + 1)
+    }
+    onChange(appendActionStep(list, step))
+  }
   const canNest = depth < MAX_CONTROL_UI_DEPTH - 1
 
   return (
@@ -562,7 +573,7 @@ export function ControlBranchEditor({ label, steps, onChange, depth = 0 }: Contr
       {mode === 'structured' ? (
         <div className="control-step-list">
           {list.length === 0 && <div className="control-step-empty">No steps yet. Add one, or switch to JSON.</div>}
-          {list.map((step, i) => {
+          {visibleSteps.map((step, i) => {
             const isContainer = isControlContainerType(step.type)
             const isLeafControl = step.type === 'control_break' || step.type === 'control_continue'
             return (
@@ -593,6 +604,15 @@ export function ControlBranchEditor({ label, steps, onChange, depth = 0 }: Contr
               </div>
             )
           })}
+          {remainingStepCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setVisibleStepCount(count => Math.max(CONTROL_BRANCH_STEP_WINDOW, count) + CONTROL_BRANCH_STEP_WINDOW)}
+            >
+              Show next {Math.min(CONTROL_BRANCH_STEP_WINDOW, remainingStepCount)} steps ({visibleSteps.length} of {list.length})
+            </button>
+          )}
           <div className="control-step-add-row">
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => addStep({ ...DEFAULT_CONTROL_STEP })}>+ Step</button>
             {canNest && (
@@ -924,7 +944,7 @@ function ActionCoreFields({ hideActionType = false, typeOnly = false, action, in
             : isNetworkScript
               ? NETWORK_ACTION_TYPES
               : HTTP_ACTION_TYPES
-  const actionTypeLabel = 'Action Type'
+  const actionTypeLabel = 'Action type'
   const selectableActionTypes = actionTypes.includes(action.type) ? actionTypes : [action.type, ...actionTypes]
 
   // http_oauth2_token is an engine action driven by params (no target/headers/body),
@@ -1120,7 +1140,7 @@ export function ValidationEvidencePanel({ evidence }: { evidence: ValidationEvid
     <div className="validation-evidence-panel">
       {health && (
         <div className="validation-evidence-summary">
-          <strong>Authoring Health</strong>
+          <strong>Authoring health</strong>
           <span className={`validation-evidence-status ${health.status}`}>{formatValidationStatus(health.status)} · {health.score}</span>
         </div>
       )}

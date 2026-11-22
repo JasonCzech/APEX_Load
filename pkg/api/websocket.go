@@ -45,10 +45,10 @@ type Hub struct {
 	droppedFanout      atomic.Int64
 	allowedOriginsMu   sync.RWMutex
 	allowedOrigins     []string
-	originAuthProvider func() AuthSettings
+	originAuthProvider func(context.Context) AuthSettings
 }
 
-func (h *Hub) SetOriginAuthProvider(provider func() AuthSettings) {
+func (h *Hub) SetOriginAuthProvider(provider func(context.Context) AuthSettings) {
 	if h == nil {
 		return
 	}
@@ -79,8 +79,8 @@ func (h *Hub) upgrader() websocket.Upgrader {
 			authProvider := h.originAuthProvider
 			h.allowedOriginsMu.RUnlock()
 			var auth *AuthSettings
-			if authProvider != nil {
-				settings := authProvider()
+			if authProvider != nil && strings.TrimSpace(r.Header.Get("Origin")) != "" {
+				settings := authProvider(r.Context())
 				auth = &settings
 			}
 			decision := evaluateOriginPolicyWithAuth(allowedOrigins, r, auth)
@@ -111,6 +111,7 @@ type Client struct {
 	testProjectID   string
 	authorized      func() bool
 	debugAuthorized func(context.Context, string) bool
+	deliveryAuth    func(context.Context) bool
 	authContext     context.Context
 	authCancel      context.CancelFunc
 	slotHeld        bool
@@ -389,19 +390,19 @@ func (h *Hub) Stats() HubStats {
 }
 
 func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request, testID string, projectID string, authorized ...func() bool) {
-	h.serveScopedWS(w, r, testID, projectID, "", nil, authorized...)
+	h.serveScopedWS(w, r, testID, projectID, "", nil, nil, authorized...)
 }
 
-func (h *Hub) serveProjectWS(w http.ResponseWriter, r *http.Request, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool) {
-	h.serveScopedWS(w, r, "", projectID, "", debugAuthorized, authorized)
+func (h *Hub) serveProjectWS(w http.ResponseWriter, r *http.Request, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
+	h.serveScopedWS(w, r, "", projectID, "", debugAuthorized, deliveryAuth, authorized)
 }
 
 // serveTestWS binds a test stream to the project it was authorized for.
-func (h *Hub) serveTestWS(w http.ResponseWriter, r *http.Request, testID, testProjectID string, authorized func() bool) {
-	h.serveScopedWS(w, r, testID, "", testProjectID, nil, authorized)
+func (h *Hub) serveTestWS(w http.ResponseWriter, r *http.Request, testID, testProjectID string, authorized func() bool, deliveryAuth func(context.Context) bool) {
+	h.serveScopedWS(w, r, testID, "", testProjectID, nil, deliveryAuth, authorized)
 }
 
-func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID string, debugAuthorized func(context.Context, string) bool, authorized ...func() bool) {
+func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID string, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
 	select {
 	case <-h.done:
 		http.Error(w, "websocket hub is shutting down", http.StatusServiceUnavailable)
@@ -432,6 +433,7 @@ func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, proj
 		projectID:       projectID,
 		testProjectID:   strings.TrimSpace(testProjectID),
 		debugAuthorized: debugAuthorized,
+		deliveryAuth:    deliveryAuth,
 		authContext:     authContext,
 		authCancel:      authCancel,
 		slotHeld:        true,
@@ -511,6 +513,10 @@ func (c *Client) writePump() {
 				c.conn.WriteMessage(websocket.CloseMessage, nil)
 				return
 			}
+			if !msg.debug && c.deliveryAuth != nil && !c.deliveryAuth(c.authContext) {
+				c.closeRevoked()
+				return
+			}
 			// Revalidate at delivery, not merely at the next ping: debugger
 			// events contain raw credentials and can outlive a role revocation
 			// while queued. Other clients may continue receiving normal events.
@@ -523,7 +529,7 @@ func (c *Client) writePump() {
 
 		case <-ticker.C:
 			if c.authorized != nil && !c.authorized() {
-				_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "authorization expired or revoked"), time.Now().Add(time.Second))
+				c.closeRevoked()
 				return
 			}
 			c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -532,6 +538,10 @@ func (c *Client) writePump() {
 			}
 		}
 	}
+}
+
+func (c *Client) closeRevoked() {
+	_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "authorization expired or revoked"), time.Now().Add(time.Second))
 }
 
 func (c *Client) mayDeliverMessage(msg hubBroadcast) bool {

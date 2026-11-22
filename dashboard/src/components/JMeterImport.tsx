@@ -1141,7 +1141,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
 
             </> : undefined}
             runtimeContent={<JMeterScenarioRuntimeEditor scenario={result.scenario_draft} onApply={applyScenarioRuntimeRule} disabled={operationBusy || Boolean(savedResult) || Boolean(result.batch)} />}
-            title={reviewMode === 'validation' ? 'Validation Review' : 'Conversion Review'}
+            title={reviewMode === 'validation' ? 'Validation Review' : 'Conversion review'}
             reviewGeneration={reviewScope}
             subtitle={savedResult ? 'Saved to the script library. Open a saved script above or import more files.' : reviewMode === 'validation'
               ? 'This preview came from the dry-run validator. You can still save the reviewed assets if the output looks correct.'
@@ -1174,7 +1174,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             onSave={handleSaveConverted}
             onEdit={onEdit && primaryScript && result.scripts.length === 1 && !savedResult ? handleEditConverted : undefined}
             editLabel={editRequiresCredentialPreservingSave ? 'Save and open in Visual Editor' : 'Open draft in Visual Editor'}
-            previewTitle="Import Preview"
+            previewTitle="Import preview"
             previewAside={sourceReview ? <SourceMappingReview sourceReview={sourceReview} script={primaryScript} projectId={projectId} title="Source Comparison" /> : undefined}
           >
 

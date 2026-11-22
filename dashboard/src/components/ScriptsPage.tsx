@@ -13,6 +13,7 @@ import { useGitHubApi } from '../hooks/api/useGitHubApi'
 import { useProject } from '../hooks/useProject'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import AuthoringSessionsPanel from './AuthoringSessionsPanel'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import ScriptsAuthoringShell from './ScriptsAuthoringShell'
 import ScriptsLibraryTable, { type ScriptLibraryFederation } from './ScriptsLibraryTable'
 import { isAddressableScriptId } from './scriptIdentity'
@@ -153,7 +154,7 @@ function buildScriptSecretStatusPlans(
 const healthFilters: Array<{ key: AuthoringHealthFilter; label: string }> = [
   { key: 'all', label: 'All' },
   { key: 'blocked', label: 'Blocked' },
-  { key: 'needs_replay', label: 'Needs Replay' },
+  { key: 'needs_replay', label: 'Needs replay' },
   { key: 'missing_data', label: 'Missing Data' },
   { key: 'runtime_warning', label: 'Runtime Warning' },
   { key: 'ai_guardrail', label: 'AI Guardrail' },
@@ -1603,25 +1604,29 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
         />
       )}
       {githubPushScript && githubConfig && (
-        <Suspense fallback={null}>
-          <GitHubSyncModal
-            mode="push"
-            config={githubConfig}
-            script={githubPushScript}
-            projectId={activeProject?.id}
-            onClose={() => setGithubPushScript(null)}
-            onPushed={handleGithubPushed}
-          />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The GitHub sync dialog could not be loaded." onDismiss={() => setGithubPushScript(null)}>
+          <Suspense fallback={null}>
+            <GitHubSyncModal
+              mode="push"
+              config={githubConfig}
+              script={githubPushScript}
+              projectId={activeProject?.id}
+              onClose={() => setGithubPushScript(null)}
+              onPushed={handleGithubPushed}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
       {sharedSecretsFor && (
-        <Suspense fallback={null}>
-          <SharedAssetsDialog projectId={sharedSecretsFor.projectId} section="secrets" onClose={() => {
-            setSharedSecretsFor(null)
-            // Back in the library: the script's secrets as they are now.
-            retryScriptSecretStatus(sharedSecretsFor.script)
-          }} />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The shared assets dialog could not be loaded." onDismiss={() => setSharedSecretsFor(null)}>
+          <Suspense fallback={null}>
+            <SharedAssetsDialog projectId={sharedSecretsFor.projectId} section="secrets" onClose={() => {
+              setSharedSecretsFor(null)
+              // Back in the library: the script's secrets as they are now.
+              retryScriptSecretStatus(sharedSecretsFor.script)
+            }} />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
       {secretDialogScript?.script && activeProjectId && (
         <StoredScriptSecretBindingsDialog key={`${activeProjectId}:${secretDialogScript.id}`}
@@ -1636,15 +1641,17 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           }} />
       )}
       {githubImportOpen && githubConfig && (
-        <Suspense fallback={null}>
-          <GitHubSyncModal
-            mode="import"
-            config={githubConfig}
-            projectId={activeProject?.id}
-            onClose={() => setGithubImportOpen(false)}
-            onImported={handleGithubImported}
-          />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The GitHub sync dialog could not be loaded." onDismiss={() => setGithubImportOpen(false)}>
+          <Suspense fallback={null}>
+            <GitHubSyncModal
+              mode="import"
+              config={githubConfig}
+              projectId={activeProject?.id}
+              onClose={() => setGithubImportOpen(false)}
+              onImported={handleGithubImported}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
       </ScriptsAuthoringShell>
     </>

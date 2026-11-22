@@ -34386,6 +34386,62 @@ export interface operations {
       };
     };
   };
+  "handleBatchEntraUserBindings": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "add"?: Array<{
+            "role"?: string;
+            "scope_id"?: string;
+            "scope_type"?: string;
+          }>;
+          "description"?: (string) | null;
+          "display_name"?: (string) | null;
+          "remove"?: Array<string>;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": Record<string, unknown>;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleBindCapacityTimeslot": {
     parameters: {
       "path": {
@@ -43871,6 +43927,84 @@ export interface operations {
             "message"?: string;
             "result"?: unknown;
             "status": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleCreateEntraDirectoryMapping": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": {
+          "description"?: string;
+          "display_name"?: string;
+          "external_id"?: string;
+          "grants"?: Array<{
+            "role"?: string;
+            "scope_id"?: string;
+            "scope_type"?: string;
+          }>;
+          "source_type"?: string;
+        };
+      };
+    };
+    responses: {
+      "201": {
+        headers: {
+          "ETag"?: string;
+        };
+        content: {
+          "application/json": {
+            "client_id"?: string;
+            "cloud": string;
+            "description": string;
+            "display_name": string;
+            "external_id": string;
+            "grants": Array<{
+              "id": string;
+              "role": string;
+              "scope_id": string;
+              "scope_type": string;
+            }>;
+            "hidden_grant_count"?: number;
+            "id": string;
+            "revision": number;
+            "source_type": string;
+            "tenant_id": string;
           };
         };
       };
@@ -64406,6 +64540,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -65185,6 +65324,62 @@ export interface operations {
       };
       "default": {
         content?: never;
+      };
+    };
+  };
+  "handleDeleteEntraDirectoryMapping": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "header": {
+        "If-Match": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "204": {
+        content?: never;
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "412": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "428": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
       };
     };
   };
@@ -66392,6 +66587,11 @@ export interface operations {
           "application/json": Record<string, string>;
         };
       };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "401": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -66408,6 +66608,11 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -66452,6 +66657,11 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -78513,6 +78723,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -78547,6 +78762,7 @@ export interface operations {
               "operations": Array<{
                 "allowed": boolean;
                 "grant_source"?: string;
+                "grant_source_details"?: Array<string>;
                 "id": string;
                 "label": string;
               }>;
@@ -78592,6 +78808,7 @@ export interface operations {
               "operations": Array<{
                 "allowed": boolean;
                 "grant_source"?: string;
+                "grant_source_details"?: Array<string>;
                 "id": string;
                 "label": string;
               }>;
@@ -78699,12 +78916,15 @@ export interface operations {
         content: {
           "application/json": {
             "authenticated": boolean;
+            "auto_redirect"?: boolean;
             "dev_view_mode"?: string;
             "enabled": boolean;
+            "graph_enabled"?: boolean;
             "login_url"?: string;
             "logout_csrf_token"?: string;
             "logout_url"?: string;
             "mode": string;
+            "provider"?: string;
             "provider_name"?: string;
             "session_expires_at"?: string;
             "session_status"?: string;
@@ -78721,6 +78941,11 @@ export interface operations {
               "subject": string;
             }) | null;
           };
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "default": {
@@ -83410,6 +83635,103 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetEntraDirectoryMapping": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        headers: {
+          "ETag"?: string;
+        };
+        content: {
+          "application/json": {
+            "client_id"?: string;
+            "cloud": string;
+            "description": string;
+            "display_name": string;
+            "external_id": string;
+            "grants": Array<{
+              "id": string;
+              "role": string;
+              "scope_id": string;
+              "scope_type": string;
+            }>;
+            "hidden_grant_count"?: number;
+            "id": string;
+            "revision": number;
+            "source_type": string;
+            "tenant_id": string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetEntraGraphStatus": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "501": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -114134,24 +114456,36 @@ export interface operations {
             "auth": {
               "application_repository_roles_claim"?: string;
               "application_repository_roles_header"?: string;
+              "auto_redirect"?: boolean;
               "client_id"?: string;
               "client_secret_env_var"?: string;
               "domain_roles_claim"?: string;
               "domain_roles_header"?: string;
               "email_header"?: string;
+              "entra_cloud"?: string;
+              "entra_tenant_id"?: string;
+              "graph_client_id"?: string;
+              "graph_client_secret_env_var"?: string;
+              "graph_credential_type"?: string;
+              "graph_enabled"?: boolean;
+              "graph_sync_interval_seconds"?: (number) | null;
               "issuer_url"?: string;
+              "jit_provisioning"?: (boolean) | null;
               "login_url"?: string;
               "logout_url"?: string;
               "mode": string;
               "name_header"?: string;
               "project_roles_claim"?: string;
               "project_roles_header"?: string;
+              "provider"?: string;
               "provider_name"?: string;
               "redirect_url"?: string;
               "roles_claim"?: string;
               "roles_header"?: string;
               "scopes"?: Array<string>;
+              "session_max_age_seconds"?: number;
               "session_secret_env_var"?: string;
+              "single_sign_out"?: (boolean) | null;
               "trusted_proxy_cidrs"?: Array<string>;
               "trusted_proxy_secret_env_var"?: string;
               "user_header"?: string;
@@ -126418,22 +126752,45 @@ export interface operations {
             "active": boolean;
             "bindings"?: Array<({
               "created_at": string;
+              "external_id"?: string;
               "id": string;
+              "mapping_id"?: string;
               "role": string;
               "scope_id"?: string;
               "scope_type": string;
+              "source_name"?: string;
+              "source_type"?: string;
               "updated_at": string;
               "user_id": string;
             }) | null>;
             "created_at": string;
+            "directory_bindings"?: Array<({
+              "created_at": string;
+              "external_id"?: string;
+              "id": string;
+              "mapping_id"?: string;
+              "role": string;
+              "scope_id"?: string;
+              "scope_type": string;
+              "source_name"?: string;
+              "source_type"?: string;
+              "updated_at": string;
+              "user_id": string;
+            }) | null>;
             "disabled_at"?: (string) | null;
             "display_name"?: string;
             "email"?: string;
+            "entra_cloud"?: string;
+            "entra_object_id"?: string;
+            "entra_tenant_id"?: string;
             "id": string;
+            "identity_provider"?: string;
             "last_seen_at"?: (string) | null;
+            "provisioned_by"?: string;
             "session_epoch"?: number;
             "subject": string;
             "updated_at": string;
+            "user_principal_name"?: string;
           }) | null;
         };
       };
@@ -131690,6 +132047,56 @@ export interface operations {
       };
     };
   };
+  "handleLinkEntraUser": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "entra_object_id"?: string;
+          "expected_subject"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleListAPMIntegrationProfiles": {
     parameters?: never;
     requestBody?: never;
@@ -132846,6 +133253,70 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListEntraDirectoryMappings": {
+    parameters: {
+      "query"?: {
+        "cursor"?: string;
+        "limit"?: number;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "items": Array<{
+              "client_id"?: string;
+              "cloud": string;
+              "description": string;
+              "display_name": string;
+              "external_id": string;
+              "grants": Array<{
+                "id": string;
+                "role": string;
+                "scope_id": string;
+                "scope_type": string;
+              }>;
+              "hidden_grant_count"?: number;
+              "id": string;
+              "revision": number;
+              "source_type": string;
+              "tenant_id": string;
+            }>;
+            "next_cursor"?: string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -136019,22 +136490,45 @@ export interface operations {
               "active": boolean;
               "bindings"?: Array<({
                 "created_at": string;
+                "external_id"?: string;
                 "id": string;
+                "mapping_id"?: string;
                 "role": string;
                 "scope_id"?: string;
                 "scope_type": string;
+                "source_name"?: string;
+                "source_type"?: string;
                 "updated_at": string;
                 "user_id": string;
               }) | null>;
               "created_at": string;
+              "directory_bindings"?: Array<({
+                "created_at": string;
+                "external_id"?: string;
+                "id": string;
+                "mapping_id"?: string;
+                "role": string;
+                "scope_id"?: string;
+                "scope_type": string;
+                "source_name"?: string;
+                "source_type"?: string;
+                "updated_at": string;
+                "user_id": string;
+              }) | null>;
               "disabled_at"?: (string) | null;
               "display_name"?: string;
               "email"?: string;
+              "entra_cloud"?: string;
+              "entra_object_id"?: string;
+              "entra_tenant_id"?: string;
               "id": string;
+              "identity_provider"?: string;
               "last_seen_at"?: (string) | null;
+              "provisioned_by"?: string;
               "session_epoch"?: number;
               "subject": string;
               "updated_at": string;
+              "user_principal_name"?: string;
             }) | null>;
           };
         };
@@ -140133,6 +140627,8 @@ export interface operations {
           }>;
           "display_name"?: string;
           "email"?: string;
+          "entra_object_id"?: string;
+          "restore_offboarded"?: boolean;
           "subject"?: string;
         };
       };
@@ -140560,6 +141056,105 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handlePatchEntraDirectoryMapping": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "header": {
+        "If-Match": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "add"?: Array<{
+            "role"?: string;
+            "scope_id"?: string;
+            "scope_type"?: string;
+          }>;
+          "description"?: (string) | null;
+          "display_name"?: (string) | null;
+          "remove"?: Array<string>;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        headers: {
+          "ETag"?: string;
+        };
+        content: {
+          "application/json": {
+            "client_id"?: string;
+            "cloud": string;
+            "description": string;
+            "display_name": string;
+            "external_id": string;
+            "grants": Array<{
+              "id": string;
+              "role": string;
+              "scope_id": string;
+              "scope_type": string;
+            }>;
+            "hidden_grant_count"?: number;
+            "id": string;
+            "revision": number;
+            "source_type": string;
+            "tenant_id": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "412": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "428": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -183448,6 +184043,40 @@ export interface operations {
       };
     };
   };
+  "handleRequestEntraGraphSync": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "202": {
+        content: {
+          "application/json": Record<string, string>;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "501": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleResolveExecutionPlanScheduleOccurrence": {
     parameters: {
       "path": {
@@ -194235,23 +194864,51 @@ export interface operations {
             "active": boolean;
             "bindings"?: Array<({
               "created_at": string;
+              "external_id"?: string;
               "id": string;
+              "mapping_id"?: string;
               "role": string;
               "scope_id"?: string;
               "scope_type": string;
+              "source_name"?: string;
+              "source_type"?: string;
               "updated_at": string;
               "user_id": string;
             }) | null>;
             "created_at": string;
+            "directory_bindings"?: Array<({
+              "created_at": string;
+              "external_id"?: string;
+              "id": string;
+              "mapping_id"?: string;
+              "role": string;
+              "scope_id"?: string;
+              "scope_type": string;
+              "source_name"?: string;
+              "source_type"?: string;
+              "updated_at": string;
+              "user_id": string;
+            }) | null>;
             "disabled_at"?: (string) | null;
             "display_name"?: string;
             "email"?: string;
+            "entra_cloud"?: string;
+            "entra_object_id"?: string;
+            "entra_tenant_id"?: string;
             "id": string;
+            "identity_provider"?: string;
             "last_seen_at"?: (string) | null;
+            "provisioned_by"?: string;
             "session_epoch"?: number;
             "subject": string;
             "updated_at": string;
+            "user_principal_name"?: string;
           }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -194264,7 +194921,17 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -199034,6 +199701,92 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleSearchEntraGroups": {
+    parameters: {
+      "query"?: {
+        "search"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": Record<string, unknown>;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "501": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleSearchEntraUsers": {
+    parameters: {
+      "query"?: {
+        "search"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": Record<string, unknown>;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "501": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -239749,24 +240502,36 @@ export interface operations {
           "auth"?: {
             "application_repository_roles_claim"?: string;
             "application_repository_roles_header"?: string;
+            "auto_redirect"?: boolean;
             "client_id"?: string;
             "client_secret_env_var"?: string;
             "domain_roles_claim"?: string;
             "domain_roles_header"?: string;
             "email_header"?: string;
+            "entra_cloud"?: string;
+            "entra_tenant_id"?: string;
+            "graph_client_id"?: string;
+            "graph_client_secret_env_var"?: string;
+            "graph_credential_type"?: string;
+            "graph_enabled"?: boolean;
+            "graph_sync_interval_seconds"?: (number) | null;
             "issuer_url"?: string;
+            "jit_provisioning"?: (boolean) | null;
             "login_url"?: string;
             "logout_url"?: string;
             "mode"?: string;
             "name_header"?: string;
             "project_roles_claim"?: string;
             "project_roles_header"?: string;
+            "provider"?: string;
             "provider_name"?: string;
             "redirect_url"?: string;
             "roles_claim"?: string;
             "roles_header"?: string;
             "scopes"?: Array<string>;
+            "session_max_age_seconds"?: number;
             "session_secret_env_var"?: string;
+            "single_sign_out"?: (boolean) | null;
             "trusted_proxy_cidrs"?: Array<string>;
             "trusted_proxy_secret_env_var"?: string;
             "user_header"?: string;
@@ -239951,24 +240716,36 @@ export interface operations {
             "auth": {
               "application_repository_roles_claim"?: string;
               "application_repository_roles_header"?: string;
+              "auto_redirect"?: boolean;
               "client_id"?: string;
               "client_secret_env_var"?: string;
               "domain_roles_claim"?: string;
               "domain_roles_header"?: string;
               "email_header"?: string;
+              "entra_cloud"?: string;
+              "entra_tenant_id"?: string;
+              "graph_client_id"?: string;
+              "graph_client_secret_env_var"?: string;
+              "graph_credential_type"?: string;
+              "graph_enabled"?: boolean;
+              "graph_sync_interval_seconds"?: (number) | null;
               "issuer_url"?: string;
+              "jit_provisioning"?: (boolean) | null;
               "login_url"?: string;
               "logout_url"?: string;
               "mode": string;
               "name_header"?: string;
               "project_roles_claim"?: string;
               "project_roles_header"?: string;
+              "provider"?: string;
               "provider_name"?: string;
               "redirect_url"?: string;
               "roles_claim"?: string;
               "roles_header"?: string;
               "scopes"?: Array<string>;
+              "session_max_age_seconds"?: number;
               "session_secret_env_var"?: string;
+              "single_sign_out"?: (boolean) | null;
               "trusted_proxy_cidrs"?: Array<string>;
               "trusted_proxy_secret_env_var"?: string;
               "user_header"?: string;
@@ -241456,8 +242233,8 @@ export interface operations {
       content: {
         "application/json": {
           "active"?: (boolean) | null;
-          "display_name"?: string;
-          "email"?: string;
+          "display_name"?: (string) | null;
+          "email"?: (string) | null;
           "subject"?: string;
         };
       };
@@ -241469,22 +242246,45 @@ export interface operations {
             "active": boolean;
             "bindings"?: Array<({
               "created_at": string;
+              "external_id"?: string;
               "id": string;
+              "mapping_id"?: string;
               "role": string;
               "scope_id"?: string;
               "scope_type": string;
+              "source_name"?: string;
+              "source_type"?: string;
               "updated_at": string;
               "user_id": string;
             }) | null>;
             "created_at": string;
+            "directory_bindings"?: Array<({
+              "created_at": string;
+              "external_id"?: string;
+              "id": string;
+              "mapping_id"?: string;
+              "role": string;
+              "scope_id"?: string;
+              "scope_type": string;
+              "source_name"?: string;
+              "source_type"?: string;
+              "updated_at": string;
+              "user_id": string;
+            }) | null>;
             "disabled_at"?: (string) | null;
             "display_name"?: string;
             "email"?: string;
+            "entra_cloud"?: string;
+            "entra_object_id"?: string;
+            "entra_tenant_id"?: string;
             "id": string;
+            "identity_provider"?: string;
             "last_seen_at"?: (string) | null;
+            "provisioned_by"?: string;
             "session_epoch"?: number;
             "subject": string;
             "updated_at": string;
+            "user_principal_name"?: string;
           }) | null;
         };
       };
@@ -241519,6 +242319,11 @@ export interface operations {
         };
       };
       "501": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -246543,6 +247348,27 @@ export interface paths {
   "/api/v1/auth/diagnostics": {
     "get": operations["handleGetAuthDiagnostics"];
   };
+  "/api/v1/auth/directory-mappings": {
+    "get": operations["handleListEntraDirectoryMappings"];
+    "post": operations["handleCreateEntraDirectoryMapping"];
+  };
+  "/api/v1/auth/directory-mappings/{id}": {
+    "get": operations["handleGetEntraDirectoryMapping"];
+    "delete": operations["handleDeleteEntraDirectoryMapping"];
+    "patch": operations["handlePatchEntraDirectoryMapping"];
+  };
+  "/api/v1/auth/directory/groups": {
+    "get": operations["handleSearchEntraGroups"];
+  };
+  "/api/v1/auth/directory/status": {
+    "get": operations["handleGetEntraGraphStatus"];
+  };
+  "/api/v1/auth/directory/sync": {
+    "post": operations["handleRequestEntraGraphSync"];
+  };
+  "/api/v1/auth/directory/users": {
+    "get": operations["handleSearchEntraUsers"];
+  };
   "/api/v1/auth/effective-access": {
     "get": operations["handleGetAuthEffectiveAccess"];
   };
@@ -246597,6 +247423,9 @@ export interface paths {
   "/api/v1/auth/users/{id}/bindings": {
     "post": operations["handleCreateUserBinding"];
   };
+  "/api/v1/auth/users/{id}/bindings/batch": {
+    "post": operations["handleBatchEntraUserBindings"];
+  };
   "/api/v1/auth/users/{id}/bindings/{binding_id}": {
     "delete": operations["handleDeleteUserBinding"];
   };
@@ -246605,6 +247434,9 @@ export interface paths {
   };
   "/api/v1/auth/users/{id}/enable": {
     "post": operations["handleEnableUser"];
+  };
+  "/api/v1/auth/users/{id}/entra-link": {
+    "post": operations["handleLinkEntraUser"];
   };
   "/api/v1/auth/users/{id}/revoke-sessions": {
     "post": operations["handleRevokeUserSessions"];

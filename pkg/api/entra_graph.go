@@ -1,0 +1,457 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/cloud"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
+	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+const graphCredentialEnv = "APEXLOAD_ENTRA_GRAPH_CLIENT_SECRET"
+
+func normalizeEntraGraphSettings(settings *AuthSettings) {
+	settings.GraphCredentialType = strings.TrimSpace(settings.GraphCredentialType)
+	settings.GraphClientID = strings.ToLower(strings.TrimSpace(settings.GraphClientID))
+	settings.GraphClientSecretEnvVar = strings.TrimSpace(settings.GraphClientSecretEnvVar)
+	if settings.GraphSyncIntervalSeconds == nil {
+		interval := 1800
+		settings.GraphSyncIntervalSeconds = &interval
+	}
+	if settings.GraphCredentialType == "" {
+		settings.GraphCredentialType = "client_secret"
+	}
+	if settings.GraphCredentialType == "client_secret" && settings.GraphClientSecretEnvVar == "" {
+		settings.GraphClientSecretEnvVar = graphCredentialEnv
+	}
+}
+
+func validateEntraGraphSettings(settings AuthSettings) error {
+	if settings.GraphSyncIntervalSeconds == nil {
+		return errors.New("missing Graph refresh interval")
+	}
+	if i := *settings.GraphSyncIntervalSeconds; i != 0 && (i < 300 || i > 7200) {
+		return errors.New("Graph sync interval must be zero or 300 to 7200 seconds")
+	}
+	if !settings.GraphEnabled {
+		return nil
+	}
+	if canonicalEntraGUID(settings.GraphClientID) == "" {
+		return errors.New("Graph requires an explicit application client ID")
+	}
+	switch settings.GraphCredentialType {
+	case "client_secret", "workload_identity":
+		return nil
+	default:
+		return errors.New("Graph credential type must be client_secret or workload_identity")
+	}
+}
+
+func entraGraphCloud(value string) (cloud.Configuration, string) {
+	switch value {
+	case "usgov":
+		return cloud.AzureGovernment, "https://graph.microsoft.us"
+	case "china":
+		return cloud.AzureChina, "https://microsoftgraph.chinacloudapi.cn"
+	default:
+		return cloud.AzurePublic, "https://graph.microsoft.com"
+	}
+}
+
+// Auth and Graph requests both use a bounded transport with redirect policies.
+// The Graph base URL comes only from the closed cloud configuration.
+type entraGraphClient struct {
+	base       string
+	credential azcore.TokenCredential
+	http       *http.Client
+}
+
+type entraGraphError struct {
+	code  string
+	retry time.Duration
+}
+
+func (e *entraGraphError) Error() string { return e.code }
+
+func (s *Server) entraGraphClient(settings AuthSettings, generation int64) (*entraGraphClient, error) {
+	secret := os.Getenv(settings.GraphClientSecretEnvVar)
+	file := os.Getenv("AZURE_FEDERATED_TOKEN_FILE")
+	key := entraTokenHash(fmt.Sprintf("%d\x00%s\x00%s", generation, secret, file))
+	s.entraGraphMu.Lock()
+	defer s.entraGraphMu.Unlock()
+	if key == s.entraGraphKey && s.entraGraph != nil {
+		return s.entraGraph, nil
+	}
+	config, base := entraGraphCloud(settings.EntraCloud)
+	httpClient := newOIDCHTTPClient()
+	opts := azcore.ClientOptions{Cloud: config, Transport: httpClient}
+	var credential azcore.TokenCredential
+	var err error
+	switch settings.GraphCredentialType {
+	case "client_secret":
+		if strings.TrimSpace(secret) == "" {
+			return nil, &entraGraphError{code: "credential_unavailable"}
+		}
+		credential, err = azidentity.NewClientSecretCredential(settings.EntraTenantID, settings.GraphClientID, secret,
+			&azidentity.ClientSecretCredentialOptions{ClientOptions: opts, DisableInstanceDiscovery: true})
+	case "workload_identity":
+		if file == "" {
+			return nil, &entraGraphError{code: "credential_unavailable"}
+		}
+		credential, err = azidentity.NewWorkloadIdentityCredential(&azidentity.WorkloadIdentityCredentialOptions{
+			ClientOptions: opts, TenantID: settings.EntraTenantID, ClientID: settings.GraphClientID, TokenFilePath: file, DisableInstanceDiscovery: true,
+		})
+	default:
+		return nil, &entraGraphError{code: "credential_unavailable"}
+	}
+	if err != nil {
+		return nil, &entraGraphError{code: "credential_unavailable"}
+	}
+	s.entraGraph = &entraGraphClient{base: base, credential: credential, http: httpClient}
+	s.entraGraphKey = key
+	return s.entraGraph, nil
+}
+
+func (g *entraGraphClient) request(ctx context.Context, method, path string, query url.Values, body []byte, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	token, err := g.credential.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{g.base + "/.default"}})
+	if err != nil {
+		return &entraGraphError{code: "credential_unavailable"}
+	}
+	target := g.base + path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	if err != nil {
+		return &entraGraphError{code: "unavailable"}
+	}
+	req.Header.Set("Authorization", "Bearer "+token.Token)
+	req.Header.Set("Accept", "application/json")
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := g.http.Do(req)
+	if err != nil {
+		return &entraGraphError{code: "unavailable"}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return &entraGraphError{code: "permission_denied"}
+		case http.StatusTooManyRequests:
+			return &entraGraphError{code: "throttled", retry: graphRetryAfter(resp.Header.Get("Retry-After"))}
+		default:
+			return &entraGraphError{code: "unavailable"}
+		}
+	}
+	decoder := json.NewDecoder(resp.Body)
+	if err := decoder.Decode(out); err != nil {
+		return &entraGraphError{code: "invalid_response"}
+	}
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return &entraGraphError{code: "invalid_response"}
+	}
+	return nil
+}
+
+func graphRetryAfter(value string) time.Duration {
+	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
+		return time.Duration(min(seconds, 86400)) * time.Second
+	}
+	if date, err := http.ParseTime(value); err == nil && date.After(time.Now()) {
+		return min(time.Until(date), 24*time.Hour)
+	}
+	return time.Minute
+}
+
+func (g *entraGraphClient) groups(ctx context.Context, oid string) ([]string, error) {
+	if canonicalEntraGUID(oid) != oid {
+		return nil, &entraGraphError{code: "invalid_object_id"}
+	}
+	var response struct {
+		Value []string `json:"value"`
+		Next  string   `json:"@odata.nextLink"`
+	}
+	if err := g.request(ctx, http.MethodPost, "/v1.0/users/"+oid+"/getMemberGroups", nil, []byte(`{"securityEnabledOnly":true}`), &response); err != nil {
+		return nil, err
+	}
+	if response.Value == nil || response.Next != "" || len(response.Value) > 11000 {
+		return nil, &entraGraphError{code: "invalid_response"}
+	}
+	for i, value := range response.Value {
+		response.Value[i] = canonicalEntraGUID(value)
+		if response.Value[i] == "" {
+			return nil, &entraGraphError{code: "invalid_response"}
+		}
+	}
+	return response.Value, nil
+}
+
+type entraDirectoryPickerItem struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+	UPN         string `json:"user_principal_name,omitempty"`
+}
+
+func (g *entraGraphClient) search(ctx context.Context, resource, term string) ([]entraDirectoryPickerItem, error) {
+	escaped := strings.ReplaceAll(term, "'", "''")
+	filter := "startswith(displayName,'" + escaped + "')"
+	selectFields := "id,displayName"
+	if resource == "users" {
+		filter = "(" + filter + " or startswith(userPrincipalName,'" + escaped + "'))"
+		selectFields += ",userPrincipalName"
+	} else {
+		filter += " and securityEnabled eq true"
+	}
+	query := url.Values{"$top": {"25"}, "$filter": {filter}, "$select": {selectFields}}
+	var response struct {
+		Value []struct{ ID, DisplayName, UserPrincipalName string } `json:"value"`
+	}
+	if err := g.request(ctx, http.MethodGet, "/v1.0/"+resource, query, nil, &response); err != nil {
+		return nil, err
+	}
+	out := make([]entraDirectoryPickerItem, 0, min(len(response.Value), 25))
+	for _, entry := range response.Value[:min(len(response.Value), 25)] {
+		if id := canonicalEntraGUID(entry.ID); id != "" {
+			out = append(out, entraDirectoryPickerItem{ID: id, DisplayName: entry.DisplayName, UPN: entry.UserPrincipalName})
+		}
+	}
+	return out, nil
+}
+
+type entraGraphStore interface {
+	EntraGraphFresh(context.Context, storage.EntraDirectory, string, time.Time) (bool, error)
+	NextEntraGraphSequence(context.Context, int64) (int64, error)
+	ListEntraGraphWork(context.Context, storage.EntraDirectory, time.Time, time.Duration, int) ([]storage.EntraGraphUser, error)
+	PublishEntraGraphRefresh(context.Context, storage.EntraGraphRefresh) error
+	RequestEntraGraphSync(context.Context, int64, string, time.Time) (string, error)
+	EntraGraphSyncStatus(context.Context, storage.EntraDirectory, time.Time) (storage.EntraGraphStatus, error)
+	FinishEntraGraphSync(context.Context, storage.EntraDirectory, time.Time, string, string, uint64) error
+}
+
+func entraGraphInterval(settings AuthSettings) time.Duration {
+	return time.Duration(*settings.GraphSyncIntervalSeconds) * time.Second
+}
+
+func entraGraphFreshness(settings AuthSettings) time.Duration {
+	interval := entraGraphInterval(settings)
+	if interval == 0 {
+		return 45 * time.Minute
+	}
+	return interval + 15*time.Minute
+}
+
+func (s *Server) observeEntraGraphLogin(ctx context.Context, settings AuthSettings, login *storage.EntraLogin) {
+	login.Observations = login.Observations[1:] // Graph owns group evidence in this mode.
+	store, ok := s.store.(entraGraphStore)
+	if !ok {
+		login.GroupUnavailable = true
+		return
+	}
+	if fresh, err := store.EntraGraphFresh(ctx, login.Directory, login.ObjectID, login.Now); err == nil && fresh {
+		return
+	}
+	snapshot, err := s.observeEntraGraphGroups(ctx, store, settings, login.Directory.Generation, login.ObjectID)
+	if err != nil {
+		login.GroupUnavailable = true
+		return
+	}
+	login.Observations = append(login.Observations, snapshot)
+}
+
+func (s *Server) observeEntraGraphGroups(ctx context.Context, store entraGraphStore, settings AuthSettings, generation int64, oid string) (storage.EntraObservation, error) {
+	now := time.Now().UTC()
+	snapshot := storage.EntraObservation{Kind: "graph_group", IssuedAt: now, ExpiresAt: now.Add(entraGraphFreshness(settings))}
+	var err error
+	snapshot.Sequence, err = store.NextEntraGraphSequence(ctx, generation)
+	if err != nil {
+		return snapshot, err
+	}
+	graph, err := s.entraGraphClient(settings, generation)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.ExternalIDs, err = graph.groups(ctx, oid)
+	snapshot.Available = err == nil
+	return snapshot, err
+}
+
+func (s *Server) refreshEntraGraph(parent context.Context, now time.Time) {
+	ctx, cancel := context.WithTimeout(parent, 50*time.Second)
+	defer cancel()
+	store, ok := s.store.(entraGraphStore)
+	if !ok {
+		return
+	}
+	settings, generation, err := resolveEntraAuthority(ctx, s.authSettingsForRequest(), s.store)
+	if err != nil || !isEntraAuth(settings) || !settings.GraphEnabled {
+		return
+	}
+	lease, owner, term := "", "", uint64(0)
+	if s.runner.durableExecutionFence {
+		sequence, holder, _, err := s.runner.generatorExecutionClaim()
+		if err != nil || holder == "" {
+			return
+		}
+		lease, owner, term = executionLeaseName, holder, sequence
+	}
+	directory := entraDirectory(settings, generation)
+	users, err := store.ListEntraGraphWork(ctx, directory, now, entraGraphInterval(settings), 100)
+	if err != nil {
+		return
+	}
+	for _, user := range users {
+		if ctx.Err() != nil {
+			return
+		}
+		snapshot, err := s.observeEntraGraphGroups(ctx, store, settings, generation, user.ObjectID)
+		if snapshot.Sequence == 0 {
+			continue
+		}
+		refresh := storage.EntraGraphRefresh{Directory: directory, User: user, Observation: snapshot, Now: time.Now().UTC(),
+			LeaseName: lease, LeaseOwnerID: owner, LeaseGeneration: term}
+		if err != nil {
+			refresh.ErrorCode = "unavailable"
+			delay := time.Minute
+			var graphErr *entraGraphError
+			if errors.As(err, &graphErr) {
+				refresh.ErrorCode = graphErr.code
+				delay = max(delay, graphErr.retry)
+			}
+			refresh.RetryAt = refresh.Now.Add(delay)
+		} else {
+			refresh.RetryAt = refresh.Now
+		}
+		if err := store.PublishEntraGraphRefresh(ctx, refresh); errors.Is(err, storage.ErrEntraGenerationChanged) {
+			return
+		}
+	}
+	_ = store.FinishEntraGraphSync(ctx, directory, time.Now().UTC(), lease, owner, term)
+}
+
+func (s *Server) handleSearchEntraGroups(w http.ResponseWriter, r *http.Request) {
+	s.handleSearchEntraDirectory(w, r, "groups")
+}
+
+func (s *Server) handleSearchEntraUsers(w http.ResponseWriter, r *http.Request) {
+	s.handleSearchEntraDirectory(w, r, "users")
+}
+
+func (s *Server) handleSearchEntraDirectory(w http.ResponseWriter, r *http.Request, resource string) {
+	settings, directory, ok := s.requireEntraDirectory(w, r)
+	if !ok {
+		return
+	}
+	if !currentUserCanManageUserBindings(r, s.store) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if !settings.GraphEnabled {
+		writeError(w, http.StatusNotImplemented, "graph_not_configured")
+		return
+	}
+	term := strings.TrimSpace(r.URL.Query().Get("search"))
+	if len(term) < 2 || len(term) > 128 || strings.ContainsAny(term, "\x00\r\n") {
+		writeError(w, http.StatusBadRequest, "search must be between 2 and 128 characters")
+		return
+	}
+	if !s.allowEntraDirectorySearch(w, r) {
+		return
+	}
+	graph, err := s.entraGraphClient(settings, directory.Generation)
+	if err == nil {
+		items, lookupErr := graph.search(r.Context(), resource, term)
+		if lookupErr == nil {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			return
+		}
+	}
+	writeError(w, http.StatusServiceUnavailable, "Graph directory search is unavailable")
+}
+
+func (s *Server) allowEntraDirectorySearch(w http.ResponseWriter, r *http.Request) bool {
+	if s.cache == nil {
+		return true
+	}
+	const limit = 30
+	actor, _ := AuthenticatedUserFromContext(r.Context())
+	if actor == nil {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return false
+	}
+	allowed, remaining, err := s.cache.AllowRateLimit(r.Context(), "entra-directory-search:"+entraTokenHash(actor.Subject), limit, time.Minute)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Graph directory search is unavailable")
+		return false
+	}
+	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(limit))
+	w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+	if !allowed {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "Graph directory search rate limit exceeded")
+	}
+	return allowed
+}
+
+func (s *Server) handleGetEntraGraphStatus(w http.ResponseWriter, r *http.Request) {
+	settings, directory, ok := s.requireEntraDirectory(w, r)
+	if !ok {
+		return
+	}
+	if !settings.GraphEnabled {
+		writeError(w, http.StatusNotImplemented, "graph_not_configured")
+		return
+	}
+	store, ok := s.store.(entraGraphStore)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "Graph sync storage unavailable")
+		return
+	}
+	status, err := store.EntraGraphSyncStatus(r.Context(), directory, time.Now().UTC())
+	if err != nil {
+		writeDirectoryMutationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handleRequestEntraGraphSync(w http.ResponseWriter, r *http.Request) {
+	settings, directory, ok := s.requireEntraDirectory(w, r)
+	if !ok {
+		return
+	}
+	if !settings.GraphEnabled {
+		writeError(w, http.StatusNotImplemented, "graph_not_configured")
+		return
+	}
+	store, ok := s.store.(entraGraphStore)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "Graph sync storage unavailable")
+		return
+	}
+	id, err := store.RequestEntraGraphSync(r.Context(), directory.Generation, uuid.NewString(), time.Now().UTC())
+	if err != nil {
+		writeDirectoryMutationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"request_id": id})
+}

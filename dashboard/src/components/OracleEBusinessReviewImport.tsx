@@ -210,7 +210,7 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
         <div className="sample-import-card">
           <div className="sample-import-section-header">
             <div>
-              <h3>Review Notes</h3>
+              <h3>Review notes</h3>
               <p>{supportNotes.join(' ')}</p>
             </div>
           </div>
@@ -237,7 +237,7 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
             <ImportIssueWorkspace issues={reviewIssues} onNavigate={setActiveTab} />
             {review.next_actions?.length ? (
               <div className="script-import-review-unsupported">
-                <h4>Next Actions</h4>
+                <h4>Next actions</h4>
                 <ul>{review.next_actions.map(action => <li key={action}>{action}</li>)}</ul>
               </div>
             ) : null}

@@ -114,6 +114,35 @@ describe('ControlBranchEditor', () => {
     expect(textarea).not.toBeNull()
     expect(JSON.parse(textarea.value)).toHaveLength(2)
   })
+
+  it('windows structured steps beyond 100 and reveals remaining steps progressively', () => {
+    const manySteps = Array.from({ length: 135 }, (_, idx) => ({
+      name: `step_${idx + 1}`,
+      type: 'GET',
+      target: `/path/${idx + 1}`,
+    })) as unknown as ScriptActionDefinition[]
+    let latest = manySteps
+    act(() => { root.render(<ControlBranchEditor label="Loop steps" steps={manySteps} onChange={s => { latest = s }} />) })
+    expect(container.querySelectorAll('.control-step-row')).toHaveLength(100)
+    const showNext = button('Show next 35 steps (100 of 135)')
+    expect(showNext).toBeTruthy()
+    act(() => { showNext?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelectorAll('.control-step-row')).toHaveLength(135)
+    expect(button('Show next 35 steps (100 of 135)')).toBeUndefined()
+
+    act(() => { button('JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement
+    expect(JSON.parse(textarea.value)).toHaveLength(135)
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, JSON.stringify([{ name: 'replaced', type: 'POST', target: '/new' }]))
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => {
+      textarea.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(latest.map(s => s.name)).toEqual(['replaced'])
+  })
 })
 
 const labelInputIn = (root: HTMLElement, labelText: string) =>
@@ -380,7 +409,7 @@ describe('ActionEditor transaction field', () => {
       body_encoding: ' Base64 ',
     } as unknown as ScriptActionDefinition)
 
-    const representation = labelSelectIn(container, 'Body Representation')!
+    const representation = labelSelectIn(container, 'Body representation')!
     expect(representation.value).toBe('base64')
     expect(container.querySelector<HTMLTextAreaElement>('.body-textarea')?.value).toBe('SGVsbG8=')
     expect(container.textContent).toContain('runtime decodes it before sending')

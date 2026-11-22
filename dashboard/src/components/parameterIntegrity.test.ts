@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
-import { datasetColumnDependencies, datasetRemovalImpact, parameterRemovalImpact, parameterUsages, removeScriptDataSource, removeScriptParameter, renameDatasetColumn, renameScriptParameter, validateDatasetReplacement } from './parameterIntegrity'
+import { allParameterUsagesByCanonicalName, datasetColumnDependencies, datasetRemovalImpact, parameterRemovalImpact, parameterUsages, removeScriptDataSource, removeScriptParameter, renameDatasetColumn, renameScriptParameter, validateDatasetReplacement } from './parameterIntegrity'
 
 function fixture(): ScriptDefinition {
   return { name: 'Data flow', version: '1', protocol: 'http', config: { base_url: '{{param.USER}}' },
@@ -148,5 +148,55 @@ describe('removing parameters and datasets', () => {
     }
     const next = removeScriptParameter(dupScript, 'id', 1)
     expect(next.parameters).toEqual([{ name: 'id', type: 'uuid' }])
+  })
+})
+
+describe('allParameterUsagesByCanonicalName', () => {
+  it('matches parameterUsages across sections and updates accurately on single-action immutable edits', () => {
+    const siblingAction = { name: 'Sibling', type: 'GET', target: '/items?a={{param.user}}' }
+    const editableAction = {
+      name: 'Nested',
+      type: 'control_if',
+      target: '',
+      control: { steps: [{ name: 'Call', type: 'POST', target: '/submit/{{param.Token}}' }] },
+    }
+    const base: ScriptDefinition = {
+      ...fixture(),
+      actions: [siblingAction, editableAction],
+      teardown: [{ name: 'Cleanup', type: 'POST', target: '/logout?u={{param.user}}' }],
+    }
+
+    const firstMap = allParameterUsagesByCanonicalName(base)
+    expect(firstMap.get('user')).toEqual([
+      { path: 'config.base_url', token: '{{param.USER}}' },
+      { path: 'init[0].target', token: '{{param.user}}' },
+      { path: 'actions[0].target', token: '{{param.user}}' },
+      { path: 'teardown[0].target', token: '{{param.user}}' },
+      { path: 'parameters[1].same_line_as', token: 'USER' },
+    ])
+    expect(firstMap.get('token')).toEqual([
+      { path: 'actions[1].control.steps[0].target', token: '{{param.Token}}' },
+    ])
+    expect(parameterUsages(base, 'USER').map(u => u.path)).toEqual(firstMap.get('user')?.map(u => u.path))
+    expect(parameterUsages(base, 'token')).toEqual(firstMap.get('token'))
+
+    // Immutably replace only one action while reusing siblingAction (WeakMap cache hit).
+    const updated: ScriptDefinition = {
+      ...base,
+      actions: [
+        siblingAction,
+        {
+          ...editableAction,
+          control: { steps: [{ name: 'Call', type: 'POST', target: '/submit/{{param.session_id}}' }] },
+        },
+      ],
+    }
+    const secondMap = allParameterUsagesByCanonicalName(updated)
+    expect(secondMap.get('token')).toBeUndefined()
+    expect(secondMap.get('session_id')).toEqual([
+      { path: 'actions[1].control.steps[0].target', token: '{{param.session_id}}' },
+    ])
+    expect(secondMap.get('user')).toEqual(firstMap.get('user'))
+    expect(parameterUsages(updated, 'session_id')).toEqual(secondMap.get('session_id'))
   })
 })

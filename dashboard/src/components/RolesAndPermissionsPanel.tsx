@@ -312,7 +312,7 @@ export default function RolesAndPermissionsPanel({
                           {operation.allowed ? 'Allowed' : 'Denied'}
                         </span>
                       </td>
-                      <td>{formatGrantSource(operation.grant_source)}</td>
+                      <td>{formatGrantSource(operation.grant_source)}{operation.grant_source_details?.length ? <p>{operation.grant_source_details.join(' · ')}</p> : null}</td>
                     </tr>
                   )),
                 )}

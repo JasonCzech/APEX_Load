@@ -61,6 +61,12 @@ var appSettingsVisiblePrefixes = []string{
 // redactedColumns are redacted although their names look harmless: the value
 // holds ciphertext, sealed payloads or embedded credentials.
 var redactedColumns = map[ColumnRef]bool{
+	{"entra_login_attempts", "state_hash"}:        true,
+	{"entra_login_attempts", "browser_hash"}:      true,
+	{"entra_login_attempts", "nonce"}:             true,
+	{"entra_login_attempts", "verifier"}:          true,
+	{"entra_sessions", "token_hash"}:              true,
+	{"user_directory_memberships", "external_id"}: true,
 	// A run's continuity checkpoint carries the run's pinned secret
 	// ciphertext and its wrapped supervision token.
 	{"tests", "continuity_checkpoint_json"}: true,
