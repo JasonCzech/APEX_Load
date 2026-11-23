@@ -639,6 +639,9 @@ func (s *SQLiteStore) SaveAuthoringSession(session *AuthoringSession) error {
 	if session.ID == "" {
 		return errors.New("authoring session id is required")
 	}
+	if err := rejectAllProjectsProjectID(session.ProjectID); err != nil {
+		return err
+	}
 	session.Status = strings.ToLower(strings.TrimSpace(session.Status))
 	session.ProjectID = normalizeProjectID(strings.TrimSpace(session.ProjectID))
 	if session.Draft != nil {
@@ -687,8 +690,8 @@ func (s *SQLiteStore) SaveAuthoringSession(session *AuthoringSession) error {
 			updated_at=excluded.updated_at,
 			last_accessed_at=excluded.last_accessed_at
 		WHERE COALESCE(NULLIF(authoring_sessions.project_id, ''), ?) = excluded.project_id
-			AND LOWER(TRIM(authoring_sessions.status)) NOT IN ('approving', 'approved')`,
-		session.ID, session.ProjectID, session.Source, session.Name, session.Status, string(draftJSON), string(reviewStateJSON), session.CreatedAt, session.UpdatedAt, session.LastAccessedAt, DefaultProjectID)
+			AND LOWER(TRIM(authoring_sessions.status)) NOT IN `+authoringSessionApprovalIn,
+		joinArgs([]any{session.ID, session.ProjectID, session.Source, session.Name, session.Status, string(draftJSON), string(reviewStateJSON), session.CreatedAt, session.UpdatedAt, session.LastAccessedAt, DefaultProjectID}, authoringSessionApprovalArgs)...)
 	if err != nil {
 		return err
 	}
@@ -727,6 +730,9 @@ func (s *SQLiteStore) CreateAuthoringSession(session *AuthoringSession) (bool, e
 	session.ID = strings.TrimSpace(session.ID)
 	if session.ID == "" {
 		return false, errors.New("authoring session id is required")
+	}
+	if err := rejectAllProjectsProjectID(session.ProjectID); err != nil {
+		return false, err
 	}
 	session.Status = strings.ToLower(strings.TrimSpace(session.Status))
 	session.ProjectID = normalizeProjectID(strings.TrimSpace(session.ProjectID))
@@ -797,6 +803,9 @@ func (s *SQLiteStore) CompareAndSwapAuthoringSession(session *AuthoringSession, 
 	if strings.EqualFold(strings.TrimSpace(expectedStatus), "approved") {
 		return false, nil
 	}
+	if err := rejectAllProjectsProjectID(session.ProjectID); err != nil {
+		return false, err
+	}
 	session.Status = strings.ToLower(strings.TrimSpace(session.Status))
 	session.ProjectID = normalizeProjectID(strings.TrimSpace(session.ProjectID))
 	if session.Draft != nil {
@@ -863,7 +872,7 @@ func authoringSessionTimestamp(value time.Time) time.Time {
 // in-progress race may retry after approval is rolled back; approved sessions
 // remain retained for approval verification.
 func (s *SQLiteStore) DeleteAuthoringSessionUnlessApproving(id string) (bool, error) {
-	result, err := s.db.Exec(`DELETE FROM authoring_sessions WHERE id = ? AND LOWER(TRIM(status)) NOT IN ('approving', 'approved')`, id)
+	result, err := s.db.Exec(`DELETE FROM authoring_sessions WHERE id = ? AND LOWER(TRIM(status)) NOT IN `+authoringSessionApprovalIn, joinArgs([]any{id}, authoringSessionApprovalArgs)...)
 	if err != nil {
 		return false, err
 	}
@@ -928,11 +937,15 @@ func (s *SQLiteStore) ListAuthoringSessionsPage(projectID string, limit, offset 
 }
 
 func (s *SQLiteStore) listAuthoringSessions(projectID string, limit, offset int) ([]*AuthoringSession, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	args := []any{}
 	query := `SELECT id, COALESCE(project_id, ''), source, name, status, COALESCE(draft_json, ''), COALESCE(review_state_json, ''), created_at, updated_at, last_accessed_at FROM authoring_sessions`
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY updated_at DESC`
 	if limit > 0 {
@@ -971,7 +984,7 @@ func (s *SQLiteStore) DeleteAuthoringSession(id string) error {
 	// Final approval evidence is immutable even for direct storage callers.
 	// Project deletion remains the explicit administrative lifecycle boundary
 	// and removes dependent sessions through its transaction.
-	result, err := s.db.Exec(`DELETE FROM authoring_sessions WHERE id = ? AND LOWER(TRIM(status)) NOT IN ('approving', 'approved')`, id)
+	result, err := s.db.Exec(`DELETE FROM authoring_sessions WHERE id = ? AND LOWER(TRIM(status)) NOT IN `+authoringSessionApprovalIn, joinArgs([]any{id}, authoringSessionApprovalArgs)...)
 	if err != nil {
 		return err
 	}

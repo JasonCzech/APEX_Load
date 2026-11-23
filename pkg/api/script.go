@@ -1119,21 +1119,56 @@ func (tr *TestRunner) refreshScriptsForHARead(force ...bool) {
 		return
 	}
 	// A forced refresh drops the staleness window, so a sequential caller always
-	// issues its own ListScripts scan and observes a mutation another replica
-	// committed before it arrived. It is not a promise of a caller-fresh
-	// snapshot: the shared coalescer still collapses a concurrent burst onto one
-	// scan rather than running the full library scan per caller, and a forced
-	// caller that parks on an in-flight scan accepts that scan's result even
-	// though it queried before the caller arrived. Read-after-write paths that
-	// need a strictly newer snapshot use GetScriptDurable, which queries the
-	// store directly.
+	// checks the database content token itself and observes a mutation another
+	// replica committed before it arrived; the ListScripts scan runs only when
+	// that token moved past the one the cache was rebuilt from. It is not a
+	// promise of a caller-fresh snapshot: the shared coalescer still collapses a
+	// concurrent burst onto one check rather than running one per caller, and a
+	// forced caller that parks on an in-flight check accepts that check's result
+	// even though it queried before the caller arrived. Read-after-write paths
+	// that need a strictly newer snapshot use GetScriptDurable, which queries
+	// the store directly.
 	window := haTestRefreshInterval
 	if len(force) > 0 && force[0] {
 		window = 0
 	}
-	if err := tr.haScriptRefresh.refresh(window, tr.reloadStoredScripts); err != nil {
+	if err := tr.haScriptRefresh.refresh(window, tr.reloadStoredScriptsIfContentChanged); err != nil {
 		slog.Warn("failed to refresh scripts for HA read", "error", err)
 	}
+}
+
+// reloadStoredScriptsIfContentChanged reloads the script cache only when the
+// database content token differs from the one it was last rebuilt from. Every
+// table the script reload reads is covered by that token: scripts directly, and
+// object_archive_states (the archived_at subquery) because its only writer,
+// SetObjectArchived, updates the parent scripts row in the same transaction.
+// Stores without the token keep the unconditional reload.
+func (tr *TestRunner) reloadStoredScriptsIfContentChanged() error {
+	if tr == nil {
+		return nil
+	}
+	versionStore, versioned := tr.scriptStore.(schedulerContentVersionPersistence)
+	if !versioned {
+		return tr.reloadStoredScripts()
+	}
+	generation := tr.haScriptContent.begin()
+	token, err := versionStore.SchedulerContentVersion()
+	if err != nil {
+		return err
+	}
+	if tr.haScriptContent.current(token) {
+		return nil
+	}
+	applied, err := tr.reloadStoredScriptsApplied()
+	if err != nil {
+		return err
+	}
+	// A snapshot fenced by a concurrent local mutation was not installed, so
+	// the cache is not known to reflect token; leave it unrecorded.
+	if applied {
+		tr.haScriptContent.record(generation, token)
+	}
+	return nil
 }
 
 // GetScriptDurable refreshes from shared storage when available. Approval
@@ -1157,35 +1192,67 @@ func (tr *TestRunner) getScriptDurableIncludingPending(id string) (*StoredScript
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	id = tr.resolveRefKeyLocked(id)
-	revision, observation := tr.contentRevision, tr.scriptMutationMu.Observe()
 	if store, ok := tr.scriptStore.(createOnlyScriptPersistence); ok {
-		script, err := contentmutation.OutsideLock(&tr.mu, func() (*dsl.Script, error) { return store.GetScript(id) })
-		if err != nil {
-			return nil, false, err
-		}
-		if isCIScriptSnapshot(script) {
-			return nil, false, nil
-		}
-		createdAt := script.CreatedAt
-		if createdAt.IsZero() {
-			createdAt = time.Now()
-		}
-		stored := &StoredScript{
-			ID: script.ID, RefKey: script.RefKey, Name: script.Name, Protocol: script.Protocol,
-			Version: script.Version, ProjectID: script.ProjectID, FolderID: cloneStringPtr(script.FolderID),
-			ArchivedAt: cloneTimePtr(script.ArchivedAt),
-			CreatedAt:  createdAt, AuthoringHealth: buildStoredScriptAuthoringHealth(script), Script: cloneScriptDefinition(script),
-		}
-		if tr.contentRevision != revision || !tr.scriptMutationMu.CanPublish(observation) || tr.projectDeletionErrorLocked(stored.ProjectID) != nil {
+		// Callers such as archive/restore and import commits rely on this
+		// read to make the cache match a write committed outside the runner,
+		// including on a single controller where nothing reloads afterwards.
+		// A full script reload that installs while the row is read detached
+		// may hold a newer row and have recorded the content token for it, so
+		// this row cannot be published over it; read it again instead. A read
+		// that starts after the install is at least as new as the installed
+		// snapshot. Bounded: under continuous reloads the cache is being
+		// rebuilt anyway.
+		//
+		// Once an attempt was interrupted that way, the cache may hold the
+		// reload's older row, so a local mutation fencing a later attempt is
+		// not a reason to stop: the next read starts after that mutation
+		// published and is at least as new. Only the first attempt keeps the
+		// plain "a local mutation won, leave the cache to it" return.
+		interrupted := false
+		for attempt := 1; ; attempt++ {
+			revision, observation := tr.contentRevision, tr.scriptMutationMu.Observe()
+			reloadInstalls := tr.scriptReloadInstalls
+			script, err := contentmutation.OutsideLock(&tr.mu, func() (*dsl.Script, error) { return store.GetScript(id) })
+			if err != nil {
+				return nil, false, err
+			}
+			if isCIScriptSnapshot(script) {
+				return nil, false, nil
+			}
+			createdAt := script.CreatedAt
+			if createdAt.IsZero() {
+				createdAt = time.Now()
+			}
+			stored := &StoredScript{
+				ID: script.ID, RefKey: script.RefKey, Name: script.Name, Protocol: script.Protocol,
+				Version: script.Version, ProjectID: script.ProjectID, FolderID: cloneStringPtr(script.FolderID),
+				ArchivedAt: cloneTimePtr(script.ArchivedAt),
+				CreatedAt:  createdAt, AuthoringHealth: buildStoredScriptAuthoringHealth(script), Script: cloneScriptDefinition(script),
+			}
+			if tr.projectDeletionErrorLocked(stored.ProjectID) != nil {
+				return cloneStoredScriptForReadLocked(stored), true, nil
+			}
+			if tr.contentRevision != revision || !tr.scriptMutationMu.CanPublish(observation) {
+				if interrupted && attempt < durableSingleRowPublishAttempts {
+					continue
+				}
+				return cloneStoredScriptForReadLocked(stored), true, nil
+			}
+			if tr.scriptReloadInstalls != reloadInstalls {
+				interrupted = true
+				if attempt < durableSingleRowPublishAttempts {
+					continue
+				}
+				return cloneStoredScriptForReadLocked(stored), true, nil
+			}
+			if previous := tr.scripts[id]; previous != nil {
+				tr.removeRefKeyLocked(previous.RefKey)
+			}
+			tr.scripts[id] = stored
+			tr.contentRevision++
+			tr.observeAndIndexRefKeyLocked(stored.RefKey, stored.ID)
 			return cloneStoredScriptForReadLocked(stored), true, nil
 		}
-		if previous := tr.scripts[id]; previous != nil {
-			tr.removeRefKeyLocked(previous.RefKey)
-		}
-		tr.scripts[id] = stored
-		tr.contentRevision++
-		tr.observeAndIndexRefKeyLocked(stored.RefKey, stored.ID)
-		return cloneStoredScriptForReadLocked(stored), true, nil
 	}
 	stored, ok := tr.scripts[id]
 	if ok && isStoredCIScriptSnapshot(stored) {

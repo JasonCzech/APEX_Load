@@ -78,8 +78,11 @@ violations.
 - `stack.py` generates every credential fresh: the proxy secret, gRPC token,
   wrapping key, database and Redis passwords, S3 keys, target tokens, and a
   two-day CA. The CA key is deleted once the certificates are signed.
-- Trusted-header auth is seeded into PostgreSQL before the controllers start,
-  because a production controller refuses to boot in the default bypass mode.
+- Trusted-header auth is seeded into PostgreSQL after the first controller has
+  built the baseline schema, which only a controller creates: `stack.py` starts
+  the controllers, retries the seed until the baseline exists, then waits for
+  the controllers to become ready, which a production controller does only
+  once trusted-header auth replaces the default bypass mode.
   The admin is the pinned bootstrap subject `mp-admin`.
 - Once the controllers are up, `stack.py` sets capacity availability to
   `configured_plus_live` with three configured generators, as an operator would

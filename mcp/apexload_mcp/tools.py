@@ -526,6 +526,10 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("system_execution_targets_list", "GET", "/system/execution-targets", f"{READ} List async compute execution targets (Kubernetes, ACA, ACI, ECS Fargate)."),
     EndpointTool("library_catalog_get", "GET", "/library/catalog", f"{READ} List shared library assets (scripts, scenarios, rulesets, components).", default_project=True),
 
+    # Operator & Agent Escalation to Administrator Support Channel
+    EndpointTool("support_status", "GET", "/support/status", f"{READ} Check whether the administrator Microsoft Teams support channel is enabled, configured, and open to AI/MCP agent requests."),
+    EndpointTool("support_request_create", "POST", "/support/requests", f"{WRITE} Send a user-requested assistance request or bug report to the administrator Microsoft Teams channel (stores scrubbed diagnostics in APEX Load; defaults payload.project_id to APEXLOAD_PROJECT_ID when resource ids are omitted; requires allow_agent_requests for service accounts and agent/MCP sources).", True),
+
     EndpointTool("list_tests", "GET", "/tests", f"{READ} Compatibility alias for run_list.", default_project=True),
     EndpointTool("get_test_details", "GET", "/tests/{id}", f"{READ} Compatibility alias for run_get."),
     EndpointTool("start_test", "POST", "/tests/{id}/start", f"{WRITE} Compatibility alias for run_start.", True),
@@ -613,11 +617,52 @@ async def run_endpoint_tool(
     if error is not None or resolved_path is None:
         return json_text(error or guarded_response("Unable to resolve path parameters."))
     active_client = client or APEXLoadClient()
+    effective_payload = payload
+    default_proj = active_client.config.default_project_id.strip()
+    if spec.name == "support_request_create":
+        if not isinstance(effective_payload, dict):
+            return json_text(
+                guarded_response(
+                    "support_request_create requires a JSON object payload.",
+                    code="invalid_argument",
+                    remediation="Pass payload with category, title, and description.",
+                )
+            )
+        normalized_payload: dict[str, Any] = {}
+        for raw_key, raw_val in effective_payload.items():
+            if not isinstance(raw_key, str) or not raw_key.isascii():
+                return json_text(
+                    guarded_response(
+                        "support_request_create payload keys must be ASCII field names.",
+                        code="invalid_argument",
+                        remediation="Use standard lowercase snake_case field names from the support_request_create schema.",
+                    )
+                )
+            canon_key = raw_key.strip().lower()
+            if not canon_key or canon_key in normalized_payload:
+                return json_text(
+                    guarded_response(
+                        f"Duplicate or case-colliding payload key {raw_key!r} is not allowed.",
+                        code="invalid_argument",
+                        remediation="Provide each support_request_create payload field at most once in lowercase snake_case.",
+                    )
+                )
+            normalized_payload[canon_key] = raw_val
+        raw_source = str(normalized_payload.get("source") or "").strip().lower()
+        normalized_payload["source"] = raw_source if raw_source in ("mcp", "agent_api") else "mcp"
+        normalized_payload["surface"] = str(normalized_payload.get("surface") or "").strip() or "mcp"
+        if (
+            default_proj
+            and normalized_payload.get("project_id") is None
+            and not any(str(normalized_payload.get(key) or "").strip() for key in ("test_id", "script_id", "replay_session_id"))
+        ):
+            normalized_payload["project_id"] = default_proj
+        effective_payload = normalized_payload
     response = await active_client.request(
         spec.method,
         resolved_path,
         query=with_default_project(active_client, with_json_query_values(query), spec.default_project),
-        payload=payload,
+        payload=effective_payload,
         headers={"If-Match": if_match} if if_match is not None else None,
     )
     return json_text(response)

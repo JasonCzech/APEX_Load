@@ -1653,4 +1653,156 @@ describe('SampleScriptImport typed timeout and default headers', () => {
       await view.cleanup()
     }
   })
+
+  it('rejects sample files exceeding 5 MiB before reading file text', async () => {
+    const view = await renderImport()
+    try {
+      const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')!
+      const hugeSample = new File(['curl https://example.test'], 'huge.curl', { type: 'text/plain' })
+      Object.defineProperty(hugeSample, 'size', { configurable: true, value: 5 * 1024 * 1024 + 1 })
+      const textSpy = vi.fn(async () => 'never-read')
+      Object.defineProperty(hugeSample, 'text', { configurable: true, value: textSpy })
+
+      await act(async () => {
+        Object.defineProperty(input, 'files', { configurable: true, value: [hugeSample] })
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(textSpy).not.toHaveBeenCalled()
+      expect(apiMock.importSample).not.toHaveBeenCalled()
+      expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('5.0 MB')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('rejects primary plus secondary sample uploads whose combined size exceeds 5 MiB before reading file text', async () => {
+    const view = await renderImport()
+    try {
+      const formatSelect = view.container.querySelector<HTMLSelectElement>('select[aria-label="Sample format"]')!
+      await act(async () => {
+        formatSelect.value = 'raw_http'
+        formatSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+
+      const textareas = Array.from(view.container.querySelectorAll<HTMLTextAreaElement>('textarea'))
+      expect(textareas.length).toBeGreaterThanOrEqual(2)
+      const existingText = 'A'.repeat(3 * 1024 * 1024)
+      await act(async () => {
+        setControlValue(textareas[0], existingText)
+      })
+
+      const fileInputs = Array.from(view.container.querySelectorAll<HTMLInputElement>('input[type="file"]'))
+      expect(fileInputs.length).toBeGreaterThanOrEqual(2)
+      const secondaryFile = new File(['HTTP/1.1 200 OK'], 'response.txt', { type: 'text/plain' })
+      Object.defineProperty(secondaryFile, 'size', { configurable: true, value: 2.5 * 1024 * 1024 })
+      const textSpy = vi.fn(async () => 'never-read')
+      Object.defineProperty(secondaryFile, 'text', { configurable: true, value: textSpy })
+
+      await act(async () => {
+        Object.defineProperty(fileInputs[1], 'files', { configurable: true, value: [secondaryFile] })
+        fileInputs[1].dispatchEvent(new Event('change', { bubbles: true }))
+      })
+
+      expect(textSpy).not.toHaveBeenCalled()
+      expect(apiMock.importSample).not.toHaveBeenCalled()
+      expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('5.0 MB')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('wires every data-dsl-field attribute to a valid RUNTIME_CONFIG_FIELDS path', async () => {
+    const { RUNTIME_CONFIG_FIELDS } = await import('../types/generated/runtimeConfigCatalog')
+    const validPaths = new Set(RUNTIME_CONFIG_FIELDS.map(entry => entry.path))
+    const view = await renderImport()
+    try {
+      const annotated = Array.from(view.container.querySelectorAll<HTMLElement>('[data-dsl-field]'))
+      const paths = annotated.map(el => el.getAttribute('data-dsl-field') || '')
+      expect(paths).toEqual([
+        'config.base_url',
+        'config.http.request_timeout_ms',
+        'config.think_time.mean_ms',
+        'config.http.user_agent',
+        'config.error_handling.max_retries',
+        'config.http.default_headers',
+      ])
+      for (const path of paths) {
+        expect(validPaths.has(path)).toBe(true)
+      }
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('preserves converted draft state when a file under 5 MiB raw exceeds 5 MiB after JSON encoding', async () => {
+    const view = await renderImport()
+    try {
+      apiMock.importSample.mockResolvedValueOnce(converterResult())
+      await view.convert()
+      expect(view.container.textContent).toContain('Open draft in Visual Editor')
+      const originalTextareaValue = view.container.querySelector<HTMLTextAreaElement>('textarea')?.value
+
+      const expandedInput = `{"requests":[{"request":{"method":"GET","url":"https://example.test","body":"${'\\\\'.repeat(1_450_000)}"}}]}`
+      const escapingFile = new File([expandedInput], 'escaped.json', { type: 'application/json' })
+      Object.defineProperty(escapingFile, 'text', { configurable: true, value: async () => expandedInput })
+
+      const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')!
+      await act(async () => {
+        Object.defineProperty(input, 'files', { configurable: true, value: [escapingFile] })
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('5.0 MB')
+      expect(view.container.textContent).toContain('Open draft in Visual Editor')
+      expect(view.container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe(originalTextareaValue)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('associates Primary sample and Sample response labels solely with their textareas inside named groups', async () => {
+    const view = await renderImport()
+    try {
+      const formatSelect = view.container.querySelector<HTMLSelectElement>('select[aria-label="Sample format"]')!
+      await act(async () => {
+        formatSelect.value = 'raw_http'
+        formatSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      const primaryLabel = Array.from(view.container.querySelectorAll('label')).find(el => el.textContent?.trim() === 'Primary sample')
+      const secondaryLabel = Array.from(view.container.querySelectorAll('label')).find(el => el.textContent?.trim() === 'Sample response (optional)')
+      expect(primaryLabel).toBeTruthy()
+      expect(secondaryLabel).toBeTruthy()
+      expect(primaryLabel!.querySelector('button, input, textarea')).toBeNull()
+      expect(secondaryLabel!.querySelector('button, input, textarea')).toBeNull()
+      expect(document.getElementById(primaryLabel!.getAttribute('for') || '')?.tagName).toBe('TEXTAREA')
+      expect(document.getElementById(secondaryLabel!.getAttribute('for') || '')?.tagName).toBe('TEXTAREA')
+      expect(primaryLabel!.closest('[role="group"]')?.getAttribute('aria-labelledby')).toBe(primaryLabel!.id)
+      expect(secondaryLabel!.closest('[role="group"]')?.getAttribute('aria-labelledby')).toBe(secondaryLabel!.id)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('keeps existing converted review intact when advanced options change post-conversion and offers Re-convert sample (R-11)', async () => {
+    apiMock.importSample.mockResolvedValue(converterResult())
+    const view = await renderImport()
+    try {
+      await view.convert()
+      expect(view.container.textContent).toContain('Open draft in Visual Editor')
+
+      await act(async () => { setControlValue(view.field('Base URL override'), 'https://updated.example.test') })
+      expect(view.container.textContent).toContain('Open draft in Visual Editor')
+      expect(view.container.textContent).toContain('Conversion options changed since this review was generated.')
+      const reconvertBtn = Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Re-convert sample')!
+      expect(reconvertBtn).toBeTruthy()
+      await act(async () => { reconvertBtn.click() })
+      await flushPromises()
+      expect(apiMock.importSample).toHaveBeenCalledTimes(2)
+      expect(view.container.textContent).not.toContain('Conversion options changed since this review was generated.')
+    } finally {
+      await view.cleanup()
+    }
+  })
 })

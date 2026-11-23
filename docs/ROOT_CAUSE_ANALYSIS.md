@@ -791,9 +791,9 @@ returning v1.
   `run_rca_bundle`, `run_rca_check_narration`, `run_rca_critiques` and
   `run_rca_critique_add`.
 
-Schema release 40 (`rca-analysis-revisions`) adds `rca_evidence_revisions`
-and `rca_analyses`; release 42 (`rca-critiques`) adds `rca_critiques`;
-release 55 (`rca-analysis-origin`) adds `rca_analyses.origin`. The project
+The schema holds `rca_evidence_revisions`, `rca_analyses` (with its
+`origin` column) and `rca_critiques` (added by pre-baseline releases 40, 42
+and 55; the fresh baseline creates them). The project
 analysis settings ride the project's settings JSON and need no release.
 
 ## Baseline comparison

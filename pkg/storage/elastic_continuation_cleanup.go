@@ -67,7 +67,7 @@ func (s *SQLiteStore) ListElasticContinuationCleanupJobs(project, run, after str
 	if limit < 1 || limit > 256 || len(after) > 768 {
 		return nil, "", errors.New("invalid cleanup page")
 	}
-	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE state IN ('collecting','reconciling','stopped','incomplete') AND (?='' OR project_id=?) AND (?='' OR test_id=?) AND id>? ORDER BY id LIMIT ?`, project, project, run, run, after, limit)
+	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE state IN `+monitorJobReferenceHoldingIn+` AND (?='' OR project_id=?) AND (?='' OR test_id=?) AND id>? ORDER BY id LIMIT ?`, joinArgs(monitorJobReferenceHoldingArgs, []any{project, project, run, run, after, limit})...)
 	if err != nil {
 		return nil, "", err
 	}

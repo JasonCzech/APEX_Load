@@ -13,6 +13,7 @@ import { useGitHubApi } from '../hooks/api/useGitHubApi'
 import { useProject } from '../hooks/useProject'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import AuthoringSessionsPanel from './AuthoringSessionsPanel'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import ScriptsAuthoringShell from './ScriptsAuthoringShell'
 import ScriptsLibraryTable, { type ScriptLibraryFederation } from './ScriptsLibraryTable'
 import { isAddressableScriptId } from './scriptIdentity'
@@ -27,6 +28,8 @@ import { type ImportedSaveResult, type ScriptsAuthoringEntryView, type ScriptsAu
 import type { ScriptsBuilderCategory, ScriptsBuilderWorkflow, ScriptsPageStep, ScriptsRecordMethod } from '../appRouting'
 import type { ScriptImportLauncherDescriptor } from '../scriptImportLaunchers'
 import { getErrorMessage } from '../utils/errorUtils'
+import { importJunkReason } from '../utils/importJunkFiles'
+import { readDroppedImportSources } from './droppedImportSources'
 import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
 import StoredScriptSecretBindingsDialog from './StoredScriptSecretBindingsDialog'
 import { requestSettingsFocus } from './settingsSectionLayout'
@@ -62,6 +65,8 @@ interface Props {
   /** The importer the route names; it takes precedence over initialMode. */
   initialImport?: ScriptImportLauncherDescriptor | null
   initialEditId?: string
+  initialWorkspace?: 'author' | 'debug'
+  initialEditTab?: string
   nativeImportRequest?: {
     id: number
     launcher: string
@@ -74,11 +79,14 @@ interface Props {
   onAuthoringStateChange?: (state: {
     subView: ScriptsAuthoringSubView
     editingId: string | null
+    editingWorkspace?: 'author' | 'debug' | null
+    editingTab?: string | null
     importLauncher?: string | null
     importMode?: string | null
     createWorkflow?: ScriptsBuilderWorkflow | null
     createCategory?: ScriptsBuilderCategory | null
     recordMethod?: ScriptsRecordMethod | null
+    recordSession?: string | null
   }) => void
   featurePolicySignal?: number
   /**
@@ -91,6 +99,7 @@ interface Props {
     workflow?: ScriptsBuilderWorkflow
     category?: ScriptsBuilderCategory
     method?: ScriptsRecordMethod
+    session?: string
   } | null
 }
 
@@ -100,7 +109,8 @@ const RECORD_METHOD_STORAGE_KEY = 'apexload.recordingMethod'
 
 function rememberedRecordMethod(): ScriptsRecordMethod {
   try {
-    return window.localStorage.getItem(RECORD_METHOD_STORAGE_KEY) === 'proxy' ? 'proxy' : 'browser'
+    const stored = window.localStorage.getItem(RECORD_METHOD_STORAGE_KEY)
+    return stored === 'proxy' || stored === 'device' ? stored : 'browser'
   } catch {
     return 'browser'
   }
@@ -147,7 +157,7 @@ function buildScriptSecretStatusPlans(
 const healthFilters: Array<{ key: AuthoringHealthFilter; label: string }> = [
   { key: 'all', label: 'All' },
   { key: 'blocked', label: 'Blocked' },
-  { key: 'needs_replay', label: 'Needs Replay' },
+  { key: 'needs_replay', label: 'Needs replay' },
   { key: 'missing_data', label: 'Missing Data' },
   { key: 'runtime_warning', label: 'Runtime Warning' },
   { key: 'ai_guardrail', label: 'AI Guardrail' },
@@ -226,7 +236,7 @@ function githubSyncWarnings(job: { summary_json?: string }): string[] {
   }
 }
 
-export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
+export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, initialWorkspace, initialEditTab, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectId = activeProject?.id
@@ -552,6 +562,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     openCreateOptions,
     openCreateOptionsWithNotice,
     handleEdit,
+    setEditingWorkspace,
+    setEditingTab,
     handleSavedScript: acceptSavedScript,
     handleDraftEdit,
     returnToDraftSource,
@@ -561,6 +573,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     initialMode,
     initialImport,
     initialEditId,
+    initialWorkspace,
+    initialEditTab,
     projectId: activeProjectId,
     builderStep: builderRoute?.step ?? null,
   })
@@ -574,6 +588,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
   const routedWorkflow = builderRoute?.workflow
   const routedCategory = builderRoute?.category
   const routedMethod = builderRoute?.method
+  const routedStep = builderRoute?.step
+  const routedSession = builderRoute?.session
   useEffect(() => {
     setBuilderTabs(previous => {
       const next = {
@@ -584,11 +600,37 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       return next.workflow === previous.workflow && next.category === previous.category && next.method === previous.method ? previous : next
     })
   }, [routedCategory, routedMethod, routedWorkflow])
-  // The page holds the tabs whenever it reports its route, so the route can
-  // name them from wherever the builder was reached.
-  const builderRouted = Boolean(onAuthoringStateChange)
+  const [recordSession, setRecordSession] = useState<string | null>(() => (
+    builderRoute?.step === 'record' ? builderRoute.session?.trim() || null : null
+  ))
+  const prevRoutedSessionRef = useRef<string | undefined>(
+    builderRoute?.step === 'record' ? builderRoute.session : undefined,
+  )
+  useEffect(() => {
+    if (routedStep !== 'record') return
+    const prevRoutedSession = prevRoutedSessionRef.current
+    prevRoutedSessionRef.current = routedSession
+    if (routedSession !== undefined) {
+      setRecordSession(routedSession.trim() || null)
+    } else if (prevRoutedSession !== undefined) {
+      setRecordSession(null)
+    }
+  }, [routedSession, routedStep])
+  const inRecorderFlow = authoringState.subView === 'recorder' || authoringState.draftReturnTarget?.subView === 'recorder'
+  useEffect(() => {
+    if (!inRecorderFlow) setRecordSession(null)
+  }, [inRecorderFlow])
   const setCreateWorkflow = useCallback((workflow: ScriptsBuilderWorkflow) => setBuilderTabs(previous => previous.workflow === workflow ? previous : { ...previous, workflow }), [])
   const setCreateCategory = useCallback((category: ScriptsBuilderCategory) => setBuilderTabs(previous => previous.category === category ? previous : { ...previous, category }), [])
+  useEffect(() => {
+    if (!routedWorkflow && initialCreateWorkflow) {
+      setCreateWorkflow(initialCreateWorkflow)
+    }
+  }, [initialCreateWorkflow, routedWorkflow, setCreateWorkflow])
+  const openImportCatalog = useCallback(() => {
+    setCreateWorkflow('source')
+    openCreateOptions()
+  }, [openCreateOptions, setCreateWorkflow])
   // Only a method the tester chose is remembered, not the studio's own
   // fallback when the proxy is unavailable.
   const setRecordMethod = useCallback((method: ScriptsRecordMethod, choice?: { byUser: boolean }) => {
@@ -599,7 +641,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     acceptSavedScript(...args)
     const options = args[3]
     const source = args[4] === undefined ? authoringState.draftReturnTarget : args[4]
-    const keepAuthoringOpen = options?.laterEdits || options?.configureSecrets || options?.keepAuthoringOpen || source?.subView === 'import' || source?.subView === 'protocol-import'
+    const keepAuthoringOpen = options?.laterEdits || options?.configureSecrets || options?.keepAuthoringOpen || source?.subView === 'import' || source?.subView === 'protocol-import' || source?.subView === 'jmeter-import' || source?.subView === 'bruno-import' || source?.subView === 'sample' || source?.subView === 'recorder'
     if (keepAuthoringOpen) onScriptSaved?.(args[0], { keepAuthoringOpen: true })
     else onScriptSaved?.(args[0])
   }, [acceptSavedScript, authoringState.draftReturnTarget, onScriptSaved])
@@ -631,6 +673,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
   useLayoutEffect(() => {
     if (authoringProjectIdRef.current === activeProjectId) return
     authoringProjectIdRef.current = activeProjectId
+    setRecordSession(null)
     openLibrary()
   }, [activeProjectId, openLibrary])
   useLayoutEffect(() => {
@@ -643,12 +686,24 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
   const libraryDropGenerationRef = useRef(0)
   const [libraryDragOver, setLibraryDragOver] = useState(false)
   const handleLibraryFileDrop = useCallback((files: File[]) => {
-    const usable = files.filter(Boolean)
-    if (usable.length === 0) return
+    const rawFiles = files.filter(Boolean)
+    if (rawFiles.length === 0) return
+    const usable = rawFiles.filter(file => !importJunkReason(file.webkitRelativePath || file.name))
+    if (usable.length === 0) {
+      setLibraryNotice(`${rawFiles.length === 1 ? rawFiles[0].name : `${rawFiles.length} dropped files`} ${rawFiles.length === 1 ? 'is' : 'are'} not a supported script import format.`)
+      return
+    }
     const requestID = ++libraryDropGenerationRef.current
     const isCurrent = (candidate: number) => libraryDropGenerationRef.current === candidate
     void import('../nativeImportRouting')
-      .then(async ({ fileIsHARCapture, resolveNativeImportRequest }) => {
+      .then(async ({ fileHasRelativeFolderPath, fileIsHARCapture, resolveNativeImportRequest }) => {
+        if (usable.some(fileHasRelativeFolderPath)) {
+          const folderRequest = await resolveNativeImportRequest(usable, requestID, isCurrent)
+          if (!isCurrent(requestID)) return undefined
+          if (folderRequest && (folderRequest.launcher === 'enterprise_archive' || folderRequest.launcher === 'bruno')) {
+            return folderRequest
+          }
+        }
         // A zipped capture (the capture guide's advice) is a HAR as well.
         const harFlags = await Promise.all(usable.map(fileIsHARCapture))
         if (!isCurrent(requestID)) return undefined
@@ -895,6 +950,14 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       controls: scriptPageControls,
       secondaryActions: [
         {
+          id: 'import-scripts',
+          label: 'Import',
+          compactLabel: 'Import',
+          onClick: openImportCatalog,
+          hidden: authoringState.subView !== 'list' || !canManageScripts,
+          tone: 'secondary' as const,
+        },
+        {
           id: 'github-import',
           label: 'Import from GitHub',
           compactLabel: 'GitHub',
@@ -914,7 +977,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       ],
       priority: 10,
     } : null
-  ), [authoringState.subView, canManageScripts, githubAutomationReady, githubBulkRunning, githubReady, handleGithubBulkImport, scriptPageControls, scriptPageTab, showScriptPageToggle])
+  ), [authoringState.subView, canManageScripts, githubAutomationReady, githubBulkRunning, githubReady, handleGithubBulkImport, openImportCatalog, scriptPageControls, scriptPageTab, showScriptPageToggle])
 
   useTopbarContribution(scriptsTopbarContribution)
 
@@ -1021,13 +1084,16 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     onAuthoringStateChange?.({
       subView: authoringState.subView,
       editingId: authoringState.editingId,
+      editingWorkspace: authoringState.editingWorkspace,
+      editingTab: authoringState.editingTab,
       importLauncher: authoringState.importLauncher,
       importMode: authoringState.importMode,
       createWorkflow: builderTabs.workflow,
       createCategory: builderTabs.category,
       recordMethod: builderTabs.method,
+      recordSession: authoringState.subView === 'recorder' ? recordSession : null,
     })
-  }, [authoringState.editingId, authoringState.importLauncher, authoringState.importMode, authoringState.subView, builderTabs, onAuthoringStateChange])
+  }, [authoringState.editingId, authoringState.editingTab, authoringState.editingWorkspace, authoringState.importLauncher, authoringState.importMode, authoringState.subView, builderTabs, onAuthoringStateChange, recordSession])
 
   const handleDelete = async (id: string) => {
     if (!canManageScripts || movingScriptIds.has(id)) return
@@ -1288,15 +1354,18 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       )}
       <ScriptsAuthoringShell
         initialCreateWorkflow={initialCreateWorkflow}
-        {...(builderRouted ? {
-          createWorkflow: builderTabs.workflow,
-          onCreateWorkflowChange: setCreateWorkflow,
-          createCategory: builderTabs.category,
-          onCreateCategoryChange: setCreateCategory,
-          recordMethod: builderTabs.method,
-          onRecordMethodChange: setRecordMethod,
-        } : {})}
+        createWorkflow={builderTabs.workflow}
+        onCreateWorkflowChange={setCreateWorkflow}
+        createCategory={builderTabs.category}
+        onCreateCategoryChange={setCreateCategory}
+        recordMethod={builderTabs.method}
+        onRecordMethodChange={setRecordMethod}
+        recordSession={recordSession}
+        onRecordSessionChange={setRecordSession}
         authoringState={authoringState}
+        initialEditTab={authoringState.editingTab !== undefined ? (authoringState.editingTab || undefined) : initialEditTab}
+        onEditWorkspaceChange={setEditingWorkspace}
+        onEditTabChange={setEditingTab}
         projectId={activeProject?.id}
         policyRefreshSignal={featurePolicySignal}
         activeProject={activeProject}
@@ -1309,6 +1378,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
         onEditDraft={handleDraftEdit}
         onReturnToDraftSource={returnToDraftSource}
         onStartExistingScript={handleStartExistingScript}
+        onHandoffFilesToImporter={openImportFiles}
         canManageScripts={canManageScripts}
         canMigrateSecrets={canMigrateSecrets}
       >
@@ -1320,16 +1390,31 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           if (!libraryDragOver) setLibraryDragOver(true)
         }}
         onDragLeave={event => {
-          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
           setLibraryDragOver(false)
         }}
         onDrop={event => {
           if (!canManageScripts || isHostedDesktopSurface()) return
-          const dropped = Array.from(event.dataTransfer?.files || [])
-          if (dropped.length === 0) return
+          const dataTransfer = event.dataTransfer
+          const items = Array.from(dataTransfer?.items || []).filter(item => item.kind === 'file')
+          const hasDirectory = items.some(item => typeof item.webkitGetAsEntry === 'function' && item.webkitGetAsEntry()?.isDirectory)
+          const fallbackFiles = Array.from(dataTransfer?.files || [])
+          if (items.length === 0 && fallbackFiles.length === 0) return
           event.preventDefault()
           setLibraryDragOver(false)
-          handleLibraryFileDrop(dropped)
+          if (!hasDirectory && fallbackFiles.length > 0) {
+            handleLibraryFileDrop(fallbackFiles)
+            return
+          }
+          if (!dataTransfer) return
+          void readDroppedImportSources(dataTransfer)
+            .then(({ files, folders }) => {
+              const combined = [...folders.flat(), ...files]
+              if (combined.length > 0) handleLibraryFileDrop(combined)
+            })
+            .catch(error => {
+              setLibraryNotice(getErrorMessage(error, 'Unable to read dropped import files or folders.'))
+            })
         }}
       >
         <div className="page-header">
@@ -1339,6 +1424,11 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           </div>
           {!hasTopbarContributionProvider && (
             <div className="settings-inline-actions" style={{ alignItems: 'center' }}>
+              {canManageScripts && (
+                <button className="btn btn-secondary" type="button" onClick={openImportCatalog}>
+                  Import
+                </button>
+              )}
               {canManageScripts && githubReady && (
                 <button className="btn btn-secondary" type="button" onClick={() => setGithubImportOpen(true)}>
                   Import from GitHub
@@ -1375,6 +1465,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           )}
           <LibraryFederationControls
             kind="script"
+            headingLevel="h2"
             filtersActive={archiveState !== 'active' || assignedApplicationFilter !== 'all' || assignedReleaseFilter !== 'all' || Boolean(libraryQuery.trim()) || healthFilter !== 'all' || releaseFilter !== 'all' || folderFilter !== 'all' || federation.sourceFilter !== 'all'}
             onResetFilters={() => { setArchiveState('active'); setAssignedApplicationFilter('all'); setAssignedReleaseFilter('all'); setLibraryQuery(''); setHealthFilter('all'); setReleaseFilter('all'); setFolderFilter('all'); federation.setSourceFilter('all') }}
             filterCount={[archiveState !== 'active', assignedApplicationFilter !== 'all', assignedReleaseFilter !== 'all', releaseFilter !== 'all', folderFilter !== 'all'].filter(Boolean).length}
@@ -1498,7 +1589,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
             canManageScripts={canManageScripts}
             emptyMessage={scriptsLoading ? 'Loading scripts…' : scriptsLoadFailed ? 'Scripts unavailable. Use Refresh to retry.' : assignedApplicationFilter !== 'all' || assignedReleaseFilter !== 'all' || libraryQuery.trim() || healthFilter !== 'all' || releaseFilter !== 'all' || folderFilter !== 'all' ? 'No scripts match these filters.' : 'No scripts yet.'}
             onCreate={!scriptsLoading && !scriptsLoadFailed && scripts.length === 0 && !libraryQuery.trim() && healthFilter === 'all' && releaseFilter === 'all' && folderFilter === 'all' ? openCreateOptions : undefined}
-            onImport={() => { setCreateWorkflow('source'); openCreateOptions() }}
+            onImport={openImportCatalog}
             folders={scriptFolders}
             federation={scriptFederation}
             github={canManageScripts && githubReady ? { enabled: true, onPush: setGithubPushScript, statusByScript: githubStatusByScript } : undefined}
@@ -1508,6 +1599,11 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
             onRetrySecretStatus={retryScriptSecretStatus}
             onValidateScriptDetails={api.validateScript}
           />
+          {canManageScripts && !isHostedDesktopSurface() && (
+            <p className="muted library-drop-hint" style={{ marginTop: 8, fontSize: 12 }}>
+              Drop <code>.zip</code> / <code>.usz</code> archives, VuGen folders, Bruno collections, <code>.har</code>, <code>.jmx</code>, or API specs anywhere on this library to import.
+            </p>
+          )}
         </div>
       </div>
       {assignmentScripts && activeProjectId && canManageScripts && <LibraryAssignmentDialog key={activeProjectId} projectId={activeProjectId} kind="scripts" items={assignmentScripts} onClose={() => setAssignmentScripts(null)} onBusy={ids => setMovingScriptIds(new Set(ids))} onResult={(values, notice) => {
@@ -1537,25 +1633,29 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
         />
       )}
       {githubPushScript && githubConfig && (
-        <Suspense fallback={null}>
-          <GitHubSyncModal
-            mode="push"
-            config={githubConfig}
-            script={githubPushScript}
-            projectId={activeProject?.id}
-            onClose={() => setGithubPushScript(null)}
-            onPushed={handleGithubPushed}
-          />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The GitHub sync dialog could not be loaded." onDismiss={() => setGithubPushScript(null)}>
+          <Suspense fallback={null}>
+            <GitHubSyncModal
+              mode="push"
+              config={githubConfig}
+              script={githubPushScript}
+              projectId={activeProject?.id}
+              onClose={() => setGithubPushScript(null)}
+              onPushed={handleGithubPushed}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
       {sharedSecretsFor && (
-        <Suspense fallback={null}>
-          <SharedAssetsDialog projectId={sharedSecretsFor.projectId} section="secrets" onClose={() => {
-            setSharedSecretsFor(null)
-            // Back in the library: the script's secrets as they are now.
-            retryScriptSecretStatus(sharedSecretsFor.script)
-          }} />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The shared assets dialog could not be loaded." onDismiss={() => setSharedSecretsFor(null)}>
+          <Suspense fallback={null}>
+            <SharedAssetsDialog projectId={sharedSecretsFor.projectId} section="secrets" onClose={() => {
+              setSharedSecretsFor(null)
+              // Back in the library: the script's secrets as they are now.
+              retryScriptSecretStatus(sharedSecretsFor.script)
+            }} />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
       {secretDialogScript?.script && activeProjectId && (
         <StoredScriptSecretBindingsDialog key={`${activeProjectId}:${secretDialogScript.id}`}
@@ -1570,15 +1670,17 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           }} />
       )}
       {githubImportOpen && githubConfig && (
-        <Suspense fallback={null}>
-          <GitHubSyncModal
-            mode="import"
-            config={githubConfig}
-            projectId={activeProject?.id}
-            onClose={() => setGithubImportOpen(false)}
-            onImported={handleGithubImported}
-          />
-        </Suspense>
+        <LazyLoadBoundary dialog title="The GitHub sync dialog could not be loaded." onDismiss={() => setGithubImportOpen(false)}>
+          <Suspense fallback={null}>
+            <GitHubSyncModal
+              mode="import"
+              config={githubConfig}
+              projectId={activeProject?.id}
+              onClose={() => setGithubImportOpen(false)}
+              onImported={handleGithubImported}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
       </ScriptsAuthoringShell>
     </>

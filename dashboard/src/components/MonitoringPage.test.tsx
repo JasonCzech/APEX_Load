@@ -9,6 +9,7 @@ import { useActiveTopbarContribution } from '../hooks/TopbarContributionProvider
 import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import { NavigationGuardRunnerContext } from '../hooks/NavigationGuardProvider'
 import MonitoringPage, { buildRunCalendarModel, mergeDashboardService } from './MonitoringPage'
+import { takeMonitoringTabFocus } from './monitoringWorkspaceModel'
 import type { RunCalendarEvent, SystemReadinessResponse, SystemServicesResponse } from '../types'
 
 vi.mock('../hooks/apiClient', async importOriginal => ({ ...await importOriginal<typeof import('../hooks/apiClient')>(), request: vi.fn() }))
@@ -88,6 +89,7 @@ describe('MonitoringPage', () => {
   beforeEach(() => {
     window.localStorage.clear()
     window.sessionStorage.clear()
+    window.location.hash = ''
     vi.mocked(request).mockResolvedValue({ graphs: [], enabled: false, configured: false, incidents: [], limit: 50, offset: 0, global_policy_count: 0, last_evaluated_at: null, generated_at: new Date().toISOString(), active_count: 0, unacknowledged_count: 0, danger_count: 0 })
     projectMockState.activeProjectId = 'project-1'
     apiMock.getHealth.mockResolvedValue({
@@ -278,6 +280,7 @@ describe('MonitoringPage', () => {
       root.unmount()
     })
     container.remove()
+    window.location.hash = ''
     vi.clearAllMocks()
   })
 
@@ -516,6 +519,8 @@ describe('MonitoringPage', () => {
 
     await clickMonitorTab('Fleet')
     await openGeneratorInventoryModal()
+    const restartBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Restart Pod'))
+    expect(restartBtn?.getAttribute('aria-label')).toBe('Restart pod apexload-generator-0')
     await clickButtonContaining('Restart Pod')
 
     expect(container.textContent).toContain('Restart Generator Pod')
@@ -719,7 +724,7 @@ describe('MonitoringPage', () => {
 
     await clickMonitorTab('Telemetry')
 
-    expect(visibleMonitorCardIds()).toEqual(['run-monitor-sources', 'telemetry-diagnostics', 'apm-integrations', 'monitor-packs', 'collectors', 'elk-connections', 'dynatrace-connections'])
+    expect(visibleMonitorCardIds()).toEqual(['run-monitor-sources', 'telemetry-diagnostics', 'apm-integrations', 'monitor-packs', 'collectors', 'elk-connections', 'dynatrace-connections', 'prometheus-test-connections'])
     expect(container.textContent).toContain('Telemetry Diagnostics')
     expect(container.textContent).toContain('danger')
     expect(container.textContent).toContain('1 danger')
@@ -785,7 +790,7 @@ describe('MonitoringPage', () => {
         />,
       )
     })
-    expect(visibleMonitorCardIds()).toEqual(['run-monitor-sources', 'telemetry-diagnostics', 'apm-integrations', 'monitor-packs', 'collectors', 'elk-connections', 'dynatrace-connections'])
+    expect(visibleMonitorCardIds()).toEqual(['run-monitor-sources', 'telemetry-diagnostics', 'apm-integrations', 'monitor-packs', 'collectors', 'elk-connections', 'dynatrace-connections', 'prometheus-test-connections'])
     expect(container.querySelector('.monitor-page-title')?.textContent).toContain('Telemetry')
   })
 
@@ -807,7 +812,7 @@ describe('MonitoringPage', () => {
     expect(pending).not.toBeNull()
     expect(visibleMonitorCardIds()).toEqual(['production-readiness', 'system-health', 'threshold-alerts', 'parquet-analysis'])
     await act(async () => (pending as unknown as () => void)())
-    expect(visibleMonitorCardIds()).toEqual(['run-monitor-sources', 'telemetry-diagnostics', 'apm-integrations', 'monitor-packs', 'collectors', 'elk-connections', 'dynatrace-connections'])
+    expect(visibleMonitorCardIds()).toEqual(['run-monitor-sources', 'telemetry-diagnostics', 'apm-integrations', 'monitor-packs', 'collectors', 'elk-connections', 'dynatrace-connections', 'prometheus-test-connections'])
   })
 
   it('summarizes the worst telemetry condition the header counts, not the newest sample', async () => {
@@ -1073,6 +1078,8 @@ describe('MonitoringPage', () => {
     expect(configured?.textContent).toContain('uxr cluster')
     expect(configured?.textContent).toContain('not tested yet')
     expect(configured?.textContent).toContain('uxr pool')
+    expect(configured?.querySelector('a[aria-label="Open cluster uxr cluster in Settings"]')?.textContent).toBe('Open')
+    expect(configured?.querySelector('a[aria-label="Open pool uxr pool in Settings"]')?.textContent).toBe('Open')
     expect(Array.from(container.querySelectorAll('a')).some(link => link.textContent === 'Configure distributed generator targets')).toBe(true)
   })
 
@@ -1202,7 +1209,7 @@ describe('MonitoringPage', () => {
     })
 
     const readiness = container.querySelector('[aria-label="Infrastructure readiness"]')
-    expect(readiness!.textContent).toContain('Kubernetes APINot reported by this controller.Not Reported')
+    expect(readiness!.textContent).toContain('Kubernetes APINot reported by this controller.Not reported')
     expect(readiness!.textContent).not.toContain('Waiting for readiness data.')
     const readinessCardBadge = container.querySelector('[data-card-id="production-readiness"] .monitor-header-badge')
     expect(readinessCardBadge?.classList.contains('unknown')).toBe(true)
@@ -2417,6 +2424,26 @@ describe('MonitoringPage', () => {
     expect(container.textContent).toContain('Dana Runner')
     expect(container.textContent).toContain('RUN-42')
     expect(container.textContent).toContain('generator-a')
+    // Single authoritative Details view in MonitoringRightRail when expanded (no duplicate inline drawer)
+    expect(container.querySelector('[data-testid="monitoring-calendar-event-details"]')?.textContent).toContain('RUN-42')
+    expect(container.querySelector('.run-calendar-detail-panel')).toBeNull()
+
+    const railOpenTestBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="monitoring-calendar-event-details"] button'))
+      .find(button => button.textContent === 'Open test')
+    expect(railOpenTestBtn).toBeDefined()
+    await act(async () => {
+      railOpenTestBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(onSelectTest).toHaveBeenCalledWith('test-adhoc')
+    onSelectTest.mockClear()
+
+    // Collapsing the right rail falls back to the inline .run-calendar-detail-panel drawer
+    const collapseRailBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Collapse monitoring companion panel"]')
+    expect(collapseRailBtn).not.toBeNull()
+    await act(async () => {
+      collapseRailBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
     const detailPanel = container.querySelector('.run-calendar-detail-panel')
     expect(detailPanel).toBeTruthy()
     expect(detailPanel?.className).not.toContain('collapsed')
@@ -2551,5 +2578,795 @@ describe('MonitoringPage', () => {
     expect(card?.querySelector('#shared-sla-incident-history')).not.toBeNull()
     expect(card?.textContent).not.toContain('No global SLA threshold breaches')
     expect(request).toHaveBeenCalledWith(expect.stringContaining('project_id=project-1'), expect.anything())
+  })
+
+  it('refreshes alerts without falling through to schedule health, deduplicates readiness polling, and recovers stale alerts on manual Refresh', async () => {
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        root.render(<MonitoringPage connectionState="connected" initialCategoryId="alerts" />)
+        await Promise.resolve()
+      })
+      apiMock.getFleetAlerts.mockClear()
+      apiMock.getSystemReadiness.mockClear()
+      apiMock.getSystemServices.mockClear()
+      apiMock.getScheduleHealth.mockClear()
+      apiMock.getRunCalendar.mockClear()
+
+      // Standalone readiness retry effect must NOT double-poll readiness on Alerts.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      expect(apiMock.getFleetAlerts).toHaveBeenCalledTimes(1)
+      expect(apiMock.getSystemReadiness).toHaveBeenCalledTimes(1)
+      expect(apiMock.getSystemServices).toHaveBeenCalledTimes(1)
+      expect(apiMock.getScheduleHealth).not.toHaveBeenCalled()
+      expect(apiMock.getRunCalendar).not.toHaveBeenCalled()
+
+      // Simulate one failed alerts refresh -> card becomes stale, then recover on manual Refresh.
+      apiMock.getFleetAlerts.mockRejectedValueOnce(new Error('alerts timeout'))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      const alertsCard = container.querySelector('[data-card-id="fleet-alerts"]')
+      expect(alertsCard?.classList.contains('stale')).toBe(true)
+
+      let resolveManual: ((v: { alerts: never[] }) => void) | undefined
+      apiMock.getFleetAlerts.mockImplementationOnce(() => new Promise(resolve => { resolveManual = resolve }))
+      const refreshButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Refresh')
+      expect(refreshButton).not.toBeUndefined()
+      await act(async () => {
+        refreshButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await Promise.resolve()
+      })
+      expect(refreshButton?.disabled).toBe(true)
+      expect(refreshButton?.textContent).toBe('Refreshing…')
+
+      await act(async () => {
+        resolveManual?.({ alerts: [] })
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(refreshButton?.disabled).toBe(false)
+      expect(refreshButton?.textContent).toBe('Refresh')
+      expect(alertsCard?.classList.contains('stale')).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('renders preview counts, unknown fallback status, and hides 4th metric when preview count is zero', async () => {
+    apiMock.getInfrastructureMonitorPacks.mockResolvedValue({
+      generated_at: '2026-05-18T12:00:00Z',
+      packs: [
+        { id: 'kubernetes', name: 'Kubernetes', status: 'supported', signals: ['cpu'], setup_actions: [] },
+        { id: 'jvm', name: 'JVM', status: 'integration_contract', signals: ['heap'], setup_actions: [] },
+        { id: 'cloudwatch', name: 'AWS CloudWatch', status: 'preview', signals: ['TargetResponseTime'], setup_actions: [] },
+        { id: 'custom-beta', name: 'Custom Beta', status: 'experimental_alpha', signals: ['ops'], setup_actions: [] },
+      ],
+    })
+    await act(async () => root.render(<MonitoringPage connectionState="connected" initialCategoryId="telemetry" />))
+
+    const packsCard = container.querySelector('[data-card-id="monitor-packs"]')
+    const metricsGrid = packsCard?.querySelector('.telemetry-summary-metrics')
+    expect(metricsGrid?.classList.contains('telemetry-summary-metrics-4')).toBe(true)
+    const pairs = Array.from(packsCard?.querySelectorAll('.telemetry-summary-metric') ?? []).map(el => [
+      el.querySelector('.telemetry-summary-label')?.textContent,
+      el.querySelector('.telemetry-summary-value')?.textContent,
+    ])
+    expect(pairs).toEqual([['Native', '1'], ['Contracts', '1'], ['Preview', '1'], ['Total', '4']])
+    expect(packsCard?.textContent).toContain('AWS CloudWatch: Preview')
+    expect(packsCard?.textContent).toContain('Custom Beta: experimental_alpha')
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    apiMock.getInfrastructureMonitorPacks.mockResolvedValue({
+      generated_at: '2026-05-18T12:00:00Z',
+      packs: [
+        { id: 'kubernetes', name: 'Kubernetes', status: 'supported', signals: ['cpu'], setup_actions: [] },
+        { id: 'jvm', name: 'JVM', status: 'integration_contract', signals: ['heap'], setup_actions: [] },
+      ],
+    })
+    await act(async () => root.render(<MonitoringPage connectionState="connected" initialCategoryId="telemetry" />))
+    const twoCard = container.querySelector('[data-card-id="monitor-packs"]')
+    expect(twoCard?.querySelector('.telemetry-summary-metrics-4')).toBeNull()
+    expect(twoCard?.textContent).not.toContain('Preview')
+  })
+
+  it('disambiguates duplicate generator_id pods across Inventory, Active Services, and RunCalendarPanel, including pod_name===generator_id collision', async () => {
+    apiMock.getSystemInventory.mockResolvedValue({
+      execution_mode: 'distributed',
+      controller: {
+        id: 'controller-1',
+        status: 'healthy',
+        address: ':8080',
+        version: 'dev',
+        execution_mode: 'distributed',
+      },
+      generators: [
+        {
+          target: '10.0.0.11:9090',
+          pod_name: 'apexload-generator-local',
+          generator_id: 'apexload-generator-local',
+          status: 'connected',
+          region: 'local',
+          available_capacity: 5000,
+          active_vusers: 0,
+          cpu_percent: 12.5,
+          memory_bytes: 64 * 1024 * 1024,
+          goroutine_count: 120,
+          cpu_limit_cores: 2,
+          memory_limit_bytes: 2 * 1024 * 1024 * 1024,
+          max_vusers: 5000,
+        },
+        {
+          target: '10.0.0.12:9090',
+          pod_name: 'apexload-generator-local',
+          generator_id: 'apexload-generator-local',
+          status: 'connected',
+          region: 'local',
+          available_capacity: 5000,
+          active_vusers: 0,
+          cpu_percent: 14.0,
+          memory_bytes: 72 * 1024 * 1024,
+          goroutine_count: 130,
+          cpu_limit_cores: 2,
+          memory_limit_bytes: 2 * 1024 * 1024 * 1024,
+          max_vusers: 5000,
+        },
+      ],
+    })
+    apiMock.getSystemServices.mockResolvedValue({
+      generated_at: '2026-05-18T12:00:00Z',
+      services: [
+        { id: 'generator:apexload-generator-local@10.0.0.11:9090', name: 'apexload-generator-local', kind: 'backend', status: 'connected', address: '10.0.0.11:9090', source: 'generator_inventory' },
+        { id: 'generator:apexload-generator-local@10.0.0.12:9090', name: 'apexload-generator-local', kind: 'backend', status: 'connected', address: '10.0.0.12:9090', source: 'generator_inventory' },
+      ],
+    })
+    const nowDate = new Date()
+    const nowIso = nowDate.toISOString()
+    const endIso = new Date(nowDate.getTime() + 30 * 60 * 1000).toISOString()
+    apiMock.getRunCalendar.mockResolvedValue({
+      generated_at: nowIso,
+      range: {
+        from: new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).toISOString(),
+        to: new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1).toISOString(),
+      },
+      events: [{
+        id: 'evt-multi-pod',
+        source: 'ad_hoc',
+        run_type: 'ad_hoc',
+        title: 'Multi-pod test',
+        status: 'RUNNING',
+        start_at: nowIso,
+        end_at: endIso,
+        workload: { total_vusers: 20, duration: '30m' },
+        user: { display_name: 'Op', attribution: 'started_by' },
+        topology: {
+          source: 'live',
+          generator_inventory: [
+            { target: '10.0.0.11:9090', generator_id: 'apexload-generator-local', status: 'connected', active_vusers: 10 },
+            { target: '10.0.0.12:9090', generator_id: 'apexload-generator-local', status: 'connected', active_vusers: 12 },
+          ],
+        },
+      }],
+      count: 1,
+    })
+    await act(async () => root.render(<MonitoringPage connectionState="connected" initialCategoryId="overview" />))
+
+    await act(async () => {
+      await clickMonitorTab('Fleet')
+    })
+    const openInventoryBtn = container.querySelector<HTMLButtonElement>('[data-card-id="generators"] button[aria-label="Open generator inventory"]')
+    expect(openInventoryBtn).not.toBeNull()
+    await act(async () => {
+      openInventoryBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(document.body.textContent).toContain('apexload-generator-local · 10.0.0.11:9090')
+    expect(document.body.textContent).toContain('apexload-generator-local · 10.0.0.12:9090')
+
+    const closeBtn = Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Close')
+    await act(async () => {
+      closeBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    await act(async () => {
+      await clickMonitorTab('Schedules')
+    })
+    const calBtn = Array.from(container.querySelectorAll('[data-card-id="run-calendar"] button')).find(btn => btn.textContent?.includes('Multi-pod test'))
+    await act(async () => {
+      calBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('apexload-generator-local (10.0.0.11:9090)')
+    expect(container.textContent).toContain('apexload-generator-local (10.0.0.12:9090)')
+
+    await act(async () => {
+      await clickMonitorTab('Overview')
+    })
+    const readinessCard = container.querySelector('[data-card-id="production-readiness"]')
+    expect(readinessCard?.textContent).toContain('apexload-generator-local · 10.0.0.11:9090')
+    expect(readinessCard?.textContent).toContain('apexload-generator-local · 10.0.0.12:9090')
+  })
+
+  it('propagates active category currentHash and hashchange updates into returnTo links across cards', async () => {
+    capacityApiMock.listTimeslots.mockResolvedValue({
+      timeslots: [{
+        id: 'slot-1',
+        project_id: 'project-1',
+        start_at: '2026-06-01T10:00:00Z',
+        end_at: '2026-06-01T11:00:00Z',
+        timezone: 'UTC',
+        approval_state: 'approved',
+        requested_capacity: { pool_id: 'pool-west', generators: 2, vusers: 500 },
+      }],
+      count: 1,
+    })
+    fleetApiMock.listFleetPools.mockResolvedValue({
+      fleet_pools: [{ id: 'pool-west', name: 'West Pool', cloud_provider: 'azure', status: 'active' }],
+      count: 1,
+    })
+    clustersApiMock.listClusters.mockResolvedValue({
+      clusters: [{ id: 'cluster-1', name: 'AKS West', kind: 'aks', last_check_status: 'ok' }],
+      count: 1,
+    })
+    apiMock.getSystemInventory.mockResolvedValue({
+      execution_mode: 'local',
+      controller: { id: 'c1', status: 'healthy', address: ':8080', version: 'dev', execution_mode: 'local' },
+      generators: [],
+    })
+    window.location.hash = '#/monitoring?projectId=project-1'
+    await act(async () => root.render(<MonitoringPage connectionState="connected" canManageSystem canManageProjects />))
+    const thresholdsLink = container.querySelector<HTMLAnchorElement>('[data-card-id="threshold-alerts"] a[href*="setting=thresholds"]')
+    expect(thresholdsLink?.getAttribute('href')).toContain('returnTo=%23%2Fmonitoring%3FprojectId%3Dproject-1')
+
+    await clickMonitorTab('Telemetry')
+
+    const captureLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('.monitor-context-actions a')).find(a => a.textContent?.includes('Elastic capture settings'))
+    expect(captureLink?.getAttribute('href')).toContain('returnTo=%23%2Fmonitoring%3Fcategory%3Dtelemetry%26projectId%3Dproject-1')
+
+    const evidenceLink = container.querySelector<HTMLAnchorElement>('[data-card-id="target-evidence"] a')
+    expect(evidenceLink?.getAttribute('href')).toContain('returnTo=%23%2Fmonitoring%3Fcategory%3Dtelemetry%26projectId%3Dproject-1')
+
+    const elkLink = container.querySelector<HTMLAnchorElement>('[data-card-id="elk-connections"] a[href*="setting=elk-capture"]')
+    const dynatraceLink = container.querySelector<HTMLAnchorElement>('[data-card-id="dynatrace-connections"] a[href*="setting=dynatrace-capture"]')
+    expect(elkLink?.getAttribute('href')).toContain('returnTo=%23%2Fmonitoring%3Fcategory%3Dtelemetry%26projectId%3Dproject-1')
+    expect(dynatraceLink?.getAttribute('href')).toContain('returnTo=%23%2Fmonitoring%3Fcategory%3Dtelemetry%26projectId%3Dproject-1')
+
+    const promCard = container.querySelector('[data-card-id="prometheus-test-connections"]')
+    const promManageLink = promCard?.querySelector<HTMLAnchorElement>('a')
+    expect(promManageLink?.textContent).toContain('Manage Prometheus test monitoring connections')
+    expect(promManageLink?.getAttribute('href')).toContain('returnTo=%23%2Fmonitoring%3Fcategory%3Dtelemetry%26projectId%3Dproject-1')
+
+    await clickMonitorTab('Fleet')
+    const fleetCloudLink = container.querySelector<HTMLAnchorElement>('[data-card-id="generators"] a[href*="setting=cloud"]')
+    const fleetClusterLink = container.querySelector<HTMLAnchorElement>('[data-card-id="generators"] a[href*="setting=clusters"]')
+    const fleetPoolLink = container.querySelector<HTMLAnchorElement>('[data-card-id="generators"] a[href*="setting=pools"]')
+    const fleetAuditLink = container.querySelector<HTMLAnchorElement>('[data-card-id="fleet-audit"] a[href*="setting=audit"]')
+    expect(fleetCloudLink?.getAttribute('href')).toContain('returnTo=%23%2Ffleet%3FprojectId%3Dproject-1')
+    expect(fleetClusterLink?.getAttribute('href')).toContain('returnTo=%23%2Ffleet%3FprojectId%3Dproject-1')
+    expect(fleetPoolLink?.getAttribute('href')).toContain('returnTo=%23%2Ffleet%3FprojectId%3Dproject-1')
+    expect(fleetAuditLink?.getAttribute('href')).toContain('returnTo=%23%2Ffleet%3FprojectId%3Dproject-1')
+
+    await clickMonitorTab('Telemetry')
+    await act(async () => {
+      window.location.hash = '#/monitoring?projectId=project-1&applicationId=app-9'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    const updatedEvidenceLink = container.querySelector<HTMLAnchorElement>('[data-card-id="target-evidence"] a')
+    expect(updatedEvidenceLink?.getAttribute('href')).toContain('applicationId%3Dapp-9')
+
+    await clickMonitorTab('Schedules')
+    const scheduleDefaultsLink = container.querySelector<HTMLAnchorElement>('nav[aria-label="Schedule configuration"] a[href*="setting=scheduling"]')
+    const allocationsLink = container.querySelector<HTMLAnchorElement>('nav[aria-label="Schedule configuration"] a[href*="setting=allocations"]')
+    const slotPoolLink = container.querySelector<HTMLAnchorElement>('.pp-list a[href*="setting=pools"]')
+    expect(scheduleDefaultsLink?.getAttribute('href')).toContain('returnTo=%23%2Fschedules%3FprojectId%3Dproject-1%26applicationId%3Dapp-9')
+    expect(allocationsLink?.getAttribute('href')).toContain('returnTo=%23%2Fschedules%3FprojectId%3Dproject-1%26applicationId%3Dapp-9')
+    expect(slotPoolLink?.getAttribute('href')).toContain('resourceId=pool-west')
+    expect(slotPoolLink?.getAttribute('href')).toContain('returnTo=%23%2Fschedules%3FprojectId%3Dproject-1%26applicationId%3Dapp-9')
+  })
+
+  it('cancels prior project sweep on switch and p1->p2->p1 bounce while preserving distinct queued categories', async () => {
+    window.sessionStorage.setItem('apexload.monitoring.calendar.project-2', JSON.stringify({ view: 'month', filter: 'all', anchor: new Date().toISOString(), showQueued: true }))
+    let resolveProjectAHealth: ((value: Awaited<ReturnType<typeof apiMock.getHealth>>) => void) | undefined
+    apiMock.getHealth.mockImplementationOnce(() => new Promise(resolve => { resolveProjectAHealth = resolve }))
+
+    await act(async () => root.render(<MonitoringPage connectionState="connected" initialCategoryId="overview" />))
+    expect(apiMock.getHealth).toHaveBeenCalledTimes(1)
+    expect(apiMock.getFleetAlerts).not.toHaveBeenCalled()
+
+    // Switch p1 -> p2 with a different saved calendar view (queues schedules alongside overview),
+    // then immediately bounce p2 -> p1 before p1's original health request resolves.
+    projectMockState.activeProjectId = 'project-2'
+    apiMock.getHealth.mockResolvedValue({
+      status: 'ok',
+      version: '1.2.3',
+      display_version: 'v1.2.3',
+      build_time: '2026-06-04T14:00:00Z',
+      ws_clients: 2,
+      test_count: 1,
+    })
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" initialCategoryId="overview" />)
+      await Promise.resolve()
+    })
+
+    // Confirm project-2 triggers both overview (health) and schedules without losing overview when calendarRange changes.
+    projectMockState.activeProjectId = 'project-1'
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" initialCategoryId="overview" />)
+      await Promise.resolve()
+    })
+
+    await act(async () => {
+      resolveProjectAHealth?.({ status: 'ok', version: '1.2.3', display_version: 'v1.2.3', build_time: '2026-06-04T14:00:00Z', ws_clients: 2, test_count: 1 })
+      await flushAsyncWork()
+      await flushAsyncWork()
+    })
+
+    // Latest active project (project-1) completes all categories without dropping overview despite bounce.
+    expect(apiMock.getHealth.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(apiMock.getFleetCapacity).toHaveBeenCalledWith({ project_id: 'project-1' })
+    expect(apiMock.getFleetAlerts).toHaveBeenCalled()
+  })
+
+  it('skips redundant fetch within 2000ms on tab switch, refreshes when stale, and refreshes alerts on Alerts ack', async () => {
+    vi.useFakeTimers()
+    try {
+      const initialAlert = { id: 'alert-1', type: 'drain_state', target: 'gen-a', severity: 'warning', summary: 'gen-a draining' }
+      apiMock.getFleetAlerts.mockResolvedValue({ count: 1, unacknowledged_count: 1, alerts: [initialAlert] })
+      apiMock.ackFleetAlert.mockResolvedValue({ ...initialAlert, acknowledged: true })
+      apiMock.getSystemInventory.mockResolvedValue({
+        execution_mode: 'distributed',
+        controller: { id: 'c1', status: 'healthy', address: ':8080', version: 'dev', execution_mode: 'distributed' },
+        generators: [],
+      })
+
+      await act(async () => {
+        root.render(<MonitoringPage connectionState="connected" canManageSystem initialCategoryId="overview" />)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      apiMock.getAPMIntegrationProfiles.mockClear()
+
+      // Within 2000ms cache window -> switching to Telemetry does NOT trigger redundant fetch.
+      const telemetryTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent === 'Telemetry')
+      await act(async () => {
+        telemetryTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await Promise.resolve()
+      })
+      expect(apiMock.getAPMIntegrationProfiles).not.toHaveBeenCalled()
+
+      // Switch back, advance past 2000ms staleness window -> switching to Telemetry refreshes immediately.
+      const overviewTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent === 'Overview')
+      await act(async () => {
+        overviewTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await vi.advanceTimersByTimeAsync(2500)
+      })
+      apiMock.getAPMIntegrationProfiles.mockClear()
+      await act(async () => {
+        telemetryTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await Promise.resolve()
+      })
+      expect(apiMock.getAPMIntegrationProfiles).toHaveBeenCalledTimes(1)
+
+      // Ack from Alerts refreshes alerts (readiness + services + fleetAlerts), not Fleet-only capacity.
+      const alertsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Alerts'))
+      await act(async () => {
+        alertsTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      apiMock.getFleetCapacity.mockClear()
+      apiMock.getSystemReadiness.mockClear()
+      const ackBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Ack')
+      await act(async () => {
+        ackBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(apiMock.getSystemReadiness).toHaveBeenCalledTimes(1)
+      expect(apiMock.getFleetCapacity).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('integrates MonitoringRightRail card help buttons, Configured jump/highlight, hidden scheduleHealth summary, and Schedules Details tab', async () => {
+    apiMock.getScheduleHealth.mockResolvedValue({
+      total: 4,
+      enabled: 3,
+      due: 1,
+      blocked: 0,
+      failed: 0,
+      pending_approval: 1,
+      is_leader: true,
+    })
+    const nowDate = new Date()
+    const nowIso = nowDate.toISOString()
+    const endIso = new Date(nowDate.getTime() + 30 * 60 * 1000).toISOString()
+    apiMock.getRunCalendar.mockResolvedValue({
+      generated_at: nowIso,
+      range: {
+        from: new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).toISOString(),
+        to: new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1).toISOString(),
+      },
+      events: [{
+        id: 'evt-rail',
+        source: 'ad_hoc',
+        run_type: 'ad_hoc',
+        title: 'Rail Sync Load Run',
+        status: 'RUNNING',
+        start_at: nowIso,
+        end_at: endIso,
+        test_id: 'test-rail',
+        workload: { total_vusers: 400, duration: '30m' },
+        user: { display_name: 'Operator', attribution: 'started_by' },
+        topology: { source: 'live', generator_inventory: [] },
+      }],
+      count: 1,
+    })
+
+    await act(async () => root.render(<MonitoringPage connectionState="connected" canManageSystem initialCategoryId="overview" />))
+
+    const rail = container.querySelector('[data-testid="monitoring-right-rail"]')
+    expect(rail).not.toBeNull()
+    expect(container.querySelector('[data-testid="monitoring-category-help"]')?.textContent).toContain('Overview')
+
+    // Card header ? button opens Help focused on that card
+    const readinessHelpBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Explain Readiness & Services"]')
+    await act(async () => {
+      readinessHelpBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('Readiness & Services')
+
+    // Switching to Configured shows hidden scheduleHealth metrics & allows cross-category jump + highlight
+    const configuredTab = Array.from(rail!.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(b => b.textContent?.startsWith('Configured'))
+    await act(async () => {
+      configuredTab?.click()
+    })
+    const configuredPanel = container.querySelector('[data-testid="monitoring-configured-panel"]')
+    expect(configuredPanel?.textContent).toContain('Schedules enabled')
+    expect(configuredPanel?.textContent).toContain('3 enabled / 4 total')
+
+    const jumpCollectorsBtn = Array.from(configuredPanel!.querySelectorAll<HTMLButtonElement>('.settings-configured-jump')).find(b => b.textContent === 'Monitoring Collectors')
+    await act(async () => {
+      jumpCollectorsBtn?.click()
+    })
+    expect(visibleMonitorCardIds()).toContain('collectors')
+    expect(container.querySelector('[data-card-id="collectors"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+
+    // Schedules Details tab renders when a calendar event is selected while keeping visibleMonitorCardIds unchanged
+    await clickMonitorTab('Schedules')
+    expect(visibleMonitorCardIds()).toEqual(['run-calendar'])
+    const calBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-card-id="run-calendar"] button')).find(btn => btn.textContent?.includes('Rail Sync Load Run'))
+    await act(async () => {
+      calBtn?.click()
+    })
+    expect(container.querySelector('[data-testid="monitoring-calendar-event-details"]')?.textContent).toContain('Rail Sync Load Run')
+  })
+
+  it('aborts Configured jump cleanly when NavigationGuard declines, wires target-evidence help/highlight, focuses card inputs, and preserves platformEvidence across project switches', async () => {
+    await act(async () => {
+      root.render(
+        <NavigationGuardRunnerContext.Provider value={{
+          hasDirtyGuard: () => true,
+          markClean: () => undefined,
+          runGuarded: () => false,
+        }}>
+          <MonitoringPage connectionState="connected" canManageSystem initialCategoryId="overview" />
+        </NavigationGuardRunnerContext.Provider>,
+      )
+    })
+
+    const rail = container.querySelector('[data-testid="monitoring-right-rail"]')!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(b => b.textContent?.startsWith('Configured'))
+    await act(async () => {
+      configuredTab?.click()
+    })
+    const jumpCollectorsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-configured-jump')).find(b => b.textContent === 'Monitoring Collectors')
+    await act(async () => {
+      jumpCollectorsBtn?.click()
+    })
+    // NavigationGuard declined: stays on overview and does not mutate help target
+    expect(visibleMonitorCardIds()).toEqual(['production-readiness', 'system-health', 'threshold-alerts', 'parquet-analysis'])
+    expect(container.querySelector('[data-card-id="collectors"]')).toBeNull()
+
+    // Re-render on Telemetry without guard to verify target-evidence help button, field-focus selection, and project-switch preservation
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem initialCategoryId="telemetry" />)
+    })
+
+    const evidenceHelpBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Explain Datasource evidence"]')
+    expect(evidenceHelpBtn).not.toBeNull()
+    await act(async () => {
+      evidenceHelpBtn?.click()
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('Platform Prometheus Evidence')
+
+    // Clicking "Show category guide" clears card selection, then focusing an input inside [data-card-id="target-evidence"] re-selects it via useSettingFieldSelection
+    const showCategoryBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="monitoring-right-rail"] button')).find(b => b.textContent === 'Show category guide')
+    await act(async () => {
+      showCategoryBtn?.click()
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')).toBeNull()
+    expect(container.querySelector('[data-testid="monitoring-category-help"]')?.textContent).toContain('Telemetry')
+
+    const promCardControl = container.querySelector<HTMLElement>('[data-card-id="target-evidence"] select')
+    expect(promCardControl).not.toBeNull()
+    await act(async () => {
+      promCardControl?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('Platform Prometheus Evidence')
+
+    // Controlled Configured jump navigates without calling requestMonitoringTabFocus, whereas tab click requests tab focus
+    takeMonitoringTabFocus()
+    const onCategoryChange = vi.fn()
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem activeCategoryId="overview" onCategoryChange={onCategoryChange} />)
+    })
+    const controlledConfiguredTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="monitoring-right-rail"] [role="tab"]')).find(b => b.textContent?.startsWith('Configured'))
+    await act(async () => {
+      controlledConfiguredTab?.click()
+    })
+    const jumpEvidenceControlled = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-configured-jump')).find(b => b.textContent === 'Platform metrics feed')
+    await act(async () => {
+      jumpEvidenceControlled?.click()
+    })
+    expect(onCategoryChange).toHaveBeenCalledWith('telemetry')
+    expect(takeMonitoringTabFocus()).toBeNull()
+
+    await clickMonitorTab('Telemetry')
+    expect(takeMonitoringTabFocus()).toBe('telemetry')
+
+    // Jump from Overview to Platform metrics feed -> highlights target-evidence
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem />)
+    })
+    await clickMonitorTab('Overview')
+    expect(container.querySelector('[data-card-id="target-evidence"]')).toBeNull()
+    const overviewConfiguredTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="monitoring-right-rail"] [role="tab"]')).find(b => b.textContent?.startsWith('Configured'))
+    await act(async () => {
+      overviewConfiguredTab?.click()
+    })
+    const jumpEvidenceBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-configured-jump')).find(b => b.textContent === 'Platform metrics feed')
+    await act(async () => {
+      jumpEvidenceBtn?.click()
+    })
+    expect(container.querySelector('[data-card-id="target-evidence"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+  })
+
+  it('resets unmounted SLA incidentStatus while preserving platformEvidence across project switches', async () => {
+    vi.mocked(request).mockImplementation(async url => {
+      if (url.includes('/monitoring/threshold-incidents') && url.includes('project_id=project-1')) {
+        return {
+          incidents: [],
+          limit: 50,
+          offset: 0,
+          global_policy_count: 1,
+          last_evaluated_at: new Date().toISOString(),
+          generated_at: new Date().toISOString(),
+          active_count: 2,
+          unacknowledged_count: 2,
+          danger_count: 1,
+        }
+      }
+      return { graphs: [], enabled: false, configured: false, incidents: [], limit: 50, offset: 0, global_policy_count: 0, last_evaluated_at: null, generated_at: new Date().toISOString(), active_count: 0, unacknowledged_count: 0, danger_count: 0 }
+    })
+
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem initialCategoryId="overview" />)
+    })
+    const configuredTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="monitoring-right-rail"] [role="tab"]')).find(b => b.textContent?.startsWith('Configured'))
+    await act(async () => {
+      configuredTab?.click()
+    })
+    expect(container.querySelector('[data-testid="monitoring-configured-panel"]')?.textContent).toContain('2 active breaches')
+
+    // Switch to Telemetry (unmounts ThresholdIncidentPanel, mounts MonitoringEvidenceCard)
+    await clickMonitorTab('Telemetry')
+    const evidenceEntryTextBefore = container.querySelector('[data-testid="monitoring-configured-panel"]')?.textContent ?? ''
+    expect(evidenceEntryTextBefore).toContain('Platform metrics feed')
+    expect(evidenceEntryTextBefore).not.toContain('Open Telemetry to query')
+
+    // Switch project while ThresholdIncidentPanel is unmounted: SLA breach resets, platformEvidence stays loaded
+    projectMockState.activeProjectId = 'project-2'
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem initialCategoryId="overview" />)
+    })
+    const panelAfterSwitch = container.querySelector('[data-testid="monitoring-configured-panel"]')?.textContent ?? ''
+    expect(panelAfterSwitch).not.toContain('Open Telemetry to query')
+    expect(panelAfterSwitch).not.toContain('2 active breaches')
+    expect(panelAfterSwitch).toContain('Checking coverage')
+  })
+
+  it('clears in-flight loading childSummaries entries instead of leaving Configured stuck on Loading… when switching categories early', async () => {
+    capacityApiMock.listTimeslots.mockImplementation(() => new Promise(() => undefined))
+
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem initialCategoryId="schedules" />)
+    })
+    const configuredTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="monitoring-right-rail"] [role="tab"]'))
+      .find(b => b.textContent?.startsWith('Configured'))
+    await act(async () => {
+      configuredTab?.click()
+    })
+    expect(container.querySelector('[data-monitoring-entry="sched-timeslots"]')?.textContent).toContain('Loading…')
+
+    // Leaving Schedules while listTimeslots is still pending clears the aborted loading state cleanly
+    await clickMonitorTab('Overview')
+    expect(container.querySelector('[data-monitoring-entry="sched-timeslots"]')?.textContent).toContain('Inspect calendar card')
+    expect(container.querySelector('[data-monitoring-entry="sched-timeslots"]')?.textContent).not.toContain('Loading…')
+
+    // Leaving Telemetry while globalObservers === 'loading' clears aborted child loading and reflects settled globalObservers
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem globalObservers="loading" initialCategoryId="schedules" />)
+    })
+    await clickMonitorTab('Telemetry')
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('Checking…')
+    await clickMonitorTab('Overview')
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('Checking…')
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem globalObservers="allowed" initialCategoryId="overview" />)
+    })
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('Open Telemetry to query')
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).not.toContain('Checking…')
+
+    // Leaving Telemetry while run-monitor-sources capabilities/fetch is pending clears Checking… cleanly
+    vi.mocked(request).mockImplementation(async url => {
+      if (url.includes('/analysis/capabilities')) return new Promise(() => undefined)
+      return { graphs: [], enabled: false, configured: false, incidents: [], limit: 50, offset: 0, global_policy_count: 0, last_evaluated_at: null, generated_at: new Date().toISOString(), active_count: 0, unacknowledged_count: 0, danger_count: 0 }
+    })
+    await clickMonitorTab('Telemetry')
+    expect(container.querySelector('[data-monitoring-entry="tel-sources"]')?.textContent).toContain('Checking…')
+    await clickMonitorTab('Overview')
+    expect(container.querySelector('[data-monitoring-entry="tel-sources"]')?.textContent).toContain('Inspect card')
+    expect(container.querySelector('[data-monitoring-entry="tel-sources"]')?.textContent).not.toContain('Checking…')
+
+    // Jumping to Overall advisory state highlights System advisories banner, not production-readiness
+    const jumpAdvisories = container.querySelector<HTMLButtonElement>('[data-monitoring-entry="alerts-overall"] .settings-configured-jump')
+    await act(async () => {
+      jumpAdvisories?.click()
+    })
+    expect(container.querySelector('[data-card-id="monitoring.advisories"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+    expect(container.querySelector('[data-card-id="production-readiness"]')?.classList.contains('monitor-card-highlighted')).toBe(false)
+    const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="monitoring-right-rail"] [role="tab"]'))
+      .find(b => b.textContent === 'Help')
+    await act(async () => {
+      helpTab?.click()
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('System Advisories Summary')
+
+    // Focusing explicit Refresh button selects Manual Refresh without attaching Control Plane chip,
+    // while focusing nested action buttons/links inside [data-monitor-help="monitoring.timeslots"] does not clobber active card help.
+    const refreshBtn = container.querySelector<HTMLButtonElement>('[data-monitor-help="monitoring.refresh"]')
+    await act(async () => {
+      refreshBtn?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('Manual Refresh')
+    expect(container.querySelector('.settings-companion-badges')?.textContent).toBe('Active monitoring category')
+
+    await clickMonitorTab('Schedules')
+    const runCalHelp = container.querySelector<HTMLButtonElement>('button[aria-label="Explain Run Calendar"]')
+    await act(async () => {
+      runCalHelp?.click()
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('Run Calendar')
+    const timeslotsAction = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-monitor-help="monitoring.timeslots"] button')).find(b => b.textContent === 'New booking')
+    await act(async () => {
+      timeslotsAction?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('Run Calendar')
+  })
+
+  it('clears fleet-config when canManageSystem drops and syncs tel-evidence across live globalObservers changes', async () => {
+    clustersApiMock.listClusters.mockResolvedValue({
+      clusters: [{ id: 'c1', name: 'k8s-prod', kind: 'eks', last_check_status: 'healthy' }],
+      total: 1,
+    })
+    fleetApiMock.listFleetPools.mockResolvedValue({
+      fleet_pools: [{ id: 'p1', name: 'default-pool', cloud_provider: 'kubernetes', status: 'active' }],
+      count: 1,
+    })
+
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem globalObservers="allowed" initialCategoryId="fleet" />)
+    })
+    const configuredTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="monitoring-right-rail"] [role="tab"]'))
+      .find(b => b.textContent?.startsWith('Configured'))
+    await act(async () => {
+      configuredTab?.click()
+    })
+    expect(container.querySelector('[data-monitoring-entry="fleet-config"]')?.textContent).toContain('1 clusters · 1 pools')
+
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem={false} globalObservers="allowed" initialCategoryId="fleet" />)
+    })
+    expect(container.querySelector('[data-monitoring-entry="fleet-config"]')).toBeNull()
+
+    await clickMonitorTab('Telemetry')
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem globalObservers="allowed" initialCategoryId="telemetry" />)
+    })
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('0 series')
+
+    await clickMonitorTab('Overview')
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('0 series')
+
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem globalObservers="denied" initialCategoryId="overview" />)
+    })
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('Observer permission required')
+
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem globalObservers="allowed" initialCategoryId="overview" />)
+    })
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('Open Telemetry to query')
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).not.toContain('0 series')
+  })
+
+  it('disambiguates Restart Pod and configured pool/cluster aria-labels across duplicate names and shared pod names', async () => {
+    apiMock.getSystemInventory.mockResolvedValue({
+      execution_mode: 'distributed',
+      controller: { id: 'controller-1', status: 'healthy', address: ':8080', version: 'dev', execution_mode: 'distributed' },
+      generators: [
+        generatorInventoryFixture({ generator_id: 'dup-gen', pod_name: 'dup-gen', target: '10.0.0.11:9090' }),
+        generatorInventoryFixture({ generator_id: 'dup-gen', pod_name: 'dup-gen', target: '10.0.0.12:9090' }),
+        generatorInventoryFixture({ generator_id: 'gen-a', pod_name: 'worker-pod', target: '10.0.0.21:9090' }),
+        generatorInventoryFixture({ generator_id: 'gen-a', pod_name: 'worker-pod', target: '10.0.0.22:9090' }),
+      ],
+    })
+    clustersApiMock.listClusters.mockResolvedValue({
+      clusters: [
+        { id: 'c1', name: 'shared-cluster', kind: 'kubeconfig', last_check_status: '' },
+        { id: 'c2', name: 'shared-cluster', kind: 'aks', last_check_status: '' },
+      ],
+      total: 2,
+    })
+    fleetApiMock.listFleetPools.mockResolvedValue({
+      fleet_pools: [
+        { id: 'p1', name: 'default', cloud_provider: 'azure', region: 'us-east', status: 'active' },
+        { id: 'p2', name: 'default', cloud_provider: 'azure', region: 'us-west', status: 'active' },
+      ],
+      count: 2,
+    })
+
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" telemetryDiagnostics={[]} canManageSystem activeCategoryId="fleet" />)
+    })
+    await flushAsyncWork()
+    await openGeneratorInventoryModal()
+
+    const restartLabels = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .filter(b => b.textContent === 'Restart Pod')
+      .map(b => b.getAttribute('aria-label') || '')
+    expect(restartLabels).toEqual([
+      'Restart pod dup-gen (10.0.0.11:9090)',
+      'Restart pod dup-gen (10.0.0.12:9090)',
+      'Restart pod gen-a (worker-pod) (10.0.0.21:9090)',
+      'Restart pod gen-a (worker-pod) (10.0.0.22:9090)',
+    ])
+
+    // Re-mount in local mode (zero generators) to verify duplicate configured cluster/pool Open link labels
+    act(() => {
+      root.unmount()
+      root = createRoot(container)
+    })
+    apiMock.getSystemInventory.mockResolvedValue({
+      execution_mode: 'local',
+      controller: { id: 'controller-1', status: 'healthy', address: ':8080', version: 'dev', execution_mode: 'local' },
+      generators: [],
+    })
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" telemetryDiagnostics={[]} canManageSystem activeCategoryId="fleet" />)
+    })
+    await flushAsyncWork()
+    const configured = container.querySelector('[aria-label="Configured clusters and pools"]')
+    const linkLabels = Array.from(configured?.querySelectorAll('a') ?? []).map(a => a.getAttribute('aria-label') || '')
+    expect(linkLabels).toEqual([
+      'Open cluster shared-cluster (c1) in Settings',
+      'Open cluster shared-cluster (c2) in Settings',
+      'Open pool default (us-east) in Settings',
+      'Open pool default (us-west) in Settings',
+    ])
   })
 })

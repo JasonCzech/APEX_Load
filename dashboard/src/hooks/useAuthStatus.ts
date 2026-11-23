@@ -31,6 +31,7 @@ export function useAuthStatus(): AuthStatusState {
     // Checks can overlap (a scheduled recheck and a refresh after signing in
     // again); only the latest may apply, or a stale "signed out" answer wins.
     let latestLoad = 0
+    let entraExpiresAt: string | undefined
 
     const scheduleRecheck = (auth: DashboardAuthStatus) => {
       if (
@@ -77,9 +78,15 @@ export function useAuthStatus(): AuthStatusState {
 
       const load = ++latestLoad
       try {
-        const auth = await getAuthStatus()
+        let auth = await getAuthStatus()
         if (!active || load !== latestLoad) {
           return
+        }
+        if (auth.provider !== 'entra' || auth.authenticated) {
+          entraExpiresAt = auth.provider === 'entra' ? auth.session_expires_at : undefined
+        } else if (auth.session_status === 'missing' && Date.parse(entraExpiresAt ?? '') <= Date.now()) {
+          // The browser can discard its cookie before the controller can report expiry.
+          auth = { ...auth, session_status: 'expired', session_expires_at: entraExpiresAt }
         }
         setState({ status: 'ready', auth })
         scheduleRecheck(auth)

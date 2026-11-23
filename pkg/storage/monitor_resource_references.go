@@ -9,7 +9,8 @@ import (
 // Checking both sides of the handoff prevents deleting a resource between the
 // prepared authorization and its immutable active job.
 func monitorResourceInUseTx(tx *storeTx, project, source, connection string) (bool, error) {
-	rows, err := tx.Query(`SELECT 'job',payload FROM run_monitor_jobs WHERE project_id=? AND state IN ('collecting','reconciling') UNION ALL SELECT 'preparation',p.payload FROM preparations p JOIN tests t ON t.id=p.test_id AND t.project_id=p.project_id WHERE p.project_id=? AND (p.state IN ('preparing','ready') OR (p.state='consumed' AND t.status IN ('INITIALIZING','RUNNING','PAUSED','STOPPING') AND NOT EXISTS (SELECT 1 FROM run_monitor_jobs j WHERE j.project_id=p.project_id AND j.test_id=p.test_id)))`, project, project)
+	rows, err := tx.Query(`SELECT 'job',payload FROM run_monitor_jobs WHERE project_id=? AND state IN `+monitorJobLiveIn+` UNION ALL SELECT 'preparation',p.payload FROM preparations p JOIN tests t ON t.id=p.test_id AND t.project_id=p.project_id WHERE p.project_id=? AND (p.state IN `+preparationOpenIn+` OR (p.state='consumed' AND t.status IN `+monitorReferenceRunStatusIn+` AND NOT EXISTS (SELECT 1 FROM run_monitor_jobs j WHERE j.project_id=p.project_id AND j.test_id=p.test_id)))`,
+		joinArgs([]any{project}, monitorJobLiveArgs, []any{project}, preparationOpenArgs, monitorReferenceRunStatusArgs)...)
 	if err != nil {
 		return false, err
 	}

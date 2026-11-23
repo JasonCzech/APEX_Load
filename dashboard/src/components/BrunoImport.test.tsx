@@ -3059,4 +3059,321 @@ describe('BrunoImport in the desktop app', () => {
     })
     await vi.waitFor(() => expect(heading.closest('section')?.querySelector('[role="alert"]')?.textContent).toContain('Nothing to import was found there'))
   })
+
+  it('accepts HTML5 dropped Bruno collection files in web mode', async () => {
+    delete (window as DesktopWindow).go
+    delete (window as DesktopWindow).runtime
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" />)
+      await Promise.resolve()
+    })
+    const card = container.querySelector<HTMLElement>('section.bruno-card')!
+    const bruFile = new File(['meta { name: get-order }'], 'get-order.bru', { type: 'text/plain' })
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(dropEvent, 'dataTransfer', { value: { files: [bruFile], items: [] } })
+    await act(async () => {
+      card.dispatchEvent(dropEvent)
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(container.querySelector('.bruno-stat')?.textContent).toContain('1 file'))
+    expect(container.textContent).toContain('get-order.bru')
+  })
+
+  it('ignores non-Node relatedTarget values on source card dragleave', async () => {
+    delete (window as DesktopWindow).go
+    delete (window as DesktopWindow).runtime
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" />)
+      await Promise.resolve()
+    })
+    const card = container.querySelector<HTMLElement>('section.bruno-card')!
+    const leaveEvent = new MouseEvent('dragleave', { bubbles: true })
+    Object.defineProperty(leaveEvent, 'relatedTarget', { value: new EventTarget() })
+    await act(async () => {
+      card.dispatchEvent(leaveEvent)
+    })
+    expect(card.className).not.toContain('drag-over')
+  })
+
+  it('clears the ingest overlay when Clear supersedes an in-flight HTML5 drop read', async () => {
+    delete (window as DesktopWindow).go
+    delete (window as DesktopWindow).runtime
+    const seededFile = new File(['meta { name: seed }'], 'seed.bru', { type: 'text/plain' })
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={[seededFile]} />)
+      await Promise.resolve()
+    })
+    const card = container.querySelector<HTMLElement>('section.bruno-card')!
+    const entryDeferred: { resolve?: (entries: unknown[]) => void } = {}
+    const pendingDirEntry = {
+      isDirectory: true,
+      isFile: false,
+      name: 'slow-collection',
+      createReader: () => ({
+        readEntries: (onSuccess: (entries: unknown[]) => void) => {
+          if (!entryDeferred.resolve) {
+            entryDeferred.resolve = onSuccess
+          } else {
+            onSuccess([])
+          }
+        },
+      }),
+    }
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        files: [],
+        items: [{ kind: 'file', webkitGetAsEntry: () => pendingDirEntry }],
+      },
+    })
+    await act(async () => {
+      card.dispatchEvent(dropEvent)
+    })
+    expect(container.querySelector('.drop-ingest-overlay')?.textContent).toContain('Reading')
+
+    const clearBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Clear')!
+    await act(async () => {
+      clearBtn.click()
+    })
+    await act(async () => {
+      entryDeferred.resolve?.([{
+        isDirectory: false,
+        isFile: true,
+        name: 'late.bru',
+        file: (cb: (f: File) => void) => cb(new File(['meta { name: late }'], 'late.bru')),
+      }])
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('.drop-ingest-overlay')?.textContent || '').not.toContain('Reading')
+    expect(container.textContent).not.toContain('late.bru')
+  })
+
+  it('clears stale sourceDropError when projectId switches or Inspect starts', async () => {
+    delete (window as DesktopWindow).go
+    delete (window as DesktopWindow).runtime
+    const validFile = new File(['meta { name: ok }'], 'ok.bru', { type: 'text/plain' })
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={[validFile]} />)
+      await Promise.resolve()
+    })
+    const card = container.querySelector<HTMLElement>('section.bruno-card')!
+    const emptyDir = {
+      isDirectory: true,
+      isFile: false,
+      name: 'empty',
+      createReader: () => ({ readEntries: (cb: (entries: unknown[]) => void) => cb([]) }),
+    }
+    const emptyDrop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(emptyDrop, 'dataTransfer', {
+      value: { files: [], items: [{ kind: 'file', webkitGetAsEntry: () => emptyDir }] },
+    })
+    await act(async () => {
+      card.dispatchEvent(emptyDrop)
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(card.querySelector('[role="alert"]')?.textContent).toContain('Nothing to import was found there'))
+
+    // Inspect clears stale sourceDropError via advanceSourceGeneration().
+    apiMock.inspectBrunoImport.mockResolvedValueOnce(nativeInspectionFixture())
+    const inspectBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Inspect & review')!
+    await act(async () => {
+      inspectBtn.click()
+      await Promise.resolve()
+    })
+    expect(card.querySelector('[role="alert"]')).toBeNull()
+
+    // Trigger sourceDropError again, then switch projectId: error clears.
+    await act(async () => {
+      card.dispatchEvent(emptyDrop)
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(card.querySelector('[role="alert"]')?.textContent).toContain('Nothing to import was found there'))
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-2" initialFiles={[validFile]} />)
+      await Promise.resolve()
+    })
+    expect(card.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('rejects Bruno bundles exceeding 64 MiB before inspecting', async () => {
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" />)
+    })
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!
+    const hugeBruno = new File(['zip'], 'huge.bruno.zip', { type: 'application/zip' })
+    Object.defineProperty(hugeBruno, 'size', { configurable: true, value: 64 * 1024 * 1024 + 1 })
+
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [hugeBruno] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('64.0 MB')
+    expect(apiMock.inspectBrunoImport).not.toHaveBeenCalled()
+  })
+
+  it('ignores OS junk and macOS Icon\\r entries in folder initialFiles and directory selections without crashing', async () => {
+    const withRelPath = (content: string, name: string, relPath: string) => {
+      const file = new File([content], name)
+      Object.defineProperty(file, 'webkitRelativePath', { configurable: true, value: relPath })
+      return file
+    }
+    const iconCr = withRelPath('icon', 'Icon\r', 'MyBruno/Icon\r')
+    const dsStore = withRelPath('meta', '.DS_Store', 'MyBruno/.DS_Store')
+    const brunoJson = withRelPath('{"name":"MyBruno","type":"collection"}', 'bruno.json', 'MyBruno/bruno.json')
+    const ordersBru = withRelPath('meta { name: Orders }', 'orders.bru', 'MyBruno/orders.bru')
+
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={[iconCr, dsStore, brunoJson, ordersBru]} />)
+    })
+
+    expect(container.textContent).toContain('2 files')
+    expect(container.textContent).toContain('MyBruno/bruno.json')
+    expect(container.textContent).toContain('MyBruno/orders.bru')
+    expect(container.textContent).not.toContain('.DS_Store')
+
+    const dirInput = container.querySelector<HTMLInputElement>('input[type="file"][webkitdirectory]')!
+    await act(async () => {
+      Object.defineProperty(dirInput, 'files', { configurable: true, value: [iconCr, dsStore] })
+      dirInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Nothing to import was found there')
+  })
+
+  it('publishes selected reviewed script to Right Rail and hands off Open in Visual Editor from DSL toolbar and review modal (R-08)', async () => {
+    const inspectFixture = nativeInspectionFixture()
+    apiMock.inspectBrunoImport.mockResolvedValueOnce(inspectFixture)
+    const onEdit = vi.fn()
+    const file = new File(['meta { name: First API }'], 'first.bru', { type: 'text/plain' })
+
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={[file]} onEdit={onEdit} />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const inspectBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.includes('Inspect & review'))!
+    await act(async () => {
+      inspectBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const dslTab = container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-dsl')!
+    await act(async () => { dslTab.click() })
+    const toolbarOpenBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Open in Visual Editor')!
+    expect(toolbarOpenBtn).toBeTruthy()
+    await act(async () => { toolbarOpenBtn.click() })
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ name: 'First API' }))
+
+    const apisToggle = container.querySelector<HTMLButtonElement>('#bruno-api-selection-toggle')!
+    await act(async () => { apisToggle.click() })
+    const detailsBtn = container.querySelector<HTMLButtonElement>('.bruno-native-table button[aria-label^="Review "]')!
+    await act(async () => { detailsBtn.click() })
+    const modalOpenBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.bruno-native-review-dialog-footer button'))
+      .find(btn => btn.textContent?.trim() === 'Open in Visual Editor')!
+    await act(async () => { modalOpenBtn.click() })
+    expect(onEdit).toHaveBeenCalledTimes(2)
+  })
+
+  it('retains dropped files and inspection review when initialFiles clears on Visual Editor handoff', async () => {
+    const inspectFixture = nativeInspectionFixture()
+    apiMock.inspectBrunoImport.mockResolvedValueOnce(inspectFixture)
+    const onEdit = vi.fn()
+    const file = new File(['meta { name: First API }'], 'first.bru', { type: 'text/plain' })
+
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={[file]} onEdit={onEdit} />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const inspectBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.includes('Inspect & review'))!
+    await act(async () => {
+      inspectBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('First API')
+
+    // Simulate ScriptsAuthoringSurface clearing authoringState.importFiles on Visual Editor transition.
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={undefined} onEdit={onEdit} />)
+      await Promise.resolve()
+    })
+    expect(container.querySelector('.bruno-setup-summary')?.textContent).toContain('2 requests')
+    expect(container.querySelector('.bruno-stat')?.textContent).toBe('1 file · 24 B')
+    const dslTab = container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-dsl')!
+    await act(async () => { dslTab.click() })
+    expect(container.textContent).toContain('Open in Visual Editor')
+
+    // Passing a new File wrapper array holding the same File objects (YAMLImportChooser switch) also keeps review.
+    await act(async () => {
+      root.render(<BrunoImport projectId="project-1" initialFiles={[file]} onEdit={onEdit} />)
+      await Promise.resolve()
+    })
+    expect(container.querySelector('.bruno-setup-summary')?.textContent).toContain('2 requests')
+    expect(container.querySelector('.bruno-stat')?.textContent).toBe('1 file · 24 B')
+  })
+
+  it('focuses the external destination select and displays ImportDestinationLabelContext when managed externally', async () => {
+    const inspectFixture = nativeInspectionFixture()
+    apiMock.inspectBrunoImport.mockResolvedValueOnce(inspectFixture)
+    const file = new File(['version: 1'], 'opencollection.yml', { type: 'application/yaml' })
+    const { ImportDestinationLabelContext } = await import('./importDestinationContext')
+
+    const rafCallbacks: FrameRequestCallback[] = []
+    const origRaf = window.requestAnimationFrame
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    }) as typeof window.requestAnimationFrame
+    try {
+      await act(async () => {
+        root.render(
+          <ImportDestinationContext.Provider
+            value={
+              <label>
+                <span>External destination</span>
+                <select aria-label="Destination folder for saved scripts" defaultValue="folder-ext">
+                  <option value="folder-ext">API / Payments</option>
+                </select>
+              </label>
+            }
+          >
+            <ImportDestinationLabelContext.Provider value="API / Payments">
+              <BrunoImport
+                initialFiles={[file]}
+                projectId="project-1"
+                folderId="folder-ext"
+                destinationFolderManagedExternally
+              />
+            </ImportDestinationLabelContext.Provider>
+          </ImportDestinationContext.Provider>,
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const inspectBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.includes('Inspect & review'))!
+      await act(async () => {
+        inspectBtn.click()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(container.querySelector('.bruno-setup-summary')?.textContent).toContain('Destination: API / Payments')
+      const chooseDestBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Choose destination')!
+      await act(async () => {
+        chooseDestBtn.click()
+      })
+      await act(async () => {
+        rafCallbacks.forEach(cb => cb(0))
+      })
+      const externalSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Destination folder for saved scripts"]')
+      expect(document.activeElement).toBe(externalSelect)
+    } finally {
+      window.requestAnimationFrame = origRaf
+    }
+  })
 })

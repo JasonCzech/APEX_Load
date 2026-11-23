@@ -100,7 +100,7 @@ func moveSalesforceSignInToInit(entries []timelineEntry, signIn map[int]bool) (i
 	// end markers that follow, before anything else, belong to it.
 	for next := last + 1; next < len(entries) && openTransactions(open); next++ {
 		marker := entries[next].marker
-		if marker == nil || marker.Kind != MarkerTransactionEnd || open[marker.Name] == 0 {
+		if marker == nil || marker.Kind != MarkerTransactionEnd || open[marker.Name] == 0 || normalizeSection(entries[next].section) == SectionTeardown {
 			break
 		}
 		open[marker.Name]--

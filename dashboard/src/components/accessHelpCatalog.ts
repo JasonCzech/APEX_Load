@@ -158,6 +158,12 @@ export const ACCESS_VIEW_HELP: Readonly<Record<AccessView, SettingsDestinationHe
     'Create a dashboard authorization record matching an upstream identity subject and assign starting global, domain, repository, or project roles.',
     'Onboarding records permissions in APEX Load only; it does not send invitations, create passwords, or provision upstream IdP accounts.',
   ),
+  'directory-mappings': makeViewHelp(
+    'directory-mappings',
+    'Directory mappings',
+    'Map Microsoft Entra security groups and app roles to APEX Load grants.',
+    'Changes take effect on the next authorized request.',
+  ),
   accounts: makeViewHelp(
     'accounts',
     'Service accounts',

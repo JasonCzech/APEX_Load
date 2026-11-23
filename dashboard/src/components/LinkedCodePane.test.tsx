@@ -231,12 +231,34 @@ describe('LinkedCodePane', () => {
     // Gutters end 40px in; the target sits in view horizontally unless moved.
     let caret: { left: number; right: number } | null = { left: 60, right: 61 }
     const dom = { querySelector: () => ({ getBoundingClientRect: () => ({ right: 40 }) }) }
+    let syncCoordsRead = 0
+    let deferCoordsRead = false
     // The document starts 4px into the scroller, and moves up as it scrolls.
-    const view = { scrollDOM: scroller, dom, coordsAtPos: () => caret, get documentTop() { return 54 - scroller.scrollTop }, lineBlockAt: () => ({ top: 400, bottom: 420, height: 20 }) } as unknown as EditorView
+    const createMockView = (block: { top: number; bottom: number; height: number }) => ({
+      scrollDOM: scroller,
+      dom,
+      coordsAtPos: () => {
+        if (!deferCoordsRead) syncCoordsRead += 1
+        return caret
+      },
+      requestMeasure(spec: { read: (v: EditorView) => number; write?: (measure: number, v: EditorView) => void }) {
+        deferCoordsRead = true
+        try {
+          const deltaX = spec.read(this as unknown as EditorView)
+          spec.write?.(deltaX, this as unknown as EditorView)
+        } finally {
+          deferCoordsRead = false
+        }
+      },
+      get documentTop() { return 54 - scroller.scrollTop },
+      lineBlockAt: () => block,
+    } as unknown as EditorView)
+    const view = createMockView({ top: 400, bottom: 420, height: 20 })
     const range = EditorSelection.cursor(7)
 
     // Centered: the block's top (400 + the 4px content offset) less half the remaining height.
     expect(handler(view, range, { x: 'nearest', y: 'center', xMargin: 5, yMargin: 5 })).toBe(true)
+    expect(syncCoordsRead).toBe(0)
     expect(scroller.scrollTop).toBe(364)
 
     // Already visible: "nearest" leaves the pane where it is.
@@ -244,7 +266,7 @@ describe('LinkedCodePane', () => {
     expect(scroller.scrollTop).toBe(364)
 
     // A block taller than the pane aligns its top instead of centering.
-    const tall = { scrollDOM: scroller, dom, coordsAtPos: () => caret, get documentTop() { return 54 - scroller.scrollTop }, lineBlockAt: () => ({ top: 400, bottom: 700, height: 300 }) } as unknown as EditorView
+    const tall = createMockView({ top: 400, bottom: 700, height: 300 })
     handler(tall, range, { x: 'nearest', y: 'center', xMargin: 5, yMargin: 5 })
     expect(scroller.scrollTop).toBe(399)
     expect(scroller.scrollLeft).toBe(0)
@@ -257,6 +279,7 @@ describe('LinkedCodePane', () => {
     caret = { left: 400, right: 410 }
     handler(view, range, { x: 'nearest', y: 'nearest', xMargin: 5, yMargin: 5 })
     expect(scroller.scrollLeft).toBe(120)
+    expect(syncCoordsRead).toBe(0)
   })
 
   it('updates the linked highlight without scrolling when there is no active range', async () => {

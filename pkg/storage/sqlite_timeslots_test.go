@@ -18,8 +18,22 @@ func openTimeslotStore(t *testing.T) *SQLiteStore {
 	return store
 }
 
-func TestCapacityReservationApprovalCASAndRetention(t *testing.T) {
+// openReservationStore is openTimeslotStore with the projects the
+// reservation tests name: a reservation's project must exist.
+func openReservationStore(t *testing.T) *SQLiteStore {
+	t.Helper()
 	store := openTimeslotStore(t)
+	now := time.Now().UTC()
+	for _, id := range []string{"p", "proj-a", "proj-b"} {
+		if err := store.SaveProject(&Project{ID: id, Name: id, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatalf("SaveProject(%s): %v", id, err)
+		}
+	}
+	return store
+}
+
+func TestCapacityReservationApprovalCASAndRetention(t *testing.T) {
+	store := openReservationStore(t)
 	now := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
 	cutoff := now.Add(-7 * 24 * time.Hour)
 
@@ -139,7 +153,7 @@ func TestCapacityReservationRetentionPreservesNonterminalBindings(t *testing.T) 
 }
 
 func TestCapacityReservationRoundTrip(t *testing.T) {
-	store := openTimeslotStore(t)
+	store := openReservationStore(t)
 	gens, vus := 4, 500
 	scenario := "scenario-1"
 	res := &CapacityReservation{
@@ -180,7 +194,7 @@ func TestCapacityReservationRoundTrip(t *testing.T) {
 }
 
 func TestUpdateCapacityReservationDetailsDoesNotRewriteApprovalState(t *testing.T) {
-	store := openTimeslotStore(t)
+	store := openReservationStore(t)
 	start := time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
 	if err := store.SaveCapacityReservation(&CapacityReservation{
 		ID:            "ts-race",
@@ -216,7 +230,7 @@ func TestUpdateCapacityReservationDetailsDoesNotRewriteApprovalState(t *testing.
 }
 
 func TestCapacityReservationOverlappingApprovalsAreSerialized(t *testing.T) {
-	store := openTimeslotStore(t)
+	store := openReservationStore(t)
 	base := time.Now().UTC().Add(time.Hour)
 	units := 2
 	for _, id := range []string{"approval-a", "approval-b"} {
@@ -285,7 +299,7 @@ func TestCapacityApprovalFailsClosedOnUnknownInvalidAndOverflowingUnits(t *testi
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			store := openTimeslotStore(t)
+			store := openReservationStore(t)
 			base := time.Now().UTC().Add(time.Hour)
 			for _, reservation := range []*CapacityReservation{
 				{ID: "approved", ProjectID: "proj-a", StartAt: base, EndAt: base.Add(time.Hour), ApprovalState: "approved"},
@@ -322,7 +336,7 @@ func TestCapacityApprovalFailsClosedOnUnknownInvalidAndOverflowingUnits(t *testi
 }
 
 func TestCapacityFencedApprovalUsesDurableSettingAndApprovedSnapshot(t *testing.T) {
-	store := openTimeslotStore(t)
+	store := openReservationStore(t)
 	if err := store.SaveSetting("capacity-settings", "durable-new"); err != nil {
 		t.Fatalf("SaveSetting: %v", err)
 	}
@@ -363,7 +377,7 @@ func TestCapacityFencedApprovalUsesDurableSettingAndApprovedSnapshot(t *testing.
 }
 
 func TestCapacityFencedSettingCASRollsBackValidationFailure(t *testing.T) {
-	store := openTimeslotStore(t)
+	store := openReservationStore(t)
 	if err := store.SaveSetting("capacity-settings", "old"); err != nil {
 		t.Fatalf("SaveSetting: %v", err)
 	}
@@ -392,7 +406,7 @@ func TestCapacityFencedSettingCASRollsBackValidationFailure(t *testing.T) {
 }
 
 func TestCapacityApprovalDerivesEnvelopeFromTransactionalTarget(t *testing.T) {
-	store := openTimeslotStore(t)
+	store := openReservationStore(t)
 	base := time.Now().UTC().Add(time.Hour)
 	units := 2
 	approved := &CapacityReservation{
@@ -436,7 +450,7 @@ func TestCapacityApprovalDerivesEnvelopeFromTransactionalTarget(t *testing.T) {
 }
 
 func TestCapacityReservationRangeQueriesNormalizeNonUTCInstants(t *testing.T) {
-	store := openTimeslotStore(t)
+	store := openReservationStore(t)
 	local := time.FixedZone("UTC+2", 2*60*60)
 	start := time.Date(2026, 7, 10, 9, 0, 0, 0, local)
 	if err := store.SaveCapacityReservation(&CapacityReservation{
@@ -463,7 +477,7 @@ func TestCapacityReservationRangeQueriesNormalizeNonUTCInstants(t *testing.T) {
 }
 
 func TestCapacityReservationListTimeRangeAndBinding(t *testing.T) {
-	store := openTimeslotStore(t)
+	store := openReservationStore(t)
 	base := time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
 	for i := 0; i < 3; i++ {
 		res := &CapacityReservation{

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/convert/convertutil"
+	"github.com/jasonczech/apexload/pkg/internal/archiveingest"
 )
 
 type ImportMode string
@@ -150,6 +151,34 @@ var protocolTypeAliases = map[string]protocolProfile{
 	"jmeter":                        reviewProfile("jmeter", "JMeter", "Templates Protocol Bundle", "Import this archive with the JMeter importer, which reads the .jmx inside a ZIP or USZ directly."),
 }
 
+func archiveIsOSMetadataEntry(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || strings.HasSuffix(trimmed, "/") || strings.HasSuffix(trimmed, "\\") {
+		return true
+	}
+	return archiveingest.JunkReason(strings.ReplaceAll(trimmed, "\\", "/")) != ""
+}
+
+// archiveHasOnlyReplayLogs reports whether a non-empty archive contains only
+// log/text output (.txt/.log) and zero script, configuration, or source files.
+func archiveHasOnlyReplayLogs(files map[string]string) bool {
+	if len(files) == 0 {
+		return false
+	}
+	hasLogOrTxt := false
+	for name := range files {
+		if archiveIsOSMetadataEntry(name) {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(strings.TrimSpace(name)))
+		if ext != ".txt" && ext != ".log" {
+			return false
+		}
+		hasLogOrTxt = true
+	}
+	return hasLogOrTxt
+}
+
 func DetectProtocol(files map[string]string, projectConfig *ProjectConfig, actions []*ParsedAction) DetectedProtocol {
 	signals := make([]string, 0)
 	var metadata *protocolProfile
@@ -167,6 +196,16 @@ func DetectProtocol(files map[string]string, projectConfig *ProjectConfig, actio
 
 	selected := webHTTPProfile()
 	confidence := DetectionConfidenceLow
+	if metadata == nil && contentProfile == nil && archiveHasOnlyReplayLogs(files) {
+		selected = reviewProfile(
+			"replay_log_archive",
+			"Replay Log Archive",
+			"Foundation Entitlement",
+			"Archive contains only replay log output (.txt/.log) and no script source files; import the script project archive (.usr + Action.c, .jmx, or .har) instead.",
+		)
+		confidence = DetectionConfidenceMedium
+		signals = append(signals, "replay log output only (.txt/.log); no script source files")
+	}
 	conflicts := make([]string, 0)
 	if metadata != nil {
 		selected = *metadata

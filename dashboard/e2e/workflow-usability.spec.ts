@@ -1,3 +1,4 @@
+import path from 'node:path'
 import axe from 'axe-core'
 import { test, expect, seedScript, json, idOf, mutation, runStatus, inspectorPanel, inspectorTab, inspectorVerdict } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
@@ -341,4 +342,359 @@ test('Shared assets picks scripts by name, seeds a bound repository, and meets W
  await expect(page.locator('main').getByRole('button', { name: 'Script library', exact: true })).toBeVisible()
  await expect(page.locator('main').getByRole('button', { name: 'Shared assets', exact: true })).toHaveCount(0)
  await expect(page.getByRole('heading', { name: 'Object repositories' })).toHaveCount(0)
+})
+
+test('Scripts import and editor workflows pass WCAG AA, heading-order, label-content-name-mismatch, and 0px overflow', async ({ page, request }) => {
+  test.setTimeout(180_000)
+  await page.addInitScript({ content: axe.source })
+  const workspace = await createWorkspace(request)
+  const longLine = 'a'.repeat(5000)
+  const importedPayload = await json(await request.post('/api/v1/scripts', {
+    data: {
+      project_id: workspace.projectId,
+      application_id: workspace.applicationId,
+      release_id: workspace.releaseId,
+      script: {
+        name: 'Audit_Imported_Script',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://example.test' },
+        parameters: Array.from({ length: 6 }, (_, idx) => ({
+          name: `param_${idx}_${'long_segment_'.repeat(3)}`,
+          type: 'list',
+          default: `value_${idx}_${'k'.repeat(96)}`,
+          values: [`value_${idx}_${'k'.repeat(96)}`],
+        })),
+        actions: [
+          {
+            name: 'Submit_Order',
+            type: 'GET',
+            method: 'GET',
+            target: `/orders/{{param.param_0_${'long_segment_'.repeat(3)}}}/${'segment_'.repeat(20)}`,
+          },
+        ],
+        metadata: {
+          import: {
+            source: 'enterprise_script_archive',
+            preserved: {
+              runtime_settings_parity: [
+                {
+                  id: 'pacing-1',
+                  area: 'Pacing',
+                  concept: 'Start new iteration as soon as previous ends',
+                  status: 'native',
+                  runtime_files: ['default.cfg'],
+                },
+              ],
+              source_review: {
+                source_files: [
+                  {
+                    path: 'Action.c',
+                    language: 'c',
+                    content: `Action()\n{\n  web_url("Long", "URL=https://example.test/${longLine}", LAST);\n  return 0;\n}\n`,
+                  },
+                ],
+                mappings: [
+                  {
+                    id: 'm-1',
+                    source_file: 'Action.c',
+                    start_line: 3,
+                    function: 'web_url',
+                    target_path: 'actions[0]',
+                    target_name: 'Submit_Order',
+                    target_kind: 'action',
+                    status: 'converted',
+                    support_mode: 'native',
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  }))
+  const emptyScriptId = await seedScript(request, workspace, 'Audit_Empty_Script')
+  const kafkaScriptId = idOf(await json(await request.post('/api/v1/scripts', {
+    data: {
+      project_id: workspace.projectId,
+      application_id: workspace.applicationId,
+      release_id: workspace.releaseId,
+      script: {
+        name: 'Audit_Kafka_Script',
+        version: '1.0.0',
+        protocol: 'kafka',
+        config: { base_url: '', kafka: { mock: true, brokers: ['localhost:9092'], topic: 'orders' } },
+        actions: [{ name: 'Produce_Order', type: 'kafka_produce', target: 'orders', body: '{"id":1}' }],
+      },
+    },
+  })))
+  const browserScriptId = idOf(await json(await request.post('/api/v1/scripts', {
+    data: {
+      project_id: workspace.projectId,
+      application_id: workspace.applicationId,
+      release_id: workspace.releaseId,
+      script: {
+        name: 'Audit_Browser_Script',
+        version: '1.0.0',
+        protocol: 'browser',
+        config: { browser: { engine: 'chromium', headless: true } },
+        actions: [{ name: 'Open_Page', type: 'browser_navigate', target: 'https://example.test' }],
+      },
+    },
+  })))
+  const importedScriptId = idOf(importedPayload)
+
+  const checkSurface = async (label: string, viewports: Array<{ width: number; height: number }> = [{ width: 1440, height: 900 }]) => {
+    for (const viewport of viewports) {
+      await page.setViewportSize(viewport)
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }))
+      expect(overflow.scrollWidth, `${label} overflow at ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(overflow.innerWidth)
+    }
+    await page.setViewportSize(viewports[0])
+    await page.addStyleTag({ content: '* {animation:none!important;transition:none!important}' })
+    const violations = await page.evaluate(async () => {
+      const scanner = (window as unknown as { axe: typeof import('axe-core') }).axe
+      const result = await scanner.run(
+        { include: [['.main-topbar'], ['.main-content']] },
+        {
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
+          rules: {
+            'heading-order': { enabled: true },
+            'label-content-name-mismatch': { enabled: true },
+          },
+        },
+      )
+      return result.violations.map(violation => ({
+        id: violation.id,
+        impact: violation.impact,
+        nodes: violation.nodes.map(node => ({ target: node.target, summary: node.failureSummary })),
+      }))
+    })
+    expect(violations, `axe violations for ${label}`).toEqual([])
+  }
+
+  for (const theme of ['dark', 'light']) {
+    await page.addInitScript(value => { try { localStorage.setItem('apexload.theme', value); localStorage.removeItem('scriptEditorWorkbenchMode') } catch { /* private mode */ } }, theme)
+
+    await page.goto('about:blank')
+    await page.goto(`/#/scripts?${scopeQuery(workspace)}`)
+    await expect(page.getByRole('row').filter({ hasText: 'Audit_Imported_Script' })).toBeVisible({ timeout: 15_000 })
+    await checkSurface(`Scripts Library (${theme})`)
+
+    await page.getByRole('button', { name: 'Create script', exact: true }).click()
+    await page.getByRole('tab', { name: 'Import', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Import from source' })).toBeVisible()
+    await checkSurface(`Create -> Import (${theme})`)
+
+    await page.getByRole('button', { name: /LoadRunner Script Archive/ }).click()
+    await page.locator('input[type="file"][accept*=".usz"]').setInputFiles(
+      path.join(process.cwd(), 'e2e/fixtures/transaction-labels.zip'),
+    )
+    await expect(page.getByText('1 archive queued', { exact: true }).first()).toBeVisible()
+    await page.getByRole('button', { name: 'Validate Script', exact: true }).click()
+    await expect(page.getByRole('tab', { name: /^Review/ })).toBeVisible({ timeout: 20_000 })
+    await checkSurface(`EnterpriseArchiveImport Review (${theme})`)
+    await page.getByRole('tab', { name: /^Source Mapping/ }).click()
+    await expect(page.locator('.source-map-review')).toBeVisible()
+    await checkSurface(`EnterpriseArchiveImport Source Mapping (${theme})`, [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
+
+    await page.goto('about:blank')
+    await page.goto(`/#/scripts?mode=import&launcher=traffic_har&${scopeQuery(workspace)}`)
+    await expect(page.getByRole('heading', { name: 'HAR Traffic' })).toBeVisible({ timeout: 15_000 })
+    const harPayload = JSON.stringify({
+      log: {
+        version: '1.2',
+        entries: [{
+          startedDateTime: '2026-10-22T00:00:00.000Z',
+          time: 15,
+          request: { method: 'GET', url: 'https://example.test/api/health', httpVersion: 'HTTP/1.1', headers: [], queryString: [], cookies: [], headersSize: -1, bodySize: 0 },
+          response: { status: 200, statusText: 'OK', httpVersion: 'HTTP/1.1', headers: [], cookies: [], content: { size: 2, mimeType: 'application/json', text: '{}' }, redirectURL: '', headersSize: -1, bodySize: 2 },
+          cache: {},
+          timings: { send: 1, wait: 10, receive: 4 },
+        }],
+      },
+    })
+    await page.locator('.import-dropzone input[type="file"]').first().setInputFiles({
+      name: 'capture.har',
+      mimeType: 'application/json',
+      buffer: Buffer.from(harPayload),
+    })
+    await page.getByRole('button', { name: 'Inspect & review', exact: true }).click()
+    await expect(page.getByRole('tab', { name: /^Review/ })).toBeVisible({ timeout: 20_000 })
+    await checkSurface(`HAR Review (${theme})`)
+
+    await page.goto('about:blank')
+    await page.goto(`/#/scripts?mode=edit&scriptId=${emptyScriptId}&${scopeQuery(workspace)}`)
+    const emptyOutlineRow = page.getByRole('navigation', { name: 'Script outline' }).getByRole('treeitem', { name: /orders/ })
+    await expect(emptyOutlineRow).toBeVisible({ timeout: 15_000 })
+    await emptyOutlineRow.click({ button: 'right' })
+    await page.getByRole('menu', { name: 'Step actions' }).getByRole('menuitem', { name: 'Delete', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Select an action to start editing' })).toBeVisible({ timeout: 15_000 })
+    await checkSurface(`ScriptEditor Empty Author (${theme})`)
+    await page.getByRole('button', { name: 'Undo document change', exact: true }).click()
+
+    await page.goto('about:blank')
+    await page.goto(`/#/scripts?mode=edit&scriptId=${importedScriptId}&${scopeQuery(workspace)}`)
+    await expect(page.getByRole('region', { name: 'Author center workbench' })).toBeVisible({ timeout: 15_000 })
+    await checkSurface(`ScriptEditor Author (${theme})`, [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
+
+    await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
+    const paramData = page.getByRole('region', { name: 'Data and parameters', exact: true })
+    await paramData.getByRole('tab', { name: 'Usage', exact: true }).click()
+    await paramData.getByRole('table').getByRole('button', { name: /Open param_0_/ }).click()
+    await expect(page.getByRole('region', { name: /^Parameter param_0_/ })).toBeVisible()
+    await checkSurface(`ScriptEditor DSL + Parameter Details (${theme})`, [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
+
+    await page.getByRole('tab', { name: 'DSL', exact: true }).click()
+    await expect(page.locator('.script-json-sidebar-tabs')).toBeVisible()
+    await checkSurface(`ScriptEditor DSL (${theme})`, [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
+
+    await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+    await expect(page.locator('.imported-runtime-parity-bar')).toBeVisible()
+    await checkSurface(`ScriptEditor Runtime settings (${theme})`)
+    await page.locator('[data-testid="runtime-settings-canonical-group-transport_connections"]').click()
+    await checkSurface(`ScriptEditor Runtime settings HTTP Transport (${theme})`)
+    await page.locator('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]').click()
+    await checkSurface(`ScriptEditor Runtime settings Security Proxy Auth (${theme})`)
+
+    await page.getByRole('tab', { name: 'Source Mapping', exact: true }).click()
+    await expect(page.locator('.source-map-review .linked-code-pane').first()).toBeVisible()
+    await checkSurface(`ScriptEditor Source Mapping (${theme})`, [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
+
+    await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
+    await expect(page.locator('.debugger-shell')).toBeVisible()
+    const watchTab = page.getByRole('tab', { name: /^Watch\b/ })
+    if (await watchTab.isVisible()) await watchTab.click()
+    await checkSurface(`ScriptEditor Debug (${theme})`, [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
+
+    // Single-panel Kafka Runtime Settings + expanded RuntimeFieldEvidence (heading-order h3 -> h4 -> h5).
+    await page.goto('about:blank')
+    await page.goto(`/#/scripts?mode=edit&scriptId=${kafkaScriptId}&tab=runtime-settings&${scopeQuery(workspace)}`)
+    const kafkaGroup = page.locator('[data-testid="runtime-settings-canonical-group-transport_connections"]')
+    await expect(kafkaGroup).toBeVisible({ timeout: 15_000 })
+    await kafkaGroup.click()
+    await checkSurface(`ScriptEditor Kafka Transport (${theme})`)
+    await page.locator('[data-testid="runtime-settings-canonical-group-think_time"]').click()
+    const thinkEvidence = page.locator('details.runtime-field-evidence summary').first()
+    await expect(thinkEvidence).toBeVisible({ timeout: 15_000 })
+    await thinkEvidence.click()
+    await checkSurface(`ScriptEditor Think Time + Field Evidence (${theme})`)
+
+    // Browser script HTTP Conversion tab & Debug Browser Replay Cockpit (heading-order + WCAG).
+    await page.goto('about:blank')
+    await page.goto(`/#/scripts?mode=edit&scriptId=${browserScriptId}&tab=http-conversion&${scopeQuery(workspace)}`)
+    await expect(page.getByRole('heading', { name: 'Browser To HTTP Conversion Review' })).toBeVisible({ timeout: 15_000 })
+    await checkSurface(`ScriptEditor Browser HTTP Conversion (${theme})`)
+
+    await page.goto('about:blank')
+    await page.goto(`/#/scripts?mode=edit&scriptId=${browserScriptId}&workspace=debug&tab=browser-replay&${scopeQuery(workspace)}`)
+    await expect(page.getByRole('heading', { name: 'Browser evidence', exact: true })).toBeVisible({ timeout: 15_000 })
+    await checkSurface(`ScriptEditor Browser Replay (${theme})`)
+  }
+})
+
+test('Scripts routes preserve Browser Back from edit, Debug reload persistence, workspace=author override, tab= deep links, mode=draft Author default, and unknown launcher fallback', async ({ page, request }) => {
+  const workspace = await createWorkspace(request)
+  const scriptId = await seedScript(request, workspace, 'Routing_Back_Reload_Script')
+  const importedScriptId = idOf(await json(await request.post('/api/v1/scripts', {
+    data: {
+      project_id: workspace.projectId,
+      application_id: workspace.applicationId,
+      release_id: workspace.releaseId,
+      script: {
+        name: 'Routing_Imported_Script',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://example.test' },
+        actions: [{ name: 'Home', type: 'request', method: 'GET', target: '/home' }],
+        metadata: {
+          import: {
+            source: 'enterprise_script_archive',
+            preserved: {
+              source_review: {
+                source_files: [{ path: 'Action.c', language: 'c', content: 'Action() { return 0; }' }],
+                mappings: [{ id: 'm-route', source_file: 'Action.c', start_line: 1, function: 'web_url', target_path: 'actions[0]', target_name: 'Home', target_kind: 'action', status: 'converted', support_mode: 'native' }],
+              },
+            },
+          },
+        },
+      },
+    },
+  })))
+
+  await page.goto(`/#/scripts?${scopeQuery(workspace)}`)
+  const row = page.getByRole('row').filter({ hasText: 'Routing_Back_Reload_Script' })
+  await expect(row).toBeVisible({ timeout: 15_000 })
+  await row.getByRole('button', { name: /^Edit\b/ }).click()
+
+  await expect(page).toHaveURL(new RegExp(`#\\/scripts\\?mode=edit&scriptId=${scriptId}`))
+  await expect(page.getByRole('region', { name: 'Author center workbench' })).toBeVisible({ timeout: 15_000 })
+
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/scripts\?(?!.*mode=edit)/)
+  await expect(page.getByRole('button', { name: 'Create script', exact: true })).toBeVisible({ timeout: 15_000 })
+
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('group', { name: 'Script workspace' })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
+  await expect(page).toHaveURL(/workspace=debug/)
+  await expect(page.getByRole('tab', { name: 'Request/Response', exact: true })).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByRole('tab', { name: 'Request/Response', exact: true })).toBeVisible({ timeout: 15_000 })
+
+  // Switching to a non-default tab in Debug, modifying/saving, keeps workspace=debug and tab= in URL.
+  await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+  await expect(page).toHaveURL(/workspace=debug/)
+  await expect(page).toHaveURL(/tab=runtime-settings/)
+  const debugSaved = mutation(page, 'PUT', `/api/v1/scripts/${scriptId}`)
+  await page.getByLabel('Script name', { exact: true }).fill('Routing_Back_Reload_Script_Edited')
+  await page.getByRole('button', { name: 'Save script', exact: true }).click()
+  await json(await debugSaved)
+  await expect(page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page).toHaveURL(/workspace=debug/)
+  await expect(page).toHaveURL(/tab=runtime-settings/)
+
+  // Reloading without explicit &tab= restores the last active localStorage tab after async hydration.
+  await page.goto('about:blank')
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&workspace=debug&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('tab', { name: 'Runtime settings', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 })
+
+  // Explicit workspace=author overrides remembered debug localStorage mode without double-fetch stripping.
+  await page.goto('about:blank')
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&workspace=author&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 })
+  await expect(page).toHaveURL(/workspace=author/)
+
+  // Explicit tab= opens the requested center tab (including conditional imported-metadata) and subsequent tab switches update the URL.
+  await page.goto('about:blank')
+  await page.goto(`/#/scripts?mode=edit&scriptId=${importedScriptId}&tab=imported-metadata&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('tab', { name: 'Source Mapping', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 })
+  await expect(page).toHaveURL(/tab=imported-metadata/)
+
+  await page.goto('about:blank')
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&tab=runtime-settings&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('tab', { name: 'Runtime settings', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 })
+  await expect(page).toHaveURL(/tab=runtime-settings/)
+  await page.getByRole('tab', { name: 'DSL', exact: true }).click()
+  await expect(page).toHaveURL(/tab=source/)
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&workspace=debug&tab=debug-summary&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('tab', { name: 'Summary', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 })
+  await page.goBack()
+  await expect(page).toHaveURL(/tab=source/)
+  await expect(page.getByRole('tab', { name: 'DSL', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 })
+
+  await page.goto(`/#/scripts?mode=create&${scopeQuery(workspace)}`)
+  await page.getByRole('button', { name: /API Visual Editor/ }).click()
+  await expect(page).toHaveURL(/mode=draft/)
+  await expect(page.getByRole('tab', { name: 'Action editor', exact: true })).toBeVisible({ timeout: 15_000 })
+
+  await page.goto(`/#/scripts?mode=import&launcher=bogus-launcher&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('heading', { name: 'Import from source' })).toBeVisible({ timeout: 15_000 })
+  await expect(page).toHaveURL(/mode=create/)
+  await expect(page).toHaveURL(/workflow=source/)
 })

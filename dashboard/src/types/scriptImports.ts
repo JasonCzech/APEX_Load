@@ -1257,12 +1257,16 @@ export interface SampleCorrelation {
 
 export interface RecorderCorrelation {
   name: string
-  source: string
+  source?: string
   expression: string
-  extract_type: string
-  found_in_seq: number
-  used_in_seqs: number[]
-  sample_value: string
+  extract_type?: string
+  found_in_seq?: number
+  used_in_seqs?: number[] | null
+  found_in_step?: number
+  used_in_steps?: number[] | null
+  sample_value?: string
+  pre_applied?: boolean
+  review_action?: string
   rule_id?: string
   confidence?: number
   reasons?: string[]
@@ -1330,7 +1334,7 @@ export type OpenAPIImportResult = ScriptImportResult<OpenAPIImportStats, OpenAPI
 export type PostmanImportResult = ScriptImportResult<PostmanImportStats, unknown>
 export type WSDLImportResult = ScriptImportResult<WSDLImportStats, unknown>
 export type AsyncAPIImportResult = ScriptImportResult<AsyncAPIImportStats, unknown>
-export type RecorderImportResult = ScriptImportResult<Record<string, unknown>, RecorderCorrelation>
+export type RecorderImportResult = ScriptImportResult<Record<string, unknown>, RecorderCorrelation, ScriptDefinition, unknown, { salesforce_review?: SalesforceReview }>
 export type K6ImportResult = ScriptImportResult<Record<string, unknown>, unknown>
 export interface CloudTestImportStats {
   xml_files: number

@@ -8,7 +8,7 @@ import { OpenActionBody } from './actionInspectorContext'
 // ScriptEditor.tsx: these are self-contained presentational components driven
 // entirely by props (no parent state, hooks, or shared mutable helpers).
 
-import { type MouseEvent as ReactMouseEvent, useMemo, useContext } from 'react'
+import { type MouseEvent as ReactMouseEvent, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   ScriptActionDefinition,
 } from '../types/scripts'
@@ -20,6 +20,109 @@ import { formatXMLForDisplay } from './xmlDisplayFormat'
 import { BODY_ENCODING_OPTIONS, bodyEncodingLabel, knownBodyEncoding } from './bodyEncodings'
 
 type Action = ScriptActionDefinition
+
+const FORBIDDEN_KV_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+interface InlineKeyValueDraftRowProps {
+  keyPlaceholder: string
+  keyAriaLabel: string
+  valueAriaLabel: string
+  existingKeys?: readonly string[]
+  onCommit: (key: string, value: string) => void
+  onCancel: () => void
+}
+
+function InlineKeyValueDraftRow({
+  keyPlaceholder,
+  keyAriaLabel,
+  valueAriaLabel,
+  existingKeys,
+  onCommit,
+  onCancel,
+}: InlineKeyValueDraftRowProps) {
+  const [draftKey, setDraftKey] = useState('')
+  const [draftValue, setDraftValue] = useState('')
+  const [error, setError] = useState('')
+  const keyInputRef = useRef<HTMLInputElement>(null)
+  const errorId = useId()
+
+  useEffect(() => {
+    keyInputRef.current?.focus()
+  }, [])
+
+  const submit = () => {
+    const trimmedKey = draftKey.trim()
+    if (!trimmedKey) return
+    if (FORBIDDEN_KV_KEYS.has(trimmedKey)) {
+      setError(`Key name "${trimmedKey}" is not allowed.`)
+      keyInputRef.current?.focus()
+      return
+    }
+    if (existingKeys?.includes(trimmedKey)) {
+      setError(`Key "${trimmedKey}" already exists.`)
+      keyInputRef.current?.focus()
+      return
+    }
+    setError('')
+    onCommit(trimmedKey, draftValue)
+  }
+
+  return (
+    <>
+      <div className="kv-row kv-row-draft">
+        <input
+          ref={keyInputRef}
+          className="kv-key"
+          aria-label={keyAriaLabel}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          placeholder={keyPlaceholder}
+          value={draftKey}
+          onChange={event => {
+            setDraftKey(event.target.value)
+            if (error) setError('')
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              submit()
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              onCancel()
+            }
+          }}
+        />
+        <input
+          className="kv-val"
+          aria-label={valueAriaLabel}
+          placeholder="Value"
+          value={draftValue}
+          onChange={event => setDraftValue(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              submit()
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              onCancel()
+            }
+          }}
+        />
+        <button type="button" className="btn btn-sm btn-primary" disabled={!draftKey.trim()} onClick={submit}>
+          Add
+        </button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      {error && (
+        <p id={errorId} className="kv-draft-error" role="alert" style={{ color: 'var(--danger-text)', fontSize: '0.78rem', margin: '0.25rem 0 0' }}>
+          {error}
+        </p>
+      )}
+    </>
+  )
+}
 
 interface ActionBodyTextareaProps {
   onChange: (value: string) => void
@@ -256,7 +359,6 @@ function parseActionStringList(value: string): string[] {
 export interface WebSocketActionFieldsProps {
   action: Action
   index: number
-  onAddHeader: (i: number) => void
   onRemoveHeader: (ai: number, k: string) => void
   onSelectionMenu: (event: ReactMouseEvent<HTMLTextAreaElement>) => void
   onUpdate: (i: number, f: keyof Action, v: unknown) => void
@@ -266,7 +368,6 @@ export interface WebSocketActionFieldsProps {
 export function WebSocketActionFields({
   action,
   index,
-  onAddHeader,
   onRemoveHeader,
   onSelectionMenu,
   onUpdate,
@@ -320,7 +421,7 @@ export function WebSocketActionFields({
       </div>
 
       {action.type === 'ws_connect' && (
-        <ProtocolHeadersSection action={action} index={index} onAddHeader={onAddHeader} onRemoveHeader={onRemoveHeader} onUpdate={onUpdate} onUpdateHeader={onUpdateHeader} />
+        <ProtocolHeadersSection action={action} index={index} onRemoveHeader={onRemoveHeader} onUpdate={onUpdate} onUpdateHeader={onUpdateHeader} />
       )}
 
     </>
@@ -330,7 +431,6 @@ export function WebSocketActionFields({
 export interface GrpcActionFieldsProps {
   action: Action
   index: number
-  onAddHeader: (i: number) => void
   onRemoveHeader: (ai: number, k: string) => void
   onSelectionMenu: (event: ReactMouseEvent<HTMLTextAreaElement>) => void
   onUpdate: (i: number, f: keyof Action, v: unknown) => void
@@ -340,7 +440,6 @@ export interface GrpcActionFieldsProps {
 export function GrpcActionFields({
   action,
   index,
-  onAddHeader,
   onRemoveHeader,
   onSelectionMenu,
   onUpdate,
@@ -378,7 +477,7 @@ export function GrpcActionFields({
           )}
           {(action.type === 'grpc_unary' || action.type === 'grpc_server_stream') && (
             <label className="full-width">
-              <span>Request Body</span>
+              <span>Request body</span>
               <ActionBodyTextarea
                 onChange={value => onUpdate(index, 'body', value)}
                 onContextMenu={onSelectionMenu}
@@ -391,7 +490,7 @@ export function GrpcActionFields({
         </div>
       </div>
 
-      <ProtocolHeadersSection action={action} index={index} onAddHeader={onAddHeader} onRemoveHeader={onRemoveHeader} onUpdate={onUpdate} onUpdateHeader={onUpdateHeader} />
+      <ProtocolHeadersSection action={action} index={index} onRemoveHeader={onRemoveHeader} onUpdate={onUpdate} onUpdateHeader={onUpdateHeader} />
     </>
   )
 }
@@ -553,8 +652,6 @@ export function NetworkActionFields({
 export interface JmsActionFieldsProps {
   action: Action
   index: number
-  onAddHeader: (i: number) => void
-  onAddMetadata: (i: number) => void
   onRemoveHeader: (ai: number, k: string) => void
   onRemoveMetadata: (ai: number, k: string) => void
   onSelectionMenu: (event: ReactMouseEvent<HTMLTextAreaElement>) => void
@@ -566,8 +663,6 @@ export interface JmsActionFieldsProps {
 export function JmsActionFields({
   action,
   index,
-  onAddHeader,
-  onAddMetadata,
   onRemoveHeader,
   onRemoveMetadata,
   onSelectionMenu,
@@ -576,6 +671,33 @@ export function JmsActionFields({
   onUpdateMetadata,
 }: JmsActionFieldsProps) {
   const params = action.params || {}
+  const [addingHeader, setAddingHeader] = useState(false)
+  const [addingMetadata, setAddingMetadata] = useState(false)
+  const addHeaderBtnRef = useRef<HTMLButtonElement>(null)
+  const addMetadataBtnRef = useRef<HTMLButtonElement>(null)
+  const returnHeaderFocusRef = useRef(false)
+  const returnMetadataFocusRef = useRef(false)
+
+  useEffect(() => {
+    returnHeaderFocusRef.current = false
+    returnMetadataFocusRef.current = false
+    setAddingHeader(false)
+    setAddingMetadata(false)
+  }, [index])
+
+  useLayoutEffect(() => {
+    if (!addingHeader && returnHeaderFocusRef.current) {
+      returnHeaderFocusRef.current = false
+      addHeaderBtnRef.current?.focus()
+    }
+  }, [addingHeader])
+
+  useLayoutEffect(() => {
+    if (!addingMetadata && returnMetadataFocusRef.current) {
+      returnMetadataFocusRef.current = false
+      addMetadataBtnRef.current?.focus()
+    }
+  }, [addingMetadata])
 
   return (
     <>
@@ -631,25 +753,81 @@ export function JmsActionFields({
       </div>
 
       <div className="sub-section">
-        <div className="sub-header"><h4>Message Headers</h4><button className="btn btn-sm btn-ghost" onClick={() => onAddHeader(index)}>+ Add</button></div>
+        <div className="sub-header">
+          <h4>Message Headers</h4>
+          <button
+            ref={addHeaderBtnRef}
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="Add message header"
+            onClick={() => setAddingHeader(true)}
+          >
+            + Add
+          </button>
+        </div>
         {Object.entries(action.headers || {}).map(([key, value]) => (
           <div key={key} className="kv-row">
-            <input className="kv-key" value={key} onChange={e => onUpdateHeader(index, key, e.target.value, value)} placeholder="Header" />
-            <input className="kv-val" value={value} onChange={e => onUpdateHeader(index, key, key, e.target.value)} placeholder="Value" />
-            <button className="btn-icon danger" onClick={() => onRemoveHeader(index, key)}>✕</button>
+            <input className="kv-key" aria-label={`Message header ${key} name`} value={key} onChange={e => onUpdateHeader(index, key, e.target.value, value)} placeholder="Header" />
+            <input className="kv-val" aria-label={`Message header ${key} value`} value={value} onChange={e => onUpdateHeader(index, key, key, e.target.value)} placeholder="Value" />
+            <button type="button" aria-label={`Remove header ${key}`} className="btn-icon danger" onClick={() => onRemoveHeader(index, key)}>✕</button>
           </div>
         ))}
+        {addingHeader && (
+          <InlineKeyValueDraftRow
+            keyPlaceholder="Header"
+            keyAriaLabel="New message header name"
+            valueAriaLabel="New message header value"
+            existingKeys={Object.keys(action.headers || {})}
+            onCommit={(key, value) => {
+              onUpdateHeader(index, key, key, value)
+              returnHeaderFocusRef.current = true
+              setAddingHeader(false)
+            }}
+            onCancel={() => {
+              returnHeaderFocusRef.current = true
+              setAddingHeader(false)
+            }}
+          />
+        )}
       </div>
 
       <div className="sub-section">
-        <div className="sub-header"><h4>Message Properties</h4><button className="btn btn-sm btn-ghost" onClick={() => onAddMetadata(index)}>+ Add</button></div>
+        <div className="sub-header">
+          <h4>Message Properties</h4>
+          <button
+            ref={addMetadataBtnRef}
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="Add message property"
+            onClick={() => setAddingMetadata(true)}
+          >
+            + Add
+          </button>
+        </div>
         {Object.entries(action.metadata || {}).map(([key, value]) => (
           <div key={key} className="kv-row">
-            <input className="kv-key" value={key} onChange={e => onUpdateMetadata(index, key, e.target.value, String(value || ''))} placeholder="Property" />
-            <input className="kv-val" value={String(value || '')} onChange={e => onUpdateMetadata(index, key, key, e.target.value)} placeholder="Value" />
-            <button className="btn-icon danger" onClick={() => onRemoveMetadata(index, key)}>✕</button>
+            <input className="kv-key" aria-label={`Message property ${key} name`} value={key} onChange={e => onUpdateMetadata(index, key, e.target.value, String(value || ''))} placeholder="Property" />
+            <input className="kv-val" aria-label={`Message property ${key} value`} value={String(value || '')} onChange={e => onUpdateMetadata(index, key, key, e.target.value)} placeholder="Value" />
+            <button type="button" aria-label={`Remove property ${key}`} className="btn-icon danger" onClick={() => onRemoveMetadata(index, key)}>✕</button>
           </div>
         ))}
+        {addingMetadata && (
+          <InlineKeyValueDraftRow
+            keyPlaceholder="Property"
+            keyAriaLabel="New message property name"
+            valueAriaLabel="New message property value"
+            existingKeys={Object.keys(action.metadata || {})}
+            onCommit={(key, value) => {
+              onUpdateMetadata(index, key, key, value)
+              returnMetadataFocusRef.current = true
+              setAddingMetadata(false)
+            }}
+            onCancel={() => {
+              returnMetadataFocusRef.current = true
+              setAddingMetadata(false)
+            }}
+          />
+        )}
       </div>
 
 
@@ -665,7 +843,6 @@ export interface HttpActionFieldsProps {
   index: number
   isBrowserScript: boolean
   isSoapScript: boolean
-  onAddHeader: (i: number) => void
   onRemoveHeader: (ai: number, k: string) => void
   onSelectionMenu: (event: ReactMouseEvent<HTMLTextAreaElement>) => void
   onUpdate: (i: number, f: keyof Action, v: unknown) => void
@@ -680,7 +857,6 @@ export function HttpActionFields({
   index,
   isBrowserScript,
   isSoapScript,
-  onAddHeader,
   onRemoveHeader,
   onSelectionMenu,
   onUpdate,
@@ -713,7 +889,6 @@ export function HttpActionFields({
         <ProtocolHeadersSection
           action={action}
           index={index}
-          onAddHeader={onAddHeader}
           onRemoveHeader={onRemoveHeader}
           onUpdate={onUpdate}
           onUpdateHeader={onUpdateHeader}
@@ -729,7 +904,7 @@ export function HttpActionFields({
           </div>
           <div className="form-grid">
             <label>
-              <span>Body Representation</span>
+              <span>Body representation</span>
               <select
                 value={bodyEncodingSelection}
                 onChange={event => onUpdate(index, 'body_encoding', event.target.value || undefined)}
@@ -820,13 +995,27 @@ export function SoapActionFields({ action, index, onUpdate }: SoapActionFieldsPr
 export interface ProtocolHeadersSectionProps {
   action: Action
   index: number
-  onAddHeader: (i: number) => void
   onRemoveHeader: (ai: number, k: string) => void
   onUpdate: (i: number, f: keyof Action, v: unknown) => void
   onUpdateHeader: (ai: number, ok: string, nk: string, v: string) => void
 }
 
-export function ProtocolHeadersSection({ action, index, onAddHeader, onRemoveHeader, onUpdate, onUpdateHeader }: ProtocolHeadersSectionProps) {
+export function ProtocolHeadersSection({ action, index, onRemoveHeader, onUpdate, onUpdateHeader }: ProtocolHeadersSectionProps) {
+  const [addingCompatibilityHeader, setAddingCompatibilityHeader] = useState(false)
+  const addHeaderBtnRef = useRef<HTMLButtonElement>(null)
+  const returnFocusRef = useRef(false)
+
+  useEffect(() => {
+    returnFocusRef.current = false
+    setAddingCompatibilityHeader(false)
+  }, [index])
+
+  useLayoutEffect(() => {
+    if (!addingCompatibilityHeader && returnFocusRef.current) {
+      returnFocusRef.current = false
+      addHeaderBtnRef.current?.focus()
+    }
+  }, [addingCompatibilityHeader])
   const orderedHeaders = action.header_list
   const usesOrderedHeaders = Array.isArray(orderedHeaders)
     && (orderedHeaders.length > 0 || Object.keys(action.headers || {}).length === 0)
@@ -846,7 +1035,7 @@ export function ProtocolHeadersSection({ action, index, onAddHeader, onRemoveHea
       updateOrderedHeaders([...orderedHeaders, { name: '', value: '' }])
       return
     }
-    onAddHeader(index)
+    setAddingCompatibilityHeader(true)
   }
   const renameCompatibilityOnlyHeader = (oldName: string, nextName: string, value: string) => {
     if (orderedHeaders && orderedHeaderNames.has(nextName.trim().toLowerCase())) {
@@ -862,7 +1051,18 @@ export function ProtocolHeadersSection({ action, index, onAddHeader, onRemoveHea
 
   return (
     <div className="sub-section" data-dsl-field={usesOrderedHeaders && orderedHeaders ? 'header_list' : 'headers'}>
-      <div className="sub-header"><h4>Headers</h4><button type="button" className="btn btn-sm btn-ghost" onClick={addHeader}>+ Add</button></div>
+      <div className="sub-header">
+        <h4>Headers</h4>
+        <button
+          ref={addHeaderBtnRef}
+          type="button"
+          className="btn btn-sm btn-ghost"
+          aria-label="Add header"
+          onClick={addHeader}
+        >
+          + Add
+        </button>
+      </div>
       {usesOrderedHeaders && orderedHeaders
         ? <>
           {orderedHeaders.map((header, headerIndex) => (
@@ -903,13 +1103,32 @@ export function ProtocolHeadersSection({ action, index, onAddHeader, onRemoveHea
             </div>
           ))}
         </>
-        : Object.entries(action.headers || {}).map(([key, value]) => (
+        : <>
+          {Object.entries(action.headers || {}).map(([key, value]) => (
             <div key={key} className="kv-row">
               <input aria-label={`Header ${key} name`} className="kv-key" value={key} onChange={e => onUpdateHeader(index, key, e.target.value, value)} placeholder="Key" />
               <ReferenceField value={value} onChange={next => onUpdateHeader(index, key, key, next)} field={['headers', key]} label={`header ${key}`} inputProps={{ 'aria-label': `Header ${key} value`, className: 'kv-val', placeholder: 'Value' }} />
               <button type="button" aria-label={`Remove header ${key}`} className="btn-icon danger" onClick={() => onRemoveHeader(index, key)}>✕</button>
             </div>
           ))}
+          {addingCompatibilityHeader && (
+            <InlineKeyValueDraftRow
+              keyPlaceholder="Header"
+              keyAriaLabel="New header name"
+              valueAriaLabel="New header value"
+              existingKeys={Object.keys(action.headers || {})}
+              onCommit={(key, value) => {
+                onUpdateHeader(index, key, key, value)
+                returnFocusRef.current = true
+                setAddingCompatibilityHeader(false)
+              }}
+              onCancel={() => {
+                returnFocusRef.current = true
+                setAddingCompatibilityHeader(false)
+              }}
+            />
+          )}
+        </>}
     </div>
   )
 }

@@ -733,6 +733,61 @@ describe('FleetPoolsCard', () => {
     expect(container.textContent).not.toContain('Retry fleet data')
     expect(container.querySelector('[role="dialog"]')).not.toBeNull()
   })
+
+  it('preserves blank numeric sizing input while editing and restores fallback on blur', async () => {
+    fleetApiMock.listFleetPools.mockResolvedValue({ fleet_pools: [pool({ desired_size: 4 })], count: 1 })
+    await act(async () => root.render(<FleetPoolsCard canManage />))
+    await flush()
+
+    const edit = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')
+    await act(async () => edit?.click())
+
+    const desiredInput = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.startsWith('Desired'))!
+      .querySelector('input')!
+    expect(desiredInput.value).toBe('4')
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(desiredInput, '')
+      desiredInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(desiredInput.value).toBe('')
+
+    await act(async () => {
+      desiredInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(desiredInput.value).toBe('0')
+  })
+
+  it('preserves untouched non-default numeric fields when blurred without editing', async () => {
+    fleetApiMock.listFleetPools.mockResolvedValue({
+      fleet_pools: [pool({ desired_size: 4, readiness_timeout_seconds: 300 })],
+      count: 1,
+    })
+    await act(async () => root.render(<FleetPoolsCard canManage />))
+    await flush()
+
+    const edit = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')
+    await act(async () => edit?.click())
+
+    const desiredInput = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.startsWith('Desired'))!
+      .querySelector('input')!
+    const readinessInput = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.startsWith('Readiness timeout'))!
+      .querySelector('input')!
+
+    expect(desiredInput.value).toBe('4')
+    expect(readinessInput.value).toBe('300')
+
+    await act(async () => {
+      desiredInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      readinessInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+
+    expect(desiredInput.value).toBe('4')
+    expect(readinessInput.value).toBe('300')
+  })
 })
 
 async function flushFocus() {

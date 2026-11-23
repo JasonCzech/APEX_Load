@@ -26,6 +26,7 @@ describe('chunkNameForModule', () => {
     'hooks/NavigationGuardProvider.tsx',
     'hooks/TopbarContributionProvider.tsx',
     'hooks/KeyboardShortcutProvider.tsx',
+    'hooks/AdminSupportContext.ts',
     'hooks/useModalDialog.ts',
     'components/dialogBackdropProps.ts',
     'components/ux/DialogLayer.tsx',
@@ -108,6 +109,8 @@ describe('chunkNameForModule', () => {
     ['utils/scriptAuthoringRevision.ts', 'script-authoring'],
     ['utils/scenarioAuthoringRevision.ts', 'script-authoring'],
     ['importLogicalPath.ts', 'script-authoring'],
+    ['components/ux/InfoPopover.tsx', 'info-popover'],
+    ['components/ux/BadgeIcon.tsx', 'info-popover'],
   ])('keeps the route-shared module %s out of the shell entry', (suffix, chunk) => {
     expect(chunkNameForModule(`/repo/dashboard/src/${suffix}`)).toBe(chunk)
   })

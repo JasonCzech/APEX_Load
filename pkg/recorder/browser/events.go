@@ -212,6 +212,12 @@ type PauseInterval struct {
 	To   time.Time `json:"to,omitempty"`
 }
 
+// SectionSwitch records when the active recording section changed.
+type SectionSwitch struct {
+	Section   string    `json:"section"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
 // NavEvent is a main-frame navigation observed during recording.
 type NavEvent struct {
 	Timestamp time.Time `json:"timestamp"`
@@ -259,11 +265,13 @@ func (f HARFilters) empty() bool {
 
 // Session is the complete artifact of one recording run.
 type Session struct {
-	ID            string             `json:"id"`
-	StartURL      string             `json:"start_url"`
-	StartedAt     time.Time          `json:"started_at"`
-	StoppedAt     time.Time          `json:"stopped_at,omitempty"`
-	Steps         []Step             `json:"steps"`
+	ID              string             `json:"id"`
+	StartURL        string             `json:"start_url"`
+	StartedAt       time.Time          `json:"started_at"`
+	StoppedAt       time.Time          `json:"stopped_at,omitempty"`
+	InitialSection  string             `json:"initial_section,omitempty"`
+	SectionTimeline []SectionSwitch    `json:"section_timeline,omitempty"`
+	Steps           []Step             `json:"steps"`
 	NavEvents     []NavEvent         `json:"nav_events,omitempty"`
 	NetworkEvents []time.Time        `json:"network_events,omitempty"`
 	WebSockets    []WebSocketSummary `json:"websockets,omitempty"`
@@ -533,6 +541,7 @@ func (s *Session) clone() *Session {
 	clone.Markers = append([]Marker(nil), s.Markers...)
 	clone.OpenTransactions = append([]string(nil), s.OpenTransactions...)
 	clone.PauseIntervals = append([]PauseInterval(nil), s.PauseIntervals...)
+	clone.SectionTimeline = append([]SectionSwitch(nil), s.SectionTimeline...)
 	clone.Annotations = append([]Annotation(nil), s.Annotations...)
 	clone.Warnings = append([]string(nil), s.Warnings...)
 	clone.CapHits = make(map[string]int64, len(s.CapHits))
@@ -555,6 +564,28 @@ func (s *Session) Clone() *Session {
 		return nil
 	}
 	return s.clone()
+}
+
+// hasSectionTimeline reports whether the session carries explicit section
+// history. Pre-change recordings and synthetic test fixtures with neither
+// InitialSection nor SectionTimeline fall back to step-inferred sections.
+func (s *Session) hasSectionTimeline() bool {
+	return s != nil && (strings.TrimSpace(s.InitialSection) != "" || len(s.SectionTimeline) > 0)
+}
+
+// sectionAt returns the recording section active at ts, starting from
+// InitialSection and applying each SectionTimeline switch at or before ts.
+func (s *Session) sectionAt(ts time.Time) string {
+	if s == nil {
+		return SectionActions
+	}
+	section := normalizeSection(s.InitialSection)
+	for _, sw := range s.SectionTimeline {
+		if !sw.Timestamp.After(ts) {
+			section = normalizeSection(sw.Section)
+		}
+	}
+	return section
 }
 
 // deleteLastStep tombstones the most recent non-deleted step and returns it.

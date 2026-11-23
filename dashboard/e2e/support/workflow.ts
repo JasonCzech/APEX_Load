@@ -166,9 +166,17 @@ export async function expectDebugOutcome(page: Page, outcome: 'passed' | 'failed
   const chip = page.getByRole('list', { name: 'Script status' }).getByRole('listitem').filter({ hasText: outcome === 'passed' ? /^Debugged/ : /^Debug failed/ })
   await expect(badge.or(chip).first()).toBeVisible()
   // Completion opens the summary; callers of this helper continue inspecting evidence.
-  if (await page.getByRole('region', { name: 'Debug run summary', exact: true }).isVisible()) {
-    const evidenceTab = page.getByRole('region', { name: 'Debugger center workbench', exact: true }).getByRole('tab', { name: /^(Request\/Response|Browser Replay)$/ }).first()
-    if (await evidenceTab.isVisible()) await evidenceTab.click()
+  const workbench = page.getByRole('region', { name: 'Debugger center workbench', exact: true })
+  if (await workbench.isVisible()) {
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    const summaryTab = workbench.getByRole('tab', { name: 'Summary', exact: true })
+    if (
+      await page.getByRole('region', { name: 'Debug run summary', exact: true }).isVisible()
+      || (await summaryTab.isVisible() && (await summaryTab.getAttribute('aria-selected')) === 'true')
+    ) {
+      const evidenceTab = workbench.getByRole('tab', { name: /^(Request\/Response|Browser Replay)$/ }).first()
+      if (await evidenceTab.isVisible()) await evidenceTab.click()
+    }
   }
 }
 

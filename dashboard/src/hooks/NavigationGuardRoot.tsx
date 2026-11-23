@@ -24,6 +24,8 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState(0)
   const [pending, setPending] = useState<PendingNavigation | null>(null)
   const pendingRef = useRef<PendingNavigation | null>(null)
+  const promptMountedRef = useRef(false)
+  if (pending) promptMountedRef.current = true
   const pendingAfterSaveRef = useRef<(() => void)[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -46,6 +48,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
     if (!guard) { proceed(); return }
     setError(null)
     const next = { guard, proceed, retainedGuardIds }
+    promptMountedRef.current = true
     pendingRef.current = next
     setPending(next)
   }, [])
@@ -65,7 +68,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
   }, [])
   const isPromptOpen = useCallback(() => Boolean(pendingRef.current), [])
   const afterPromptClose = useCallback((callback: () => void) => {
-    if (!pendingRef.current) {
+    if (!pendingRef.current && !promptMountedRef.current) {
       callback()
       return
     }
@@ -89,6 +92,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
       return
     }
     const next = { ...current, proceed: action, retainedGuardIds: [] }
+    promptMountedRef.current = true
     pendingRef.current = next
     setPending(next)
   }, [runGuarded])
@@ -114,6 +118,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
       const nextGuard = firstDirtyGuard(guardsRef.current, resolved.retainedGuardIds)
       if (nextGuard) {
         const next = { guard: nextGuard, proceed: resolved.proceed, retainedGuardIds: resolved.retainedGuardIds }
+        promptMountedRef.current = true
         pendingRef.current = next
         setPending(next)
         setError(null)
@@ -178,7 +183,9 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
     } finally { setSaving(false) }
   }, [continueAfterResolvedGuard, pending, saving])
   useEffect(() => {
-    if (pending || pendingAfterSaveRef.current.length === 0) return
+    if (pending) return
+    promptMountedRef.current = false
+    if (pendingAfterSaveRef.current.length === 0) return
     const callbacks = pendingAfterSaveRef.current.splice(0)
     callbacks.forEach(callback => callback())
   }, [pending])

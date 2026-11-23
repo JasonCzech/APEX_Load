@@ -12,14 +12,15 @@ export function InfrastructureSetupGuide() {
     catch { return 'kubernetes' }
   })
   const [counts, setCounts] = useState<{ cloud: number; targets: number; clusters: number; pools: number } | null>(null)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
     let active = true
-    setCounts(null); setError('')
+    setLoading(true); setCounts(null); setError('')
     void Promise.all([compute.listCloudConnections(), compute.listExecutionTargets(), clusters.listClusters(), listAllFleetPools(fleet.listFleetPools)]).then(([connections, targets, clusterList, pools]) => {
       if (active) setCounts({ cloud: connections.cloud_connections.length, targets: targets.execution_targets.length, clusters: clusterList.clusters.length, pools: pools.length })
-    }).catch(() => { if (active) setError('Infrastructure inventory could not be loaded. Check access and retry.') })
+    }).catch(() => { if (active) setError('Infrastructure inventory could not be loaded. Check access and retry.') }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [compute, clusters, fleet, refresh])
   const steps = [
@@ -30,12 +31,12 @@ export function InfrastructureSetupGuide() {
     { id: 'capacity', title: 'Review admission capacity', detail: 'Choose configured or live capacity and verify the planning profile.', count: undefined },
   ]
   return <details className="settings-subsection"><summary>Infrastructure setup guide</summary>
-    <label>Execution environment<select value={mode} onChange={e => {
+    <label className="settings-inline-field"><span>Execution environment</span><select className="settings-select" value={mode} onChange={e => {
       setMode(e.target.value)
       try { sessionStorage.setItem('apexload.infrastructureSetup.environment', e.target.value) } catch { /* Browser storage may be unavailable. */ }
     }}><option value="kubernetes">Kubernetes</option><option value="cloud">Cloud execution target</option><option value="static">Static generators</option></select></label>
     <p>Follow these steps in order. Inventory counts show saved resources across the deployment; they do not establish that the selected execution path is ready.</p>
-    {error && <p role="alert">{error}</p>}<button type="button" className="btn btn-secondary" onClick={() => setRefresh(value => value + 1)}>Refresh setup inventory</button>
+    {error && <p className="settings-error-inline" role="alert">{error}</p>}<div className="settings-inline-actions"><button type="button" className="btn btn-secondary" disabled={loading} onClick={() => setRefresh(value => value + 1)}>{loading ? 'Refreshing…' : 'Refresh setup inventory'}</button></div>
     <ol>{steps.map((step, index) => <li key={index}><a href={settingsHref(step.id)}>{step.title}</a> — {step.detail}{step.count !== undefined && <span> ({step.count} configured)</span>}</li>)}<li><a href={workspaceHref('fleet')}>Verify generators in Fleet</a> and run a small validation scenario before reserving capacity.</li></ol>
   </details>
 }

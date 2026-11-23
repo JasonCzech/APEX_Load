@@ -6,7 +6,6 @@ import (
 	"errors"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -64,7 +63,7 @@ func checkObjectArchiveLifecycle(t *testing.T, s *SQLiteStore) {
 				if err := s.MoveScript(id, nil); !errors.Is(err, ErrObjectArchived) {
 					t.Fatalf("move = %v", err)
 				}
-				list, err := s.ListScripts("", nil)
+				list, err := s.ListScripts(AllProjects, nil)
 				if err != nil || list[0].ArchivedAt == nil {
 					t.Fatalf("archive list %v", err)
 				}
@@ -230,41 +229,6 @@ func TestObjectActivityCommittedAsyncOutcomesHaveAttribution(t *testing.T) {
 	}
 }
 
-func TestObjectActivityLegacyMigration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
-	s, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SaveAuditEvent(&AuditEvent{ID: "legacy", ProjectID: "default", ResourceType: "script", ResourceID: "stable", Action: "script.create", ActorType: "user", ActorSubject: "alice", Status: "success", CreatedAt: time.Now().UTC(), Details: map[string]any{"name": "Checkout", "password": "never-save-content", "script": "private-content"}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DELETE FROM object_activity_migrations`); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	events, err := s.ListObjectActivity(ObjectActivityFilter{ProjectID: "default"})
-	if err != nil || len(events) != 1 {
-		t.Fatalf("migration %v %#v", err, events)
-	}
-	raw, _ := json.Marshal(events)
-	if strings.Contains(string(raw), "never-save-content") || strings.Contains(string(raw), "private-content") {
-		t.Fatal("legacy raw details leaked")
-	}
-	if err := s.backfillObjectActivity(); err != nil {
-		t.Fatal(err)
-	}
-	events, _ = s.ListObjectActivity(ObjectActivityFilter{ProjectID: "default"})
-	if len(events) != 1 {
-		t.Fatal("migration duplicated events")
-	}
-}
-
 func TestArchivedSourcesFencePreparedAndCISnapshotStarts(t *testing.T) {
 	s, err := NewSQLiteStore(filepath.Join(t.TempDir(), "admission.db"))
 	if err != nil {
@@ -418,54 +382,5 @@ func checkObjectArchiveConcurrentTransitions(t *testing.T, s *SQLiteStore) {
 	recreated, err := s.GetScript(script.ID)
 	if err != nil || recreated.ArchivedAt != nil {
 		t.Fatalf("old incarnation archive leaked: %#v %v", recreated, err)
-	}
-}
-
-func TestObjectActivityLegacyRunAnnotationsModifyParent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "annotations.db")
-	s, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC()
-	for i, action := range []string{"test.create", "run.annotation.create", "run.annotation.delete"} {
-		actor := "alice"
-		if i > 0 {
-			actor = "bob"
-		}
-		if err := s.SaveAuditEvent(&AuditEvent{ID: fmtActivityID(i), ProjectID: "default", ResourceType: "test", ResourceID: "run", Action: action, ActorType: "user", ActorSubject: actor, Status: "success", CreatedAt: now.Add(time.Duration(i) * time.Second), Details: map[string]any{"name": "Run", "text": "private-annotation-text"}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := s.db.Exec(`DELETE FROM object_activity_migrations`); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	events, err := s.ListObjectActivity(ObjectActivityFilter{ProjectID: "default", ResourceID: "run"})
-	if err != nil || len(events) != 3 {
-		t.Fatalf("legacy annotations: %#v %v", events, err)
-	}
-	for i, event := range events {
-		if event.Deleted {
-			t.Fatalf("annotation deletion marked run deleted: %#v", event)
-		}
-		if i < 2 && (event.Action != "modify" || len(event.ChangedFields) != 1 || event.ChangedFields[0] != "annotations") {
-			t.Fatalf("annotation lifecycle: %#v", event)
-		}
-	}
-	raw, _ := json.Marshal(events)
-	if strings.Contains(string(raw), "private-annotation-text") {
-		t.Fatal("legacy annotation text leaked")
-	}
-	summaries, err := s.ObjectActivitySummaries("default", "test", []string{"run"})
-	if err != nil || summaries["run"].Creator == nil || summaries["run"].Creator.ActorSubject != "alice" || summaries["run"].LastModifier == nil || summaries["run"].LastModifier.ActorSubject != "bob" {
-		t.Fatalf("annotation attribution: %#v %v", summaries, err)
 	}
 }

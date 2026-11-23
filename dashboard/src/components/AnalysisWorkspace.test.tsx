@@ -328,3 +328,34 @@ for (const source of ['timestamp', 'value', 'name_column']) it(`refuses a return
   expect(request.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(1)
   expect(request.mock.calls.some(([path]) => String(path).endsWith('/commit'))).toBe(false)
 })
+
+it('renders a keyboard-focusable scroll region, caption, and column scopes on the sample preview table', async () => {
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) return caps
+    if (path.startsWith('/analysis/imports?')) return [imported]
+    if (path.endsWith('/preview')) {
+      return {
+        schema: {
+          rows: 1,
+          columns: [
+            { path: 'ts', path_components: ['ts'], physical_type: 'INT64', repeated: false },
+            { path: 'value', path_components: ['value'], physical_type: 'DOUBLE', repeated: false },
+          ],
+        },
+        samples: [{ ts: '2026-01-01T00:00:00Z', value: 42 }],
+      }
+    }
+    return []
+  })
+  await act(async () => root.render(<AnalysisWorkspace projectId="p" canEdit />))
+  await act(async () => [...container.querySelectorAll('button')].find(item => item.textContent?.includes(imported.name))!.click())
+
+  const region = container.querySelector<HTMLElement>('.analysis-table')
+  expect(region?.getAttribute('role')).toBe('region')
+  expect(region?.getAttribute('tabindex')).toBe('0')
+  expect(region?.getAttribute('aria-label')).toBe('Sample preview table')
+  expect(region?.querySelector('caption.sr-only')?.textContent).toBe('Source file columns and redacted sample preview')
+  const headers = Array.from(region?.querySelectorAll('thead th') ?? [])
+  expect(headers).toHaveLength(2)
+  expect(headers.every(th => th.getAttribute('scope') === 'col')).toBe(true)
+})

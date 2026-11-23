@@ -261,15 +261,20 @@ type TestRunner struct {
 	podCapacityMutationMu    sync.Mutex
 	contentRevision          uint64
 	contentReloadMu          sync.Mutex
+	scriptReloadInstalls     uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
+	scenarioReloadInstalls   uint64 // full scenario snapshot installs, guarded by mu
 	haScriptRefresh          haRefreshCoalescer
+	haScriptContent          haContentToken
 	testReloadMu             sync.Mutex
 	haTestRefresh            haRefreshCoalescer
 	capacityBindingRefresh   haRefreshCoalescer
 	haScenarioRefreshMu      sync.Mutex
 	haScenarioRefreshAt      time.Time
+	haScenarioContent        haContentToken
 	schedulerContentMu       sync.Mutex
 	schedulerContentToken    string
 	schedulerContentKnown    bool
+	schedulerContentStale    atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
 	activeStopMu             sync.Mutex
 	runtimeAdjustmentMu      sync.Mutex
 	remoteControlMu          sync.Mutex
@@ -635,16 +640,19 @@ type ManagedTest struct {
 	// run starts and replaced, never mutated (protected by tr.mu).
 	http3Preflight *RunArchiveHTTP3Preflight
 
-	TerminationMode       string `json:"termination_mode,omitempty"`
-	podCapacityEnabled    bool
-	ID                    string                            `json:"id"`
-	RefKey                string                            `json:"ref_key,omitempty"`
-	MaterializationKey    string                            `json:"-"`
-	Name                  string                            `json:"name"`
-	Status                string                            `json:"status"`
-	ApplicationID         string                            `json:"application_id,omitempty"`
-	ReleaseID             string                            `json:"release_id,omitempty"`
-	ScenarioID            string                            `json:"scenario_id,omitempty"`
+	TerminationMode    string `json:"termination_mode,omitempty"`
+	podCapacityEnabled bool
+	ID                 string `json:"id"`
+	RefKey             string `json:"ref_key,omitempty"`
+	MaterializationKey string `json:"-"`
+	Name               string `json:"name"`
+	Status             string `json:"status"`
+	ApplicationID      string `json:"application_id,omitempty"`
+	ReleaseID          string `json:"release_id,omitempty"`
+	ScenarioID         string `json:"scenario_id,omitempty"`
+	// ScenarioAutoAssigned: storage gave this scripts-only run its project's
+	// scenario; the run did not choose it (storage.ScenarioChosenByRun).
+	ScenarioAutoAssigned  bool                              `json:"scenario_auto_assigned,omitempty"`
 	ProjectID             string                            `json:"project_id,omitempty"`
 	FolderID              *string                           `json:"folder_id,omitempty"`
 	DataPools             []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`

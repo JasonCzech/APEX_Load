@@ -1,4 +1,5 @@
 export const DEFAULT_MACOS_NETWORK_SERVICE = "Wi-Fi";
+export const MASKED_PROXY_PASSWORD_PREVIEW = "••••••••";
 const DEFAULT_RECORDER_PROXY_PORT = "8081";
 const DEFAULT_RECORDER_PROXY_HOST = "localhost";
 
@@ -336,6 +337,29 @@ export function buildMacOSStartProxyCommand(
     `fi`,
     `)`,
   ].join("\n");
+}
+
+/**
+ * Returns a preview-safe macOS start proxy script whose embedded
+ * `PROXY_PASSWORD` value is always masked (`••••••••`) rather than exposing
+ * a live proxy secret in the DOM.
+ */
+export function buildMacOSStartProxyCommandPreview(
+  proxyPort: string,
+  networkService: string = DEFAULT_MACOS_NETWORK_SERVICE,
+  proxyHost: string = DEFAULT_RECORDER_PROXY_HOST,
+  proxyPassword: string | boolean = "",
+): string {
+  const hasPassword =
+    typeof proxyPassword === "boolean"
+      ? proxyPassword
+      : proxyPassword.trim().length > 0;
+  return buildMacOSStartProxyCommand(
+    proxyPort,
+    networkService,
+    proxyHost,
+    hasPassword ? MASKED_PROXY_PASSWORD_PREVIEW : "",
+  );
 }
 
 export function buildMacOSRestoreProxyCommand(

@@ -74,6 +74,7 @@ export const INTEGRATION_SETTINGS_SUBSECTIONS = [
   { id: 'confluence', title: 'Confluence' },
   { id: 'ai-agent', title: 'AI agent' },
   { id: 'notifications', title: 'Notifications' },
+  { id: 'admin-support', title: 'Admin support channel' },
 ] as const
 
 export type IntegrationSettingsSubsectionId = typeof INTEGRATION_SETTINGS_SUBSECTIONS[number]['id']

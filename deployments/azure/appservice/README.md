@@ -21,6 +21,16 @@ Thin zero-dependency Node.js wrapper (`launcher.js`) for running the prebuilt `l
 
 ## Persistence, Storage, and Generator Topology
 
+**This release needs a new, empty database.** It starts from a fresh
+database schema and refuses, at startup and without changing it, a database
+an earlier release created (`database refused (pre_baseline): ...`). Point
+`APEXLOAD_DATABASE_URL` at a new, empty PostgreSQL database or schema (App
+Service never runs SQLite, see below) and move every controller replica to this release
+together; an in-place upgrade onto the old database, or a rolling upgrade, is
+not possible. See [Upgrade And Migration Policy](../../../docs/ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy).
+It applies to both deployment slots: do not swap the new release onto a slot
+that still uses the old database.
+
 App Service mounts `/home` over CIFS/SMB network storage, where SQLite advisory locking and cross-instance POSIX `flock` archive staging are unsafe. Production App Service deployments must use external Azure data services:
 
 | Setting | Required posture |

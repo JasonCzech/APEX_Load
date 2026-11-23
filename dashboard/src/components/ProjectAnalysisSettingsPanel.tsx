@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { request } from '../hooks/apiClient'
-import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
+import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import type { ProjectAnalysisGates, ProjectAnalysisSettingsResponse } from '../types/rca'
 import { formatDateTime } from '../utils/dateTime'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -53,6 +53,7 @@ export default function ProjectAnalysisSettingsPanel({ projectId, projectName, c
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
+  const { runGuarded } = useNavigationGuardRunner()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -140,7 +141,7 @@ export default function ProjectAnalysisSettingsPanel({ projectId, projectName, c
         Root-cause analysis judges an archived run’s validity, finds where its series changed and ranks the likely causes. It runs on the controller from the run’s archive and monitor evidence.
         The CI validity gate is set in the project’s GitHub Actions policy, not here.
       </p>
-      <div className="project-analysis-settings-rows">
+      <div className="settings-group">
         {ROWS.map(row => {
           const forced = read(current.forced_by_env, row.flag)
           const value = forced || read(draft, row.flag)
@@ -164,13 +165,13 @@ export default function ProjectAnalysisSettingsPanel({ projectId, projectName, c
           ? `Revision ${current.settings.revision}${current.settings.updated_by ? ` by ${current.settings.updated_by}` : ''}${current.settings.updated_at ? ` · ${formatDateTime(current.settings.updated_at)}` : ''}.`
           : 'Not changed yet for this project. Only what the deployment turns on applies.'}
       </p>
-      {!canEdit && <p className="settings-error-inline">A project administrator changes these settings.</p>}
+      {!canEdit && <p className="settings-notice">A project administrator changes these settings.</p>}
       {error && <p className="settings-error-inline" role="alert">{error}</p>}
       {status && <p className="setting-desc" role="status">{status}</p>}
       <div className="settings-inline-actions">
         {canEdit && <button className="btn btn-primary" type="button" disabled={!changed || saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save analysis settings'}</button>}
         {canEdit && changed && <button className="btn btn-secondary" type="button" disabled={saving} onClick={discard}>Discard</button>}
-        <button className="btn btn-ghost" type="button" disabled={saving} onClick={() => setReloadKey(key => key + 1)}>Reload</button>
+        <button className="btn btn-ghost" type="button" disabled={saving} onClick={() => runGuarded(() => setReloadKey(key => key + 1))}>Reload</button>
       </div>
     </div>
   )

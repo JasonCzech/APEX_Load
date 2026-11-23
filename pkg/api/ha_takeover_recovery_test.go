@@ -409,7 +409,7 @@ type adoptionOrderStore struct {
 }
 
 func (s *adoptionOrderStore) ListTests(projectID string, folderID *string) ([]*storage.TestRecord, error) {
-	if runner := s.runner.Load(); runner != nil && projectID == "" && folderID == nil {
+	if runner := s.runner.Load(); runner != nil && projectID == storage.AllProjects && folderID == nil {
 		s.fullReloadMarker.CompareAndSwap(-1, int64(runner.runAdoptionDoneGeneration.Load()))
 	}
 	return s.SQLiteStore.ListTests(projectID, folderID)

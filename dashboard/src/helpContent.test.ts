@@ -331,4 +331,33 @@ describe('Help catalogue and content contracts', () => {
     const changes = await loadHelpSource(helpArticles.find(value => value.id === 'changes')!)
     for (const term of ['config.log.redact_run_evidence', 'override_fields', '`{{secret.NAME}}` references', 'fail_on_fault']) expect(changes).toContain(term)
   })
+
+  it('recomputes cached search entries when source changes and targets specific multi-word sections', () => {
+    const customArticle = { ...first, id: 'custom-cache-test', title: 'Cache verification', sections: undefined }
+    const v1 = [
+      '# Title',
+      '',
+      '## General overview',
+      'This run explains basic setup.',
+      '',
+      '## Specific webhooks',
+      'This run configures webhook retries using har_finalization_budget_exhausted thresholds.',
+    ].join('\n')
+    const firstMatch = searchHelp([{ article: customArticle, source: v1 }], 'run har_finalization_budget_exhausted')
+    expect(firstMatch).toHaveLength(1)
+    expect(firstMatch[0].section).toBe('specific-webhooks')
+    expect(firstMatch[0].snippet).toContain('har_finalization_budget_exhausted')
+
+    const v2 = [
+      '# Title',
+      '',
+      '## Replacement section',
+      'Now har_finalization_budget_exhausted lives only after updating the source text.',
+    ].join('\n')
+    const updatedMatch = searchHelp([{ article: customArticle, source: v2 }], 'run har_finalization_budget_exhausted')
+    expect(updatedMatch).toHaveLength(0)
+    const freshMatch = searchHelp([{ article: customArticle, source: v2 }], 'har_finalization_budget_exhausted')
+    expect(freshMatch).toHaveLength(1)
+    expect(freshMatch[0].section).toBe('replacement-section')
+  })
 })

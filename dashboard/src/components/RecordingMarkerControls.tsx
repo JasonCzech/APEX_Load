@@ -42,6 +42,7 @@ export default function RecordingMarkerControls({
   }
 
   const startTransaction = () => {
+    if (inFlight.current) return
     const name = transactionName.trim()
     if (!name) {
       onInvalid('Enter a transaction name')
@@ -53,6 +54,7 @@ export default function RecordingMarkerControls({
   }
 
   const addNote = () => {
+    if (inFlight.current) return
     const text = noteText.trim()
     if (!text) {
       onInvalid('Enter a note')
@@ -65,7 +67,13 @@ export default function RecordingMarkerControls({
 
   return (
     <div className="brp-markers">
-      <div className="brp-row">
+      <form
+        className="brp-row"
+        onSubmit={e => {
+          e.preventDefault()
+          void startTransaction()
+        }}
+      >
         <input
           className="rec-input"
           aria-label="Transaction name"
@@ -73,8 +81,8 @@ export default function RecordingMarkerControls({
           onChange={e => setTransactionName(e.target.value)}
           placeholder="Transaction name, e.g. Checkout"
         />
-        <button type="button" className="btn btn-secondary btn-sm" disabled={sending} onClick={startTransaction}>Start transaction</button>
-      </div>
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={sending}>Start transaction</button>
+      </form>
       {openTransactions.length > 0 && (
         <div className="brp-open-transactions" aria-label="Open transactions">
           <div className="brp-open-transactions-title">Open transactions</div>
@@ -94,7 +102,13 @@ export default function RecordingMarkerControls({
           ))}
         </div>
       )}
-      <div className="brp-row">
+      <form
+        className="brp-row"
+        onSubmit={e => {
+          e.preventDefault()
+          void addNote()
+        }}
+      >
         <input
           className="rec-input"
           aria-label="Note"
@@ -102,8 +116,8 @@ export default function RecordingMarkerControls({
           onChange={e => setNoteText(e.target.value)}
           placeholder="Add a note for the next action…"
         />
-        <button type="button" className="btn btn-secondary btn-sm" disabled={sending} onClick={addNote}>Add note</button>
-      </div>
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={sending}>Add note</button>
+      </form>
     </div>
   )
 }

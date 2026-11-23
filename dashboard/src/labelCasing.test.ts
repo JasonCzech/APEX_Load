@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 // UI labels follow the restyle's sentence case. Older screens still carry Title
 // Case copies of labels that read in sentence case elsewhere; this ratchet keeps
 // that debt from growing. Lower the budget whenever a group is normalized.
-const CASE_VARIANT_GROUP_BUDGET = 140
+const CASE_VARIANT_GROUP_BUDGET = 109
 
 const sources = import.meta.glob<string>(
   ['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./types/generated/**', '!./test/**'],
@@ -56,5 +56,29 @@ describe('label casing', () => {
       }
     }
     expect(offenders).toEqual([])
+  })
+
+  it('keeps ParameterizationReview and recording surfaces in sentence case', () => {
+    const paramReview = sources['./components/ParameterizationReview.tsx'] ?? ''
+    expect(paramReview).toContain('Data parameters')
+    expect(paramReview).toContain('Applied changes')
+    expect(paramReview).toContain("'Apply'} selected")
+    expect(paramReview).toContain("'Reapply'")
+    expect(paramReview).not.toMatch(/Apply Selected|Reapply Selected|Data Parameters|Applied Changes/)
+
+    const recordingSources = [
+      './components/RecordingStudio.tsx',
+      './components/BrowserRecorderControlPanel.tsx',
+      './components/RecordingProfilesCard.tsx',
+      './components/DeviceCapturePanel.tsx',
+      './components/RecordingRightRail.tsx',
+      './components/recordingHelpCatalog.ts',
+    ]
+    for (const file of recordingSources) {
+      const text = sources[file] ?? ''
+      expect(text, file).not.toMatch(/Apply Selected|Reapply Selected|Data Parameters|Applied Changes|Project Secrets/)
+    }
+    expect(sources['./components/RecordingStudio.tsx']).toContain('Data & parameters')
+    expect(sources['./components/RecordingStudio.tsx']).toContain('Project secrets')
   })
 })

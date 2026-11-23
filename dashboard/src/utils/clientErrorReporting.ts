@@ -39,6 +39,33 @@ const MAX_MESSAGE_CHARS = 1_000
 const MAX_STACK_CHARS = 8_000
 const MAX_COMPONENT_STACK_CHARS = 4_000
 const MAX_LOCATION_CHARS = 500
+const MAX_RECENT_CLIENT_ERRORS = 25
+
+export interface RecentClientErrorEntry {
+  kind: ClientErrorKind
+  message: string
+  stack?: string
+  component_stack?: string
+  path?: string
+  timestamp: string
+}
+
+let recentClientErrors: RecentClientErrorEntry[] = []
+
+export function getRecentClientErrors(): RecentClientErrorEntry[] {
+  return recentClientErrors.map(entry => ({ ...entry }))
+}
+
+export function clearRecentClientErrors(): void {
+  recentClientErrors = []
+}
+
+function recordRecentClientError(entry: RecentClientErrorEntry): void {
+  recentClientErrors.push(entry)
+  if (recentClientErrors.length > MAX_RECENT_CLIENT_ERRORS) {
+    recentClientErrors = recentClientErrors.slice(recentClientErrors.length - MAX_RECENT_CLIENT_ERRORS)
+  }
+}
 
 // Browser noise with no diagnostic value: the ResizeObserver loop notice is
 // benign, and "Script error." is a cross-origin error the browser has already
@@ -112,13 +139,24 @@ function describe(error: unknown): { message: string; name?: string; stack?: str
 }
 
 export function reportClientError(kind: ClientErrorKind, error: unknown, details: ClientErrorDetails = {}): void {
-  const current = state
-  if (!current || isAbort(error)) return
+  if (isAbort(error)) return
   try {
     const described = describe(error)
     const message = truncate(described.message, MAX_MESSAGE_CHARS)
     if (!message || IGNORED_MESSAGES.some(pattern => pattern.test(message))) return
     details = { ...apiFailureDetails(error), ...details }
+    const current = state
+    const fallbackLocation = typeof window !== 'undefined' ? window.location.href : undefined
+    const pagePath = withoutQuery(details.page ?? current?.location() ?? fallbackLocation)
+    recordRecentClientError({
+      kind,
+      message: truncate(message, 500) || message,
+      stack: truncate(details.stack ?? described.stack, 1_024),
+      component_stack: truncate(details.component_stack, 512),
+      path: truncate(pagePath, 256),
+      timestamp: new Date(current ? current.now() : Date.now()).toISOString(),
+    })
+    if (!current) return
     const requestPath = withoutQuery(details.request_path)
     const requestMethod = truncate(details.request_method?.toUpperCase(), 16)
 

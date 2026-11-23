@@ -133,13 +133,54 @@ func TestReplaySessionLeaseContextQueriesStillRoundTrip(t *testing.T) {
 // dialectWrapperBypassExemptions lists the only files allowed to reach the raw
 // database/sql handles directly.
 //
-//	sqlite.go              — defines the wrapper, so it necessarily calls through.
-//	postgres_foreign_keys.go — emits statements that are already PostgreSQL-native
-//	                         and must NOT be rewritten (the rewriter strips the
-//	                         very FOREIGN KEY clauses it is adding).
+//	sqlite.go — defines the wrapper, so it necessarily calls through.
+//
+// PostgreSQL-native statements that must skip the rewriter (the foreign-key
+// DDL) use storeDB.execNativeContext, so no other file needs an exemption.
 var dialectWrapperBypassExemptions = map[string]string{
-	"sqlite.go":                "defines storeDB/storeTx",
-	"postgres_foreign_keys.go": "emits PostgreSQL-native DDL that must skip the rewriter",
+	"sqlite.go": "defines storeDB/storeTx",
+}
+
+// observedHelperCallers lists the files, besides sqlite.go, that may call the
+// observed{Exec,Query,QueryRow}Context and observedBeginTx helpers directly
+// with their own runner. Those helpers take an already-rewritten statement,
+// so a call anywhere else skips rewriteSQL just like a raw handle would.
+//
+//	sqlite_auth.go           — the SQLite-only pinned BEGIN IMMEDIATE connection
+//	                           (authConnMutationTx and its transaction control).
+//	postgres_initialization.go — the advisory lock on the pinned PostgreSQL
+//	                           initialization session (PostgreSQL-native SQL).
+//	schema_online_indexes.go — the PostgreSQL-only online index builder's own
+//	                           session: its try-lock, catalog probes and
+//	                           CONCURRENTLY statements (native SQL; the index
+//	                           DDL is rewritten by onlineIndexCreateStatement).
+//	schema_baseline.go       — the SAVEPOINT that opens a store transaction
+//	                           inside the baseline build (no SQL to rewrite).
+var observedHelperCallers = map[string]string{
+	"sqlite_auth.go":             "SQLite-only pinned auth connection",
+	"postgres_initialization.go": "PostgreSQL-native initialization lock",
+	"schema_online_indexes.go":   "PostgreSQL-native online index builder session",
+	"schema_baseline.go":         "SAVEPOINT inside the baseline build transaction",
+}
+
+// restrictedStoreDBMethods maps storeDB methods that skip rewriteSQL to the
+// one file allowed to call each (sqlite.go, which defines them, is not
+// scanned).
+//
+//	execNativeContext        — runs PostgreSQL-native text unrewritten; only the
+//	                           foreign-key DDL needs that.
+//	initializationConnection — hands out a raw *sql.Conn; only the PostgreSQL
+//	                           initialization lock pins one.
+var restrictedStoreDBMethods = map[string]string{
+	"execNativeContext":        "postgres_foreign_keys.go",
+	"initializationConnection": "postgres_initialization.go",
+}
+
+var observedHelpers = map[string]bool{
+	"observedExecContext":     true,
+	"observedQueryContext":    true,
+	"observedQueryRowContext": true,
+	"observedBeginTx":         true,
 }
 
 // rawConnBypassExemptions lists the files allowed to pull a raw *sql.Conn out of
@@ -156,7 +197,8 @@ var dialectWrapperBypassExemptions = map[string]string{
 //	                 storeDialectSQLite takes the *Tx path instead), so nothing
 //	                 they run on the raw conn can reach PostgreSQL.
 var rawConnBypassExemptions = map[string]string{
-	"sqlite_auth.go": "SQLite-only BEGIN IMMEDIATE needs a session-pinned connection",
+	"sqlite_auth.go":     "SQLite-only BEGIN IMMEDIATE needs a session-pinned connection",
+	"schema_baseline.go": "SQLite-only BEGIN IMMEDIATE of the baseline build needs a session-pinned connection",
 }
 
 // TestStorageQueriesGoThroughTheDialectWrapper stops the bypass that motivated
@@ -226,8 +268,33 @@ func dialectWrapperBypasses(filename string, src any) ([]string, error) {
 		if !ok {
 			return true
 		}
+		// The observed helpers run a statement on whatever runner they are
+		// handed, after the caller's rewrite (if any): outside the wrapper and
+		// the two pinned connections they are a bypass.
+		if helper, ok := call.Fun.(*ast.Ident); ok && observedHelpers[helper.Name] {
+			if _, allowed := observedHelperCallers[filepath.Base(filename)]; !allowed {
+				findings = append(findings, fmt.Sprintf("%s:%d: %s", filename, fset.Position(call.Pos()).Line, helper.Name))
+			}
+			return true
+		}
 		method, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || !forbidden[method.Sel.Name] {
+		if !ok {
+			return true
+		}
+		// storeDB.executor() hands out the raw pool or pinned session, so
+		// `s.db.executor().ExecContext(...)` skips rewriteSQL and the observer.
+		// Only sqlite.go (exempt from this scan) may use it.
+		if method.Sel.Name == "executor" && len(call.Args) == 0 {
+			findings = append(findings, fmt.Sprintf("%s:%d: executor", filename, fset.Position(call.Pos()).Line))
+			return true
+		}
+		if owner, restricted := restrictedStoreDBMethods[method.Sel.Name]; restricted {
+			if filepath.Base(filename) != owner {
+				findings = append(findings, fmt.Sprintf("%s:%d: %s", filename, fset.Position(call.Pos()).Line, method.Sel.Name))
+			}
+			return true
+		}
+		if !forbidden[method.Sel.Name] {
 			return true
 		}
 		// A bypass reaches through the wrapper into the field of the same name:
@@ -331,5 +398,67 @@ func exempted(s *SQLiteStore, ctx context.Context) {
 		!strings.HasSuffix(findings[0], "ExecContext") ||
 		!strings.HasSuffix(findings[1], "PrepareContext") {
 		t.Fatalf("exempted-file findings = %v, want the ExecContext and PrepareContext bypasses", findings)
+	}
+
+	// The observed helpers and storeDB.executor() take or hand out statements
+	// that never pass through rewriteSQL; they are bypasses outside the files
+	// that own a pinned connection.
+	const helperBypass = `package storage
+
+func helperBypass(s *SQLiteStore, ctx context.Context, conn *sql.Conn) {
+	_, _ = observedExecContext(ctx, conn, s.db.dialect, "DELETE FROM t WHERE id = ?", 1)
+	_, _ = observedQueryContext(ctx, conn, s.db.dialect, "SELECT 1")
+	_ = observedQueryRowContext(ctx, conn, s.db.dialect, "SELECT 1")
+	_, _ = observedBeginTx(ctx, conn, s.db.dialect, nil)
+	_, _ = s.db.executor().ExecContext(ctx, "DELETE FROM t")
+}
+`
+	findings, err = dialectWrapperBypasses("prometheus_inspections.go", helperBypass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"observedExecContext", "observedQueryContext", "observedQueryRowContext", "observedBeginTx", "executor"}
+	if len(findings) != len(want) {
+		t.Fatalf("helper bypass findings = %v, want %v", findings, want)
+	}
+	for index, name := range want {
+		if !strings.HasSuffix(findings[index], ": "+name) {
+			t.Fatalf("helper bypass finding %d = %q, want %s", index, findings[index], name)
+		}
+	}
+	for filename := range observedHelperCallers {
+		findings, err = dialectWrapperBypasses(filename, helperBypass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(findings) != 1 || !strings.HasSuffix(findings[0], ": executor") {
+			t.Fatalf("%s findings = %v, want only the executor() bypass", filename, findings)
+		}
+	}
+
+	// execNativeContext skips rewriteSQL and initializationConnection hands out
+	// a raw *sql.Conn: each is allowed only in its own file.
+	const restrictedMethods = `package storage
+
+func restricted(s *SQLiteStore, ctx context.Context) {
+	_, _ = s.db.execNativeContext(ctx, "DELETE FROM t WHERE id = ?", 1)
+	_, _ = s.db.initializationConnection(ctx)
+}
+`
+	findings, err = dialectWrapperBypasses("prometheus_inspections.go", restrictedMethods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 2 || !strings.HasSuffix(findings[0], ": execNativeContext") || !strings.HasSuffix(findings[1], ": initializationConnection") {
+		t.Fatalf("restricted-method findings = %v, want execNativeContext and initializationConnection", findings)
+	}
+	for method, owner := range restrictedStoreDBMethods {
+		findings, err = dialectWrapperBypasses(owner, restrictedMethods)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(findings) != 1 || strings.HasSuffix(findings[0], ": "+method) {
+			t.Fatalf("%s findings = %v, want only the other file's method flagged", owner, findings)
+		}
 	}
 }

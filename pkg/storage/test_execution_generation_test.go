@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -108,37 +107,5 @@ func checkTestExecutionGenerationFollowsExecutingTerm(t *testing.T, s *SQLiteSto
 	}
 	if got := generationOf(); got != second {
 		t.Fatalf("refused writes moved generation to %d", got)
-	}
-}
-
-func TestTestExecutionGenerationColumnMigratesExistingDatabase(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "release-62.db")
-	s, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ended := time.Now().UTC()
-	if err := s.SaveTest(&TestRecord{ID: "legacy-run", Name: "legacy", ProjectID: DefaultProjectID, StartTime: ended.Add(-time.Minute), EndTime: &ended, Status: "COMPLETE"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{`ALTER TABLE tests DROP COLUMN execution_generation`, `DELETE FROM schema_migrations WHERE version >= 63`} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if status, err := s.SchemaStatus(); err != nil || status.AppliedVersion != currentSchemaRelease().Version {
-		t.Fatalf("schema status after upgrade = %+v %v", status, err)
-	}
-	legacy, err := s.GetTest("legacy-run")
-	if err != nil || legacy.ExecutionGeneration != 0 || legacy.Status != "COMPLETE" {
-		t.Fatalf("pre-upgrade run = %+v %v", legacy, err)
 	}
 }

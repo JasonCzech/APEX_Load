@@ -22,6 +22,13 @@
   let paused = false;
   let assertMode = false;
   let toolbarHost = null;
+  let pickOverlayHost = null;
+  let pickLayer = null;
+  let pickBox = null;
+  let pickBadge = null;
+  let pickHoverTarget = null;
+  let pickHoverCoords = null;
+  let pickRafId = 0;
   let pendingClick = null;
   let pendingHover = null;
   let pendingDrag = null;
@@ -61,6 +68,7 @@
     }
     paused = !!value;
     if (paused) assertMode = false;
+    if (!assertMode || paused) hidePickOverlay();
     refreshToolbar();
   };
 
@@ -72,6 +80,11 @@
       pickStateSeq = seq;
     }
     assertMode = !!value && !paused;
+    if (!assertMode) {
+      hidePickOverlay();
+    } else {
+      ensurePickOverlay();
+    }
     refreshToolbar();
   };
 
@@ -87,7 +100,19 @@
         if (typeof next.picking === 'boolean') assertMode = next.picking && !paused;
       }
     } catch (e) { return; }
+    if (paused) assertMode = false;
+    if (!assertMode || paused) {
+      hidePickOverlay();
+    } else {
+      ensurePickOverlay();
+    }
     refreshToolbar();
+  };
+
+  // Allows Go screenshot capture to clear any active pick highlight synchronously
+  // without ending assert mode.
+  window.__apexloadRecorderHidePickOverlay = () => {
+    hidePickOverlay();
   };
 
   const TEST_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
@@ -532,7 +557,167 @@
   }
 
   function isToolbar(el) {
-    return toolbarHost !== null && (el === toolbarHost || toolbarHost.contains(el));
+    return (toolbarHost !== null && (el === toolbarHost || toolbarHost.contains(el))) ||
+      (pickOverlayHost !== null && (el === pickOverlayHost || pickOverlayHost.contains(el)));
+  }
+
+  const PICK_OVERLAY_STYLE =
+    ':host{all:initial;position:fixed;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483646}' +
+    '.pick-layer{pointer-events:none;position:fixed;inset:0;z-index:2147483646;display:none}' +
+    '.pick-box{position:fixed;box-sizing:border-box;pointer-events:none;' +
+    'border:2px solid #ea580c;background:rgba(234,88,12,0.12);border-radius:3px;' +
+    'box-shadow:0 0 0 1px rgba(255,255,255,0.65)}' +
+    '.pick-badge{position:fixed;pointer-events:none;max-width:min(260px,calc(100vw - 8px));' +
+    'padding:2px 7px;border-radius:4px;background:#1c2333;color:#f8fafc;border:1px solid #ea580c;' +
+    'font:600 11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;' +
+    'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 2px 8px rgba(0,0,0,0.35)}';
+
+  function schedulePickFrame(fn) {
+    if (typeof window.requestAnimationFrame === 'function') {
+      return window.requestAnimationFrame(fn);
+    }
+    return setTimeout(fn, 16);
+  }
+
+  function cancelPickFrame(id) {
+    if (!id) return;
+    if (typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(id);
+    } else {
+      clearTimeout(id);
+    }
+  }
+
+  function isIgnoredPickTarget(el) {
+    if (!el || el.nodeType !== 1) return true;
+    if (isToolbar(el)) return true;
+    if (el === document.documentElement || el === document.body) return true;
+    const tag = el.tagName ? el.tagName.toUpperCase() : '';
+    return tag === 'HTML' || tag === 'BODY';
+  }
+
+  function pickLabelFor(el) {
+    if (!el || !el.tagName) return '';
+    const tag = String(el.tagName).toLowerCase();
+    if (!tag) return '';
+    if (el.id) return tag + '#' + el.id;
+    if (el.classList && el.classList.length) {
+      const classes = [];
+      for (let i = 0; i < el.classList.length && i < 2; i++) {
+        const cls = el.classList[i];
+        if (cls) classes.push('.' + cls);
+      }
+      if (classes.length) return tag + classes.join('');
+    }
+    return tag;
+  }
+
+  function ensurePickOverlay() {
+    if (pickOverlayHost) {
+      if (!pickOverlayHost.isConnected && document.body) {
+        if (window === window.top && !toolbarHost) installToolbar();
+        document.body.appendChild(pickOverlayHost);
+      }
+      return true;
+    }
+    if (!document.body || typeof document.createElement !== 'function') return false;
+    // Keep toolbarHost ahead of pickOverlayHost in the main frame DOM order.
+    if (window === window.top && !toolbarHost) installToolbar();
+    pickOverlayHost = document.createElement('div');
+    pickOverlayHost.setAttribute('data-apexload-recorder', 'pick-overlay');
+    const shadow = pickOverlayHost.attachShadow({ mode: 'closed' });
+    shadow.innerHTML = '<style>' + PICK_OVERLAY_STYLE + '</style>' +
+      '<div class="pick-layer"><div class="pick-box"></div><div class="pick-badge"></div></div>';
+    pickLayer = shadow.querySelector('.pick-layer');
+    pickBox = shadow.querySelector('.pick-box');
+    pickBadge = shadow.querySelector('.pick-badge');
+    if (pickLayer) pickLayer.style.display = 'none';
+    document.body.appendChild(pickOverlayHost);
+    return true;
+  }
+
+  function hidePickOverlay() {
+    if (pickRafId) {
+      cancelPickFrame(pickRafId);
+      pickRafId = 0;
+    }
+    pickHoverTarget = null;
+    pickHoverCoords = null;
+    if (pickLayer) pickLayer.style.display = 'none';
+  }
+
+  function renderPickOverlay() {
+    pickRafId = 0;
+    if (!assertMode || paused) {
+      hidePickOverlay();
+      return;
+    }
+    let target = pickHoverTarget;
+    if ((!target || !target.isConnected) && pickHoverCoords && typeof document.elementFromPoint === 'function') {
+      const under = document.elementFromPoint(pickHoverCoords.x, pickHoverCoords.y);
+      if (under && !isIgnoredPickTarget(under)) target = under;
+    }
+    if (!target || !target.isConnected || isIgnoredPickTarget(target)) {
+      if (pickLayer) pickLayer.style.display = 'none';
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    const vp = viewport();
+    if (!rect || rect.width <= 0 || rect.height <= 0 ||
+        rect.right <= 0 || rect.bottom <= 0 || rect.left >= vp.w || rect.top >= vp.h) {
+      if (pickLayer) pickLayer.style.display = 'none';
+      return;
+    }
+    const label = pickLabelFor(target);
+    if (!label || !ensurePickOverlay()) {
+      if (pickLayer) pickLayer.style.display = 'none';
+      return;
+    }
+    pickLayer.style.display = 'block';
+    pickBox.style.left = rect.left + 'px';
+    pickBox.style.top = rect.top + 'px';
+    pickBox.style.width = rect.width + 'px';
+    pickBox.style.height = rect.height + 'px';
+    pickBadge.textContent = label;
+    const bw = pickBadge.offsetWidth || 0;
+    const bh = pickBadge.offsetHeight || 20;
+    const badgeLeft = clamp(rect.left, 4, Math.max(4, vp.w - bw - 4));
+    const aboveTop = rect.top - bh - 4;
+    const belowTop = rect.bottom + 4;
+    let badgeTop;
+    if (aboveTop >= 4) {
+      badgeTop = aboveTop;
+    } else if (belowTop + bh <= vp.h - 4) {
+      badgeTop = belowTop;
+    } else {
+      badgeTop = clamp(rect.top + 4, 4, Math.max(4, vp.h - bh - 4));
+    }
+    pickBadge.style.left = badgeLeft + 'px';
+    pickBadge.style.top = badgeTop + 'px';
+  }
+
+  function schedulePickOverlay(target, ev) {
+    if (!assertMode || paused) {
+      hidePickOverlay();
+      return;
+    }
+    if (!target || isIgnoredPickTarget(target)) {
+      pickHoverTarget = null;
+      pickHoverCoords = null;
+      if (pickRafId) {
+        cancelPickFrame(pickRafId);
+        pickRafId = 0;
+      }
+      if (pickLayer) pickLayer.style.display = 'none';
+      return;
+    }
+    pickHoverTarget = target;
+    pickHoverCoords = ev && typeof ev.clientX === 'number' && typeof ev.clientY === 'number'
+      ? { x: ev.clientX, y: ev.clientY }
+      : null;
+    if (!pickRafId) {
+      pickRafId = schedulePickFrame(renderPickOverlay);
+    }
   }
 
   // Prefer the interactive ancestor over a leaf node (e.g. the <span> inside a
@@ -682,6 +867,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       assertMode = false;
+      hidePickOverlay();
       refreshToolbar();
       record('assert', raw, shortText(raw));
       return;
@@ -757,6 +943,14 @@
     pendingDrag = null;
   }, true);
 
+  function onPickPointerMove(ev) {
+    if (!ev.isTrusted) return;
+    if (!assertMode || paused) return;
+    schedulePickOverlay(targetOf(ev), ev);
+  }
+  window.addEventListener('pointermove', onPickPointerMove, true);
+  window.addEventListener('mousemove', onPickPointerMove, true);
+
   window.addEventListener('mouseover', (ev) => {
     if (!ev.isTrusted) return;
     if (paused || assertMode || !hoverCaptureEnabled()) return;
@@ -770,15 +964,35 @@
 
   window.addEventListener('mouseout', (ev) => {
     if (!ev.isTrusted) return;
-    if (!pendingHover) return;
     if (!ev.relatedTarget) {
       cancelPendingHover();
+      if (assertMode) hidePickOverlay();
     }
   }, true);
 
+  window.addEventListener('blur', (ev) => {
+    if (ev && ev.target === window) hidePickOverlay();
+  });
+  window.addEventListener('resize', () => {
+    if (assertMode) hidePickOverlay();
+  });
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) hidePickOverlay();
+    }, true);
+    document.addEventListener('mouseleave', (ev) => {
+      if (!ev || !ev.isTrusted || ev.target !== document) return;
+      hidePickOverlay();
+    }, false);
+  }
+
   window.addEventListener('scroll', (ev) => {
     if (!ev.isTrusted) return;
-    if (paused || assertMode) return;
+    if (assertMode) {
+      hidePickOverlay();
+      return;
+    }
+    if (paused) return;
     const el = scrollEventElement(ev);
     if (el && isToolbar(el)) return;
     if (!el) {
@@ -811,8 +1025,8 @@
     scheduleScroll(el, state);
   }, true);
 
-  window.addEventListener('beforeunload', (ev) => { if (ev.isTrusted) { flushPendingFills('unload'); flushPendingClick(); } }, true);
-  window.addEventListener('pagehide', (ev) => { if (ev.isTrusted) { flushPendingFills('unload'); flushPendingClick(); } }, true);
+  window.addEventListener('beforeunload', (ev) => { if (ev.isTrusted) { hidePickOverlay(); flushPendingFills('unload'); flushPendingClick(); } }, true);
+  window.addEventListener('pagehide', (ev) => { if (ev.isTrusted) { hidePickOverlay(); flushPendingFills('unload'); flushPendingClick(); } }, true);
 
   window.addEventListener('change', (ev) => {
     if (!ev.isTrusted) return;
@@ -866,6 +1080,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       assertMode = false;
+      hidePickOverlay();
       refreshToolbar();
       send({ kind: 'pick_toggle', on: false, ts: Date.now() });
       return;
@@ -967,23 +1182,23 @@
     '<div class="wrap">' +
     '<div class="bar"><span class="dot"></span><span class="label">REC</span>' +
     '<button class="pause">Pause</button><button class="assert" title="Pick an element to assert">Assert</button><button class="stopRec" title="Stop recording">Stop</button>' +
-    '<button class="expand" title="Advanced controls">⋯</button>' +
+    '<button class="expand" title="Advanced controls" aria-label="Expand recorder controls">⋯</button>' +
     '<button class="hide" title="Hide the recorder bar to a tab at the edge">Hide</button></div>' +
     '<div class="panel">' +
     '<div class="phead"><span class="dot"></span><span class="title">APEX Recorder</span>' +
     '<span class="label"></span><span class="spacer"></span>' +
     '<button class="hide" title="Hide the recorder bar to a tab at the edge">Hide</button>' +
-    '<button class="collapse" title="Collapse">▾</button></div>' +
+    '<button class="collapse" title="Collapse" aria-label="Collapse recorder controls">▾</button></div>' +
     '<div class="prow"><button class="pause">Pause</button><button class="assert">Assert</button><button class="stopRec" title="Stop recording">Stop</button></div>' +
     '<div class="counts"></div>' +
     '<div class="section"><span class="slabel">Section</span>' +
     '<button data-section="init">Init</button><button data-section="actions">Main</button>' +
     '<button data-section="teardown">Teardown</button></div>' +
-    '<div class="nav row"><input class="navUrl" type="text" placeholder="Navigate to URL…" />' +
+    '<div class="nav row"><input class="navUrl" type="text" placeholder="Navigate to URL…" aria-label="Navigate to URL" />' +
     '<button class="navGo">Go</button></div>' +
-    '<div class="txn"><div class="row"><input class="txnName" type="text" placeholder="Transaction name…" />' +
+    '<div class="txn"><div class="row"><input class="txnName" type="text" placeholder="Transaction name…" aria-label="Transaction name" />' +
     '<span class="txnActive"></span><button class="txnToggle">Start</button></div></div>' +
-    '<div class="note row"><input class="noteText" type="text" placeholder="Note for next action…" />' +
+    '<div class="note row"><input class="noteText" type="text" placeholder="Note for next action…" aria-label="Note for next action" />' +
     '<button class="noteAdd">Add</button></div>' +
     '<div class="steps"><div class="stepsHead"><span class="slabel">Recent steps</span>' +
     '<button class="undo">Undo last</button></div><div class="stepsList"></div></div>' +
@@ -1108,10 +1323,11 @@
 
     function badge(text) { const b = document.createElement('span'); b.className = 'bdg'; b.textContent = text; return b; }
 
-    function stepButton(text, title, on, handler) {
+    function stepButton(text, title, seq, on, handler) {
       const b = document.createElement('button');
       b.textContent = text;
       b.title = title;
+      b.setAttribute('aria-label', title + ' #' + seq);
       if (on) b.className = 'on';
       b.addEventListener('click', (ev) => { ev.stopPropagation(); handler(); });
       return b;
@@ -1166,14 +1382,14 @@
         if (s.secret) row.appendChild(badge('secret'));
         if (s.param) row.appendChild(badge('param'));
         const acts = document.createElement('span'); acts.className = 'acts';
-        acts.appendChild(stepButton(s.excluded ? '+' : '−', s.excluded ? 'Include step' : 'Exclude step', false, () => {
+        acts.appendChild(stepButton(s.excluded ? '+' : '−', s.excluded ? 'Include step' : 'Exclude step', s.seq, false, () => {
           send({ kind: 'step_exclude', seq: s.seq, excluded: !s.excluded, ts: Date.now() });
         }));
         if (s.fill) {
-          acts.appendChild(stepButton('🔒', 'Mark as secret', s.secret, () => {
+          acts.appendChild(stepButton('🔒', 'Mark as secret', s.seq, s.secret, () => {
             send({ kind: 'step_mark', seq: s.seq, secret: !s.secret, param: s.param, ts: Date.now() });
           }));
-          acts.appendChild(stepButton('≈', 'Mark as parameter', s.param, () => {
+          acts.appendChild(stepButton('≈', 'Mark as parameter', s.seq, s.param, () => {
             send({ kind: 'step_mark', seq: s.seq, secret: s.secret, param: !s.param, ts: Date.now() });
           }));
         }
@@ -1194,15 +1410,25 @@
       const status = paused ? 'PAUSED' : (assertMode ? 'PICK · Esc cancels' : 'REC');
       dots.forEach((d) => { d.className = 'dot' + (paused ? ' paused' : ''); });
       labels.forEach((l) => { l.textContent = status; });
-      tab.title = 'Show the recorder bar (' + status + ')';
-      pauseBtns.forEach((b) => { b.textContent = paused ? 'Resume' : 'Pause'; });
+      const tabLabel = 'Show the recorder bar (' + status + ')';
+      tab.title = tabLabel;
+      tab.setAttribute('aria-label', tabLabel);
+      pauseBtns.forEach((b) => {
+        b.textContent = paused ? 'Resume' : 'Pause';
+        b.setAttribute('aria-pressed', String(paused));
+      });
       assertBtns.forEach((b) => {
         b.className = 'assert' + (assertMode ? ' active' : '');
         b.title = assertMode ? 'Cancel picking (Esc)' : 'Pick an element to assert';
+        b.setAttribute('aria-pressed', String(assertMode));
       });
       counts.textContent = (sidebarState.stepCount || 0) + ' steps · ' + (sidebarState.navCount || 0) + ' navigations';
       const active = sidebarState.section || 'actions';
-      sectionBtns.forEach((b) => { b.className = b.getAttribute('data-section') === active ? 'on' : ''; });
+      sectionBtns.forEach((b) => {
+        const selected = b.getAttribute('data-section') === active;
+        b.className = selected ? 'on' : '';
+        b.setAttribute('aria-pressed', String(selected));
+      });
       renderTxnToggle();
       renderSteps();
       // Place after the content settles: its size decides where it fits.
@@ -1299,9 +1525,14 @@
     setTimeout(() => { if (!layoutReceived) { layoutReceived = true; render(); } }, LAYOUT_WAIT_MS);
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', installToolbar);
-  } else {
+  function initOverlayAndToolbar() {
     installToolbar();
+    ensurePickOverlay();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initOverlayAndToolbar);
+  } else {
+    initOverlayAndToolbar();
   }
 })();

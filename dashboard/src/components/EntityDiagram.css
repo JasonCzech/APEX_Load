@@ -18,6 +18,13 @@ rect.entity-diagram-header { stroke: var(--border); stroke-width: 1; }
 .entity-diagram-key { fill: var(--accent-text, var(--accent)); font-size: 10px; font-weight: 600; letter-spacing: 0.04em; }
 .entity-diagram-note { fill: var(--text-secondary); font-size: 10.5px; font-style: italic; }
 .entity-diagram:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 3px; }
+.entity-diagram-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.entity-diagram-pill { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-card); color: var(--text-primary); font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.6875rem; font-weight: 600; cursor: pointer; }
+.entity-diagram-pill.is-stub { border-style: dashed; }
+.entity-diagram-pill:hover { background: var(--bg-hover); }
+.entity-diagram-pill.is-active,
+.entity-diagram-pill[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--text-primary); }
+.entity-diagram-pill:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .entity-diagram-edges path { transition: none; } }
 /* An underline would hide the underscores in table names; links show by color. */
 .entity-diagram a.entity-diagram-link { cursor: pointer; text-decoration: none; }

@@ -91,7 +91,7 @@ describe('PhaseLatencyThresholdEditor', () => {
     })
     expect(onChange).toHaveBeenLastCalledWith([{ phase: 'tls', percentile: 95, max_ms: 500 }])
 
-    const stop = container.querySelector<HTMLInputElement>('input[aria-label="Phase rule 1 stop after breached samples"]')!
+    const stop = container.querySelector<HTMLInputElement>('input[aria-label="Phase rule 1 stop after samples"]')!
     expect(stop.id).toBeTruthy()
     expect(container.querySelector(`label[for="${stop.id}"]`)).toBe(stop.closest('label'))
     expect(stop.min).toBe('0')

@@ -662,7 +662,7 @@ export default function DataRowGrid({
         </button>
       )}
     </div>}
-    {columns.length === 0 && rows.length === 0 ? <div className="data-grid-empty">{noRowsMessage ?? emptyMessage ?? 'No rows yet.'}</div> : <div ref={scrollRef} className={`data-grid-scroll${fillPane ? ' data-grid-scroll-fill' : ''}`}>
+    {columns.length === 0 && rows.length === 0 ? <div className="data-grid-empty">{noRowsMessage ?? emptyMessage ?? 'No rows yet.'}</div> : <div ref={scrollRef} tabIndex={0} role="region" aria-label={label} className={`data-grid-scroll${fillPane ? ' data-grid-scroll-fill' : ''}`}>
       <table
         ref={tableRef}
         className="data-grid-table"

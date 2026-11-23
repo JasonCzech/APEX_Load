@@ -6,8 +6,16 @@ recorder's HTTP script and HAR imports apply the same profile, so one project
 records the same way whichever recorder captured the traffic.
 
 Profiles are stored in the project settings (`settings.recording_profiles`) and
-edited from Recording Studio, under **Recording profile → Manage profiles**.
-The editor groups them the way VuGen does.
+edited from **Recording Studio** in the **Setup** stage via **Recording profile →
+Manage profiles**. That opens a modal editor grouped the way VuGen does.
+
+Once selected, the profile's active rules and defaults (profile name, project
+correlation rules, excluded Aura actions, background request paths, HTTP script
+level, non-HTML resource mode, and merged host filters labeled with `profile`
+versus `form` provenance) appear live in Recording Studio's right-hand companion
+panel under **Configured**. Refreshing profiles or switching back to **None
+(recorder defaults)** preserves any explicit manual toggles you made to **Scrub
+sensitive credentials and headers** or **Capture cookies (may include secrets)**.
 
 | Route | Access | Purpose |
 | --- | --- | --- |

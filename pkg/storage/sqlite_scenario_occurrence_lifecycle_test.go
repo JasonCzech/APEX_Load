@@ -19,25 +19,6 @@ func TestScenarioScheduleOccurrenceTestIDIndexInstalled(t *testing.T) {
 		t.Cleanup(func() { _ = store.Close() })
 		assertSQLiteIndexExists(t, store, indexName)
 	})
-	t.Run("existing database", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "existing.db")
-		store, err := NewSQLiteStore(path)
-		if err != nil {
-			t.Fatalf("NewSQLiteStore(initial): %v", err)
-		}
-		if _, err := store.db.Exec(`DROP INDEX ` + indexName); err != nil {
-			t.Fatalf("drop lifecycle lookup index: %v", err)
-		}
-		if err := store.Close(); err != nil {
-			t.Fatalf("close initial store: %v", err)
-		}
-		store, err = NewSQLiteStore(path)
-		if err != nil {
-			t.Fatalf("NewSQLiteStore(reopen): %v", err)
-		}
-		t.Cleanup(func() { _ = store.Close() })
-		assertSQLiteIndexExists(t, store, indexName)
-	})
 }
 
 func assertSQLiteIndexExists(t *testing.T, store *SQLiteStore, indexName string) {

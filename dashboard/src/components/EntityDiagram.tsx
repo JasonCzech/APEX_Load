@@ -22,7 +22,15 @@ export default function EntityDiagram({ spec, label, nameHref }: {
   // A focused table link keeps its highlight while the pointer passes over
   // other tables; the pointer's table wins while it is there.
   const [focused, setFocused] = useState<string | null>(null)
-  const active = hovered ?? focused
+  const [selected, setSelected] = useState<string | null>(null)
+  useEffect(() => {
+    setHovered(null)
+    setSelected(null)
+    setFocused(null)
+  }, [spec])
+  const entityNames = useMemo(() => new Set(spec.entities.map(entity => entity.name)), [spec.entities])
+  const validHovered = hovered && entityNames.has(hovered) ? hovered : null
+  const validSelected = spec.relationships.length > 0 && selected && entityNames.has(selected) ? selected : null
   const markerID = `entity-diagram-arrow-${useId().replace(/[^\w-]/g, '')}`
 
   useEffect(() => {
@@ -57,12 +65,18 @@ export default function EntityDiagram({ spec, label, nameHref }: {
     }
     return byName
   }, [nameHref, spec])
+  const validFocused = focused && hrefs.has(focused) ? focused : null
+  useEffect(() => {
+    if (focused && !hrefs.has(focused)) setFocused(null)
+  }, [focused, hrefs])
+  const active = validHovered ?? validFocused ?? validSelected
   // A linked diagram is a group, so assistive technology reaches its links;
   // everything else in it is hidden there, leaving the summary and the links.
   const linked = hrefs.size > 0
 
   return (
     <figure ref={ref} className="entity-diagram" {...(scrollable ? { tabIndex: 0, role: 'region', 'aria-label': summary } : {})}>
+      <figcaption className="sr-only">{summary}</figcaption>
       <svg
         // An image hides its content from assistive technology, links included;
         // a diagram with links is a labelled group instead.
@@ -139,6 +153,31 @@ export default function EntityDiagram({ spec, label, nameHref }: {
           </g>
         ))}
       </svg>
+      {spec.relationships.length > 0 && (
+        <div
+          className="entity-diagram-legend"
+          role="group"
+          aria-label="Highlight entity relationships"
+        >
+          {layout.nodes.map(({ entity }) => {
+            const isSelected = validSelected === entity.name
+            return (
+              <button
+                key={entity.name}
+                type="button"
+                className={`entity-diagram-pill${entity.stub ? ' is-stub' : ''}${isSelected ? ' is-active' : ''}`}
+                aria-pressed={isSelected}
+                onClick={() => setSelected(current => (current === entity.name ? null : entity.name))}
+                onKeyDown={event => {
+                  if (event.key === 'Escape') setSelected(null)
+                }}
+              >
+                {entity.name}
+              </button>
+            )
+          })}
+        </div>
+      )}
     </figure>
   )
 }

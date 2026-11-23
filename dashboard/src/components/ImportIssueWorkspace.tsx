@@ -82,7 +82,7 @@ export default function ImportIssueWorkspace({ issues, onNavigate, navigableTabs
       <div className="shared-import-issue-list" aria-label="Import issue queue">
         {visible.length === 0 && <p className="import-review-empty">No issues match this filter.</p>}
         {orderedVisible.map((issue, index) => <Fragment key={issue.id}>
-          {(index === 0 || categoryLabel(orderedVisible[index - 1]) !== categoryLabel(issue)) && <h5 className="shared-import-issue-category">{categoryLabel(issue)} <span>{categoryCounts.get(categoryLabel(issue))} issue{categoryCounts.get(categoryLabel(issue)) === 1 ? '' : 's'}</span></h5>}
+          {(index === 0 || categoryLabel(orderedVisible[index - 1]) !== categoryLabel(issue)) && <h4 className="shared-import-issue-category">{categoryLabel(issue)} <span>{categoryCounts.get(categoryLabel(issue))} issue{categoryCounts.get(categoryLabel(issue)) === 1 ? '' : 's'}</span></h4>}
           <button
           type="button"
           className="shared-import-issue-row"

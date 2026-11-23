@@ -25,7 +25,7 @@ export default function MetricPackPicker({ value, onChange }: { value: string; o
     {loading && <p role="status">Loading metric packs…</p>}
     {error && <p role="alert">{error} <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAttempt(n => n + 1)}>Retry pack catalog</button></p>}
     {packs.map((pack, index) => <label key={pack.id} className="monitor-pack-option"><input type="checkbox" aria-label={pack.name} aria-describedby={`${id}-${index}`} checked={selected.includes(pack.id)} onChange={event => onChange((event.target.checked ? [...selected, pack.id] : selected.filter(item => item !== pack.id)).join(', '))} />
-      <span><strong>{pack.name}</strong><small id={`${id}-${index}`}>{pack.status === 'supported' ? 'Native support' : 'Integration contract'} — {pack.signals.join(', ')}</small></span>
+      <span><strong>{pack.name}</strong><small id={`${id}-${index}`}>{pack.status === 'supported' ? 'Native support' : pack.status === 'preview' ? 'Preview' : pack.status === 'integration_contract' ? 'Integration contract' : pack.status || 'Unknown'} — {pack.signals.join(', ')}</small></span>
     </label>)}
     <details><summary>Custom or existing pack identifiers</summary><label>All allowed pack identifiers<input value={value} onChange={event => onChange(event.target.value)} placeholder="linux-hosts" /></label><p>This edits the complete allow-list, including selected packs above. Custom identifiers do not install an integration.</p></details>
   </fieldset>

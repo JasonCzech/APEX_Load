@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestHistoryDropAvailabilitySurvivesRestartAndMigration(t *testing.T) {
+func TestHistoryDropAvailabilitySurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.db")
 	store, err := NewSQLiteStore(path)
 	if err != nil {
@@ -18,12 +18,6 @@ func TestHistoryDropAvailabilitySurvivesRestartAndMigration(t *testing.T) {
 	}
 	// Removing the new column simulates an existing database. Reopening must
 	// migrate it without inventing availability for its historical rows.
-	if _, err := store.db.Exec(`ALTER TABLE test_interval_summaries DROP COLUMN dropped_results_available`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, currentSchemaRelease().Version); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}

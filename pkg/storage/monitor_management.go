@@ -263,7 +263,7 @@ func (s *SQLiteStore) BeginManagementPoll(project, collector, instance, leader, 
 	}
 	sequence++
 	// A source index bounds the scan independently of unrelated project jobs.
-	rows, e := tx.Query(`SELECT j.payload,j.state,j.next_sequence FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id WHERE j.project_id=? AND j.source_id=? AND j.state='collecting' AND j.expires_at>? AND t.status IN ('RUNNING','PAUSED') ORDER BY j.next_sequence,j.id LIMIT 1025`, project, j.Source.ID, now.UTC())
+	rows, e := tx.Query(`SELECT j.payload,j.state,j.next_sequence FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id WHERE j.project_id=? AND j.source_id=? AND j.state='collecting' AND j.expires_at>? AND t.status IN `+collectingRunStatusIn+` ORDER BY j.next_sequence,j.id LIMIT 1025`, joinArgs([]any{project, j.Source.ID, now.UTC()}, collectingRunStatusArgs)...)
 	if e != nil {
 		return nil, e
 	}

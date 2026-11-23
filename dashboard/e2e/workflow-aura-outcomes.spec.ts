@@ -142,7 +142,7 @@ test('Aura parameter review applies one nested field without changing repeated s
   expect(payload.records[1].recordId).toBe(literal)
   expect(payload.note).toBe(literal)
   expect(message.actions[0].params.recordId).toBe(literal)
-  await expect(panel).toContainText('Applied Changes')
+  await expect(panel).toContainText('Applied changes')
   await page.setViewportSize({ width: 760, height: 1000 })
   expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
   await panel.locator('.paramize-diffs').screenshot({ path: testInfo.outputPath('aura-nested-parameter-narrow.png') })

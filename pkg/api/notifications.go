@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 const (
@@ -22,6 +23,7 @@ const (
 	notificationFormatDynatrace        = "dynatrace"
 	notificationFormatGrafana          = "grafana"
 	notificationsAllowInsecureHTTPEnv  = "APEXLOAD_NOTIFICATIONS_ALLOW_INSECURE_HTTP"
+	redactedWebhookURLField            = "url_redacted"
 	maxNotificationWebhooks            = 64
 	maxNotificationDeliveries          = 16
 	maxNotificationPerDestination      = 2
@@ -168,6 +170,9 @@ func validateNotificationsSettings(settings NotificationsSettings) error {
 		parsedURL, err := url.ParseRequestURI(webhook.URL)
 		if err != nil || parsedURL == nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
 			return fmt.Errorf("%s.url must be a valid http or https URL", prefix)
+		}
+		if containsRedactedWebhookURLPlaceholder(webhook.URL, parsedURL) {
+			return fmt.Errorf("%s.url must not contain a redacted placeholder URL", prefix)
 		}
 		if err := validateOutboundURL(webhook.URL); err != nil {
 			return fmt.Errorf("%s.url is not an allowed destination: %w", prefix, err)
@@ -393,8 +398,50 @@ func notificationSlackFields(event NotificationEvent) []map[string]any {
 	return fields
 }
 
+func containsRedactedWebhookURLPlaceholder(rawURL string, parsedURL *url.URL) bool {
+	hasPlaceholder := func(candidate string) bool {
+		lower := strings.ToLower(candidate)
+		return strings.Contains(lower, "[redacted]") || strings.Contains(lower, "[redacted-url]")
+	}
+	if hasPlaceholder(rawURL) {
+		return true
+	}
+	if unescaped, err := url.PathUnescape(rawURL); err == nil && hasPlaceholder(unescaped) {
+		return true
+	}
+	if parsedURL != nil {
+		if hasPlaceholder(parsedURL.Path) || hasPlaceholder(parsedURL.RawQuery) || hasPlaceholder(parsedURL.Fragment) {
+			return true
+		}
+		if queryUnescaped, err := url.QueryUnescape(parsedURL.RawQuery); err == nil && hasPlaceholder(queryUnescaped) {
+			return true
+		}
+	}
+	return false
+}
+
+func escapeAdaptiveCardText(value string) string {
+	value = strings.ToValidUTF8(value, "\uFFFD")
+	var out strings.Builder
+	out.Grow(len(value))
+	for _, r := range value {
+		if unicode.IsControl(r) || telemetryBidiControl(r) || r == '\u2028' || r == '\u2029' {
+			out.WriteByte(' ')
+			continue
+		}
+		switch r {
+		case '\\', '[', ']', '(', ')', '<', '>':
+			out.WriteByte('\\')
+			out.WriteRune(r)
+		default:
+			out.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(out.String())
+}
+
 func buildTeamsNotificationPayload(event NotificationEvent) map[string]any {
-	title := fmt.Sprintf("APEX Load %s", humanizeNotificationEvent(event.Type))
+	title := escapeAdaptiveCardText(fmt.Sprintf("APEX Load %s", humanizeNotificationEvent(event.Type)))
 	return map[string]any{
 		"type": "message",
 		"attachments": []map[string]any{{
@@ -404,8 +451,9 @@ func buildTeamsNotificationPayload(event NotificationEvent) map[string]any {
 				"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
 				"type":    "AdaptiveCard",
 				"version": "1.4",
+				"msteams": map[string]any{"width": "Full"},
 				"body": []map[string]any{
-					{"type": "TextBlock", "weight": "Bolder", "size": "Medium", "text": title},
+					{"type": "TextBlock", "weight": "Bolder", "size": "Medium", "wrap": true, "text": title},
 					{"type": "FactSet", "facts": notificationTeamsFacts(event)},
 				},
 			},
@@ -415,21 +463,23 @@ func buildTeamsNotificationPayload(event NotificationEvent) map[string]any {
 
 func notificationTeamsFacts(event NotificationEvent) []map[string]any {
 	facts := []map[string]any{
-		{"title": "Test", "value": event.TestName},
-		{"title": "Status", "value": event.Status},
-		{"title": "Test ID", "value": event.TestID},
-		{"title": "Project", "value": fallbackNotificationValue(event.ProjectID)},
-		{"title": "Event", "value": event.Type},
+		{"title": "Test", "value": escapeAdaptiveCardText(event.TestName)},
+		{"title": "Status", "value": escapeAdaptiveCardText(event.Status)},
+		{"title": "Test ID", "value": escapeAdaptiveCardText(event.TestID)},
+		{"title": "Project", "value": escapeAdaptiveCardText(fallbackNotificationValue(event.ProjectID))},
+		{"title": "Event", "value": escapeAdaptiveCardText(event.Type)},
 		{"title": "Timestamp", "value": event.Timestamp.UTC().Format(time.RFC3339)},
 	}
-	if strings.TrimSpace(event.Severity) != "" {
-		facts = append(facts, map[string]any{"title": "Severity", "value": event.Severity})
+	if severity := escapeAdaptiveCardText(event.Severity); severity != "" {
+		facts = append(facts, map[string]any{"title": "Severity", "value": severity})
 	}
-	if strings.TrimSpace(event.Summary) != "" {
-		facts = append(facts, map[string]any{"title": "Summary", "value": event.Summary})
+	if summary := escapeAdaptiveCardText(event.Summary); summary != "" {
+		facts = append(facts, map[string]any{"title": "Summary", "value": summary})
 	}
 	if len(event.Conditions) > 0 {
-		facts = append(facts, map[string]any{"title": "Conditions", "value": strings.Join(event.Conditions, ", ")})
+		if conditions := escapeAdaptiveCardText(strings.Join(event.Conditions, ", ")); conditions != "" {
+			facts = append(facts, map[string]any{"title": "Conditions", "value": conditions})
+		}
 	}
 	return facts
 }

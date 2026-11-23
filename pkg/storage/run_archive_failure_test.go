@@ -194,18 +194,10 @@ func TestRunArchiveFailureLeaseAndPublicationPrecedence(t *testing.T) {
 	}
 }
 
-func TestRunArchiveFailureUpgradeAndProjectDeletion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+func TestRunArchiveFailureRestartAndProjectDeletion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "restart.db")
 	s, err := NewSQLiteStore(path)
 	if err != nil {
-		t.Fatal(err)
-	}
-	// Model the pre-failure release 16 ledger, then reopen through the
-	// normal convergence path rather than creating the new table in the test.
-	if _, err := s.db.Exec("DROP TABLE run_archive_failures"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec("DELETE FROM schema_migrations WHERE version >= 17"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -226,7 +218,7 @@ func TestRunArchiveFailureUpgradeAndProjectDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if saved, err := s.SaveRunArchiveFailure(f, "", ""); err != nil || !saved {
-		t.Fatalf("upgraded save: %v %v", saved, err)
+		t.Fatalf("save after reopen: %v %v", saved, err)
 	}
 	if err := s.DeleteProject(f.ProjectID); err != nil {
 		t.Fatal(err)

@@ -300,7 +300,7 @@ func (s *SQLiteStore) GetDataPool(id string) (*SharedDataPool, error) {
 }
 
 func (s *SQLiteStore) ListDataPools(includeArchived bool) ([]*SharedDataPool, error) {
-	entries, err := s.listDataPools(includeArchived, "")
+	entries, err := s.listDataPools(includeArchived, AllProjects)
 	return dataPoolsOfEntries(entries), err
 }
 
@@ -318,14 +318,12 @@ type DataPoolListEntry struct {
 }
 
 // ListDataPoolEntries lists pools with their row counts: every project's
-// when projectID is empty, as ListDataPools does, else that project's.
+// for AllProjects, as ListDataPools does, else that project's. An empty
+// projectID is rejected with ErrProjectScopeRequired.
 // Listings read the count here rather than from SharedDataPool so a client
 // can never send one on create.
 func (s *SQLiteStore) ListDataPoolEntries(includeArchived bool, projectID string) ([]DataPoolListEntry, error) {
-	if strings.TrimSpace(projectID) == "" {
-		return s.listDataPools(includeArchived, "")
-	}
-	return s.listDataPools(includeArchived, normalizeProjectID(projectID))
+	return s.listDataPools(includeArchived, projectID)
 }
 
 func dataPoolsOfEntries(entries []DataPoolListEntry) []*SharedDataPool {
@@ -340,14 +338,18 @@ func dataPoolsOfEntries(entries []DataPoolListEntry) []*SharedDataPool {
 }
 
 func (s *SQLiteStore) listDataPools(includeArchived bool, projectID string) ([]DataPoolListEntry, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT id, name, COALESCE(description, ''), COALESCE(schema_json, ''), COALESCE(columns_json, ''), COALESCE(project_id, ''), created_at, updated_at, archived_at, COALESCE(row_count, 0) FROM shared_data_pools`
 	args := make([]any, 0, 2)
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, projectID)
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	if !includeArchived {
-		if projectID == "" {
+		if allProjects {
 			query += ` WHERE archived_at IS NULL`
 		} else {
 			query += ` AND archived_at IS NULL`

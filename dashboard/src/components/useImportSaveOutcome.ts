@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { type ImportedSaveResult } from './useScriptsAuthoringState'
 
 export type ImportSaveDestination = 'stay' | 'editor'
@@ -18,5 +18,9 @@ export function useImportSaveOutcome(scope: unknown, onImported?: (result: Impor
     })
   }
   const openSaved = (result: ImportedSaveResult) => onImported?.({ ...result, stayInImportReview: false })
-  return { savedResult, publish, openSaved }
+  const recordSaved = useCallback((script: ImportedSaveResult['scripts'][number]) => {
+    const activeScope = currentScope.current
+    setCompleted(current => (current?.scope === activeScope ? current : { scope: activeScope, result: { scripts: [script] } }))
+  }, [])
+  return { savedResult, publish, openSaved, recordSaved }
 }

@@ -182,6 +182,7 @@ export default function SettingsRightRail({
     writeStoredString(RIGHT_RAIL_TAB_STORAGE_KEY, tab)
   }
 
+  const deploymentRestricted = !canManageSystem && !loading && !loadFailed && !settings
   const effectiveSettings = settings ?? DEFAULT_SETTINGS
   const effectiveSavedSettings = savedSettings ?? effectiveSettings
 
@@ -189,8 +190,9 @@ export default function SettingsRightRail({
     () => buildConfiguredSettingsSummary({
       mode,
       canManageSystem,
-      settings: effectiveSettings,
-      savedSettings: effectiveSavedSettings,
+      deploymentRestricted,
+      settings: deploymentRestricted || loading || loadFailed || !settings ? undefined : effectiveSettings,
+      savedSettings: deploymentRestricted || loading || loadFailed || !settings ? undefined : effectiveSavedSettings,
       capacityFieldDrafts,
       loading,
       loadFailed,
@@ -234,6 +236,7 @@ export default function SettingsRightRail({
       authStatus,
       canManageSystem,
       capacityFieldDrafts,
+      deploymentRestricted,
       desktopNotificationsEnabled,
       desktopSurface,
       domainDraftDescription,
@@ -271,6 +274,7 @@ export default function SettingsRightRail({
       projects,
       selectedDomain,
       selectedProject,
+      settings,
       theme,
       wordWrap,
     ],
@@ -303,9 +307,10 @@ export default function SettingsRightRail({
   const selectedFieldValues = useMemo(() => {
     if (!selectedField || !selectedFieldHelp) return null
     return describeSelectedSettingValues(selectedField, {
-      deploymentState: loading ? 'loading' : loadFailed ? 'unavailable' : undefined,
-      settings: loading || loadFailed ? undefined : effectiveSettings,
-      savedSettings: loading || loadFailed ? undefined : effectiveSavedSettings,
+      deploymentState: loading ? 'loading' : loadFailed ? 'unavailable' : deploymentRestricted ? 'restricted' : undefined,
+      deploymentRestricted,
+      settings: deploymentRestricted || loading || loadFailed || !settings ? undefined : effectiveSettings,
+      savedSettings: deploymentRestricted || loading || loadFailed || !settings ? undefined : effectiveSavedSettings,
       capacityFieldDrafts,
       selectedDomain,
       domainDraftName,
@@ -341,6 +346,7 @@ export default function SettingsRightRail({
     })
   }, [
     capacityFieldDrafts,
+    deploymentRestricted,
     desktopNotificationsEnabled,
     domainDraftDescription,
     domainDraftName,
@@ -376,6 +382,7 @@ export default function SettingsRightRail({
     selectedField,
     selectedFieldHelp,
     selectedProject,
+    settings,
     theme,
     wordWrap,
   ])
@@ -663,6 +670,12 @@ export default function SettingsRightRail({
           {summary.deploymentState === 'unavailable' && (
             <p className="settings-companion-hint" role="status">
               Deployment settings could not be loaded for this session. Local and workspace values remain visible below.
+            </p>
+          )}
+
+          {mode === 'workspace' && deploymentRestricted && (
+            <p className="settings-companion-hint" role="status">
+              Deployment settings require global read access. Local and workspace values remain visible below.
             </p>
           )}
 

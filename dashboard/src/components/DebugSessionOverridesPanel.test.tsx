@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import DebugSessionOverridesPanel from './DebugSessionOverridesPanel'
-import { isSessionOverridden, sessionOverrideValue, type DebugSessionOverrideDraft } from './debugSessionOverrides'
+import { isSessionOverridden, sessionOverrideValue, setSessionOverride, type DebugSessionOverrideDraft } from './debugSessionOverrides'
 import { partialRuntimeOverrideFromDraft } from './runtimeSettingsModel'
 import { DEBUG_OVERRIDE_FIELDS, debugOverrideSearchFields } from './debugSessionOverrideFields'
 import { effectiveRuntimeFieldLabel, hasCuratedRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
@@ -482,6 +482,56 @@ describe('DebugSessionOverridesPanel', () => {
   it('locks the fields while a run is live', async () => {
     await render(<Harness disabled />)
     expect(container.querySelector<HTMLFieldSetElement>('fieldset.debug-session-override-fields')?.disabled).toBe(true)
+  })
+
+  it('renders compact variant with Base URL, active override list, and handoff button to full Runtime settings', async () => {
+    const onOpenAllOverrides = vi.fn()
+    function CompactHarness({ initialOverrides }: { initialOverrides?: DebugSessionOverrideDraft }) {
+      const [overrides, setOverrides] = useState<DebugSessionOverrideDraft | undefined>(initialOverrides)
+      return (
+        <DebugSessionOverridesPanel
+          variant="compact"
+          script={SCRIPT}
+          overrides={overrides}
+          onChange={setOverrides}
+          disabled={false}
+          storedUnmodified
+          ignoreThinkTime={false}
+          engineDefaults={{ base_url: '', http: { request_timeout_ms: 60000 } }}
+          onOpenAllOverrides={onOpenAllOverrides}
+        />
+      )
+    }
+    await render(<CompactHarness initialOverrides={setSessionOverride(undefined, 'http.request_timeout_ms', 4500)} />)
+    expect(container.querySelector('[data-testid="runtime-settings-canonical-groups"]')).toBeNull()
+    expect(field('base_url')).toBeTruthy()
+    expect(container.textContent).toContain('Request timeout (ms)')
+    expect(container.textContent).toContain('4500')
+    const handoffBtn = container.querySelector<HTMLButtonElement>('[data-testid="debug-open-all-session-overrides"]')!
+    expect(handoffBtn.textContent).toContain('Open all runtime session overrides')
+    await act(async () => { handoffBtn.click() })
+    expect(onOpenAllOverrides).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips disabled Clear button and focuses Open all runtime session overrides when non-HTTP compact panel has zero overrides', async () => {
+    const onFocusHandled = vi.fn()
+    await render(
+      <DebugSessionOverridesPanel
+        variant="compact"
+        script={{ ...SCRIPT, protocol: 'kafka', config: { base_url: '' } }}
+        overrides={undefined}
+        onChange={vi.fn()}
+        disabled={false}
+        storedUnmodified
+        ignoreThinkTime={false}
+        engineDefaults={{ base_url: '' }}
+        focusRequested
+        onFocusHandled={onFocusHandled}
+        onOpenAllOverrides={vi.fn()}
+      />,
+    )
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="debug-open-all-session-overrides"]'))
+    expect(onFocusHandled).toHaveBeenCalledTimes(1)
   })
 })
 

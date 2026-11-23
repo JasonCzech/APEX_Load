@@ -94,6 +94,7 @@ func TestCapacityApprovalRefreshesStaleHASettings(t *testing.T) {
 	start := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
 	end := start.Add(2 * time.Hour)
 	gens := 3
+	saveReservationProjects(t, staleStore, "proj-a")
 	if err := staleStore.SaveCapacityReservation(&storage.CapacityReservation{
 		ID: "stale-approval", ProjectID: "proj-a", StartAt: start, EndAt: end,
 		ApprovalState: "pending", RequestedCapacity: &storage.CapacityReservationRequest{Generators: &gens},
@@ -148,6 +149,7 @@ func TestConcurrentSettingsAndTimeslotApprovalCannotBothCommit(t *testing.T) {
 	start := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 	end := start.Add(2 * time.Hour)
 	gens := 6
+	saveReservationProjects(t, approvalStore, "proj-a")
 	if err := approvalStore.SaveCapacityReservation(&storage.CapacityReservation{
 		ID: "concurrent-approval", ProjectID: "proj-a", StartAt: start, EndAt: end,
 		ApprovalState: "pending", RequestedCapacity: &storage.CapacityReservationRequest{Generators: &gens},

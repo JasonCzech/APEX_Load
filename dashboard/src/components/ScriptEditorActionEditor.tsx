@@ -56,7 +56,7 @@ function SourceFunctionSummary({ action }: { action: Action }) {
   </div>
 }
 
-export function ActionEditor({ inspector = false, initialSection = 'request', onOpenBody, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onAddHeader, onUpdateHeader, onRemoveHeader, onAddMetadata, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, onOpenThinkTimeSettings, checksReplay, checksUnavailable, blockerRepair }: {
+export function ActionEditor({ inspector = false, initialSection = 'request', onOpenBody, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onUpdateHeader, onRemoveHeader, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, onOpenThinkTimeSettings, checksReplay, checksUnavailable, blockerRepair }: {
   inspector?: boolean
   initialSection?: string
   onOpenBody?: () => void
@@ -69,10 +69,8 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
   onAddAssertion: (i: number, assertion?: Assertion) => void
   onUpdateAssertion: (ai: number, ai2: number, f: keyof Assertion, v: unknown) => void
   onRemoveAssertion: (ai: number, ai2: number) => void
-  onAddHeader: (i: number) => void
   onUpdateHeader: (ai: number, ok: string, nk: string, v: string) => void
   onRemoveHeader: (ai: number, k: string) => void
-  onAddMetadata: (i: number) => void
   onUpdateMetadata: (ai: number, ok: string, nk: string, v: string) => void
   onRemoveMetadata: (ai: number, k: string) => void
   onBeginParameterEdit: (draft: ActionEditorParameterDraft) => void
@@ -127,6 +125,7 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
         {['request', 'checks', 'timing', 'metadata'].map(value => <button type="button" role="tab" key={value} id={`${sectionIdBase}-${value}-tab`} aria-controls={`${sectionIdBase}-${value}-panel`} aria-selected={section === value} tabIndex={section === value ? 0 : -1} onClick={() => setSection(value)}>{value === 'checks' ? `Correlation & checks (${(action.extractors?.length || 0) + (action.assertions?.length || 0)})` : value === 'request' ? catalogDriven ? 'Settings' : isControlAction(action) ? 'Control flow' : isHTTPRuntimeControl ? 'State control' : isNativeRendezvous ? 'Rendezvous' : isNativeScript ? 'Host JavaScript' : isSourceFunction ? 'Source call' : 'Request' : value === 'timing' ? 'Timing' : 'Metadata'}</button>)}
       </TabList>}
       <div hidden={inspector && section !== 'request'} {...sectionPanel('request')}>
+      <h3 className="sr-only">Request</h3>
       <OpenActionBody.Provider value={inspector ? onOpenBody : undefined}>
       {isHTTPSequence ? (
         <HTTPSequenceFields action={action} index={index} onUpdate={onUpdate} />
@@ -171,7 +170,6 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
             <WebSocketActionFields
               action={action}
               index={index}
-              onAddHeader={onAddHeader}
               onRemoveHeader={onRemoveHeader}
               onSelectionMenu={openSelectionMenu}
               onUpdate={onUpdate}
@@ -181,7 +179,6 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
             <GrpcActionFields
               action={action}
               index={index}
-              onAddHeader={onAddHeader}
               onRemoveHeader={onRemoveHeader}
               onSelectionMenu={openSelectionMenu}
               onUpdate={onUpdate}
@@ -205,8 +202,6 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
             <JmsActionFields
               action={action}
               index={index}
-              onAddHeader={onAddHeader}
-              onAddMetadata={onAddMetadata}
               onRemoveHeader={onRemoveHeader}
               onRemoveMetadata={onRemoveMetadata}
               onUpdate={onUpdate}
@@ -223,7 +218,6 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
               index={index}
               isBrowserScript={isBrowserScript}
               isSoapScript={isSoapScript}
-              onAddHeader={onAddHeader}
               onRemoveHeader={onRemoveHeader}
               onUpdate={onUpdate}
               onUpdateHeader={onUpdateHeader}
@@ -238,6 +232,7 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
       {inspector && (isHTTPRuntimeControl || isHTTPSequence || isControlAction(action)) && <div hidden={section !== 'checks'} className="sub-section" {...sectionPanel('checks')}><p>{isHTTPSequence ? 'Select an individual request to configure its correlation and checks.' : isHTTPRuntimeControl ? 'This action changes HTTP state and has no response to extract or check.' : 'Select a request inside this block to configure response extraction and checks.'}</p></div>}
       {inspector && NO_RESPONSE_ACTION_TYPES.has(action.type) && <div hidden={section !== 'checks'} className="sub-section" {...sectionPanel('checks')}><p>This action has no response to extract from or check{action.type === 'live_table' ? '; a live-table step’s results are the variables under its “Save results as” name' : ''}.</p></div>}
       {inspector && !isHTTPRuntimeControl && !isHTTPSequence && !isControlAction(action) && !NO_RESPONSE_ACTION_TYPES.has(action.type) && <div hidden={section !== 'checks'} {...sectionPanel('checks')}>
+        <h3 className="sr-only">Correlation and checks</h3>
         <ActionChecks action={action} index={index} protocol={protocol} isBrowserScript={isBrowserScript} replay={checksReplay} unavailable={checksUnavailable} onAddExtractor={onAddExtractor} onUpdateExtractor={onUpdateExtractor} onRemoveExtractor={onRemoveExtractor} onAddAssertion={onAddAssertion} onUpdateAssertion={onUpdateAssertion} onRemoveAssertion={onRemoveAssertion} />
       </div>}
       <div hidden={inspector && section !== 'metadata'} {...sectionPanel('metadata')}>
@@ -325,8 +320,8 @@ function HTTPSequenceFields({ action, index, onUpdate }: HTTPSequenceFieldsProps
     <>
       <div className="form-grid">
         <label data-dsl-field="name"><span>Name</span><input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} /></label>
-        <label data-dsl-field="type"><span>Action Type</span><input value="HTTP sequence" readOnly /></label>
-        <label className="full-width"><span>Source Transaction</span><input value={sourceTransaction || action.name || ''} readOnly /></label>
+        <label data-dsl-field="type"><span>Action type</span><input value="HTTP sequence" readOnly /></label>
+        <label className="full-width"><span>Source transaction</span><input value={sourceTransaction || action.name || ''} readOnly /></label>
       </div>
       <div className="sub-section http-sequence-section">
         <div className="sub-header">
@@ -395,7 +390,7 @@ function ActionEditorHeader({ action, issues, methodColor }: ActionEditorHeaderP
     <>
       <div className="action-editor-top">
         <span className={`action-badge${reviewAction ? ' action-badge-review' : ''}`} style={reviewAction ? undefined : { color: methodColor(action.type) }}>{badgeLabel}</span>
-        <h3 tabIndex={-1} data-inspector-focus>{action.name || 'Unnamed Action'}</h3>
+        <h2 tabIndex={-1} data-inspector-focus>{action.name || 'Unnamed action'}</h2>
         {(isControlAction(action) || reviewGated || executionBlocked || fallbackCount > 0) && (
           <div className="action-editor-issue-pills">
             {isControlAction(action) && <span className="action-signal-pill control">control</span>}
@@ -522,6 +517,8 @@ interface ControlBranchEditorProps {
   depth?: number
 }
 
+const CONTROL_BRANCH_STEP_WINDOW = 100
+
 // Structured editor for a control block's child steps (then/else/loop). Each step
 // is an editable row (type / name / target) with add / remove / reorder. A step
 // whose type is control_if/control_switch/control_loop expands inline into a nested control
@@ -535,8 +532,9 @@ export function ControlBranchEditor({ label, steps, onChange, depth = 0 }: Contr
   const availableTypes = types.length ? types : [...HTTP_ACTION_TYPES, 'request', 'control_break', 'control_continue']
   const list = steps || []
   const [mode, setMode] = useState<'structured' | 'json'>('structured')
-  const [jsonDraft, setJsonDraft] = useState(() => formatControlActions(list))
+  const [jsonDraft, setJsonDraft] = useState('')
   const [jsonInvalid, setJsonInvalid] = useState(false)
+  const [visibleStepCount, setVisibleStepCount] = useState(CONTROL_BRANCH_STEP_WINDOW)
 
   useEffect(() => {
     if (mode === 'json') {
@@ -551,7 +549,15 @@ export function ControlBranchEditor({ label, steps, onChange, depth = 0 }: Contr
     if (parsed !== null) onChange(parsed)
   }
 
-  const addStep = (step: Action) => onChange(appendActionStep(list, step))
+  const effectiveVisibleCount = Math.max(CONTROL_BRANCH_STEP_WINDOW, visibleStepCount)
+  const visibleSteps = list.length > effectiveVisibleCount ? list.slice(0, effectiveVisibleCount) : list
+  const remainingStepCount = Math.max(0, list.length - visibleSteps.length)
+  const addStep = (step: Action) => {
+    if (list.length >= effectiveVisibleCount) {
+      setVisibleStepCount(list.length + 1)
+    }
+    onChange(appendActionStep(list, step))
+  }
   const canNest = depth < MAX_CONTROL_UI_DEPTH - 1
 
   return (
@@ -567,7 +573,7 @@ export function ControlBranchEditor({ label, steps, onChange, depth = 0 }: Contr
       {mode === 'structured' ? (
         <div className="control-step-list">
           {list.length === 0 && <div className="control-step-empty">No steps yet. Add one, or switch to JSON.</div>}
-          {list.map((step, i) => {
+          {visibleSteps.map((step, i) => {
             const isContainer = isControlContainerType(step.type)
             const isLeafControl = step.type === 'control_break' || step.type === 'control_continue'
             return (
@@ -598,6 +604,15 @@ export function ControlBranchEditor({ label, steps, onChange, depth = 0 }: Contr
               </div>
             )
           })}
+          {remainingStepCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setVisibleStepCount(count => Math.max(CONTROL_BRANCH_STEP_WINDOW, count) + CONTROL_BRANCH_STEP_WINDOW)}
+            >
+              Show next {Math.min(CONTROL_BRANCH_STEP_WINDOW, remainingStepCount)} steps ({visibleSteps.length} of {list.length})
+            </button>
+          )}
           <div className="control-step-add-row">
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => addStep({ ...DEFAULT_CONTROL_STEP })}>+ Step</button>
             {canNest && (
@@ -929,7 +944,7 @@ function ActionCoreFields({ hideActionType = false, typeOnly = false, action, in
             : isNetworkScript
               ? NETWORK_ACTION_TYPES
               : HTTP_ACTION_TYPES
-  const actionTypeLabel = 'Action Type'
+  const actionTypeLabel = 'Action type'
   const selectableActionTypes = actionTypes.includes(action.type) ? actionTypes : [action.type, ...actionTypes]
 
   // http_oauth2_token is an engine action driven by params (no target/headers/body),
@@ -1125,7 +1140,7 @@ export function ValidationEvidencePanel({ evidence }: { evidence: ValidationEvid
     <div className="validation-evidence-panel">
       {health && (
         <div className="validation-evidence-summary">
-          <strong>Authoring Health</strong>
+          <strong>Authoring health</strong>
           <span className={`validation-evidence-status ${health.status}`}>{formatValidationStatus(health.status)} · {health.score}</span>
         </div>
       )}

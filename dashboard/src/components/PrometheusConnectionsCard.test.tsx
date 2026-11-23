@@ -41,7 +41,14 @@ it('shows safe discovery series identities and metric metadata from the public e
   api.listPrometheusConnections.mockResolvedValue({connections:[saved]})
   api.inspectPrometheusConnection.mockResolvedValue({id:'op',status:'complete',result:{entities:[{name:'requests_total',type:'series',entity_ids:{job:'checkout',instance:'192.0.2.10:9100'}},{name:'requests_total',type:'metric_metadata',entity_ids:{type:'counter',unit:'requests'}}]}})
   await act(async()=>root.render(<PrometheusConnectionsCard projectId="p" canManage />));await click('Discover and preview queries');await click('Discover')
-  const table=container.querySelector('[aria-label="Prometheus inspection result"] table')!
+  const wrap=container.querySelector<HTMLElement>('.advanced-group-table-wrap[role="region"]')!
+  expect(wrap.getAttribute('tabindex')).toBe('0')
+  expect(wrap.getAttribute('aria-label')).toBe('Prometheus discovery entities')
+  const table=wrap.querySelector('table')!
+  expect(table.querySelector('caption.sr-only')?.textContent).toBe('Prometheus discovery entities')
+  const ths=Array.from(table.querySelectorAll('thead th'))
+  expect(ths).toHaveLength(3)
+  expect(ths.every(th=>th.getAttribute('scope')==='col')).toBe(true)
   expect(table.textContent).toContain('Labels / metadata')
   expect(table.textContent).toContain('checkout')
   expect(table.textContent).toContain('192.0.2.10:9100')
@@ -69,4 +76,68 @@ it('clears a hidden collector assignment when changing a saved connection to dir
   expect(Array.from(container.querySelectorAll('label')).some(item => item.textContent?.startsWith('Assigned collector ID'))).toBe(false)
   await click('Save connection')
   expect(api.updatePrometheusConnection).toHaveBeenCalledWith('p', 'c', expect.objectContaining({ collection_mode: 'direct', collector_agent_id: '', enabled: false }))
+})
+
+it('reports noProject, initial loading state without transient 0/0 flash, and connection counts via onSummaryChange', async () => {
+  const onSummaryChange = vi.fn()
+  await act(async () => root.render(<PrometheusConnectionsCard canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({ noProject: true, loading: false }))
+
+  onSummaryChange.mockClear()
+  let resolveConnections!: (value: { connections: PrometheusConnection[] }) => void
+  api.listPrometheusConnections.mockReturnValueOnce(new Promise(resolve => { resolveConnections = resolve }))
+  await act(async () => root.render(<PrometheusConnectionsCard projectId="p" canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenCalledTimes(1)
+  expect(onSummaryChange).toHaveBeenLastCalledWith({
+    total: 0,
+    enabled: 0,
+    loading: true,
+    error: '',
+    noProject: false,
+  })
+
+  await act(async () => resolveConnections({ connections: [saved, { ...saved, id: 'd', enabled: true }] }))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({
+    total: 2,
+    enabled: 1,
+    loading: false,
+    error: '',
+    noProject: false,
+  })
+})
+
+it('omits the discovery table region when entities are empty or absent', async () => {
+  api.listPrometheusConnections.mockResolvedValue({ connections: [saved] })
+  api.inspectPrometheusConnection.mockResolvedValue({ id: 'op', status: 'complete', result: { entities: [] } })
+  await act(async () => root.render(<PrometheusConnectionsCard projectId="p" canManage />))
+  await click('Discover and preview queries')
+  await click('Discover')
+  expect(container.querySelector('[role="region"][aria-label="Prometheus discovery entities"]')).toBeNull()
+  expect(container.querySelector('table')).toBeNull()
+})
+
+it('applies .btn classes and preserves whitespace and newlines in Approved private CIDRs while typing', async () => {
+  await act(async () => root.render(<PrometheusConnectionsCard projectId="p" canManage canApprovePrivateNetworks />))
+  const addBtn = Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Add Prometheus connection')!
+  expect(addBtn.className).toContain('btn')
+  await act(async () => addBtn.click())
+
+  const saveBtn = Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Save connection')!
+  const cancelBtn = Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Cancel')!
+  expect(saveBtn.className).toContain('btn')
+  expect(cancelBtn.className).toContain('btn')
+
+  const cidrArea = Array.from(container.querySelectorAll('label')).find(item => item.textContent?.startsWith('Approved private CIDRs'))!.querySelector('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(cidrArea, '10.0.0.0/8\n  192.168.0.0/16 ')
+    cidrArea.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(cidrArea.value).toBe('10.0.0.0/8\n  192.168.0.0/16 ')
+
+  await input('Name (required)', 'Prod metrics')
+  await click('Save connection')
+  expect(api.createPrometheusConnection).toHaveBeenCalledWith('p', expect.objectContaining({
+    name: 'Prod metrics',
+    config: expect.objectContaining({ approved_cidrs: ['10.0.0.0/8', '192.168.0.0/16'] }),
+  }))
 })

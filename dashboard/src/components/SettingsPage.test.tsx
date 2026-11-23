@@ -269,6 +269,29 @@ function SettingsTopbarHarness() {
   )
 }
 
+// Settings and Access UI state persisted in localStorage; both hooks clear it so
+// no test inherits another's stored navigation.
+const SETTINGS_LOCAL_STORAGE_KEYS = [
+  'apexload.settings.section',
+  'apexload.settings.sectionOrder',
+  'apexload.settings.focusSection',
+  'apexload.settings.focusSubsection',
+  'apexload.settings.generalSubsection',
+  'apexload.settings.governanceSubsection',
+  'apexload.settings.capacitySubsection',
+  'apexload.settings.projectSubsection',
+  'apexload.settings.projectId',
+  'apexload.settings.integrationSubsection',
+  'apexload.settings.rightRailCollapsed',
+  'apexload.settings.rightRailTab',
+  'apexload.access.rightRailCollapsed',
+  'apexload.access.rightRailTab',
+]
+
+function clearSettingsLocalStorage() {
+  for (const key of SETTINGS_LOCAL_STORAGE_KEYS) window.localStorage.removeItem(key)
+}
+
 function renderWithSettingsTopbar(testRoot: Root, page: ReactElement) {
   testRoot.render(
     <TopbarContributionProvider>
@@ -288,17 +311,7 @@ describe('SettingsPage', () => {
     document.body.appendChild(container)
     root = createRoot(container)
     window.sessionStorage.clear()
-    window.localStorage.removeItem('apexload.settings.section')
-    window.localStorage.removeItem('apexload.settings.generalSubsection')
-    window.localStorage.removeItem('apexload.settings.governanceSubsection')
-    window.localStorage.removeItem('apexload.settings.capacitySubsection')
-    window.localStorage.removeItem('apexload.settings.projectSubsection')
-    window.localStorage.removeItem('apexload.settings.projectId')
-    window.localStorage.removeItem('apexload.settings.integrationSubsection')
-    window.localStorage.removeItem('apexload.settings.rightRailCollapsed')
-    window.localStorage.removeItem('apexload.settings.rightRailTab')
-    window.localStorage.removeItem('apexload.access.rightRailCollapsed')
-    window.localStorage.removeItem('apexload.access.rightRailTab')
+    clearSettingsLocalStorage()
     delete (window as BridgeWindow).go
     projectContextMock.activeProject = { id: 'project-1', name: 'Checkout', created_at: '', updated_at: '' }
     projectContextMock.setActiveProject.mockReset()
@@ -796,26 +809,22 @@ describe('SettingsPage', () => {
   })
 
   afterEach(async () => {
-    await act(async () => {
-      root.unmount()
-    })
-    container.remove()
-    vi.clearAllMocks()
-    downloadBlobMock.mockReset()
-    window.sessionStorage.clear()
-    window.localStorage.removeItem('apexload.settings.focusSection')
-    window.localStorage.removeItem('apexload.settings.section')
-    window.localStorage.removeItem('apexload.settings.generalSubsection')
-    window.localStorage.removeItem('apexload.settings.governanceSubsection')
-    window.localStorage.removeItem('apexload.settings.capacitySubsection')
-    window.localStorage.removeItem('apexload.settings.projectSubsection')
-    window.localStorage.removeItem('apexload.settings.projectId')
-    window.localStorage.removeItem('apexload.settings.integrationSubsection')
-    window.localStorage.removeItem('apexload.settings.rightRailCollapsed')
-    window.localStorage.removeItem('apexload.settings.rightRailTab')
-    window.localStorage.removeItem('apexload.access.rightRailCollapsed')
-    window.localStorage.removeItem('apexload.access.rightRailTab')
-    delete (window as BridgeWindow).go
+    try {
+      await act(async () => {
+        root.unmount()
+      })
+    } finally {
+      container.remove()
+      // Reset, not just clear: mockClear keeps queued mock*Once responses and
+      // per-test implementations, so a test that fails or times out before
+      // consuming them would hand them to the next test. beforeEach reinstalls
+      // the defaults.
+      vi.resetAllMocks()
+      window.sessionStorage.clear()
+      clearSettingsLocalStorage()
+      if (window.location.hash) window.location.hash = ''
+      delete (window as BridgeWindow).go
+    }
   })
 
   it('keeps a feature destination visible while permissions load and after denial', async () => {
@@ -879,6 +888,79 @@ describe('SettingsPage', () => {
     await act(async () => (Array.from(dialog.querySelectorAll('button')).find(button => button.textContent === 'Delete Project') as HTMLButtonElement).click())
     expect(projectContextMock.deleteProject).toHaveBeenCalledWith('project-1')
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('keeps an Entra project draft through revalidation of the same catalog row', async () => {
+    const authStatus = { enabled: true, authenticated: true, mode: 'oidc', provider: 'entra' } as const
+    const render = (pending: boolean, authorityKey = 'original grants') => root.render(
+      <SettingsPage theme="dark" onThemeChange={vi.fn()} authStatus={authStatus} authorityRefreshPending={pending} authorityKey={authorityKey} />,
+    )
+    await act(async () => render(false))
+    await flushPromises()
+    await selectTopLevelSettingsTab('Projects')
+    const draft = container.querySelector<HTMLInputElement>('input[aria-label="Edit project name"]')!
+    expect(draft).not.toBeNull()
+    await setFieldValue(draft, 'Unsaved Entra project name')
+
+    apiMock.getAuthEffectiveAccess.mockRejectedValueOnce(new Error('Permissions temporarily unavailable'))
+    await act(async () => render(true, 'updated grants'))
+    expect(container.querySelector('.settings-page')?.hasAttribute('inert')).toBe(true)
+    seedProjectCatalog(projectContextMock.projects.map(project => ({ ...project })))
+    await act(async () => render(false, 'updated grants'))
+    expect(container.querySelector('.settings-page')?.hasAttribute('inert')).toBe(true)
+    const retry = findButton('Retry access check')!
+    expect(retry).not.toBeNull()
+    await act(async () => retry.click())
+    await flushPromises()
+    expect(findButton('Retry access check')).toBeFalsy()
+    expect(container.querySelector('.settings-page')?.hasAttribute('inert')).toBe(false)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Edit project name"]')?.value).toBe('Unsaved Entra project name')
+  })
+
+  it('closes an open mutation confirmation when Entra authority is rechecked', async () => {
+    const authStatus = { enabled: true, authenticated: true, mode: 'oidc', provider: 'entra' } as const
+    const render = (pending: boolean) => root.render(
+      <SettingsPage theme="dark" onThemeChange={vi.fn()} authStatus={authStatus} authorityRefreshPending={pending} />,
+    )
+    await act(async () => render(false))
+    await flushPromises()
+    await selectTopLevelSettingsTab('Projects')
+    const editor = container.querySelector('[aria-label="Edit selected project"]')!
+    const remove = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Delete')!
+    await act(async () => remove.click())
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    await act(async () => render(true))
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    await act(async () => render(false))
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(projectContextMock.deleteProject).not.toHaveBeenCalled()
+  })
+
+  it('drops a queued project deletion after an Entra authority transition', async () => {
+    const render = (pending: boolean) => root.render(
+      <NavigationGuardProvider>
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} authorityRefreshPending={pending} />
+      </NavigationGuardProvider>,
+    )
+    await act(async () => render(false))
+    await flushPromises()
+    await selectTopLevelSettingsTab('Projects')
+    const editor = container.querySelector('[aria-label="Edit selected project"]')!
+    const name = editor.querySelector<HTMLInputElement>('input[aria-label="Edit project name"]')!
+    await setFieldValue(name, 'Unsaved project name')
+    const remove = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Delete')!
+    await act(async () => remove.click())
+    const prompt = document.querySelector('.unsaved-changes-modal')
+    expect(prompt).not.toBeNull()
+
+    await act(async () => render(true))
+    await act(async () => render(false))
+    const discard = Array.from(prompt?.querySelectorAll('button') || []).find(button => button.textContent === 'Discard changes')!
+    await act(async () => discard.click())
+    expect(document.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(projectContextMock.deleteProject).not.toHaveBeenCalled()
   })
 
   it('locks duplicate project deletion requests and unlocks retry after failure', async () => {
@@ -2570,7 +2652,7 @@ describe('SettingsPage', () => {
     expect(projectApiMock.updateProject).not.toHaveBeenCalled()
   })
 
-	it('preserves project governance and pool-quota drafts when Save Changes commits both', async () => {
+	it.each(['unchanged', 'recheck', 'unmount'] as const)('fences a compound project and pool-quota save when authority is %s', async (transition) => {
 		const original = {
 			id: 'project-pool',
 			name: 'Pooled Project',
@@ -2583,18 +2665,25 @@ describe('SettingsPage', () => {
 		}
 		projectContextMock.activeProject = original
 		seedProjectCatalog([original])
-		projectApiMock.updateProject.mockImplementation(async (id: string, data: { name: string; settings?: ProjectSettings }) => ({
+		const updatedProject = (id: string, data: { name: string; settings?: ProjectSettings }) => ({
 			...original,
 			id,
 			name: data.name,
 			settings: data.settings,
 			updated_at: '2026-05-16T00:00:00Z',
-		}))
+		})
+		let finishCompliance: (() => void) | undefined
+		projectApiMock.updateProject
+			.mockImplementation(async (id: string, data: { name: string; settings?: ProjectSettings }) => updatedProject(id, data))
+			.mockImplementationOnce((id: string, data: { name: string; settings?: ProjectSettings }) => (
+				new Promise(resolve => { finishCompliance = () => resolve(updatedProject(id, data)) })
+			))
 		fleetApiMock.listFleetPools.mockResolvedValue({ fleet_pools: [{ id: 'pool-east', name: 'East', status: 'active' }], count: 1 })
 
-		await act(async () => {
-			renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
-		})
+		const render = (pending: boolean) => renderWithSettingsTopbar(root, (
+			<SettingsPage theme="dark" onThemeChange={vi.fn()} authorityRefreshPending={pending} />
+		))
+		await act(async () => render(false))
 		await flushPromises()
 		await flushPromises()
 		await selectTopLevelSettingsTab('Projects & compliance')
@@ -2615,8 +2704,25 @@ describe('SettingsPage', () => {
 		const saveAll = findButton('Save pending settings')
 		expect(saveAll?.disabled).toBe(false)
 		await act(async () => saveAll?.click())
+		expect(projectApiMock.updateProject).toHaveBeenCalledTimes(1)
+		if (transition === 'recheck') {
+			await act(async () => render(true))
+		} else if (transition === 'unmount') {
+			await act(async () => root.render(null))
+		}
+		if (!finishCompliance) throw new Error('Project compliance write did not start')
+		await act(async () => finishCompliance?.())
 		await flushPromises()
 		await flushPromises()
+
+		if (transition !== 'unchanged') {
+			expect(projectApiMock.updateProject).toHaveBeenCalledTimes(1)
+			if (transition === 'recheck') {
+				await act(async () => render(false))
+				expect(quotaInput.value).toBe('250')
+			}
+			return
+		}
 
 		expect(projectApiMock.updateProject).toHaveBeenCalledTimes(2)
 		const firstSettings = projectApiMock.updateProject.mock.calls[0][1].settings as ProjectSettings
@@ -3043,14 +3149,30 @@ describe('SettingsPage', () => {
     const logoutInput = findSettingInput(generalSection, 'Post-Logout Redirect URL')
 
     expect(providerInput?.value).toBe('Microsoft Entra ID')
-    expect(scopesInput?.value).toBe('openid, profile, email')
-    expect(rolesClaimInput?.value).toBe('roles')
-    expect(projectRolesClaimInput?.value).toBe('project_roles')
-    expect(logoutInput?.value).toBe('/')
-    expect(issuerInput.value).toBe('https://idp.example.test/tenant')
+    expect(providerInput?.readOnly).toBe(true)
+    expect(scopesInput).toBeFalsy()
+    expect(rolesClaimInput).toBeFalsy()
+    expect(projectRolesClaimInput).toBeFalsy()
+    expect(logoutInput?.value).toBe(window.location.protocol === 'https:' ? window.location.origin + '/?signed_out=1' : '')
+    expect(findSettingInput(generalSection, 'Issuer URL')).toBeFalsy()
+    const tenantInput = generalSection.querySelector<HTMLInputElement>('input[aria-label="Tenant ID"]')!
+    const cloudSelect = generalSection.querySelector<HTMLSelectElement>('select[aria-label="Microsoft cloud"]')!
+    const issuerOutput = generalSection.querySelector('output[aria-label="Derived issuer"]')
+    expect(issuerOutput?.textContent).toBe('Enter a valid tenant ID to see the issuer URL.')
+    const tenant = 'a1234567-1234-1234-1234-123456789abc'
+    await setFieldValue(tenantInput, tenant.toUpperCase())
+    expect(issuerOutput?.textContent).toBe(`https://login.microsoftonline.com/${tenant}/v2.0`)
+    await setFieldValue(cloudSelect, 'usgov')
+    expect(issuerOutput?.textContent).toBe(`https://login.microsoftonline.us/${tenant}/v2.0`)
+    await setFieldValue(cloudSelect, 'china')
+    expect(issuerOutput?.textContent).toBe(`https://login.partner.microsoftonline.cn/${tenant}/v2.0`)
     expect(clientIDInput.value).toBe('existing-client')
     expect(redirectURLInput.value).toBe('https://apexload.example.test/api/v1/auth/callback')
-    expect(generalSection.textContent).toContain('Issuer URL, client ID, and redirect URL stay deployment-specific.')
+    expect(generalSection.textContent).toContain('Microsoft Entra derives the issuer from the tenant ID and cloud.')
+
+    const genericPresetButton = findButton('Generic OIDC')!
+    await act(async () => genericPresetButton.click())
+    expect(findSettingInput(generalSection, 'Provider Label')?.readOnly).toBe(false)
   })
 
   it('shows dev-mode auth admin panels and links service-account management to Access', async () => {
@@ -5316,7 +5438,7 @@ describe('SettingsPage', () => {
     expect(Array.from(releaseRow?.querySelectorAll('button') || []).some(button => button.textContent === 'Archive')).toBe(false)
   })
 
-  it('saves an application rename draft through the page navigation guard', async () => {
+  it.each(['unchanged', 'recheck', 'unmount'] as const)('fences a guarded application rename when authority is %s', async (transition) => {
     const registered: Array<{ guard: NavigationGuard; dirty: boolean }> = []
     const registrar = (guard: NavigationGuard, dirty: boolean) => {
       registered.push({ guard, dirty })
@@ -5327,16 +5449,17 @@ describe('SettingsPage', () => {
     Object.assign(applicationContextMock, { applications: [original], activeApplication: original })
     applicationApiMock.updateApplication.mockResolvedValue(updated)
 
-    await act(async () => {
+    const render = (pending: boolean) => {
       root.render(
         <NavigationGuardRegisterContext.Provider value={registrar}>
           <TopbarContributionProvider>
             <SettingsTopbarHarness />
-            <SettingsPage theme="dark" onThemeChange={vi.fn()} />
+            <SettingsPage theme="dark" onThemeChange={vi.fn()} authorityRefreshPending={pending} />
           </TopbarContributionProvider>
         </NavigationGuardRegisterContext.Provider>,
       )
-    })
+    }
+    await act(async () => render(false))
     await flushPromises()
     await selectTopLevelSettingsTab('Applications & releases')
     const applicationSection = container.querySelector('#settings-section-applications')
@@ -5345,14 +5468,29 @@ describe('SettingsPage', () => {
     const rename = Array.from(currentRow?.querySelectorAll('button') || [])
       .find(button => button.textContent === 'Edit') as HTMLButtonElement | undefined
     await act(async () => rename?.click())
-    const input = currentRow?.querySelector('input') as HTMLInputElement | null
-    expect(input).toBeTruthy()
-    if (!input) return
+    const input = currentRow?.querySelector<HTMLInputElement>('input')
+    if (!input) throw new Error('Application name editor did not open')
     await setFieldValue(input, updated.name)
 
     const latest = registered.filter(entry => entry.guard.id === 'system-settings').pop()
     expect(latest?.dirty).toBe(true)
     expect(latest?.guard.isDirty()).toBe(true)
+    if (transition === 'unmount') {
+      await act(async () => root.render(null))
+      await act(async () => {
+        expect(await latest?.guard.save()).toBe(false)
+      })
+      expect(applicationApiMock.updateApplication).not.toHaveBeenCalled()
+      return
+    }
+    if (transition === 'recheck') {
+      await act(async () => render(true))
+      await act(async () => {
+        expect(await latest?.guard.save()).toBe(false)
+      })
+      expect(applicationApiMock.updateApplication).not.toHaveBeenCalled()
+      await act(async () => render(false))
+    }
     await act(async () => {
       expect(await latest?.guard.save()).toBe(true)
     })
@@ -7517,276 +7655,309 @@ describe('SettingsPage', () => {
     expect(findSettingInput(container.querySelector('#settings-integrations-panel-prometheus')!, 'Timeout (seconds)')!.value).toBe('5')
   })
 
-  it('reveals post-blur errors on webhooks, schedule windows, OIDC scopes, Grafana token, Power BI, and cleans up shifted row state', async () => {
-    const clickNavDestination = async (title: string) => {
-      const btn = Array.from(container.querySelectorAll<HTMLButtonElement>('#settings-task-navigation button')).find(
-        item => item.firstChild?.textContent === title,
-      )!
-      expect(btn).toBeTruthy()
-      await act(async () => {
-        btn.click()
-      })
-      await flushPromises()
-    }
-    const changeWithoutBlur = async (element: HTMLInputElement | HTMLSelectElement, value: string) => {
-      await act(async () => {
-        const proto = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
-        Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(element, value)
-        element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
-        element.dispatchEvent(new Event('change', { bubbles: true }))
-      })
-    }
-    const blurField = async (element: HTMLElement) => {
-      await act(async () => {
-        element.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-      })
+  // Post-blur field-error and row-state cleanup scenarios. These used to run as
+  // one test that drove ~110 sequential full-page act() steps (~1.3 s alone)
+  // and crossed vitest's 5 s default timeout under full-suite load, so each
+  // scenario renders its own page now.
+  describe('post-blur field errors and row-state cleanup', () => {
+    // A timed-out test body is not stopped: vitest runs afterEach and the next
+    // test while it keeps awaiting. The harness captures this test's container
+    // and root (beforeEach reassigns the shared ones), looks buttons up only
+    // inside that container, and checks the test's abort signal before every
+    // interaction. Vitest aborts the signal in the timeout callback, before
+    // afterEach, so a leaked body throws at its next step instead of acting on
+    // the next test's page. The signal stays aborted on a retry of the same
+    // test, so enabling retries here would fail every retry after a timeout.
+    const renderPostBlurHarness = async (signal: AbortSignal) => {
+      const host = container
+      const testRoot = root
+      const findHostButton = (label: string) => Array.from(host.querySelectorAll('button')).find(button => (
+        button.textContent?.trim() === label || button.getAttribute('aria-label') === label
+      ))
+      const step = async (interaction: () => unknown) => {
+        signal.throwIfAborted()
+        await act(async () => {
+          await interaction()
+        })
+      }
+      const flush = async () => {
+        signal.throwIfAborted()
+        await flushPromises()
+      }
+      const clickElement = async (element: HTMLElement | null | undefined) => {
+        signal.throwIfAborted()
+        expect(element).toBeTruthy()
+        await step(() => element?.click())
+        await flush()
+      }
+      const clickButton = async (label: string) => {
+        await clickElement(findHostButton(label))
+      }
+      const clickNavDestination = async (title: string) => {
+        await clickElement(Array.from(host.querySelectorAll<HTMLButtonElement>('#settings-task-navigation button')).find(
+          item => item.firstChild?.textContent === title,
+        ))
+      }
+      const setValue = async (element: HTMLInputElement | HTMLSelectElement, value: string) => {
+        signal.throwIfAborted()
+        await setFieldValue(element, value)
+      }
+      const changeWithoutBlur = async (element: HTMLInputElement | HTMLSelectElement, value: string) => {
+        await step(() => {
+          const proto = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+          Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(element, value)
+          element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+          element.dispatchEvent(new Event('change', { bubbles: true }))
+        })
+      }
+      const blurField = async (element: HTMLElement) => {
+        await step(() => element.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+      }
+      const selectSubnav = async (section: Element, label: string) => {
+        signal.throwIfAborted()
+        await selectGeneralSubnav(section, label)
+      }
+
+      await step(() => renderWithSettingsTopbar(testRoot, <SettingsPage theme="dark" onThemeChange={vi.fn()} />))
+      await flush()
+      return { host, step, flush, findHostButton, clickButton, clickElement, clickNavDestination, setValue, changeWithoutBlur, blurField, selectSubnav }
     }
 
-    await act(async () => {
-      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    it('reveals webhook field errors after blur and keeps touched state aligned when rows are removed', async ({ signal }) => {
+      const { host, flush, clickButton, clickElement, clickNavDestination, setValue, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
+      const webhookCardList = () => host.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
+
+      await clickNavDestination('Notification routes')
+      await clickButton('Add Webhook')
+      let webhookCards = webhookCardList()
+      expect(webhookCards).toHaveLength(1)
+      await setValue(webhookCards[0].querySelector('select') as HTMLSelectElement, 'dynatrace')
+      await flush()
+
+      webhookCards = webhookCardList()
+      const urlInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="https://{environment}.live.dynatrace.com/api/v2/events/ingest"]')!
+      const tokenInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="dt0c01..."]')!
+      const timeoutInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="15"]')!
+      await changeWithoutBlur(urlInput, '')
+      expect(urlInput.getAttribute('aria-invalid')).toBeNull()
+      expect(webhookCards[0].querySelectorAll('.settings-field-error')).toHaveLength(0)
+
+      await blurField(urlInput)
+      expect(urlInput.getAttribute('aria-invalid')).toBe('true')
+      await blurField(tokenInput)
+      expect(tokenInput.getAttribute('aria-invalid')).toBe('true')
+      await changeWithoutBlur(timeoutInput, '500')
+      expect(timeoutInput.getAttribute('aria-invalid')).toBeNull()
+      await blurField(timeoutInput)
+      expect(timeoutInput.getAttribute('aria-invalid')).toBe('true')
+      expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
+
+      await clickButton('Add Webhook')
+      webhookCards = webhookCardList()
+      expect(webhookCards).toHaveLength(2)
+      // Removing row 1 preserves row 0's touched errors.
+      await clickElement(Array.from(webhookCards[1].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove'))
+      webhookCards = webhookCardList()
+      expect(webhookCards).toHaveLength(1)
+      expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
+
+      // Add row 1 with a touched URL error and remove row 0 -> surviving row 0 retains row 1's touched URL error.
+      await clickButton('Add Webhook')
+      webhookCards = webhookCardList()
+      const secondUrlInput = webhookCards[1].querySelector<HTMLInputElement>('input[placeholder^="https://"]')!
+      await blurField(secondUrlInput)
+      expect(secondUrlInput.getAttribute('aria-invalid')).toBe('true')
+      await clickElement(Array.from(webhookCards[0].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove'))
+      webhookCards = webhookCardList()
+      expect(webhookCards).toHaveLength(1)
+      expect(webhookCards[0].querySelector<HTMLInputElement>('input[placeholder^="https://"]')?.getAttribute('aria-invalid')).toBe('true')
+      expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(1)
     })
-    await flushPromises()
 
-    // 1. Webhooks post-blur errors + removeNotificationWebhook clears notifications.webhooks.* touched state
-    await clickNavDestination('Notification routes')
-    await act(async () => findButton('Add Webhook')?.click())
-    await flushPromises()
-    let webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    expect(webhookCards).toHaveLength(1)
-    await setFieldValue(webhookCards[0].querySelector('select') as HTMLSelectElement, 'dynatrace')
-    await flushPromises()
+    it('reveals the schedule blackout window error only after blur', async ({ signal }) => {
+      const { host, clickNavDestination, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
 
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    const urlInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="https://{environment}.live.dynatrace.com/api/v2/events/ingest"]')!
-    const tokenInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="dt0c01..."]')!
-    const timeoutInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="15"]')!
-    await changeWithoutBlur(urlInput, '')
-    expect(urlInput.getAttribute('aria-invalid')).toBeNull()
-    expect(webhookCards[0].querySelectorAll('.settings-field-error')).toHaveLength(0)
-
-    await blurField(urlInput)
-    expect(urlInput.getAttribute('aria-invalid')).toBe('true')
-    await blurField(tokenInput)
-    expect(tokenInput.getAttribute('aria-invalid')).toBe('true')
-    await changeWithoutBlur(timeoutInput, '500')
-    expect(timeoutInput.getAttribute('aria-invalid')).toBeNull()
-    await blurField(timeoutInput)
-    expect(timeoutInput.getAttribute('aria-invalid')).toBe('true')
-    expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
-
-    await act(async () => findButton('Add Webhook')?.click())
-    await flushPromises()
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    expect(webhookCards).toHaveLength(2)
-    // Removing row 1 preserves row 0's touched errors.
-    const removeSecondWebhook = Array.from(webhookCards[1].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove')!
-    await act(async () => removeSecondWebhook.click())
-    await flushPromises()
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    expect(webhookCards).toHaveLength(1)
-    expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
-
-    // Add row 1 with a touched URL error and remove row 0 -> surviving row 0 retains row 1's touched URL error.
-    await act(async () => findButton('Add Webhook')?.click())
-    await flushPromises()
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    const secondUrlInput = webhookCards[1].querySelector<HTMLInputElement>('input[placeholder^="https://"]')!
-    await blurField(secondUrlInput)
-    expect(secondUrlInput.getAttribute('aria-invalid')).toBe('true')
-    const removeFirstWebhook = Array.from(webhookCards[0].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove')!
-    await act(async () => removeFirstWebhook.click())
-    await flushPromises()
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    expect(webhookCards).toHaveLength(1)
-    expect(webhookCards[0].querySelector<HTMLInputElement>('input[placeholder^="https://"]')?.getAttribute('aria-invalid')).toBe('true')
-    expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(1)
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 2. Schedule defaults blackout window post-blur error
-    await clickNavDestination('Schedule defaults')
-    const blackoutStart = container.querySelector<HTMLInputElement>('#settings-section-general input[aria-label="Blackout window start time"]')!
-    await changeWithoutBlur(blackoutStart, '25:00')
-    expect(blackoutStart.getAttribute('aria-invalid')).toBeNull()
-    await blurField(blackoutStart)
-    expect(blackoutStart.getAttribute('aria-invalid')).toBe('true')
-    expect(container.querySelector('#settings-section-general .settings-field-error')?.textContent).toBeTruthy()
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 3. OIDC scopes post-blur error
-    await selectGeneralSubnav(container.querySelector('#settings-section-general')!, 'Authentication')
-    const authSection = container.querySelector('#settings-section-general')!
-    await setFieldValue(findSettingSelect(authSection, 'Access Control Mode')!, 'oidc')
-    const scopesInput = findSettingInput(authSection, 'Scopes')!
-    await changeWithoutBlur(scopesInput, '')
-    expect(scopesInput.getAttribute('aria-invalid')).toBeNull()
-    await blurField(scopesInput)
-    expect(scopesInput.getAttribute('aria-invalid')).toBe('true')
-    expect(scopesInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 4. Grafana service-account token blur triggers cross-field grafana.base_url error
-    await clickNavDestination('Grafana')
-    const grafanaPanel = container.querySelector('#settings-integrations-panel-grafana')!
-    const grafanaToggle = findSettingInput(grafanaPanel, 'Enable Grafana proxy') as HTMLInputElement
-    await act(async () => { grafanaToggle.click() })
-    const grafanaUrl = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana server URL"]')!
-    const grafanaTokenEnv = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana service-account token environment variable"]')!
-    await changeWithoutBlur(grafanaUrl, 'https://grafana.example.com')
-    await changeWithoutBlur(grafanaTokenEnv, '')
-    expect(grafanaUrl.getAttribute('aria-invalid')).toBeNull()
-    await blurField(grafanaTokenEnv)
-    expect(grafanaUrl.getAttribute('aria-invalid')).toBe('true')
-    expect(grafanaUrl.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 5. Power BI credentials immediate subsection error + workspace ID post-blur error
-    await clickNavDestination('Power BI')
-    const powerbiPanel = container.querySelector('#settings-integrations-panel-powerbi')!
-    const powerbiToggle = powerbiPanel.querySelector<HTMLInputElement>('.settings-checkbox-label input[type="checkbox"]')!
-    await act(async () => { powerbiToggle.click() })
-    expect(powerbiPanel.querySelector('.settings-field-error')?.textContent).toBeTruthy()
-    const workspaceInput = powerbiPanel.querySelector<HTMLInputElement>('input[aria-label="Power BI workspace ID"]')!
-    await changeWithoutBlur(workspaceInput, 'bad-guid')
-    expect(workspaceInput.getAttribute('aria-invalid')).toBeNull()
-    await blurField(workspaceInput)
-    expect(workspaceInput.getAttribute('aria-invalid')).toBe('true')
-    expect(workspaceInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 5b. AI agent suppresses pre-blur field errors when enabled or typing, then surfaces them on blur
-    await clickNavDestination('AI agent')
-    const aiAgentPanel = container.querySelector('#settings-integrations-panel-ai-agent')!
-    const aiEnableToggle = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="Enable AI agent"]')!
-    const aiModelInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent model"]')!
-    const aiBaseUrlInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent base URL"]')!
-    await act(async () => { aiEnableToggle.click() })
-    expect(aiModelInput.getAttribute('aria-invalid')).toBeNull()
-    expect(aiAgentPanel.querySelector('.settings-field-error')).toBeNull()
-    await changeWithoutBlur(aiBaseUrlInput, 'ftp://invalid.example.test')
-    expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBeNull()
-    await blurField(aiBaseUrlInput)
-    expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBe('true')
-    expect(aiBaseUrlInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('http or https')
-    await blurField(aiModelInput)
-    expect(aiModelInput.getAttribute('aria-invalid')).toBe('true')
-    expect(aiModelInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('Model name is required')
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // Switching AI agent provider to anthropic while temperature > 1 immediately surfaces the cross-field temperature error
-    const aiProviderSelect = aiAgentPanel.querySelector<HTMLSelectElement>('select[aria-label="AI agent provider"]')!
-    const aiTempInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent temperature"]')!
-    await changeWithoutBlur(aiTempInput, '1.5')
-    expect(aiTempInput.getAttribute('aria-invalid')).toBeNull()
-    const nativeSelectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
-    await act(async () => {
-      nativeSelectSetter?.call(aiProviderSelect, 'anthropic')
-      aiProviderSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      await clickNavDestination('Schedule defaults')
+      const blackoutStart = host.querySelector<HTMLInputElement>('#settings-section-general input[aria-label="Blackout window start time"]')!
+      await changeWithoutBlur(blackoutStart, '25:00')
+      expect(blackoutStart.getAttribute('aria-invalid')).toBeNull()
+      await blurField(blackoutStart)
+      expect(blackoutStart.getAttribute('aria-invalid')).toBe('true')
+      expect(host.querySelector('#settings-section-general .settings-field-error')?.textContent).toBeTruthy()
     })
-    expect(aiTempInput.getAttribute('aria-invalid')).toBe('true')
-    expect(aiTempInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('between 0 and 1')
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
 
-    // 6. Standing allocations preserve drafts on addReservation and clean up shifted row state on removeReservation
-    await clickNavDestination('Standing allocations')
-    await act(async () => findButton('Add standing allocation')?.click())
-    await flushPromises()
-    let reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    expect(reservedInputs).toHaveLength(1)
-    await setFieldValue(reservedInputs[0], '')
-    expect(reservedInputs[0].value).toBe('')
-    await act(async () => findButton('Add standing allocation')?.click())
-    await flushPromises()
-    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    expect(reservedInputs).toHaveLength(2)
-    expect(reservedInputs[0].value).toBe('')
-    // Removing row 1 preserves row 0's blank draft and touched error.
-    const secondReservationRemove = Array.from(reservedInputs[1].closest('div')?.parentElement?.querySelectorAll('button') ?? [])
-      .find(btn => btn.textContent?.trim() === 'Remove')!
-    await act(async () => secondReservationRemove.click())
-    await flushPromises()
-    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    expect(reservedInputs).toHaveLength(1)
-    expect(reservedInputs[0].value).toBe('')
-    expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
+    it('reveals the OIDC scopes error only after blur', async ({ signal }) => {
+      const { host, setValue, changeWithoutBlur, blurField, selectSubnav } = await renderPostBlurHarness(signal)
 
-    // Removing valid row 0 shifts row 1's blank draft + touched state down to row 0.
-    await act(async () => findButton('Add standing allocation')?.click())
-    await flushPromises()
-    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    await setFieldValue(reservedInputs[0], '2')
-    await setFieldValue(reservedInputs[1], '')
-    const firstReservationRemove = Array.from(reservedInputs[0].closest('div')?.parentElement?.querySelectorAll('button') ?? [])
-      .find(btn => btn.textContent?.trim() === 'Remove')!
-    await act(async () => firstReservationRemove.click())
-    await flushPromises()
-    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    expect(reservedInputs).toHaveLength(1)
-    expect(reservedInputs[0].value).toBe('')
-    expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
+      await selectSubnav(host.querySelector('#settings-section-general')!, 'Authentication')
+      const authSection = host.querySelector('#settings-section-general')!
+      await setValue(findSettingSelect(authSection, 'Access Control Mode')!, 'oidc')
+      const scopesInput = findSettingInput(authSection, 'Scopes')!
+      await changeWithoutBlur(scopesInput, '')
+      expect(scopesInput.getAttribute('aria-invalid')).toBeNull()
+      await blurField(scopesInput)
+      expect(scopesInput.getAttribute('aria-invalid')).toBe('true')
+      expect(scopesInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    })
 
-    // 7. Phase latency removes shift/preserve rule state and duplicate rules reveal on Percentile or Rule 1 blur
-    await clickNavDestination('Alert & stop policies')
-    await act(async () => findButton('Add phase rule')?.click())
-    await act(async () => findButton('Add phase rule')?.click())
-    await flushPromises()
-    const thresholdsSection = container.querySelector('#settings-section-thresholds')!
-    const phaseMaxInputs = () => Array.from(thresholdsSection.querySelectorAll<HTMLInputElement>('input[aria-label$=" max (ms)"]'))
-    expect(phaseMaxInputs()).toHaveLength(2)
-    await setFieldValue(phaseMaxInputs()[0], '-5')
-    expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
-    // Removing row 1 preserves row 0's touched max_ms error.
-    await act(async () => thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 2"]')?.click())
-    await flushPromises()
-    expect(phaseMaxInputs()).toHaveLength(1)
-    expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
-    // Removing invalid row 0 clears index 0 touched state so surviving valid row 1 -> row 0 starts clean.
-    await act(async () => findButton('Add phase rule')?.click())
-    await flushPromises()
-    await act(async () => thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 1"]')?.click())
-    await flushPromises()
-    expect(phaseMaxInputs()).toHaveLength(1)
-    await changeWithoutBlur(phaseMaxInputs()[0], '-2')
-    expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBeNull()
+    it('reveals the cross-field Grafana server URL error when the token field blurs', async ({ signal }) => {
+      const { host, step, clickNavDestination, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
 
-    // Duplicate collision revealed when blurring Rule 2's Percentile select
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-    await act(async () => findButton('Add phase rule')?.click())
-    await act(async () => findButton('Add phase rule')?.click())
-    await flushPromises()
-    const rule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
-    const rule2Percentile = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 percentile"]')!
-    await changeWithoutBlur(rule2Percentile, '99')
-    await changeWithoutBlur(rule2Phase, 'dns')
-    expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
-    await changeWithoutBlur(rule2Percentile, '95')
-    expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
-    await blurField(rule2Percentile)
-    expect(rule2Phase.getAttribute('aria-invalid')).toBe('true')
-    expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+      await clickNavDestination('Grafana')
+      const grafanaPanel = host.querySelector('#settings-integrations-panel-grafana')!
+      const grafanaToggle = findSettingInput(grafanaPanel, 'Enable Grafana proxy') as HTMLInputElement
+      await step(() => grafanaToggle.click())
+      const grafanaUrl = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana server URL"]')!
+      const grafanaTokenEnv = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana service-account token environment variable"]')!
+      await changeWithoutBlur(grafanaUrl, 'https://grafana.example.com')
+      await changeWithoutBlur(grafanaTokenEnv, '')
+      expect(grafanaUrl.getAttribute('aria-invalid')).toBeNull()
+      await blurField(grafanaTokenEnv)
+      expect(grafanaUrl.getAttribute('aria-invalid')).toBe('true')
+      expect(grafanaUrl.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    })
 
-    // Duplicate collision revealed when editing Rule 1's Phase select to match Rule 2
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-    await act(async () => findButton('Add phase rule')?.click())
-    await act(async () => findButton('Add phase rule')?.click())
-    await flushPromises()
-    const rule1Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 1 phase"]')!
-    const nextRule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
-    await changeWithoutBlur(rule1Phase, 'connect')
-    expect(nextRule2Phase.getAttribute('aria-invalid')).toBeNull()
-    await blurField(rule1Phase)
-    expect(nextRule2Phase.getAttribute('aria-invalid')).toBe('true')
-    expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+    it('shows the Power BI credentials error immediately and the workspace ID error after blur', async ({ signal }) => {
+      const { host, step, clickNavDestination, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
+
+      await clickNavDestination('Power BI')
+      const powerbiPanel = host.querySelector('#settings-integrations-panel-powerbi')!
+      const powerbiToggle = powerbiPanel.querySelector<HTMLInputElement>('.settings-checkbox-label input[type="checkbox"]')!
+      await step(() => powerbiToggle.click())
+      expect(powerbiPanel.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+      const workspaceInput = powerbiPanel.querySelector<HTMLInputElement>('input[aria-label="Power BI workspace ID"]')!
+      await changeWithoutBlur(workspaceInput, 'bad-guid')
+      expect(workspaceInput.getAttribute('aria-invalid')).toBeNull()
+      await blurField(workspaceInput)
+      expect(workspaceInput.getAttribute('aria-invalid')).toBe('true')
+      expect(workspaceInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    })
+
+    it('defers AI agent field errors until blur and flags temperature when the provider switches to Anthropic', async ({ signal }) => {
+      const { host, step, clickButton, clickNavDestination, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
+
+      // Enabling the agent or typing suppresses field errors until the field blurs.
+      await clickNavDestination('AI agent')
+      const aiAgentPanel = host.querySelector('#settings-integrations-panel-ai-agent')!
+      const aiEnableToggle = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="Enable AI agent"]')!
+      const aiModelInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent model"]')!
+      const aiBaseUrlInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent base URL"]')!
+      await step(() => aiEnableToggle.click())
+      expect(aiModelInput.getAttribute('aria-invalid')).toBeNull()
+      expect(aiAgentPanel.querySelector('.settings-field-error')).toBeNull()
+      await changeWithoutBlur(aiBaseUrlInput, 'ftp://invalid.example.test')
+      expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBeNull()
+      await blurField(aiBaseUrlInput)
+      expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBe('true')
+      expect(aiBaseUrlInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('http or https')
+      await blurField(aiModelInput)
+      expect(aiModelInput.getAttribute('aria-invalid')).toBe('true')
+      expect(aiModelInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('Model name is required')
+      await clickButton('Discard Changes')
+
+      // Switching the provider to anthropic while temperature > 1 immediately surfaces the cross-field temperature error.
+      const aiProviderSelect = aiAgentPanel.querySelector<HTMLSelectElement>('select[aria-label="AI agent provider"]')!
+      const aiTempInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent temperature"]')!
+      await changeWithoutBlur(aiTempInput, '1.5')
+      expect(aiTempInput.getAttribute('aria-invalid')).toBeNull()
+      const nativeSelectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
+      await step(() => {
+        nativeSelectSetter?.call(aiProviderSelect, 'anthropic')
+        aiProviderSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(aiTempInput.getAttribute('aria-invalid')).toBe('true')
+      expect(aiTempInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('between 0 and 1')
+    })
+
+    it('keeps standing allocation drafts and touched state aligned when rows are added and removed', async ({ signal }) => {
+      const { host, clickButton, clickElement, clickNavDestination, setValue } = await renderPostBlurHarness(signal)
+      const reservedInputList = () => host.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
+      const removeButtonFor = (input: HTMLInputElement) => Array.from(input.closest('div')?.parentElement?.querySelectorAll('button') ?? [])
+        .find(btn => btn.textContent?.trim() === 'Remove')
+
+      await clickNavDestination('Standing allocations')
+      await clickButton('Add standing allocation')
+      let reservedInputs = reservedInputList()
+      expect(reservedInputs).toHaveLength(1)
+      await setValue(reservedInputs[0], '')
+      expect(reservedInputs[0].value).toBe('')
+      await clickButton('Add standing allocation')
+      reservedInputs = reservedInputList()
+      expect(reservedInputs).toHaveLength(2)
+      expect(reservedInputs[0].value).toBe('')
+      // Removing row 1 preserves row 0's blank draft and touched error.
+      await clickElement(removeButtonFor(reservedInputs[1]))
+      reservedInputs = reservedInputList()
+      expect(reservedInputs).toHaveLength(1)
+      expect(reservedInputs[0].value).toBe('')
+      expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
+
+      // Removing valid row 0 shifts row 1's blank draft + touched state down to row 0.
+      await clickButton('Add standing allocation')
+      reservedInputs = reservedInputList()
+      await setValue(reservedInputs[0], '2')
+      await setValue(reservedInputs[1], '')
+      await clickElement(removeButtonFor(reservedInputs[0]))
+      reservedInputs = reservedInputList()
+      expect(reservedInputs).toHaveLength(1)
+      expect(reservedInputs[0].value).toBe('')
+      expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
+    })
+
+    it('keeps phase latency rule state aligned on removal and reveals duplicate rules on Percentile or Rule 1 blur', async ({ signal }) => {
+      const { host, step, findHostButton, clickButton, clickElement, clickNavDestination, setValue, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
+      const addTwoPhaseRules = async () => {
+        await step(() => {
+          const addRule = findHostButton('Add phase rule')
+          expect(addRule).toBeTruthy()
+          addRule?.click()
+        })
+        await clickButton('Add phase rule')
+      }
+
+      await clickNavDestination('Alert & stop policies')
+      await addTwoPhaseRules()
+      const thresholdsSection = host.querySelector('#settings-section-thresholds')!
+      const phaseMaxInputs = () => Array.from(thresholdsSection.querySelectorAll<HTMLInputElement>('input[aria-label$=" max (ms)"]'))
+      expect(phaseMaxInputs()).toHaveLength(2)
+      await setValue(phaseMaxInputs()[0], '-5')
+      expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
+      // Removing row 1 preserves row 0's touched max_ms error.
+      await clickElement(thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 2"]'))
+      expect(phaseMaxInputs()).toHaveLength(1)
+      expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
+      // Removing invalid row 0 clears index 0 touched state so surviving valid row 1 -> row 0 starts clean.
+      await clickButton('Add phase rule')
+      await clickElement(thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 1"]'))
+      expect(phaseMaxInputs()).toHaveLength(1)
+      await changeWithoutBlur(phaseMaxInputs()[0], '-2')
+      expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBeNull()
+
+      // Duplicate collision revealed when blurring Rule 2's Percentile select
+      await clickButton('Discard Changes')
+      await addTwoPhaseRules()
+      const rule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
+      const rule2Percentile = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 percentile"]')!
+      await changeWithoutBlur(rule2Percentile, '99')
+      await changeWithoutBlur(rule2Phase, 'dns')
+      expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
+      await changeWithoutBlur(rule2Percentile, '95')
+      expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
+      await blurField(rule2Percentile)
+      expect(rule2Phase.getAttribute('aria-invalid')).toBe('true')
+      expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+
+      // Duplicate collision revealed when editing Rule 1's Phase select to match Rule 2
+      await clickButton('Discard Changes')
+      await addTwoPhaseRules()
+      const rule1Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 1 phase"]')!
+      const nextRule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
+      await changeWithoutBlur(rule1Phase, 'connect')
+      expect(nextRule2Phase.getAttribute('aria-invalid')).toBeNull()
+      await blurField(rule1Phase)
+      expect(nextRule2Phase.getAttribute('aria-invalid')).toBe('true')
+      expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+    })
   })
 
   it('preserves stored navigation section across Personal preferences and redirects Project Admins off stored domains', async () => {
@@ -8763,6 +8934,464 @@ describe('SettingsPage', () => {
     const searchInput = container.querySelector<HTMLInputElement>('#settings-task-navigation input[type="search"]')!
     await setFieldValue(searchInput, 'Governance audit')
     expect(container.querySelector('#settings-task-navigation')?.textContent).toContain('No settings match.')
+  })
+
+  it('displays redacted notification webhook URLs read-only with non-admin hint without raising validation errors', async () => {
+    const baseSettings = await apiMock.getSystemSettings()
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: false, grant_source: 'none' },
+          ],
+        },
+        {
+          id: 'projects_and_governance',
+          name: 'Projects and Governance',
+          description: '',
+          operations: [{ id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' }],
+        },
+      ],
+    })
+    apiMock.getSystemSettings.mockResolvedValue({
+      ...baseSettings,
+      notifications: {
+        webhooks: [
+          {
+            name: 'Ops Teams',
+            enabled: true,
+            url: 'https://outlook.office.com/[redacted]',
+            url_redacted: true,
+            format: 'teams',
+            events: ['test_failed'],
+          },
+        ],
+      },
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="notifications" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const panel = container.querySelector('#settings-integrations-panel-notifications')!
+    const fieldset = panel.closest('fieldset') as HTMLFieldSetElement
+    expect(fieldset.disabled).toBe(true)
+
+    const urlField = panel.querySelector('[data-setting-field="notifications.webhooks.url"]')!
+    const urlInput = urlField.querySelector('input') as HTMLInputElement
+    expect(urlInput.value).toBe('https://outlook.office.com/[redacted]')
+    expect(urlInput.getAttribute('aria-invalid')).toBeNull()
+
+    const descId = urlInput.getAttribute('aria-describedby')
+    expect(descId).toBeTruthy()
+    const descEl = document.getElementById(descId!)
+    expect(descEl?.textContent).toBe('Destination URL path and query are hidden for non-administrators.')
+    expect(panel.querySelectorAll('.settings-field-error')).toHaveLength(0)
+
+    const saveBtn = Array.from(container.querySelectorAll('button')).find(
+      button => button.textContent?.trim() === 'Save pending settings' || button.getAttribute('aria-label') === 'Save pending settings',
+    ) as HTMLButtonElement | undefined
+    expect(saveBtn === undefined || saveBtn.disabled).toBe(true)
+  })
+
+  it('gives Return to Fleet monitoring type="button", dedupes #/fleet returnTo, and keeps library/dashboards enabled for non-system-admins', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="pools" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    const fleetBtn = findButton('Return to Fleet monitoring')
+    expect(fleetBtn).toBeTruthy()
+    expect(fleetBtn?.getAttribute('type')).toBe('button')
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="pools" returnTo="#/fleet" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    expect(findButton('Return to Fleet monitoring')).toBeUndefined()
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: false, grant_source: 'none' },
+          ],
+        },
+      ],
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="federation" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+    const libraryPanel = container.querySelector('#settings-integrations-panel-library')!
+    expect(libraryPanel.closest('fieldset[disabled]')).toBeNull()
+    expect(libraryPanel.textContent).toContain('System administrator permission is required')
+    const libraryButtons = Array.from(libraryPanel.querySelectorAll('button'))
+    expect(libraryButtons.find(btn => btn.textContent?.trim() === 'Refresh')?.disabled).toBe(false)
+    expect(libraryButtons.find(btn => btn.textContent?.trim() === 'New Remote')?.disabled).toBe(true)
+    expect(libraryButtons.find(btn => /Add Remote|Save Remote/.test(btn.textContent?.trim() || ''))?.disabled).toBe(true)
+    const remoteNameInput = Array.from(libraryPanel.querySelectorAll('label')).find(label => label.querySelector('span')?.textContent?.trim() === 'Remote Name')?.querySelector('input')
+    expect(remoteNameInput?.disabled).toBe(true)
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="dashboards" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    const dashboardsPanel = container.querySelector('#settings-integrations-panel-dashboards')!
+    expect(dashboardsPanel.closest('fieldset[disabled]')).toBeNull()
+    expect(dashboardsPanel.textContent).toContain('can view and test imported dashboards, but cannot import or change them')
+    const dashboardButtons = Array.from(dashboardsPanel.querySelectorAll('button')).map(btn => btn.textContent?.trim())
+    expect(dashboardButtons).not.toContain('Fetch')
+    expect(dashboardButtons).not.toContain('Delete')
+  })
+
+  it('disables all four project limit inputs without manage_projects and clears Entra auth drafts on mode switch', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: true, grant_source: 'global' },
+          ],
+        },
+        {
+          id: 'projects_and_governance',
+          name: 'Projects and Governance',
+          description: '',
+          operations: [
+            { id: 'manage_projects', label: 'Manage projects', allowed: false, grant_source: 'none' },
+          ],
+        },
+      ],
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="limits" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Project Max Concurrent Tests"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Project Max VUsers"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Project Max VUsers Per Test"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Project Max Test Duration (minutes)"]')?.disabled).toBe(true)
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+
+    const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Access Control Mode"]')!
+    await setFieldValue(modeSelect, 'oidc')
+    const entraBtn = findButton('Microsoft Entra ID OIDC')
+    expect(entraBtn).toBeTruthy()
+    await act(async () => entraBtn?.click())
+    const sessionInput = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Session lifetime (seconds)'))!
+      .querySelector('input')!
+    await setFieldValue(sessionInput, '')
+    expect(container.textContent).toContain('Session lifetime (seconds) is required.')
+
+    await act(async () => findButton('Generic OIDC')?.click())
+    expect(container.textContent).not.toContain('Session lifetime (seconds) is required.')
+
+    await act(async () => findButton('Microsoft Entra ID OIDC')?.click())
+    const sessionInputAgain = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Session lifetime (seconds)'))!
+      .querySelector('input')!
+    await setFieldValue(sessionInputAgain, '')
+    expect(container.textContent).toContain('Session lifetime (seconds) is required.')
+
+    await setFieldValue(modeSelect, 'trusted_headers')
+    expect(container.textContent).not.toContain('Session lifetime (seconds) is required.')
+  })
+
+  it('disables global GitHub config on loadFailed for sysadmins and surfaces Unavailable in AccessRightRail for view_system', async () => {
+    apiMock.getSystemSettings.mockRejectedValue(new Error('Service unavailable'))
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="github" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const githubPanel = container.querySelector('#settings-integrations-panel-github')!
+    const enableGithub = githubPanel.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    expect(enableGithub.disabled).toBe(true)
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: false, grant_source: 'none' },
+          ],
+        },
+      ],
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const accessRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const configuredTab = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => configuredTab.click())
+    expect(accessRail.textContent).toContain('Deployment settings could not be loaded')
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    let resolveAccess!: (value: unknown) => void
+    apiMock.getAuthEffectiveAccess.mockReturnValue(new Promise(resolve => { resolveAccess = resolve }))
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    const pendingRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const pendingConfiguredTab = Array.from(pendingRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => pendingConfiguredTab.click())
+    expect(pendingRail.textContent).toContain('Loading deployment settings')
+    expect(pendingRail.textContent).not.toContain('System admin required for policy edit')
+
+    await act(async () => {
+      resolveAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: '',
+            operations: [
+              { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+              { id: 'manage_system', label: 'Manage system settings', allowed: true, grant_source: 'global' },
+            ],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+  })
+
+  it('validates Entra Graph refresh interval bounds and restores valid interval when Graph is disabled', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+
+    const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Access Control Mode"]')!
+    await setFieldValue(modeSelect, 'oidc')
+    await act(async () => findButton('Microsoft Entra ID OIDC')?.click())
+
+    const graphToggle = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Enable Microsoft Graph'))!
+      .querySelector('input[type="checkbox"]') as HTMLInputElement
+    await act(async () => graphToggle.click())
+
+    const intervalInput = Array.from(container.querySelectorAll('label'))
+      .find(label => label.textContent?.includes('Graph refresh interval (seconds)'))!
+      .querySelector('input')!
+    await setFieldValue(intervalInput, '100')
+    expect(container.textContent).toContain('Graph refresh interval must be 0 to disable or an integer between 300 and 7200 seconds.')
+
+    await act(async () => graphToggle.click())
+    expect(container.textContent).not.toContain('Graph refresh interval must be 0 to disable or an integer between 300 and 7200 seconds.')
+  })
+
+  it('hides monitor-source adoption from project editors on dashboards and re-evaluates permissions on project switch', async () => {
+    const project1: Project = { id: 'project-1', name: 'Customer Portal', created_at: '', updated_at: '' }
+    const project2: Project = { id: 'project-2', name: 'Billing API', created_at: '', updated_at: '' }
+    seedProjectCatalog([project1, project2])
+    projectContextMock.activeProject = project1
+
+    apiMock.getAuthEffectiveAccess.mockImplementation(async (projectId?: string) => ({
+      enabled: true,
+      authenticated: true,
+      project_id: projectId,
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: false, grant_source: 'none' },
+          ],
+        },
+        {
+          id: 'scripts_and_assets',
+          name: 'Scripts and Assets',
+          description: '',
+          operations: [
+            { id: 'manage_scripts', label: 'Manage scripts', allowed: projectId === 'project-1', grant_source: projectId === 'project-1' ? 'project' : 'none' },
+          ],
+        },
+        {
+          id: 'projects_and_governance',
+          name: 'Projects and Governance',
+          description: '',
+          operations: [
+            { id: 'manage_projects', label: 'Manage projects', allowed: false, grant_source: 'none' },
+          ],
+        },
+      ],
+    }))
+
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String((input as { url?: string })?.url ?? input)
+      const body = url.includes('/monitoring/dashboards')
+        ? {
+            dashboards: [
+              { id: 'dash-1', project_id: url.includes('project-2') ? 'project-2' : 'project-1', name: 'Traffic', enabled: true, panels: [], bindings: { env: 'prod' } },
+            ],
+            count: 1,
+          }
+        : {}
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      } as unknown as Response
+    }))
+
+    try {
+      await act(async () => {
+        renderWithSettingsTopbar(
+          root,
+          <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="dashboards" onDestinationChange={vi.fn()} />,
+        )
+      })
+      await flushPromises()
+      await flushPromises()
+
+      const dashboardsPanel = container.querySelector('#settings-integrations-panel-dashboards')!
+      let buttonLabels = Array.from(dashboardsPanel.querySelectorAll('button')).map(btn => btn.textContent?.trim())
+      expect(buttonLabels).toContain('Fetch')
+      expect(buttonLabels).toContain('Edit bindings')
+      expect(buttonLabels).toContain('Delete')
+      expect(buttonLabels).not.toContain('Create Prometheus monitor source')
+
+      const projectSelect = dashboardsPanel.querySelector<HTMLSelectElement>('select[aria-label="Dashboard import project"]')!
+      await setFieldValue(projectSelect, 'project-2')
+      await flushPromises()
+      await flushPromises()
+
+      expect(apiMock.getAuthEffectiveAccess).toHaveBeenCalledWith('project-2', expect.anything())
+      expect(dashboardsPanel.textContent).toContain('can view and test imported dashboards, but cannot import or change them')
+      buttonLabels = Array.from(dashboardsPanel.querySelectorAll('button')).map(btn => btn.textContent?.trim())
+      expect(buttonLabels).not.toContain('Fetch')
+      expect(buttonLabels).not.toContain('Edit bindings')
+      expect(buttonLabels).not.toContain('Delete')
+      expect(buttonLabels).not.toContain('Create Prometheus monitor source')
+      expect(buttonLabels).toContain('Test now')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps LibraryFederationPanel editable for system admins even when system settings fail to load', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: true, grant_source: 'global' },
+          ],
+        },
+      ],
+    })
+    apiMock.getSystemSettings.mockRejectedValue(new ApiError('settings unavailable', 503))
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="federation" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const libraryPanel = container.querySelector('#settings-integrations-panel-library')!
+    expect(libraryPanel.textContent).not.toContain('System administrator permission is required')
+    const newRemoteBtn = Array.from(libraryPanel.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'New Remote') as HTMLButtonElement | undefined
+    expect(newRemoteBtn?.disabled).toBe(false)
   })
 })
 

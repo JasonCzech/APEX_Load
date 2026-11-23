@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useClustersApi } from '../hooks/api/useClustersApi'
 import { ApiError } from '../hooks/apiClient'
 import { useModalDialog } from '../hooks/useModalDialog'
-import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
+import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { ClusterConnection, ClusterKind, ClusterTestResult } from '../types/cluster'
 import { getErrorMessage } from '../utils/errorUtils'
 import ClusterTestResultView from './ClusterTestResultView'
@@ -62,10 +62,12 @@ function healthPill(status: string | undefined): string {
  */
 export default function ClustersCard({ canManage = false, resourceId = '' }: Props) {
   const api = useClustersApi()
+  const { runGuarded } = useNavigationGuardRunner()
   const [clusters, setClusters] = useState<ClusterConnection[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState(false)
 
   const [draft, setDraft] = useState<ClusterDraft | null>(null)
@@ -113,13 +115,17 @@ export default function ClustersCard({ canManage = false, resourceId = '' }: Pro
   // inside the field's label for layout, hidden from the label's name.
   const shownError = (field: ClusterDraftField) => (draftMode === 'edit' || touched.has(field)) ? draftErrors[field] : undefined
   const errorProps = (field: ClusterDraftField) => shownError(field) ? { 'aria-invalid': true as const, 'aria-describedby': `${dialogTitleId}-${field}-error` } : {}
-  const errorNote = (field: ClusterDraftField) => shownError(field) ? <small id={`${dialogTitleId}-${field}-error`} className="pp-field-error" aria-hidden="true">{shownError(field)}</small> : null
+  const errorNote = (field: ClusterDraftField) => shownError(field) ? <small id={`${dialogTitleId}-${field}-error`} className="pp-field-error">{shownError(field)}</small> : null
   const draftDirty = draft ? connectionIsDirty(draft, draftBaseline) : false
 
-  const closeDialog = useCallback(() => {
+  const discardDialog = useCallback(() => {
     setDraft(null)
     setDraftBaseline('')
   }, [])
+
+  const closeDialog = useCallback(() => {
+    runGuarded(discardDialog)
+  }, [discardDialog, runGuarded])
 
   useModalDialog({ dialogRef, enabled: draft !== null, initialFocusRef, onClose: closeDialog })
 
@@ -170,9 +176,9 @@ export default function ClustersCard({ canManage = false, resourceId = '' }: Pro
       label: 'Cluster connection editor',
       isDirty: () => draftDirtyRef.current,
       save: () => saveRef.current(),
-      discard: closeDialog,
+      discard: discardDialog,
     }),
-    [closeDialog],
+    [discardDialog],
   )
   useNavigationGuard(draft ? modalDraftGuard : null, draftDirty)
 
@@ -186,7 +192,7 @@ export default function ClustersCard({ canManage = false, resourceId = '' }: Pro
       } else {
         await api.updateCluster(draft.id, payload)
       }
-      closeDialog()
+      discardDialog()
       await load()
       setError(null)
       return true
@@ -196,21 +202,22 @@ export default function ClustersCard({ canManage = false, resourceId = '' }: Pro
     } finally {
       setBusy(false)
     }
-  }, [api, closeDialog, draft, draftError, draftMode, load])
+  }, [api, discardDialog, draft, draftError, draftMode, load])
   saveRef.current = save
 
   const remove = useCallback(async () => {
     if (!deleteTarget) return
     setBusy(true)
+    setDeleteError(null)
     try {
       await api.deleteCluster(deleteTarget.id)
       setDeleteTarget(null)
+      setDeleteError(null)
       await load()
       setError(null)
     } catch (err) {
       // A referenced connection returns 409 naming the pools that block it.
-      setError(getErrorMessage(err, 'Failed to delete the cluster connection.'))
-      setDeleteTarget(null)
+      setDeleteError(getErrorMessage(err, 'Failed to delete the cluster connection.'))
     } finally {
       setBusy(false)
     }
@@ -324,7 +331,7 @@ export default function ClustersCard({ canManage = false, resourceId = '' }: Pro
                   <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => openEdit(connection)}>
                     Edit
                   </button>
-                  <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => setDeleteTarget(connection)}>
+                  <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => { setDeleteError(null); setDeleteTarget(connection) }}>
                     Delete
                   </button>
                 </div>
@@ -606,9 +613,9 @@ export default function ClustersCard({ canManage = false, resourceId = '' }: Pro
           target={deleteTarget.name}
           targetLabel="Cluster"
           confirmLabel="Delete cluster"
-          error={error}
+          error={deleteError}
           loading={busy}
-          onCancel={() => setDeleteTarget(null)}
+          onCancel={() => { setDeleteError(null); setDeleteTarget(null) }}
           onConfirm={() => { void remove() }}
         />
       )}

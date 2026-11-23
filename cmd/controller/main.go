@@ -33,6 +33,16 @@ func main() {
 	if handled, code := duckdb.DispatchNativeWorker(); handled {
 		os.Exit(code)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "recover-auth" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		err := runAuthRecovery(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		stop()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	loadLocalDotEnv()
 	logLevel, logLevelErr := config.ResolveLogLevel(os.Getenv)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel})))
@@ -121,6 +131,10 @@ func runController() (runErr error) {
 	}
 	store, err := storage.NewConfiguredStore(storeConfig)
 	if err != nil {
+		var refusal *storage.SchemaRefusalError
+		if errors.As(err, &refusal) {
+			slog.Error("database refused", refusal.LogAttrs()...)
+		}
 		return fmt.Errorf("initialize storage: %w", err)
 	}
 	defer store.Close()

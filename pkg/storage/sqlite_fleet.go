@@ -411,7 +411,7 @@ func (s *SQLiteStore) DeleteFleetPool(id string) error {
 func requireFleetPoolCapacityReleasedTx(tx *storeTx, id string) error {
 	var activeRequests int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM provisioning_requests
-		WHERE fleet_pool_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('success', 'failed', 'not_configured', 'cancelled', 'timed_out')`, id).Scan(&activeRequests); err != nil {
+		WHERE fleet_pool_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+provisioningRequestFinishedIn, joinArgs([]any{id}, provisioningRequestFinishedArgs)...).Scan(&activeRequests); err != nil {
 		return err
 	}
 	if activeRequests > 0 {
@@ -908,7 +908,7 @@ func (s *SQLiteStore) CreateProvisioningRequestIfAbsent(req *ProvisioningRequest
 	// cancellation can roll back the other's successful desired count.
 	var activeRequests int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM provisioning_requests
-		WHERE fleet_pool_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('success', 'failed', 'not_configured', 'cancelled', 'timed_out')`, req.FleetPoolID).Scan(&activeRequests); err != nil {
+		WHERE fleet_pool_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+provisioningRequestFinishedIn, joinArgs([]any{req.FleetPoolID}, provisioningRequestFinishedArgs)...).Scan(&activeRequests); err != nil {
 		return false, err
 	}
 	if activeRequests > 0 {

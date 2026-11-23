@@ -528,8 +528,8 @@ func TestTelemetryNotificationOutboxPreservesFutureVersions(t *testing.T) {
 	}
 }
 
-func TestTelemetryNotificationOutboxUpgradeReopenAndProjectDeletion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+func TestTelemetryNotificationOutboxReopenAndProjectDeletion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "outbox.db")
 	s, err := NewSQLiteStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -540,30 +540,12 @@ func TestTelemetryNotificationOutboxUpgradeReopenAndProjectDeletion(t *testing.T
 		}
 	}()
 	in, now := telemetryOutboxFixture(t, s, "outbox-upgrade")
-	// Model an existing database predating only these additive tables. Existing
-	// tests, provenance, application hierarchy and settings must survive upgrade.
-	if _, err := s.db.Exec(`DELETE FROM schema_migrations WHERE version>=68`); err != nil {
-		t.Fatal(err)
-	}
-	for _, table := range []string{"telemetry_notification_deliveries", "telemetry_notification_events"} {
-		if _, err := s.db.Exec("DROP TABLE " + table); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	s, err = NewSQLiteStore(path)
 	if err != nil {
 		t.Fatal(err)
-	}
-	status, err := s.SchemaStatus()
-	if err != nil || status.AppliedVersion != currentSchemaRelease().Version || len(status.Pending) != 0 {
-		t.Fatal("notification schema release was not recorded", status, err)
-	}
-	var prior string
-	if err := s.db.QueryRow(`SELECT fingerprint FROM schema_migrations WHERE version=67`).Scan(&prior); err != nil || prior != "6e53190738516893c37874c83619953523d9cd18d05aba2bbf5a36aac3be3d32" {
-		t.Fatal("prior release identity changed", prior, err)
 	}
 	ctx := context.Background()
 	canceled, cancel := context.WithCancel(ctx)
@@ -573,7 +555,7 @@ func TestTelemetryNotificationOutboxUpgradeReopenAndProjectDeletion(t *testing.T
 	}
 	id, state, err := s.EnqueueTelemetryNotification(ctx, in, now)
 	if err != nil || state != "enqueued" {
-		t.Fatalf("upgrade enqueue=%s %v", state, err)
+		t.Fatalf("enqueue after reopen=%s %v", state, err)
 	}
 	due, err := s.ListDueTelemetryNotificationDeliveries(ctx, now, 100)
 	if err != nil || len(due) != 2 {

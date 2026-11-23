@@ -225,7 +225,7 @@ test('scenario prerequisite saves retain archive siblings and later editor chang
     { name: 'Sibling.usr', content: '[General]\nType=Web\n[Actions]\nAction1=Action.c\n' },
     { name: 'Action.c', content: 'Action()\n{\nweb_url("Sibling", "URL=https://example.invalid/sibling", LAST);\nreturn 0;\n}' },
   ])
-  await page.locator('input[type=file][accept=".zip,.usz"]').setInputFiles([
+  await page.locator('input[type=file][accept*=".usz"]').setInputFiles([
     { name: 'first.zip', mimeType: 'application/zip', buffer: archive },
     { name: 'sibling.zip', mimeType: 'application/zip', buffer: siblingArchive },
   ])

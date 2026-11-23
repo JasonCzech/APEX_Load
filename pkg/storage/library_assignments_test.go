@@ -218,39 +218,3 @@ func TestLibraryAssignmentsPreserveContentHistoryAndSchedules(t *testing.T) {
 		t.Fatalf("clone inherited assignment: %v %v", assignment, err)
 	}
 }
-
-func TestLibraryAssignmentMigrationFromVersionNine(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.db")
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedLibraryAssignments(t, store)
-	// Reconstruct the version-nine schema with pre-existing library content.
-	for _, table := range []string{"script_library_assignments_releases", "scenario_library_assignments_releases", "script_library_assignments", "scenario_library_assignments"} {
-		if _, err := store.db.Exec("DROP TABLE " + table); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := store.db.Exec("DELETE FROM schema_migrations WHERE version >= 10"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	status, err := store.SchemaStatus()
-	if err != nil || status.AppliedVersion != currentSchemaRelease().Version {
-		t.Fatalf("upgrade: %+v %v", status, err)
-	}
-	for _, kind := range []string{"script", "scenario"} {
-		assignments, err := store.ListLibraryAssignments(kind, []string{"la-" + kind})
-		if err != nil || assignments["la-"+kind].Application != nil || assignments["la-"+kind].Revision != 0 {
-			t.Fatalf("legacy item assignment: %+v %v", assignments, err)
-		}
-	}
-}

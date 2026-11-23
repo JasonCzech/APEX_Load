@@ -14,7 +14,7 @@ let container: HTMLDivElement, root: Root, current: ScriptActionDefinition
 function Controlled({ action = initial, protocol = 'http' }: { action?: ScriptActionDefinition; protocol?: string }) {
   const [value, setValue] = useState(action)
   current = value
-  return <ActionEditor action={value} index={0} parameters={[]} onUpdate={(_index, field, next) => setValue(previous => ({ ...previous, [field]: next }))} onAddExtractor={noop} onUpdateExtractor={noop} onRemoveExtractor={noop} onAddAssertion={noop} onUpdateAssertion={noop} onRemoveAssertion={noop} onAddHeader={noop} onUpdateHeader={noop} onRemoveHeader={noop} onAddMetadata={noop} onUpdateMetadata={noop} onRemoveMetadata={noop} onBeginParameterEdit={noop} methodColor={() => '#000'} protocol={protocol} isBrowserScript={false} isJmsScript={false} isSoapScript={false} issues={[]} />
+  return <ActionEditor action={value} index={0} parameters={[]} onUpdate={(_index, field, next) => setValue(previous => ({ ...previous, [field]: next }))} onAddExtractor={noop} onUpdateExtractor={noop} onRemoveExtractor={noop} onAddAssertion={noop} onUpdateAssertion={noop} onRemoveAssertion={noop} onUpdateHeader={noop} onRemoveHeader={noop} onUpdateMetadata={noop} onRemoveMetadata={noop} onBeginParameterEdit={noop} methodColor={() => '#000'} protocol={protocol} isBrowserScript={false} isJmsScript={false} isSoapScript={false} issues={[]} />
 }
 const mode = () => container.querySelector<HTMLSelectElement>('[aria-label="Sequence execution mode"]')!
 const limit = () => container.querySelector<HTMLInputElement>('[aria-label="Maximum concurrent requests"]')!

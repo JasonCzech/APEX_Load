@@ -212,6 +212,25 @@ func (s *SQLiteStore) DeleteDomain(id string) error {
 	if err := tx.QueryRow(`SELECT id FROM application_repositories WHERE domain_id = ?`, id).Scan(&repositoryID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	if repositoryID != "" {
+		if err := lockRoleScope(tx, "application_repository", repositoryID); err != nil {
+			return err
+		}
+	}
+	// Take the auth fence before touching shared service-account rows, even if
+	// this scope has no directory mappings and only direct bindings are pruned.
+	if tx.dialect == storeDialectPostgres {
+		if err := lockAuthMutationTables(tx); err != nil {
+			return err
+		}
+	}
+	now := time.Now().UTC()
+	if err := deleteDirectoryScopeGrants(tx, "domain", id, now); err != nil {
+		return err
+	}
+	if err := deleteDirectoryScopeGrants(tx, "application_repository", repositoryID, now); err != nil {
+		return err
+	}
 	if err := deleteDomainServiceAccountGrants(tx, id, repositoryID); err != nil {
 		return err
 	}
@@ -1345,6 +1364,11 @@ func (s *SQLiteStore) saveProject(project *Project, provisionLegacyHierarchy boo
 	if project.ID == "" {
 		return errors.New("project id is required")
 	}
+	// A project named by the list sentinel would make every row stored under
+	// it read back as "every project".
+	if err := rejectAllProjectsProjectID(project.ID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(project.Name) == "" {
 		return errors.New("project name is required")
 	}
@@ -1640,6 +1664,14 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 	// Remove embedded service-account grants in the same transaction as the
 	// project and role-binding rows. These grants are JSON rather than rows, so
 	// a simple DELETE by project_id cannot cover them.
+	if tx.dialect == storeDialectPostgres {
+		if err := lockAuthMutationTables(tx); err != nil {
+			return err
+		}
+	}
+	if err := deleteDirectoryScopeGrants(tx, "project", id, time.Now().UTC()); err != nil {
+		return err
+	}
 	if err := deleteProjectServiceAccountGrants(tx, id); err != nil {
 		return err
 	}

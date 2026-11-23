@@ -30,6 +30,9 @@ func (s *SQLiteStore) SaveExecutionPlanSchedule(schedule *ExecutionPlanSchedule)
 	if strings.TrimSpace(schedule.PlanID) == "" {
 		return errors.New("execution plan schedule plan_id is required")
 	}
+	if err := rejectAllProjectsProjectID(schedule.ProjectID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(schedule.Name) == "" {
 		return errors.New("execution plan schedule name is required")
 	}
@@ -293,6 +296,9 @@ func prepareExecutionPlanSchedule(schedule *ExecutionPlanSchedule) error {
 	if strings.TrimSpace(schedule.PlanID) == "" {
 		return errors.New("execution plan schedule plan_id is required")
 	}
+	if err := rejectAllProjectsProjectID(schedule.ProjectID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(schedule.Name) == "" {
 		return errors.New("execution plan schedule name is required")
 	}
@@ -403,7 +409,7 @@ func deleteExecutionPlanScheduleGuardedWithExecutor(executor executionPlanSchedu
 	}
 	var active int
 	if err := executor.QueryRow(`SELECT COUNT(*) FROM execution_plan_schedule_occurrences
-		WHERE schedule_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('materialized', 'failed', 'blocked', 'skipped')`, id).Scan(&active); err != nil {
+		WHERE schedule_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+scheduleOccurrenceSettledIn, joinArgs([]any{id}, scheduleOccurrenceSettledArgs)...).Scan(&active); err != nil {
 		return "", err
 	}
 	if active > 0 {
@@ -521,11 +527,11 @@ func (s *SQLiteStore) DeleteTerminalExecutionPlanScheduleOccurrencesBefore(cutof
 			FROM execution_plan_schedule_occurrences occurrence
 			JOIN execution_plan_schedules schedule ON schedule.id = occurrence.schedule_id
 			WHERE occurrence.planned_at < ?
-			  AND LOWER(TRIM(COALESCE(occurrence.status, ''))) IN ('materialized', 'failed', 'blocked', 'skipped')
+			  AND LOWER(TRIM(COALESCE(occurrence.status, ''))) IN `+scheduleOccurrenceSettledIn+`
 			  AND (schedule.next_run_at IS NULL OR schedule.next_run_at > occurrence.planned_at)
 			ORDER BY occurrence.planned_at ASC, occurrence.id ASC
 			LIMIT ?
-		)`, cutoff.UTC(), limit)
+		)`, joinArgs([]any{cutoff.UTC()}, scheduleOccurrenceSettledArgs, []any{limit})...)
 	if err != nil {
 		return 0, err
 	}
@@ -587,6 +593,9 @@ func prepareExecutionPlanScheduleOccurrence(occurrence *ExecutionPlanScheduleOcc
 	}
 	if occurrence.PlannedAt.IsZero() {
 		return errors.New("execution plan schedule occurrence planned_at is required")
+	}
+	if err := rejectAllProjectsProjectID(occurrence.ProjectID); err != nil {
+		return err
 	}
 	if strings.TrimSpace(occurrence.Status) == "" {
 		return errors.New("execution plan schedule occurrence status is required")
@@ -966,12 +975,15 @@ func (s *SQLiteStore) ListAllExecutionPlanScheduleOccurrences() ([]*ExecutionPla
 }
 
 func (s *SQLiteStore) ListExecutionPlanScheduleOccurrencesByTimeRange(projectID string, from time.Time, to time.Time) ([]*ExecutionPlanScheduleOccurrence, error) {
-	projectID = normalizeProjectID(projectID)
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + executionPlanScheduleOccurrenceColumns + ` WHERE planned_at >= ? AND planned_at < ?`
 	args := []any{from.UTC(), to.UTC()}
-	if projectID != "" {
+	if !allProjects {
 		query += ` AND COALESCE(project_id, '') = ?`
-		args = append(args, projectID)
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY planned_at DESC`
 	rows, err := s.db.Query(query, args...)

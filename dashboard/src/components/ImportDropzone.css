@@ -36,10 +36,25 @@
   font-size: 13px;
 }
 
+.import-dropzone-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .import-dropzone-hint {
+  margin: 0;
+  color: var(--text-muted);
+  text-align: center;
   font-size: 11px;
   text-transform: var(--label-case, uppercase);
   letter-spacing: var(--label-tracking, 0.04em);
+}
+
+.import-dropzone-notice {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 .import-dropzone-file {

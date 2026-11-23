@@ -62,6 +62,7 @@ export interface AccessRightRailProps {
   onToggleCollapsed: () => void
   authStatus?: DashboardAuthStatus
   canManageSystem?: boolean
+  canReadSystemSettings?: boolean
   canAccessSecurityPolicies?: boolean
   canManageProjects?: boolean
   canUseUsers?: boolean
@@ -135,6 +136,7 @@ export default function AccessRightRail({
   onToggleCollapsed,
   authStatus,
   canManageSystem = false,
+  canReadSystemSettings,
   canAccessSecurityPolicies,
   canManageProjects = false,
   canUseUsers = false,
@@ -216,6 +218,7 @@ export default function AccessRightRail({
   const summary = useMemo(
     () => buildConfiguredAccessSummary({
       canManageSystem,
+      canReadSystemSettings,
       canAccessSecurityPolicies,
       canManageProjects,
       canUseUsers,
@@ -246,6 +249,7 @@ export default function AccessRightRail({
       canManageProjects,
       canManageServiceAccounts,
       canManageSystem,
+      canReadSystemSettings,
       canManageUserLifecycle,
       canUseUsers,
       canViewAudit,
@@ -285,7 +289,11 @@ export default function AccessRightRail({
   )
 
   const selectedFieldHelp = selectedField ? getAccessFieldHelp(selectedField.key) : undefined
-  const deploymentRestricted = !canManageSystem && (!settings || loadFailed)
+  const deploymentRestricted = !loading && (
+    canReadSystemSettings !== undefined
+      ? (!canManageSystem && !canReadSystemSettings)
+      : (!canManageSystem && (!settings || loadFailed))
+  )
   const selectedFieldValues = useMemo(() => {
     if (!selectedField || !selectedFieldHelp) return null
     return describeAccessFieldValues(selectedField, {

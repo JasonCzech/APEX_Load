@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   capacityDraftIssues,
+  containsRedactedWebhookUrlPlaceholder,
   DEFAULT_SETTINGS,
   describeSettingsSaveError,
   noteServerAuthPosture,
@@ -560,5 +561,81 @@ describe('settingsPageModel', () => {
 
     const untouched = { 'general.max_concurrent_tests': true }
     expect(shiftIndexedRecordOnRemove(untouched, 'thresholds.phase_latency.', 0)).toBe(untouched)
+  })
+
+  it('normalizes and validates redacted webhook URLs safely across viewer and admin edits', () => {
+    expect(containsRedactedWebhookUrlPlaceholder('https://hooks.slack.com/[redacted]')).toBe(true)
+    expect(containsRedactedWebhookUrlPlaceholder('https://hooks.slack.com/%5BREDACTED%5D')).toBe(true)
+    expect(containsRedactedWebhookUrlPlaceholder('https://hooks.slack.com/[redacted-url]')).toBe(true)
+    expect(containsRedactedWebhookUrlPlaceholder('https://hooks.slack.com/%5Bredacted]/100%')).toBe(true)
+    expect(containsRedactedWebhookUrlPlaceholder('https://hooks.slack.com/services/T1/B2/token')).toBe(false)
+
+    const normalized = normalizeDashboardSystemSettings({
+      ...DEFAULT_SETTINGS,
+      notifications: {
+        webhooks: [
+          { name: 'Masked', enabled: true, url: 'https://outlook.office.com/[redacted]', url_redacted: true, format: 'teams', events: [] },
+          { name: 'MaskedHostless', enabled: true, url: '[redacted-url]', url_redacted: true, format: 'slack', events: [] },
+          { name: 'Visible', enabled: true, url: 'https://hooks.slack.com/services/T1/B2/secret', url_redacted: false, format: 'slack', events: [] },
+        ],
+      },
+    })
+    expect(normalized.notifications.webhooks[0].url_redacted).toBe(true)
+    expect(normalized.notifications.webhooks[1].url_redacted).toBe(true)
+    expect('url_redacted' in normalized.notifications.webhooks[2]).toBe(false)
+
+    // Masked URL from non-admin GET (including host-less `[redacted-url]` fallback) must not raise validation errors.
+    expect(validateSettingsDetailed(normalized).filter(i => i.field?.startsWith('notifications.webhooks.'))).toEqual([])
+
+    // Editing a webhook name keeps url_redacted, whereas changing URL clears url_redacted so placeholders are rejected.
+    const maskedHook = normalized.notifications.webhooks[0]
+    expect(updateNotificationWebhookDraft(maskedHook, { name: 'Renamed' }).url_redacted).toBe(true)
+    const editedUrl = updateNotificationWebhookDraft(maskedHook, { url: 'https://outlook.office.com/%5Bredacted%5D' })
+    expect(editedUrl.url_redacted).toBeUndefined()
+
+    const invalidIssues = validateSettingsDetailed({
+      ...DEFAULT_SETTINGS,
+      notifications: {
+        webhooks: [
+          { name: 'Literal', enabled: true, url: 'https://hooks.slack.com/[redacted]', format: 'slack', events: [] },
+          { name: 'Encoded', enabled: true, url: 'https://hooks.slack.com/%5Bredacted%5D', format: 'slack', events: [] },
+          { name: 'MixedStrayPercent', enabled: true, url: 'https://hooks.slack.com/%5Bredacted]/100%', format: 'slack', events: [] },
+          { name: 'HostFallback', enabled: true, url: 'https://hooks.slack.com/[redacted-url]', format: 'slack', events: [] },
+        ],
+      },
+    })
+    expect(invalidIssues.filter(i => i.field?.startsWith('notifications.webhooks.'))).toHaveLength(4)
+    expect(invalidIssues[0].message).toContain('redacted placeholder')
+  })
+
+  it('validates Entra Graph sync interval to allow 0 or integers between 300 and 7200', () => {
+    const entraBase = {
+      ...DEFAULT_SETTINGS,
+      auth: {
+        ...DEFAULT_SETTINGS.auth,
+        mode: 'oidc' as const,
+        provider: 'entra' as const,
+        entra_tenant_id: '11111111-1111-1111-1111-111111111111',
+        client_id: '22222222-2222-2222-2222-222222222222',
+        redirect_url: 'https://apex.example.com/api/v1/auth/callback',
+        logout_url: 'https://apex.example.com/?signed_out=1',
+      },
+    }
+
+    for (const validInterval of [0, 300, 1800, 7200]) {
+      const issues = validateSettingsDetailed({
+        ...entraBase,
+        auth: { ...entraBase.auth, graph_sync_interval_seconds: validInterval },
+      })
+      expect(issues.filter(i => i.field === 'auth.graph_sync_interval_seconds')).toEqual([])
+    }
+
+    for (const invalidInterval of [-1, 100, 299, 300.5, 7201]) {
+      const issues = validateSettingsDetailed({
+        ...entraBase,
+        auth: { ...entraBase.auth, graph_sync_interval_seconds: invalidInterval },
+      })
+      expect(issues.filter(i => i.field === 'auth.graph_sync_interval_seconds')).toHaveLength(1)
+    }
   })
 })

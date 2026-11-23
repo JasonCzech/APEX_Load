@@ -1,6 +1,7 @@
 export const ACCESS_VIEWS = [
   'users',
   'onboard',
+  'directory-mappings',
   'accounts',
   'create-account',
   'events',

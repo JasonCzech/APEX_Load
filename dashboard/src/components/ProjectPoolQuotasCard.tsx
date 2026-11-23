@@ -201,8 +201,8 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
         <span className="script-health-token">{rows.length} pool{rows.length === 1 ? '' : 's'}</span>
       </div>
 
-      {error && <div className="pp-error">{error}</div>}
-      {message && <div className="setting-desc">{message}</div>}
+      {error && <div className="pp-error" role="alert">{error}</div>}
+      {message && <div className="setting-desc" role="status">{message}</div>}
 
       {rows.length === 0 ? (
         <div className="pp-empty">No per-pool quotas. Add one to bound this project on a fleet pool.</div>
@@ -239,7 +239,7 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
               </div>
               {canManage && (
                 <div className="pp-row-actions">
-                  <button type="button" className="btn btn-danger btn-sm" onClick={() => removeRow(idx)}>
+                  <button type="button" className="btn btn-danger btn-sm" aria-label={`Remove quota row ${idx + 1}`} onClick={() => removeRow(idx)}>
                     Remove
                   </button>
                 </div>
@@ -263,7 +263,7 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
               <option key={pool.id} value={pool.id}>{pool.name}</option>
             ))}
           </select>
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void save()}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !dirty} onClick={() => void save()}>
             {busy ? 'Saving…' : 'Save pool quotas'}
           </button>
         </div>

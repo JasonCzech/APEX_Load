@@ -65,6 +65,9 @@ func (s *Server) handleCreateObjectRepository(w http.ResponseWriter, r *http.Req
 		writeError(w, status, msg)
 		return
 	}
+	if !refuseAllProjectsSentinel(w, repo.ProjectID) {
+		return
+	}
 	repo.ID = "object-repo-" + uuid.New().String()
 	repo.ProjectID = normalizeProjectID(repo.ProjectID)
 	if err := service.SaveRepository(&repo); err != nil {
@@ -85,7 +88,7 @@ func (s *Server) handleListObjectRepositories(w http.ResponseWriter, r *http.Req
 		return
 	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	repos, err := service.ListRepositories(projectID, limit, offset)
+	repos, err := service.ListRepositories(storageListProjectScope(projectID), limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

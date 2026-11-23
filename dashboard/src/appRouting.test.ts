@@ -125,10 +125,39 @@ describe('appRouting', () => {
     expect(viewToLocationHash(har)).toBe('#/scripts?mode=import&launcher=traffic_har&importMode=auto_detect&projectId=p1')
     expect(parseAppViewFromHash(viewToLocationHash(har))).toEqual(har)
     expect(parseAppViewFromHash('#/scripts?mode=import&launcher=jmeter')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'jmeter' })
-    // An unknown launcher opens the create options, which list every importer;
-    // a malformed mode is dropped.
-    expect(parseAppViewFromHash('#/scripts?mode=import&launcher=har-import')).toEqual({ page: 'scripts', mode: 'create' })
+    // An unknown launcher opens the create options source tab, which lists
+    // every importer; a malformed mode is dropped; importLauncher & hyphenated tokens normalize cleanly.
+    expect(parseAppViewFromHash('#/scripts?mode=import&launcher=har-import')).toEqual({ page: 'scripts', mode: 'create', workflow: 'source' })
+    expect(parseAppViewFromHash('#/scripts?mode=import&importLauncher=traffic_har&importMode=auto_detect')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'traffic_har', importMode: 'auto_detect' })
+    expect(parseAppViewFromHash('#/scripts?mode=import&launcher=traffic-har&importMode=java-http')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'traffic_har', importMode: 'java_http' })
     expect(parseAppViewFromHash('#/scripts?mode=import&launcher=sample&importMode=Java%20HTTP')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'sample' })
+    // Saved-script workspace and tab deep-link params round-trip while plain edit omits defaults.
+    const debugEdit = parseAppViewFromHash('#/scripts?mode=edit&scriptId=script-1&workspace=debug&tab=runtime-settings&projectId=p1')
+    expect(debugEdit).toEqual({ page: 'scripts', mode: 'edit', scriptId: 'script-1', scriptWorkspace: 'debug', scriptTab: 'runtime-settings', projectId: 'p1' })
+    expect(viewToLocationHash(debugEdit)).toBe('#/scripts?mode=edit&scriptId=script-1&workspace=debug&tab=runtime-settings&projectId=p1')
+    expect(parseAppViewFromHash(viewToLocationHash(debugEdit))).toEqual(debugEdit)
+    expect(parseAppViewFromHash('#/scripts?mode=edit&scriptId=script-1&workspace=author&tab=configuration&projectId=p1')).toEqual({
+      page: 'scripts',
+      mode: 'edit',
+      scriptId: 'script-1',
+      scriptWorkspace: 'author',
+      scriptTab: 'runtime-settings',
+      projectId: 'p1',
+    })
+    expect(parseAppViewFromHash('#/scripts?mode=edit&scriptId=script-1&tab=script-json')).toEqual({
+      page: 'scripts',
+      mode: 'edit',
+      scriptId: 'script-1',
+      scriptTab: 'source',
+    })
+    expect(parseAppViewFromHash('#/scripts?mode=edit&scriptId=script-1&tab=bogus')).toEqual({
+      page: 'scripts',
+      mode: 'edit',
+      scriptId: 'script-1',
+    })
+    expect(parseAppViewFromHash(viewToLocationHash(scriptsRouteForAuthoringState({ subView: 'edit', editingId: 'script-1', editingWorkspace: 'debug', editingTab: 'source' }, { projectId: 'p1' })))).toEqual({ page: 'scripts', mode: 'edit', scriptId: 'script-1', scriptWorkspace: 'debug', scriptTab: 'source', projectId: 'p1' })
+    expect(scriptsRouteForAuthoringState({ subView: 'edit', editingId: 'script-1', editingWorkspace: 'author', editingTab: 'action-list' }, { projectId: 'p1' }, { scriptWorkspace: 'author', scriptTab: 'action-list' })).toEqual({ page: 'scripts', mode: 'edit', scriptId: 'script-1', scriptWorkspace: 'author', scriptTab: 'action-list', projectId: 'p1' })
+    expect(scriptsRouteForAuthoringState({ subView: 'edit', editingId: 'script-1', editingWorkspace: 'author', editingTab: 'action-list' }, { projectId: 'p1' })).toEqual({ page: 'scripts', mode: 'edit', scriptId: 'script-1', projectId: 'p1' })
     // Changing project keeps the open importer.
     expect(resetProjectScopedAssetView(har, 'p2')).toEqual({ page: 'scripts', mode: 'import', importLauncher: 'traffic_har', importMode: 'auto_detect', projectId: 'p2' })
   })
@@ -578,12 +607,23 @@ describe('terminal run route compatibility', () => {
 
 
 it('round trips Help articles, section links, and API searches through workspace canonicalization', () => {
-  for (const hash of ['#/docs?guide=user-guide&article=scenarios&section=sizing-from-a-goal&projectId=p', '#/swagger?search=script%20validate&projectId=p']) {
+  for (const hash of [
+    '#/docs?guide=user-guide&article=scenarios&section=sizing-from-a-goal&projectId=p',
+    '#/swagger?search=script%20validate&projectId=p',
+    '#/swagger?search=tests&category=Test+Execution&method=POST&access=my&projectId=p',
+  ]) {
     const view = parseAppViewFromHash(hash)
     expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
   }
   expect(parseAppViewFromHash('#/docs?guide=user-guide&article=scenarios&section=sizing-from-a-goal')).toMatchObject({ guideArticle: 'scenarios', guideSection: 'sizing-from-a-goal' })
   expect(parseAppViewFromHash('#/swagger?search=script%20validate')).toMatchObject({ search: 'script validate' })
+  expect(parseAppViewFromHash('#/swagger?category=all&method=trace&access=all')).toEqual({ page: 'swagger' })
+  expect(parseAppViewFromHash('#/swagger?category=Test+Execution&method=post&access=my')).toEqual({
+    page: 'swagger',
+    category: 'Test Execution',
+    method: 'POST',
+    access: 'my',
+  })
 })
 
 it('round-trips an immutable baseline comparison without losing the run scope', () => {
@@ -602,5 +642,72 @@ describe('activity route query', () => {
   it('starts activity on the newest events of a newly selected project', () => {
     const view: AppView = { page: 'activity', activityQuery: 'action=stop&page=3', projectId: 'p1' }
     expect(scopeAppViewToWorkspace(resetProjectScopedAssetView(view, 'p2'), { projectId: 'p2' })).toEqual({ page: 'activity', projectId: 'p2' })
+  })
+})
+
+describe('scripts recording routes', () => {
+  it('round-trips 3-way recording methods (including device) and session param only in record mode', () => {
+    for (const hash of [
+      '#/scripts?mode=record&method=device&projectId=p1',
+      '#/scripts?mode=record&method=browser&session=brec-1&projectId=p1',
+      '#/scripts?mode=record&method=proxy&session=rec-2&projectId=p1',
+    ]) {
+      const view = parseAppViewFromHash(hash)
+      expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+    }
+
+    expect(parseAppViewFromHash('#/scripts?mode=record&method=device')).toEqual({
+      page: 'scripts',
+      mode: 'record',
+      method: 'device',
+    })
+    expect(parseAppViewFromHash('#/scripts?mode=record&method=browser&session=%20brec-7%20')).toEqual({
+      page: 'scripts',
+      mode: 'record',
+      method: 'browser',
+      session: 'brec-7',
+    })
+    // Empty or non-record session params are dropped cleanly.
+    expect(parseAppViewFromHash('#/scripts?mode=record&method=proxy&session=%20')).toEqual({
+      page: 'scripts',
+      mode: 'record',
+      method: 'proxy',
+    })
+    expect(parseAppViewFromHash('#/scripts?mode=create&session=brec-7')).toEqual({
+      page: 'scripts',
+      mode: 'create',
+    })
+  })
+
+  it('includes recordSession in scriptsRouteForAuthoringState only for recorder and drops session on project switch', () => {
+    expect(
+      scriptsRouteForAuthoringState(
+        { subView: 'recorder', editingId: null, recordMethod: 'device', recordSession: 'brec-9' },
+        { projectId: 'p1' },
+      ),
+    ).toEqual({
+      page: 'scripts',
+      mode: 'record',
+      method: 'device',
+      session: 'brec-9',
+      projectId: 'p1',
+    })
+
+    expect(
+      scriptsRouteForAuthoringState(
+        { subView: 'create', editingId: null, recordMethod: 'browser', recordSession: 'brec-9' },
+        { projectId: 'p1' },
+      ),
+    ).toEqual({
+      page: 'scripts',
+      mode: 'draft',
+      projectId: 'p1',
+    })
+
+    const switched = resetProjectScopedAssetView(
+      { page: 'scripts', mode: 'record', method: 'browser', session: 'brec-9', projectId: 'p1' },
+      'p2',
+    )
+    expect(switched).toEqual({ page: 'scripts', mode: 'record', projectId: 'p2' })
   })
 })

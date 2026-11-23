@@ -1,0 +1,353 @@
+package storage
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// baselineRemovedObjects are the objects a fresh install of the reference
+// commit created that the baseline no longer does: the run-once backfill
+// marker table and the object-activity ledger, both of which only recorded
+// repairs of rows an older build wrote.
+var baselineRemovedObjects = map[storeDialect][]string{
+	storeDialectSQLite: {
+		"catalog:object_activity_migrations", "catalog:schema_backfills",
+		"index:sqlite_autoindex_object_activity_migrations_1", "index:sqlite_autoindex_schema_backfills_1",
+		"table:object_activity_migrations", "table:schema_backfills",
+	},
+	storeDialectPostgres: {
+		"catalog:object_activity_migrations", "catalog:schema_backfills",
+		"constraint:object_activity_migrations.object_activity_migrations_pkey", "constraint:schema_backfills.schema_backfills_pkey",
+		"index:object_activity_migrations_pkey", "index:schema_backfills_pkey",
+		"relation:object_activity_migrations", "relation:object_activity_migrations_pkey",
+		"relation:schema_backfills", "relation:schema_backfills_pkey",
+		"table:object_activity_migrations", "table:schema_backfills",
+	},
+}
+
+// baselineRemovedTables are the tables of baselineRemovedObjects, whose
+// reference rows are gone with them.
+var baselineRemovedTables = map[string]bool{"object_activity_migrations": true, "schema_backfills": true}
+
+func readBaselineReference(t *testing.T, dialect storeDialect) baselineReference {
+	t.Helper()
+	encoded, err := os.ReadFile(baselineReferencePath(dialect))
+	if err != nil {
+		t.Fatalf("read baseline reference: %v", err)
+	}
+	var reference baselineReference
+	if err := json.Unmarshal(encoded, &reference); err != nil {
+		t.Fatalf("decode baseline reference: %v", err)
+	}
+	if reference.Commit != baselineReferenceCommit || reference.Dialect != string(dialect) {
+		t.Fatalf("baseline reference %s records commit %s for %s, want %s", baselineReferencePath(dialect), reference.Commit, reference.Dialect, baselineReferenceCommit)
+	}
+	return reference
+}
+
+// postgresFunctionSearchPathLine is the line pg_get_functiondef prints for a
+// function's SET search_path.
+var postgresFunctionSearchPathLine = regexp.MustCompile(`(?m)^\s*SET search_path TO .*\n`)
+
+// The column the baseline adds to tests, as the catalog JSON and the
+// canonical table text print it.
+const intendedTestsColumn = "scenario_auto_assigned"
+
+var (
+	intendedTestsColumnJSON = regexp.MustCompile(`\{"Name":"scenario_auto_assigned"[^}]*\},?`)
+	intendedTestsColumnLine = regexp.MustCompile(`(?m)^[^\n]*scenario_auto_assigned[^\n]*\n`)
+)
+
+// withoutIntendedObjectChange undoes a change the baseline makes to an object
+// on purpose, after checking it is there: each PostgreSQL trigger function
+// keeps the schema's search_path (SET search_path FROM CURRENT), so a write
+// to this schema from a session of another resolves this schema's tables.
+func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	// tests.scenario_auto_assigned records that a scripts-only run's scenario
+	// was auto-assigned (scripts_only_run_scenario.go): a column the baseline
+	// adds on purpose.
+	if strings.HasSuffix(key, ":tests") && !strings.HasPrefix(key, "relation:") {
+		if !strings.Contains(definition, intendedTestsColumn) {
+			t.Errorf("%s has no %s", key, intendedTestsColumn)
+		}
+		definition = intendedTestsColumnJSON.ReplaceAllString(definition, "")
+		definition = intendedTestsColumnLine.ReplaceAllString(definition, "")
+		return definition
+	}
+	if dialect != storeDialectPostgres || !strings.HasPrefix(key, "function:") {
+		return definition
+	}
+	name := strings.TrimSuffix(strings.TrimPrefix(key, "function:"), "()")
+	if !slices.Contains(postgresBaselineFunctionNames(), name) {
+		return definition
+	}
+	if !postgresFunctionSearchPathLine.MatchString(definition) {
+		t.Errorf("%s has no SET search_path", key)
+		return definition
+	}
+	return postgresFunctionSearchPathLine.ReplaceAllString(definition, "")
+}
+
+// assertBaselineMatchesReference compares a freshly built database with the
+// reference: every object and seed row must match, columns in any order,
+// except the removed objects, which must be gone.
+func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	dialect := s.db.dialect
+	reference := readBaselineReference(t, dialect)
+	objects, rows := renderBaselineObjects(t, s)
+	dumpBaselineObjects(t, dialect, "current", objects, rows)
+	removed := map[string]bool{}
+	for _, key := range baselineRemovedObjects[dialect] {
+		removed[key] = true
+		if _, ok := reference.Objects[key]; !ok {
+			t.Errorf("baselineRemovedObjects names %s, which the reference does not hold", key)
+		}
+	}
+	var differences []string
+	for key, want := range reference.Objects {
+		got, ok := objects[key]
+		switch {
+		case removed[key] && ok:
+			differences = append(differences, "removed object still present: "+key)
+		case removed[key]:
+		case !ok:
+			differences = append(differences, "missing: "+key)
+		case hashBaselineDefinition(withoutIntendedObjectChange(t, dialect, key, got)) != want:
+			differences = append(differences, "changed: "+key+"\n    now: "+strings.ReplaceAll(got, "\n", "\n         "))
+		}
+	}
+	for key := range objects {
+		if _, ok := reference.Objects[key]; !ok {
+			differences = append(differences, "unexpected: "+key)
+		}
+	}
+	sort.Strings(differences)
+	if len(differences) != 0 {
+		t.Errorf("fresh %s baseline differs from a fresh install of %s (set %s to dump both sides):\n%s",
+			dialect, baselineReferenceCommit[:9], baselineReferenceDumpEnv, strings.Join(differences, "\n"))
+	}
+	want := map[string][]string{}
+	for table, tableRows := range reference.Rows {
+		if !baselineRemovedTables[table] {
+			want[table] = append([]string(nil), tableRows...)
+		}
+	}
+	for _, change := range baselineIntendedRowChanges {
+		replaced := false
+		for i, row := range want[change.table] {
+			if row == change.reference {
+				want[change.table][i], replaced = change.baseline, true
+			}
+		}
+		if !replaced {
+			t.Errorf("baselineIntendedRowChanges names a %s row the reference does not hold: %s", change.table, change.reference)
+		}
+		sort.Strings(want[change.table])
+	}
+	for table := range rows {
+		if _, ok := want[table]; !ok {
+			t.Errorf("fresh %s baseline has rows in %s, which a fresh install of the reference commit left empty: %q", dialect, table, rows[table])
+		}
+	}
+	for table, wantRows := range want {
+		if got := rows[table]; !reflect.DeepEqual(got, wantRows) {
+			t.Errorf("fresh %s seed rows of %s differ:\n got %q\nwant %q", dialect, table, got, wantRows)
+		}
+	}
+}
+
+// baselineIntendedRowChanges are the seed rows the baseline deliberately
+// writes differently from a fresh install of the reference commit, which set
+// the default project's legacy release group only on its second start.
+var baselineIntendedRowChanges = []struct{ table, reference, baseline string }{
+	{
+		table:     "releases",
+		reference: "application_id=legacy|group_id=<nil>|id=legacy-imported|name=Imported Legacy|project_id=unassigned",
+		baseline:  "application_id=legacy|group_id=legacy-imported|id=legacy-imported|name=Imported Legacy|project_id=unassigned",
+	},
+}
+
+// TestBaselineMatchesMainFreshInstall: the consolidated baseline builds the
+// schema and seed rows a fresh install of the reference commit built.
+func TestBaselineMatchesMainFreshInstall(t *testing.T) {
+	assertBaselineMatchesReference(t, openSchemaLintSQLiteStore(t))
+}
+
+// sqliteFileState is a database file and its sidecars, byte for byte,
+// except the -shm: a derived wal-index with no data, which the inspection's
+// read-only connection may create or update (it never removes it).
+func sqliteFileState(t *testing.T, path string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := map[string]string{}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), filepath.Base(path)) || strings.HasSuffix(entry.Name(), "-shm") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(path), entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		state[entry.Name()] = hashBaselineDefinition(string(data))
+	}
+	return state
+}
+
+// baselineDatabaseWith builds a baseline database and changes it with
+// statements run outside the store, as a database the store did not build.
+func baselineDatabaseWith(t *testing.T, statements ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "refused.db")
+	store, err := NewSQLiteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", sqliteDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range statements {
+		if _, err := raw.Exec(statement); err != nil {
+			raw.Close()
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// preBaselineLedgerStatements turn the ledger into the one an earlier build
+// kept: rows 1 to lastPreBaselineSchemaVersion, one per release of the
+// converge-on-every-start schema.
+func preBaselineLedgerStatements() []string {
+	statements := []string{`DELETE FROM schema_migrations`}
+	for version := 1; version <= lastPreBaselineSchemaVersion; version++ {
+		statements = append(statements, fmt.Sprintf(`INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (%d, 'release-%d', 'fingerprint-%d', CURRENT_TIMESTAMP)`, version, version, version))
+	}
+	return statements
+}
+
+// assertRefusal checks the start error: it is a refusal, names the cause,
+// says to use a new empty database and never suggests deleting the old one.
+func assertRefusal(t *testing.T, err error, cause string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the store opened a database it must refuse")
+	}
+	message := err.Error()
+	if !errors.Is(err, ErrSchemaStartRefused) || !strings.Contains(message, cause) || !strings.Contains(message, "Nothing in it was changed") ||
+		!strings.Contains(message, "new, empty") {
+		t.Fatalf("refusal = %q, want %q, that nothing changed, and to use a new, empty database", message, cause)
+	}
+	lower := strings.ToLower(message)
+	for _, word := range []string{"delete", "drop", "remove", "wipe"} {
+		if strings.Contains(lower, word) {
+			t.Fatalf("refusal suggests %q: %s", word, message)
+		}
+	}
+	t.Logf("refusal: %s", message)
+}
+
+func checkSQLiteStartRefuses(t *testing.T, cause string, statements ...string) {
+	t.Helper()
+	path := baselineDatabaseWith(t, statements...)
+	before := sqliteFileState(t, path)
+	store, err := NewSQLiteStore(path)
+	if store != nil {
+		store.Close()
+	}
+	assertRefusal(t, err, cause)
+	if after := sqliteFileState(t, path); !reflect.DeepEqual(after, before) {
+		t.Fatalf("the refused start changed the database files:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestStartRefusesPreBaselineDatabase(t *testing.T) {
+	checkSQLiteStartRefuses(t, "records versions 1 to 98 of the earlier schema", preBaselineLedgerStatements()...)
+}
+
+func TestStartRefusesTablesWithoutLedger(t *testing.T) {
+	checkSQLiteStartRefuses(t, "but no schema_migrations ledger", `DROP TABLE schema_migrations`)
+}
+
+func TestStartRefusesBaselineFingerprintMismatch(t *testing.T) {
+	checkSQLiteStartRefuses(t, "built from a different draft of the baseline", `UPDATE schema_migrations SET fingerprint = 'earlier-draft'`)
+}
+
+// failBaselineBuildAt makes the baseline build fail when it reaches step.
+func failBaselineBuildAt(t *testing.T, step string) *bool {
+	t.Helper()
+	reached := false
+	baselineBuildTestHook = func(label string) error {
+		if label == step {
+			reached = true
+			return fmt.Errorf("injected failure at %s", step)
+		}
+		return nil
+	}
+	t.Cleanup(func() { baselineBuildTestHook = nil })
+	return &reached
+}
+
+// baselineBuildFailureSteps are a step partway through creation (after every
+// table, trigger and most indexes, before the seed rows) and the last one,
+// the ledger row.
+var baselineBuildFailureSteps = []string{"default domain", "schema_migrations"}
+
+func TestEmptyDatabaseGetsTheBaselineAtomically(t *testing.T) {
+	for _, step := range baselineBuildFailureSteps {
+		t.Run(step, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "atomic.db")
+			reached := failBaselineBuildAt(t, step)
+			store, err := NewSQLiteStore(path)
+			if store != nil {
+				store.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "injected failure") || !*reached {
+				t.Fatalf("open with a failing build = %v (step reached %t)", err, *reached)
+			}
+			raw, err := sql.Open("sqlite", sqliteDSN(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var objects int
+			if err := raw.QueryRow(`SELECT COUNT(*) FROM sqlite_master`).Scan(&objects); err != nil {
+				raw.Close()
+				t.Fatal(err)
+			}
+			raw.Close()
+			if objects != 0 {
+				t.Fatalf("a failed build left %d schema objects", objects)
+			}
+			baselineBuildTestHook = nil
+			store, err = NewSQLiteStore(path)
+			if err != nil {
+				t.Fatalf("open after the failed build: %v", err)
+			}
+			defer store.Close()
+			if status, err := store.SchemaStatus(); err != nil || status.AppliedVersion != baselineSchemaVersion || len(status.Applied) != 1 {
+				t.Fatalf("status after the retried build = %#v, %v", status, err)
+			}
+		})
+	}
+}

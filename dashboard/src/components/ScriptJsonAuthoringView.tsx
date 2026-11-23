@@ -1,5 +1,3 @@
-import TabList from './ux/TabList'
-import { handleTabKey } from './tabKeyboard'
 import {
   useCallback,
   useEffect,
@@ -37,6 +35,8 @@ import {
   type DslCursorContext,
 } from './dslCursorContext'
 import { buildParameterizeSelectionRequest } from './scriptEditorUtils'
+import { buildDslAssistExtensions, type DslValidationOutcome } from './dslEditorAssist'
+import type { LinkedColumns } from './referenceScopeModel'
 import CodeLineWrapToggle from './CodeLineWrapToggle'
 import { useCodeLineWrapPreference } from './codeLineWrapPreference'
 import { EditorTabFocusToggle } from './ScriptEditorTabFocus'
@@ -51,7 +51,6 @@ import {
   type AuthorJsonScope,
   type JsonPaneSelectionRequest,
   type ScriptCodeLineJumpRequest,
-  type ScriptJsonSidebarTab,
   type ScriptJsonStatus,
 } from './scriptEditorJsonModel'
 
@@ -454,7 +453,7 @@ export function ScriptJsonScopeBar({
   children?: ReactNode
 }) {
   if (!scope) return children ? <div className="script-json-scope-bar" aria-label="Script JSON display scope"><div className="script-json-scope-actions">{children}</div></div> : null
-  const selectedLabel = scope.subAction ? 'Selected Sub-action' : 'Selected Action'
+  const selectedLabel = scope.subAction ? 'Selected sub-action' : 'Selected action'
   return (
     <div className="script-json-scope-bar" aria-label="Script JSON display scope">
       <div className="script-json-scope-summary">
@@ -486,6 +485,13 @@ export function ScriptJsonScopeBar({
   )
 }
 
+export interface ScriptJsonAssistSource {
+  validateDraft: (script: unknown) => Promise<DslValidationOutcome>
+  getReplayVariables: () => Record<string, string> | null
+  getReplayQualification: () => string
+  getLinkedColumns: () => LinkedColumns
+}
+
 export function ScriptJsonDocument({
   fullScriptOnly = false,
   inactive = false,
@@ -499,6 +505,7 @@ export function ScriptJsonDocument({
   onCopySelected,
   onDownloadSelected,
   sourcePane,
+  assistSource,
   selectionState,
   onOpenParameterEditor,
   onOpenExistingParameter,
@@ -519,6 +526,7 @@ export function ScriptJsonDocument({
   onCopySelected: () => void
   onDownloadSelected: () => void
   sourcePane: ScriptCodePaneProps
+  assistSource?: ScriptJsonAssistSource
   selectionState: ActionEditorSelectionState | null
   onOpenParameterEditor: (nextExistingName?: string | null) => void
   onOpenExistingParameter: () => void
@@ -529,6 +537,20 @@ export function ScriptJsonDocument({
   sourceActions?: ReactNode
 }) {
   const [pendingFullScriptEdit, setPendingFullScriptEdit] = useState(false)
+  const assistSourceRef = useRef(assistSource)
+  assistSourceRef.current = assistSource
+  const hasAssistSource = Boolean(assistSource)
+  const derivedAssistExtensions = useMemo(
+    () => (hasAssistSource
+      ? buildDslAssistExtensions(
+        candidate => assistSourceRef.current!.validateDraft(candidate),
+        () => assistSourceRef.current?.getReplayVariables() ?? null,
+        () => assistSourceRef.current?.getReplayQualification() ?? 'Retained runtime evidence',
+        () => assistSourceRef.current?.getLinkedColumns(),
+      )
+      : undefined),
+    [hasAssistSource],
+  )
   const docOnCursorContextChangeRef = useRef(onCursorContextChange ?? sourcePane.onCursorContextChange)
   docOnCursorContextChangeRef.current = onCursorContextChange ?? sourcePane.onCursorContextChange
   const activeCursorDocKey = showSelectedActionJson && scope ? `action:${scope.key}` : 'script'
@@ -596,6 +618,7 @@ export function ScriptJsonDocument({
       {scopeBar}
       <ScriptCodePane
         {...sourcePane}
+        assistExtensions={sourcePane.assistExtensions ?? derivedAssistExtensions}
         inactive={inactive}
         cursorRootScope="script"
         cursorContextActive={cursorContextActive ?? sourcePane.cursorContextActive}
@@ -618,46 +641,7 @@ export function ScriptJsonDocument({
   )
 }
 
-export function ScriptJsonCompanionHeader({
-  activeTab,
-  hasDetailsTab,
-  title,
-  onChange,
-}: {
-  activeTab: ScriptJsonSidebarTab
-  hasDetailsTab: boolean
-  title: string
-  onChange: (tab: ScriptJsonSidebarTab) => void
-}) {
-  const tabRefs = useRef<Partial<Record<ScriptJsonSidebarTab, HTMLButtonElement | null>>>({})
-  useEffect(() => {
-    tabRefs.current[activeTab]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  }, [activeTab])
-  return (
-    <div className="script-json-sidebar-header">
-      <span className="script-json-sidebar-header-title">{title}</span>
-      <TabList className="script-json-sidebar-tabs" role="tablist" aria-label="Script JSON companion panel" onKeyDown={handleTabKey}>
-        <button ref={el => { tabRefs.current.insights = el }} type="button" role="tab" aria-selected={activeTab === 'insights'} className={`script-json-sidebar-tab ${activeTab === 'insights' ? 'active' : ''}`} onClick={() => onChange('insights')} tabIndex={(activeTab === 'insights') ? 0 : -1}>
-          Insights
-        </button>
-        <button ref={el => { tabRefs.current['auto-params'] = el }} type="button" role="tab" aria-selected={activeTab === 'auto-params'} className={`script-json-sidebar-tab ${activeTab === 'auto-params' ? 'active' : ''}`} onClick={() => onChange('auto-params')} tabIndex={(activeTab === 'auto-params') ? 0 : -1}>
-          Parameters
-        </button>
-        {hasDetailsTab && (
-          <button ref={el => { tabRefs.current.details = el }} type="button" role="tab" aria-selected={activeTab === 'details'} className={`script-json-sidebar-tab ${activeTab === 'details' ? 'active' : ''}`} onClick={() => onChange('details')} tabIndex={(activeTab === 'details') ? 0 : -1}>
-            Details
-          </button>
-        )}
-        <button ref={el => { tabRefs.current.help = el }} type="button" role="tab" aria-selected={activeTab === 'help'} className={`script-json-sidebar-tab ${activeTab === 'help' ? 'active' : ''}`} onClick={() => onChange('help')} tabIndex={(activeTab === 'help') ? 0 : -1}>
-          Help
-        </button>
-        <button ref={el => { tabRefs.current.agent = el }} type="button" role="tab" aria-selected={activeTab === 'agent'} className={`script-json-sidebar-tab ${activeTab === 'agent' ? 'active' : ''}`} onClick={() => onChange('agent')} tabIndex={(activeTab === 'agent') ? 0 : -1}>
-          Agent
-        </button>
-      </TabList>
-    </div>
-  )
-}
+export { ScriptJsonCompanionHeader } from './ScriptJsonCompanionHeader'
 
 interface InsightIssue {
   id: string
@@ -712,6 +696,8 @@ export function ScriptJsonInsightsView({
   scriptLevelIssues: InsightIssue[]
   warningCount: number
 }) {
+  const [actionProblemsLimit, setActionProblemsLimit] = useState(100)
+  const [extractorItemsLimit, setExtractorItemsLimit] = useState(100)
   return (
     <>
       <div className="utility-card">
@@ -722,7 +708,7 @@ export function ScriptJsonInsightsView({
               <button
                 type="button"
                 className="script-health-token danger issue-pill-button"
-                aria-label={`View ${errorCount} error ${errorCount === 1 ? 'detail' : 'details'}`}
+                aria-label={`${errorCount} error${errorCount === 1 ? '' : 's'} — view details`}
                 onClick={onOpenErrorDetails}
               >
                 {errorCount} error{errorCount === 1 ? '' : 's'}
@@ -735,7 +721,7 @@ export function ScriptJsonInsightsView({
               <button
                 type="button"
                 className="script-health-token warning issue-pill-button"
-                aria-label={`View ${warningCount} warning ${warningCount === 1 ? 'detail' : 'details'}`}
+                aria-label={`${warningCount} warning${warningCount === 1 ? '' : 's'} — view details`}
                 onClick={onOpenWarningDetails}
               >
                 {warningCount} warning{warningCount === 1 ? '' : 's'}
@@ -746,7 +732,7 @@ export function ScriptJsonInsightsView({
         {scriptLevelIssues.length > 0 || actionProblems.length > 0 || additionalIssues.length > 0 ? (
           <ul className="utility-list">
             {scriptLevelIssues.map(issue => <li key={issue.id} className={`utility-list-item ${issue.severity}`}>{issue.message}</li>)}
-            {actionProblems.map(({ issue, row }) => (
+            {actionProblems.slice(0, actionProblemsLimit).map(({ issue, row }) => (
               <li key={issue.id} className={`utility-list-item ${issue.severity}`}>
                 <button type="button" className="utility-list-button" onClick={() => onSelectActionProblem(row)}>
                   <span>{row.phaseLabel} {row.actionIndex + 1}</span>
@@ -755,6 +741,13 @@ export function ScriptJsonInsightsView({
                 </button>
               </li>
             ))}
+            {actionProblems.length > actionProblemsLimit && (
+              <li className="utility-list-item">
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setActionProblemsLimit(limit => limit + 100)}>
+                  Show next {Math.min(100, actionProblems.length - actionProblemsLimit)} problems ({actionProblems.length - actionProblemsLimit} remaining)
+                </button>
+              </li>
+            )}
             {additionalIssues.map(issue => (
               <li key={issue.id} className={`utility-list-item ${issue.severity === 'blocker' ? 'error' : issue.severity}`}>
                 {issue.onSelect ? (
@@ -826,11 +819,18 @@ export function ScriptJsonInsightsView({
           <div className="utility-subsection">
             <strong>Extractors</strong>
             <ul className="utility-list">
-              {extractorInspectorItems.map(item => (
+              {extractorInspectorItems.slice(0, extractorItemsLimit).map(item => (
                 <li key={item.id} className="utility-list-item">
-                  <button type="button" className="utility-link-button" onClick={() => onSelectExtractor(item)}>{item.label}</button>
+                  <button type="button" className="utility-link-button" title={item.label} onClick={() => onSelectExtractor(item)}>{item.label}</button>
                 </li>
               ))}
+              {extractorInspectorItems.length > extractorItemsLimit && (
+                <li className="utility-list-item">
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setExtractorItemsLimit(limit => limit + 100)}>
+                    Show next {Math.min(100, extractorInspectorItems.length - extractorItemsLimit)} extractors ({extractorInspectorItems.length - extractorItemsLimit} remaining)
+                  </button>
+                </li>
+              )}
             </ul>
           </div>
         )}
@@ -839,3 +839,5 @@ export function ScriptJsonInsightsView({
     </>
   )
 }
+
+export { ActionBodyWorkspace } from './ActionBodyWorkspace'

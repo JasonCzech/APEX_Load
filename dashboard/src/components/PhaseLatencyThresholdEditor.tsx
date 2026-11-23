@@ -158,7 +158,7 @@ export default function PhaseLatencyThresholdEditor({ rules = [], onChange, onRe
                   <input
                     id={stopSamplesId}
                     {...fieldAccessibility(`${field}.stop_consecutive_samples`)}
-                    aria-label={`${name} stop after breached samples`}
+                    aria-label={`${name} stop after samples`}
                     className="settings-input settings-input-number"
                     type="number"
                     min={0}

@@ -213,4 +213,96 @@ describe('ImportDropzone drop feedback', () => {
     expect(zone.className).toContain('is-working')
     expect(overlayText()).toBe('Inspecting spec.json…')
   })
+
+  it('formats large files in MB with spacing, ignores child dragleave, and reports skipped extra files on multi-drop', () => {
+    const bigBytes = new Uint8Array(Math.round(2.5 * 1024 * 1024))
+    const bigFile = new File([bigBytes], 'capture.har')
+    const secondFile = new File(['{}'], 'extra.har')
+    const onFile = vi.fn()
+    act(() => {
+      root.render(<ImportDropzone accept=".har" file={bigFile} onFile={onFile} dropHint="Drop a HAR capture" />)
+    })
+
+    const zone = container.querySelector<HTMLElement>('.import-dropzone')!
+    expect(zone.querySelector('.import-dropzone-name')?.textContent).toBe('capture.har')
+    expect(zone.querySelector('.import-dropzone-size')?.textContent).toBe('2.50 MB')
+
+    const dragOver = new Event('dragover', { bubbles: true, cancelable: true })
+    Object.defineProperty(dragOver, 'dataTransfer', { value: { types: ['Files'] } })
+    act(() => { zone.dispatchEvent(dragOver) })
+    expect(zone.className).toContain('drag-over')
+
+    const child = zone.querySelector('.import-dropzone-name')!
+    const innerLeave = new Event('dragleave', { bubbles: true, cancelable: true })
+    Object.defineProperty(innerLeave, 'relatedTarget', { value: child })
+    act(() => { zone.dispatchEvent(innerLeave) })
+    expect(zone.className).toContain('drag-over')
+
+    const outerLeave = new Event('dragleave', { bubbles: true, cancelable: true })
+    Object.defineProperty(outerLeave, 'relatedTarget', { value: document.body })
+    act(() => { zone.dispatchEvent(outerLeave) })
+    expect(zone.className).not.toContain('drag-over')
+
+    act(() => { zone.dispatchEvent(dropEvent([bigFile, secondFile])) })
+    expect(onFile).toHaveBeenCalledWith(bigFile)
+    expect(container.querySelector('.import-dropzone-notice')?.textContent).toContain('ignored 1 extra file')
+  })
+
+  it('clears multiFileNotice on rejected follow-up drops, external file resets, and completed fileless drops', () => {
+    const primary = new File(['{}'], 'spec.yaml')
+    const extra = new File(['{}'], 'extra.yaml')
+    const rejected = new File(['bad'], 'notes.txt')
+    const onError = vi.fn()
+    const onFile = vi.fn()
+    const validate = (candidate: File) => (candidate.name.endsWith('.txt') ? 'Unsupported file' : null)
+
+    act(() => {
+      root.render(<ImportDropzone accept=".yaml" file={primary} onFile={onFile} dropHint="Drop spec" validate={validate} onError={onError} />)
+    })
+    const zone = container.querySelector<HTMLElement>('.import-dropzone')!
+
+    // Multi-file drop sets notice; rejected follow-up drop clears it.
+    act(() => { zone.dispatchEvent(dropEvent([primary, extra])) })
+    expect(container.querySelector('.import-dropzone-notice')?.textContent).toContain('ignored 1 extra file')
+    act(() => { zone.dispatchEvent(dropEvent([rejected])) })
+    expect(onError).toHaveBeenCalledWith('Unsupported file')
+    expect(container.querySelector('.import-dropzone-notice')).toBeNull()
+
+    // External reset to file={null} clears multiFileNotice and keeps it cleared.
+    act(() => { zone.dispatchEvent(dropEvent([primary, extra])) })
+    expect(container.querySelector('.import-dropzone-notice')?.textContent).toContain('ignored 1 extra file')
+    act(() => {
+      root.render(<ImportDropzone accept=".yaml" file={null} onFile={onFile} dropHint="Drop spec" validate={validate} onError={onError} />)
+    })
+    expect(container.querySelector('.import-dropzone-notice')).toBeNull()
+
+    // Fileless immediate-ingest dropzone shows multiFileNotice while active and clears when idle returns.
+    act(() => { zone.dispatchEvent(dropEvent([primary, extra])) })
+    expect(container.querySelector('.import-dropzone-notice')?.textContent).toContain('ignored 1 extra file')
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(container.querySelector('.import-dropzone-notice')).toBeNull()
+  })
+
+  it('activates browse on Space keyUp rather than Space keyDown and on Enter keyDown', () => {
+    act(() => {
+      root.render(<ImportDropzone accept=".jmx" file={null} onFile={vi.fn()} dropHint="Drop a plan" />)
+    })
+    const zone = container.querySelector<HTMLElement>('.import-dropzone')!
+    const input = zone.querySelector<HTMLInputElement>('input[type="file"]')!
+    const clickSpy = vi.spyOn(input, 'click').mockImplementation(() => {})
+
+    const spaceDown = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    act(() => { zone.dispatchEvent(spaceDown) })
+    expect(spaceDown.defaultPrevented).toBe(true)
+    expect(clickSpy).not.toHaveBeenCalled()
+
+    const spaceUp = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
+    act(() => { zone.dispatchEvent(spaceUp) })
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+
+    const enterDown = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    act(() => { zone.dispatchEvent(enterDown) })
+    expect(clickSpy).toHaveBeenCalledTimes(2)
+    clickSpy.mockRestore()
+  })
 })

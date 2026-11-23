@@ -32,6 +32,29 @@ func (s *Server) websocketScopedAuthorizer(r *http.Request) func(string, bool) b
 	}
 }
 
+// Entra deliveries recheck the durable session and grants. Hosted legacy
+// sessions also check for an Entra cutover before sending the next frame.
+func (s *Server) websocketDeliveryAuthorizer(r *http.Request, projectID string, authorize func(context.Context, string, bool, bool) bool) func(context.Context) bool {
+	user, _ := AuthenticatedUserFromContext(r.Context())
+	if user == nil {
+		return nil
+	}
+	if user.EntraIdentity {
+		return func(ctx context.Context) bool { return authorize(ctx, projectID, false, true) }
+	}
+	generation, admitted := r.Context().Value(entraGenerationContextKey{}).(int64)
+	store, supported := s.store.(entraAuthorityStore)
+	if !productionMode() || !admitted || !supported {
+		return nil
+	}
+	return func(parent context.Context) bool {
+		ctx, cancel := websocketDeliveryAuthContext(parent, true)
+		defer cancel()
+		_, currentGeneration, err := store.EntraAuthority(ctx)
+		return err == nil && ctx.Err() == nil && currentGeneration == generation
+	}
+}
+
 // websocketBoundedScopedAuthorizer also supports a bounded viewer-level check
 // before the HTTP upgrade, when the original request can still be canceled.
 func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.Context, string, bool, bool) bool {
@@ -42,6 +65,7 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 	if !admitted {
 		settings = s.authSettingsForRequest()
 	}
+	generation, generationAdmitted := r.Context().Value(entraGenerationContextKey{}).(int64)
 	// A connection is authenticated under the settings active at upgrade. A
 	// live provider change must not let that old identity (or an old bypass
 	// socket) receive credentials under the replacement provider. Once a change
@@ -63,6 +87,18 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 		} else {
 			current = s.authSettingsForRequest()
 		}
+		if productionMode() {
+			durable, currentGeneration, err := resolveEntraAuthority(ctx, current, s.store)
+			if err != nil {
+				return false
+			}
+			if generationAdmitted && currentGeneration != generation {
+				settingsRevoked.Store(true)
+				return false
+			}
+			current = durable
+		}
+
 		if !reflect.DeepEqual(settings, current) {
 			settingsRevoked.Store(true)
 			return false
@@ -93,6 +129,29 @@ func (s *Server) websocketBoundedScopedAuthorizer(r *http.Request) func(context.
 	account, _ := AuthenticatedServiceAccountFromContext(r.Context())
 	if user == nil {
 		return func(context.Context, string, bool, bool) bool { return false }
+	}
+
+	if user.EntraIdentity {
+		return func(parent context.Context, projectID string, requireEditor, bounded bool) bool {
+			ctx, cancel := websocketDeliveryAuthContext(parent, bounded)
+			defer cancel()
+			current, err := s.revalidateEntraRequest(r.WithContext(ctx), settings)
+			if err != nil || current == nil || current.ID != user.ID {
+				return false
+			}
+			store := s.store
+			if bounded && store != nil {
+				authority, ok := store.(browserResourceContextAuthStore)
+				if !ok {
+					return false
+				}
+				store = &browserResourceFinalAuthStore{Store: store, ctx: ctx, authority: authority}
+			}
+			if requireEditor {
+				return websocketUserCanEditProject(store, current, projectID) && ctx.Err() == nil
+			}
+			return websocketUserCanViewProject(store, current, projectID) && ctx.Err() == nil
+		}
 	}
 
 	snapshot := *user

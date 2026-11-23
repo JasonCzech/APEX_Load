@@ -40,7 +40,7 @@ func (s *SQLiteStore) RetireAppDynamicsMonitoring(leaseName, leaseOwner string, 
 	projects := map[string]bool{}
 	// Preserve unknown and private JSON fields: a typed round trip would erase
 	// fields belonging to a newer installation during a rollback or upgrade.
-	rows, err := tx.Query(`SELECT id,project_id,state,payload FROM run_monitor_jobs WHERE state IN ('collecting','reconciling') ORDER BY id`)
+	rows, err := tx.Query(`SELECT id,project_id,state,payload FROM run_monitor_jobs WHERE state IN `+monitorJobLiveIn+` ORDER BY id`, monitorJobLiveArgs...)
 	if err != nil {
 		return false, err
 	}
@@ -80,7 +80,7 @@ func (s *SQLiteStore) RetireAppDynamicsMonitoring(leaseName, leaseOwner string, 
 	if err != nil {
 		return false, err
 	}
-	rows, err = tx.Query(`SELECT DISTINCT project_id FROM appdynamics_inspections WHERE provider='appdynamics' AND state IN ('pending','running')`)
+	rows, err = tx.Query(`SELECT DISTINCT project_id FROM appdynamics_inspections WHERE provider='appdynamics' AND state IN `+inspectionOpenIn, inspectionOpenArgs...)
 	if err != nil {
 		return false, err
 	}
@@ -129,7 +129,7 @@ func (s *SQLiteStore) RetireAppDynamicsMonitoring(leaseName, leaseOwner string, 
 			return false, errors.New("monitor retirement raced an active update; retry")
 		}
 	}
-	if _, err = tx.Exec(`UPDATE appdynamics_inspections SET state='error',error='provider_retired',owner_token='',lease_expires_at=NULL WHERE provider='appdynamics' AND state IN ('pending','running')`); err != nil {
+	if _, err = tx.Exec(`UPDATE appdynamics_inspections SET state='error',error='provider_retired',owner_token='',lease_expires_at=NULL WHERE provider='appdynamics' AND state IN `+inspectionOpenIn, inspectionOpenArgs...); err != nil {
 		return false, err
 	}
 	if err = tx.Commit(); err != nil {

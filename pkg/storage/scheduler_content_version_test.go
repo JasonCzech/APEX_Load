@@ -99,7 +99,7 @@ func TestPostgresSchedulerContentTriggerProbeRejectsMalformedSameNameTrigger(t *
 		"NOT tgisinternal",
 		"tgparentid = 0",
 		"tgconstraint <> 0",
-		"tgfoid = to_regprocedure('apexload_bump_scheduler_content_revision()')",
+		"tgfoid = to_regprocedure(quote_ident(current_schema()) || '.apexload_bump_scheduler_content_revision()')",
 		"tgtype = ?",
 		"tgenabled = 'O'",
 		"tgdeferrable AND tginitdeferred",

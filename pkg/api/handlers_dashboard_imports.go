@@ -108,6 +108,9 @@ func (s *Server) handleImportGrafanaDashboard(w http.ResponseWriter, r *http.Req
 		return
 	}
 	rawProjectID := strings.TrimSpace(req.ProjectID)
+	if !refuseAllProjectsSentinel(w, rawProjectID) {
+		return
+	}
 	if rawProjectID == "" {
 		writeError(w, http.StatusBadRequest, "project_id is required")
 		return
@@ -164,6 +167,9 @@ func (s *Server) handleCommitGrafanaDashboardImport(w http.ResponseWriter, r *ht
 		return
 	}
 	rawProjectID := strings.TrimSpace(req.ProjectID)
+	if !refuseAllProjectsSentinel(w, rawProjectID) {
+		return
+	}
 	if rawProjectID == "" {
 		writeError(w, http.StatusBadRequest, "project_id is required")
 		return
@@ -372,6 +378,9 @@ func (s *Server) handlePreviewGrafanaDashboardImport(w http.ResponseWriter, r *h
 		return
 	}
 	rawProjectID := strings.TrimSpace(req.ProjectID)
+	if !refuseAllProjectsSentinel(w, rawProjectID) {
+		return
+	}
 	if rawProjectID == "" {
 		writeError(w, http.StatusBadRequest, "project_id is required")
 		return
@@ -436,6 +445,9 @@ func (s *Server) handleGrafanaImportLabelValues(w http.ResponseWriter, r *http.R
 		return
 	}
 	rawProjectID := strings.TrimSpace(req.ProjectID)
+	if !refuseAllProjectsSentinel(w, rawProjectID) {
+		return
+	}
 	if rawProjectID == "" || !grafana.ValidateBindingName(req.Variable) {
 		writeError(w, http.StatusBadRequest, "valid project_id and variable are required")
 		return
@@ -529,6 +541,9 @@ func (s *Server) handleImportGrafanaDashboardByUID(w http.ResponseWriter, r *htt
 		return
 	}
 	rawProjectID, uid := strings.TrimSpace(req.ProjectID), strings.TrimSpace(req.UID)
+	if !refuseAllProjectsSentinel(w, rawProjectID) {
+		return
+	}
 	if rawProjectID == "" || uid == "" || len(uid) > grafana.MaxSourceUIDBytes || !grafana.ValidateBindingValue(uid) {
 		writeError(w, http.StatusBadRequest, "valid project_id and Grafana uid are required")
 		return

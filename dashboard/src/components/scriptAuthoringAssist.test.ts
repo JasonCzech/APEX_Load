@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { ScriptDefinition } from '../types/scripts'
+import type { ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
 import { getCachedDslActionCatalog, setCachedDslActionCatalog } from './dslActionCatalog'
 import {
   scriptBaseURLError,
@@ -11,6 +11,7 @@ import {
   buildProtocolStarterTemplates,
   buildScriptRepairSuggestions,
   collectAuthoringIssues,
+  collectSingleActionAuthoringIssues,
   groupIssuesByAction,
   groupIssuesByPhaseAction,
   normalizeImportedActionNames,
@@ -731,4 +732,123 @@ it('checks nested browser locator alternatives without requiring WebSocket targe
   expect(nested({ type: 'browser_ws_wait' })).toEqual([])
   expect(nested({ type: 'browser_click', object_ref: 'checkout' })).toEqual([])
   expect(nested({ type: 'browser_click' })).toHaveLength(1)
+})
+
+it('computes single-action authoring issues with rewritten index/ids and excludes duplicate-name/script checks', () => {
+  const multi = {
+    ...importedScript,
+    config: { ...importedScript.config, base_url: '' },
+    parameters: [],
+    data_sources: [],
+    actions: [
+      { name: 'Dup', type: 'GET', target: '/ok' },
+      { name: 'Dup', type: 'GET', target: '', params: undefined, body: '{{param.missing}}' },
+    ],
+    teardown: [{ name: '', type: 'POST', target: '/bye' }],
+  } as ScriptDefinition
+  const stepOneIssues = collectSingleActionAuthoringIssues(multi, 'action', 1)
+  expect(stepOneIssues.map(issue => issue.id)).toEqual(['action:1:target', 'action:1:param:missing'])
+  expect(stepOneIssues.every(issue => issue.actionIndex === 1 && issue.phase === 'action')).toBe(true)
+  expect(collectSingleActionAuthoringIssues(multi, 'teardown', 0).map(issue => issue.id)).toEqual(['teardown:0:name'])
+  expect(collectSingleActionAuthoringIssues(multi, 'action', 99)).toEqual([])
+})
+
+it('preserves exact indices, parameter/data checks, and duplicate names across WeakMap-cached large-script mutations', () => {
+  const cloneAction = (action: ScriptDefinition['actions'][number]) => JSON.parse(JSON.stringify(action)) as ScriptDefinition['actions'][number]
+  const cloneWholeScript = (value: ScriptDefinition) => JSON.parse(JSON.stringify(value)) as ScriptDefinition
+  const baseActions: ScriptDefinition['actions'] = Array.from({ length: 150 }, (_, index) => ({
+    name: `Step_${index}`,
+    type: 'GET',
+    target: `/item/${index}?p={{param.shared}}&d={{data.pool.col}}`,
+    body: index === 120 ? '{{param.later}} {{data.extra.col}}' : '',
+  }))
+  const baseScript: ScriptDefinition = {
+    ...importedScript,
+    config: { ...importedScript.config, base_url: 'https://example.test' },
+    parameters: [{ name: 'shared', type: 'csv', data_source: 'pool', column: 'col' }],
+    data_sources: [{ name: 'pool', type: 'csv', path: '', strategy: 'sequential', first_row_header: true, columns: ['col'], inline_data: 'col\na' }],
+    actions: baseActions,
+  }
+  const initialIssues = collectAuthoringIssues(baseScript)
+  expect(initialIssues.map(issue => issue.id)).toEqual(['action:120:param:later', 'action:120:data:extra'])
+
+  // Insert an action near the front while reusing unchanged action object identities
+  const inserted: ScriptDefinition = {
+    ...baseScript,
+    actions: [
+      { name: 'Step_10', type: 'GET', target: '' },
+      ...baseActions,
+    ],
+  }
+  expect(collectAuthoringIssues(inserted)).toEqual(collectAuthoringIssues(cloneWholeScript(inserted)))
+
+  // Delete an action, reorder, and add missing parameter / data source
+  const reorderedWithBindings: ScriptDefinition = {
+    ...baseScript,
+    parameters: [
+      ...(baseScript.parameters || []),
+      { name: 'later', type: 'random_number' },
+    ],
+    data_sources: [
+      ...(baseScript.data_sources || []),
+      { name: 'extra', type: 'csv', path: '', strategy: 'sequential', first_row_header: true, columns: ['col'], inline_data: 'col\nb' },
+    ],
+    actions: [
+      baseActions[120],
+      ...baseActions.slice(1, 120),
+      cloneAction({ ...baseActions[5], name: 'Step_120' }),
+    ],
+  }
+  expect(collectAuthoringIssues(reorderedWithBindings)).toEqual(
+    collectAuthoringIssues(cloneWholeScript(reorderedWithBindings)),
+  )
+})
+
+it('collectIncrementalAuthoringIssues updates active keystroke issues in O(1) while falling back cleanly on structural edits (R-10)', async () => {
+  const { collectIncrementalAuthoringIssues } = await import('./scriptAuthoringAssist')
+  const baseActions: ScriptActionDefinition[] = Array.from({ length: 150 }, (_, index) => ({
+    name: `Step_${index}`,
+    type: 'GET',
+    target: `/item/${index}`,
+  }))
+  const baseScript: ScriptDefinition = {
+    ...importedScript,
+    name: 'Large_Draft',
+    config: { ...importedScript.config, base_url: 'https://example.test' },
+    parameters: [],
+    data_sources: [],
+    actions: baseActions,
+  }
+  const baseIssues = collectAuthoringIssues(baseScript)
+  const editedActionScript: ScriptDefinition = {
+    ...baseScript,
+    actions: baseActions.map((action, index) => (index === 42 ? { ...action, target: '{{param.missing_live}}' } : action)),
+  }
+  const incremental = collectIncrementalAuthoringIssues(editedActionScript, baseScript, baseIssues)
+  expect(incremental).not.toBeNull()
+  expect(incremental?.map(issue => issue.id)).toContain('action:42:param:missing_live')
+
+  // Introducing a duplicate action name emits :duplicate-name: immediately before debounce settles.
+  const duplicateNameScript: ScriptDefinition = {
+    ...baseScript,
+    actions: baseActions.map((action, index) => (index === 42 ? { ...action, name: 'Step_10' } : action)),
+  }
+  const duplicateIncremental = collectIncrementalAuthoringIssues(duplicateNameScript, baseScript, baseIssues)
+  expect(duplicateIncremental?.map(issue => issue.id)).toEqual(
+    expect.arrayContaining(['action:10:duplicate-name:step_10', 'action:42:duplicate-name:step_10']),
+  )
+
+  // Renaming away from an existing duplicate clears :duplicate-name: on both the edited and sibling actions.
+  const dedupedScript: ScriptDefinition = {
+    ...duplicateNameScript,
+    actions: duplicateNameScript.actions.map((action, index) => (index === 42 ? { ...action, name: 'Unique_42' } : action)),
+  }
+  const dedupedIncremental = collectIncrementalAuthoringIssues(dedupedScript, duplicateNameScript, duplicateIncremental!)
+  expect(dedupedIncremental?.some(issue => issue.id.includes(':duplicate-name:'))).toBe(false)
+
+  const insertedActionScript: ScriptDefinition = {
+    ...baseScript,
+    actions: [{ name: 'Prep', type: 'GET', target: '/prep' }, ...baseActions],
+  }
+  expect(collectIncrementalAuthoringIssues(insertedActionScript, baseScript, baseIssues)).toBeNull()
 })

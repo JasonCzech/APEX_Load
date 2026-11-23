@@ -126,6 +126,7 @@ describe('settingsSectionLayout', () => {
       'confluence',
       'ai-agent',
       'notifications',
+      'admin-support',
     ])
     expect(isGovernanceSettingsSubsectionId('service-account-apis')).toBe(true)
     expect(isCapacitySettingsSubsectionId('generator')).toBe(true)

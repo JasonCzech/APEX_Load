@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useId } from 'react'
 import TabList from './ux/TabList'
 import './ImportReviewTabs.css'
-import './ImportReviewWorkspace.css'
 
 const IMPORT_REVIEW_TABS = [
   { id: 'review', label: 'Review' },
@@ -34,7 +33,7 @@ export function ImportReviewTabList<T extends string = ImportReviewTab>({
   counts?: Partial<Record<T, number>>
   checkingTabs?: Partial<Record<T, boolean>>
   tabId: (tab: T) => string
-  panelId: string
+  panelId: string | ((tab: T) => string)
   className?: string
   badgeClassName?: string
   activeClassName?: string
@@ -56,11 +55,11 @@ export function ImportReviewTabList<T extends string = ImportReviewTab>({
           : tab.label
       return <button type="button" key={tab.id}
         id={tabId(tab.id)} role="tab" aria-label={name}
-        aria-selected={isSelected} aria-controls={panelId}
+        aria-selected={isSelected} aria-controls={typeof panelId === 'function' ? panelId(tab.id) : panelId}
         tabIndex={isSelected ? 0 : -1}
         className={activeClassName ? (isSelected ? activeClassName : '') : undefined}
         onClick={() => onChange(tab.id)}>
-        {tab.label}{checking ? <span className={badgeClassName} aria-hidden="true" title="Checking…">…</span> : count > 0 && <span className={badgeClassName} aria-hidden="true">{count}</span>}
+        {tab.label}{checking ? <> <span className={badgeClassName} aria-hidden="true" title="Checking…">…</span></> : count > 0 && <> <span className={badgeClassName} aria-hidden="true">{count}</span></>}
       </button>
     })}
   </TabList>

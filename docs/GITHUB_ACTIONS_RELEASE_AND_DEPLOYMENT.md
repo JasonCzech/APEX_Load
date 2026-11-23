@@ -361,6 +361,15 @@ verify.
 
 ## App Service
 
+**Upgrading to the fresh-baseline release.** That release starts from a new
+database schema and refuses a database an earlier release created. Do not
+swap it onto a slot whose `APEXLOAD_DATABASE_URL` points at the old database:
+give both slots a new, empty PostgreSQL database (or schema) and move them
+together. A slot swap that leaves one slot on the earlier release against the
+new database fails too (the earlier release refuses it as `newer than
+supported`). See [Upgrade And Migration
+Policy](ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy).
+
 `deploy-appservice.yml` verifies the released zip and its required launcher,
 package, and controller entries. A dispatch targeting `staging` deploys and
 validates only the configured staging slot and never receives the production

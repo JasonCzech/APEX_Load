@@ -1127,30 +1127,117 @@ func (tr *TestRunner) refreshScenariosForHARead(force ...bool) {
 	}
 	tr.haScenarioRefreshMu.Lock()
 	defer tr.haScenarioRefreshMu.Unlock()
+	// A forced refresh skips the 250 ms window, not the content check: it
+	// always asks the database whether anything the scenario cache is built
+	// from changed, and reloads only when it did.
 	forceRefresh := len(force) > 0 && force[0]
 	if !forceRefresh && !tr.haScenarioRefreshAt.IsZero() && time.Since(tr.haScenarioRefreshAt) < 250*time.Millisecond {
 		return
 	}
-	if err := tr.reloadStoredScripts(); err != nil {
+	scenarioGeneration := tr.haScenarioContent.begin()
+	scriptGeneration := tr.haScriptContent.begin()
+	token, schedulerToken, versioned, err := tr.scenarioContentToken()
+	if err != nil {
+		slog.Warn("failed to check scenario content version for HA read", "error", err)
+		return
+	}
+	if versioned && tr.haScenarioContent.current(token) {
+		tr.haScenarioRefreshAt = time.Now()
+		return
+	}
+	scriptsApplied, err := tr.reloadStoredScriptsApplied()
+	if err != nil {
 		slog.Warn("failed to refresh scripts for HA scenario read", "error", err)
 		return
 	}
-	if err := tr.reloadStoredScenarios(); err != nil {
+	scenariosApplied, err := tr.reloadStoredScenariosApplied()
+	if err != nil {
 		slog.Warn("failed to refresh scenarios for HA read", "error", err)
 		return
 	}
+	if versioned {
+		// Scenario rows embed script names, so the scenario cache counts as
+		// rebuilt only when both snapshots were installed. The script cache
+		// stands on its own and can record its half of the token either way,
+		// provided the script read path checks the same store's token.
+		if scriptsApplied && sameStoreInstance(tr.scriptStore, tr.scenarioStore) {
+			tr.haScriptContent.record(scriptGeneration, schedulerToken)
+		}
+		if scriptsApplied && scenariosApplied {
+			tr.haScenarioContent.record(scenarioGeneration, token)
+		}
+	}
 	tr.haScenarioRefreshAt = time.Now()
+}
+
+type scenarioDataPoolNamesVersionPersistence interface {
+	ScenarioDataPoolNamesVersion() (string, error)
+}
+
+// scenarioContentToken reads, before a reload, the token covering every table
+// the scenario refresh reads. The scheduler content revision covers scripts,
+// scenarios, scenario_scripts, scenario_schedules and
+// scenario_data_pool_bindings, and object_archive_states through the parent
+// row SetObjectArchived updates with it. The one input it misses is the
+// shared_data_pools name joined onto each binding, which a pool rename changes
+// without touching any tracked table; the data-pool names version covers it.
+// versioned is false when the store lacks either probe, and the caller then
+// keeps the unconditional reload.
+func (tr *TestRunner) scenarioContentToken() (token, schedulerToken string, versioned bool, err error) {
+	versionStore, hasVersion := tr.scenarioStore.(schedulerContentVersionPersistence)
+	namesStore, hasNames := tr.scenarioStore.(scenarioDataPoolNamesVersionPersistence)
+	if !hasVersion || !hasNames {
+		return "", "", false, nil
+	}
+	schedulerToken, err = versionStore.SchedulerContentVersion()
+	if err != nil {
+		return "", "", false, err
+	}
+	names, err := namesStore.ScenarioDataPoolNamesVersion()
+	if err != nil {
+		return "", "", false, err
+	}
+	return schedulerToken + "/" + names, schedulerToken, true, nil
+}
+
+// durableSingleRowPublishAttempts bounds how often a detached single-row read
+// is repeated because a full reload of the same cache installed while it ran.
+const durableSingleRowPublishAttempts = 3
+
+// invalidateScenarioContentTokensLocked makes both the HA read refresh and the
+// scheduler sweep rebuild the scenario cache on their next run regardless of
+// the database token. A local install calls it when it changed the cache after
+// a full reload had installed and possibly recorded a token for a snapshot the
+// install did not see. Callable with tr.mu held: haContentToken has its own
+// leaf mutex and the sweep flag is atomic.
+func (tr *TestRunner) invalidateScenarioContentTokensLocked() {
+	tr.haScenarioContent.forget()
+	tr.schedulerContentStale.Store(true)
+}
+
+// forgetScenarioContentToken makes the next HA scenario refresh reload even if
+// the database token is unchanged. Callers use it when the cache is known to
+// disagree with the durable rows for a reason no trigger records.
+func (tr *TestRunner) forgetScenarioContentToken() {
+	if tr == nil {
+		return
+	}
+	tr.haScenarioContent.forget()
 }
 
 // refreshScenariosAfterDurableMismatch reloads the scenario cache when it is
 // known to disagree with the durable rows: after a write whose commit
 // acknowledgement was lost, or when a cached clock differs from the durable
-// one. Unlike the HA read refresh it also runs on a single controller.
+// one. Unlike the HA read refresh it also runs on a single controller. On HA
+// it drops the recorded content token first: a write that rolled back, or a
+// cached clock that differs from the stored one, leaves the database token
+// where it was, and the forced refresh must not take that as "up to date".
 func (tr *TestRunner) refreshScenariosAfterDurableMismatch() {
 	if tr == nil {
 		return
 	}
 	if tr.leadership != nil {
+		tr.forgetScenarioContentToken()
 		tr.refreshScenariosForHARead(true)
 		return
 	}
@@ -1299,6 +1386,8 @@ type scenarioScheduleMemoryFence struct {
 	scheduleID       string
 	existed          bool
 	expectedRevision int
+	// reloadInstalls is scenarioReloadInstalls when the fence was captured.
+	reloadInstalls uint64
 }
 
 // captureScenarioScheduleMemoryFenceLocked records only the mutable state that
@@ -1310,7 +1399,7 @@ func (tr *TestRunner) captureScenarioScheduleMemoryFenceLocked(scenarioID, sched
 	if !ok {
 		return scenarioScheduleMemoryFence{}, fmt.Errorf("scenario not found: %s", scenarioID)
 	}
-	fence := scenarioScheduleMemoryFence{scenarioID: scenarioID, scheduleID: scheduleID}
+	fence := scenarioScheduleMemoryFence{scenarioID: scenarioID, scheduleID: scheduleID, reloadInstalls: tr.scenarioReloadInstalls}
 	for _, existing := range scenario.Schedules {
 		if existing != nil && existing.ID == scheduleID {
 			fence.existed = true
@@ -1349,10 +1438,25 @@ func (tr *TestRunner) installScenarioScheduleAfterPersistenceLocked(schedule *st
 		scenario.Schedules[currentIndex] = cloneScenarioSchedule(schedule)
 	} else {
 		scenario.Schedules = append(scenario.Schedules, cloneScenarioSchedule(schedule))
+		tr.invalidateTokensAfterScheduleAppendLocked(fence.reloadInstalls)
 	}
 	tr.contentRevision++
 	tr.adjustSchedulerReadinessLocked(previous, schedule)
 	return nil
+}
+
+// invalidateTokensAfterScheduleAppendLocked handles a create whose cache
+// append lands after a full scenario reload installed. That snapshot lacks the
+// new schedule, so either it was read before the create committed, or another
+// replica deleted the schedule after the commit and the reload recorded the
+// post-delete token. The two cannot be told apart here. The append stays (on a
+// single controller only the first is possible, and nothing else would add the
+// schedule), and the scenario tokens are dropped so the next HA refresh and
+// scheduler sweep rebuild from the database instead of keeping a phantom.
+func (tr *TestRunner) invalidateTokensAfterScheduleAppendLocked(reloadInstallsAtCapture uint64) {
+	if tr.scenarioReloadInstalls != reloadInstallsAtCapture {
+		tr.invalidateScenarioContentTokensLocked()
+	}
 }
 
 func (tr *TestRunner) saveScenarioScheduleOccurrenceLocked(occurrence *storage.ScenarioScheduleOccurrence) error {

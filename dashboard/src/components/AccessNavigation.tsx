@@ -14,8 +14,9 @@ export interface AccessNavigationCounts {
 }
 
 // Access review is a sub-tab of Audit & review, so it is not repeated here.
-const PEOPLE_ITEMS: ReadonlyArray<{ id: 'users' | 'accounts' | 'activity'; label: string; view: AccessView }> = [
+const PEOPLE_ITEMS: ReadonlyArray<{ id: 'users' | 'accounts' | 'activity' | 'directory-mappings'; label: string; view: AccessView }> = [
   { id: 'users', label: 'Users', view: 'users' },
+  { id: 'directory-mappings', label: 'Directory mappings', view: 'directory-mappings' },
   { id: 'accounts', label: 'Service accounts', view: 'accounts' },
   { id: 'activity', label: 'Audit & review', view: 'events' },
 ]
@@ -33,6 +34,7 @@ const SCOPE_BADGE_LABELS: Record<'deployment' | 'domain' | 'project' | 'browser'
 }
 
 function peopleItemFor(view: AccessView | undefined): (typeof PEOPLE_ITEMS)[number]['id'] {
+  if (view === 'directory-mappings') return view
   if (view === 'accounts' || view === 'create-account') return 'accounts'
   if (view === 'events' || view === 'usage' || view === 'review') return 'activity'
   return 'users'
@@ -43,7 +45,7 @@ function peopleItemFor(view: AccessView | undefined): (typeof PEOPLE_ITEMS)[numb
  * security-policy settings it owns. Entries and their order never change; the
  * current one is marked, the same way the Settings section list works.
  */
-export default function AccessNavigation({ currentSetting, currentView, currentHash, counts = {}, onSelectView, canViewPeople = true, canUseUsers = canViewPeople, canManageServiceAccounts = canViewPeople, canViewUserActivity = canViewPeople, canManageDomainFeatures = true, canViewAudit = false, canAccessSecurityPolicies = true }: {
+export default function AccessNavigation({ currentSetting, currentView, currentHash, counts = {}, onSelectView, canViewPeople = true, canUseUsers = canViewPeople, canManageDirectory = false, canManageServiceAccounts = canViewPeople, canViewUserActivity = canViewPeople, canManageDomainFeatures = true, canViewAudit = false, canAccessSecurityPolicies = true }: {
   currentSetting?: string
   currentView?: AccessView
   /** Authoritative route hash from React router state (used before async window.location.hash sync). */
@@ -53,6 +55,7 @@ export default function AccessNavigation({ currentSetting, currentView, currentH
   onSelectView?: (view: AccessView) => void
   canViewPeople?: boolean
   canUseUsers?: boolean
+  canManageDirectory?: boolean
   canManageServiceAccounts?: boolean
   canViewUserActivity?: boolean
   /** Hides Domain feature policy when the active session cannot manage system configuration. */
@@ -125,11 +128,9 @@ export default function AccessNavigation({ currentSetting, currentView, currentH
       : peopleItemFor(currentView)
   const peopleItems = canViewPeople
     ? PEOPLE_ITEMS.filter(item => (
-      item.id === 'users'
-        ? canUseUsers
-        : item.id === 'accounts'
-          ? canManageServiceAccounts
-          : canViewUserActivity
+      item.id === 'users' ? canUseUsers
+        : item.id === 'accounts' ? canManageServiceAccounts
+          : item.id === 'directory-mappings' ? canManageDirectory : canViewUserActivity
     ))
     : []
   const hasActivityPeopleItem = peopleItems.some(item => item.id === 'activity')

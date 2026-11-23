@@ -1629,6 +1629,7 @@ func (tr *TestRunner) saveScenarioScheduleForSweepLocked(schedule *storage.Scena
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return errNotExecutionLeader
 	}
+	reloadInstalls := tr.scenarioReloadInstalls
 	if tr.scenarioStore != nil {
 		tr.mu.Unlock()
 		changed := true
@@ -1689,6 +1690,7 @@ func (tr *TestRunner) saveScenarioScheduleForSweepLocked(schedule *storage.Scena
 		scenario.Schedules[currentIndex] = cloneScenarioSchedule(schedule)
 	} else {
 		scenario.Schedules = append(scenario.Schedules, cloneScenarioSchedule(schedule))
+		tr.invalidateTokensAfterScheduleAppendLocked(reloadInstalls)
 	}
 	tr.contentRevision++
 	tr.adjustSchedulerReadinessCountersLocked(previous, schedule)
@@ -3177,17 +3179,39 @@ func (tr *TestRunner) loadScenarioScheduleLifecycleForTest(testID string) (*scen
 }
 
 // syncScenarioScheduleLifecycleForTest mirrors a durable lifecycle snapshot
-// into this controller's authoring cache. Storage I/O happens before taking
-// tr.mu so a slow or unavailable database cannot stall all runner operations.
+// into this controller's authoring cache. Storage I/O runs with tr.mu released
+// so a slow or unavailable database cannot stall all runner operations.
 // Durable state remains authoritative if the read fails; HA readers and the
 // next leadership refresh will converge independently.
+//
+// The revision check below cannot order two states written at the same
+// revision (sweep saves do that), so a full scenario reload that installs
+// while the lifecycle is being read may already hold a newer same-revision
+// state and have recorded the content token for it. The lifecycle is then read
+// again: a read that starts after the install is at least as new as it.
 func (tr *TestRunner) syncScenarioScheduleLifecycleForTest(testID string) error {
-	snapshot, err := tr.loadScenarioScheduleLifecycleForTest(testID)
-	if err != nil || snapshot == nil || snapshot.schedule == nil {
-		return err
+	if tr == nil {
+		return nil
 	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
+	var snapshot *scenarioScheduleLifecycleSnapshot
+	for attempt := 1; ; attempt++ {
+		reloadInstalls := tr.scenarioReloadInstalls
+		read, err := contentmutation.OutsideLock(&tr.mu, func() (*scenarioScheduleLifecycleSnapshot, error) {
+			return tr.loadScenarioScheduleLifecycleForTest(testID)
+		})
+		if err != nil || read == nil || read.schedule == nil {
+			return err
+		}
+		snapshot = read
+		if tr.scenarioReloadInstalls == reloadInstalls {
+			break
+		}
+		if attempt >= durableSingleRowPublishAttempts {
+			return nil
+		}
+	}
 	schedule := snapshot.schedule
 	scenario := tr.scenarios[schedule.ScenarioID]
 	if scenario == nil {

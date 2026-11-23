@@ -72,7 +72,8 @@ export interface ResolvedSettingValueDetails {
 }
 
 export interface SettingsValueResolutionContext {
-  deploymentState?: 'loading' | 'unavailable'
+  deploymentState?: 'loading' | 'unavailable' | 'restricted'
+  deploymentRestricted?: boolean
   settings?: DashboardSystemSettings
   savedSettings?: DashboardSystemSettings
   capacityFieldDrafts?: Record<string, string>
@@ -338,6 +339,14 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
     'Webhook secrets are write-only and hidden after saving. Changing URL or format clears a stored token marker until a fresh token is entered.',
     true,
     destinationDocsHref('notifications'),
+  ),
+  'admin-support': makeDestinationHelp(
+    'admin-support',
+    destinationTitle('admin-support'),
+    'Configure the administrator Microsoft Teams Workflows channel, Microsoft Entra bearer authentication, scrubbed diagnostic bundle retention, and triage inbox.',
+    'Every Teams Workflows trigger call sends a Microsoft Entra bearer token; diagnostic log text stays inside APEX Load for system administrators only.',
+    true,
+    destinationDocsHref('admin-support'),
   ),
   scheduling: makeDestinationHelp(
     'scheduling',
@@ -1472,6 +1481,129 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     bounds: 'Optional text up to 4,000 characters',
     whatItDoes: 'Appends organization-specific engineering standards or environment guidance after the built-in untrusted-context guardrails.',
   },
+  {
+    key: 'admin_support.enabled',
+    label: 'Enable admin support channel',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    whatItDoes: 'Enables the Ask admin launcher, command palette action, and support request submission API once Microsoft Entra authentication, webhook URL, and Dashboard base URL are configured.',
+    implications: 'Disabled by default; log and error strings are stored only inside APEX Load for system administrators and never included in Teams Adaptive Cards.',
+  },
+  {
+    key: 'admin_support.dashboard_base_url',
+    label: 'Dashboard base URL',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Absolute http/https URL without credentials, query, or fragment (required when enabled)',
+    whatItDoes: 'Sets the external APEX Load URL linked from Teams Adaptive Cards so administrators can open each request’s scrubbed diagnostic bundle.',
+  },
+  {
+    key: 'admin_support.channel_label',
+    label: 'Channel label',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Optional text up to 120 characters',
+    whatItDoes: 'Displays the destination Microsoft Teams channel name inside the Ask admin dialog.',
+  },
+  {
+    key: 'admin_support.guidance',
+    label: 'Operator guidance',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Optional text up to 500 characters',
+    whatItDoes: 'Displays custom submission instructions at the top of the Ask admin dialog.',
+  },
+  {
+    key: 'admin_support.entra_auth_mode',
+    label: 'Entra authentication mode',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    whatItDoes: 'Selects how the controller acquires Microsoft Entra OAuth2 bearer tokens before invoking the Teams Workflows HTTP trigger.',
+    options: [
+      { value: 'client_secret', label: 'Entra client secret', description: 'Exchanges a sealed or environment-supplied Microsoft Entra client secret via OAuth2 client_credentials.' },
+      { value: 'workload_identity', label: 'AKS Workload Identity', description: 'Exchanges the pod’s federated token (AZURE_FEDERATED_TOKEN_FILE) via Microsoft Entra workload identity.' },
+    ],
+  },
+  {
+    key: 'admin_support.tenant_id',
+    label: 'Tenant ID',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'GUID (required when enabled)',
+    whatItDoes: 'Identifies the Microsoft Entra directory tenant owning the app registration and Teams workflow.',
+  },
+  {
+    key: 'admin_support.client_id',
+    label: 'Client ID',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'GUID (required when enabled)',
+    whatItDoes: 'Identifies the Microsoft Entra application registration authorized to invoke the Power Automate trigger.',
+  },
+  {
+    key: 'admin_support.auth_base_url',
+    label: 'Authority base URL',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Microsoft Entra login authority host (default https://login.microsoftonline.com)',
+    whatItDoes: 'Sets the Microsoft Entra login authority used when minting Power Platform bearer tokens.',
+  },
+  {
+    key: 'admin_support.scope',
+    label: 'OAuth scope',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Power Platform /.default scope (default https://service.flow.microsoft.com/.default)',
+    whatItDoes: 'Sets the OAuth2 audience scope requested for Workflows for Microsoft Teams / Power Automate triggers.',
+  },
+  {
+    key: 'admin_support.client_secret_env_var',
+    label: 'Client secret environment variable',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Optional APEXLOAD_* variable name',
+    whatItDoes: 'Names a controller environment variable supplying the Microsoft Entra client secret when no stored secret is sealed.',
+  },
+  {
+    key: 'admin_support.stored_client_secret',
+    label: 'Stored client secret',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    sensitive: true,
+    whatItDoes: 'Stores a write-only envelope-encrypted Microsoft Entra client secret bound to the saved Tenant ID, Client ID, and Authority base URL.',
+  },
+  {
+    key: 'admin_support.webhook_url_env_var',
+    label: 'Webhook URL environment variable',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Optional APEXLOAD_* variable name',
+    whatItDoes: 'Names a controller environment variable supplying the Microsoft Teams Workflows trigger URL when no stored URL is sealed.',
+  },
+  {
+    key: 'admin_support.stored_webhook_url',
+    label: 'Stored webhook URL',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    sensitive: true,
+    whatItDoes: 'Stores a write-only envelope-encrypted Workflows for Microsoft Teams / Power Automate trigger URL (*.api.powerplatform.com or *.logic.azure.com).',
+  },
+  {
+    key: 'admin_support.allow_agent_requests',
+    label: 'Allow AI and MCP agent requests',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    whatItDoes: 'Controls whether service accounts and MCP tools may submit user-confirmed support requests to administrators.',
+    implications: 'Off by default. Human browser requests launched from the AI companion panel remain permitted when the channel is enabled.',
+  },
+  {
+    key: 'admin_support.retention_days',
+    label: 'Resolved bundle retention (days)',
+    destinationId: 'admin-support',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Integer 1 to 365 days (default 30 days)',
+    whatItDoes: 'Sets how long resolved support requests and their diagnostic bundles remain stored before automatic age pruning.',
+  },
 
   // --- Access & Security ---
   {
@@ -2281,6 +2413,38 @@ function resolveFieldRawForSystem(
       }
     case 'ai_agent.system_prompt':
       return { valueText: formatCatalogText(settings.ai_agent?.system_prompt, 'None') }
+    case 'admin_support.enabled':
+      return { valueText: formatCatalogBoolean(Boolean(settings.admin_support?.enabled)) }
+    case 'admin_support.dashboard_base_url':
+      return { valueText: formatCatalogText(settings.admin_support?.dashboard_base_url) }
+    case 'admin_support.channel_label':
+      return { valueText: formatCatalogText(settings.admin_support?.channel_label, 'Not set') }
+    case 'admin_support.guidance':
+      return { valueText: formatCatalogText(settings.admin_support?.guidance, 'None') }
+    case 'admin_support.entra_auth_mode': {
+      const mode = settings.admin_support?.entra_auth_mode === 'workload_identity' ? 'workload_identity' : 'client_secret'
+      return { valueText: formatCatalogOptionLabel('admin_support.entra_auth_mode', mode), optionValue: mode }
+    }
+    case 'admin_support.tenant_id':
+      return { valueText: formatCatalogText(settings.admin_support?.tenant_id) }
+    case 'admin_support.client_id':
+      return { valueText: formatCatalogText(settings.admin_support?.client_id) }
+    case 'admin_support.auth_base_url':
+      return { valueText: formatCatalogText(settings.admin_support?.auth_base_url, 'https://login.microsoftonline.com') }
+    case 'admin_support.scope':
+      return { valueText: formatCatalogText(settings.admin_support?.scope, 'https://service.flow.microsoft.com/.default') }
+    case 'admin_support.client_secret_env_var':
+      return { valueText: formatCatalogText(settings.admin_support?.client_secret_env_var, 'Not set') }
+    case 'admin_support.stored_client_secret':
+      return { valueText: settings.admin_support?.has_stored_client_secret ? 'Secret saved' : 'Not set' }
+    case 'admin_support.webhook_url_env_var':
+      return { valueText: formatCatalogText(settings.admin_support?.webhook_url_env_var, 'Not set') }
+    case 'admin_support.stored_webhook_url':
+      return { valueText: settings.admin_support?.has_stored_webhook_url ? 'URL saved' : 'Not set' }
+    case 'admin_support.allow_agent_requests':
+      return { valueText: settings.admin_support?.allow_agent_requests ? 'Allowed' : 'Blocked' }
+    case 'admin_support.retention_days':
+      return { valueText: formatCatalogNumber(settings.admin_support?.retention_days ?? 30, 'days') }
     case 'auth.mode':
       return { valueText: formatAuthMode(settings.auth.mode), optionValue: settings.auth.mode }
     case 'auth.trusted_headers.provider_name':
@@ -2538,10 +2702,10 @@ export function describeSelectedSettingValues(
     }
   }
 
-  if (context.deploymentState === 'loading' || context.deploymentState === 'unavailable') {
+  if (context.deploymentState === 'loading' || context.deploymentState === 'unavailable' || context.deploymentState === 'restricted' || context.deploymentRestricted) {
     const def = resolveFieldRawForSystem(target.key, DEFAULT_SETTINGS, {}, target.rowIndex)
     return {
-      currentValueText: context.deploymentState === 'loading' ? 'Loading…' : 'Unavailable',
+      currentValueText: context.deploymentState === 'loading' ? 'Loading…' : context.deploymentState === 'unavailable' ? 'Unavailable' : 'Restricted',
       savedValueText: undefined,
       defaultValueText: sensitive ? undefined : def.valueText,
       activeOptionValue: undefined,

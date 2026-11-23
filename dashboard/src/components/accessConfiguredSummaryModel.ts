@@ -23,6 +23,7 @@ export { filterConfiguredSettingsGroups }
 
 export interface BuildConfiguredAccessInput {
   canManageSystem: boolean
+  canReadSystemSettings?: boolean
   canAccessSecurityPolicies?: boolean
   canManageProjects?: boolean
   canUseUsers?: boolean
@@ -48,6 +49,7 @@ export interface BuildConfiguredAccessInput {
 export function buildConfiguredAccessSummary(input: BuildConfiguredAccessInput): ConfiguredSettingsSummary {
   const {
     canManageSystem,
+    canReadSystemSettings,
     canAccessSecurityPolicies,
     canManageProjects = false,
     canUseUsers = false,
@@ -135,7 +137,11 @@ export function buildConfiguredAccessSummary(input: BuildConfiguredAccessInput):
     canJump: false,
   })
 
-  const deploymentRestricted = !canManageSystem && (!settings || loadFailed)
+  const deploymentRestricted = !loading && (
+    canReadSystemSettings !== undefined
+      ? (!canManageSystem && !canReadSystemSettings)
+      : (!canManageSystem && (!settings || loadFailed))
+  )
   const systemSettingsReady = !deploymentRestricted && Boolean(settings && savedSettings && !loading && !loadFailed)
   const settingsSummary = buildConfiguredSettingsSummary({
     mode: 'workspace',

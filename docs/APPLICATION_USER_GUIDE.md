@@ -799,50 +799,41 @@ Validate first, replay second, then promote the script into a scenario.
 
 ## Recording And Correlation
 
-If you would rather capture a real flow than write one by hand, use the recorder.
+If you would rather capture a real flow than write one by hand, use **Recording Studio**. The studio organizes recording into three stages — **Setup**, **Capture**, and **Review** — with a three-way **Recording method** toggle:
 
-The **Recording Agent** is a loopback-only local bridge that lets the dashboard drive a
-browser on your own machine, which is what you want whenever the controller runs
-remotely or cannot launch a headed browser:
+- **Browser actions**: Records clicks, form fills, navigations, and transactions directly in Chromium alongside a side-car HAR for optional HTTP companion conversion.
+- **HTTP proxy (advanced)**: Captures traffic through the controller's HTTP proxy when your workstation or target network can reach it.
+- **Phone or tablet**: Captures mobile app or browser traffic through a paired workstation **Recording Agent** on the same Wi-Fi network.
 
-1. Install the `apexload-record-agent` package from the dashboard's **Download the
-   APEX Load Recording Agent** link.
+Beside the main workspace, a collapsible companion panel (**Help & context**) provides three tabs:
+
+- **Details**: Read-only inspection of whichever captured step (including masked secret values, ranked selector candidates, and replay verification status) or proxy request row you select, without leaving your place in the capture or review list.
+- **Help**: Stage- and method-specific guidance plus deeper notes, defaults, and trade-offs whenever you click a `?` help popover next to a complex option (**HTTP script level**, **Non-HTML resources**, **Scrub sensitive credentials**, **Disable HTTP/3 (QUIC)**, **Start signed in**, **Split into one script per transaction**, or **Verify in a visible browser**).
+- **Configured**: A live summary of the target destination folder, active **Recording profile**, merged **Include hosts** and **Exclude hosts** rules (showing profile versus form contributions), and capture/conversion choices.
+
+### Setup, profiles, and pre-start options
+
+In the **Setup** stage:
+
+- Choose a project **Recording profile** or click **Manage profiles** to edit profiles in a modal dialog without leaving Recording Studio.
+- Set a session name (or **Capture name** in **Phone or tablet**), host filters (**Include hosts** in **Browser actions** and **HTTP proxy (advanced)** and **Record only these hosts** in **Phone or tablet** merge with active profile rules under **Include hosts** in **Configured**; **Exclude hosts** in **Browser actions** and **HTTP proxy (advanced)** merges with profile exclusions under **Exclude hosts** in **Configured**), and — in **Browser actions** — the **Initial section** (**Init**, **Main**, or **Teardown**) before starting.
+- In browser mode, expand **Advanced options** to enable **Scrub sensitive credentials and headers**, toggle **Disable HTTP/3 (QUIC) in the recorded browser** (keeping browser traffic on HTTP/1.1 or HTTP/2 for clean capture), or choose a snapshot under **Start signed in** from an earlier **Save login state**. When the controller needs a workstation browser, Recording Agent pairing appears under **Record from your workstation**.
+
+The **Recording Agent** is a loopback-only local bridge that lets the dashboard drive a browser on your own machine, which is what you want whenever the controller runs remotely or cannot launch a headed browser:
+
+1. Install the `apexload-record-agent` package from the dashboard's **Download the APEX Load Recording Agent** link.
 2. Open **Recording Studio** in the dashboard.
-3. Copy the generated terminal command and paste it into Terminal (PowerShell on
-   Windows) in the folder you extracted the agent into. The command starts with
-   `./apexload-record-agent`, or `.\apexload-record-agent.exe` on Windows, because
-   that folder is usually not on `PATH`.
-4. When the agent asks, paste the pairing token shown under the command. The token
-   never appears in the command or its process arguments, and the agent does not
-   print it back.
+3. Copy the generated terminal command and paste it into Terminal (PowerShell on Windows) in the folder you extracted the agent into. The command starts with `./apexload-record-agent`, or `.\apexload-record-agent.exe` on Windows, because that folder is usually not on `PATH`.
+4. When the agent asks, paste the pairing token shown under the command. The token never appears in the command or its process arguments, and the agent does not print it back.
 5. Click **Connect**. The studio checks that the agent answers, then pairs with it.
 
-The studio keeps the pairing token for the browser tab, so an agent started with it
-still pairs after the page reloads; **Regenerate token** replaces it. If the agent
-was restarted or the connection expired, click **Connect** to pair again.
+The studio keeps the pairing token for the browser tab, so an agent started with it still pairs after the page reloads; **Regenerate token** replaces it. If the agent was restarted or the connection expired, click **Connect** to pair again.
 
-When the controller cannot open a browser itself (a hosted or Kubernetes controller,
-or one without a display), Recording Studio leads with these steps under **Record
-from your workstation**; the controller's own reason is under **Details for
-administrators**. **HTTP proxy** recording is offered only when your browser can
-reach the controller's recording proxy: a hosted controller's proxy is off in
-production, and a proxy that listens on the controller's loopback address serves only
-a browser on that host. The proxy also records public addresses only, unless an
-administrator sets `APEXLOAD_RECORDER_ALLOW_PRIVATE_TARGETS=true`; requests it blocks
-are counted on the live recording.
+When the controller cannot open a browser itself (a hosted or Kubernetes controller, or one without a display), Recording Studio leads with these steps under **Record from your workstation**; the controller's own reason is under **Details for administrators**. **HTTP proxy** recording is offered only when your browser can reach the controller's recording proxy: a hosted controller's proxy is off in production, and a proxy that listens on the controller's loopback address serves only a browser on that host. The proxy also records public addresses only, unless an administrator sets `APEXLOAD_RECORDER_ALLOW_PRIVATE_TARGETS=true`; requests it blocks are counted on the live recording.
 
-The agent binds to `127.0.0.1` on a high port and does not normally need admin rights,
-though locked-down workstations may need IT approval to run a signed binary, launch
-browser automation, or allow private-network access from the dashboard origin to
-loopback.
+The agent binds to `127.0.0.1` on a high port and does not normally need admin rights, though locked-down workstations may need IT approval to run a signed binary, launch browser automation, or allow private-network access from the dashboard origin to loopback.
 
-**Capture a phone or tablet** records a device's apps through the Recording Agent,
-on a workstation on the device's network. Where this controller opens a browser
-itself, click **Set up the Recording Agent** to pair one. Choose the workstation's
-network address and click **Start device capture**: the agent's recording proxy
-listens there (port 8888) with a new password, only while the capture runs, and the
-studio shows the server, port, username and password, a QR code for the device's
-setup page, and the steps for iOS:
+Select **Phone or tablet** under **Recording method** to capture a device's apps through the Recording Agent on a workstation on the device's network. After pairing the agent, choose the workstation's network address and click **Start device capture**: the agent's recording proxy listens there (port 8888) with a fresh password only while the capture runs, and the studio shows the server, port, username and password (revealed on demand with **Show password**), a QR code for the device's setup page, and the steps for iOS:
 
 1. Scan the QR code with the device's camera (or open the setup page), tap
    **Download the certificate**, then **Allow**.
@@ -911,21 +902,15 @@ iteration, and the conversion says why, when a transaction marked during sign-in
 never ends or a background conversation started during sign-in runs on after it.
 HAR imports treat a Mobile SDK sign-in the same way.
 
-Finished recordings of both methods are listed under **Recent recordings**, newest
-first, with a **Browser** or **HTTP proxy** badge. Recording Studio reopens with the
-method you used last.
+### Review workspace, conversion, and saving
 
-- **Convert to script** turns an HTTP proxy recording into a draft and shows it for
-  review before anything is saved: each step with its method, target, transaction,
-  think time, checks and extracts, the correlations found, and how many requests you
-  excluded. Save it to the script library or open it in the editor from there.
-- **Save login state** on a stopped browser recording keeps its cookies and storage
-  on the controller (or on the Recording Agent). Choose it later under **Advanced
-  options › Start signed in** to begin a new recording already signed in. Saved
-  states expire after 24 hours.
-- A selected **recording profile** shows the host filters it adds: on an HTTP proxy
-  recording they are added to the hosts you type; on a browser recording they filter
-  the HTTP script converted from it.
+Finished recordings of browser and proxy methods are listed under **Recent recordings**, newest first. While **Capture** is active, **Recording profile** and **Recent recordings** stay hidden; in **Browser actions**, the session launch form also stays hidden while a recording is open until you close it with **Dismiss** or **Discard recording**. Recording Studio reopens with the method you used last.
+
+- **Tabbed review workspace**: Browser and HTTP proxy recordings organize post-capture inspection into **Review** (draft preview and save-time **Script name**), **Captured steps** or **Captured requests**, **Credentials**, **Data & parameters** (**Apply selected**), and **Diagnostics** (plus **Salesforce HTTP draft** when Salesforce-family traffic is present). Device captures in **Phone or tablet** use the pre-capture **Capture name** and present **Review**, **Credentials**, **Data & parameters**, and **Diagnostics**, saving via **Save to script library**. Blocking issues jump directly to the tab that needs attention.
+- **Browser conversion and verification**: Choose whether to **Split into one script per transaction**, optionally generate a companion HTTP script at URL- or HTML-level (**HTTP script level**), click **Preview conversion** to inspect outputs and correlations, verify the script (**Verify in a visible browser on your computer** appears when the Recording Agent is connected), and then click **Save unverified draft** or **Save verified draft** (or **Open in Visual Editor**, returning with **Back to recording review** if needed).
+- **Convert to script** turns an HTTP proxy recording into a draft and shows it for review before anything is saved: each step with its method, target, transaction, think time, checks and extracts, the correlations found, and how many requests you excluded. Click **Save to script library** to save it, or open it in Visual Editor from there.
+- **Save login state** on a stopped browser recording keeps its cookies and storage on the controller (or on the Recording Agent). Choose it later under **Advanced options** › **Start signed in** to begin a new recording already signed in. Saved states expire after 24 hours.
+- A selected **recording profile** shows the effective host filters and defaults in the companion **Configured** tab: on an HTTP proxy recording profile hosts are merged with the hosts you type; on a browser recording they filter the HTTP script converted from it.
 - A browser recording loads a page only where you did: a URL you typed, or a link
   that opened a new page. A single-page app such as Salesforce Lightning changes its
   URL inside the page as you move through it; those changes are not loaded again,

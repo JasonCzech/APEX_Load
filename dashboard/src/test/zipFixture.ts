@@ -10,11 +10,11 @@ function concatBuffers(buffers: ArrayBuffer[]): ArrayBuffer {
   return result.buffer
 }
 
-// Produces a complete, standards-shaped ZIP whose members are empty and stored
-// without compression. Import-routing tests only need real local headers,
-// central-directory records, and an EOCD record; zero-byte members keep the
-// fixture deterministic without adding a compression dependency to Vitest.
-export function storedZipFixture(memberNames: string[]): ArrayBuffer {
+// Produces a complete, standards-shaped ZIP whose members are stored without
+// compression (zero-byte by default, or UTF-8 string payloads when contents is
+// provided). Import-routing tests need real local headers, central-directory
+// records, and an EOCD record without adding a compression dependency.
+export function storedZipFixture(memberNames: string[], contents?: Record<string, string>): ArrayBuffer {
   if (memberNames.length > 0xffff) throw new Error('ZIP fixture exceeds the non-ZIP64 entry limit')
   const encoder = new TextEncoder()
   const localRecords: ArrayBuffer[] = []
@@ -23,13 +23,18 @@ export function storedZipFixture(memberNames: string[]): ArrayBuffer {
 
   for (const memberName of memberNames) {
     const name = encoder.encode(memberName)
-    const local = new ArrayBuffer(30 + name.length)
+    const body = contents && memberName in contents ? encoder.encode(contents[memberName]) : new Uint8Array(0)
+    const local = new ArrayBuffer(30 + name.length + body.length)
     const localView = new DataView(local)
     localView.setUint32(0, 0x04034b50, true)
     localView.setUint16(4, 20, true)
     localView.setUint16(6, ZIP_UTF8_FLAG, true)
+    localView.setUint32(18, body.length, true)
+    localView.setUint32(22, body.length, true)
     localView.setUint16(26, name.length, true)
-    new Uint8Array(local).set(name, 30)
+    const localBytes = new Uint8Array(local)
+    localBytes.set(name, 30)
+    if (body.length > 0) localBytes.set(body, 30 + name.length)
     localRecords.push(local)
 
     const central = new ArrayBuffer(46 + name.length)
@@ -38,6 +43,8 @@ export function storedZipFixture(memberNames: string[]): ArrayBuffer {
     centralView.setUint16(4, 20, true)
     centralView.setUint16(6, 20, true)
     centralView.setUint16(8, ZIP_UTF8_FLAG, true)
+    centralView.setUint32(20, body.length, true)
+    centralView.setUint32(24, body.length, true)
     centralView.setUint16(28, name.length, true)
     centralView.setUint32(42, localOffset, true)
     new Uint8Array(central).set(name, 46)

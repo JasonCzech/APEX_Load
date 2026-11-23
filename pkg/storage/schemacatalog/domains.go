@@ -24,6 +24,9 @@ var Domains = []Domain{
 		Summary: "Each domain has at most one application repository, which holds the domain's repository categories. A project belongs to a domain and is the scope for almost every other table. A role binding grants a user a role on one scope, named by scope_type (`global`, `domain`, `application_repository` or `project`) and scope_id.",
 		Tables: []string{"domains", "application_repositories", "repository_categories", "projects", "domain_feature_policies",
 			"users", "user_role_bindings", "service_accounts", "local_auth_credentials", "local_auth_sessions",
+			"entra_auth_runtime", "entra_login_attempts", "entra_sessions", "entra_offboarded_identities",
+			"directory_role_mappings", "directory_role_mapping_grants", "user_directory_observations",
+			"user_directory_memberships", "entra_graph_refreshes", "entra_graph_sync_requests",
 			"local_auth_runtime", "project_secrets", "project_secret_provider_metadata", "business_key_project_keys"},
 	},
 	{
@@ -119,8 +122,8 @@ var Domains = []Domain{
 	{
 		Title:   "Audit, lifecycle & system",
 		Summary: "Audit and activity events point at any resource by resource type and ID, so they carry no foreign keys. Archiving a script or scenario writes an object_archive_states row rather than changing the object's own row; the row counts only while its incarnation matches the object's created_at. Releases and shared data pools archive through their own archived_at column. A deleted run keeps its project in deleted_test_identities, so its ID cannot be reused in another project.",
-		Tables: []string{"audit_events", "object_activity_events", "object_activity_migrations", "object_archive_states",
-			"deleted_test_identities", "app_settings", "schema_migrations"},
+		Tables: []string{"audit_events", "object_activity_events", "object_archive_states",
+			"deleted_test_identities", "admin_support_requests", "app_settings", "schema_migrations"},
 	},
 }
 
@@ -131,6 +134,7 @@ type ColumnRef struct{ Table, Column string }
 // FOREIGN KEY constraint, mapped to the table they hold IDs of. Nothing keeps
 // the referenced row in place, so it may be missing.
 var LogicalRefs = map[ColumnRef]string{
+	{"entra_graph_refreshes", "user_id"}:                     "users",
 	{"analysis_attempt_journal", "import_id"}:                "analysis_imports",
 	{"analysis_upload_writers", "import_id"}:                 "analysis_imports",
 	{"appdynamics_inspections", "connection_id"}:             "appdynamics_connections",
@@ -199,7 +203,6 @@ var LogicalRefs = map[ColumnRef]string{
 	{"run_monitor_batches", "management_poll_id"}:            "monitor_management_polls",
 	{"run_monitor_jobs", "collector_id"}:                     "monitoring_collectors",
 	{"run_monitor_jobs", "source_id"}:                        "monitor_sources",
-	{"runtime_secret_provisioning_attempts", "test_id"}:      "tests",
 	{"scenario_data_pool_bindings", "project_table_id"}:      "project_live_tables",
 	{"scenario_drafts", "scenario_id"}:                       "scenarios",
 	{"scenario_schedule_approvals", "scenario_id"}:           "scenarios",

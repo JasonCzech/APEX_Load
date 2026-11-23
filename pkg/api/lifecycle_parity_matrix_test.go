@@ -550,7 +550,7 @@ func lifecycleE2EProfiles(t *testing.T) (map[string]bool, []string) {
 	for _, file := range list(`testMatch: process\.env\.APEXLOAD_E2E_PROFILE === 'local-auth'\s*\?\s*\[([^\]]*)\]`) {
 		localAuth[file] = true
 	}
-	return localAuth, list(`testIgnore: process\.env\.APEXLOAD_E2E_PROFILE === 'local-auth' \? \[\] : \[([^\]]*)\]`)
+	return localAuth, list(`testIgnore: process\.env\.APEXLOAD_E2E_PROFILE === 'local-auth'(?:\s*\|\|\s*process\.env\.APEXLOAD_E2E_PROFILE === 'oidc-entra')?\s*\?\s*\[\]\s*:\s*\[([^\]]*)\]`)
 }
 
 // lifecycleProfileSkip reports whether a spec's test (or the whole file)

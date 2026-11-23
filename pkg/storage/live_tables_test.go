@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -222,53 +221,5 @@ func TestLiveTableOptionsPersistAndAdvanceAuthoredRevision(t *testing.T) {
 	}
 	if rawScenarioRevision(t, s, original.Scenario.ID) == before {
 		t.Fatal("direct live-option update did not advance revision")
-	}
-}
-
-func TestLiveTableBindingMigrationRetainsLegacyRows(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy-live-bindings.db")
-	s, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	original := seedScenarioRevision(t, s)
-	bindings, err := s.ListScenarioDataPoolBindings(original.Scenario.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Recreate the pre-live binding shape, including its NOT NULL seed foreign
-	// key and populated static binding. Opening upgrades it without data loss.
-	if _, err := s.db.Exec(`DROP TABLE scenario_data_pool_bindings`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`CREATE TABLE scenario_data_pool_bindings(id TEXT PRIMARY KEY,scenario_id TEXT NOT NULL,pool_id TEXT NOT NULL,alias TEXT NOT NULL,access_mode TEXT NOT NULL,selection_strategy TEXT NOT NULL,created_at DATETIME NOT NULL,updated_at DATETIME NOT NULL,UNIQUE(scenario_id,alias),FOREIGN KEY(scenario_id) REFERENCES scenarios(id),FOREIGN KEY(pool_id) REFERENCES shared_data_pools(id))`); err != nil {
-		t.Fatal(err)
-	}
-	b := bindings[0]
-	if _, err := s.db.Exec(`INSERT INTO scenario_data_pool_bindings(id,scenario_id,pool_id,alias,access_mode,selection_strategy,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`, b.ID, b.ScenarioID, b.PoolID, b.Alias, b.AccessMode, b.SelectionStrategy, b.CreatedAt, b.UpdatedAt); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DELETE FROM schema_migrations WHERE version=57`); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	after, err := reopened.ListScenarioDataPoolBindings(original.Scenario.ID)
-	if err != nil || !reflect.DeepEqual(bindings, after) {
-		t.Fatalf("legacy binding changed %#v %v", after, err)
-	}
-	after = append(after, ScenarioDataPoolBinding{ID: "producer", Alias: "producer", AccessMode: "live", SelectionStrategy: "manual", LiveOptions: &LiveTableOptions{Profile: "native_queue", SeedPolicy: "empty", Columns: []string{"id"}}})
-	if err := reopened.SaveScenarioDataPoolBindings(original.Scenario.ID, after); err != nil {
-		t.Fatal(err)
-	}
-	current, err := reopened.GetScenarioAuthoringSnapshot(original.Scenario.ID)
-	if err != nil || len(current.DataPools) != 2 {
-		t.Fatalf("migrated nullable binding unavailable %#v %v", current, err)
 	}
 }

@@ -47,6 +47,7 @@ type SystemSettings struct {
 	Grafana          GrafanaSettings          `json:"grafana"`
 	PowerBI          PowerBISettings          `json:"powerbi"`
 	AIAgent          AIAgentSettings          `json:"ai_agent"`
+	AdminSupport     AdminSupportSettings     `json:"admin_support"`
 	ClientApp        ClientAppSettings        `json:"client_app"`
 	ClientDownloads  ClientDownloadsSettings  `json:"client_downloads"`
 	ScriptImports    ScriptImportSettings     `json:"script_imports"`
@@ -615,27 +616,39 @@ type ScheduleDefaultsSettings struct {
 }
 
 type AuthSettings struct {
-	Mode                  string   `json:"mode"`
-	ProviderName          string   `json:"provider_name,omitempty"`
-	LoginURL              string   `json:"login_url,omitempty"`
-	LogoutURL             string   `json:"logout_url,omitempty"`
-	IssuerURL             string   `json:"issuer_url,omitempty"`
-	ClientID              string   `json:"client_id,omitempty"`
-	ClientSecretEnvVar    string   `json:"client_secret_env_var,omitempty"`
-	RedirectURL           string   `json:"redirect_url,omitempty"`
-	Scopes                []string `json:"scopes,omitempty"`
-	RolesClaim            string   `json:"roles_claim,omitempty"`
-	ProjectRolesClaim     string   `json:"project_roles_claim,omitempty"`
-	DomainRolesClaim      string   `json:"domain_roles_claim,omitempty"`
-	RepositoryRolesClaim  string   `json:"application_repository_roles_claim,omitempty"`
-	SessionSecretEnvVar   string   `json:"session_secret_env_var,omitempty"`
-	UserHeader            string   `json:"user_header,omitempty"`
-	NameHeader            string   `json:"name_header,omitempty"`
-	EmailHeader           string   `json:"email_header,omitempty"`
-	RolesHeader           string   `json:"roles_header,omitempty"`
-	ProjectRolesHeader    string   `json:"project_roles_header,omitempty"`
-	DomainRolesHeader     string   `json:"domain_roles_header,omitempty"`
-	RepositoryRolesHeader string   `json:"application_repository_roles_header,omitempty"`
+	Provider                 string   `json:"provider,omitempty"`
+	EntraTenantID            string   `json:"entra_tenant_id,omitempty"`
+	EntraCloud               string   `json:"entra_cloud,omitempty"`
+	SessionMaxAgeSeconds     int      `json:"session_max_age_seconds,omitempty"`
+	AutoRedirect             bool     `json:"auto_redirect,omitempty"`
+	JITProvisioning          *bool    `json:"jit_provisioning,omitempty"`
+	SingleSignOut            *bool    `json:"single_sign_out,omitempty"`
+	GraphEnabled             bool     `json:"graph_enabled,omitempty"`
+	GraphSyncIntervalSeconds *int     `json:"graph_sync_interval_seconds,omitempty"`
+	GraphCredentialType      string   `json:"graph_credential_type,omitempty"`
+	GraphClientID            string   `json:"graph_client_id,omitempty"`
+	GraphClientSecretEnvVar  string   `json:"graph_client_secret_env_var,omitempty"`
+	Mode                     string   `json:"mode"`
+	ProviderName             string   `json:"provider_name,omitempty"`
+	LoginURL                 string   `json:"login_url,omitempty"`
+	LogoutURL                string   `json:"logout_url,omitempty"`
+	IssuerURL                string   `json:"issuer_url,omitempty"`
+	ClientID                 string   `json:"client_id,omitempty"`
+	ClientSecretEnvVar       string   `json:"client_secret_env_var,omitempty"`
+	RedirectURL              string   `json:"redirect_url,omitempty"`
+	Scopes                   []string `json:"scopes,omitempty"`
+	RolesClaim               string   `json:"roles_claim,omitempty"`
+	ProjectRolesClaim        string   `json:"project_roles_claim,omitempty"`
+	DomainRolesClaim         string   `json:"domain_roles_claim,omitempty"`
+	RepositoryRolesClaim     string   `json:"application_repository_roles_claim,omitempty"`
+	SessionSecretEnvVar      string   `json:"session_secret_env_var,omitempty"`
+	UserHeader               string   `json:"user_header,omitempty"`
+	NameHeader               string   `json:"name_header,omitempty"`
+	EmailHeader              string   `json:"email_header,omitempty"`
+	RolesHeader              string   `json:"roles_header,omitempty"`
+	ProjectRolesHeader       string   `json:"project_roles_header,omitempty"`
+	DomainRolesHeader        string   `json:"domain_roles_header,omitempty"`
+	RepositoryRolesHeader    string   `json:"application_repository_roles_header,omitempty"`
 	// Trusted-proxy gate for trusted_headers mode (defense-in-depth against header
 	// spoofing if the controller port is ever reachable directly). Identity headers are
 	// honored only when the request arrives from a TrustedProxyCIDRs source OR carries a
@@ -735,6 +748,7 @@ func normalizeAuthSettings(in AuthSettings) AuthSettings {
 	if out.RepositoryRolesHeader == "" {
 		out.RepositoryRolesHeader = defaults.RepositoryRolesHeader
 	}
+	normalizeEntraSettings(&out)
 	return out
 }
 
@@ -785,6 +799,7 @@ func defaultSystemSettings(maxConcurrent int) SystemSettings {
 		Grafana:          normalizeGrafanaSettings(GrafanaSettings{}),
 		PowerBI:          defaultPowerBISettings(),
 		AIAgent:          defaultAIAgentSettings(),
+		AdminSupport:     defaultAdminSupportSettings(),
 		ClientApp:        defaultClientAppSettings(),
 		ClientDownloads:  defaultClientDownloadsSettings(),
 		ScriptImports:    ScriptImportSettings{},
@@ -866,6 +881,7 @@ func cloneSystemSettings(in SystemSettings) SystemSettings {
 	out.Grafana = in.Grafana
 	out.PowerBI = in.PowerBI
 	out.AIAgent = cloneAIAgentSettings(in.AIAgent)
+	out.AdminSupport = cloneAdminSupportSettings(in.AdminSupport)
 	out.ClientApp = in.ClientApp
 	out.ClientDownloads = in.ClientDownloads
 	out.ScriptImports = in.ScriptImports
@@ -925,6 +941,7 @@ func normalizeLoadedSystemSettings(in SystemSettings, raw string, defaultMaxConc
 	out.Grafana = normalizeGrafanaSettings(out.Grafana)
 	out.PowerBI = normalizePowerBISettings(out.PowerBI)
 	out.AIAgent = normalizeAIAgentSettings(out.AIAgent)
+	out.AdminSupport = normalizeAdminSupportSettings(out.AdminSupport)
 	out.ClientApp = normalizeClientAppSettings(out.ClientApp)
 	out.ClientDownloads = normalizeClientDownloadsSettings(out.ClientDownloads)
 
@@ -1092,6 +1109,9 @@ func validateSystemSettings(settings SystemSettings) error {
 	if err := validateAIAgentSettings(settings.AIAgent); err != nil {
 		return err
 	}
+	if err := validateAdminSupportSettings(settings.AdminSupport); err != nil {
+		return err
+	}
 	if err := validateClientAppSettings(settings.ClientApp); err != nil {
 		return err
 	}
@@ -1105,6 +1125,11 @@ func validateSystemSettings(settings SystemSettings) error {
 // bricks every subsequent fenced settings write (systemSettingsFromStoredValue).
 // Mirrors the validateReservationPools precedent.
 func validateSystemSettingsUpdateRules(settings SystemSettings) error {
+	if isEntraAuth(settings.Auth) {
+		if err := validateEntraStartupSecrets(settings.Auth); err != nil {
+			return err
+		}
+	}
 	// An inverted fleet pair makes the constrained alert tier unreachable: the
 	// saturated floor is evaluated first, so any generator at or below the
 	// constrained floor would already have matched saturated.
@@ -1126,6 +1151,9 @@ func validateSystemSettingsUpdateRules(settings SystemSettings) error {
 		if strings.TrimSpace(reservation.ProjectID) == "" {
 			return fmt.Errorf("capacity_planning.reservations[%d].project_id is required", index)
 		}
+	}
+	if err := validateAdminSupportSettingsUpdateRules(settings.AdminSupport); err != nil {
+		return err
 	}
 	return nil
 }
@@ -1563,6 +1591,13 @@ func validateAuthSettings(settings AuthSettings) error {
 
 	if productionMode() && isAuthBypassMode(mode) {
 		return fmt.Errorf("auth.mode %q bypasses authentication and is not permitted in production; set auth.mode to %q or %q (or unset APEXLOAD_ENV/APEXLOAD_REQUIRE_AUTH)", strings.TrimSpace(settings.Mode), authModeOIDC, authModeTrustedHeaders)
+	}
+
+	if settings.Provider != "" && (settings.Provider != authProviderEntra || mode != authModeOIDC) {
+		return errors.New("auth.provider must be empty or entra in OIDC mode")
+	}
+	if isEntraAuth(settings) {
+		return validateEntraSettings(settings)
 	}
 
 	switch mode {
@@ -2080,6 +2115,7 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	normalized.Grafana = normalizeGrafanaSettings(normalized.Grafana)
 	normalized.PowerBI = normalizePowerBISettings(normalized.PowerBI)
 	normalized.AIAgent = normalizeAIAgentSettings(normalized.AIAgent)
+	normalized.AdminSupport = normalizeAdminSupportSettings(normalized.AdminSupport)
 	normalized.ClientApp = normalizeClientAppSettings(normalized.ClientApp)
 	normalized.ClientDownloads = normalizeClientDownloadsSettings(normalized.ClientDownloads)
 	if err := validateSystemSettings(normalized); err != nil {

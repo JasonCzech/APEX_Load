@@ -334,6 +334,7 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 		TerminationMode:              test.TerminationMode,
 		shakeoutAdmissionReservation: test.shakeoutAdmissionReservation,
 		ScenarioID:                   test.ScenarioID,
+		ScenarioAutoAssigned:         test.ScenarioAutoAssigned,
 		ProjectID:                    test.ProjectID,
 		Groups:                       groups,
 		CapacityAdvisory:             cloneCapacityAdvisory(test.CapacityAdvisory),
@@ -727,7 +728,7 @@ func (tr *TestRunner) managedTestBuildSnapshotLocked(req CreateTestRequest) (*Te
 
 	selectedScenarioID := resolve(prepared.ScenarioID)
 	prepared.ScenarioID = selectedScenarioID
-	if selectedScenarioID == "" && revisionSource != nil {
+	if selectedScenarioID == "" && revisionSource != nil && !revisionSource.ScenarioAutoAssigned {
 		selectedScenarioID = strings.TrimSpace(revisionSource.ScenarioID)
 	}
 	var selectedScenario *StoredScenario
@@ -1307,7 +1308,12 @@ func (tr *TestRunner) revisionSourceTestLocked(req *CreateTestRequest) (*Managed
 	}
 
 	if strings.TrimSpace(req.ScenarioID) == "" {
-		req.ScenarioID = strings.TrimSpace(source.ScenarioID)
+		// A scripts-only run's auto scenario is not inherited: storage links
+		// the revision again by its own name (a renamed revision gets the
+		// scenario of its new name, none if that is archived).
+		if !source.ScenarioAutoAssigned {
+			req.ScenarioID = strings.TrimSpace(source.ScenarioID)
+		}
 	} else if tr.resolveRefKeyLocked(strings.TrimSpace(req.ScenarioID)) != strings.TrimSpace(source.ScenarioID) {
 		return nil, fmt.Errorf("revision source test does not belong to the requested scenario")
 	} else {
@@ -1399,7 +1405,11 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		// in-memory scenario-cache entry while revising it; supported scenario
 		// deletion already refuses linked tests, and the source snapshot supplies
 		// the canonical scenario/project identity needed here.
-		req.ScenarioID = strings.TrimSpace(revisionSource.ScenarioID)
+		// A scripts-only run's auto scenario is not carried over: storage links
+		// the revision by its own name (resolveRevisionSource).
+		if !revisionSource.ScenarioAutoAssigned {
+			req.ScenarioID = strings.TrimSpace(revisionSource.ScenarioID)
+		}
 		if req.ScenarioID != "" {
 			scenarioProjectID = normalizeProjectID(revisionSource.ProjectID)
 		}

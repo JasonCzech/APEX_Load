@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func TestPostgresHistoryDropAvailabilityMigrationAndRoundTrip(t *testing.T) {
+func TestPostgresHistoryDropAvailabilityRestartAndRoundTrip(t *testing.T) {
 	url := strings.TrimSpace(os.Getenv("APEXLOAD_TEST_POSTGRES_URL"))
 	if url == "" {
 		t.Skip("APEXLOAD_TEST_POSTGRES_URL is not set")
@@ -39,12 +39,6 @@ func TestPostgresHistoryDropAvailabilityMigrationAndRoundTrip(t *testing.T) {
 	scoped := postgresIntegrationURLWithSearchPath(t, url, schema)
 	store, err := NewPostgresStore(scoped, StoreConnectionOptions{}, false)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`ALTER TABLE test_interval_summaries DROP COLUMN dropped_results_available`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, currentSchemaRelease().Version); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {

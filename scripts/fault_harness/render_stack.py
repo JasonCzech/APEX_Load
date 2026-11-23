@@ -13,6 +13,15 @@ import render_target
 from render_target import (RenderError, input_root, read_input, read_json, read_ownership,
                            validate_image, validate_tls, write_resources)
 
+# The auth bootstrap seeds the schema a controller has built. BASELINE_NOT_READY
+# is what the SQL raises before that; BASELINE_READY_QUERY prints t once the
+# schema_migrations ledger records the baseline (version 100), and
+# deploy_stack.py waits for it before applying the SQL.
+BASELINE_NOT_READY = 'the APEX Load baseline schema is not built yet'
+BASELINE_READY_QUERY = ("SELECT CASE WHEN to_regclass('schema_migrations') IS NULL THEN false ELSE "
+                        "length(query_to_xml('SELECT 1 FROM schema_migrations WHERE version = 100 "
+                        "AND name = ''baseline''', false, true, '')::text) > 0 END")
+
 
 def application(inputs, controller_image, generator_image, replicas=4, pod_capacity=100, source_retention_seconds=0):
     root = input_root(inputs)
@@ -171,11 +180,16 @@ def render(inputs, images, output, replicas=4, pod_capacity=100, source_retentio
         write_resources(root / 'dependencies', {'apiVersion': 'v1', 'kind': 'List', 'items': base_items}, 'dependencies.json')
         app_dir = root / 'application'
         app_dir.mkdir(mode=0o700)
-        # Authentication is seeded explicitly before controllers start. The SQL
-        # refuses an incompatible existing setting, never resets it on retry.
+        # Authentication is seeded into the schema the first controller builds.
+        # The SQL creates no table (a controller refuses a database holding APEX
+        # Load tables without its ledger) and raises BASELINE_NOT_READY before
+        # the baseline exists. It refuses an incompatible existing setting,
+        # never resets it on retry.
         settings = json.dumps({'auth': {'mode': 'trusted_headers', 'user_header': 'X-Auth-Request-User',
             'roles_header': 'X-APEXLoad-Roles', 'trusted_proxy_secret_env_var': 'APEXLOAD_FAULT_PROXY_SECRET'}})
-        sql = ("BEGIN;\nCREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT,updated_at TIMESTAMPTZ);\n"
+        sql = ("BEGIN;\nDO $$ BEGIN IF to_regclass('schema_migrations') IS NULL THEN RAISE EXCEPTION '" + BASELINE_NOT_READY + "'; END IF; END $$;\n"
+               "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 100 AND name = 'baseline') THEN RAISE EXCEPTION '"
+               + BASELINE_NOT_READY + "'; END IF; END $$;\n"
                "INSERT INTO app_settings(key,value,updated_at) VALUES ('system_settings','" + settings + "',NOW()) ON CONFLICT(key) DO NOTHING;\n"
                "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM app_settings WHERE key='system_settings' AND value::jsonb->'auth' = '" +
                json.dumps(json.loads(settings)['auth']) + "'::jsonb) THEN RAISE EXCEPTION 'incompatible fault authentication settings'; END IF; END $$;\nCOMMIT;\n")

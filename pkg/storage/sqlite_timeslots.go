@@ -30,6 +30,9 @@ func (s *SQLiteStore) SaveCapacityReservation(reservation *CapacityReservation) 
 	if reservation == nil {
 		return fmt.Errorf("capacity reservation is required")
 	}
+	if err := rejectAllProjectsProjectID(reservation.ProjectID); err != nil {
+		return err
+	}
 	reservation.ProjectID = normalizeProjectID(reservation.ProjectID)
 	if reservation.ApprovalState == "" {
 		reservation.ApprovalState = "pending"
@@ -51,7 +54,100 @@ func (s *SQLiteStore) SaveCapacityReservation(reservation *CapacityReservation) 
 		requestedCapacityJSON = string(encoded)
 	}
 
-	_, err := s.db.Exec(`INSERT INTO capacity_reservations (
+	return inReservationWriteTx(s.db, func(executor testSaveExecutor) error {
+		// Lock order (scenario_use_locks.go): the reservation row, then the
+		// scenario it names (noted before either).
+		// The project row first (FOR KEY SHARE): DeleteProject holds it
+		// before the scenario and this reservation, so the two cannot meet
+		// in the other order (scenario_use_locks.go).
+		if err := keyShareReservationProjectIn(executor, reservation.ProjectID); err != nil {
+			return err
+		}
+		use, err := noteScenarioUsesIn(executor, derefString(reservation.ScenarioID))
+		if err != nil {
+			return err
+		}
+		if err := lockCapacityReservationRowIn(executor, reservation.ID); err != nil {
+			return err
+		}
+		if err := use.lock(); err != nil {
+			return err
+		}
+		return saveCapacityReservationRow(executor, reservation, requestedCapacityJSON)
+	})
+}
+
+// ErrCapacityReservationProjectNotFound: the reservation's project does
+// not exist (it was deleted while the write waited for it).
+var ErrCapacityReservationProjectNotFound = errors.New("project not found")
+
+// inReservationWriteTx runs a reservation write in one transaction on
+// both backends (inPostgresWriteTx leaves SQLite without one), so its
+// project check and the write cannot have a DeleteProject between them.
+func inReservationWriteTx(db *storeDB, write func(testSaveExecutor) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	if err := write(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// keyShareReservationProjectIn checks the reservation's project exists,
+// taking FOR KEY SHARE on its row on PostgreSQL. A missing project refuses
+// the write on both backends: one that waited for DeleteProject must not
+// leave a reservation behind for the deleted project.
+func keyShareReservationProjectIn(executor testSaveExecutor, projectID string) error {
+	projectID = normalizeProjectID(projectID)
+	missing := fmt.Errorf("%w: %q", ErrCapacityReservationProjectNotFound, projectID)
+	if tx, ok := executor.(*storeTx); ok && tx.dialect == storeDialectPostgres {
+		var locked string
+		err := tx.QueryRow(`SELECT id FROM projects WHERE id = ? FOR KEY SHARE`, projectID).Scan(&locked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return missing
+		}
+		return err
+	}
+	// On SQLite the check is a write (as lockProjectForOwnedMutation's), and
+	// the first statement of the write's transaction: it takes the writer
+	// lock at once, waiting out busy_timeout behind another connection's
+	// writer. A read first would make the transaction's later upgrade to
+	// writer fail with SQLITE_BUSY at once, when another connection
+	// committed in between (busy_timeout does not apply to that).
+	result, err := executor.Exec(`UPDATE projects SET updated_at = updated_at WHERE id = ?`, projectID)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return missing
+	}
+	return nil
+}
+
+// lockCapacityReservationRowIn locks an existing reservation row FOR UPDATE
+// when executor is a PostgreSQL transaction (a missing row locks nothing).
+func lockCapacityReservationRowIn(executor testSaveExecutor, id string) error {
+	tx, ok := executor.(*storeTx)
+	if !ok || tx.dialect != storeDialectPostgres {
+		return nil
+	}
+	var locked string
+	err := tx.QueryRow(`SELECT id FROM capacity_reservations WHERE id = ? FOR UPDATE`, id).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
+func saveCapacityReservationRow(executor testSaveExecutor, reservation *CapacityReservation, requestedCapacityJSON string) error {
+	_, err := executor.Exec(`INSERT INTO capacity_reservations (
 			id, project_id, scenario_id, start_at, end_at, timezone, requested_capacity_json,
 			approval_state, approval_id, bound_test_id, bound_test_status, conflict_summary,
 			created_at, updated_at)
@@ -82,11 +178,15 @@ func (s *SQLiteStore) GetCapacityReservation(id string) (*CapacityReservation, e
 }
 
 func (s *SQLiteStore) ListCapacityReservations(projectID string, limit int, offset int) ([]*CapacityReservation, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	args := []any{}
 	query := capacityReservationSelect
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY start_at DESC`
 	if limit > 0 {
@@ -101,6 +201,10 @@ func (s *SQLiteStore) ListCapacityReservations(projectID string, limit int, offs
 }
 
 func (s *SQLiteStore) ListCapacityReservationsByTimeRange(projectID string, startAt, endAt time.Time) ([]*CapacityReservation, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	startAt = startAt.UTC()
 	endAt = endAt.UTC()
 	// Half-open overlap: an existing reservation [start_at, end_at) overlaps the
@@ -108,9 +212,9 @@ func (s *SQLiteStore) ListCapacityReservationsByTimeRange(projectID string, star
 	args := []any{}
 	query := capacityReservationSelect + ` WHERE start_at < ? AND end_at > ?`
 	args = append(args, endAt, startAt)
-	if projectID != "" {
+	if !allProjects {
 		query += ` AND project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY start_at ASC`
 	return s.queryCapacityReservations(query, args...)
@@ -119,6 +223,9 @@ func (s *SQLiteStore) ListCapacityReservationsByTimeRange(projectID string, star
 func (s *SQLiteStore) UpdateCapacityReservationDetails(reservation *CapacityReservation, resetApproval bool) error {
 	if reservation == nil {
 		return fmt.Errorf("capacity reservation is required")
+	}
+	if err := rejectAllProjectsProjectID(reservation.ProjectID); err != nil {
+		return err
 	}
 	reservation.ProjectID = normalizeProjectID(reservation.ProjectID)
 	reservation.StartAt = reservation.StartAt.UTC()
@@ -144,6 +251,16 @@ func (s *SQLiteStore) UpdateCapacityReservationDetails(reservation *CapacityRese
 			return err
 		}
 		defer tx.Rollback()
+		// The project row first (FOR KEY SHARE): DeleteProject holds it
+		// before the scenario and this reservation, so the two cannot meet
+		// in the other order (scenario_use_locks.go).
+		if err := keyShareReservationProjectIn(tx, reservation.ProjectID); err != nil {
+			return err
+		}
+		use, err := noteScenarioUsesTx(tx, []string{derefString(reservation.ScenarioID)})
+		if err != nil {
+			return err
+		}
 		// Invalidating an approved reservation is the same launch-authorization
 		// race as an explicit rejection. Serialize reservation -> test with the
 		// start transaction so an edit that wins first makes the stale start fail,
@@ -175,6 +292,11 @@ func (s *SQLiteStore) UpdateCapacityReservationDetails(reservation *CapacityRese
 			return fmt.Errorf("capacity reservation changed concurrently; reload and retry")
 		}
 		if err := rejectCapacityReservationActiveTestError(tx, s.db.dialect, reservation.ID, previousBoundTestID); err != nil {
+			return err
+		}
+		// After the reservation row lock, as the auto-scenario delete orders
+		// them (scenario_use_locks.go); noted at the transaction's start.
+		if err := use.lock(); err != nil {
 			return err
 		}
 		result, err := tx.Exec(`UPDATE capacity_reservations
@@ -214,7 +336,26 @@ func (s *SQLiteStore) UpdateCapacityReservationDetails(reservation *CapacityRese
 		return tx.Commit()
 	}
 
-	result, err := s.db.Exec(`UPDATE capacity_reservations
+	return inReservationWriteTx(s.db, func(executor testSaveExecutor) error {
+		// The reservation row first, then the scenario it names (noted
+		// before either; scenario_use_locks.go).
+		// The project row first (FOR KEY SHARE): DeleteProject holds it
+		// before the scenario and this reservation, so the two cannot meet
+		// in the other order (scenario_use_locks.go).
+		if err := keyShareReservationProjectIn(executor, reservation.ProjectID); err != nil {
+			return err
+		}
+		use, err := noteScenarioUsesIn(executor, derefString(reservation.ScenarioID))
+		if err != nil {
+			return err
+		}
+		if err := lockCapacityReservationRowIn(executor, reservation.ID); err != nil {
+			return err
+		}
+		if err := use.lock(); err != nil {
+			return err
+		}
+		result, err := executor.Exec(`UPDATE capacity_reservations
 		SET project_id = ?,
 			scenario_id = ?,
 			start_at = ?,
@@ -224,19 +365,20 @@ func (s *SQLiteStore) UpdateCapacityReservationDetails(reservation *CapacityRese
 			conflict_summary = ?,
 			updated_at = ?
 		WHERE id = ? AND updated_at = ?`,
-		reservation.ProjectID, reservation.ScenarioID, reservation.StartAt, reservation.EndAt,
-		reservation.Timezone, requestedCapacityJSON, reservation.ConflictSummary, reservation.UpdatedAt, reservation.ID, expectedUpdatedAt)
-	if err != nil {
-		return err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected != 1 {
-		return fmt.Errorf("capacity reservation changed concurrently; reload and retry")
-	}
-	return nil
+			reservation.ProjectID, reservation.ScenarioID, reservation.StartAt, reservation.EndAt,
+			reservation.Timezone, requestedCapacityJSON, reservation.ConflictSummary, reservation.UpdatedAt, reservation.ID, expectedUpdatedAt)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return fmt.Errorf("capacity reservation changed concurrently; reload and retry")
+		}
+		return nil
+	})
 }
 
 func (s *SQLiteStore) UpdateCapacityReservationBinding(id string, testID *string, testStatus *string, updatedAt time.Time) (bool, error) {
@@ -606,9 +748,9 @@ func (s *SQLiteStore) DeleteCapacityReservationsEndedBefore(cutoff time.Time) (i
 			  AND (TRIM(COALESCE(reservation.bound_test_id, '')) = '' OR NOT EXISTS (
 				SELECT 1 FROM tests bound_test
 				WHERE bound_test.id = reservation.bound_test_id
-				  AND UPPER(TRIM(COALESCE(bound_test.status, ''))) NOT IN ('COMPLETE', 'FAILED', 'ABORTED', 'STOPPED', 'CANCELLED')
+				  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
 			  ))
-		)`, cutoff.UTC()); err != nil {
+		)`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...); err != nil {
 		return 0, err
 	}
 	result, err := tx.Exec(`DELETE FROM capacity_reservations
@@ -616,8 +758,8 @@ func (s *SQLiteStore) DeleteCapacityReservationsEndedBefore(cutoff time.Time) (i
 		  AND (TRIM(COALESCE(bound_test_id, '')) = '' OR NOT EXISTS (
 			SELECT 1 FROM tests bound_test
 			WHERE bound_test.id = capacity_reservations.bound_test_id
-			  AND UPPER(TRIM(COALESCE(bound_test.status, ''))) NOT IN ('COMPLETE', 'FAILED', 'ABORTED', 'STOPPED', 'CANCELLED')
-		  ))`, cutoff.UTC())
+			  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
+		  ))`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...)
 	if err != nil {
 		return 0, err
 	}
@@ -644,9 +786,9 @@ func (s *SQLiteStore) DeleteRejectedCapacityReservationsBefore(cutoff time.Time)
 			  AND (TRIM(COALESCE(reservation.bound_test_id, '')) = '' OR NOT EXISTS (
 				SELECT 1 FROM tests bound_test
 				WHERE bound_test.id = reservation.bound_test_id
-				  AND UPPER(TRIM(COALESCE(bound_test.status, ''))) NOT IN ('COMPLETE', 'FAILED', 'ABORTED', 'STOPPED', 'CANCELLED')
+				  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
 			  ))
-		)`, cutoff.UTC()); err != nil {
+		)`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...); err != nil {
 		return 0, err
 	}
 	result, err := tx.Exec(`DELETE FROM capacity_reservations
@@ -654,8 +796,8 @@ func (s *SQLiteStore) DeleteRejectedCapacityReservationsBefore(cutoff time.Time)
 		  AND (TRIM(COALESCE(bound_test_id, '')) = '' OR NOT EXISTS (
 			SELECT 1 FROM tests bound_test
 			WHERE bound_test.id = capacity_reservations.bound_test_id
-			  AND UPPER(TRIM(COALESCE(bound_test.status, ''))) NOT IN ('COMPLETE', 'FAILED', 'ABORTED', 'STOPPED', 'CANCELLED')
-		  ))`, cutoff.UTC())
+			  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
+		  ))`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...)
 	if err != nil {
 		return 0, err
 	}

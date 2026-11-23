@@ -74,7 +74,7 @@ export interface ScriptContextualHelpPanelProps {
   sourceMappingViewMode?: 'mapping' | 'runtime-archive'
   debugActiveSubTab?: string
   onClearFieldSelection?: () => void
-  onAskAgent: (promptText: string) => void
+  onAskAgent?: (promptText: string) => void
 }
 
 const HTTP_METHOD_FALLBACK_TYPES = new Set([
@@ -136,7 +136,7 @@ const SURFACE_GUIDES: Record<ContextualHelpSurface, SurfaceGuideTuple> = {
     'Review browser selectors in this script and suggest sturdier locators.',
   ],
   'http-conversion': [
-    'HTTP Conversion',
+    'HTTP conversion',
     'Browser → HTTP',
     'Convert captured browser network traces into a high-scale HTTP draft.',
     ['Run a debug replay first when live network evidence is needed, then correlate dynamic tokens.'],
@@ -320,7 +320,7 @@ function HelpCard({
   focused?: boolean
   onClear?: () => void
   askPrompt: string
-  onAskAgent: (promptText: string) => void
+  onAskAgent?: (promptText: string) => void
   children: ReactNode
 }) {
   const body = (
@@ -347,7 +347,7 @@ function HelpCard({
   return (
     <div className="utility-card runtime-help-card" data-testid="contextual-help-card">
       {focused ? <div data-testid="contextual-help-focused-item">{body}</div> : body}
-      <AskAgentCta prompt={askPrompt} onAskAgent={onAskAgent} />
+      {onAskAgent && <AskAgentCta prompt={askPrompt} onAskAgent={onAskAgent} />}
     </div>
   )
 }
@@ -361,7 +361,7 @@ function FocusedHelpCard({
   badge: ReactNode
   onClear?: () => void
   askPrompt: string
-  onAskAgent: (promptText: string) => void
+  onAskAgent?: (promptText: string) => void
   children: ReactNode
 }) {
   return <HelpCard {...rest} focused subtitle={codePath ? <code>{codePath}</code> : undefined} />
@@ -424,7 +424,7 @@ function renderTemplateHelpCard(
   helpCatalog: DslHelpCatalogDoc,
   enclosingLabel: string | null,
   onClear: (() => void) | undefined,
-  onAskAgent: (promptText: string) => void,
+  onAskAgent?: (promptText: string) => void,
 ): ReactNode | null {
   const tpl = lookupTemplateHelp(helpCatalog, templateToken)
   if (!tpl) return null
@@ -455,7 +455,7 @@ function renderConfigHelpFromMeta(
   script: ScriptContextualHelpPanelProps['script'],
   helpCatalog: DslHelpCatalogDoc,
   onClear: (() => void) | undefined,
-  onAskAgent: (promptText: string) => void,
+  onAskAgent?: (promptText: string) => void,
   scalarValueOverride?: string | number | boolean | null,
 ): ReactNode {
   // A conditionally sealed field (a Base URL, a proxy URL) shows the script's
@@ -547,7 +547,7 @@ function renderActionFieldHelpCard({
   actionCatalog: DslActionCatalog | null
   helpCatalog: DslHelpCatalogDoc
   onClear?: () => void
-  onAskAgent: (promptText: string) => void
+  onAskAgent?: (promptText: string) => void
 }): ReactNode | null {
   const effectiveType = actionTypeHint || selectedAction?.type || ''
   const spec = effectiveType ? resolveCatalogSpec(actionCatalog, effectiveType, selectedAction?.method) : null
@@ -644,7 +644,7 @@ function renderDataFieldHelpCard({
   paramCatalog: DslParameterCatalog
   helpCatalog: DslHelpCatalogDoc
   onClear?: () => void
-  onAskAgent: (promptText: string) => void
+  onAskAgent?: (promptText: string) => void
 }): ReactNode | null {
   const isParam = focusedDataField.kind === 'parameter'
   const paramMeta = isParam ? paramCatalog.fields.find(f => f.name === focusedDataField.name) : undefined
@@ -725,7 +725,7 @@ function renderDslCursorHelpCard({
   paramCatalog: DslParameterCatalog
   helpCatalog: DslHelpCatalogDoc
   onClear?: () => void
-  onAskAgent: (promptText: string) => void
+  onAskAgent?: (promptText: string) => void
 }): ReactNode | null {
   const ownsOuterAction = cursorOwnsOuterSelectedAction(cursor)
 
@@ -859,7 +859,7 @@ function renderSourceMappingHelpCard(
   mapping: SourceReviewMapping | null | undefined,
   viewMode: 'mapping' | 'runtime-archive' | undefined,
   onClear: (() => void) | undefined,
-  onAskAgent: (promptText: string) => void,
+  onAskAgent?: (promptText: string) => void,
 ): ReactNode | null {
   if (viewMode === 'runtime-archive') {
     return (

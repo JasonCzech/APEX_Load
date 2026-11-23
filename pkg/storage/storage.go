@@ -317,16 +317,24 @@ type UserFilter struct {
 }
 
 type User struct {
-	ID          string             `json:"id"`
-	Subject     string             `json:"subject"`
-	Email       string             `json:"email,omitempty"`
-	DisplayName string             `json:"display_name,omitempty"`
-	Active      bool               `json:"active"`
-	Bindings    []*UserRoleBinding `json:"bindings,omitempty"`
-	CreatedAt   time.Time          `json:"created_at"`
-	UpdatedAt   time.Time          `json:"updated_at"`
-	LastSeenAt  *time.Time         `json:"last_seen_at,omitempty"`
-	DisabledAt  *time.Time         `json:"disabled_at,omitempty"`
+	ID                string             `json:"id"`
+	Subject           string             `json:"subject"`
+	Email             string             `json:"email,omitempty"`
+	DisplayName       string             `json:"display_name,omitempty"`
+	Active            bool               `json:"active"`
+	Bindings          []*UserRoleBinding `json:"bindings,omitempty"`
+	CreatedAt         time.Time          `json:"created_at"`
+	UpdatedAt         time.Time          `json:"updated_at"`
+	LastSeenAt        *time.Time         `json:"last_seen_at,omitempty"`
+	DisabledAt        *time.Time         `json:"disabled_at,omitempty"`
+	IdentityProvider  string             `json:"identity_provider,omitempty"`
+	EntraCloud        string             `json:"entra_cloud,omitempty"`
+	EntraTenantID     string             `json:"entra_tenant_id,omitempty"`
+	EntraObjectID     string             `json:"entra_object_id,omitempty"`
+	UserPrincipalName string             `json:"user_principal_name,omitempty"`
+	ProvisionedBy     string             `json:"provisioned_by,omitempty"`
+	DirectoryBindings []*UserRoleBinding `json:"directory_bindings,omitempty"`
+
 	// SessionEpoch is a monotonic counter embedded in the user's OIDC session cookie
 	// at login and compared on each request; bumping it (BumpUserSessionEpoch) revokes
 	// that user's existing sessions without disabling the account or rotating the
@@ -335,13 +343,17 @@ type User struct {
 }
 
 type UserRoleBinding struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"user_id"`
-	ScopeType string    `json:"scope_type"`
-	ScopeID   string    `json:"scope_id,omitempty"`
-	Role      string    `json:"role"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         string    `json:"id"`
+	UserID     string    `json:"user_id"`
+	ScopeType  string    `json:"scope_type"`
+	ScopeID    string    `json:"scope_id,omitempty"`
+	Role       string    `json:"role"`
+	MappingID  string    `json:"mapping_id,omitempty"`
+	SourceType string    `json:"source_type,omitempty"`
+	SourceName string    `json:"source_name,omitempty"`
+	ExternalID string    `json:"external_id,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // LocalAuthCredential and LocalAuthSession are internal non-production login
@@ -1424,30 +1436,34 @@ type ScriptRecordingStatusRecord struct {
 
 // TestRecord represents a persisted test run.
 type TestRecord struct {
-	TerminationMode    string     `json:"termination_mode,omitempty"`
-	ID                 string     `json:"id"`
-	RefKey             string     `json:"ref_key,omitempty"`
-	MaterializationKey string     `json:"materialization_key,omitempty"`
-	Name               string     `json:"name"`
-	Status             string     `json:"status"`
-	ApplicationID      string     `json:"application_id,omitempty"`
-	ReleaseID          string     `json:"release_id,omitempty"`
-	ScenarioID         string     `json:"scenario_id,omitempty"`
-	ProjectID          string     `json:"project_id,omitempty"`
-	FolderID           *string    `json:"folder_id,omitempty"`
-	ScenarioMode       string     `json:"scenario_mode,omitempty"`
-	ScriptShakeout     bool       `json:"script_shakeout,omitempty"`
-	ResourceBaseline   bool       `json:"resource_baseline,omitempty"`
-	StartDelay         string     `json:"start_delay,omitempty"`
-	Assignment         any        `json:"assignment,omitempty"` // JSON blob
-	TotalVUsers        int        `json:"total_vusers"`
-	Duration           int64      `json:"duration_ns"`
-	StartTime          time.Time  `json:"start_time"`
-	ScheduledStartAt   *time.Time `json:"scheduled_start_at,omitempty"`
-	StartedAt          *time.Time `json:"started_at,omitempty"`
-	PendingSince       *time.Time `json:"pending_since,omitempty"`
-	PausedAt           *time.Time `json:"paused_at,omitempty"`
-	CumulativePause    int64      `json:"cumulative_pause_ns,omitempty"`
+	// ScenarioAutoAssigned: the run named no scenario and storage gave it its
+	// project's scenario for its scripts (scripts_only_run_scenario.go); the
+	// run did not choose it (ScenarioChosenByRun).
+	ScenarioAutoAssigned bool       `json:"scenario_auto_assigned,omitempty"`
+	TerminationMode      string     `json:"termination_mode,omitempty"`
+	ID                   string     `json:"id"`
+	RefKey               string     `json:"ref_key,omitempty"`
+	MaterializationKey   string     `json:"materialization_key,omitempty"`
+	Name                 string     `json:"name"`
+	Status               string     `json:"status"`
+	ApplicationID        string     `json:"application_id,omitempty"`
+	ReleaseID            string     `json:"release_id,omitempty"`
+	ScenarioID           string     `json:"scenario_id,omitempty"`
+	ProjectID            string     `json:"project_id,omitempty"`
+	FolderID             *string    `json:"folder_id,omitempty"`
+	ScenarioMode         string     `json:"scenario_mode,omitempty"`
+	ScriptShakeout       bool       `json:"script_shakeout,omitempty"`
+	ResourceBaseline     bool       `json:"resource_baseline,omitempty"`
+	StartDelay           string     `json:"start_delay,omitempty"`
+	Assignment           any        `json:"assignment,omitempty"` // JSON blob
+	TotalVUsers          int        `json:"total_vusers"`
+	Duration             int64      `json:"duration_ns"`
+	StartTime            time.Time  `json:"start_time"`
+	ScheduledStartAt     *time.Time `json:"scheduled_start_at,omitempty"`
+	StartedAt            *time.Time `json:"started_at,omitempty"`
+	PendingSince         *time.Time `json:"pending_since,omitempty"`
+	PausedAt             *time.Time `json:"paused_at,omitempty"`
+	CumulativePause      int64      `json:"cumulative_pause_ns,omitempty"`
 	// ContinuityCheckpoint is the controller-owned adoption checkpoint for HA
 	// run continuity (docs/HA_RUN_CONTINUITY_PLAN.md). It is opaque JSON written
 	// only through UpdateTestContinuityCheckpointIfLeaseHeld, never by SaveTest,

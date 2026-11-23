@@ -591,7 +591,7 @@ describe('useScriptApi import wrappers', () => {
     const file = new File(['openapi: 3.0.3'], 'api.yaml', { type: 'text/yaml' })
     await api.importOpenAPI(file, { project_id: 'project-1', name: 'Orders', agentforce_transform: true })
     const [url, options] = (apiFetch as Mock).mock.calls[0]
-    expect(url).toBe('/scripts/import/openapi?agentforce_transform=true')
+    expect(url).toBe('/scripts/import/openapi?agentforce_transform=true&response_format=canonical-v1')
     const body = options.body as FormData
     expect(Array.from(body.keys())).toEqual(['project_id', 'file', 'script_name'])
     expect(body.get('project_id')).toBe('project-1')
@@ -602,7 +602,7 @@ describe('useScriptApi import wrappers', () => {
     const file = new File(['{}'], 'collection.json', { type: 'application/json' })
     await api[method](file, { project_id: 'project-1', agentforce_transform: true })
     const [url, options] = (apiFetch as Mock).mock.calls[0]
-    expect(url).toBe(`/scripts/import/postman${method === 'validatePostmanImport' ? '/validate' : ''}?project_id=project-1&agentforce_transform=true`)
+    expect(url).toBe(`/scripts/import/postman${method === 'validatePostmanImport' ? '/validate' : ''}?project_id=project-1&agentforce_transform=true&response_format=canonical-v1`)
     expect(Array.from((options.body as FormData).keys()).slice(0, 2)).toEqual(['project_id', 'file'])
   })
 
@@ -626,7 +626,8 @@ describe('useScriptApi import wrappers', () => {
   ] as const)('%s sends project_id before the file part', async method => {
     const file = new File(['spec'], 'source.txt', { type: 'text/plain' })
     await (api[method] as (file: File, options: { project_id: string }) => Promise<unknown>)(file, { project_id: 'project-1' })
-    const [, options] = (apiFetch as Mock).mock.calls[0]
+    const [url, options] = (apiFetch as Mock).mock.calls[0]
+    expect(String(url)).toContain('response_format=canonical-v1')
     const keys = Array.from((options.body as FormData).keys())
     expect(keys).toContain('project_id')
     expect(keys.indexOf('project_id')).toBeLessThan(keys.indexOf('file'))
@@ -638,7 +639,7 @@ describe('useScriptApi import wrappers', () => {
 
     expect(apiFetch).toHaveBeenCalledTimes(1)
     const [url, options] = (apiFetch as Mock).mock.calls[0]
-    expect(url).toBe('/scripts/import/k6')
+    expect(url).toBe('/scripts/import/k6?response_format=canonical-v1')
     expect(options.method).toBe('POST')
     const body = options.body as FormData
     expect(body.get('script_name')).toBe('My k6')
@@ -652,7 +653,7 @@ describe('useScriptApi import wrappers', () => {
     await api.importCloudTest(file, { project_id: 'p1' })
 
     const [url, options] = (apiFetch as Mock).mock.calls[0]
-    expect(url).toBe('/scripts/import/cloudtest')
+    expect(url).toBe('/scripts/import/cloudtest?response_format=canonical-v1')
     expect(options.method).toBe('POST')
     expect((options.body as FormData).get('project_id')).toBe('p1')
     expect((options.body as FormData).get('file')).toBe(file)
@@ -666,7 +667,7 @@ describe('useScriptApi import wrappers', () => {
     await api.importEventHubsCapture(file, { project_id: 'p1', event_hub: 'orders', max_events: 5 })
 
     const [url, options] = (apiFetch as Mock).mock.calls[0]
-    expect(url).toBe('/scripts/import/eventhubs-capture?event_hub=orders&max_events=5')
+    expect(url).toBe('/scripts/import/eventhubs-capture?event_hub=orders&max_events=5&response_format=canonical-v1')
     expect((options.body as FormData).get('project_id')).toBe('p1')
   })
 
@@ -675,7 +676,7 @@ describe('useScriptApi import wrappers', () => {
     await api.importBrokerConfig(file, { project_id: 'p1', format: 'mqsc', max_destinations: 3 })
 
     const [url] = (apiFetch as Mock).mock.calls[0]
-    expect(url).toBe('/scripts/import/broker-config?format=mqsc&max_destinations=3')
+    expect(url).toBe('/scripts/import/broker-config?format=mqsc&max_destinations=3&response_format=canonical-v1')
   })
 
   it('sends native Bruno output mode inside the additive inspect options JSON', async () => {
@@ -929,5 +930,34 @@ describe('useScriptApi import wrappers', () => {
 
     expect(apiFetch).toHaveBeenCalledWith('/data-pools/pool-1/rows/export')
     expect(readBlob).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['importJMeter', '/scripts/import/jmeter?response_format=canonical-v1'],
+    ['validateJMeterImport', '/scripts/import/jmeter/validate?response_format=canonical-v1'],
+    ['importDevWeb', '/scripts/import/devweb?response_format=canonical-v1'],
+    ['importBrowserRecording', '/scripts/import/recorder?response_format=canonical-v1'],
+    ['validateBrowserRecordingImport', '/scripts/import/recorder/validate?response_format=canonical-v1'],
+    ['replayBrowserRecordingImport', '/scripts/import/recorder/replay?response_format=canonical-v1'],
+    ['importRAML', '/scripts/import/raml?response_format=canonical-v1'],
+    ['importWSDL', '/scripts/import/wsdl?response_format=canonical-v1'],
+    ['importAsyncAPI', '/scripts/import/asyncapi?response_format=canonical-v1'],
+  ] as const)('%s negotiates canonical-v1 and restores script and unsupported_elements aliases', async (method, expectedUrl) => {
+    const primary = { name: 'Primary', protocol: 'http', version: '1', config: {}, actions: [] }
+    ;(apiFetch as Mock).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        response_format: 'canonical-v1',
+        scripts: [primary],
+        primary_script_index: 0,
+        unsupported_from_diagnostics: true,
+        diagnostics: [{ element: 'Timer', severity: 'warning', detail: 'skipped' }],
+      }),
+    })
+    const file = new File(['payload'], 'input.dat', { type: 'text/plain' })
+    const result = await (api[method] as unknown as (f: File, opts: { project_id: string }) => Promise<Record<string, unknown>>)(file, { project_id: 'project-1' })
+    expect((apiFetch as Mock).mock.calls[0][0]).toBe(expectedUrl)
+    expect(result.script).toBe(primary)
+    expect(result.unsupported_elements).toEqual(['Timer [warning]: skipped'])
   })
 })

@@ -1796,3 +1796,370 @@ func TestConsoleMessageSource(t *testing.T) {
 		}
 	}
 }
+
+func TestCapturePickOverlayAndToolbarAccessibility(t *testing.T) {
+	for _, fragment := range []string{
+		`pickOverlayHost.setAttribute('data-apexload-recorder', 'pick-overlay')`,
+		`pickOverlayHost.attachShadow({ mode: 'closed' })`,
+		`window.requestAnimationFrame`,
+		`window.cancelAnimationFrame`,
+		`(toolbarHost !== null && (el === toolbarHost || toolbarHost.contains(el)))`,
+		`(pickOverlayHost !== null && (el === pickOverlayHost || pickOverlayHost.contains(el)))`,
+		`window.__apexloadRecorderHidePickOverlay`,
+		`aria-label="Expand recorder controls"`,
+		`aria-label="Collapse recorder controls"`,
+		`aria-label="Navigate to URL"`,
+		`aria-label="Transaction name"`,
+		`aria-label="Note for next action"`,
+		`b.setAttribute('aria-label', title + ' #' + seq)`,
+		`tab.setAttribute('aria-label', tabLabel)`,
+		`b.setAttribute('aria-pressed', String(paused))`,
+		`b.setAttribute('aria-pressed', String(assertMode))`,
+		`b.setAttribute('aria-pressed', String(selected))`,
+	} {
+		if !strings.Contains(captureScript, fragment) {
+			t.Errorf("capture script missing %q", fragment)
+		}
+	}
+}
+
+func TestCaptureScriptPickOverlayBehaviorInNodeVM(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable")
+	}
+
+	harness := `
+const vm = require('vm');
+const assert = require('assert');
+const winListeners = {};
+const docListeners = {};
+const recorded = [];
+let nextRafId = 1;
+const rafQueue = new Map();
+const canceledRafs = [];
+
+function makeClassList(initial) {
+  const list = (initial || '').split(/\s+/).filter(Boolean);
+  return Object.assign(list, {
+    add(...items) { for (const x of items) if (!list.includes(x)) list.push(x); },
+    remove(...items) { for (const x of items) { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); } },
+    toggle(x, force) {
+      const has = list.includes(x);
+      const want = force === undefined ? !has : !!force;
+      if (want && !has) list.push(x);
+      if (!want && has) list.splice(list.indexOf(x), 1);
+      return want;
+    },
+  });
+}
+
+function makeEl(tag, attrs = {}, rect = { left: 10, top: 20, width: 120, height: 32 }) {
+  const el = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    id: attrs.id || '',
+    value: attrs.value || '',
+    textContent: attrs.textContent || '',
+    title: attrs.title || '',
+    style: { display: '' },
+    attributes: Object.assign({}, attrs),
+    children: [],
+    parentNode: null,
+    parentElement: null,
+    isConnected: true,
+    classList: makeClassList(attrs.class || ''),
+    _rect: rect,
+    _listeners: {},
+    setAttribute(k, v) {
+      this.attributes[k] = String(v);
+      if (k === 'id') this.id = String(v);
+      if (k === 'class') this.classList = makeClassList(String(v));
+      if (k === 'title') this.title = String(v);
+    },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k); },
+    appendChild(child) {
+      child.parentNode = this;
+      child.parentElement = this;
+      child.isConnected = true;
+      this.children.push(child);
+      return child;
+    },
+    contains(other) {
+      let cur = other;
+      while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+      return false;
+    },
+    addEventListener(type, fn) { (this._listeners[type] = this._listeners[type] || []).push(fn); },
+    getBoundingClientRect() {
+      const r = this._rect;
+      return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.left + r.width, bottom: r.top + r.height };
+    },
+    get offsetWidth() { return this._rect.width; },
+    get offsetHeight() { return this._rect.height; },
+    closest() { return null; },
+    getRootNode() { return doc; },
+    attachShadow() {
+      const root = {
+        children: [],
+        _html: '',
+        set innerHTML(v) {
+          this._html = String(v);
+          this.children = buildShadowDom(this._html);
+        },
+        querySelector(sel) { return queryMatches(this.children, sel)[0] || null; },
+        querySelectorAll(sel) { return queryMatches(this.children, sel); },
+      };
+      this._closedShadowForTest = root;
+      return root;
+    },
+  };
+  Object.defineProperty(el, 'className', {
+    get() { return el.attributes.class || ''; },
+    set(v) { el.attributes.class = String(v); el.classList = makeClassList(String(v)); },
+  });
+  return el;
+}
+
+function buildShadowDom(html) {
+  const cleaned = html.replace(/<style>[\s\S]*?<\/style>/g, '');
+  const stack = [{ children: [] }];
+  const tokenRe = /<\/([a-z0-9-]+)>|<([a-z0-9-]+)([^>]*?)(\/?)>/gi;
+  let match;
+  let lastIndex = 0;
+  while ((match = tokenRe.exec(cleaned)) !== null) {
+    if (match.index > lastIndex) {
+      const txt = cleaned.slice(lastIndex, match.index);
+      if (txt && stack[stack.length - 1].node) stack[stack.length - 1].node.textContent += txt;
+    }
+    lastIndex = tokenRe.lastIndex;
+    if (match[1]) {
+      if (stack.length > 1) stack.pop();
+      continue;
+    }
+    const tag = match[2];
+    const rawAttrs = match[3] || '';
+    const selfClose = match[4] === '/';
+    const attrs = {};
+    rawAttrs.replace(/([a-z0-9-]+)="([^"]*)"/gi, (_, k, v) => { attrs[k] = v; });
+    const node = makeEl(tag, attrs, { left: 0, top: 0, width: 80, height: 24 });
+    const parent = stack[stack.length - 1].node || null;
+    node.parentNode = parent;
+    node.parentElement = parent;
+    stack[stack.length - 1].children.push(node);
+    if (!selfClose) stack.push({ node, children: node.children });
+  }
+  return stack[0].children;
+}
+
+function matchesSelector(node, sel) {
+  const parts = sel.trim().split(/\s+/);
+  const leaf = parts[parts.length - 1];
+  const tagMatch = leaf.match(/^([a-z0-9-]+)/i);
+  const classMatches = [...leaf.matchAll(/\.([a-z0-9_-]+)/gi)].map(m => m[1]);
+  const attrMatches = [...leaf.matchAll(/\[([a-z0-9-]+)(?:="([^"]*)")?\]/gi)];
+  if (tagMatch && node.tagName.toLowerCase() !== tagMatch[1].toLowerCase()) return false;
+  for (const c of classMatches) {
+    if (!node.classList.includes(c)) return false;
+  }
+  for (const m of attrMatches) {
+    if (m[2] === undefined) {
+      if (!node.hasAttribute(m[1])) return false;
+    } else if (node.getAttribute(m[1]) !== m[2]) {
+      return false;
+    }
+  }
+  if (parts.length > 1) {
+    const ancestorSel = parts.slice(0, -1).join(' ');
+    let p = node.parentElement;
+    while (p) {
+      if (matchesSelector(p, ancestorSel)) return true;
+      p = p.parentElement;
+    }
+    return false;
+  }
+  return Boolean(tagMatch || classMatches.length > 0 || attrMatches.length > 0);
+}
+
+function queryMatches(roots, sel) {
+  const out = [];
+  function walk(node) {
+    if (matchesSelector(node, sel)) out.push(node);
+    for (const c of node.children) walk(c);
+  }
+  for (const r of roots) walk(r);
+  return out;
+}
+
+const docEl = makeEl('html');
+const body = makeEl('body');
+docEl.appendChild(body);
+const resultDiv = makeEl('div', { id: 'result' }, { left: 40, top: 60, width: 200, height: 40 });
+const classBtn = makeEl('button', { class: 'primary action' }, { left: 40, top: 120, width: 120, height: 32 });
+body.appendChild(resultDiv);
+body.appendChild(classBtn);
+
+const doc = {
+  readyState: 'complete',
+  compatMode: 'CSS1Compat',
+  hidden: false,
+  documentElement: docEl,
+  body,
+  createElement(tag) { return makeEl(tag); },
+  addEventListener(type, fn, capture) { (docListeners[type] = docListeners[type] || []).push({ fn, capture: !!capture }); },
+  querySelectorAll() { return []; },
+};
+resultDiv.getRootNode = () => doc;
+classBtn.getRootNode = () => doc;
+
+const win = {
+  location: { href: 'https://app.example/', pathname: '/', hash: '' },
+  document: doc,
+  top: null,
+  innerWidth: 1280,
+  innerHeight: 720,
+  scrollX: 0,
+  scrollY: 0,
+  CSS: { escape: (s) => String(s) },
+  addEventListener(type, fn) { (winListeners[type] = winListeners[type] || []).push(fn); },
+  requestAnimationFrame(fn) {
+    const id = nextRafId++;
+    rafQueue.set(id, fn);
+    return id;
+  },
+  cancelAnimationFrame(id) {
+    if (rafQueue.delete(id)) canceledRafs.push(id);
+  },
+  __apexloadRecord(json) { recorded.push(JSON.parse(json)); },
+  setTimeout,
+  clearTimeout,
+};
+win.top = win;
+win.window = win;
+const ctx = vm.createContext({
+  window: win, document: doc, location: win.location, CSS: win.CSS,
+  WeakMap, Map, Set, Date, Math, JSON, Array, Object, String, Number, Boolean, RegExp, Promise, setTimeout, clearTimeout,
+});
+vm.runInContext(process.env.CAPTURE_SRC, ctx);
+
+const toolbarHost = body.children.find(c => c.getAttribute('data-apexload-recorder') === 'toolbar');
+const pickHost = body.children.find(c => c.getAttribute('data-apexload-recorder') === 'pick-overlay');
+assert(toolbarHost, 'toolbarHost attached');
+assert(pickHost, 'pickOverlayHost attached');
+assert(body.children.indexOf(toolbarHost) < body.children.indexOf(pickHost), 'toolbarHost must precede pickOverlayHost');
+
+const tShadow = toolbarHost._closedShadowForTest;
+const pShadow = pickHost._closedShadowForTest;
+const layer = pShadow.querySelector('.pick-layer');
+const box = pShadow.querySelector('.pick-box');
+const badge = pShadow.querySelector('.pick-badge');
+assert.strictEqual(layer.style.display, 'none');
+
+// Accessible names & initial aria-pressed states.
+assert.strictEqual(tShadow.querySelector('.navUrl').getAttribute('aria-label'), 'Navigate to URL');
+assert.strictEqual(tShadow.querySelector('.txnName').getAttribute('aria-label'), 'Transaction name');
+assert.strictEqual(tShadow.querySelector('.noteText').getAttribute('aria-label'), 'Note for next action');
+assert.strictEqual(tShadow.querySelector('.expand').getAttribute('aria-label'), 'Expand recorder controls');
+assert.strictEqual(tShadow.querySelector('.collapse').getAttribute('aria-label'), 'Collapse recorder controls');
+for (const btn of tShadow.querySelectorAll('.pause')) assert.strictEqual(btn.getAttribute('aria-pressed'), 'false');
+for (const btn of tShadow.querySelectorAll('.assert')) assert.strictEqual(btn.getAttribute('aria-pressed'), 'false');
+for (const cls of ['.stopRec', '.hide', '.expand', '.collapse', '.undo']) {
+  for (const btn of tShadow.querySelectorAll(cls)) assert.strictEqual(btn.hasAttribute('aria-pressed'), false, cls + ' must not have aria-pressed');
+}
+
+// Push state with steps + paused + picking checks aria-pressed & step button aria-labels.
+win.__apexloadRecorderSetState(JSON.stringify({
+  section: 'init', paused: false, picking: true, stepCount: 1, navCount: 0,
+  openTransactions: [], recentSteps: [{ seq: 7, kind: 'fill', detail: 'alice', fill: true, secret: false, param: false }],
+}));
+for (const btn of tShadow.querySelectorAll('.assert')) assert.strictEqual(btn.getAttribute('aria-pressed'), 'true');
+assert.strictEqual(tShadow.querySelector('[data-section="init"]').getAttribute('aria-pressed'), 'true');
+assert.strictEqual(tShadow.querySelector('[data-section="actions"]').getAttribute('aria-pressed'), 'false');
+const stepActs = tShadow.querySelectorAll('.stepsList .acts button');
+assert.strictEqual(stepActs.length, 3);
+assert.strictEqual(stepActs[0].getAttribute('aria-label'), 'Exclude step #7');
+assert.strictEqual(stepActs[0].title, 'Exclude step');
+assert.strictEqual(stepActs[1].getAttribute('aria-label'), 'Mark as secret #7');
+assert.strictEqual(stepActs[2].getAttribute('aria-label'), 'Mark as parameter #7');
+
+// Coalesce multiple pointermove/mousemove into one rAF and highlight div#result without light-DOM mutation.
+for (const fn of winListeners.pointermove) fn({ isTrusted: true, clientX: 50, clientY: 70, composedPath: () => [resultDiv, body, docEl] });
+for (const fn of winListeners.mousemove) fn({ isTrusted: true, clientX: 52, clientY: 72, composedPath: () => [classBtn, body, docEl] });
+assert.strictEqual(rafQueue.size, 1, 'moves in same frame must share one rAF');
+const [rafId, rafFn] = rafQueue.entries().next().value;
+rafQueue.delete(rafId);
+rafFn();
+assert.strictEqual(layer.style.display, 'block');
+assert.strictEqual(badge.textContent, 'button.primary.action');
+assert.strictEqual(box.style.left, '40px');
+assert.strictEqual(box.style.top, '120px');
+assert.deepStrictEqual(Object.keys(classBtn.attributes), ['class']);
+assert.strictEqual(recorded.length, 0);
+
+// Hovering body/documentElement/toolbarHost/pickOverlayHost clears highlight.
+for (const el of [body, docEl, toolbarHost, pickHost]) {
+  for (const fn of winListeners.pointermove) fn({ isTrusted: true, clientX: 5, clientY: 5, composedPath: () => [el, docEl] });
+  assert.strictEqual(layer.style.display, 'none');
+}
+
+// Re-hover resultDiv then verify synchronous clear + rAF cancellation on Esc / hide helper / visibilitychange.
+for (const fn of winListeners.pointermove) fn({ isTrusted: true, clientX: 50, clientY: 70, composedPath: () => [resultDiv, body, docEl] });
+const pendingId = rafQueue.keys().next().value;
+win.__apexloadRecorderHidePickOverlay();
+assert(canceledRafs.includes(pendingId), 'hidePickOverlay must cancel pending rAF');
+assert.strictEqual(layer.style.display, 'none');
+
+// Render on resultDiv, verify child/untrusted mouseleave keeps overlay visible, and document mouseleave clears it.
+for (const fn of winListeners.pointermove) fn({ isTrusted: true, clientX: 50, clientY: 70, composedPath: () => [resultDiv, body, docEl] });
+for (const [id, fn] of Array.from(rafQueue.entries())) { rafQueue.delete(id); fn(); }
+assert.strictEqual(layer.style.display, 'block');
+assert.strictEqual(badge.textContent, 'div#result');
+
+function dispatchDocMouseLeave(target, isTrusted) {
+  const ev = { isTrusted, target };
+  for (const entry of (docListeners.mouseleave || [])) {
+    if (entry.capture || target === doc) entry.fn(ev);
+  }
+}
+assert.strictEqual((docListeners.mouseleave || []).length, 1);
+assert.strictEqual(docListeners.mouseleave[0].capture, false, 'document mouseleave must not use capture phase');
+docListeners.mouseleave[0].fn({ isTrusted: true, target: resultDiv });
+assert.strictEqual(layer.style.display, 'block', 'ev.target !== document guard must ignore child mouseleave');
+dispatchDocMouseLeave(resultDiv, true);
+assert.strictEqual(layer.style.display, 'block', 'child element mouseleave must not hide pick overlay');
+dispatchDocMouseLeave(doc, false);
+assert.strictEqual(layer.style.display, 'block', 'untrusted document mouseleave must not hide pick overlay');
+dispatchDocMouseLeave(doc, true);
+assert.strictEqual(layer.style.display, 'none', 'trusted document mouseleave must hide pick overlay');
+
+// Re-render on resultDiv then verify Esc clears overlay and toggles assert off.
+for (const fn of winListeners.pointermove) fn({ isTrusted: true, clientX: 50, clientY: 70, composedPath: () => [resultDiv, body, docEl] });
+for (const [id, fn] of Array.from(rafQueue.entries())) { rafQueue.delete(id); fn(); }
+assert.strictEqual(layer.style.display, 'block');
+assert.strictEqual(badge.textContent, 'div#result');
+for (const fn of winListeners.keydown) fn({ isTrusted: true, key: 'Escape', preventDefault() {}, stopPropagation() {} });
+assert.strictEqual(layer.style.display, 'none');
+for (const btn of tShadow.querySelectorAll('.assert')) assert.strictEqual(btn.getAttribute('aria-pressed'), 'false');
+assert.strictEqual(recorded.filter(e => e.kind !== 'pick_toggle').length, 0);
+
+// Pause while picking clears overlay and updates aria-pressed.
+win.__apexloadRecorderSetAssertMode(true, 10);
+for (const fn of winListeners.pointermove) fn({ isTrusted: true, clientX: 50, clientY: 70, composedPath: () => [resultDiv, body, docEl] });
+for (const [id, fn] of Array.from(rafQueue.entries())) { rafQueue.delete(id); fn(); }
+assert.strictEqual(layer.style.display, 'block');
+win.__apexloadRecorderSetPaused(true, 11);
+assert.strictEqual(layer.style.display, 'none');
+for (const btn of tShadow.querySelectorAll('.pause')) assert.strictEqual(btn.getAttribute('aria-pressed'), 'true');
+for (const btn of tShadow.querySelectorAll('.assert')) assert.strictEqual(btn.getAttribute('aria-pressed'), 'false');
+`
+
+	cmd := exec.Command(nodePath, "-e", harness)
+	cmd.Env = append(os.Environ(), "CAPTURE_SRC="+captureScript)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("node pick-overlay harness failed: %v\nstderr: %s\nstdout: %s", err, stderr.String(), stdout.String())
+	}
+}

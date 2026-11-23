@@ -15,6 +15,7 @@ import ImportInputSupply, { type SupplyMode } from './ImportInputSupply'
 import { reachLabel, sharedValueNameError } from './sharedImportValueUtils'
 import { type ReplacedImportSessions } from './protectedImportSession'
 import './SharedImportValues.css'
+import './ScriptImportReview.css'
 
 interface Props {
   guided?: boolean

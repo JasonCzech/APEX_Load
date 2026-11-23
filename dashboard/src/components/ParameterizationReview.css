@@ -276,3 +276,8 @@
 .paramize-browser-headers > .paramize-list {
   padding-top: 2px;
 }
+
+.import-review-suggestion-preview { padding: 16px; margin: 16px 0; border: 1px solid var(--border); border-radius: 6px; }
+.import-review-suggestion-preview ul { padding-left: 20px; }
+.import-review-suggestion-preview li { margin-bottom: 8px; overflow-wrap: anywhere; }
+.import-review-suggestion-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; }

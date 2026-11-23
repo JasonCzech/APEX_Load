@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
+import './parityPanels.css'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
+import { useModalDialog } from '../hooks/useModalDialog'
 import { useApi } from '../hooks/useApi'
+import { dialogBackdropProps } from './dialogBackdropProps'
 import PageViewToggle from './PageViewToggle'
+import DialogLayer from './ux/DialogLayer'
+import { confirmAction } from './ux/confirmAction'
+import RecordingHelpPopover, { type RecordingHelpFieldId } from './RecordingHelpPopover'
 import type {
   CorrelationRuleInfo,
   RecordingProfile,
@@ -20,6 +26,23 @@ type Props = {
   selectedId: string
   onSelect: (id: string, profile?: RecordingProfile) => void
   disabled?: boolean
+  hidden?: boolean
+  onSelectHelpField?: (fieldId: RecordingHelpFieldId) => void
+}
+
+function summarizeProfile(profile: RecordingProfile): string {
+  const parts: string[] = []
+  if (profile.http_script_level === 'html') parts.push('HTML + embedded resources')
+  else if (profile.http_script_level === 'url') parts.push('URL requests only')
+  if (profile.include_hosts?.length) {
+    parts.push(`${profile.include_hosts.length} included ${profile.include_hosts.length === 1 ? 'host' : 'hosts'}`)
+  }
+  if (profile.exclude_hosts?.length) {
+    parts.push(`${profile.exclude_hosts.length} excluded ${profile.exclude_hosts.length === 1 ? 'host' : 'hosts'}`)
+  }
+  if (profile.correlation?.disabled) parts.push('correlation: off')
+  else if (profile.correlation?.user_rules?.length) parts.push(`${profile.correlation.user_rules.length} project correlation rules`)
+  return parts.length > 0 ? parts.join(' · ') : 'Custom recording options active for recordings using this profile.'
 }
 
 const RULE_FAMILIES = ['json', 'html', 'xml', 'header', 'cookie', 'form', 'messaging']
@@ -99,34 +122,62 @@ function UserRulesEditor({ rules, onChange, disabled }: {
   onChange: (rules: RecordingProfileUserRule[]) => void
   disabled?: boolean
 }) {
+  const idPrefix = useId()
   const update = (index: number, patch: Partial<RecordingProfileUserRule>) =>
     onChange(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)))
   return (
     <div className="rec-profile-rules" data-testid="recording-profile-user-rules">
       {rules.length === 0 && <p className="rec-hint">No project rules. Automatic detection still runs unless it is turned off above.</p>}
-      {rules.map((rule, index) => (
-        <div key={`${index}-${rules.length}`} className="rec-profile-rule">
-          <input className="rec-input" aria-label={`Rule ${index + 1} parameter name`} value={rule.name} disabled={disabled} placeholder="ParameterName" onChange={event => update(index, { name: event.target.value })} />
-          <select className="rec-input" aria-label={`Rule ${index + 1} type`} value={rule.type} disabled={disabled} onChange={event => update(index, { type: event.target.value === 'regex' ? 'regex' : 'boundary' })}>
-            <option value="boundary">Boundaries</option>
-            <option value="regex">Regular expression</option>
-          </select>
-          {rule.type === 'regex' ? (
-            <input className="rec-input rec-profile-rule-wide" aria-label={`Rule ${index + 1} regex`} value={rule.regex || ''} disabled={disabled} placeholder="id=(\d+)" onChange={event => update(index, { regex: event.target.value })} />
-          ) : (
-            <>
-              <input className="rec-input" aria-label={`Rule ${index + 1} left boundary`} value={rule.left || ''} disabled={disabled} placeholder="Left boundary" onChange={event => update(index, { left: event.target.value })} />
-              <input className="rec-input" aria-label={`Rule ${index + 1} right boundary`} value={rule.right || ''} disabled={disabled} placeholder="Right boundary" onChange={event => update(index, { right: event.target.value })} />
-            </>
-          )}
-          <input className="rec-input" aria-label={`Rule ${index + 1} hosts`} defaultValue={(rule.hosts || []).join(', ')} disabled={disabled} placeholder="Hosts (all)" onChange={event => update(index, { hosts: splitList(event.target.value) })} />
-          <label className="rec-checkbox-row">
-            <input type="checkbox" aria-label={`Rule ${index + 1} enabled`} checked={!rule.disabled} disabled={disabled} onChange={event => update(index, { disabled: !event.target.checked || undefined })} />
-            <span>Enabled</span>
-          </label>
-          <button type="button" className="btn btn-sm btn-secondary" disabled={disabled} onClick={() => onChange(rules.filter((_, i) => i !== index))}>Remove</button>
-        </div>
-      ))}
+      {rules.map((rule, index) => {
+        const nameId = `${idPrefix}-rule-${index}-name`
+        const typeId = `${idPrefix}-rule-${index}-type`
+        const regexId = `${idPrefix}-rule-${index}-regex`
+        const leftId = `${idPrefix}-rule-${index}-left`
+        const rightId = `${idPrefix}-rule-${index}-right`
+        const hostsId = `${idPrefix}-rule-${index}-hosts`
+        const enabledId = `${idPrefix}-rule-${index}-enabled`
+        return (
+          <div key={`${index}-${rules.length}`} className="rec-profile-rule">
+            <div className="rec-profile-field">
+              <label className="rec-label" htmlFor={nameId}>Parameter name</label>
+              <input id={nameId} className="rec-input" aria-label={`Rule ${index + 1} parameter name`} value={rule.name} disabled={disabled} placeholder="ParameterName" onChange={event => update(index, { name: event.target.value })} />
+            </div>
+            <div className="rec-profile-field">
+              <label className="rec-label" htmlFor={typeId}>Match type</label>
+              <select id={typeId} className="rec-input" aria-label={`Rule ${index + 1} match type`} value={rule.type} disabled={disabled} onChange={event => update(index, { type: event.target.value === 'regex' ? 'regex' : 'boundary' })}>
+                <option value="boundary">Boundaries</option>
+                <option value="regex">Regular expression</option>
+              </select>
+            </div>
+            {rule.type === 'regex' ? (
+              <div className="rec-profile-field">
+                <label className="rec-label" htmlFor={regexId}>Regex</label>
+                <input id={regexId} className="rec-input rec-profile-rule-wide" aria-label={`Rule ${index + 1} regex`} value={rule.regex || ''} disabled={disabled} placeholder="id=(\d+)" onChange={event => update(index, { regex: event.target.value })} />
+              </div>
+            ) : (
+              <>
+                <div className="rec-profile-field">
+                  <label className="rec-label" htmlFor={leftId}>Left boundary</label>
+                  <input id={leftId} className="rec-input" aria-label={`Rule ${index + 1} left boundary`} value={rule.left || ''} disabled={disabled} placeholder="Left boundary" onChange={event => update(index, { left: event.target.value })} />
+                </div>
+                <div className="rec-profile-field">
+                  <label className="rec-label" htmlFor={rightId}>Right boundary</label>
+                  <input id={rightId} className="rec-input" aria-label={`Rule ${index + 1} right boundary`} value={rule.right || ''} disabled={disabled} placeholder="Right boundary" onChange={event => update(index, { right: event.target.value })} />
+                </div>
+              </>
+            )}
+            <div className="rec-profile-field">
+              <label className="rec-label" htmlFor={hostsId}>Hosts</label>
+              <input id={hostsId} className="rec-input" aria-label={`Rule ${index + 1} hosts`} defaultValue={(rule.hosts || []).join(', ')} disabled={disabled} placeholder="Hosts (all)" onChange={event => update(index, { hosts: splitList(event.target.value) })} />
+            </div>
+            <label className="rec-checkbox-row" htmlFor={enabledId}>
+              <input id={enabledId} type="checkbox" aria-label={`Rule ${index + 1} enabled`} checked={!rule.disabled} disabled={disabled} onChange={event => update(index, { disabled: !event.target.checked || undefined })} />
+              <span>Enabled</span>
+            </label>
+            <button type="button" className="btn btn-sm btn-secondary" aria-label={`Remove rule ${index + 1}`} disabled={disabled} onClick={() => onChange(rules.filter((_, i) => i !== index))}>Remove</button>
+          </div>
+        )
+      })}
       <button type="button" className="btn btn-sm btn-secondary" disabled={disabled} onClick={() => onChange([...rules, { name: '', type: 'boundary' }])}>Add rule</button>
     </div>
   )
@@ -137,12 +188,15 @@ function UserRulesEditor({ rules, onChange, disabled }: {
 // whose /aura POST batches a HAR import omits when every sub-action matches.
 type EditableRecordingProfile = RecordingProfile & { excluded_aura_descriptors?: string[] }
 
-function ProfileEditor({ profile, rules, onChange, disabled }: {
+function ProfileEditor({ profile, rules, onChange, disabled, onSelectHelpField }: {
   profile: EditableRecordingProfile
   rules: CorrelationRuleInfo[]
   onChange: (profile: EditableRecordingProfile) => void
   disabled?: boolean
+  onSelectHelpField?: (fieldId: RecordingHelpFieldId) => void
 }) {
+  const httpLevelId = useId()
+  const resourceModeId = useId()
   const set = (patch: Partial<EditableRecordingProfile>) => onChange({ ...profile, ...patch })
   const correlation = profile.correlation || {}
   const setCorrelation = (patch: Partial<RecordingProfileCorrelation>) => set({ correlation: { ...correlation, ...patch } })
@@ -165,23 +219,29 @@ function ProfileEditor({ profile, rules, onChange, disabled }: {
           <span className="rec-label">Description</span>
           <input className="rec-input" aria-label="Profile description" value={profile.description || ''} disabled={disabled} onChange={event => set({ description: event.target.value || undefined })} />
         </label>
-        <label className="rec-profile-field">
-          <span className="rec-label">HTTP script level</span>
-          <select className="rec-input" aria-label="Profile HTTP script level" value={profile.http_script_level || ''} disabled={disabled} onChange={event => set({ http_script_level: (event.target.value || undefined) as RecordingProfile['http_script_level'] })}>
+        <div className="rec-profile-field">
+          <div className="rec-field-with-help">
+            <label className="rec-label" htmlFor={httpLevelId}>HTTP script level</label>
+            <RecordingHelpPopover fieldId="http_script_level" onSelectHelpField={onSelectHelpField} />
+          </div>
+          <select id={httpLevelId} className="rec-input" aria-label="Profile HTTP script level" value={profile.http_script_level || ''} disabled={disabled} onChange={event => set({ http_script_level: (event.target.value || undefined) as RecordingProfile['http_script_level'] })}>
             <option value="">Recorder default (URL-based)</option>
             <option value="url">URL-based</option>
             <option value="html">HTML-based</option>
           </select>
-        </label>
-        <label className="rec-profile-field">
-          <span className="rec-label">Non-HTML resources</span>
-          <select className="rec-input" aria-label="Profile non-HTML resources" value={profile.resource_mode || ''} disabled={disabled} onChange={event => set({ resource_mode: (event.target.value || undefined) as RecordingProfile['resource_mode'] })}>
+        </div>
+        <div className="rec-profile-field">
+          <div className="rec-field-with-help">
+            <label className="rec-label" htmlFor={resourceModeId}>Non-HTML resources</label>
+            <RecordingHelpPopover fieldId="resource_mode" onSelectHelpField={onSelectHelpField} />
+          </div>
+          <select id={resourceModeId} className="rec-input" aria-label="Profile non-HTML resources" value={profile.resource_mode || ''} disabled={disabled} onChange={event => set({ resource_mode: (event.target.value || undefined) as RecordingProfile['resource_mode'] })}>
             <option value="">Recorder default (downloaded at replay)</option>
             <option value="runtime">Downloaded at replay (not recorded)</option>
             <option value="in_step">In the page step (EXTRARES)</option>
             <option value="separate">Separate steps</option>
           </select>
-        </label>
+        </div>
         <NumberInput label="Think-time threshold (ms)" value={profile.think_time_threshold_ms} placeholder="500" disabled={disabled} onChange={value => set({ think_time_threshold_ms: value })} />
       </fieldset>
 
@@ -221,10 +281,13 @@ function ProfileEditor({ profile, rules, onChange, disabled }: {
           <input type="checkbox" checked={profile.capture_cookies === true} disabled={disabled} onChange={event => set({ capture_cookies: event.target.checked ? true : undefined })} />
           <span>Record Cookie headers (replay's cookie jar sends them otherwise)</span>
         </label>
-        <label className="rec-checkbox-row">
-          <input type="checkbox" checked={profile.scrub_sensitive === true} disabled={disabled} onChange={event => set({ scrub_sensitive: event.target.checked ? true : undefined })} />
-          <span>Scrub sensitive credentials and headers in recorded script</span>
-        </label>
+        <div className="rec-field-with-help">
+          <label className="rec-checkbox-row">
+            <input type="checkbox" checked={profile.scrub_sensitive === true} disabled={disabled} onChange={event => set({ scrub_sensitive: event.target.checked ? true : undefined })} />
+            <span>Scrub sensitive credentials and headers in recorded script</span>
+          </label>
+          <RecordingHelpPopover fieldId="scrub_sensitive" onSelectHelpField={onSelectHelpField} />
+        </div>
       </fieldset>
 
       <fieldset className="rec-profile-group">
@@ -274,20 +337,48 @@ function ProfileEditor({ profile, rules, onChange, disabled }: {
   )
 }
 
-export default function RecordingProfilesCard({ projectId, selectedId, onSelect, disabled }: Props) {
+export default function RecordingProfilesCard({ projectId, selectedId, onSelect, disabled, hidden = false, onSelectHelpField }: Props) {
   const api = useApi()
+  const modalRef = useRef<HTMLDivElement>(null)
+  const modalTitleId = useId()
   const [profiles, setProfiles] = useState<RecordingProfile[]>([])
+  const [loadedProjectId, setLoadedProjectId] = useState('')
   const [rules, setRules] = useState<CorrelationRuleInfo[]>([])
   const [updatedAt, setUpdatedAt] = useState('')
   const [draft, setDraft] = useState<RecordingProfile[] | null>(null)
   const [editingId, setEditingId] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const clearedSelectedIdRef = useRef('')
+  const mountedRef = useRef(true)
+  const activeProjectIdRef = useRef(projectId)
+  activeProjectIdRef.current = projectId
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+  const profilesRef = useRef(profiles)
+  profilesRef.current = profiles
+  const onSelectRef = useRef(onSelect)
+  onSelectRef.current = onSelect
+  const discardGenerationRef = useRef(0)
+  const savingRef = useRef(saving)
+  const saveInFlightRef = useRef<Promise<boolean> | null>(null)
 
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    discardGenerationRef.current += 1
+    savingRef.current = false
+    saveInFlightRef.current = null
     setProfiles([])
+    setLoadedProjectId('')
     setDraft(null)
     setError('')
+    setSaving(false)
     if (!projectId) return
     let current = true
     api.getRecordingProfiles(projectId).then(
@@ -296,6 +387,7 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
         setProfiles(response.profiles || [])
         setRules(response.rules || [])
         setUpdatedAt(response.updated_at || '')
+        setLoadedProjectId(projectId)
       },
       (failure: Error) => {
         if (current) setError(failure.message)
@@ -306,13 +398,23 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
     }
   }, [api, projectId])
 
-  // A selection the project no longer has is cleared; a saved change to the
-  // selected profile reaches the parent.
+  // Clear a non-empty selection only once the project's profiles have loaded
+  // (or been saved) and no longer include it — never re-fire onSelect on list
+  // refreshes when an unchanged selected profile still exists.
   useEffect(() => {
-    if (!selectedId) return
-    const selected = profiles.find(profile => profile.id === selectedId)
-    onSelect(selected ? selectedId : '', selected)
-  }, [profiles, selectedId, onSelect])
+    if (!selectedId) {
+      clearedSelectedIdRef.current = ''
+      return
+    }
+    if (!projectId || loadedProjectId !== projectId) return
+    if (profiles.some(profile => profile.id === selectedId)) {
+      clearedSelectedIdRef.current = ''
+      return
+    }
+    if (clearedSelectedIdRef.current === selectedId) return
+    clearedSelectedIdRef.current = selectedId
+    onSelect('', undefined)
+  }, [loadedProjectId, onSelect, profiles, projectId, selectedId])
 
   const editing = useMemo(() => draft?.find(profile => profile.id === editingId) || null, [draft, editingId])
 
@@ -324,36 +426,107 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
   }
 
   const addProfile = (base?: RecordingProfile) => {
-    if (!draft) return
+    if (!draft || savingRef.current) return
     const id = newProfileID(draft)
     const profile: RecordingProfile = base ? { ...structuredClone(base), id, name: `${base.name} copy` } : { id, name: 'New profile' }
     setDraft([...draft, profile])
     setEditingId(id)
   }
 
-  const save = useCallback(async (): Promise<boolean> => {
-    if (!projectId || !draft) return true
+  const save = useCallback((): Promise<boolean> => {
+    if (saveInFlightRef.current) return saveInFlightRef.current
+    if (!projectId || !draft) return Promise.resolve(true)
+    const saveProjectId = projectId
+    const startedDiscardGeneration = discardGenerationRef.current
+    savingRef.current = true
     setSaving(true)
     setError('')
-    try {
-      const response = await api.saveRecordingProfiles(projectId, draft, updatedAt)
-      setProfiles(response.profiles || [])
-      setRules(response.rules || rules)
-      setUpdatedAt(response.updated_at || '')
-      setDraft(null)
-      return true
-    } catch (failure) {
-      setError((failure as Error).message)
-      return false
-    } finally {
-      setSaving(false)
+    const runSave = async (): Promise<boolean> => {
+      try {
+        const response = await api.saveRecordingProfiles(saveProjectId, draft, updatedAt)
+        if (
+          !mountedRef.current
+          || activeProjectIdRef.current !== saveProjectId
+          || discardGenerationRef.current !== startedDiscardGeneration
+        ) {
+          return false
+        }
+        const currentSelectedId = selectedIdRef.current
+        const previousSelected = currentSelectedId
+          ? profilesRef.current.find(profile => profile.id === currentSelectedId)
+          : undefined
+        const nextProfiles = response.profiles || []
+        const updatedSelected = currentSelectedId
+          ? nextProfiles.find(profile => profile.id === currentSelectedId)
+          : undefined
+        setProfiles(nextProfiles)
+        setRules(response.rules || rules)
+        setUpdatedAt(response.updated_at || '')
+        setLoadedProjectId(saveProjectId)
+        setDraft(null)
+        if (
+          currentSelectedId
+          && updatedSelected
+          && JSON.stringify(previousSelected) !== JSON.stringify(updatedSelected)
+        ) {
+          onSelectRef.current(currentSelectedId, updatedSelected)
+        }
+        return true
+      } catch (failure) {
+        if (
+          !mountedRef.current
+          || activeProjectIdRef.current !== saveProjectId
+          || discardGenerationRef.current !== startedDiscardGeneration
+        ) {
+          return false
+        }
+        setError((failure as Error).message)
+        return false
+      } finally {
+        if (saveInFlightRef.current === promise) {
+          saveInFlightRef.current = null
+          savingRef.current = false
+        }
+        if (
+          mountedRef.current
+          && activeProjectIdRef.current === saveProjectId
+          && discardGenerationRef.current === startedDiscardGeneration
+        ) {
+          setSaving(false)
+        }
+      }
     }
+    const promise = runSave()
+    saveInFlightRef.current = promise
+    return promise
   }, [api, draft, projectId, rules, updatedAt])
 
   // Unsaved profile edits ask before the page is left, as other editors do.
   const draftDirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(profiles)
   const draftDirtyRef = useRef(draftDirty)
   draftDirtyRef.current = draftDirty
+  const requestCloseEditor = useCallback(async () => {
+    if (savingRef.current) return
+    if (
+      draftDirtyRef.current
+      && !(await confirmAction('Discard unsaved changes to recording profiles?', {
+        title: 'Discard profile changes?',
+        confirmLabel: 'Discard changes',
+        destructive: true,
+      }))
+    ) {
+      return
+    }
+    setDraft(null)
+    setError('')
+  }, [])
+  useModalDialog({
+    dialogRef: modalRef,
+    enabled: draft !== null && !hidden,
+    onClose: () => {
+      void requestCloseEditor()
+    },
+  })
   const saveRef = useRef(save)
   saveRef.current = save
   const navigationGuard = useMemo<NavigationGuard>(() => ({
@@ -362,15 +535,24 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
     isDirty: () => draftDirtyRef.current,
     save: () => saveRef.current(),
     discard: () => {
+      discardGenerationRef.current += 1
+      savingRef.current = false
+      saveInFlightRef.current = null
+      setSaving(false)
       setDraft(null)
       setError('')
     },
   }), [])
   useNavigationGuard(navigationGuard, draftDirty)
 
+  const selectedProfile = useMemo(
+    () => profiles.find(profile => profile.id === selectedId),
+    [profiles, selectedId],
+  )
+
   if (!projectId) return null
   return (
-    <div className="rec-controls-card rec-profiles-card" data-testid="recording-profiles-card">
+    <div className="rec-controls-card rec-profiles-card" data-testid="recording-profiles-card" hidden={hidden || undefined}>
       <div className="rec-profile-picker">
         <label className="rec-profile-field">
           <span className="rec-label">Recording profile</span>
@@ -381,49 +563,95 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
             ))}
           </select>
         </label>
-        {!draft && (
-          <button type="button" className="rec-inline-action" disabled={disabled} onClick={openEditor}>Manage profiles</button>
-        )}
+        <button type="button" className="rec-inline-action" disabled={disabled} onClick={openEditor}>Manage profiles</button>
       </div>
-      {error && <div className="rec-feedback error" role="alert">{error}</div>}
-      {draft && (
-        <div className="rec-profiles-manager">
-          <div className="rec-profile-tabs">
-            {draft.length > 0 && (
-              <PageViewToggle
-                value={editingId}
-                ariaLabel="Recording profiles"
-                className="rec-profile-toggle script-page-toggle"
-                onChange={setEditingId}
-                options={draft.map(profile => ({ value: profile.id, label: profile.name || profile.id }))}
-              />
-            )}
-            <button type="button" className="btn btn-sm btn-secondary" onClick={() => addProfile()}>New profile</button>
-            {editing && <button type="button" className="btn btn-sm btn-secondary" onClick={() => addProfile(editing)}>Duplicate</button>}
-            {editing && (
-              <button type="button" className="btn btn-sm btn-danger" onClick={() => {
-                const rest = draft.filter(profile => profile.id !== editing.id)
-                setDraft(rest)
-                setEditingId(rest[0]?.id || '')
-              }}>Delete</button>
-            )}
+      {selectedProfile && (
+        <p className="rec-hint rec-profile-summary" data-testid="recording-profile-summary">
+          {summarizeProfile(selectedProfile)}
+        </p>
+      )}
+      {!draft && error && <div className="rec-feedback error" role="alert">{error}</div>}
+      {draft && !hidden && (
+        <DialogLayer>
+          <div
+            className="pp-modal-overlay"
+            {...dialogBackdropProps(() => {
+              void requestCloseEditor()
+            })}
+          >
+            <div
+              ref={modalRef}
+              className="pp-modal rec-profiles-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={modalTitleId}
+            >
+              <div className="pp-modal-header">
+                <h3 id={modalTitleId}>Recording profiles</h3>
+                <button
+                  type="button"
+                  className="pp-modal-close btn-icon"
+                  aria-label="Close recording profiles dialog"
+                  disabled={saving}
+                  onClick={() => {
+                    void requestCloseEditor()
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+              <div className="pp-modal-form">
+                {error && <div className="rec-feedback error" role="alert">{error}</div>}
+                <div className="rec-profiles-manager">
+                  <div className="rec-profile-tabs">
+                    {draft.length > 0 && (
+                      <PageViewToggle
+                        value={editingId}
+                        ariaLabel="Recording profiles"
+                        className="rec-profile-toggle script-page-toggle"
+                        onChange={(nextId) => {
+                          if (savingRef.current) return
+                          setEditingId(nextId)
+                        }}
+                        options={draft.map(profile => ({
+                          value: profile.id,
+                          label: profile.name || profile.id,
+                          disabled: saving,
+                        }))}
+                      />
+                    )}
+                    <button type="button" className="btn btn-sm btn-secondary" disabled={saving} onClick={() => addProfile()}>New profile</button>
+                    {editing && <button type="button" className="btn btn-sm btn-secondary" disabled={saving} onClick={() => addProfile(editing)}>Duplicate</button>}
+                    {editing && (
+                      <button type="button" className="btn btn-sm btn-danger" disabled={saving} onClick={() => {
+                        if (savingRef.current) return
+                        const rest = draft.filter(profile => profile.id !== editing.id)
+                        setDraft(rest)
+                        setEditingId(rest[0]?.id || '')
+                      }}>Delete</button>
+                    )}
+                  </div>
+                  {editing ? (
+                    <ProfileEditor
+                      key={editing.id}
+                      profile={editing}
+                      rules={rules}
+                      disabled={saving}
+                      onSelectHelpField={onSelectHelpField}
+                      onChange={next => setDraft(draft.map(profile => (profile.id === editing.id ? next : profile)))}
+                    />
+                  ) : (
+                    <p className="rec-hint">This project has no recording profiles. A profile saves recording options once for every recording that selects it.</p>
+                  )}
+                </div>
+              </div>
+              <div className="pp-modal-actions pp-modal-actions-sticky">
+                <button type="button" className="btn btn-primary" disabled={saving} onClick={() => { void save() }}>{saving ? 'Saving…' : 'Save profiles'}</button>
+                <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => { void requestCloseEditor() }}>Cancel</button>
+              </div>
+            </div>
           </div>
-          {editing ? (
-            <ProfileEditor
-              key={editing.id}
-              profile={editing}
-              rules={rules}
-              disabled={saving}
-              onChange={next => setDraft(draft.map(profile => (profile.id === editing.id ? next : profile)))}
-            />
-          ) : (
-            <p className="rec-hint">This project has no recording profiles. A profile saves recording options once for every recording that selects it.</p>
-          )}
-          <div className="rec-profile-actions">
-            <button type="button" className="btn btn-primary" disabled={saving} onClick={() => { void save() }}>{saving ? 'Saving…' : 'Save profiles'}</button>
-            <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => { setDraft(null); setError('') }}>Cancel</button>
-          </div>
-        </div>
+        </DialogLayer>
       )}
     </div>
   )

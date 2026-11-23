@@ -106,7 +106,7 @@ func (tr *TestRunner) loadStoredScripts() {
 	if tr.scriptStore == nil {
 		return
 	}
-	scripts, err := tr.scriptStore.ListScripts("", nil)
+	scripts, err := tr.scriptStore.ListScripts(storage.AllProjects, nil)
 	if err != nil {
 		return
 	}
@@ -145,7 +145,7 @@ func (tr *TestRunner) reloadStoredScriptsApplied() (bool, error) {
 	revision := tr.contentRevision
 	scriptObservation, scenarioObservation := tr.scriptMutationMu.Observe(), tr.scenarioMutationMu.Observe()
 	tr.mu.RUnlock()
-	scripts, err := tr.scriptStore.ListScripts("", nil)
+	scripts, err := tr.scriptStore.ListScripts(storage.AllProjects, nil)
 	if err != nil {
 		return false, err
 	}
@@ -186,6 +186,17 @@ func (tr *TestRunner) reloadStoredScriptsApplied() (bool, error) {
 		}
 	}
 	tr.scripts = loaded
+	// scriptReloadInstalls (and scenarioReloadInstalls for the scenario cache)
+	// count full snapshot installs. A detached single-row durable publish
+	// captures the counter of its own kind before its read; if a reload of that
+	// kind installed meanwhile, the reload may hold a newer row and have
+	// recorded a content token for it, and nothing would reload over an older
+	// row published after it. The publisher then reads the row again: a read
+	// that starts after the install is at least as new as the installed
+	// snapshot, so publishing it is safe. Unlike contentRevision these are not
+	// local-mutation fences, so advancing them never makes writers report
+	// spurious conflicts.
+	tr.scriptReloadInstalls++
 	for _, script := range loaded {
 		tr.observeAndIndexRefKeyLocked(script.RefKey, script.ID)
 	}
@@ -201,6 +212,37 @@ func (tr *TestRunner) loadStoredScenarios() {
 	if err != nil {
 		return
 	}
+	parts, ok := tr.readStoredScenarioParts(scenarios)
+	if !ok {
+		tr.loadStoredScenariosPerRow(scenarios)
+		return
+	}
+	// ListScenarios selects the same columns as GetScenario, so its rows are
+	// used as they are; the per-row path read every row again.
+	for _, scenario := range scenarios {
+		if scenario == nil {
+			continue
+		}
+		scripts := parts.scripts[scenario.ID]
+		dataPools := parts.bindings[scenario.ID]
+		repaired, repairErr := tr.repairLegacyStoredScenarioRuntime(scenario, scripts, dataPools)
+		if repairErr != nil {
+			slog.Error("failed to protect stored scenario runtime", "scenario_id", scenario.ID, "error", repairErr)
+		} else if repaired {
+			// The repair rewrote the bindings; the per-row path reads them
+			// after the repair, so read the rewritten rows here as well.
+			dataPools = []storage.ScenarioDataPoolBinding{}
+			if bindings, bindingsErr := tr.scenarioStore.ListScenarioDataPoolBindings(scenario.ID); bindingsErr == nil {
+				dataPools = bindings
+			}
+		}
+		tr.scenarios[scenario.ID] = tr.buildStoredScenarioFromPartsLocked(scenario, scripts, dataPools, cloneStoredScenarioSchedules(parts.schedules[scenario.ID]))
+	}
+}
+
+// loadStoredScenariosPerRow is the boot load for a store without set-based
+// scenario reads, or when one fails.
+func (tr *TestRunner) loadStoredScenariosPerRow(scenarios []*storage.Scenario) {
 	for _, scenario := range scenarios {
 		full, scripts, err := tr.scenarioStore.GetScenario(scenario.ID)
 		if err != nil {
@@ -210,7 +252,7 @@ func (tr *TestRunner) loadStoredScenarios() {
 			bindings, bindingsErr := tr.scenarioStore.ListScenarioDataPoolBindings(full.ID)
 			if bindingsErr != nil {
 				slog.Warn("failed to load legacy scenario bindings for runtime repair", "scenario_id", full.ID, "error", bindingsErr)
-			} else if repairErr := tr.repairLegacyStoredScenarioRuntime(full, scripts, bindings); repairErr != nil {
+			} else if _, repairErr := tr.repairLegacyStoredScenarioRuntime(full, scripts, bindings); repairErr != nil {
 				slog.Error("failed to protect stored scenario runtime", "scenario_id", full.ID, "error", repairErr)
 			}
 		}
@@ -250,19 +292,29 @@ func (tr *TestRunner) reloadStoredScenariosApplied() (bool, error) {
 		schedules []*storage.ScenarioSchedule
 	}
 	parts := make([]loadedScenarioParts, 0, len(scenarios))
+	batch, batched := tr.readStoredScenarioParts(scenarios)
 	for _, scenario := range scenarios {
 		if scenario == nil {
 			continue
 		}
-		full, scripts, loadErr := tr.scenarioStore.GetScenario(scenario.ID)
-		if loadErr != nil {
-			return false, loadErr
+		var full *storage.Scenario
+		var scripts []storage.ScenarioScript
+		var bindings []storage.ScenarioDataPoolBinding
+		if batched {
+			// ListScenarios selects the same columns as GetScenario.
+			full, scripts, bindings = scenario, batch.scripts[scenario.ID], batch.bindings[scenario.ID]
+		} else {
+			var loadErr error
+			full, scripts, loadErr = tr.scenarioStore.GetScenario(scenario.ID)
+			if loadErr != nil {
+				return false, loadErr
+			}
+			bindings, loadErr = tr.scenarioStore.ListScenarioDataPoolBindings(scenario.ID)
+			if loadErr != nil {
+				return false, fmt.Errorf("load scenario %s data pools: %w", scenario.ID, loadErr)
+			}
 		}
-		bindings, loadErr := tr.scenarioStore.ListScenarioDataPoolBindings(scenario.ID)
-		if loadErr != nil {
-			return false, fmt.Errorf("load scenario %s data pools: %w", scenario.ID, loadErr)
-		}
-		if repairErr := tr.repairLegacyStoredScenarioRuntime(full, scripts, bindings); repairErr != nil {
+		if _, repairErr := tr.repairLegacyStoredScenarioRuntime(full, scripts, bindings); repairErr != nil {
 			// A row this build cannot protect (an override path it does not
 			// know, for example) is a property of that scenario, as on
 			// startup: it loads as stored, with its issues listed, and the
@@ -277,21 +329,23 @@ func (tr *TestRunner) reloadStoredScenariosApplied() (bool, error) {
 		} else {
 			tr.storedRuntimeIssueLog.changed("protect", scenario.ID, "")
 		}
-		schedules, loadErr := tr.scenarioStore.ListScenarioSchedules(scenario.ID)
-		if loadErr != nil {
-			return false, fmt.Errorf("load scenario %s schedules: %w", scenario.ID, loadErr)
+		var schedules []*storage.ScenarioSchedule
+		if batched {
+			schedules = batch.schedules[scenario.ID]
+		} else {
+			var loadErr error
+			if schedules, loadErr = tr.scenarioStore.ListScenarioSchedules(scenario.ID); loadErr != nil {
+				return false, fmt.Errorf("load scenario %s schedules: %w", scenario.ID, loadErr)
+			}
 		}
 		parts = append(parts, loadedScenarioParts{full: full, scripts: scripts, bindings: bindings, schedules: schedules})
 	}
 	tr.mu.RLock()
 	for _, part := range parts {
-		stored := tr.buildStoredScenario(part.full, part.scripts)
-		stored.DataPools = append([]storage.ScenarioDataPoolBinding(nil), part.bindings...)
-		stored.Schedules = make([]*storage.ScenarioSchedule, 0, len(part.schedules))
-		for _, schedule := range part.schedules {
-			stored.Schedules = append(stored.Schedules, cloneScenarioSchedule(schedule))
-		}
-		loaded[part.full.ID] = stored
+		// The parts were read above; buildStoredScenario would read the
+		// bindings and schedules a second time only to have them replaced.
+		loaded[part.full.ID] = tr.buildStoredScenarioFromPartsLocked(part.full, part.scripts,
+			append([]storage.ScenarioDataPoolBinding(nil), part.bindings...), cloneStoredScenarioSchedules(part.schedules))
 	}
 	tr.mu.RUnlock()
 	readinessProjection := schedulerReadinessProjectionForScenarios(loaded, time.Now().UTC())
@@ -306,6 +360,7 @@ func (tr *TestRunner) reloadStoredScenariosApplied() (bool, error) {
 		}
 	}
 	tr.scenarios = loaded
+	tr.scenarioReloadInstalls++
 	tr.readinessScheduler = readinessProjection
 	for _, scenario := range loaded {
 		tr.observeAndIndexRefKeyLocked(scenario.RefKey, scenario.ID)
@@ -328,6 +383,14 @@ func (tr *TestRunner) refreshSchedulerContentForHASweep() error {
 	}
 	tr.schedulerContentMu.Lock()
 	defer tr.schedulerContentMu.Unlock()
+	// A local install that may have put the cache ahead of or beside what the
+	// database holds (see invalidateScenarioContentTokensLocked) leaves the
+	// token unchanged, so the cached token cannot be trusted this sweep.
+	// Installs that land inside this sweep's own reload window advance
+	// contentRevision and are already caught by the retry check below.
+	if tr.schedulerContentStale.Swap(false) {
+		tr.schedulerContentKnown = false
+	}
 	versionStore, versioned := tr.scriptStore.(schedulerContentVersionPersistence)
 	if !versioned {
 		if err := tr.reloadStoredScripts(); err != nil {
@@ -380,10 +443,11 @@ func (tr *TestRunner) refreshSchedulerContentForHASweep() error {
 // a literal credential is left as stored: reload has no provisioning context,
 // and a reference to a secret that was never written would lose the value.
 // Reads mask the literal, and the scenario's next save seals it through the
-// normal save path (provision the secret, then store the reference).
-func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenario, scripts []storage.ScenarioScript, bindings []storage.ScenarioDataPoolBinding) error {
+// normal save path (provision the secret, then store the reference). It
+// reports whether it wrote the repaired row.
+func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenario, scripts []storage.ScenarioScript, bindings []storage.ScenarioDataPoolBinding) (bool, error) {
 	if tr == nil || scenario == nil {
-		return nil
+		return false, nil
 	}
 	changed := false
 	protectedRoot, rootValues, rootChanged, err := protectStoredRuntimeOverrideSecrets(
@@ -395,7 +459,7 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 		delete(rootValues, name)
 	}
 	if err != nil {
-		return &storedRuntimeRowError{owner: "scenario", err: err}
+		return false, &storedRuntimeRowError{owner: "scenario", err: err}
 	}
 	if rootChanged && !rootHasLiterals {
 		scenario.RuntimeSettings = runtimeSettingsForStorage(protectedRoot)
@@ -411,7 +475,7 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 			delete(values, name)
 		}
 		if protectErr != nil {
-			return &storedRuntimeRowError{owner: fmt.Sprintf("group[%d]", index), err: protectErr}
+			return false, &storedRuntimeRowError{owner: fmt.Sprintf("group[%d]", index), err: protectErr}
 		}
 		if groupChanged && !groupHasLiterals {
 			scripts[index].RuntimeSettings = runtimeSettingsForStorage(protected)
@@ -419,25 +483,22 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 		}
 	}
 	if !changed {
-		return nil
+		return false, nil
 	}
 	store, ok := tr.scenarioStore.(conditionalScenarioPersistence)
 	if !ok {
-		return errors.New("scenario persistence does not support conditional legacy runtime repair")
+		return false, errors.New("scenario persistence does not support conditional legacy runtime repair")
 	}
 	expectedUpdatedAt := scenario.UpdatedAt
 	repaired, err := store.UpdateScenarioWithDataPoolBindingsIfUnchanged(
 		scenario, scripts, append([]storage.ScenarioDataPoolBinding(nil), bindings...), expectedUpdatedAt,
 	)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !repaired {
-		// Another writer won the CAS. The local copy is already protected and the
-		// next bounded reload will adopt the durable winner.
-		return nil
-	}
-	return nil
+	// When another writer won the CAS (repaired is false), the local copy is
+	// already protected and the next bounded reload adopts the durable winner.
+	return repaired, nil
 }
 
 // storedRuntimeIssueLog remembers, per scenario, what was last logged about
@@ -623,33 +684,37 @@ func (tr *TestRunner) loadStoredTests() {
 	if tr.testStore == nil {
 		return
 	}
-	tests, err := tr.testStore.ListTests("", nil)
+	tests, err := tr.testStore.ListTests(storage.AllProjects, nil)
 	if err != nil {
 		return
 	}
-	for _, record := range tests {
-		managedTest := managedTestFromRecord(record)
-		if isTerminalTestStatus(managedTest.Status) {
-			trimTerminalManagedTestRuntime(managedTest)
-		} else if err := tr.restoreManagedTestRuntimeAndRepair(managedTest); err != nil {
-			managedTest.runtimeHydrationError = err.Error()
-			slog.Error("failed to restore stored test runtime", "test_id", managedTest.ID, "error", err)
-		}
-		// Marking an interrupted run FAILED is a leader-only mutation: a booting
-		// non-leader (HA standby) must not clobber the active leader's live runs
-		// in the shared database. The eventual leader reconciles on acquisition.
-		if tr.isExecutionLeader() {
-			if err := tr.reconcileStoredActiveTest(managedTest); err != nil {
-				slog.Error("failed to reconcile stored active test", "test_id", managedTest.ID, "error", err)
+	for start := 0; start < len(tests); start += storedHydrationBatchSize {
+		batch := tests[start:min(start+storedHydrationBatchSize, len(tests))]
+		prefetch := tr.prefetchStoredRunHydration(batch)
+		for _, record := range batch {
+			managedTest := managedTestFromRecord(record)
+			if isTerminalTestStatus(managedTest.Status) {
+				trimTerminalManagedTestRuntime(managedTest)
+			} else if err := tr.restoreManagedTestRuntimeAndRepair(managedTest); err != nil {
+				managedTest.runtimeHydrationError = err.Error()
+				slog.Error("failed to restore stored test runtime", "test_id", managedTest.ID, "error", err)
 			}
+			// Marking an interrupted run FAILED is a leader-only mutation: a booting
+			// non-leader (HA standby) must not clobber the active leader's live runs
+			// in the shared database. The eventual leader reconciles on acquisition.
+			if tr.isExecutionLeader() {
+				if err := tr.reconcileStoredActiveTest(managedTest); err != nil {
+					slog.Error("failed to reconcile stored active test", "test_id", managedTest.ID, "error", err)
+				}
+			}
+			if isTerminalTestStatus(managedTest.Status) {
+				tr.loadStoredTerminalTestSummaryFrom(managedTest, prefetch)
+			} else {
+				tr.loadStoredTestHistoryFrom(managedTest, prefetch)
+			}
+			tr.loadStoredTestArchiveFrom(managedTest, prefetch)
+			tr.tests[record.ID] = managedTest
 		}
-		if isTerminalTestStatus(managedTest.Status) {
-			tr.loadStoredTerminalTestSummary(managedTest)
-		} else {
-			tr.loadStoredTestHistory(managedTest)
-		}
-		tr.loadStoredTestArchive(managedTest)
-		tr.tests[record.ID] = managedTest
 	}
 }
 
@@ -769,7 +834,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 	} else if activeOnly {
 		return nil
 	} else {
-		records, err = tr.testStore.ListTests("", nil)
+		records, err = tr.testStore.ListTests(storage.AllProjects, nil)
 	}
 	if err != nil {
 		return err
@@ -781,7 +846,15 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 		}
 	}
 	seen := make(map[string]struct{}, len(records))
-	for _, record := range records {
+	var prefetch *storedRunPrefetch
+	for index, record := range records {
+		if index%storedHydrationBatchSize == 0 {
+			// Read the newest history points and archive rows of the next
+			// batch's runs that will be hydrated (not reused, not live here)
+			// set-based. An active run's window, and a run whose decision
+			// changes before its turn, read per row.
+			prefetch = tr.prefetchStoredRunHydration(tr.reloadHydrationCandidates(records[index:min(index+storedHydrationBatchSize, len(records))], executionFenceAtStart))
+		}
 		if record == nil || strings.TrimSpace(record.ID) == "" {
 			continue
 		}
@@ -793,17 +866,10 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 		// a concurrent change is picked up by the next bounded refresh.
 		seen[record.ID] = struct{}{}
 		tr.mu.RLock()
-		existing, ok := tr.tests[record.ID]
-		liveLocally := ok && liveTestRuntimeForExecutionEpoch(existing, tr.durableExecutionFence, executionFenceAtStart)
-		sameIdentity := ok && sameStoredTestIdentity(existing, record)
-		pendingStopProof := sameIdentity && tr.pendingStopProofHandleForExecutionEpoch(existing, executionFenceAtStart)
-		staleRuntimeHandle := sameIdentity && !liveLocally && !pendingStopProof && (existing.cancel != nil || existing.executionCtx != nil)
-		passiveOperationInFlight := sameIdentity && existing.passiveOperationToken != ""
-		priorEpochPassiveFence := sameIdentity && passiveExecutionFenceReleasable(existing) && existing.executionFence != "" && existing.executionFence != executionFenceAtStart
-		lostTermFence := sameIdentity && lostTermExecutionFence(existing, executionFenceAtStart)
-		reuseReplicaState := sameIdentity && !staleRuntimeHandle && !passiveOperationInFlight && !priorEpochPassiveFence && !lostTermFence
-		retryHydration := reuseReplicaState && (existing.runtimeHydrationError != "" || existing.runtimeSnapshotRepairRequired)
+		decision := tr.storedTestReloadDecisionLocked(record, executionFenceAtStart)
 		tr.mu.RUnlock()
+		liveLocally, pendingStopProof := decision.liveLocally, decision.pendingStopProof
+		passiveOperationInFlight, reuseReplicaState, retryHydration := decision.passiveOperationInFlight, decision.reuseReplicaState, decision.retryHydration
 		if liveLocally || passiveOperationInFlight {
 			continue
 		}
@@ -829,11 +895,11 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 		// unchanged replicas retain their already-loaded immutable snapshots.
 		if !reuseReplicaState {
 			if isTerminalTestStatus(managedTest.Status) {
-				tr.loadStoredTerminalTestSummary(managedTest)
+				tr.loadStoredTerminalTestSummaryFrom(managedTest, prefetch)
 			} else {
-				tr.loadStoredTestHistory(managedTest)
+				tr.loadStoredTestHistoryFrom(managedTest, prefetch)
 			}
-			if archive, found, loadErr := tr.loadRunArchiveFromStore(managedTest.ID); loadErr != nil {
+			if archive, found, loadErr := tr.loadRunArchiveFrom(managedTest.ID, prefetch); loadErr != nil {
 				slog.Warn("failed to load stored test archive", "test_id", managedTest.ID, "error", loadErr)
 			} else if found && storedArchiveCatalogAvailable(archive) {
 				managedTest.Archive = archive
@@ -853,8 +919,8 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 			tr.mu.Unlock()
 			continue
 		}
-		priorEpochPassiveFence = currentOK && sameStoredTestIdentity(current, record) && passiveExecutionFenceReleasable(current) && current.executionFence != "" && current.executionFence != executionFenceAtStart
-		lostTermFence = currentOK && sameStoredTestIdentity(current, record) && lostTermExecutionFence(current, executionFenceAtStart)
+		priorEpochPassiveFence := currentOK && sameStoredTestIdentity(current, record) && passiveExecutionFenceReleasable(current) && current.executionFence != "" && current.executionFence != executionFenceAtStart
+		lostTermFence := currentOK && sameStoredTestIdentity(current, record) && lostTermExecutionFence(current, executionFenceAtStart)
 		pendingStopProof = currentOK && sameStoredTestIdentity(current, record) && tr.pendingStopProofHandleForExecutionEpoch(current, executionFenceAtStart)
 		if currentOK && sameStoredTestIdentity(current, record) &&
 			((current.cancel == nil && current.executionCtx == nil) || pendingStopProof) && !priorEpochPassiveFence && !lostTermFence {
@@ -952,6 +1018,59 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 		tr.mu.Unlock()
 	}
 	return nil
+}
+
+// storedTestReloadDecision is what reloadStoredTestSnapshotLocked decides for
+// one listed row from the in-memory copy it would refresh.
+type storedTestReloadDecision struct {
+	// liveLocally and passiveOperationInFlight leave the in-memory copy alone.
+	liveLocally, passiveOperationInFlight bool
+	pendingStopProof                      bool
+	// reuseReplicaState keeps the copy's loaded history and archive; any other
+	// row is hydrated from the store.
+	reuseReplicaState bool
+	retryHydration    bool
+}
+
+// storedTestReloadDecisionLocked decides how a reload treats record. The caller
+// holds tr.mu (read or write).
+func (tr *TestRunner) storedTestReloadDecisionLocked(record *storage.TestRecord, executionFence string) storedTestReloadDecision {
+	existing, ok := tr.tests[record.ID]
+	liveLocally := ok && liveTestRuntimeForExecutionEpoch(existing, tr.durableExecutionFence, executionFence)
+	sameIdentity := ok && sameStoredTestIdentity(existing, record)
+	pendingStopProof := sameIdentity && tr.pendingStopProofHandleForExecutionEpoch(existing, executionFence)
+	staleRuntimeHandle := sameIdentity && !liveLocally && !pendingStopProof && (existing.cancel != nil || existing.executionCtx != nil)
+	passiveOperationInFlight := sameIdentity && existing.passiveOperationToken != ""
+	priorEpochPassiveFence := sameIdentity && passiveExecutionFenceReleasable(existing) && existing.executionFence != "" && existing.executionFence != executionFence
+	lostTermFence := sameIdentity && lostTermExecutionFence(existing, executionFence)
+	reuseReplicaState := sameIdentity && !staleRuntimeHandle && !passiveOperationInFlight && !priorEpochPassiveFence && !lostTermFence
+	return storedTestReloadDecision{
+		liveLocally:              liveLocally,
+		passiveOperationInFlight: passiveOperationInFlight,
+		pendingStopProof:         pendingStopProof,
+		reuseReplicaState:        reuseReplicaState,
+		retryHydration:           reuseReplicaState && (existing.runtimeHydrationError != "" || existing.runtimeSnapshotRepairRequired),
+	}
+}
+
+// reloadHydrationCandidates returns the rows of records a reload would hydrate
+// from the store as things stand: listed, not live here, not under a passive
+// operation, and not reusing the in-memory copy.
+func (tr *TestRunner) reloadHydrationCandidates(records []*storage.TestRecord, executionFence string) []*storage.TestRecord {
+	candidates := make([]*storage.TestRecord, 0, len(records))
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	for _, record := range records {
+		if record == nil || strings.TrimSpace(record.ID) == "" {
+			continue
+		}
+		decision := tr.storedTestReloadDecisionLocked(record, executionFence)
+		if decision.liveLocally || decision.passiveOperationInFlight || decision.reuseReplicaState {
+			continue
+		}
+		candidates = append(candidates, record)
+	}
+	return candidates
 }
 
 func liveTestRuntimeForExecutionEpoch(test *ManagedTest, requireFence bool, executionFence string) bool {
@@ -1204,6 +1323,7 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 		ApplicationID:            record.ApplicationID,
 		ReleaseID:                record.ReleaseID,
 		ScenarioID:               record.ScenarioID,
+		ScenarioAutoAssigned:     record.ScenarioAutoAssigned,
 		ProjectID:                record.ProjectID,
 		FolderID:                 record.FolderID,
 		DataPools:                cloneScenarioDataPoolBindings(record.DataPools),
@@ -1648,24 +1768,36 @@ func restoreStoredEngineGroupSpecs(test *ManagedTest) ([]engine.GroupConfig, err
 }
 
 func (tr *TestRunner) loadStoredTestHistory(test *ManagedTest) {
-	if err := tr.loadStoredTestHistoryLimit(test, maxManagedTestHistory); err != nil {
+	tr.loadStoredTestHistoryFrom(test, nil)
+}
+
+// loadStoredTestHistoryFrom is loadStoredTestHistory served from prefetch
+// when it covers the run.
+func (tr *TestRunner) loadStoredTestHistoryFrom(test *ManagedTest, prefetch *storedRunPrefetch) {
+	if err := tr.loadStoredTestHistoryLimitFrom(test, maxManagedTestHistory, prefetch); err != nil {
 		slog.Warn("failed to load stored test history", "test_id", test.ID, "error", err)
 	}
 }
 
 func (tr *TestRunner) loadStoredTestHistoryLimit(test *ManagedTest, limit int) error {
+	return tr.loadStoredTestHistoryLimitFrom(test, limit, nil)
+}
+
+func (tr *TestRunner) loadStoredTestHistoryLimitFrom(test *ManagedTest, limit int, prefetch *storedRunPrefetch) error {
 	if tr.historyStore == nil {
 		return nil
 	}
-	var history []any
-	var err error
-	if limited, ok := tr.historyStore.(limitedHistoryPersistence); ok {
-		history, err = limited.GetHistoryLimit(test.ID, limit)
-	} else {
-		history, err = tr.historyStore.GetHistory(test.ID)
-	}
-	if err != nil {
-		return err
+	history, prefetched := prefetch.takeHistory(test.ID, limit)
+	if !prefetched {
+		var err error
+		if limited, ok := tr.historyStore.(limitedHistoryPersistence); ok {
+			history, err = limited.GetHistoryLimit(test.ID, limit)
+		} else {
+			history, err = tr.historyStore.GetHistory(test.ID)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	entryLimit := maxManagedTestHistory
 	if limit > 0 && limit < entryLimit {
@@ -1815,21 +1947,35 @@ func compactTerminalLiveMetricsTail(point *LiveMetrics) *LiveMetrics {
 }
 
 func (tr *TestRunner) loadStoredTerminalTestSummary(test *ManagedTest) {
+	tr.loadStoredTerminalTestSummaryFrom(test, nil)
+}
+
+// loadStoredTerminalTestSummaryFrom is loadStoredTerminalTestSummary served
+// from prefetch when it covers the run.
+func (tr *TestRunner) loadStoredTerminalTestSummaryFrom(test *ManagedTest, prefetch *storedRunPrefetch) {
 	if test == nil || !isTerminalTestStatus(test.Status) {
 		return
 	}
-	if err := tr.loadStoredTestHistoryLimit(test, 1); err != nil {
+	if err := tr.loadStoredTestHistoryLimitFrom(test, 1, prefetch); err != nil {
 		slog.Warn("failed to load stored terminal test summary", "test_id", test.ID, "error", err)
 	}
 	compactTerminalManagedTestLocked(test)
 }
 
-func (tr *TestRunner) loadStoredTestArchive(test *ManagedTest) {
+// loadStoredTestArchiveFrom attaches the run's stored archive catalog row at
+// boot, served from prefetch when it covers the run.
+func (tr *TestRunner) loadStoredTestArchiveFrom(test *ManagedTest, prefetch *storedRunPrefetch) {
 	if tr.archiveStore == nil {
 		return
 	}
-	archive, err := tr.archiveStore.GetRunArchive(test.ID)
-	if err != nil || archive == nil || archive.TestID != test.ID {
+	archive, prefetched := prefetch.archiveFor(test.ID)
+	if !prefetched {
+		var err error
+		if archive, err = tr.archiveStore.GetRunArchive(test.ID); err != nil {
+			return
+		}
+	}
+	if archive == nil || archive.TestID != test.ID {
 		return
 	}
 	if !storedArchiveCatalogAvailable(archive) {
@@ -2123,6 +2269,18 @@ func scenarioRefsFromSet(set map[string]ScenarioRef) []ScenarioRef {
 	return out
 }
 
+// loadRunArchiveFrom is loadRunArchiveFromStore served from prefetch when it
+// covers the run.
+func (tr *TestRunner) loadRunArchiveFrom(id string, prefetch *storedRunPrefetch) (*storage.RunArchiveRecord, bool, error) {
+	if tr.archiveStore == nil {
+		return nil, false, nil
+	}
+	if record, prefetched := prefetch.archiveFor(id); prefetched {
+		return record, record != nil, nil
+	}
+	return tr.loadRunArchiveFromStore(id)
+}
+
 func (tr *TestRunner) loadRunArchiveFromStore(id string) (*storage.RunArchiveRecord, bool, error) {
 	if tr.archiveStore == nil {
 		return nil, false, nil
@@ -2229,6 +2387,7 @@ func buildManagedTestRecord(test *ManagedTest) *storage.TestRecord {
 		ApplicationID:                  test.ApplicationID,
 		ReleaseID:                      test.ReleaseID,
 		ScenarioID:                     test.ScenarioID,
+		ScenarioAutoAssigned:           test.ScenarioAutoAssigned,
 		ProjectID:                      normalizeProjectID(test.ProjectID),
 		FolderID:                       test.FolderID,
 		DataPools:                      cloneScenarioDataPoolBindings(test.DataPools),
@@ -3050,7 +3209,7 @@ func (tr *TestRunner) latestGlobalUsageSnapshotTime() (time.Time, error) {
 	if tr == nil || tr.usageStore == nil {
 		return time.Time{}, nil
 	}
-	// The storage API treats an empty project filter as all projects. Walk newest
+	// Read every project (storage.AllProjects). Walk newest
 	// pages until the first global cadence row is found. Bound the fallback scan:
 	// a compatibility store that ignores offset (or a database containing only a
 	// very large project history) must not trap leadership acquisition in an
@@ -3058,7 +3217,7 @@ func (tr *TestRunner) latestGlobalUsageSnapshotTime() (time.Time, error) {
 	// cadence safely treats it as absent and writes a fresh global marker.
 	for page := 0; page < maxUsageSnapshotLookupPages; page++ {
 		offset := page * usageSnapshotLookupPageSize
-		snapshots, err := tr.usageStore.ListUsageAccountingSnapshots("", usageSnapshotLookupPageSize, offset)
+		snapshots, err := tr.usageStore.ListUsageAccountingSnapshots(storage.AllProjects, usageSnapshotLookupPageSize, offset)
 		if err != nil {
 			return time.Time{}, err
 		}

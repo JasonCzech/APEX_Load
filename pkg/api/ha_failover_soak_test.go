@@ -465,7 +465,7 @@ func openHAFailoverSoakStores(t *testing.T) (storage.Store, storage.Store, strin
 	if err != nil {
 		t.Fatalf("open first PostgreSQL HA soak store: %v", err)
 	}
-	records, err := first.ListTests("", nil)
+	records, err := first.ListTests(storage.AllProjects, nil)
 	if err != nil {
 		first.Close()
 		t.Fatalf("inspect PostgreSQL HA soak database: %v", err)

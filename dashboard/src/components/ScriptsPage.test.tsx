@@ -200,11 +200,25 @@ vi.mock('./JMeterImport', () => ({
 }))
 
 vi.mock('./RecordingStudio', () => ({
-  default: ({ method, onMethodChange }: { method?: string, onMethodChange?: (method: 'browser' | 'proxy', choice: { byUser: boolean }) => void }) => (
-    <div data-testid="recording-studio">
-      recording-studio:{method}
+  default: ({ method, onMethodChange, sessionId, onSessionChange, hidden, onEdit, onImported }: {
+    method?: string
+    onMethodChange?: (method: 'browser' | 'proxy' | 'device', choice: { byUser: boolean }) => void
+    sessionId?: string | null
+    onSessionChange?: (sessionId: string | null) => void
+    hidden?: boolean
+    onEdit?: (script: { name: string; version: string; protocol: string; config: { base_url: string }; actions: unknown[] }) => void
+    onImported?: (result: { scripts: Array<{ id: string; name: string; protocol: string }> }) => void
+  }) => (
+    <div data-testid="recording-studio" data-hidden={String(Boolean(hidden))} data-session-id={sessionId || ''}>
+      recording-studio:{method}:{sessionId || 'none'}
+      <input aria-label="mock-recording-studio-state" defaultValue="live-review" />
       <button onClick={() => onMethodChange?.('proxy', { byUser: true })}>mock-record-proxy</button>
+      <button onClick={() => onMethodChange?.('device', { byUser: true })}>mock-record-device</button>
       <button onClick={() => onMethodChange?.('browser', { byUser: false })}>mock-fallback-browser</button>
+      <button onClick={() => onSessionChange?.('brec-42')}>mock-session-open</button>
+      <button onClick={() => onSessionChange?.(null)}>mock-session-clear</button>
+      <button onClick={() => onEdit?.({ name: 'Recorded Draft', version: '1.0.0', protocol: 'http', config: { base_url: 'https://shop.example.com' }, actions: [] })}>mock-recording-edit</button>
+      <button onClick={() => onImported?.({ scripts: [{ id: 'saved-rec-1', name: 'Recorded Saved', protocol: 'http' }] })}>mock-recording-imported</button>
     </div>
   ),
 }))
@@ -213,6 +227,7 @@ vi.mock('./SampleScriptImport', () => ({
   default: ({ onEdit, preset }: { onEdit?: (script: { name: string, version: string, protocol: string, config: { base_url: string }, actions: unknown[] }) => void, preset?: string }) => (
     <div data-testid="sample-import">
       <span>sample-import:{preset || 'default'}</span>
+      <input aria-label="mock-sample-state" defaultValue="pasted-sample" />
       <button onClick={() => onEdit?.({
         name: 'Sample Draft',
         version: '1.0.0',
@@ -248,6 +263,22 @@ vi.mock('./ProtocolAssetImport', () => ({
 
 vi.mock('./OracleEBusinessReviewImport', () => ({
   default: () => <div data-testid="oracle-ebusiness-review">oracle-review</div>,
+}))
+
+vi.mock('./BrunoImport', () => ({
+  default: ({ onEdit }: { onEdit?: (script: { name: string, version: string, protocol: string, config: { base_url: string }, actions: unknown[] }) => void }) => (
+    <div data-testid="bruno-import">
+      <input aria-label="mock-bruno-state" defaultValue="reviewed-collection" />
+      <button onClick={() => onEdit?.({
+        name: 'Bruno Draft',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://bruno.example.com' },
+        actions: [],
+      })}
+      >mock-bruno-edit</button>
+    </div>
+  ),
 }))
 
 function TopbarContributionHarness() {
@@ -1005,7 +1036,7 @@ describe('ScriptsPage', () => {
     expect(container.textContent).not.toContain('Salesforce HAR')
 
     const countImportOption = (label: string) =>
-      Array.from(container.querySelectorAll('.script-create-option h3')).filter(heading => heading.textContent === label).length
+      Array.from(container.querySelectorAll('.script-create-option :is(h3, h4)')).filter(heading => heading.textContent === label).length
 
     expect(countImportOption('OpenAPI / Swagger')).toBe(1)
     expect(countImportOption('Postman Collection')).toBe(1)
@@ -1133,6 +1164,139 @@ describe('ScriptsPage', () => {
     expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ subView: 'recorder', recordMethod: 'proxy' }))
   })
 
+  it('remembers device method, routes recordSession, preserves RecordingStudio behind ScriptEditor across saves, and clears session on project change', async () => {
+    const onAuthoringStateChange = vi.fn()
+    const onScriptSaved = vi.fn()
+    await act(async () => {
+      root.render(
+        <ScriptsPage
+          initialMode="create"
+          builderRoute={{ step: 'record', method: 'device', session: 'brec-99' }}
+          onAuthoringStateChange={onAuthoringStateChange}
+          onScriptSaved={onScriptSaved}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
+    await flushPromises()
+
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-session-id')).toBe('brec-99')
+    expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      subView: 'recorder',
+      recordMethod: 'device',
+      recordSession: 'brec-99',
+    }))
+
+    // Selecting device interactively remembers it in localStorage
+    await clickButton('mock-record-device')
+    expect(window.localStorage.getItem('apexload.recordingMethod')).toBe('device')
+
+    // Mutate local state inside RecordingStudio, update session, then open ScriptEditor from recording
+    await clickButton('mock-session-open')
+    expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      subView: 'recorder',
+      recordSession: 'brec-42',
+    }))
+    const studioInput = () => container.querySelector<HTMLInputElement>('input[aria-label="mock-recording-studio-state"]')!
+    setInputValue(studioInput(), 'unsaved-review-preserved')
+
+    await clickButton('mock-recording-edit')
+    await flushPromises()
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-hidden')).toBe('true')
+    expect(studioInput().value).toBe('unsaved-review-preserved')
+    expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent === 'Back to recording review')).toBe(true)
+
+    expect(container.querySelector('[data-testid="script-editor"]')?.getAttribute('data-retained-guards')).toBe(
+      'RecordingStudio,BrowserRecorderControlPanel,DeviceCapturePanel,recording-profiles',
+    )
+
+    // Saving from the draft editor transitions create -> edit while keeping RecordingStudio retained and keepAuthoringOpen=true
+    const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'mock-save')!
+    await act(async () => saveBtn.click())
+    await flushPromises()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(onScriptSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 'saved-script-1' }), { keepAuthoringOpen: true })
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-hidden')).toBe('true')
+    expect(studioInput().value).toBe('unsaved-review-preserved')
+
+    // Returning via Back to recording review unhides the retained studio with brec-42 restored
+    const returnBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Back to recording review')!
+    await act(async () => returnBtn.click())
+    await flushPromises()
+    expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-hidden')).toBe('false')
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-session-id')).toBe('brec-42')
+    expect(studioInput().value).toBe('unsaved-review-preserved')
+    expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      subView: 'recorder',
+      recordSession: 'brec-42',
+    }))
+
+    // Switching projects closes the active recorder and clears recordSession cleanly
+    const previousProject = projectState.activeProject
+    try {
+      projectState.activeProject = { id: 'project-2', name: 'Catalog', created_at: '', updated_at: '' }
+      await act(async () => {
+        root.render(
+          <ScriptsPage
+            initialMode="create"
+            builderRoute={{ step: 'record', method: 'device', session: 'brec-42' }}
+            onAuthoringStateChange={onAuthoringStateChange}
+            onScriptSaved={onScriptSaved}
+          />,
+        )
+      })
+      await flushPromises()
+      expect(container.querySelector('[data-testid="recording-studio"]')).toBeNull()
+      expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+        subView: 'list',
+        recordSession: null,
+      }))
+    } finally {
+      projectState.activeProject = previousProject
+    }
+  })
+
+  it('clears recordSession when navigating from a sessioned record route to a sessionless record route', async () => {
+    const onAuthoringStateChange = vi.fn()
+    await act(async () => {
+      root.render(
+        <ScriptsPage
+          initialMode="create"
+          builderRoute={{ step: 'record', method: 'browser', session: 'brec-99' }}
+          onAuthoringStateChange={onAuthoringStateChange}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-session-id')).toBe('brec-99')
+
+    await act(async () => {
+      root.render(
+        <ScriptsPage
+          initialMode="create"
+          builderRoute={{ step: 'record', method: 'browser' }}
+          onAuthoringStateChange={onAuthoringStateChange}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="recording-studio"]')?.getAttribute('data-session-id')).toBe('')
+    expect(onAuthoringStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      subView: 'recorder',
+      recordMethod: 'browser',
+      recordSession: null,
+    }))
+  })
+
   it('says when templates and blocks are loading or failed, and retries, instead of an empty catalog', async () => {
     let failFirst!: (error: Error) => void
     apiMock.listAuthoringTemplates
@@ -1203,7 +1367,7 @@ describe('ScriptsPage', () => {
     })
     await flushPromises()
     await clickButton('Import')
-    const reviews = Array.from(container.querySelectorAll('.script-create-import-group')).find(group => group.querySelector('h4')?.textContent === 'Reviews')
+    const reviews = Array.from(container.querySelectorAll('.script-create-import-group')).find(group => group.querySelector('h3, h4')?.textContent === 'Reviews')
     expect(reviews?.textContent).toContain('Oracle E-Business / Siebel Review')
     expect(reviews?.querySelector('.script-create-group-note')?.textContent).toContain('they do not create a script')
   })
@@ -3200,6 +3364,309 @@ describe('ScriptsPage', () => {
     expect(onScriptSaved).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'saved-script-1' }), undefined)
     expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
     expect(container.textContent).toContain('Scenario draft')
+  })
+
+  it('keeps an Import action in the populated library header and routes dropped VuGen folders to EnterpriseArchiveImport', async () => {
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [scriptRecord('s1', 'Existing Flow', 'project-1')],
+    })
+    await act(async () => {
+      root.render(<ScriptsPage />)
+    })
+    await flushPromises()
+
+    const importBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.page-header button'))
+      .find(button => button.textContent?.trim() === 'Import')
+    expect(importBtn).toBeTruthy()
+    await act(async () => { importBtn!.click() })
+    await flushPromises()
+    expect(container.textContent).toContain('OpenAPI / Swagger')
+
+    await act(async () => { root.unmount() })
+    await act(async () => {
+      root = createRoot(container)
+      root.render(<ScriptsPage />)
+    })
+    await flushPromises()
+    const page = container.querySelector<HTMLElement>('.page')!
+    const folder = {
+      isFile: false,
+      isDirectory: true,
+      name: 'BB_BuyFlow_21OctRel',
+      createReader: () => {
+        let done = false
+        return {
+          readEntries: (resolve: (entries: unknown[]) => void) => {
+            if (done) { resolve([]); return }
+            done = true
+            resolve([
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'BB_BuyFlow.usr',
+                fullPath: '/BB_BuyFlow_21OctRel/BB_BuyFlow.usr',
+                file: (cb: (file: File) => void) => cb(new File(['[General]\nType=Multi'], 'BB_BuyFlow.usr')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'Action.c',
+                fullPath: '/BB_BuyFlow_21OctRel/Action.c',
+                file: (cb: (file: File) => void) => cb(new File(['Action(){}'], 'Action.c')),
+              },
+            ])
+          },
+        }
+      },
+    }
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(drop, 'dataTransfer', {
+      value: { items: [{ kind: 'file', webkitGetAsEntry: () => folder, getAsFile: () => null }], files: [] },
+    })
+    await act(async () => { page.dispatchEvent(drop) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="enterprise-archive-import"]')).not.toBeNull()
+    }, { timeout: 5000 })
+  })
+
+  it('routes an unpacked VuGen folder containing replay.har to enterprise archive instead of rejecting it as a mixed HAR drop', async () => {
+    apiMock.listScripts.mockResolvedValue({ scripts: [] })
+    await act(async () => { root.render(<ScriptsPage />) })
+    await flushPromises()
+    const page = container.querySelector<HTMLElement>('.page')!
+
+    const folder = {
+      isFile: false,
+      isDirectory: true,
+      name: 'BB_BuyFlow_21OctRel',
+      fullPath: '/BB_BuyFlow_21OctRel',
+      createReader: () => {
+        let done = false
+        return {
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            if (done) {
+              cb([])
+              return
+            }
+            done = true
+            cb([
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'BB_BuyFlow.usr',
+                fullPath: '/BB_BuyFlow_21OctRel/BB_BuyFlow.usr',
+                file: (callback: (file: File) => void) => callback(new File(['[General]\nType=Multi'], 'BB_BuyFlow.usr')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'Action.c',
+                fullPath: '/BB_BuyFlow_21OctRel/Action.c',
+                file: (callback: (file: File) => void) => callback(new File(['Action(){}'], 'Action.c')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'replay.har',
+                fullPath: '/BB_BuyFlow_21OctRel/replay.har',
+                file: (callback: (file: File) => void) => callback(new File(['{"log":{"entries":[]}}'], 'replay.har')),
+              },
+            ])
+          },
+        }
+      },
+    }
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(drop, 'dataTransfer', {
+      value: { items: [{ kind: 'file', webkitGetAsEntry: () => folder, getAsFile: () => null }], files: [] },
+    })
+    await act(async () => { page.dispatchEvent(drop) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="enterprise-archive-import"]')).not.toBeNull()
+    }, { timeout: 5000 })
+    const alertText = container.querySelector('[role="alert"]')?.textContent || ''
+    expect(alertText).not.toContain('Drop HAR captures on their own')
+  })
+
+  it('ignores OS junk files when a flat or folder drop contains HAR captures', async () => {
+    apiMock.listScripts.mockResolvedValue({ scripts: [] })
+    await act(async () => { root.render(<ScriptsPage />) })
+    await flushPromises()
+    let page = container.querySelector<HTMLElement>('.page')!
+
+    const flatDrop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(flatDrop, 'dataTransfer', {
+      value: {
+        items: [],
+        files: [
+          new File(['junk'], '.DS_Store', { type: 'application/octet-stream' }),
+          new File(['icon'], 'Icon\r', { type: 'application/octet-stream' }),
+          new File(['{"log":{"entries":[]}}'], 'capture.har', { type: 'application/json' }),
+        ],
+      },
+    })
+    await act(async () => { page.dispatchEvent(flatDrop) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="protocol-import-har"]')).not.toBeNull()
+    }, { timeout: 5000 })
+    expect(container.querySelector('.settings-notice')?.textContent || '').not.toContain('Drop HAR captures on their own')
+
+    await act(async () => { root.unmount() })
+    await act(async () => {
+      root = createRoot(container)
+      root.render(<ScriptsPage />)
+    })
+    await flushPromises()
+    page = container.querySelector<HTMLElement>('.page')!
+
+    const harFolder = {
+      isFile: false,
+      isDirectory: true,
+      name: 'Capture',
+      fullPath: '/Capture',
+      createReader: () => {
+        let done = false
+        return {
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            if (done) {
+              cb([])
+              return
+            }
+            done = true
+            cb([
+              {
+                isFile: true,
+                isDirectory: false,
+                name: '.DS_Store',
+                fullPath: '/Capture/.DS_Store',
+                file: (callback: (file: File) => void) => callback(new File(['junk'], '.DS_Store')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'Icon\r',
+                fullPath: '/Capture/Icon\r',
+                file: (callback: (file: File) => void) => callback(new File(['icon'], 'Icon\r')),
+              },
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'recording.har',
+                fullPath: '/Capture/recording.har',
+                file: (callback: (file: File) => void) => callback(new File(['{"log":{"entries":[]}}'], 'recording.har')),
+              },
+            ])
+          },
+        }
+      },
+    }
+    const folderDrop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(folderDrop, 'dataTransfer', {
+      value: { items: [{ kind: 'file', webkitGetAsEntry: () => harFolder, getAsFile: () => null }], files: [] },
+    })
+    await act(async () => { page.dispatchEvent(folderDrop) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="protocol-import-har"]')).not.toBeNull()
+    }, { timeout: 5000 })
+    expect(container.querySelector('.settings-notice')?.textContent || '').not.toContain('Drop HAR captures on their own')
+  })
+
+  it('retains JMeterImport and SampleScriptImport behind the draft editor via Back to JMeter import and Back to sample import', async () => {
+    await act(async () => { root.render(<ScriptsPage initialMode="create-options" />) })
+    await flushPromises()
+    await clickButton('Import')
+
+    const jmeterBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))!
+    await act(async () => { jmeterBtn.click() })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="jmeter-import"]')).not.toBeNull()
+
+    const jmeterEditBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('mock-jmeter-edit'))!
+    await act(async () => { jmeterEditBtn.click() })
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+
+    await clickButton('Back to JMeter import')
+    expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
+    expect(container.querySelector('[data-testid="jmeter-import"]')).not.toBeNull()
+
+    await act(async () => { root.unmount() })
+    await act(async () => {
+      root = createRoot(container)
+      root.render(<ScriptsPage initialMode="create-options" />)
+    })
+    await flushPromises()
+    await clickButton('Import')
+
+    const sampleBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Request / Response Sample'))!
+    await act(async () => { sampleBtn.click() })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="sample-import"]')).not.toBeNull()
+
+    const sampleInput = container.querySelector<HTMLInputElement>('input[aria-label="mock-sample-state"]')!
+    await act(async () => {
+      setInputValue(sampleInput, 'preserved-sample-body')
+    })
+
+    const sampleEditBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('mock-sample-edit'))!
+    await act(async () => { sampleEditBtn.click() })
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+
+    await clickButton('Back to sample import')
+    expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
+    expect(container.querySelector('[data-testid="sample-import"]')).not.toBeNull()
+    const restoredInput = container.querySelector<HTMLInputElement>('input[aria-label="mock-sample-state"]')!
+    expect(restoredInput).toBe(sampleInput)
+    expect(restoredInput.value).toBe('preserved-sample-body')
+  })
+
+  it('preserves Bruno return target, hidden BrunoImport state, and keepAuthoringOpen when saving a Bruno draft in Visual Editor', async () => {
+    const onScriptSaved = vi.fn()
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="create-options" onScriptSaved={onScriptSaved} />)
+    })
+    await flushPromises()
+    await clickButton('Import')
+    await clickButton('Bruno Collection')
+    expect(container.querySelector('[data-testid="bruno-import"]')).not.toBeNull()
+
+    const brunoInput = container.querySelector<HTMLInputElement>('input[aria-label="mock-bruno-state"]')!
+    await act(async () => {
+      setInputValue(brunoInput, 'preserved-bruno-state')
+    })
+
+    await clickButton('mock-bruno-edit')
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="bruno-import"]')).not.toBeNull()
+    expect(container.textContent).toContain('Back to Bruno import')
+
+    const plainSave = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'mock-save')
+    expect(plainSave).toBeTruthy()
+    await act(async () => { plainSave!.click() })
+    await flushPromises()
+
+    expect(onScriptSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 'saved-script-1' }), { keepAuthoringOpen: true })
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="bruno-import"]')).not.toBeNull()
+    expect(container.textContent).toContain('Back to Bruno import')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+
+    await clickButton('Back to Bruno import')
+    expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
+    const restoredInput = container.querySelector<HTMLInputElement>('input[aria-label="mock-bruno-state"]')!
+    expect(restoredInput).toBe(brunoInput)
+    expect(restoredInput.value).toBe('preserved-bruno-state')
   })
 })
 

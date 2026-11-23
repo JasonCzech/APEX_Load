@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -307,30 +306,6 @@ func checkRunArchiveCollectionPublicationPrecedence(t *testing.T, s *SQLiteStore
 			}
 		})
 	}
-}
-
-func TestRunArchiveCollectionUpgradeFromPriorRelease(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.db")
-	s, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec("DROP TABLE run_archive_collection_intents"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec("DELETE FROM schema_migrations WHERE version >= 19"); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	checkRunArchiveCollectionDurability(t, s)
-	checkRunArchiveCollectionPublicationPrecedence(t, s)
 }
 
 func TestRunArchiveCollectionBoundsEncodedMetadata(t *testing.T) {

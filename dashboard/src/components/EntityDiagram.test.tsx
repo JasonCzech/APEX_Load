@@ -98,6 +98,43 @@ describe('EntityDiagram in Markdown', () => {
     expect(container.querySelector('.help-code-toolbar button')?.textContent).toBe('Copy example')
   })
 
+  it('highlights relationships via keyboard entity pills and clears on Escape', async () => {
+    await render(DIAGRAM_SOURCE)
+    const figcaption = container.querySelector('figure.entity-diagram figcaption.sr-only')
+    expect(figcaption?.textContent).toBe('Runs: entity relationship diagram of 2 tables and 2 relationships')
+
+    const legend = container.querySelector('[role="group"][aria-label="Highlight entity relationships"]')!
+    const pill = Array.from(legend.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'run_archives')!
+    expect(pill.getAttribute('aria-pressed')).toBe('false')
+
+    await act(async () => { pill.click() })
+    expect(pill.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('svg')!.getAttribute('class')).toBe('has-active')
+    const edges = Array.from(container.querySelectorAll('.entity-diagram-edges path'))
+    expect(edges.map(edge => edge.classList.contains('is-active'))).toEqual([false, true])
+
+    await act(async () => {
+      pill.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(pill.getAttribute('aria-pressed')).toBe('false')
+    expect(container.querySelector('svg')!.getAttribute('class')).toBeNull()
+
+    // Re-selecting then changing spec clears stale highlight cleanly across disjoint, round-trip, and zero-relationship specs
+    await act(async () => { pill.click() })
+    expect(container.querySelector('svg')!.getAttribute('class')).toBe('has-active')
+    await render('```mermaid\nerDiagram\n    domains ||--o{ projects : "domain_id"\n```')
+    expect(container.querySelector('svg')!.getAttribute('class')).toBeNull()
+    await render(DIAGRAM_SOURCE)
+    expect(container.querySelector('svg')!.getAttribute('class')).toBeNull()
+
+    const testsPill = Array.from(container.querySelectorAll<HTMLButtonElement>('.entity-diagram-pill')).find(b => b.textContent === 'tests')!
+    await act(async () => { testsPill.click() })
+    expect(container.querySelector('svg')!.getAttribute('class')).toBe('has-active')
+    await render('```mermaid\nerDiagram\n    tests {\n        TEXT id PK\n    }\n```')
+    expect(container.querySelector('[role="group"]')).toBeNull()
+    expect(container.querySelector('svg')!.getAttribute('class')).toBeNull()
+  })
+
   it('keeps other Mermaid diagrams as copyable source', async () => {
     await render('```mermaid\nflowchart LR\n  a --> b\n```')
     expect(container.querySelector('figure.entity-diagram')).toBeNull()
@@ -141,10 +178,27 @@ describe('EntityDiagram in Markdown', () => {
     expect(container.querySelector('h4 a')).toBeNull()
   })
 
+  it('restores the selected relationship highlight when a focused link disappears', async () => {
+    const codeHref = (name: string) => name === 'tests' ? '#/settings?setting=database&resourceId=tests' : undefined
+    await act(async () => root.render(<MarkdownRenderer source={DIAGRAM_SOURCE} codeHref={codeHref} />))
+    await act(async () => { await import('./MermaidErDiagram') })
+    const archivePill = Array.from(container.querySelectorAll<HTMLButtonElement>('.entity-diagram-pill'))
+      .find(button => button.textContent === 'run_archives')!
+    await act(async () => { archivePill.click() })
+    const link = container.querySelector('a.entity-diagram-link')!
+    await act(async () => link.dispatchEvent(new FocusEvent('focusin', { bubbles: true })))
+    const activeName = () => container.querySelector('.entity-diagram-node.is-active .entity-diagram-name')?.textContent
+    expect(activeName()).toBe('tests')
+
+    await act(async () => root.render(<MarkdownRenderer source={DIAGRAM_SOURCE} />))
+    expect(activeName()).toBe('run_archives')
+    await act(async () => root.render(<MarkdownRenderer source={DIAGRAM_SOURCE} codeHref={codeHref} />))
+    expect(activeName()).toBe('run_archives')
+  })
+
   it('draws no links without codeHref', async () => {
     await render(`${DIAGRAM_SOURCE}\n\nSee \`tests\`.`)
     expect(container.querySelector('figure.entity-diagram svg')!.getAttribute('role')).toBe('img')
     expect(container.querySelectorAll('a').length).toBe(0)
   })
 })
-

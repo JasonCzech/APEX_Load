@@ -24,6 +24,7 @@ import {
   type Web2SelectorCandidate,
 } from './scriptEditorImportModel'
 import type { MigrationAssistantSuggestion } from './scriptAuthoringAssist'
+import { formatScriptJsonCached } from './scriptEditorJsonModel'
 import { formatReplayTime } from './scriptEditorUtils'
 import { useEditorDialogRef } from './useEditorDialogRef'
 import type { useScriptImportReviewController } from './useScriptImportReviewController'
@@ -98,13 +99,18 @@ export function DraftJSONReview({
 }: {
   reviewBaselineScript: ScriptDefinition | null
   script: ScriptDefinition
-  jsonTextLength: number
+  jsonTextLength?: number
 }) {
   const [expanded, setExpanded] = useState(false)
   const previews = useMemo(() => {
-    if (!expanded || jsonTextLength > IMPORT_JSON_PREVIEW_MAX_CHARS) return null
+    if (!expanded) return null
+    const effectiveLength = jsonTextLength ?? formatScriptJsonCached(script).length
+    if (effectiveLength > IMPORT_JSON_PREVIEW_MAX_CHARS) return null
+    const baselineTooLarge = Boolean(
+      reviewBaselineScript && formatScriptJsonCached(reviewBaselineScript).length > IMPORT_JSON_PREVIEW_MAX_CHARS,
+    )
     return {
-      baseline: JSON.stringify(reviewBaselineScript, null, 2),
+      baseline: baselineTooLarge ? null : JSON.stringify(reviewBaselineScript, null, 2),
       current: JSON.stringify(script, null, 2),
     }
   }, [expanded, jsonTextLength, reviewBaselineScript, script])
@@ -114,7 +120,7 @@ export function DraftJSONReview({
       <summary>Review baseline vs current JSON</summary>
       {expanded && (
         <div className="utility-json-grid">
-          <div><strong>Review Baseline</strong>{previews ? <pre>{previews.baseline}</pre> : <div className="utility-empty-state">Script too large to preview inline.</div>}</div>
+          <div><strong>Review Baseline</strong>{previews?.baseline != null ? <pre>{previews.baseline}</pre> : <div className="utility-empty-state">Script too large to preview inline.</div>}</div>
           <div><strong>Current Draft</strong>{previews ? <pre>{previews.current}</pre> : <div className="utility-empty-state">Script too large to preview inline.</div>}</div>
         </div>
       )}
@@ -131,11 +137,11 @@ function MetadataJsonDialog({ metadata, onClose }: { metadata: ScriptImportMetad
         className="editor-dialog metadata-json-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Imported Metadata JSON"
+        aria-label="Imported metadata JSON"
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Imported Metadata JSON</h3>
+            <h2 className="panel-title">Imported metadata JSON</h2>
             <p className="editor-dialog-subtitle">
               Read-only view of the preserved import metadata. Opened on demand to keep the editor fast on large imports.
             </p>
@@ -170,7 +176,7 @@ function ImportedParameterMappingsDialog({
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Parameter File Mappings</h3>
+            <h2 className="panel-title">Parameter File Mappings</h2>
             <p className="editor-dialog-subtitle">
               Review the preserved source parameter definitions without shrinking the source and DSL mapping workspace.
             </p>
@@ -317,7 +323,7 @@ export function ImportedMetadataUtilityPanel({
       {controller.importedParameterFileMappings.length > 0 && (
         <div className="utility-card">
           <div className="utility-card-header">
-            <strong>Parameter Files</strong>
+            <strong>Parameter files</strong>
             <span>{controller.importedParameterFileMappings.length}</span>
           </div>
           <ul className="utility-list">
@@ -407,7 +413,7 @@ export function ObjectDescriptorReviewDocument({
     <section className="center-document config-panel center-document-object" style={{ padding: 0 }} aria-label="Object Descriptors">
       <div className="center-document-header">
         <div>
-          <h3 className="panel-title">Object Descriptors</h3>
+          <h2 className="panel-title">Object Descriptors</h2>
           <p>Review imported TruClient object IDs, current selectors, and extracted fallback candidates.</p>
         </div>
       </div>
@@ -469,8 +475,10 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
   if (!importSummary.runtimeSettingReadiness && importSummary.runtimeSettingsParity.length === 0) return null
   const blockingCount = importSummary.runtimeSettingReadiness?.blocking_settings.length || 0
   return (
-    <details className="imported-runtime-parity" open={blockingCount > 0 ? undefined : false}>
-      <summary>
+    <div className="imported-runtime-parity-shell">
+      <h2 className="sr-only">Imported runtime settings</h2>
+      <h3 className="sr-only">Parity details</h3>
+      <div className="imported-runtime-parity-bar">
         <span>
           Imported runtime settings{importSummary.runtimeSettingReadiness ? ` · ${controller.runtimeSettingReadinessSummary}` : ''}
         </span>
@@ -478,16 +486,16 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
           <button
             type="button"
             className="btn btn-sm btn-ghost"
-            onClick={event => {
-              event.preventDefault()
-              event.stopPropagation()
-              onOpenSourceMapping()
-            }}
+            onClick={onOpenSourceMapping}
           >
             Review in Source Mapping →
           </button>
         )}
-      </summary>
+      </div>
+      <details className="imported-runtime-parity" open={blockingCount > 0 ? undefined : false}>
+        <summary>
+          View migration readiness &amp; parity details ({importSummary.runtimeSettingsParity.length})
+        </summary>
       {importSummary.runtimeSettingReadiness && (
         <div className="import-correlation-section">
           <h4>Migration Readiness</h4>
@@ -523,7 +531,8 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
           </div>
         </div>
       )}
-    </details>
+      </details>
+    </div>
   )
 }
 
@@ -561,6 +570,8 @@ export function SourceMappingReviewDocument({
   return (
     <section id="imported-metadata-section" className="center-document import-metadata-panel config-panel imported-metadata-section open" aria-label="Source Mapping">
       <div className="import-metadata-body">
+        <h2 className="sr-only">Source Mapping</h2>
+        <h3 className="sr-only">{activeView === 'runtime-archive' ? 'Runtime archive' : 'Action and correlation mapping'}</h3>
         {hasRuntimeArchive && (
           <div className="import-metadata-view-switcher">
             <div className="ux-segmented-control" role="group" aria-label="Source Mapping view">
@@ -623,7 +634,7 @@ export function SourceMappingReviewDocument({
               <div className="import-metadata-card"><span>Replay Session</span><strong>{trueClientPromotionReview.replayEvidence.sessionId || trueClientPromotionReview.replayEvidence.status}</strong><small>{trueClientPromotionReview.replayEvidence.completedAt ? `Completed ${formatReplayTime(trueClientPromotionReview.replayEvidence.completedAt)}` : 'No completed timestamp'}</small></div>
               <div className="import-metadata-card"><span>Artifacts</span><strong>{trueClientPromotionReview.replayEvidence.screenshots} / {trueClientPromotionReview.replayEvidence.domHtmlCaptures}</strong><small>screenshots / DOM or HTML captures</small></div>
               <div className="import-metadata-card"><span>Console & Network</span><strong>{trueClientPromotionReview.replayEvidence.consoleEntries} / {trueClientPromotionReview.replayEvidence.networkEntries}</strong><small>console entries / network entries</small></div>
-              <div className="import-metadata-card"><span>Review Actions</span><strong>{trueClientPromotionReview.gates.reviewRequiredActions}</strong><small>{trueClientPromotionReview.gates.javascriptReviewActions} JavaScript-gated action{trueClientPromotionReview.gates.javascriptReviewActions === 1 ? '' : 's'}</small></div>
+              <div className="import-metadata-card"><span>Review actions</span><strong>{trueClientPromotionReview.gates.reviewRequiredActions}</strong><small>{trueClientPromotionReview.gates.javascriptReviewActions} JavaScript-gated action{trueClientPromotionReview.gates.javascriptReviewActions === 1 ? '' : 's'}</small></div>
               <div className="import-metadata-card"><span>Selector Fallbacks</span><strong>{trueClientPromotionReview.gates.selectorFallbackCandidates}</strong><small>{trueClientPromotionReview.compatibility.selectorConfidencePct ? `${trueClientPromotionReview.compatibility.selectorConfidencePct}% selector confidence` : 'No selector score recorded'}</small></div>
               <div className="import-metadata-card"><span>Frame / Window</span><strong>{trueClientPromotionReview.compatibility.frameWindowBlockers}</strong><small>{trueClientPromotionReview.compatibility.replayStatus || 'Replay status not recorded'}</small></div>
             </div>
@@ -631,7 +642,7 @@ export function SourceMappingReviewDocument({
               <div className="import-correlation-list">
                 {(showAllTrueClientWarnings ? trueClientPromotionReview.gates.importWarnings : trueClientPromotionReview.gates.importWarnings.slice(0, 4)).map((warning, index) => <div key={`trueclient-import-warning-${index}`} className="import-correlation-card"><strong>Import Warning</strong><span>{warning}</span></div>)}
                 {(showAllTrueClientWarnings ? trueClientPromotionReview.gates.replayWarnings : trueClientPromotionReview.gates.replayWarnings.slice(0, 4)).map((warning, index) => <div key={`trueclient-replay-warning-${index}`} className="import-correlation-card"><strong>Replay Warning</strong><span>{warning}</span></div>)}
-                {trueClientPromotionReview.nextActions.map((action, index) => <div key={`trueclient-next-action-${index}`} className="import-correlation-card"><strong>Next Action</strong><span>{action}</span></div>)}
+                {trueClientPromotionReview.nextActions.map((action, index) => <div key={`trueclient-next-action-${index}`} className="import-correlation-card"><strong>Next action</strong><span>{action}</span></div>)}
                 {(trueClientPromotionReview.gates.importWarnings.length > 4 || trueClientPromotionReview.gates.replayWarnings.length > 4) && (
                   <button
                     type="button"
@@ -712,7 +723,7 @@ export function ImportReviewCommitPanel({
   assistantChangeLog: AssistantChangeLogItem[]
   controller: ImportReviewController
   editorHistoryPastCount: number
-  jsonTextLength: number
+  jsonTextLength?: number
   migrationSuggestions: MigrationAssistantSuggestion[]
   onApplyMigrationSuggestion: (suggestion: MigrationAssistantSuggestion) => void
   onSelectAction: (actionIndex: number) => void
@@ -819,3 +830,5 @@ export function ImportReviewCommitPanel({
     </>
   )
 }
+
+export { default as ScriptBlockerRepairPanel } from './ScriptBlockerRepairPanel'

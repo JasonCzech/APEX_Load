@@ -61,6 +61,12 @@ var appSettingsVisiblePrefixes = []string{
 // redactedColumns are redacted although their names look harmless: the value
 // holds ciphertext, sealed payloads or embedded credentials.
 var redactedColumns = map[ColumnRef]bool{
+	{"entra_login_attempts", "state_hash"}:        true,
+	{"entra_login_attempts", "browser_hash"}:      true,
+	{"entra_login_attempts", "nonce"}:             true,
+	{"entra_login_attempts", "verifier"}:          true,
+	{"entra_sessions", "token_hash"}:              true,
+	{"user_directory_memberships", "external_id"}: true,
 	// A run's continuity checkpoint carries the run's pinned secret
 	// ciphertext and its wrapped supervision token.
 	{"tests", "continuity_checkpoint_json"}: true,
@@ -77,6 +83,8 @@ var redactedColumns = map[ColumnRef]bool{
 	{"script_recordings", "correlation_observations_json"}: true,
 	// The scheduler fence a preparation is guarded by; the API never shows it.
 	{"preparations", "owner_fence"}: true,
+	// Keyed HMAC of the raw support-request payload used only for internal idempotency matching.
+	{"admin_support_requests", "idempotency_request_hash"}: true,
 }
 
 // RedactedColumns lists the columns redacted by name in redactedColumns, for
