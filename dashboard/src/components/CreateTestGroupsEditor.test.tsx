@@ -450,7 +450,7 @@ describe('CreateTestGroupsEditor', () => {
       expect(summarySource('VUser log level')).toBe('Group override')
       // The test-wide row is the layer below the group: its values read as the test's.
       expect(summarySource('Think time')).toBe('Test override')
-      await click(dialog()!, 'Reset VUser log level to inherited')
+      await click(dialog()!, 'Reset to inherited (VUser log level)')
       expect(summarySource('VUser log level')).toBe('Script value')
       expect(onUpdateGroup).not.toHaveBeenCalled()
       await click(dialog()!, 'Apply to group')
@@ -508,7 +508,7 @@ describe('CreateTestGroupsEditor', () => {
       })
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset Pacing to inherited')
+      await click(dialog()!, 'Reset to inherited (Pacing)')
       await click(dialog()!, 'Cancel')
       expect(confirm).toHaveBeenCalledTimes(1)
       await click(container, 'Runtime settings for Buyers')
@@ -543,7 +543,7 @@ describe('CreateTestGroupsEditor', () => {
       expect(dialog()).toBeNull()
 
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset Pacing to inherited')
+      await click(dialog()!, 'Reset to inherited (Pacing)')
       await pressEscape()
       await act(async () => { (document.querySelector('.create-test-group-runtime-overlay') as HTMLElement).click() })
       await flushAll()
@@ -572,7 +572,7 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset HTTP transport to inherited')
+      await click(dialog()!, 'Reset to inherited (HTTP transport)')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       // The row still runs 4 iterations, so the card shows 4 rather than the script default.
@@ -597,7 +597,7 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset Iterations per VUser to inherited')
+      await click(dialog()!, 'Reset to inherited (Iterations per VUser)')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       expect(patch.iterations).toBeUndefined()
@@ -622,7 +622,7 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset Iterations per VUser to inherited')
+      await click(dialog()!, 'Reset to inherited (Iterations per VUser)')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       expect(patch.runtimeSettings.override_fields).toEqual(['run_logic.auto_transactions'])
@@ -671,6 +671,26 @@ describe('CreateTestGroupsEditor', () => {
       await openPacingTab()
       expect(dialog()!.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
     })
+  })
+
+  it('labels group remove icon buttons by group name for assistive technology', async () => {
+    await act(async () => {
+      root.render(
+        <CreateTestGroupsEditor
+          scenarioMode="vuser_driven"
+          groups={[draftGroup({ name: 'Buyers' }), draftGroup({ name: '' })]}
+          scripts={scripts}
+          onAddGroup={vi.fn()}
+          onUpdateGroup={vi.fn()}
+          onRemoveGroup={vi.fn()}
+        />,
+      )
+    })
+    const removeButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.btn-remove'))
+    expect(removeButtons.map(button => button.getAttribute('aria-label'))).toEqual([
+      'Remove Buyers',
+      'Remove group 2',
+    ])
   })
 })
 

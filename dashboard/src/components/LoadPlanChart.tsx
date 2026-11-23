@@ -130,7 +130,7 @@ export default function LoadPlanChart({ points, totalSeconds, groups, showVUsers
       <div className="load-plan-chart-plot" role="img" aria-label={summary}>
         <ResponsiveContainer width="100%" height={height}>
           <ComposedChart data={rows} margin={{ top: 8, right: tps.length && showVUsers ? 4 : 12, left: 0, bottom: compact ? 0 : 12 }} accessibilityLayer={false}>
-            <CartesianGrid stroke="var(--chart-grid, var(--border))" strokeDasharray="3 3" vertical={false} />
+            <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
             <XAxis
               dataKey="second"
               type="number"

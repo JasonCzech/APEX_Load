@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GroupRuntimeSettingsDialog from './GroupRuntimeSettingsDialog'
-import { findInRuntimeGroups, runtimeLabelVariants, runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
+import { findInRuntimeGroups, openRuntimeView, runtimeLabelVariants, runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import {
   changedRuntimeFieldKeys,
   effectiveRuntimeFieldValue,
@@ -167,7 +167,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     const callback = Array.from(dialog.querySelectorAll('label')).find(label => label.textContent?.includes('Callback dispatch interval (ms)'))!.querySelector('input')!
     expect(callback.placeholder).toBe('Inherit (0)')
     if (operation === 'explicit clear') {
-      const clear = dialog.querySelector<HTMLButtonElement>('button[aria-label="Reset WebSocket to inherited"]')!
+      const clear = dialog.querySelector<HTMLButtonElement>('button[aria-label="Reset to inherited (WebSocket)"]')!
       expect(clear).not.toBeNull()
       await act(async () => clear.click())
     } else {
@@ -200,7 +200,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="clear-run" groupName="HTTP" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const clear = dialog.querySelector('button[aria-label="Reset VUser log level to inherited"]') as HTMLButtonElement
+    const clear = dialog.querySelector('button[aria-label="Reset to inherited (VUser log level)"]') as HTMLButtonElement
     expect(clear).not.toBeNull()
     await act(async () => clear.click())
     const save = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run'))!
@@ -324,7 +324,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="env-row-run" groupName="G" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    await act(async () => (dialog.querySelector('button[aria-label="Reset Pacing to inherited"]') as HTMLButtonElement).click())
+    await act(async () => (dialog.querySelector('button[aria-label="Reset to inherited (Pacing)"]') as HTMLButtonElement).click())
     await clickSave(dialog)
     expect(patchBody?.fields).toEqual(['pacing'])
     expect(patchBody?.runtime_settings.env).toBeUndefined()
@@ -338,7 +338,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="mixed-run" groupName="Orders" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    await act(async () => (dialog.querySelector('button[aria-label="Reset Pacing to inherited"]') as HTMLButtonElement).click())
+    await act(async () => (dialog.querySelector('button[aria-label="Reset to inherited (Pacing)"]') as HTMLButtonElement).click())
     await openTab(dialog, 'Kafka')
     await typeInto(labeledInput(dialog, 'Client ID')!, 'orders-client')
     await clickSave(dialog)
@@ -468,7 +468,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await act(async () => root.render(<GroupRuntimeSettingsDialog testId="soap-run" groupName="SOAP" onClose={() => {}} onSaved={() => {}} />))
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    await act(async () => (dialog.querySelector('button[aria-label="Reset Pacing to inherited"]') as HTMLButtonElement).click())
+    await act(async () => (dialog.querySelector('button[aria-label="Reset to inherited (Pacing)"]') as HTMLButtonElement).click())
     await act(async () => Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run'))!.click())
     await flush()
     expect(patchBody?.fields).toEqual(['pacing'])
@@ -526,7 +526,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     const kafka = { topic: 'v1-topic', sasl_password: '[REDACTED]' }
     const grpc = { metadata: { authorization: '[REDACTED]', 'x-trace': '1' } }
     const { dialog, sent } = await mountQueuedProtocolRun('kafka', { pacing: { type: 'fixed_delay', delay_ms: 500 }, kafka, grpc } as RuntimeSettingsOverride & RuntimeOverrideFieldsExtension)
-    await act(async () => (dialog.querySelector('button[aria-label="Reset Pacing to inherited"]') as HTMLButtonElement).click())
+    await act(async () => (dialog.querySelector('button[aria-label="Reset to inherited (Pacing)"]') as HTMLButtonElement).click())
     await saveToRun(dialog)
     expect(sent.body?.fields).toEqual(['pacing'])
     expect(sent.body?.runtime_settings.kafka).toEqual(kafka)
@@ -1271,5 +1271,173 @@ describe('GroupRuntimeSettingsDialog', () => {
       overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps monotone h2 -> h3 -> h4 headings without skipping h4 on single-panel Errors & logging', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) {
+        return jsonResponse({
+          test_id: 'run-headings',
+          group: 'Buyers',
+          group_index: 0,
+          script_id: 'script-http',
+          protocol: 'http',
+          status: 'QUEUED',
+          editable: true,
+          revision: 'sha256:headings',
+          editable_fields: ['log.level'],
+          effective_settings: {},
+        })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    }))
+
+    await act(async () => {
+      root.render(
+        <GroupRuntimeSettingsDialog testId="run-headings" groupName="Buyers" onClose={() => {}} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const dialog = document.body.querySelector<HTMLElement>('.group-run-settings-dialog')!
+    await openTab(dialog, 'Error Handling')
+
+    const headings = Array.from(dialog.querySelectorAll<HTMLHeadingElement>('h2, h3, h4, h5, h6'))
+      .map(el => Number(el.tagName.slice(1)))
+    expect(headings).toEqual([2, 3, 4])
+  })
+
+  it('keeps monotone h2 -> h3 -> h4 headings without skipping h4 on single-panel Java VUser groups', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) {
+        return jsonResponse({
+          test_id: 'run-java-headings',
+          group: 'JavaWorkers',
+          group_index: 0,
+          script_id: 'script-java',
+          protocol: 'java_vuser',
+          status: 'QUEUED',
+          editable: true,
+          revision: 'sha256:java-headings',
+          editable_fields: [],
+          effective_settings: {},
+        })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    }))
+
+    await act(async () => {
+      root.render(
+        <GroupRuntimeSettingsDialog testId="run-java-headings" groupName="JavaWorkers" onClose={() => {}} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const dialog = document.body.querySelector<HTMLElement>('.group-run-settings-dialog')!
+    const assertMonotoneHeadings = () => {
+      const headings = Array.from(dialog.querySelectorAll<HTMLHeadingElement>('h2, h3, h4, h5, h6'))
+        .map(el => Number(el.tagName.slice(1)))
+      expect(headings.length).toBeGreaterThan(2)
+      expect(headings[0]).toBe(2)
+      for (let i = 1; i < headings.length; i += 1) {
+        expect(headings[i]).toBeLessThanOrEqual(headings[i - 1] + 1)
+      }
+      expect(headings).not.toContain(5)
+    }
+
+    openRuntimeView(dialog, 'transport_connections')
+    await flush()
+    assertMonotoneHeadings()
+
+    openRuntimeView(dialog, 'protocol_behavior_session')
+    await flush()
+    assertMonotoneHeadings()
+  })
+
+  it('nests WebHttpTab subsections as h5 under h4 Web HTTP/HTML compatibility inside GroupRuntimeSettingsDialog', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) {
+        return jsonResponse({
+          test_id: 'run-http-web-headings',
+          group: 'WebBuyers',
+          group_index: 0,
+          script_id: 'script-http',
+          protocol: 'http',
+          status: 'QUEUED',
+          editable: true,
+          revision: 'sha256:web-headings',
+          editable_fields: [],
+          effective_settings: {},
+        })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    }))
+
+    await act(async () => {
+      root.render(
+        <GroupRuntimeSettingsDialog testId="run-http-web-headings" groupName="WebBuyers" onClose={() => {}} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const dialog = document.body.querySelector<HTMLElement>('.group-run-settings-dialog')!
+    openRuntimeView(dialog, 'protocol_behavior_session')
+    await flush()
+
+    const webPanel = dialog.querySelector('[data-override-panel="web_http"]')!
+    expect(webPanel.querySelector(':scope > h4')?.textContent).toBe('Web HTTP/HTML compatibility')
+    expect(Array.from(webPanel.querySelectorAll('h5')).map(h => h.textContent)).toContain('Download filters')
+    expect(webPanel.querySelectorAll('.scenario-assignment-header h4')).toHaveLength(0)
+  })
+
+  it('nests Browser (Playwright) catalog subgroups as h5 under h4 inside GroupRuntimeSettingsDialog', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) {
+        return jsonResponse({
+          test_id: 'run-browser-headings',
+          group: 'BrowserBuyers',
+          group_index: 0,
+          script_id: 'script-browser',
+          protocol: 'browser',
+          status: 'QUEUED',
+          editable: true,
+          revision: 'sha256:browser-headings',
+          editable_fields: [],
+          effective_settings: {},
+        })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    }))
+
+    await act(async () => {
+      root.render(
+        <GroupRuntimeSettingsDialog testId="run-browser-headings" groupName="BrowserBuyers" onClose={() => {}} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const dialog = document.body.querySelector<HTMLElement>('.group-run-settings-dialog')!
+    openRuntimeView(dialog, 'target_identity')
+    await flush()
+
+    const browserPanel = dialog.querySelector('[data-override-panel="browser"]')!
+    expect(browserPanel.querySelector('h4')?.textContent).toContain('Browser (Playwright)')
+    expect(Array.from(browserPanel.querySelectorAll('h5')).map(h => h.textContent)).toContain('Browser identity')
+    expect(browserPanel.querySelectorAll('.runtime-protocol-override-subheading').length).toBeGreaterThan(0)
+    expect(Array.from(browserPanel.querySelectorAll('.runtime-protocol-override-subheading')).every(h => h.tagName === 'H5')).toBe(true)
+
+    openRuntimeView(dialog, 'errors_logging_diagnostics')
+    await flush()
+    const diagnosticsBrowserPanel = dialog.querySelector('[data-override-panel="browser"]')!
+    expect(diagnosticsBrowserPanel.querySelector('h4')?.textContent).toContain('Browser (Playwright)')
+    expect(Array.from(diagnosticsBrowserPanel.querySelectorAll('.runtime-protocol-override-subheading')).every(h => h.tagName === 'H5')).toBe(true)
   })
 })

@@ -13,6 +13,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import ImportDropzone from './ImportDropzone'
 import { describeWorking } from './dropIngestFeedback'
 import TimezoneSelect from './ux/TimezoneSelect'
+import { handleRadioKey } from './tabKeyboard'
 import type { ScenarioUpsertPayload } from './scenarioPayloadUtils'
 import { formatTrafficProfileAxisTime, inferTimestampMode, trafficProfileTargetAt } from './trafficProfilePreviewModel'
 
@@ -226,18 +227,18 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
     <fieldset disabled={busy} className="traffic-profile-panel csv-driven-panel">
       <div className="stepped-ramp-heading">
         <span>Guided worksheet</span>
-        <h3>CSV Driven Setup</h3>
+        <h4>CSV Driven Setup</h4>
         <p>Upload an authored schedule and replay every row as an exact target boundary.</p>
       </div>
 
       <section className="stepped-ramp-section" aria-labelledby="csv-mode-title">
         <div className="stepped-ramp-number">1</div>
         <div className="stepped-ramp-section-body">
-          <h4 id="csv-mode-title">Choose the runtime target</h4>
+          <h5 id="csv-mode-title">Choose the runtime target</h5>
           <p>This choice controls how CSV values are validated and which capacity inputs are required.</p>
-          <div className="stepped-ramp-scope" role="radiogroup" aria-label="CSV runtime target">
-            <button type="button" role="radio" aria-checked={mode === 'vuser_driven'} className={mode === 'vuser_driven' ? 'active' : ''} onClick={() => { setMode('vuser_driven'); setDerived(null) }}><strong>VUser Driven</strong><span>Rows contain whole VUser targets</span></button>
-            <button type="button" role="radio" aria-checked={mode === 'goal_oriented'} className={mode === 'goal_oriented' ? 'active' : ''} onClick={() => { setMode('goal_oriented'); setDerived(null) }}><strong>Goal Driven</strong><span>Rows contain TPS targets</span></button>
+          <div className="stepped-ramp-scope" role="radiogroup" tabIndex={-1} aria-label="CSV runtime target" onKeyDown={handleRadioKey}>
+            <button type="button" role="radio" aria-checked={mode === 'vuser_driven'} tabIndex={mode === 'vuser_driven' ? 0 : -1} className={mode === 'vuser_driven' ? 'active' : ''} onClick={() => { setMode('vuser_driven'); setDerived(null) }}><strong>VUser Driven</strong><span>Rows contain whole VUser targets</span></button>
+            <button type="button" role="radio" aria-checked={mode === 'goal_oriented'} tabIndex={mode === 'goal_oriented' ? 0 : -1} className={mode === 'goal_oriented' ? 'active' : ''} onClick={() => { setMode('goal_oriented'); setDerived(null) }}><strong>Goal Driven</strong><span>Rows contain TPS targets</span></button>
           </div>
         </div>
       </section>
@@ -245,7 +246,7 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
       <section className="stepped-ramp-section" aria-labelledby="csv-upload-title">
         <div className="stepped-ramp-number">2</div>
         <div className="stepped-ramp-section-body">
-          <h4 id="csv-upload-title">Upload and describe the CSV</h4>
+          <h5 id="csv-upload-title">Upload and describe the CSV</h5>
           <p>Wide files use one target column per group. Long files use a series column plus one target column.</p>
           <p>Relative time requires a unit, such as <code>0s</code>, <code>60s</code> or <code>2m</code>; bare numbers are not elapsed seconds. Absolute time uses timestamps such as <code>2026-01-01T00:00:00Z</code>. Use increasing times and non-negative targets; VUser targets must be whole numbers.</p>
           <a className="btn btn-secondary" download="scenario-schedule.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent([
@@ -255,11 +256,11 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
           <ImportDropzone accept=".csv" file={file} onFile={next => { setFile(next); resetCandidate(); setTimestampColumn(''); setValueColumns([]); setSeriesColumn(''); setARTColumns([]) }} dropHint="Drop an exact workload schedule CSV" onError={setError} disabled={busy} workingLabel={fileWorkingLabel} />
           {file && !selectedSheet && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void analyze()}>{busy ? 'Inspecting…' : 'Inspect columns'}</button>}
           {selectedSheet && <>
-            <div className="stepped-ramp-choice" role="radiogroup" aria-label="CSV layout">
-              <button type="button" role="radio" aria-checked={layout === 'wide'} className={layout === 'wide' ? 'active' : ''} onClick={() => { setLayout('wide'); setSeriesColumn(''); invalidateColumnMapping() }}>Wide columns</button>
-              <button type="button" role="radio" aria-checked={layout === 'long'} className={layout === 'long' ? 'active' : ''} onClick={() => { setLayout('long'); setValueColumns(current => current.slice(0, 1)); invalidateColumnMapping() }}>Long rows</button>
+            <div className="stepped-ramp-choice" role="radiogroup" tabIndex={-1} aria-label="CSV layout" onKeyDown={handleRadioKey}>
+              <button type="button" role="radio" aria-checked={layout === 'wide'} tabIndex={layout === 'wide' ? 0 : -1} className={layout === 'wide' ? 'active' : ''} onClick={() => { setLayout('wide'); setSeriesColumn(''); invalidateColumnMapping() }}>Wide columns</button>
+              <button type="button" role="radio" aria-checked={layout === 'long'} tabIndex={layout === 'long' ? 0 : -1} className={layout === 'long' ? 'active' : ''} onClick={() => { setLayout('long'); setValueColumns(current => current.slice(0, 1)); invalidateColumnMapping() }}>Long rows</button>
             </div>
-            {!!selectedSheet.samples?.length && <details><summary>Preview uploaded rows</summary><div className="data-table"><table><thead><tr>{selectedSheet.columns.map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{selectedSheet.samples.slice(0, 5).map((row, index) => <tr key={index}>{row.map((value, col) => <td key={col}>{value}</td>)}</tr>)}</tbody></table></div></details>}
+            {!!selectedSheet.samples?.length && <details><summary>Preview uploaded rows</summary><div className="data-table" role="region" aria-label="Uploaded CSV preview" tabIndex={0}><table><thead><tr>{selectedSheet.columns.map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{selectedSheet.samples.slice(0, 5).map((row, index) => <tr key={index}>{row.map((value, col) => <td key={col}>{value}</td>)}</tr>)}</tbody></table></div></details>}
             <p>Suggested columns are editable. Confirm time values and target columns, then analyze the schedule.</p>
             <div className="settings-grid compact-grid">
               <label><span>Time column</span><select value={timestampColumn} onChange={event => { const next = event.target.value; setTimestampColumn(next); const inferred = inferTimestampMode(selectedSheet.samples, selectedSheet.columns, next); if (inferred) setTimestampMode(inferred); invalidateColumnMapping() }}><option value="">Select…</option>{selectedSheet.columns.map(column => <option key={column}>{column}</option>)}</select></label>
@@ -279,11 +280,11 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
       {analyzed && <section className="stepped-ramp-section" aria-labelledby="csv-map-title">
         <div className="stepped-ramp-number">3</div>
         <div className="stepped-ramp-section-body">
-          <h4 id="csv-map-title">Map groups and verify capacity</h4>
+          <h5 id="csv-map-title">Map groups and verify capacity</h5>
           <p>Every scenario group must receive exactly one CSV series.</p>
-          <div className="data-table"><table><thead><tr><th>CSV series</th><th>Rows</th><th>Cadence</th><th>Peak</th><th>Scenario group</th></tr></thead><tbody>{mappingRows.map(item => <tr key={item.series.key}><td>{item.series.name}</td><td>{item.stats.count}</td><td>{formatTrafficProfileAxisTime(item.stats.detected_bucket / 1e9)}</td><td>{item.stats.max}</td><td><select aria-label={`Map ${item.series.name}`} value={mappings[item.series.key] || ''} onChange={event => { setMappings(current => ({ ...current, [item.series.key]: event.target.value })); setDerived(null) }}><option value="">Ignore</option>{groupNames.map(group => <option key={group}>{group}</option>)}</select></td></tr>)}</tbody></table></div>
+          <div className="data-table" role="region" aria-label="CSV series to scenario group mapping" tabIndex={0}><table><thead><tr><th>CSV series</th><th>Rows</th><th>Cadence</th><th>Peak</th><th>Scenario group</th></tr></thead><tbody>{mappingRows.map(item => <tr key={item.series.key}><td>{item.series.name}</td><td>{item.stats.count}</td><td>{formatTrafficProfileAxisTime(item.stats.detected_bucket / 1e9)}</td><td>{item.stats.max}</td><td><select aria-label={`Map ${item.series.name}`} value={mappings[item.series.key] || ''} onChange={event => { setMappings(current => ({ ...current, [item.series.key]: event.target.value })); setDerived(null) }}><option value="">Ignore</option>{groupNames.map(group => <option key={group}>{group}</option>)}</select></td></tr>)}</tbody></table></div>
           {mode === 'goal_oriented' && <>
-            <div className="data-table"><table><thead><tr><th>Group</th><th>ART basis</th><th>ART value or series</th><th>Unit</th></tr></thead><tbody>{groupNames.map(group => {
+            <div className="data-table" role="region" aria-label="CSV ART configuration" tabIndex={0}><table><thead><tr><th>Group</th><th>ART basis</th><th>ART value or series</th><th>Unit</th></tr></thead><tbody>{groupNames.map(group => {
               const selection = art[group] || { basis: 'operator_peak', unit: 'milliseconds' as const }
               return <tr key={group}><td>{group}</td><td><select aria-label={`ART basis for ${group}`} value={selection.basis} onChange={event => setART(current => ({ ...current, [group]: { basis: event.target.value as ARTSelection['basis'], unit: selection.unit } }))}><option value="operator_peak">Estimated peak ART</option>{analysis?.art_series?.length ? <option value="source_series">CSV ART series</option> : null}</select></td><td>{selection.basis === 'source_series' ? <select aria-label={`ART series for ${group}`} value={selection.seriesKey || ''} onChange={event => setART(current => ({ ...current, [group]: { ...selection, seriesKey: event.target.value } }))}><option value="">Select…</option>{analysis?.art_series?.map(item => <option key={item.series.key} value={item.series.key}>{item.series.name}</option>)}</select> : <input aria-label={`Estimated peak ART for ${group}`} type="number" min={0.001} step="any" value={selection.value ?? ''} onChange={event => setART(current => ({ ...current, [group]: { ...selection, value: Number(event.target.value) } }))} />}</td><td><select aria-label={`ART unit for ${group}`} value={selection.unit} onChange={event => setART(current => ({ ...current, [group]: { ...selection, unit: event.target.value as ARTUnit } }))}><option value="milliseconds">Milliseconds</option><option value="seconds">Seconds</option></select></td></tr>
             })}</tbody></table></div>
@@ -300,7 +301,7 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
       {derived && derivedFingerprint === inputFingerprint && <section className="scenario-shape-guidance" role="status">
         <strong>{derived.traffic_profile.runtime_target === 'tps' ? 'Goal-driven TPS schedule' : 'VUser schedule'} · {derived.traffic_profile.target_duration}</strong>
         <p>{derived.traffic_profile.mappings.reduce((sum, mapping) => sum + mapping.points.length, 0).toLocaleString()} exact step boundaries across {derived.traffic_profile.mappings.length} group{derived.traffic_profile.mappings.length === 1 ? '' : 's'}.</p>
-        <div style={{ height: 280 }}><ResponsiveContainer width="100%" height="100%"><LineChart data={chart.rows}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="offset" type="number" domain={[0, chart.duration]} tickFormatter={value => formatTrafficProfileAxisTime(Number(value) / 1000)} /><YAxis /><Tooltip labelFormatter={value => `Elapsed ${formatTrafficProfileAxisTime(Number(value) / 1000)}`} /><Legend />{chart.keys.map((key, index) => <Line key={key} type="stepAfter" dataKey={key} name={derived.traffic_profile.mappings[index].group_name} stroke={colors[index % colors.length]} dot={false} isAnimationActive={false} />)}</LineChart></ResponsiveContainer></div>
+        <div style={{ height: 280 }} role="img" aria-label={`CSV-driven ${derived.traffic_profile.runtime_target === 'tps' ? 'TPS' : 'VUser'} schedule chart over ${derived.traffic_profile.target_duration}`}><ResponsiveContainer width="100%" height="100%"><LineChart data={chart.rows} accessibilityLayer={false}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="offset" type="number" domain={[0, chart.duration]} tickFormatter={value => formatTrafficProfileAxisTime(Number(value) / 1000)} /><YAxis /><Tooltip labelFormatter={value => `Elapsed ${formatTrafficProfileAxisTime(Number(value) / 1000)}`} /><Legend />{chart.keys.map((key, index) => <Line key={key} type="stepAfter" dataKey={key} name={derived.traffic_profile.mappings[index].group_name} stroke={colors[index % colors.length]} dot={false} isAnimationActive={false} />)}</LineChart></ResponsiveContainer></div>
         {derived.traffic_profile.sizing?.complete && <p><strong>Estimated peak capacity: {(derived.traffic_profile.sizing.estimated_peak_vusers ?? 0).toLocaleString()} VUsers.</strong> Suggested guardrails: {derived.traffic_profile.sizing.suggested_min_vusers}-{derived.traffic_profile.sizing.suggested_max_vusers} VUsers.</p>}
         {derived.warnings?.map(warning => <p key={warning} className="secondary">{warning}</p>)}
         <button type="button" className="btn btn-primary" disabled={busy || !scriptsReady || !mappingsReady || !artReady || !guardrailsReady} onClick={() => { if (derivedFingerprint === currentFingerprint.current) onApply(derived) }}>Apply CSV schedule</button>

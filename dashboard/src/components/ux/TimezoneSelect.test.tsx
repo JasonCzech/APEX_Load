@@ -28,13 +28,14 @@ describe('TimezoneSelect', () => {
 
   it('lists every zone with its offset while the field is edited, the current, viewer and common zones first', async () => {
     const now = new Date('2026-07-01T12:34:00Z')
-    await act(async () => root.render(<TimezoneSelect ariaLabel="Zone" value="America/Chicago" now={now} onChange={() => {}} />))
-    const input = container.querySelector<HTMLInputElement>('input[aria-label="Zone"]')!
-    expect(document.getElementById(input.getAttribute('list')!)).toBeNull()
+    await act(async () => root.render(<TimezoneSelect id="schedule-tz" ariaLabel="Zone" value="America/Chicago" now={now} onChange={() => {}} />))
+    const input = container.querySelector<HTMLInputElement>('input#schedule-tz[aria-label="Zone"]')!
+    expect(input.getAttribute('list')).toBeNull()
     await act(async () => input.focus())
     // The field empties so the whole list can be browsed; the zone stays as its placeholder.
     expect(input.value).toBe('')
     expect(input.placeholder).toBe('America/Chicago')
+    expect(input.getAttribute('list')).toBeTruthy()
     const options = Array.from(document.getElementById(input.getAttribute('list')!)!.querySelectorAll('option'))
     expect(options[0].value).toBe('America/Chicago')
     // A host running in UTC (CI) also marks UTC as the viewer's zone.
@@ -44,7 +45,7 @@ describe('TimezoneSelect', () => {
     expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toMatch(/^UTC-05:00 · 07:34 now/)
     await act(async () => input.blur())
     expect(input.value).toBe('America/Chicago')
-    expect(document.getElementById(input.getAttribute('list')!)).toBeNull()
+    expect(input.getAttribute('list')).toBeNull()
   })
 
   it('chooses only a real zone, and drops other text when left', async () => {

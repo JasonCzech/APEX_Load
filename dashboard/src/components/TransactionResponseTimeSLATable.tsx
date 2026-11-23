@@ -52,7 +52,7 @@ export default function TransactionResponseTimeSLATable({
         </div>
         <span>95% required</span>
       </div>
-      <div className="tx-table-scroll">
+      <div className="tx-table-scroll" role="region" aria-label={title} tabIndex={0}>
         <table className="tx-table">
           <thead><tr><th>Group</th><th>Transaction</th><th>Threshold</th><th>Eligible successes</th><th>Excluded errors</th><th>Missed</th><th>Missed %</th><th>Status</th></tr></thead>
           <tbody>
@@ -83,7 +83,7 @@ export default function TransactionResponseTimeSLATable({
                   <td>{row.excluded_error_count.toLocaleString()}</td>
                   <td>{row.missed_count.toLocaleString()}</td>
                   <td>{formatFixed(row.missed_pct, 2)}%</td>
-                  <td><span className={`transaction-sla-status transaction-sla-status-${row.status}`} aria-label={`SLA status: ${statusLabel(row.status)}`}>{statusLabel(row.status)}</span></td>
+                  <td><span className={`transaction-sla-status transaction-sla-status-${row.status}`}><span className="sr-only">SLA status: </span>{statusLabel(row.status)}</span></td>
                 </tr>
               )
             })}

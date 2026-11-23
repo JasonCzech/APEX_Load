@@ -24,7 +24,7 @@ export function RuntimeFieldProvenanceBadge({ provenance, label }: { provenance:
 
 export function ResetToInheritedButton({ fieldLabel, onReset }: { fieldLabel: string; onReset: () => void }) {
   return (
-    <button type="button" className="link-button runtime-override-reset" aria-label={`Reset ${fieldLabel} to inherited`} onClick={onReset}>
+    <button type="button" className="link-button runtime-override-reset" aria-label={`Reset to inherited (${fieldLabel})`} onClick={onReset}>
       Reset to inherited
     </button>
   )
@@ -198,12 +198,12 @@ function StoredValueActions({ value, restorable: restorableValue, noun, label, o
   return (
     <>
       {stored && (
-        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Clear stored ${label}`} onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Clear stored ${noun} (${label})`} onClick={() => onChange('')}>
           Clear stored {noun}
         </button>
       )}
       {restorable && (
-        <button type="button" className="link-button runtime-override-secret-restore" aria-label={`Restore stored ${label}`} onClick={() => onChange(REDACTED_SECRET)}>
+        <button type="button" className="link-button runtime-override-secret-restore" aria-label={`Restore stored ${noun} (${label})`} onClick={() => onChange(REDACTED_SECRET)}>
           Restore stored {noun}
         </button>
       )}
@@ -240,31 +240,33 @@ export function SecretOverrideInput({ label, ariaLabel, path, value, inheritsVal
           ? inheritedPlaceholder
           : 'Inherit (not set)'
   return (
-    <label>
-      <span>{label}</span>
-      <input
-        className="settings-input"
-        type={credentialShownAsText(value, referencesOnly) ? 'text' : 'password'}
-        autoComplete="off"
-        spellCheck={false}
-        aria-label={ariaLabel ?? label}
-        aria-invalid={issue ? true : undefined}
-        value={stored || cleared ? '' : value ?? ''}
-        placeholder={placeholder}
-        // Emptying a typed value returns to what was there before typing: the
-        // stored secret, the cleared state the user chose, or inherit.
-        onChange={event => onChange(emitFor(event.target.value))}
-      />
+    <div className="runtime-override-input-field">
+      <label>
+        <span>{label}</span>
+        <input
+          className="settings-input"
+          type={credentialShownAsText(value, referencesOnly) ? 'text' : 'password'}
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={ariaLabel ?? label}
+          aria-invalid={issue ? true : undefined}
+          value={stored || cleared ? '' : value ?? ''}
+          placeholder={placeholder}
+          // Emptying a typed value returns to what was there before typing: the
+          // stored secret, the cleared state the user chose, or inherit.
+          onChange={event => onChange(emitFor(event.target.value))}
+        />
+      </label>
       {issue && <span className="form-error" role="alert">{issue}</span>}
       {boundSecret && <span className="runtime-override-secret-reference">Uses project secret {boundSecret}</span>}
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override with no value (${label})`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}
       <StoredValueActions value={value} restorable={restorable} noun="secret" label={label} onChange={onChange} />
       {!referencesOnly && <RunSecretEvidenceHint value={value} />}
-    </label>
+    </div>
   )
 }
 
@@ -301,25 +303,27 @@ export function MaskedTextOverrideInput({ label, path, value, inheritPlaceholder
   const emitFor = useValueBeforeTyping(value, path)
   const restorable = useStoredValueRestorable(value, path)
   return (
-    <label>
-      <span>{label}</span>
-      <input
-        className="settings-input"
-        type="text"
-        autoComplete="off"
-        aria-label={label}
-        value={stored ? '' : value ?? ''}
-        placeholder={stored ? storedPlaceholder : value === '' ? 'Cleared' : inheritPlaceholder}
-        onChange={event => onChange(emitFor(event.target.value))}
-      />
+    <div className="runtime-override-input-field">
+      <label>
+        <span>{label}</span>
+        <input
+          className="settings-input"
+          type="text"
+          autoComplete="off"
+          aria-label={label}
+          value={stored ? '' : value ?? ''}
+          placeholder={stored ? storedPlaceholder : value === '' ? 'Cleared' : inheritPlaceholder}
+          onChange={event => onChange(emitFor(event.target.value))}
+        />
+      </label>
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override with no value (${label})`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}
       <StoredValueActions value={value} restorable={restorable} noun="value" label={label} onChange={onChange} />
       <RunSecretEvidenceHint value={value} sealsValue={sealsValue} />
-    </label>
+    </div>
   )
 }
 
@@ -357,15 +361,17 @@ export function ClearableTextOverrideInput({ label, path, value, inheritsValue, 
     onChange: (event: { target: { value: string } }) => onChange(emitFor(event.target.value)),
   }
   return (
-    <label>
-      <span>{label}</span>
-      {multiline ? <textarea rows={4} {...common} /> : <input {...common} />}
+    <div className="runtime-override-input-field">
+      <label>
+        <span>{label}</span>
+        {multiline ? <textarea rows={4} {...common} /> : <input {...common} />}
+      </label>
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override with no value (${label})`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}
-    </label>
+    </div>
   )
 }
 

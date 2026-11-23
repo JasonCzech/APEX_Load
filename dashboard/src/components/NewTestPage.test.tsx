@@ -644,7 +644,7 @@ describe('NewTestPage', () => {
     expect(container.textContent).toContain('No scenarios are available yet. Create the first reusable workload in the scenario builder.')
     expect(container.textContent).not.toContain('No scenarios match this search.')
     const runSetupStep = Array.from(container.querySelectorAll<HTMLElement>('.new-test-step'))
-      .find(step => step.querySelector('h3')?.textContent === 'Run setup')
+      .find(step => step.querySelector('h2')?.textContent === 'Run setup')
     const stepIndicator = runSetupStep?.querySelector('.new-test-step-index')
     expect(stepIndicator?.textContent).toBe('2')
     expect(stepIndicator?.classList.contains('complete')).toBe(false)
@@ -700,7 +700,7 @@ describe('NewTestPage', () => {
     // A scenario the user arrives with is chosen: the list folds away and
     // the scenario's card shows its groups.
     const card = container.querySelector('[aria-label="Selected scenario"]')
-    expect(card?.querySelector('h4')?.textContent).toContain('Builder Created Scenario')
+    expect(card?.querySelector('h3')?.textContent).toContain('Builder Created Scenario')
     expect(card?.textContent).toContain('Goal')
     expect(card?.querySelector('.new-test-script-table')?.textContent).toContain('Order API')
     expect(container.querySelector('.new-test-scenario-table')).toBeNull()
@@ -870,7 +870,7 @@ describe('NewTestPage', () => {
       .find(button => button.textContent?.includes('Discard changes'))
     await act(async () => discardButton?.click())
 
-    expect(container.querySelector('[aria-label="Selected scenario"] h4')?.textContent).toContain('Alternate Checkout')
+    expect(container.querySelector('[aria-label="Selected scenario"] h3')?.textContent).toContain('Alternate Checkout')
     expect(container.querySelector('.new-test-scenario-table')).toBeNull()
     expect(container.querySelector<HTMLInputElement>('[aria-labelledby="new-test-run-name-label"]')?.value).not.toBe('Dirty launch name')
   })
@@ -1105,7 +1105,7 @@ describe('NewTestPage', () => {
     // The form's submit sits at its end, after the fields it saves.
     expect(saveButton?.closest('.new-test-schedule-actions')).toBeTruthy()
     expect(saveButton?.closest('.new-test-schedule-fields')?.lastElementChild?.contains(saveButton!)).toBe(true)
-    const scheduleStepHeader = Array.from(container.querySelectorAll('.new-test-step-header')).find(header => header.querySelector('h3')?.textContent === 'Scenario schedule')
+    const scheduleStepHeader = Array.from(container.querySelectorAll('.new-test-step-header')).find(header => header.querySelector('h2')?.textContent === 'Scenario schedule')
     expect(scheduleStepHeader?.querySelector('button')).toBeNull()
     expect(container.textContent).not.toContain('Calendar Windows')
     expect(container.textContent).not.toContain('Missed Run Policy')
@@ -1514,7 +1514,7 @@ describe('NewTestPage', () => {
     expect(card?.querySelector('.new-test-script-table')?.textContent).toContain('Iterations')
     expect(card?.querySelector('.new-test-script-table')?.textContent).toContain('Log level')
     expect(container.querySelector('.new-test-scenario-table')).toBeNull()
-    expect(document.activeElement).toBe(card?.querySelector('h4'))
+    expect(document.activeElement).toBe(card?.querySelector('h3'))
 
     await act(async () => Array.from(card!.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Change scenario')?.click())
     const reopenedSearch = Array.from(container.querySelectorAll('input[type="search"]')).find(input => input.getAttribute('placeholder')?.includes('Find by scenario')) as HTMLInputElement
@@ -1570,7 +1570,7 @@ describe('NewTestPage', () => {
 
     await flushPromises()
 
-    const headers = Array.from(container.querySelectorAll('.new-test-step-header h3'))
+    const headers = Array.from(container.querySelectorAll('.new-test-step-header h2'))
     const scenarioHeader = headers.find(element => element.textContent === 'Scenario')
     const setupHeader = headers.find(element => element.textContent === 'Run setup')
     const defaultsHeader = headers.find(element => element.textContent === 'Global run settings')
@@ -2739,7 +2739,7 @@ describe('NewTestPage', () => {
       await flushPromises()
       const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
       expect(editor).toBeTruthy()
-      const clear = editor.querySelector('button[aria-label="Reset HTTP transport to inherited"]') as HTMLButtonElement
+      const clear = editor.querySelector('button[aria-label="Reset to inherited (HTTP transport)"]') as HTMLButtonElement
       expect(clear).toBeTruthy()
       await act(async () => { clear.click() })
       const apply = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Apply for this run')
@@ -2840,13 +2840,13 @@ describe('NewTestPage', () => {
       expect(document.querySelector('[data-testid="run-group-runtime-editor"]')).toBeNull()
 
       editor = await openEditor()
-      await act(async () => { (editor.querySelector('button[aria-label="Reset HTTP transport to inherited"]') as HTMLButtonElement).click() })
+      await act(async () => { (editor.querySelector('button[aria-label="Reset to inherited (HTTP transport)"]') as HTMLButtonElement).click() })
       await pressEscape()
       await act(async () => { (editor.parentElement as HTMLElement).click() })
       await flushPromises()
       expect(confirm).toHaveBeenCalledTimes(2)
       expect(document.querySelector('[data-testid="run-group-runtime-editor"]')).not.toBeNull()
-      expect(editor.querySelector('button[aria-label="Reset HTTP transport to inherited"]')).toBeNull()
+      expect(editor.querySelector('button[aria-label="Reset to inherited (HTTP transport)"]')).toBeNull()
       confirm.mockRestore()
     })
 
@@ -2899,7 +2899,7 @@ describe('NewTestPage', () => {
       await act(async () => { (modal.querySelector('[data-testid="run-group-open-full-runtime"]') as HTMLButtonElement).click() })
       await flushPromises()
       const editor = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
-      await act(async () => { (editor.querySelector('button[aria-label="Reset HTTP transport to inherited"]') as HTMLButtonElement).click() })
+      await act(async () => { (editor.querySelector('button[aria-label="Reset to inherited (HTTP transport)"]') as HTMLButtonElement).click() })
       const apply = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Apply for this run')
       await act(async () => { apply?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
       const close = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Close')
@@ -4403,7 +4403,7 @@ describe('NewTestPage', () => {
     expect(container.textContent).toContain('America/New_York')
     expect(container.textContent).toContain('Current UTC: 12:34 UTC')
     // The zone picker lists each zone with its current offset and time.
-    const timezoneInput = container.querySelector<HTMLInputElement>('[aria-labelledby="schedule-timezone-label"]')!
+    const timezoneInput = container.querySelector<HTMLInputElement>('#schedule-timezone-input')!
     await act(async () => timezoneInput.focus())
     const zoneOptions = Array.from(document.getElementById(timezoneInput.getAttribute('list') || '')?.querySelectorAll('option') || [])
     expect(zoneOptions.find(option => option.value === 'UTC')?.label).toMatch(/^UTC\+00:00 · 12:34 now/)
@@ -5349,7 +5349,11 @@ describe('NewTestPage', () => {
 
     expect(container.querySelector('[aria-labelledby="schedule-scenario-label"]')).toBeInstanceOf(HTMLSelectElement)
     expect(container.querySelector('[aria-labelledby="schedule-name-label"]')).toBeInstanceOf(HTMLInputElement)
-    expect(container.querySelector('[aria-labelledby="schedule-timezone-label"]')?.getAttribute('list')).toBeTruthy()
+    const scheduleTimezone = container.querySelector<HTMLInputElement>('#schedule-timezone-input')!
+    expect(scheduleTimezone).toBeInstanceOf(HTMLInputElement)
+    expect(scheduleTimezone.getAttribute('list')).toBeNull()
+    await act(async () => { scheduleTimezone.focus() })
+    expect(scheduleTimezone.getAttribute('list')).toBeTruthy()
     expect(container.querySelector('[aria-labelledby="schedule-release-label"]')).toBeInstanceOf(HTMLSelectElement)
 
     const addWindowButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === '+ Add window')
@@ -5534,6 +5538,12 @@ describe('NewTestPage', () => {
     expect(review.tagName).toBe('DETAILS')
     expect((review as HTMLDetailsElement).open).toBe(false)
     expect(review.querySelector('summary')?.textContent).toBe('Run readiness1 script · no response-time SLA · no data bindings')
+    expect(Array.from(review.querySelectorAll('h3')).map(heading => heading.textContent)).toEqual([
+      'Response-time acceptance',
+      'Data requirements',
+      'Monitoring',
+    ])
+    expect(review.querySelectorAll('h4, h5')).toHaveLength(0)
   })
 
   it('folds capture options under Monitoring for this run and keeps archive and history in More', async () => {

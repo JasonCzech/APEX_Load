@@ -397,32 +397,32 @@ export default function GroupPlacementEditor({
       <div className="new-test-placement-toggle" role="radiogroup" aria-label={`${scope === 'scenario' ? 'Scenario' : 'Group'} generator placement`}>
         {allowInherit && (
           <label className={mode === 'inherit' ? 'selected' : ''}>
-            <input type="radio" checked={mode === 'inherit'} onChange={() => setMode('inherit')} />
+            <input type="radio" name={`${placementId}-mode`} checked={mode === 'inherit'} onChange={() => setMode('inherit')} />
             <span>Inherit scenario default</span>
           </label>
         )}
         <label className={mode === 'auto' ? 'selected' : ''}>
-          <input type="radio" checked={mode === 'auto'} onChange={() => setMode('auto')} />
+          <input type="radio" name={`${placementId}-mode`} checked={mode === 'auto'} onChange={() => setMode('auto')} />
           <span>Automatic placement</span>
         </label>
         <label className={mode === 'specific_hosts' ? 'selected' : ''}>
-          <input type="radio" checked={mode === 'specific_hosts'} onChange={() => setMode('specific_hosts')} />
+          <input type="radio" name={`${placementId}-mode`} checked={mode === 'specific_hosts'} onChange={() => setMode('specific_hosts')} />
           <span>Pin to host(s)</span>
         </label>
         {scope === 'scenario' && (
           <>
             <label className={`${mode === 'region_weighted' ? 'selected' : ''} ${!regionWeightingAvailable ? 'disabled' : ''}`}>
-              <input type="radio" aria-label="Region-weighted placement" aria-describedby={!regionWeightingAvailable ? `${placementId}-region-unavailable` : undefined} disabled={!regionWeightingAvailable} checked={mode === 'region_weighted'} onChange={() => setMode('region_weighted')} />
+              <input type="radio" name={`${placementId}-mode`} aria-label="Region-weighted placement" aria-describedby={!regionWeightingAvailable ? `${placementId}-region-unavailable` : undefined} disabled={!regionWeightingAvailable} checked={mode === 'region_weighted'} onChange={() => setMode('region_weighted')} />
               <span>Region-weighted placement{!regionWeightingAvailable && <small id={`${placementId}-region-unavailable`}>Requires generators in at least two configured regions.</small>}</span>
             </label>
             <label className={`${mode === 'load_zone_weighted' ? 'selected' : ''} ${!loadZoneWeightingAvailable ? 'disabled' : ''}`}>
-              <input type="radio" aria-label="Load-zone-weighted placement" aria-describedby={!loadZoneWeightingAvailable ? `${placementId}-zone-unavailable` : undefined} disabled={!loadZoneWeightingAvailable} checked={mode === 'load_zone_weighted'} onChange={() => setMode('load_zone_weighted')} />
+              <input type="radio" name={`${placementId}-mode`} aria-label="Load-zone-weighted placement" aria-describedby={!loadZoneWeightingAvailable ? `${placementId}-zone-unavailable` : undefined} disabled={!loadZoneWeightingAvailable} checked={mode === 'load_zone_weighted'} onChange={() => setMode('load_zone_weighted')} />
               <span>Load-zone-weighted placement{!loadZoneWeightingAvailable && <small id={`${placementId}-zone-unavailable`}>Requires generators in at least two configured load zones.</small>}</span>
             </label>
           </>
         )}
         <label className={mode === 'required_labels' ? 'selected' : ''}>
-          <input type="radio" checked={mode === 'required_labels'} onChange={() => setMode('required_labels')} />
+          <input type="radio" name={`${placementId}-mode`} checked={mode === 'required_labels'} onChange={() => setMode('required_labels')} />
           <span>Require capability</span>
         </label>
       </div>
@@ -464,8 +464,8 @@ export default function GroupPlacementEditor({
               </label>
             ))}
             <div className="scenario-browser-grid">
-              <label><span>{mode === 'region_weighted' ? 'Region' : 'Load zone'} name</span><input aria-label="New placement weight name" className="settings-input" value={newWeightKey} onChange={event => setNewWeightKey(event.target.value)} /></label>
-              <label><span>Weight</span><input aria-label="New placement weight value" className="settings-input" type="number" min={1} step={1} value={newWeightValue} aria-invalid={!newWeightIsValid} onChange={event => setNewWeightValue(event.target.value)} /></label>
+              <label><span>{mode === 'region_weighted' ? 'Region' : 'Load zone'} name</span><input className="settings-input" value={newWeightKey} onChange={event => setNewWeightKey(event.target.value)} /></label>
+              <label><span>Weight</span><input className="settings-input" type="number" min={1} step={1} value={newWeightValue} aria-invalid={!newWeightIsValid} onChange={event => setNewWeightValue(event.target.value)} /></label>
               <button type="button" className="btn btn-sm btn-secondary" disabled={!newWeightKey.trim() || !newWeightIsValid} onClick={addWeight}>Add weight</button>
             </div>
             {(weightError || storedWeightError || newWeightDraftError) && <p className="settings-error-inline" role="alert">{weightError || storedWeightError || newWeightDraftError}</p>}

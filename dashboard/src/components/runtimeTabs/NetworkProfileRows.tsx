@@ -134,7 +134,7 @@ export default function NetworkProfileRows({
             <label data-inherit-path="web_runtime.network_simulation.jitter_ms"><span>Jitter (ms)</span><input aria-label="Profile jitter" className="settings-input" type="number" min={0} value={profile.jitter_ms ?? ''} onChange={event => patchProfile(index, { jitter_ms: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.jitter_ms)} />{millisecondsHint(profile.jitter_ms)}</label>
             <label data-inherit-path="web_runtime.network_simulation.packet_loss_pct"><span>Packet loss (%)</span><input aria-label="Profile packet loss" className="settings-input" type="number" min={0} max={100} step={0.1} value={profile.packet_loss_pct ?? ''} onChange={event => patchProfile(index, { packet_loss_pct: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.packet_loss_pct)} /></label>
             {mode === 'preset' && !profile.preset && <small className="settings-field-error" role="alert">Choose a preset, or this profile applies no shaping.</small>}
-            <button type="button" className={removeButtonClassName} onClick={() => onChange(profiles.filter((_, i) => i !== index))}>Remove</button>
+            <button type="button" className={removeButtonClassName} aria-label={`Remove network profile ${index + 1}`} onClick={() => onChange(profiles.filter((_, i) => i !== index))}>Remove</button>
           </div>
         )
       })}

@@ -23,24 +23,26 @@ export default function SecretNameOverrideInput({ label, path, value, inheritPla
   const shown = value ?? ''
   const issue = shown && shown !== REDACTED_SECRET ? secretNameFieldIssue(shown, path) : undefined
   return (
-    <label>
-      <span>{label}</span>
-      <input
-        className="settings-input"
-        autoComplete="off"
-        spellCheck={false}
-        aria-label={label}
-        aria-invalid={issue ? true : undefined}
-        value={shown === REDACTED_SECRET ? '' : shown}
-        placeholder={shown === REDACTED_SECRET ? 'Stored value (unchanged)' : value === '' ? 'Cleared' : inheritPlaceholder}
-        onChange={event => onChange(emitFor(event.target.value))}
-      />
+    <div className="runtime-override-input-field">
+      <label>
+        <span>{label}</span>
+        <input
+          className="settings-input"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={label}
+          aria-invalid={issue ? true : undefined}
+          value={shown === REDACTED_SECRET ? '' : shown}
+          placeholder={shown === REDACTED_SECRET ? 'Stored value (unchanged)' : value === '' ? 'Cleared' : inheritPlaceholder}
+          onChange={event => onChange(emitFor(event.target.value))}
+        />
+      </label>
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override with no value (${label})`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}
       {issue && <span className="form-error" role="alert">{issue}</span>}
-    </label>
+    </div>
   )
 }

@@ -311,7 +311,7 @@ describe('CreateTestModal', () => {
 
     it('resets the iteration alongside another drawer edit and keeps the other override', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Reset Iterations per VUser to inherited')
+      await clickIn(drawer, 'Reset to inherited (Iterations per VUser)')
       await act(async () => { runtimePanelButton(drawer, 'Iteration pacing').click() })
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
@@ -324,8 +324,8 @@ describe('CreateTestModal', () => {
 
     it('clears the whole row when every override is reset', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Reset Iterations per VUser to inherited')
-      await clickIn(drawer, 'Reset VUser log level to inherited')
+      await clickIn(drawer, 'Reset to inherited (Iterations per VUser)')
+      await clickIn(drawer, 'Reset to inherited (VUser log level)')
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings).toBeUndefined()
       expect(group.iterations).toBeUndefined()

@@ -89,6 +89,8 @@ export interface InputsPanelProps {
   issues?: EffectiveInputsIssue[]
   /** Opens with this group expanded and scrolled into view. */
   focusGroup?: string
+  /** Heading tag for group subsections (Data, Parameters) and bindings section. */
+  sectionHeadingLevel?: 'h2' | 'h3' | 'h4' | 'h5'
 }
 
 interface EditingParameterState {
@@ -190,7 +192,9 @@ export default function InputsPanel({
   disabled = false,
   issues,
   focusGroup,
+  sectionHeadingLevel = 'h5',
 }: InputsPanelProps) {
+  const SectionHeading = sectionHeadingLevel
   const id = useId()
   const panelRef = useRef<HTMLElement>(null)
   const bindingsRef = useRef<HTMLElement>(null)
@@ -593,7 +597,7 @@ export default function InputsPanel({
               <small>{summary}</small>
             </summary>
 
-            <h5 id={`${id}-data-${group.group_index}-${index}`}>Data</h5>
+            <SectionHeading id={`${id}-data-${group.group_index}-${index}`}>Data</SectionHeading>
             {dataRows.length === 0 ? (
               <p className="inputs-empty">This script reads no data sources.</p>
             ) : (
@@ -711,7 +715,7 @@ export default function InputsPanel({
               </table>
             )}
 
-            <h5 id={`${id}-params-${group.group_index}-${index}`}>Parameters</h5>
+            <SectionHeading id={`${id}-params-${group.group_index}-${index}`}>Parameters</SectionHeading>
             {parameterViews.length === 0 ? (
               <p className="inputs-empty">This script defines no parameters.</p>
             ) : (
@@ -829,7 +833,7 @@ export default function InputsPanel({
       })}
 
       <section className="inputs-bindings" aria-labelledby={`${id}-bindings`} ref={bindingsRef}>
-        <h5 id={`${id}-bindings`}>{BINDINGS_HEADING[layer]}</h5>
+        <SectionHeading id={`${id}-bindings`}>{BINDINGS_HEADING[layer]}</SectionHeading>
         <p>{BINDINGS_HELP[layer]}</p>
         {capabilities.editBindings ? (
           <>

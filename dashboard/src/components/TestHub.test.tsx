@@ -233,9 +233,15 @@ describe('TestHub', () => {
     Array.from(container.querySelectorAll('.scenario-wizard-step')).find(item => item.textContent?.includes(text))
   )
 
-  const wizardStepMarker = (text: string) => (
-    wizardStepButton(text)?.querySelector('.scenario-wizard-step-marker')?.textContent || ''
-  )
+  const wizardStepMarker = (text: string) => {
+    const button = wizardStepButton(text)
+    if (!button) return ''
+    if (button.classList.contains('needs-attention')) return '!'
+    if (button.classList.contains('complete')) return '✓'
+    const steps = Array.from(container.querySelectorAll('.scenario-wizard-step'))
+    const index = steps.indexOf(button)
+    return index >= 0 ? String(index + 1) : ''
+  }
 
   const wizardStepComplete = (text: string) => (
     wizardStepButton(text)?.classList.contains('complete') || false
@@ -3001,8 +3007,8 @@ describe('TestHub', () => {
     expect(container.querySelector('.scenario-script-select-button')?.textContent).toContain('Archived checkout')
     await act(async () => root.render(<TestHub {...props} featurePolicySignal={1} />))
     await flushPromises()
-    expect(container.querySelector('.scenario-script-select-button')?.textContent).toContain('Archived checkout')
-    expect(container.querySelector('.scenario-script-select-button')?.textContent).toContain('Archived')
+    expect(container.querySelector('.scenario-script-select-shell')?.textContent).toContain('Archived checkout')
+    expect(container.querySelector('.scenario-script-select-shell')?.textContent).toContain('Archived')
   })
 
   it.each(['Scenario library', 'Execution plans'])('does not resurrect a canceled saved scenario as a new draft after visiting %s', async destination => {
@@ -5560,7 +5566,9 @@ describe('TestHub', () => {
     await flushPromises()
     await chooseLibraryScriptForGroup()
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Blocked authoring checkpoint'))
-    expect(container.querySelector('[aria-label="Start needs attention"]')).not.toBeNull()
+    expect(wizardStepButton('Start')?.classList.contains('needs-attention')).toBe(true)
+    expect(wizardStepMarker('Start')).toBe('!')
+    expect(wizardStepButton('Start')?.textContent).toContain('needs attention')
     await clickButton('Save scenario')
     await flushPromises()
     expect(apiMock.createScenario).not.toHaveBeenCalled()
@@ -7405,6 +7413,82 @@ describe('TestHub', () => {
     expect(container.querySelector('.page-error-banner')?.textContent).toContain('cannot create or edit')
     expect(onRouteChange).toHaveBeenCalledWith({ view: 'library' }, { replace: true, notifyViewChange: true })
   })
+
+  it('preserves accessible stepper names, shell-separated script cards, heading levels, and tabpanel/stage labels in Scenario Builder', async () => {
+    const scenarios = [scenarioFixture('s1', 'Checkout Flow')]
+    apiMock.listScenarios.mockResolvedValue({ scenarios, count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+
+    expect(container.querySelector('.library-source-header h2')?.textContent).toBe('Saved scenarios')
+    expect(container.querySelector('td .library-selection-target input[type="checkbox"]')).not.toBeNull()
+
+    await clickButton('Create scenario')
+    await flushPromises()
+
+    const nav = container.querySelector('nav.scenario-wizard-stepper[aria-label="Scenario builder steps"]')
+    expect(nav).not.toBeNull()
+    const markers = Array.from(nav!.querySelectorAll('.scenario-wizard-step-marker')).map(el => el.textContent)
+    expect(markers.every(text => text === '')).toBe(true)
+    const startButton = wizardStepButton('Start')!
+    expect(startButton.hasAttribute('aria-label')).toBe(false)
+    expect(startButton.getAttribute('aria-current')).toBe('step')
+
+    const assertStepHeadingsValid = () => {
+      const headings = Array.from(container.querySelectorAll<HTMLHeadingElement>('.scenario-builder h2, .scenario-builder h3, .scenario-builder h4, .scenario-builder h5, .scenario-builder h6'))
+        .map(el => Number(el.tagName.slice(1)))
+      expect(headings.length).toBeGreaterThan(2)
+      for (let i = 1; i < headings.length; i += 1) {
+        expect(headings[i]).toBeLessThanOrEqual(headings[i - 1] + 1)
+      }
+      expect(container.querySelector('.scenario-builder h4 + h3')).toBeNull()
+      expect(container.querySelectorAll('.scenario-builder label button')).toHaveLength(0)
+    }
+
+    const builderH2 = container.querySelector('.scenario-builder h2')
+    const mainH3 = container.querySelector('.scenario-builder-main > h3')
+    const panelH4 = container.querySelector('.scenario-builder-main h4')
+    expect(builderH2?.textContent).toBe('New scenario')
+    expect(mainH3?.textContent).toBe('Step 1: Start')
+    expect(panelH4).not.toBeNull()
+    assertStepHeadingsValid()
+
+    await chooseLibraryScriptForGroup('Checkout Flow', 0)
+    await flushPromises()
+    const shell = container.querySelector('.scenario-script-select-shell')
+    expect(shell).not.toBeNull()
+    const pickBtn = shell!.querySelector<HTMLButtonElement>('.scenario-script-select-button')!
+    expect(pickBtn.textContent?.trim()).toBe('Checkout Flow')
+    const descId = pickBtn.getAttribute('aria-describedby')
+    expect(descId).toBeTruthy()
+    expect(shell!.querySelector(`#${descId}`)?.textContent).toContain('v')
+
+    await clickWizardStep('Model & shape')
+    await flushPromises()
+    assertStepHeadingsValid()
+
+    await clickWizardStep('Run settings')
+    await flushPromises()
+    const rampTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(b => b.textContent === 'Ramp pattern')!
+    await act(async () => rampTab.click())
+    const enableStages = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Enable stages'))
+    expect(enableStages).toBeDefined()
+    await act(async () => enableStages!.click())
+    expect(container.querySelector('input[aria-label="Stage 1 name"]')).not.toBeNull()
+    expect(container.querySelector('select[aria-label="Stage 1 type"]')).not.toBeNull()
+    expect(container.querySelector('input[aria-label="Stage 1 duration"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Duplicate stage 1"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Remove stage 1"]')).not.toBeNull()
+    assertStepHeadingsValid()
+
+    await clickWizardStep('Data')
+    await flushPromises()
+    assertStepHeadingsValid()
+
+    await clickWizardStep('Review')
+    await flushPromises()
+    assertStepHeadingsValid()
+  })
 })
 
 /** Opens a row's info badge and returns its details panel. */
@@ -7445,10 +7529,17 @@ function setSelectValue(select: HTMLSelectElement, value: string) {
 }
 
 function findControlByLabel<T extends HTMLElement>(container: HTMLElement, label: string, selector: string): T | undefined {
-  const field = Array.from(container.querySelectorAll('label')).find(item => (
-    item.querySelector('span')?.textContent === label
-  ))
-  return field?.querySelector(selector) as T | undefined
+  const field = Array.from(container.querySelectorAll('label')).find(item => {
+    const spanText = item.querySelector('span')?.textContent
+    return (spanText ?? item.textContent)?.trim() === label
+  })
+  if (!field) return undefined
+  const nested = field.querySelector(selector)
+  if (nested) return nested as T
+  if (field.htmlFor) {
+    return Array.from(container.querySelectorAll<T>(selector)).find(el => el.id === field.htmlFor)
+  }
+  return undefined
 }
 
 function getDurationFieldByLabel(container: HTMLElement, label: string) {

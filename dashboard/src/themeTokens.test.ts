@@ -269,6 +269,15 @@ describe('dashboard theme tokens', () => {
     expect(rgbContrast(rgb(accentHex), softOnCard)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(token(block, 'code-text'), token(block, 'code-bg'))).toBeGreaterThanOrEqual(4.5)
     expect(contrast(token(block, 'danger-fill-text'), token(block, 'danger-fill'))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(token(block, 'accent-contrast'), token(block, 'accent'))).toBeGreaterThanOrEqual(4.5)
+    const successRgbMatch = block.match(/--success-rgb:\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/)
+    expect(successRgbMatch).toBeTruthy()
+    const successBg = composite(
+      [Number(successRgbMatch![1]), Number(successRgbMatch![2]), Number(successRgbMatch![3])],
+      rgb(token(block, 'bg-primary')),
+      0.18,
+    )
+    expect(rgbContrast(rgb(token(block, 'success-text')), successBg)).toBeGreaterThanOrEqual(4.5)
   })
 
   it('never colors text with the raw accent token in stylesheets', () => {
@@ -281,5 +290,19 @@ describe('dashboard theme tokens', () => {
       .filter(match => /background:\s*var\(--danger\)|color:\s*(?:white|#fff\b|var\(--accent-contrast\))/.test(match[1]))
       .map(() => file))
     expect(offenders).toEqual([])
+  })
+
+  it('replaces hardcoded cyan accents and white-on-danger declarations with theme tokens', () => {
+    const hardcodedCyan = Object.entries(cssFiles)
+      .filter(([, css]) => /rgba\(\s*0\s*,\s*163\s*,\s*255/.test(css))
+      .map(([file]) => file)
+    expect(hardcodedCyan).toEqual([])
+
+    const whiteOnDanger = Object.entries(cssFiles).flatMap(([file, css]) =>
+      Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+        .filter(([, , body]) => /background(?:-color)?\s*:\s*var\(--danger\b/.test(body) && /color\s*:\s*(?:white|#fff(?:fff)?)/i.test(body))
+        .map(() => file),
+    )
+    expect(whiteOnDanger).toEqual([])
   })
 })

@@ -98,35 +98,37 @@ export default function TransactionResponseTimeSLASettings({
 				<span className="transaction-sla-coverage">{covered} of {groups.length} groups covered · {overridden} override{overridden === 1 ? '' : 's'}</span>
 			</div>
 
-			<label className="scenario-field transaction-sla-default">
-				<span>Default for all groups (seconds)</span>
-				<input
-					className="settings-input"
-					type="number"
-					min="0"
-					step="any"
-					aria-invalid={defaultInvalid || undefined}
-					value={defaultValue}
-					onChange={event => {
-						const raw = event.currentTarget.value
-						const nextMs = millisecondsValue(raw)
-						updateDraftState(previous => ({
-							...previous,
-							defaultDraft: raw.trim() === '' ? null : { raw, emittedMs: nextMs },
-						}))
-						onDefaultChange(nextMs)
-					}}
-					onBlur={() => {
-						if (defaultDraft && !defaultInvalid) {
-							updateDraftState(previous => (previous.defaultDraft ? { ...previous, defaultDraft: null } : previous))
-						}
-					}}
-					placeholder="e.g. 3"
-					aria-label="Default transaction SLA in seconds"
-					aria-describedby={defaultHelpId}
-				/>
-				<small id={defaultHelpId}>Leave empty to configure only selected groups.</small>
-			</label>
+			<div className="scenario-field transaction-sla-default">
+				<label className="scenario-field">
+					<span>Default transaction SLA in seconds</span>
+					<input
+						className="settings-input"
+						type="number"
+						min="0"
+						step="any"
+						aria-invalid={defaultInvalid || undefined}
+						value={defaultValue}
+						onChange={event => {
+							const raw = event.currentTarget.value
+							const nextMs = millisecondsValue(raw)
+							updateDraftState(previous => ({
+								...previous,
+								defaultDraft: raw.trim() === '' ? null : { raw, emittedMs: nextMs },
+							}))
+							onDefaultChange(nextMs)
+						}}
+						onBlur={() => {
+							if (defaultDraft && !defaultInvalid) {
+								updateDraftState(previous => (previous.defaultDraft ? { ...previous, defaultDraft: null } : previous))
+							}
+						}}
+						placeholder="e.g. 3"
+						aria-label="Default transaction SLA in seconds"
+						aria-describedby={defaultHelpId}
+					/>
+				</label>
+				<small id={defaultHelpId}>Applies to all groups unless overridden. Leave empty to configure only selected groups.</small>
+			</div>
 
 			<div className="transaction-sla-group-list">
 				{groups.map((group, index) => {

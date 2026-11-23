@@ -97,8 +97,9 @@
 }
 
 .scenario-live-badge {
-  background: var(--success);
-  color: white;
+  background: var(--success-bg);
+  color: var(--success-text);
+  border: 1px solid rgba(var(--success-rgb), 0.3);
   font-size: 10px;
   font-weight: 700;
   padding: 2px 8px;
@@ -341,6 +342,7 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 14px;
+  counter-reset: scenario-step;
 }
 
 .scenario-wizard-step {
@@ -357,6 +359,7 @@
   font-weight: 800;
   text-align: left;
   cursor: pointer;
+  counter-increment: scenario-step;
 }
 
 .scenario-wizard-step-marker {
@@ -370,6 +373,10 @@
   background: var(--bg-primary);
   border: 1px solid var(--border);
   font-size: 11px;
+}
+
+.scenario-wizard-step-marker::before {
+  content: counter(scenario-step);
 }
 
 .scenario-wizard-step-label {
@@ -391,10 +398,25 @@
 /* Completed steps read as green (success), and win over .active so a
    completed current step still shows green rather than the accent blue. */
 .scenario-wizard-step.complete .scenario-wizard-step-marker {
-  color: var(--accent-contrast);
-  background: var(--success);
-  border-color: var(--success);
+  color: var(--success-text);
+  background: var(--bg-primary);
+  background: color-mix(in srgb, rgb(var(--success-rgb)) 18%, var(--bg-primary));
+  border-color: rgba(var(--success-rgb), 0.45);
   border-radius: 6px;
+}
+
+.scenario-wizard-step.complete .scenario-wizard-step-marker::before {
+  content: '✓';
+}
+
+.scenario-wizard-step.needs-attention .scenario-wizard-step-marker {
+  color: var(--danger-fill-text);
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
+}
+
+.scenario-wizard-step.needs-attention .scenario-wizard-step-marker::before {
+  content: '!';
 }
 
 .scenario-builder-workspace {
@@ -451,15 +473,15 @@
   text-transform: var(--label-case, uppercase);
 }
 
-.stepped-ramp-heading h3,
+.stepped-ramp-heading :is(h3, h4),
 .stepped-ramp-heading p,
-.stepped-ramp-section h4,
+.stepped-ramp-section :is(h4, h5),
 .stepped-ramp-section p,
 .stepped-ramp-stage-preview p {
   margin: 0;
 }
 
-.stepped-ramp-heading h3 {
+.stepped-ramp-heading :is(h3, h4) {
   color: var(--text-primary);
   font-size: 20px;
 }
@@ -502,7 +524,7 @@
   gap: 10px;
 }
 
-.stepped-ramp-section h4 {
+.stepped-ramp-section :is(h4, h5) {
   color: var(--text-primary);
   font-size: 14px;
 }
@@ -702,6 +724,10 @@
 .stepped-ramp-stage-preview-header strong {
   color: var(--text-primary);
   font-size: 13px;
+}
+
+.stepped-ramp-stage-table-scroll {
+  overflow-x: auto;
 }
 
 .stepped-ramp-stage-preview table {
@@ -1492,25 +1518,68 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
   min-width: 0;
 }
 
-.scenario-script-select-button {
+.scenario-script-select-shell {
+  position: relative;
   min-height: 42px;
   width: 100%;
-  display: flex;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 2px 10px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-secondary);
   color: var(--text-primary);
   text-align: left;
+}
+
+@media (pointer: coarse) {
+  .scenario-script-select-shell {
+    min-height: 44px;
+  }
+}
+
+.scenario-script-select-shell:has(.scenario-script-select-button:hover),
+.scenario-script-select-shell:has(.scenario-script-select-button:focus-visible) {
+  border-color: var(--accent);
+}
+
+.scenario-script-select-shell:has(.scenario-script-select-button:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.scenario-script-select-button {
+  position: static;
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.scenario-script-select-button:hover,
+.scenario-script-select-shell:not(.has-script) .scenario-script-select-button {
+  grid-row: 1 / -1;
+  min-height: 24px;
+}
+
+.scenario-script-select-button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+
 .scenario-script-select-button:focus-visible {
-  border-color: var(--accent);
   outline: none;
 }
 
@@ -1522,15 +1591,23 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 }
 
 .scenario-script-select-copy strong,
-.scenario-script-select-copy small {
+.scenario-script-select-shell > small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.scenario-script-select-copy small {
+.scenario-script-select-shell > small {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
   color: var(--text-muted);
   font-size: 11px;
+}
+
+.scenario-script-select-shell > .protocol-badge {
+  grid-column: 2;
+  grid-row: 1 / -1;
 }
 
 .scenario-add-group-card {
@@ -1587,7 +1664,7 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
   font-size: 12px;
 }
 
-.scenario-field > span {
+.scenario-field > :is(span, label) {
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 800;
@@ -1799,6 +1876,7 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
   display: flex;
   flex-direction: column;
   gap: 10px;
+  container-type: inline-size;
 }
 
 .scenario-vuser-field {
@@ -1810,7 +1888,15 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 
 .scenario-vuser-slider {
   width: 100%;
+  min-height: 24px;
+  margin: 0;
   accent-color: var(--accent);
+}
+
+@media (pointer: coarse) {
+  .scenario-vuser-slider {
+    min-height: 44px;
+  }
 }
 
 .scenario-stage-group-picker {
@@ -1867,9 +1953,35 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 
 .scenario-stage-row {
   display: grid;
-  grid-template-columns: minmax(130px, 1.2fr) minmax(120px, 0.9fr) minmax(150px, 1fr) minmax(120px, 0.8fr) minmax(110px, 0.8fr) auto;
+  grid-template-columns: minmax(110px, 1.2fr) minmax(105px, 0.9fr) minmax(140px, 1.1fr) minmax(90px, 0.8fr) minmax(90px, 0.8fr) auto;
   gap: 10px;
   align-items: center;
+}
+
+.scenario-stage-row > :is(input, select, .duration-field) {
+  min-width: 0;
+}
+
+@container (max-width: 780px) {
+  .scenario-stage-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 520px) {
+  .scenario-stage-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .scenario-stage-row .scenario-stage-row-actions {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 360px) {
+  .scenario-stage-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .scenario-stage-row .btn {
@@ -1899,7 +2011,7 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 .scenario-template-card:hover,
 .scenario-template-card.selected {
   border-color: var(--accent);
-  background: rgba(0, 163, 255, 0.08);
+  background: var(--accent-soft);
 }
 
 .scenario-template-card span {
@@ -2043,7 +2155,7 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
   align-items: flex-start;
 }
 
-.scenario-assignment-header h4 {
+.scenario-assignment-header :is(h3, h4, h5) {
   margin: 0 0 6px;
   font-size: 13px;
   color: var(--text-secondary);
@@ -2129,8 +2241,8 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 }
 
 .scenario-assignment-target.selected {
-  border-color: rgba(0, 163, 255, 0.45);
-  box-shadow: 0 0 0 1px rgba(0, 163, 255, 0.18) inset;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 1px var(--accent-soft) inset;
 }
 
 .scenario-assignment-target input[type='checkbox'] {
@@ -2168,8 +2280,8 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 .scenario-assignment-chip {
   padding: 8px 12px;
   border-radius: 999px;
-  background: rgba(0, 163, 255, 0.12);
-  border: 1px solid rgba(0, 163, 255, 0.22);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
   color: var(--accent-text);
   font-size: 12px;
   font-weight: 600;
@@ -2227,8 +2339,8 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 
 .scenario-table-assignment-badge.auto {
   color: var(--accent-text);
-  background: rgba(0, 163, 255, 0.12);
-  border: 1px solid rgba(0, 163, 255, 0.22);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
 }
 
 .scenario-table-assignment-badge.manual {
@@ -2377,10 +2489,6 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
     justify-content: flex-start;
   }
 
-  .scenario-stage-row {
-    grid-template-columns: 1fr 1fr;
-  }
-
   .scenario-date,
   .scenario-latest-label {
     display: none;
@@ -2508,7 +2616,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 .scenario-script-readiness p { margin: 0; flex: 1 1 240px; color: var(--text-secondary); }
 .scenario-shape-catalog-card .scenario-support-card-header small { display: block; margin: 5px 0; }
 .scenario-library-table table { min-width: 720px; }
-.scenario-library-table td:last-child { min-width: 160px; white-space: normal; position: sticky; right: 0; background: var(--bg-secondary); }
+.scenario-library-table > table > tbody > tr > td:last-child:not([colspan]) { min-width: 160px; white-space: normal; }
 .scenario-more-actions { margin: 6px; }
 /* The step column is wide enough for Run Settings' one row of tabs at 1280 px. */
 .scenario-builder-workspace.with-preview, .scenario-builder-workspace.with-preview.stepped-ramp-layout { grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr); }
@@ -2566,7 +2674,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 /* The bulk action is a button of the usual size, level with the filters beside it. */
 .scenario-picker-filters > .scenario-picker-bulk-add { align-self: end; justify-self: start; }
 /* The chooser's filter labels read like its search label: one label style. */
-.scenario-picker-filters .scenario-field > span { color: var(--text-secondary); font-weight: 700; }
+.scenario-picker-filters .scenario-field > :is(span, label) { color: var(--text-secondary); font-weight: 700; }
 .scenario-script-library-dialog td { white-space: normal; overflow-wrap: anywhere; }
 .scenario-script-library-dialog td:last-child .btn { white-space: normal; }
 .scenario-script-library-dialog details { margin-top: 8px; }
@@ -2595,7 +2703,10 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 .scenario-builder-main :is(input, select, textarea, button, summary) { scroll-margin-block: 120px; }
 .scenario-review-details { overflow-wrap: anywhere; }
 .scenario-picker-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; margin-bottom: 16px; }
-.scenario-picker-selection { display: flex; align-items: start; gap: 8px; }
+.scenario-picker-selection { display: flex; align-items: start; gap: 8px; min-height: 24px; padding: 2px 0; cursor: pointer; }
+@media (pointer: coarse) {
+  .scenario-picker-selection { min-height: 44px; padding: 10px 0; }
+}
 .scenario-picker-selection input { flex: 0 0 auto; margin-top: 3px; }
 .scenario-clone-table table { width: 100%; min-width: 0; table-layout: fixed; }
 .scenario-clone-table th:first-child { width: 40%; }
@@ -2684,7 +2795,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 }
 /* Drafts saved to the project, above the scenario catalog. */
 .scenario-drafts { border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; background: var(--bg-secondary); }
-.scenario-drafts h3 { margin: 0 0 4px; font-size: var(--font-size-md, 14px); }
+.scenario-drafts h2 { margin: 0 0 4px; font-size: var(--font-size-md, 14px); }
 .scenario-drafts-note { margin: 0 0 8px; color: var(--text-secondary); font-size: var(--font-size-sm, 13px); }
 .scenario-drafts ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .scenario-draft-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -2701,5 +2812,5 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 /* Protocol override tabs list their fields in the canonical groups the catalog
    assigns them, each group holding its catalog subgroups. */
 .runtime-protocol-override-group + .runtime-protocol-override-group { margin-top: 12px; }
-.runtime-protocol-override-group > h5 { margin: 0 0 6px; }
-.runtime-protocol-override-group h6 { margin: 8px 0 4px; font-size: 0.85rem; font-weight: 600; }
+.runtime-protocol-override-group > :is(h4, h5) { margin: 0 0 6px; }
+.runtime-protocol-override-group :is(h5, h6) { margin: 8px 0 4px; font-size: 0.85rem; font-weight: 600; }

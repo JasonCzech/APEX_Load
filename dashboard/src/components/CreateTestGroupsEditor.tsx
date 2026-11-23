@@ -453,6 +453,7 @@ export default function CreateTestGroupsEditor({
               <button
                 type="button"
                 className="btn-remove"
+                aria-label={`Remove ${group.name || `group ${idx + 1}`}`}
                 onClick={() => {
                   // Removal renumbers every later group, so index-keyed
                   // snapshots would restore onto the wrong group.

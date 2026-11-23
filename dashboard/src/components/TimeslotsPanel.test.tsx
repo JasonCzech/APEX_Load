@@ -403,7 +403,10 @@ describe('TimeslotsPanel', () => {
     expect(document.activeElement).toBe(generators)
     expect(capacityApiMock.createTimeslot).not.toHaveBeenCalled()
     // The time zone is found in a list of every zone, never free text.
-    expect(container.querySelector('input[aria-label="Time zone"]')?.getAttribute('list')).toBeTruthy()
+    const timeZoneInput = container.querySelector<HTMLInputElement>('input[aria-label="Time zone"]')!
+    expect(timeZoneInput.getAttribute('list')).toBeNull()
+    await act(async () => { timeZoneInput.focus() })
+    expect(timeZoneInput.getAttribute('list')).toBeTruthy()
   })
 
   it('opens a labelled reservation dialog, focuses the start field, and restores focus on Escape', async () => {

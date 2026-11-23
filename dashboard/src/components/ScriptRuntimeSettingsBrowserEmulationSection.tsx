@@ -5,6 +5,7 @@ import { formatBrowserEmulationSummary, getRuntimeProtocolCapabilities, type HTT
 import { scriptHTTPSettingsWriters } from './scriptHttpSettingsWriters'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
 import SoapInactiveBadge from './runtime-settings/SoapInactiveBadge'
+import './runtime-settings/ScenarioOverrideFields.css'
 
 export interface BrowserEmulationRuntimeSectionProps extends RuntimeSettingsSectionProps {
   /** Opens an HTTP Transport sub-tab (the cache settings link). */
@@ -152,7 +153,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
             </div>
             <div className="http-cache-canonical-note" role="note" data-catalog-path="config.browser_emulation.cache.simulate_cache">
               <span>Cache enablement and per-iteration cleanup are configured in HTTP transport → Session &amp; cache.</span>
-              <button type="button" className="link-button" onClick={() => {
+              <button type="button" className="link-button runtime-override-action-link" onClick={() => {
                 selectRuntimeSettingsSection('http')
                 setActiveHTTPTransportTab('session_cache')
               }}>Open Session &amp; cache</button>

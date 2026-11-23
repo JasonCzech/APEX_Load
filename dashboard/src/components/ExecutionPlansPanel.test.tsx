@@ -1393,7 +1393,7 @@ describe('ExecutionPlansPanel', () => {
       // A scenario group's own overrides win over the entry's (the run merges the entry into its root row).
       expect(dialog.textContent).toContain("group's own overrides still take precedence for that group")
       expect(dialog.textContent).not.toMatch(/\breplace/i)
-      await clickIn(dialog, 'Reset VUser log level to inherited')
+      await clickIn(dialog, 'Reset to inherited (VUser log level)')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
       const saved = await savePlan()
@@ -1420,10 +1420,10 @@ describe('ExecutionPlansPanel', () => {
         { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { kafka: { topic: 'orders' }, grpc: structuredClone(grpc), http: { request_timeout_ms: 5000 }, override_fields: ['kafka.topic', 'grpc.metadata.x-trace', 'http.request_timeout_ms'] } },
       ])
       let dialog = await openEntryRuntime(1)
-      await clickIn(dialog, 'Reset Pacing to inherited')
+      await clickIn(dialog, 'Reset to inherited (Pacing)')
       await clickIn(dialog, 'Apply to entry')
       dialog = await openEntryRuntime(2)
-      await clickIn(dialog, 'Reset HTTP transport to inherited')
+      await clickIn(dialog, 'Reset to inherited (HTTP transport)')
       await clickIn(dialog, 'Apply to entry')
       const saved = await savePlan()
       // A v1 row's untouched sections stay whole; a partial row keeps its listed leaves.
@@ -1444,7 +1444,7 @@ describe('ExecutionPlansPanel', () => {
       ])
       for (const entry of [1, 2]) {
         const dialog = await openEntryRuntime(entry)
-        await clickIn(dialog, 'Reset VUser log level to inherited')
+        await clickIn(dialog, 'Reset to inherited (VUser log level)')
         await clickIn(dialog, 'Apply to entry')
       }
       const saved = await savePlan()
@@ -1490,7 +1490,7 @@ describe('ExecutionPlansPanel', () => {
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
 
       dialog = await openEntryRuntime(1)
-      await clickIn(dialog, 'Reset HTTP transport to inherited')
+      await clickIn(dialog, 'Reset to inherited (HTTP transport)')
       confirmActionMock.mockResolvedValue(false)
       await pressEscape()
       await act(async () => { (dialog.parentElement as HTMLElement).click() })
@@ -1509,11 +1509,11 @@ describe('ExecutionPlansPanel', () => {
     it('removes the overrides when every field is reset and Cancel discards edits', async () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }])
       let dialog = await openEntryRuntime(1)
-      await clickIn(dialog, 'Reset HTTP transport to inherited')
+      await clickIn(dialog, 'Reset to inherited (HTTP transport)')
       await clickIn(dialog, 'Cancel')
       expect(document.querySelector('[data-testid="entry-1-runtime-overrides-badge"]')).not.toBeNull()
       dialog = await openEntryRuntime(1)
-      await clickIn(dialog, 'Reset HTTP transport to inherited')
+      await clickIn(dialog, 'Reset to inherited (HTTP transport)')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="entry-1-runtime-overrides-badge"]')).toBeNull()
       const saved = await savePlan()
@@ -1531,12 +1531,12 @@ describe('ExecutionPlansPanel', () => {
       expect(document.querySelector('[data-testid="entry-1-masked-credential-badge"]')).toBeNull()
       expect(document.querySelector('[data-testid="entry-2-masked-credential-badge"]')?.textContent).toBe('Masked credential')
       let dialog = await openEntryRuntime(1)
-      await clickIn(dialog, 'Reset Pacing to inherited')
+      await clickIn(dialog, 'Reset to inherited (Pacing)')
       await clickIn(dialog, 'Apply to entry')
       dialog = await openEntryRuntime(2)
       // The dialog says what to replace as soon as it opens.
       expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('soap.ws_security.username_token.password still hold the [REDACTED] placeholder')
-      await clickIn(dialog, 'Reset Pacing to inherited')
+      await clickIn(dialog, 'Reset to inherited (Pacing)')
       await clickIn(dialog, 'Apply to entry')
       expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}}')
       await clickIn(dialog, 'Cancel')

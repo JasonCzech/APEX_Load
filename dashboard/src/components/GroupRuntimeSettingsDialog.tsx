@@ -192,7 +192,7 @@ function ImportedRuntimeSourcePanel({ source }: { source: ImportedRuntimeSource 
         const visibleKeys = keys.slice(0, IMPORTED_SOURCE_ROW_CAP)
         return (
           <div key={`${fileName}-${sectionName}`} className="section-body imported-runtime-section">
-            <h5 className="panel-title cell-mono imported-runtime-section-title">{fileName} · [{sectionName}]</h5>
+            <h3 className="panel-title cell-mono imported-runtime-section-title">{fileName} · [{sectionName}]</h3>
             <div className="script-parameter-table-wrap imported-runtime-table-wrap">
               <table className="script-parameter-table imported-runtime-table group-run-settings-imported-table">
                 <colgroup>
@@ -624,6 +624,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
           {loading && <p className="new-test-inline-note group-run-settings-loading">Loading group runtime settings…</p>}
           {!loading && view && editable && draft && (
             <RuntimeSettingsGroupEditor
+              headingLevel="h3"
               draftScope={`command-center:${view.test_id}`}
               groups={editorGroups}
               focusedIndex={0}

@@ -253,6 +253,7 @@ export default function RunInputsDialog({
               canImportRows={false}
               canManageDataPools={false}
               disabled={saving}
+              sectionHeadingLevel="h3"
               focusGroup={focusGroup}
               issues={inputs.data?.issues}
             />

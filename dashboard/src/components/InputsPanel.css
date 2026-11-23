@@ -42,8 +42,8 @@
   font-size: 12px;
 }
 
-.inputs-group h5,
-.inputs-bindings h5 {
+.inputs-group :is(h2, h3, h4, h5),
+.inputs-bindings :is(h2, h3, h4, h5) {
   margin: 14px 0 8px;
   font-size: 13px;
   color: var(--text-secondary);
@@ -55,7 +55,7 @@
   min-width: 0;
 }
 
-.inputs-bindings h5 {
+.inputs-bindings :is(h2, h3, h4, h5) {
   margin: 0;
   font-size: 14px;
   color: var(--text-primary);

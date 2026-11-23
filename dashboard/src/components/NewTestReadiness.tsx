@@ -34,9 +34,11 @@ function pageTimingAdvice(without: { group: ReviewedGroup; source: BrowserSettin
  * data and monitoring. The scenario builder shows it in full; New Test shows
  * it once more as a one-line summary that opens to the same review.
  */
-export default function NewTestReadiness({ scenario, projectId, compact = false, summary = false, inputsStepLabel = 'Inputs' }: {
-  scenario: ReviewedScenario; projectId: string; compact?: boolean; summary?: boolean; inputsStepLabel?: string
+export default function NewTestReadiness({ scenario, projectId, compact = false, summary = false, inputsStepLabel = 'Inputs', headingLevel = 'h3' }: {
+  scenario: ReviewedScenario; projectId: string; compact?: boolean; summary?: boolean; inputsStepLabel?: string; headingLevel?: 'h3' | 'h4'
 }) {
+  const TitleHeading = headingLevel
+  const SubHeading = summary ? headingLevel : headingLevel === 'h4' ? 'h5' : 'h4'
   const api = useApi()
   const [review, setReview] = useState<{ scope: string; scripts: ScriptReview[] } | null>(null)
   const [refresh, setRefresh] = useState(0)
@@ -101,18 +103,18 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
   const body = (
     <div className="new-test-readiness-body">
       {!scripts ? <LoadingState what="script targets and assertions" inline /> : scripts.length === 0 ? <EmptyState compact title="No scripts assigned yet." hint="Assign scripts before reviewing targets and assertions." /> : <ul>{scripts.map(script => <li key={script.id}><strong>{script.name}</strong><p>{script.target}</p><p>{script.assertions}</p></li>)}</ul>}
-      <h4>Response-time acceptance</h4>
+      <SubHeading>Response-time acceptance</SubHeading>
       <ul>{scenario.scripts.map(group => <li key={`${group.order}:${group.script_id}`}>{groupLabel(group)}: {group.transaction_response_time_sla_ms && group.transaction_response_time_sla_ms > 0 ? `transaction response-time SLA ${group.transaction_response_time_sla_ms} ms` : 'No group response-time SLA configured'}</li>)}</ul>
-      <h4>Data requirements</h4>
+      <SubHeading>Data requirements</SubHeading>
       <p>{scenario.data_pools?.length ? `${scenario.data_pools.map(pool => pool.alias || pool.pool_name || pool.pool_id).join(', ')} — bound. Open ${inputsStepLabel} to see what each group reads and whether a binding overrides script data.` : `No data bindings. Scripts read their own data sources; open ${inputsStepLabel} to see them.`}</p>
       {parameterOverridesCount > 0 && <p>{`${parameterOverridesCount} parameter override${parameterOverridesCount === 1 ? '' : 's'} applied on top of the scripts.`}</p>}
       {pageTimings.browserGroups.length > 0 && <>
-        <h4>Browser evidence</h4>
+        <SubHeading>Browser evidence</SubHeading>
         <p>{withoutPageTimings.length === 0
           ? 'Page timings and Web Vitals are captured for every browser group.'
           : `${withoutPageTimings.map(item => groupLabel(item.group)).join(', ')} ${withoutPageTimings.length === 1 ? 'captures' : 'capture'} no page timings or Web Vitals, so Command Center and the report's Browser tab will show no LCP, FCP, INP or CLS for ${withoutPageTimings.length === 1 ? 'it' : 'them'}. ${pageTimingAdvice(withoutPageTimings)}`}</p>
       </>}
-      <h4>Monitoring</h4><p>Target monitoring coverage is not verified by launch preflight. Check connections, collectors and metric coverage in Monitoring.</p>
+      <SubHeading>Monitoring</SubHeading><p>Target monitoring coverage is not verified by launch preflight. Check connections, collectors and metric coverage in Monitoring.</p>
       {!compact && <div className="inline-create-row"><a className="btn btn-secondary" href="#/tests?view=library">Review scenarios</a><a className="btn btn-secondary" href="#/scripts">Review scripts</a><a className="btn btn-secondary" href="#/monitoring">Review monitoring</a></div>}
     </div>
   )
@@ -137,7 +139,7 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
     </details>
   }
   return <section className="new-test-step new-test-readiness" aria-label="Run readiness review">
-    <div className="new-test-step-header"><div><h3>Run readiness review</h3><p>Review targets and acceptance before execution. Unknown information is not a readiness pass.</p></div>
+    <div className="new-test-step-header"><div><TitleHeading>Run readiness review</TitleHeading><p>Review targets and acceptance before execution. Unknown information is not a readiness pass.</p></div>
       {refreshButton}
     </div>
     {body}

@@ -25,8 +25,8 @@
 
 .group-placement-editor .new-test-placement-toggle label.selected,
 .group-placement-editor .new-test-generator-option.selected {
-  border-color: rgba(0, 163, 255, 0.55);
-  background: rgba(0, 163, 255, 0.08);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
   color: var(--text-primary);
 }
 

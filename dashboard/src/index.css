@@ -591,7 +591,7 @@ input, select, textarea {
 /* Components may restyle focus with borders or glows, but keyboard focus always
    keeps the theme ring (each theme's ring is at least 3:1 on its surfaces).
    Programmatic focus targets (tabindex=-1 headings, main) stay unringed. */
-:is(button, a[href], input, select, textarea, summary, [role='button'], [role='tab'], [tabindex]:not([tabindex='-1'])):focus-visible {
+:is(button:not(.scenario-script-select-button), a[href], input, select, textarea, summary, [role='button'], [role='tab'], [tabindex]:not([tabindex='-1'])):focus-visible {
   outline: 2px solid var(--focus-ring) !important;
 }
 
@@ -610,7 +610,7 @@ a[target='_blank']::after {
    and they paint every tab's underline the same. Mark selection with a system
    colour instead, so position is not the only cue. */
 @media (forced-colors: active) {
-  :is([role='tab'][aria-selected='true'], [aria-current='page'], button[aria-pressed='true']) {
+  :is([role='tab'][aria-selected='true'], [role='radio'][aria-checked='true'], [aria-current='page'], [aria-current='step'], button[aria-pressed='true']) {
     outline: 2px solid Highlight;
     outline-offset: -2px;
     text-decoration: underline;
@@ -920,8 +920,19 @@ select option:checked {
 }
 
 .btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
   padding: 4px 10px;
   font-size: 12px;
+}
+
+@media (pointer: coarse) {
+  .btn-sm,
+  .btn-ghost {
+    min-height: 44px;
+  }
 }
 
 /* Native controls share theme colors while retaining platform semantics. */

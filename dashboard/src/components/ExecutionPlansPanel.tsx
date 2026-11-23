@@ -451,6 +451,7 @@ function PlanEntryInputsDialog({
             canImportRows={canManageDataPools}
             canManageDataPools={canManageDataPools}
             issues={checked.error ? undefined : checked.data?.issues}
+            sectionHeadingLevel="h4"
           />
         </div>
         <div className="pp-modal-actions">

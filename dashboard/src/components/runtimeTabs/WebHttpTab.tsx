@@ -17,6 +17,7 @@ import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh,
 import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
 import { DurationHint } from '../MillisecondsInput'
+import { RuntimeSectionHeading } from './RuntimeHeadingContext'
 import '../runtime-settings/ScenarioOverrideFields.css'
 
 // The options of each Web/HTTP select, so an inheriting option names the inherited value by its label.
@@ -113,12 +114,12 @@ function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, ent
   }
   if (ownCount > 0) {
     return inheritedCount > 0
-      ? <p className="form-hint" data-testid={`${testId}-replaces`}>These {noun} replace the {inheritedCount} inherited for this layer. <button type="button" className="link-button runtime-override-reset" aria-label={`Reset ${noun} to inherited`} onClick={onReset}>Reset to inherited</button></p>
+      ? <p className="form-hint" data-testid={`${testId}-replaces`}>These {noun} replace the {inheritedCount} inherited for this layer. <button type="button" className="link-button runtime-override-reset" aria-label={`Reset to inherited (${noun})`} onClick={onReset}>Reset to inherited</button></p>
       : null
   }
   return (
     <p className="form-hint" data-testid={`${testId}-none`}>
-      No {noun} for this layer{inheritedCount > 0 ? `: this replaces the ${inheritedCount} inherited` : ''}. <button type="button" className="link-button runtime-override-reset" aria-label={`Reset ${noun} to inherited`} onClick={onReset}>Reset to inherited</button>
+      No {noun} for this layer{inheritedCount > 0 ? `: this replaces the ${inheritedCount} inherited` : ''}. <button type="button" className="link-button runtime-override-reset" aria-label={`Reset to inherited (${noun})`} onClick={onReset}>Reset to inherited</button>
     </p>
   )
 }
@@ -301,7 +302,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       </div>
 
       <div className="scenario-assignment-header">
-        <div><h4>Download filters</h4>{soapOnly && <SoapInactiveBadge block="download_filters" />}</div>
+        <div><RuntimeSectionHeading>Download filters</RuntimeSectionHeading>{soapOnly && <SoapInactiveBadge block="download_filters" />}</div>
       </div>
       <div className="scenario-browser-grid">
         {wrap('download_filters.mode', 'Filter mode', <label key="download_filters.mode" data-inherit-path="web_runtime.download_filters.mode">
@@ -342,7 +343,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       </div>
 
       <div className="scenario-assignment-header">
-        <div><h4>Network simulation</h4></div>
+        <div><RuntimeSectionHeading>Network simulation</RuntimeSectionHeading></div>
       </div>
       <div className="scenario-browser-grid">
         {wrap('network_simulation.mode', 'Network simulation mode', <label key="network_simulation.mode" data-inherit-path="web_runtime.network_simulation.mode">
@@ -369,7 +370,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       </div>
 
       <div className="scenario-assignment-header">
-        <div><h4>Streaming</h4></div>
+        <div><RuntimeSectionHeading>Streaming</RuntimeSectionHeading></div>
       </div>
       <div className="scenario-browser-grid">
         {wrap('streaming.mode', 'Streaming mode', <label key="streaming.mode" data-inherit-path="web_runtime.streaming.mode">
@@ -391,7 +392,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       </div>
 
       <div className="scenario-assignment-header">
-        <div><h4>Content checks</h4></div>
+        <div><RuntimeSectionHeading>Content checks</RuntimeSectionHeading></div>
       </div>
       {wrap('content_checks', 'Content checks', (
         <div className="runtime-override-unit">
@@ -415,7 +416,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       ), true)}
 
       <div className="scenario-assignment-header">
-        <div><h4>Network profile mix</h4></div>
+        <div><RuntimeSectionHeading>Network profile mix</RuntimeSectionHeading></div>
       </div>
       {wrap('network_profiles', 'Network profile mix', (
         <div className="runtime-override-unit">
@@ -430,12 +431,12 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         onCopy={() => patchWeb({ network_profiles: structuredClone(inheritedProfiles) })}
         onReset={reset('network_profiles', () => patchWeb({ network_profiles: undefined }))}
       />
-      <NetworkProfileRows profiles={profiles} addFrom={baseProfiles} inherited={profileBaseSimulation(web?.network_simulation, inheritedWeb?.network_simulation, simulationLeafStated)} statedByThisLayer={simulationLeafStated} onChange={next => patchWeb({ network_profiles: next })} />
+      <NetworkProfileRows profiles={profiles} addFrom={baseProfiles} inherited={profileBaseSimulation(web?.network_simulation, inheritedWeb?.network_simulation, simulationLeafStated)} statedByThisLayer={simulationLeafStated} removeButtonClassName="link-button runtime-override-action-link" onChange={next => patchWeb({ network_profiles: next })} />
         </div>
       ), true)}
 
       <div className="scenario-assignment-header">
-        <div><h4>Data formatting</h4></div>
+        <div><RuntimeSectionHeading>Data formatting</RuntimeSectionHeading></div>
       </div>
       <div className="scenario-browser-grid">
         {wrap('data_formatting.auto_detect', 'Auto-detect formatting', (
@@ -487,7 +488,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
               placeholder={'key=value\nper line'}
             />
           </label>
-          <button type="button" className="link-button" onClick={() => patchChain(chain.filter((_, i) => i !== index))}>Remove</button>
+          <button type="button" className="link-button runtime-override-action-link" aria-label={`Remove transform ${index + 1}`} onClick={() => patchChain(chain.filter((_, i) => i !== index))}>Remove</button>
         </div>
       ))}
       <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchChain([...structuredClone(baseChain), {}])}>Add transform</button>

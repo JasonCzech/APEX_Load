@@ -512,9 +512,10 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
           )}
           <div className="form-row">
             <div className="form-column flex-2">
-              <div className="scenario-mode-switcher">
+              <div className="scenario-mode-switcher" role="group" aria-label="Scenario execution mode">
                 <button
                   type="button"
+                  aria-pressed={scenarioMode === 'vuser_driven'}
                   className={`mode-chip ${scenarioMode === 'vuser_driven' ? 'active' : ''}`}
                   onClick={() => updateScenarioField('scenarioMode', 'vuser_driven')}
                 >
@@ -522,6 +523,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
                 </button>
                 <button
                   type="button"
+                  aria-pressed={scenarioMode === 'goal_oriented'}
                   className={`mode-chip ${scenarioMode === 'goal_oriented' ? 'active' : ''}`}
                   onClick={() => updateScenarioField('scenarioMode', 'goal_oriented')}
                 >
