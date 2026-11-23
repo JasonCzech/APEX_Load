@@ -440361,6 +440361,70 @@ paths:
       tags:
         - System
       x-handler: handleListDatabaseTables
+  /api/v1/system/database/tables/{table}/export.csv:
+    get:
+      summary: Export Database Table CSV
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service accounts refused'
+      operationId: handleExportDatabaseTableCSV
+      responses:
+        "200":
+          description: OK
+          content:
+            text/csv:
+              schema:
+                type: string
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service accounts refused'
+      parameters:
+        - name: table
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filter_column
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: filter_value
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: order
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - System
+      x-handler: handleExportDatabaseTableCSV
   /api/v1/system/database/tables/{table}/rows:
     get:
       summary: List Database Table Rows

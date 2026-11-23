@@ -2213,6 +2213,9 @@ func inferredResponses(route discoveredRoute, analysis *handlerContractAnalysis)
 }
 
 func inferredSuccessResponseContent(route discoveredRoute, analysis *handlerContractAnalysis, status int) map[string]oasMediaType {
+	if route.Method == http.MethodGet && route.Path == "/api/v1/system/database/tables/{table}/export.csv" && status == http.StatusOK {
+		return map[string]oasMediaType{"text/csv": {Schema: oasSchema{Type: "string"}}}
+	}
 	content := map[string]oasMediaType{}
 	if analysis.jsonResponse {
 		schema, ok := analysis.responseSchemas[status]
