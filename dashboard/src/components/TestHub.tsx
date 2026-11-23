@@ -26,6 +26,7 @@ import { useScrollEdges } from './ux/useScrollEdges'
 import { confirmAction } from './ux/confirmAction'
 import { handleRadioKey, handleTabKey } from './tabKeyboard'
 import DialogLayer from './ux/DialogLayer'
+import { clearRuntimeRowPath, runtimeRowTypedCredentialPaths, scenarioFormRuntimeRows, withoutRedactionMasks } from './draftCredentialGuard'
 import { assertDraftHasNoInlineCredentials, clearScenarioAuthoringDraft, parseScenarioDraftCheckpoint, readScenarioDraftCheckpoint, saveScenarioAuthoringDraft, scenarioDraftTargetForDraft, type ScenarioAuthoringDraft, type ScenarioDraftTarget } from './scenarioAuthoringDraft'
 import ScenarioRightRail from './ScenarioRightRail'
 import {
@@ -1253,60 +1254,103 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     onClose: closeScriptLibraryDialog,
   })
 
-  useLayoutEffect(() => {
-    checkpointTargetRef.current = 'new'
-    setAuthoringDraft(readScenarioDraftCheckpoint(activeProjectId || ''))
+  const resetSharedBuilderState = useCallback(() => {
+    setAutosaveSkipped('')
+    setScenarioReleaseId('')
+    setLoadedScenarioReleaseLabel('')
+    scenarioReleaseLoadedRef.current = ''
+    setNewScenarioReleaseName('')
+    setScriptReleaseFilter('all')
     setTrafficSourceDirty(false)
     setCsvSourceDirty(false)
     setMonitorBindingsDirty(false)
     setVisitedDataKey('')
-    setPickedScriptIds([]); setScriptReadinessFilter('all'); setScriptProtocolFilter('all'); setScriptLibraryQuery('')
+    setVisitedMonitorRulesKey('')
+    setExpandedPlacementGroups(new Set())
+    observerRoleSnapshotsRef.current.clear()
+    setFrozenVUserSliderMax(null)
+    checkpointTargetRef.current = 'new'
     checkpointBaselineRef.current = ''
+    // Leaving the builder's work leaves its project draft in the library.
+    projectDraftRef.current = null
+    draftScenarioGoneRef.current = null
+    builderSessionRef.current += 1
+    createIntentRef.current = null
+    createIntentFreshRef.current = false
+    setCreateNeedsNewIntent('')
     activeCheckpointSavedAtRef.current = ''
+    autosaveSavedAtRef.current = ''
+    autosaveReplacedRef.current = null
+    setPendingTemplateReplace(null)
+    scenarioDraftGenerationRef.current += 1
+    setGoalSizingError('')
+    setGoalBaselineLoadingId('')
+    setNewPoolName('')
+    setNewPoolColumns('')
+    setPoolCreating(false)
+    goalGuardrailsEditedRef.current = false
+    setEditingId(null)
+    editingBaselineFormRef.current = ''
+    resumedBaselineTagRef.current = ''
+    editingBaselineUpdatedAtRef.current = ''
+    originalShapeIdRef.current = ''
+    scenarioOpenGenerationRef.current += 1
+    openingScenarioIdRef.current = ''
+    openProjectDraftGenerationRef.current += 1
+    openingDraftIdRef.current = ''
+    setOpeningScenarioId('')
+    setOpeningDraftId('')
+    setScenarioBaseline(null)
+    setScenarioConflict(null)
+    applyLoadedForm(emptyScenarioForm())
+    setSlaGroupKeys(allocateTransactionSlaGroupKeys(1))
+    setSelectedLoadModelTemplateId('')
+    setSelectedShapeId('')
+    autoPickedShapeRef.current = ''
+    setSelectedCloneScenarioId('')
+    setScenarioSourceMode('shape')
+    setScenarioStartChoice('')
+    setModelFamilyChoice('')
+    setPendingCloneScenario(null)
+    setScenarioStartPath('new')
+    setGoalArtModes({})
+    setGoalArtUnits({})
+    setGoalBaselineId('')
+    setStageGroupIndex(0)
+    setRuntimeGroupIndex(0)
+    setScenarioCloneQuery('')
+    setScriptSelectionTargetIndex(null)
+    setRuntimeScope('defaults')
+    setRunSettingsTab('scenario')
+    setScenarioSettingsSection('composition')
+    setLoadModelValidation(null)
+    setLoadModelValidationError('')
+    setInputsNotice('')
+    setSavedInputWarnings([])
+    setReviewScriptId(null)
+    setPrerequisiteScript(null)
+    setSlaDraftState(emptyTransactionSLADraftState())
+  }, [applyLoadedForm])
+
+  useLayoutEffect(() => {
+    resetSharedBuilderState()
+    setAuthoringDraft(readScenarioDraftCheckpoint(activeProjectId || ''))
+    setPickedScriptIds([]); setScriptReadinessFilter('all'); setScriptProtocolFilter('all'); setScriptLibraryQuery('')
     setAllScenarios([])
     setScenariosLoadedFor(null)
     setAssignmentScenarios(null)
     setAssigningScenarioIds(new Set())
     setAssignmentNotice('')
     setScripts([])
-    setSelectedCloneScenarioId('')
     setExpandedScenarioId(null)
     setSelectedScenarioIds(new Set())
     setDeletingScenarioIds(new Set())
     setGoalBaselineTests([])
-    setGoalBaselineId('')
     setGoalBaselineReports({})
-    setGoalBaselineLoadingId('')
-    setGoalSizingError('')
     setFetchedAuthAccessResources([])
     setFetchedEffectiveAccessLoaded(false)
     setError('')
-    // The builder's identity and every authored value belong to the project in
-    // which the draft was opened. An unchanged edit is intentionally not dirty,
-    // so the global navigation guard may allow a project switch without asking;
-    // reset the edit binding here so a subsequent save cannot update the prior
-    // project's scenario from the new project workspace.
-    setEditingId(null)
-    editingBaselineFormRef.current = ''
-    resumedBaselineTagRef.current = ''
-    editingBaselineUpdatedAtRef.current = ''
-    setScenarioBaseline(null)
-    setScenarioConflict(null)
-    setLoadedScenarioReleaseLabel('')
-    applyLoadedForm(emptyScenarioForm())
-    setExpandedPlacementGroups(new Set())
-    observerRoleSnapshotsRef.current.clear()
-    setVisitedMonitorRulesKey('')
-    setFrozenVUserSliderMax(null)
-    setSlaGroupKeys(allocateTransactionSlaGroupKeys(1))
-    setSelectedLoadModelTemplateId('')
-    setSelectedShapeId('')
-    setScenarioSourceMode('shape')
-    setScenarioStartChoice('')
-    setModelFamilyChoice('')
-    setPendingCloneScenario(null)
-    setScenarioStartPath('new')
-    setScenarioCloneQuery('')
+    setSavedNotice('')
     const route = currentRouteTargetRef.current
     const initialBareBuilderStep =
       route.initialView === 'builder' && !route.initialScenarioId && !route.initialScenarioDraftId
@@ -1318,17 +1362,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setInspectingScenario(route.initialView === 'inspect' && Boolean(route.initialScenarioId))
     setWizardStep(initialBareStepIndex >= 0 && initialBareBuilderStep ? initialBareBuilderStep : 'scripts')
     setMaxVisitedWizardIndex(initialBareStepIndex >= 0 ? initialBareStepIndex : 0)
-    setStageGroupIndex(0)
-    setRuntimeGroupIndex(0)
-    setRuntimeScope('defaults')
-    setRunSettingsTab('scenario')
-    setLoadModelValidation(null)
-    setLoadModelValidationError('')
     setPlanSeedScenarioId(null)
-    setReviewScriptId(null)
-    setPrerequisiteScript(null)
-    setSlaDraftState(emptyTransactionSLADraftState())
-  }, [activeProjectId, applyLoadedForm])
+  }, [activeProjectId, resetSharedBuilderState])
   const formGroups = useMemo(
     () => form.groups.length > 0 ? form.groups : [emptyScenarioGroup()],
     [form.groups],
@@ -2238,80 +2273,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // Reset every builder field to a pristine "new scenario" state. Does not touch
   // showForm/view or the persisted draft — callers decide those.
   const resetBuilderToBlank = useCallback(() => {
-    setAutosaveSkipped('')
-    setScenarioReleaseId('')
-    setLoadedScenarioReleaseLabel('')
-    scenarioReleaseLoadedRef.current = ''
-    setNewScenarioReleaseName('')
-    setScriptReleaseFilter('all')
-    setTrafficSourceDirty(false)
-    setCsvSourceDirty(false)
-    setMonitorBindingsDirty(false)
-    setVisitedDataKey('')
-    setVisitedMonitorRulesKey('')
-    setExpandedPlacementGroups(new Set())
-    observerRoleSnapshotsRef.current.clear()
-    setFrozenVUserSliderMax(null)
-    checkpointTargetRef.current = 'new'
-    checkpointBaselineRef.current = ''
-    // Leaving the builder's work leaves its project draft in the library.
-    projectDraftRef.current = null
-    builderSessionRef.current += 1
-    createIntentRef.current = null
-    createIntentFreshRef.current = false
-    setCreateNeedsNewIntent('')
-    activeCheckpointSavedAtRef.current = ''
-    autosaveSavedAtRef.current = ''
-    autosaveReplacedRef.current = null
-    setPendingTemplateReplace(null)
-    scenarioDraftGenerationRef.current += 1
-    setGoalSizingError('')
-    setGoalBaselineLoadingId('')
-    setNewPoolName('')
-    setNewPoolColumns('')
-    setPoolCreating(false)
-    goalGuardrailsEditedRef.current = false
-    setEditingId(null)
-    editingBaselineFormRef.current = ''
-    resumedBaselineTagRef.current = ''
-    editingBaselineUpdatedAtRef.current = ''
-    scenarioOpenGenerationRef.current += 1
-    openingScenarioIdRef.current = ''
-    openProjectDraftGenerationRef.current += 1
-    openingDraftIdRef.current = ''
-    setOpeningScenarioId('')
-    setOpeningDraftId('')
-    setScenarioBaseline(null)
-    setScenarioConflict(null)
-    applyLoadedForm(emptyScenarioForm())
-    setSlaGroupKeys(allocateTransactionSlaGroupKeys(1))
-    setSelectedLoadModelTemplateId('')
-    setSelectedShapeId('')
-    autoPickedShapeRef.current = ''
-    setSelectedCloneScenarioId('')
-    setScenarioSourceMode('shape')
-    setScenarioStartChoice('')
-    setModelFamilyChoice('')
-    setPendingCloneScenario(null)
-    setScenarioStartPath('new')
-    setGoalArtModes({})
-    setGoalArtUnits({})
-    setGoalBaselineId('')
+    resetSharedBuilderState()
     setWizardStep('scripts')
     setMaxVisitedWizardIndex(0)
-    setStageGroupIndex(0)
-    setScenarioCloneQuery('')
-    setScriptSelectionTargetIndex(null)
-    setRuntimeScope('defaults')
-    setRunSettingsTab('scenario')
-    setLoadModelValidation(null)
-    setLoadModelValidationError('')
-    setInputsNotice('')
-    setSavedInputWarnings([])
-    setReviewScriptId(null)
-    setPrerequisiteScript(null)
-    setSlaDraftState(emptyTransactionSLADraftState())
-  }, [applyLoadedForm])
+  }, [resetSharedBuilderState])
 
   const openCreate = useCallback(() => {
     if (!canManageTests) {
@@ -2890,6 +2855,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setScriptSelectionTargetIndex(null)
     setRuntimeScope('defaults')
     setRunSettingsTab('scenario')
+    setScenarioSettingsSection('composition')
     setLoadModelValidation(null)
     setLoadModelValidationError('')
     setSlaDraftState(emptyTransactionSLADraftState())
@@ -4106,27 +4072,128 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const saveProjectDraft = async (reason: string, options?: { syncRoute?: boolean }): Promise<boolean> => {
     const projectId = activeProjectId
     if (!canManageTests || !projectId || savingRef.current) return false
+    const session = builderSessionRef.current
+    const scenarioGone = draftScenarioStillGone(draftScenarioGoneRef.current, { session, projectId, scenarioId: editingId })
+    if (!scenarioGone) draftScenarioGoneRef.current = null
+    const detachingNewRelease = scenarioGone && scenarioReleaseId === '__new__'
     let document: ScenarioAuthoringDraft
+    let detachedFormJson = ''
+    let masksStripped = false
+    let clearedOrphans: string[] = []
     try {
       // A create intent is this browser's, never the project's.
       document = buildBrowserDraft()
       delete document.createIntent
       assertDraftHasNoInlineCredentials(document.form, { allowMasks: Boolean(editingId) })
+      if (scenarioGone) {
+        const sanitizedForm = structuredClone(document.form)
+        const rebuildObjectWithFallback = (
+          original: unknown,
+          stripped: unknown,
+          overrides: Record<string, (origValue: unknown, hasStripped: boolean, strippedValue: unknown) => unknown>,
+        ): unknown => {
+          if (!original || typeof original !== 'object' || Array.isArray(original)) return stripped
+          if (!stripped || typeof stripped !== 'object' || Array.isArray(stripped)) return stripped
+          const origRecord = original as Record<string, unknown>
+          const strippedRecord = stripped as Record<string, unknown>
+          const rebuilt: Record<string, unknown> = {}
+          for (const key of Object.keys(origRecord)) {
+            const hasStripped = Object.prototype.hasOwnProperty.call(strippedRecord, key)
+            if (Object.prototype.hasOwnProperty.call(overrides, key)) {
+              const nextValue = overrides[key](origRecord[key], hasStripped, strippedRecord[key])
+              if (nextValue !== undefined) rebuilt[key] = nextValue
+            } else if (hasStripped) {
+              rebuilt[key] = strippedRecord[key]
+            }
+          }
+          return rebuilt
+        }
+        const stripRuntimeRowMasks = <T extends object>(row: T): T => {
+          const stripped = withoutRedactionMasks(row)
+          const origRow = row as Record<string, unknown>
+          const strippedRow = stripped as Record<string, unknown>
+          if (Array.isArray(origRow.redaction_rules)) {
+            const strippedRules = Array.isArray(strippedRow.redaction_rules) ? strippedRow.redaction_rules : []
+            const preserveStringField = (origValue: unknown, hasStripped: boolean, strippedValue: unknown) => (
+              typeof origValue === 'string' ? origValue : (hasStripped ? strippedValue : undefined)
+            )
+            strippedRow.redaction_rules = origRow.redaction_rules.map((originalRule, index) => rebuildObjectWithFallback(
+              originalRule,
+              strippedRules[index],
+              {
+                // Preserve RedactionRule string fields in their original key order: rules are
+                // regex config (never masked stored secrets) and may match [REDACTED] text.
+                name: preserveStringField,
+                pattern: preserveStringField,
+                replacement: preserveStringField,
+              },
+            ))
+          }
+          const origHttp = origRow.http
+          const strippedHttp = strippedRow.http
+          if (
+            origHttp && typeof origHttp === 'object' && !Array.isArray(origHttp) &&
+            strippedHttp && typeof strippedHttp === 'object' && !Array.isArray(strippedHttp) &&
+            Array.isArray((origHttp as Record<string, unknown>).default_header_list)
+          ) {
+            const origHeaders = (origHttp as Record<string, unknown>).default_header_list as unknown[]
+            const strippedHttpRecord = strippedHttp as Record<string, unknown>
+            const strippedHeaders = Array.isArray(strippedHttpRecord.default_header_list) ? strippedHttpRecord.default_header_list : []
+            strippedHttpRecord.default_header_list = origHeaders.map((originalHeader, index) => rebuildObjectWithFallback(
+              originalHeader,
+              strippedHeaders[index],
+              {
+                // Keep ScriptHeaderEntry required string fields as '' when a mask is stripped so
+                // header/cookie editors never observe undefined (e.g. pinnedCookieNames .split).
+                name: (origValue, hasStripped, strippedValue) => (typeof origValue === 'string' ? (hasStripped ? strippedValue : '') : (hasStripped ? strippedValue : undefined)),
+                value: (origValue, hasStripped, strippedValue) => (typeof origValue === 'string' ? (hasStripped ? strippedValue : '') : (hasStripped ? strippedValue : undefined)),
+              },
+            ))
+          }
+          return stripped
+        }
+        if (sanitizedForm.runtime_settings) {
+          sanitizedForm.runtime_settings = stripRuntimeRowMasks(sanitizedForm.runtime_settings)
+        }
+        sanitizedForm.groups = sanitizedForm.groups.map(group => (
+          group.runtimeSettings
+            ? { ...group, runtimeSettings: stripRuntimeRowMasks(group.runtimeSettings) }
+            : group
+        ))
+        // Stripping a masked password/token can leave http.auth.username as a
+        // sole credential; clear those newly orphaned fields cleanly as well.
+        const orphans: string[] = []
+        for (const { path, row } of scenarioFormRuntimeRows(sanitizedForm)) {
+          // Evaluate orphaned sole-credential fields without override_fields inheritance suppression so
+          // partial rows match Go's per-key detached validation while preserving override_fields on the row.
+          for (const leaf of runtimeRowTypedCredentialPaths({ ...row, override_fields: undefined })) {
+            if (clearRuntimeRowPath(row, leaf)) orphans.push(`${leaf} (${path})`)
+          }
+        }
+        clearedOrphans = orphans
+        detachedFormJson = JSON.stringify(sanitizedForm)
+        masksStripped = detachedFormJson !== JSON.stringify(document.form)
+        document = { ...document, editingId: null, editingUpdatedAt: '', form: sanitizedForm }
+        delete document.baselineTag
+        delete document.baselineForm
+        delete document.baselineShapeId
+        if (detachingNewRelease) delete document.releaseId
+        assertDraftHasNoInlineCredentials(document.form, { allowMasks: false })
+      }
     } catch (cause) {
       setError(getErrorMessage(cause, 'Unable to save the draft. Your edits remain here.'))
       return false
     }
-    const session = builderSessionRef.current
-    const scenarioGone = draftScenarioStillGone(draftScenarioGoneRef.current, { session, projectId, scenarioId: editingId })
-    if (!scenarioGone) draftScenarioGoneRef.current = null
     const body = { name: form.name.trim(), ...(editingId && !scenarioGone ? { scenario_id: editingId } : {}), document }
     const currentFormJson = flushFormJson()
-    const savedFingerprint = jsonArrayAfter(currentFormJson, [scenarioSourceMode, scenarioStartChoice, selectedShapeId, selectedLoadModelTemplateId, selectedCloneScenarioId, effectiveScenarioReleaseId])
+    const savedReleaseId = detachingNewRelease ? '' : effectiveScenarioReleaseId
+    const savedFingerprint = jsonArrayAfter(scenarioGone ? detachedFormJson : currentFormJson, [scenarioSourceMode, scenarioStartChoice, selectedShapeId, selectedLoadModelTemplateId, selectedCloneScenarioId, savedReleaseId])
     savingRef.current = true
     setSavePending(true)
     try {
       const saved = await persistScenarioProjectDraft(projectId, projectDraftRef.current, body, api)
       if (currentProjectIdRef.current !== projectId) return false
+      const wasScenarioEdit = Boolean(editingId) && !scenarioGone
       // Unless the builder has moved on to other work meanwhile, it now
       // continues this draft, and the project holds its work.
       if (builderSessionRef.current === session) {
@@ -4134,12 +4201,34 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         checkpointBaselineRef.current = savedFingerprint
         try { clearResolvedCheckpoint() } catch { /* The project draft is authoritative. */ }
         checkpointTargetRef.current = `draft:${saved.id}`
+        if (scenarioGone) {
+          draftScenarioGoneRef.current = null
+          setEditingId(null)
+          editingBaselineFormRef.current = ''
+          resumedBaselineTagRef.current = ''
+          editingBaselineUpdatedAtRef.current = ''
+          originalShapeIdRef.current = ''
+          scenarioReleaseLoadedRef.current = ''
+          setLoadedScenarioReleaseLabel('')
+          if (detachingNewRelease) {
+            setScenarioReleaseId('')
+            setNewScenarioReleaseName('')
+          }
+          setScenarioBaseline(null)
+          setScenarioConflict(null)
+          if (masksStripped) applyLoadedForm(document.form, detachedFormJson)
+        }
         if (options?.syncRoute !== false) {
           emitScenarioRoute({ view: 'builder', scenarioDraftId: saved.id, scenarioStep: wizardStep })
         }
       }
       setError('')
-      setSavedNotice(`Saved “${saved.name}” as a draft in this project${editingId ? '; the scenario keeps its saved version until these changes are complete' : ''}. Drafts can't be launched. To finish: ${reason}`)
+      const maskNotice = masksStripped
+        ? ` Masked credentials were removed${clearedOrphans.length ? ` (including ${clearedOrphans.join(', ')})` : ''} — re-enter them as {{secret.NAME}} references before launching.`
+        : ''
+      setSavedNotice(scenarioGone
+        ? `Saved “${saved.name}” as a detached draft in this project; the original scenario was deleted.${maskNotice} Drafts can't be launched. To finish: ${reason}`
+        : `Saved “${saved.name}” as a draft in this project${wasScenarioEdit ? '; the scenario keeps its saved version until these changes are complete' : ''}. Drafts can't be launched. To finish: ${reason}`)
       void loadProjectDrafts()
       return true
     } catch (cause) {
@@ -4164,6 +4253,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           autosaveSavedAtRef.current = ''
           autosaveReplacedRef.current = null
         }
+        checkpointBaselineRef.current = ''
         projectDraftRef.current = null
         checkpointTargetRef.current = editingId ? `scenario:${editingId}` : 'new'
       }

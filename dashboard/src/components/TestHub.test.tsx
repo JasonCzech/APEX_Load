@@ -5574,6 +5574,242 @@ describe('TestHub', () => {
       expect(last[2].revision).toBe(created.revision)
     })
 
+    it('strips redaction masks and detaches editingId on 409 scenario_deleted retry so same-session completion creates a new scenario', async () => {
+      const maskedScenario: StoredScenario = {
+        ...conflictScenario,
+        runtime_settings: {
+          http: {
+            auth: { type: 'basic', username: 'alice', password: '[REDACTED]' },
+            default_headers: { 'X-Api-Key': '[REDACTED]' },
+          },
+        },
+        scripts: [{
+          order: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Flow',
+          protocol: 'http',
+          vusers: 10,
+          runtime_settings: {
+            override_fields: ['http.auth.type', 'http.auth.username', 'http.auth.password'],
+            http: { auth: { type: 'basic', username: 'group-alice', password: '[REDACTED]' } },
+          },
+        }],
+      } as unknown as StoredScenario
+      apiMock.getScenario.mockResolvedValueOnce(withScenarioAuthoring(maskedScenario, 'a') as never)
+      await openConflictScenario(maskedScenario)
+      // Clear Scenario name so Save scenario checkpoints an incomplete edit draft, then retry after scenario_deleted.
+      await act(async () => setInputValue(nameInput(), ''))
+      await clickButton('Save scenario')
+      await flushPromises()
+      const created = await apiMock.createScenarioDraft.mock.results[apiMock.createScenarioDraft.mock.results.length - 1].value
+
+      apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Group 1"]')!, 'Checkout Detached'))
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(container.textContent).toContain('The scenario was deleted while saving.')
+
+      // Retry detaches cleanly: strips [REDACTED] & orphaned sole-credential fields (including partial override_fields rows), drops scenario_id/editingId, and resets progress badge.
+      await clickButton('Save scenario')
+      await flushPromises()
+      const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
+      expect(last[1]).toBe(created.id)
+      expect((last[2] as { scenario_id?: string }).scenario_id).toBeUndefined()
+      const detachedDoc = last[2].document as Record<string, any>
+      expect(detachedDoc.editingId).toBeNull()
+      expect(detachedDoc.baselineTag).toBeUndefined()
+      expect(detachedDoc.form.runtime_settings.http.auth).toEqual({ type: 'basic', username: '' })
+      expect(detachedDoc.form.runtime_settings.http.default_headers).toEqual({})
+      expect(detachedDoc.form.groups[0].runtimeSettings).toMatchObject({
+        override_fields: ['http.auth.type', 'http.auth.username', 'http.auth.password'],
+        http: { auth: { type: 'basic', username: '' } },
+      })
+      expect(detachedDoc.form.groups[0].runtimeSettings.http.auth).toEqual({ type: 'basic', username: '' })
+      expect(container.querySelector('.scenario-builder-mode')).toBeNull()
+      expect(container.textContent).toContain('detached draft')
+      expect(container.textContent).toContain('Masked credentials were removed')
+      expect(container.textContent).toContain('Draft · Saved in the project')
+
+      // Completing and saving in the same session must create a new scenario (not update the deleted ID) and retire the draft.
+      await act(async () => setInputValue(nameInput(), 'Detached Scenario'))
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(apiMock.updateScenario).not.toHaveBeenCalled()
+      expect(apiMock.createScenario).toHaveBeenCalledTimes(1)
+      expect(apiMock.deleteScenarioDraft).toHaveBeenCalledWith('project-1', created.id, created.revision + 1)
+    })
+
+    it('preserves non-runtime [REDACTED] text and redaction_rules[].replacement without false mask notice on 409 scenario_deleted retry', async () => {
+      const listed = await apiMock.listScripts()
+      apiMock.listScripts.mockResolvedValue({ ...listed, scripts: listed.scripts.map((script: StoredScript) => ({ ...script, authoring_health: { status: 'blocked', inputs: [] } })) })
+      const redactionRuleScenario: StoredScenario = {
+        ...conflictScenario,
+        name: '[REDACTED]',
+        runtime_settings: {
+          redaction_rules: [{ replacement: '[REDACTED]', pattern: 'tok_[0-9]+' }],
+        },
+        scripts: [{
+          order: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Flow',
+          name: 'Group [REDACTED]',
+          protocol: 'http',
+          vusers: 10,
+          runtime_settings: {
+            override_fields: ['redaction_rules'],
+            redaction_rules: [{ name: 'Keep [REDACTED]', pattern: 'token=\\[REDACTED\\]', replacement: '[REDACTED]' }],
+          },
+        }],
+      } as unknown as StoredScenario
+      apiMock.getScenario.mockResolvedValueOnce(withScenarioAuthoring(redactionRuleScenario, 'a') as never)
+      await openConflictScenario(redactionRuleScenario)
+      // Blocked script keeps Save scenario saving a draft even though form.name is non-empty ('[REDACTED]').
+      await clickButton('Save scenario')
+      await flushPromises()
+      const created = await apiMock.createScenarioDraft.mock.results[apiMock.createScenarioDraft.mock.results.length - 1].value
+
+      apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Group 1"]')!, '[REDACTED]'))
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(container.textContent).toContain('The scenario was deleted while saving.')
+
+      await clickButton('Save scenario')
+      await flushPromises()
+      const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
+      expect(last[1]).toBe(created.id)
+      const detachedDoc = last[2].document as Record<string, any>
+      expect(detachedDoc.editingId).toBeNull()
+      expect(detachedDoc.form.name).toBe('[REDACTED]')
+      expect(detachedDoc.form.groups[0].name).toBe('[REDACTED]')
+      expect(detachedDoc.form.runtime_settings.redaction_rules).toEqual([{ replacement: '[REDACTED]', pattern: 'tok_[0-9]+' }])
+      expect(Object.keys(detachedDoc.form.runtime_settings.redaction_rules[0])).toEqual(['replacement', 'pattern'])
+      expect(detachedDoc.form.groups[0].runtimeSettings.redaction_rules).toEqual([{ name: 'Keep [REDACTED]', pattern: 'token=\\[REDACTED\\]', replacement: '[REDACTED]' }])
+      expect(container.textContent).toContain('detached draft')
+      expect(container.textContent).not.toContain('Masked credentials were removed')
+    })
+
+    it('clears masked http.default_header_list values to empty strings on 409 scenario_deleted retry without crashing HTTP runtime settings', async () => {
+      const headerScenario: StoredScenario = {
+        ...conflictScenario,
+        runtime_settings: {
+          http: {
+            default_header_list: [
+              { enabled: true, name: 'Cookie', value: 'session=[REDACTED]; theme=[REDACTED]' },
+              { enabled: true, name: 'X-Api-Key', value: '[REDACTED]' },
+              { enabled: true, name: 'X-Trace', value: 'trace-1' },
+            ],
+          },
+        },
+        scripts: [{
+          order: 0,
+          script_id: 'script-1',
+          script_name: 'Checkout Flow',
+          protocol: 'http',
+          vusers: 10,
+          runtime_settings: {
+            override_fields: ['http.default_header_list'],
+            http: {
+              default_header_list: [{ enabled: true, name: 'Cookie', value: 'sid=[REDACTED]' }],
+            },
+          },
+        }],
+      } as unknown as StoredScenario
+      apiMock.getScenario.mockResolvedValueOnce(withScenarioAuthoring(headerScenario, 'a') as never)
+      await openConflictScenario(headerScenario)
+      await act(async () => setInputValue(nameInput(), ''))
+      await clickButton('Save scenario')
+      await flushPromises()
+
+      apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Group 1"]')!, 'Checkout Headers Detached'))
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(container.textContent).toContain('The scenario was deleted while saving.')
+
+      await clickButton('Save scenario')
+      await flushPromises()
+      const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
+      const detachedDoc = last[2].document as Record<string, any>
+      expect(detachedDoc.form.runtime_settings.http.default_header_list).toEqual([
+        { enabled: true, name: 'Cookie', value: '' },
+        { enabled: true, name: 'X-Api-Key', value: '' },
+        { enabled: true, name: 'X-Trace', value: 'trace-1' },
+      ])
+      expect(detachedDoc.form.groups[0].runtimeSettings.http.default_header_list).toEqual([
+        { enabled: true, name: 'Cookie', value: '' },
+      ])
+      expect(container.textContent).toContain('Masked credentials were removed')
+
+      // Opening HTTP transport settings for both scenario defaults and group overrides must render cleanly without TypeError.
+      await clickWizardStep('Run settings')
+      await clickRunSettingsTab('Runtime settings')
+      await clickRunSettingsTab('HTTP transport')
+      expect(container.querySelector('[data-http-subtab="request_defaults"]')).not.toBeNull()
+      expect(container.querySelector('[data-http-subtab="session_cache"]')).not.toBeNull()
+      const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
+      await act(async () => setSelectValue(scope, '0'))
+      await clickRunSettingsTab('HTTP transport')
+      expect(container.querySelector('[data-http-subtab="session_cache"]')).not.toBeNull()
+    })
+
+    it('clears bound releaseId from document and resets __new__ release selection on 409 scenario_deleted detach', async () => {
+      const appValue: ApplicationContextValue = {
+        applications: [{ id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' }],
+        applicationsLoading: false,
+        applicationsError: '',
+        releases: [{ id: 'rel-1', application_id: 'app-1', name: 'Sprint 24', created_at: '', updated_at: '' }],
+        releasesLoading: false,
+        releasesError: '',
+        activeApplication: { id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' },
+        activeRelease: null,
+        setActiveApplication: vi.fn(),
+        setActiveRelease: vi.fn(),
+        removeApplication: vi.fn(),
+        removeRelease: vi.fn(),
+        refreshApplications: vi.fn().mockResolvedValue(undefined),
+        refreshReleases: vi.fn().mockResolvedValue(undefined),
+        createAndSelectApplication: vi.fn(),
+        createAndSelectRelease: vi.fn(),
+      }
+      const releaseScenario: StoredScenario = {
+        ...conflictScenario,
+        library_assignment: { application: { id: 'app-1', name: 'Storefront' }, releases: [{ id: 'rel-1', name: 'Sprint 24', application_id: 'app-1' }], revision: 1 },
+      }
+      apiMock.listScenarios.mockResolvedValue({ scenarios: [releaseScenario], count: 1 })
+      apiMock.getScenario.mockResolvedValueOnce(withScenarioAuthoring(releaseScenario, 'a') as never)
+      await act(async () => root.render(
+        <ApplicationContext.Provider value={appValue}>
+          <TestHub testStatuses={{}} onSelectTest={vi.fn()} canCreateReleases />
+        </ApplicationContext.Provider>,
+      ))
+      await flushPromises()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
+      })
+      await flushPromises()
+
+      await act(async () => setSelectValue(container.querySelector<HTMLSelectElement>('.scenario-core-grid select')!, '__new__'))
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="New release name"]')!, 'Temp Release'))
+      await act(async () => setInputValue(nameInput(), ''))
+      await clickButton('Save scenario')
+      await flushPromises()
+
+      apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Group 1"]')!, 'Detached Release Group'))
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(container.textContent).toContain('The scenario was deleted while saving.')
+
+      await clickButton('Save scenario')
+      await flushPromises()
+      const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
+      const detachedDoc = last[2].document as Record<string, any>
+      expect(detachedDoc.releaseId).toBeUndefined()
+      expect(container.querySelector<HTMLSelectElement>('.scenario-core-grid select')?.value).toBe('')
+      expect(container.querySelector('input[aria-label="New release name"]')).toBeNull()
+    })
+
     it('deletes a listed scenario against the row the user confirmed', async () => {
       apiMock.listScenarios.mockResolvedValue({ scenarios: [conflictScenario], count: 1 })
       await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
@@ -8877,6 +9113,230 @@ describe('TestHub', () => {
       expect(builderToggle.getAttribute('aria-pressed')).toBe('true')
     } finally {
       projectState.activeProject = originalProject
+      localStorage.clear()
+    }
+  })
+
+  it('clears project draft, release, and open-session refs across non-remounting project switches', async () => {
+    const appValue: ApplicationContextValue = {
+      applications: [{ id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' }],
+      applicationsLoading: false,
+      applicationsError: '',
+      releases: [{ id: 'rel-1', application_id: 'app-1', name: 'Sprint 24', created_at: '', updated_at: '' }],
+      releasesLoading: false,
+      releasesError: '',
+      activeApplication: { id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' },
+      activeRelease: null,
+      setActiveApplication: vi.fn(),
+      setActiveRelease: vi.fn(),
+      removeApplication: vi.fn(),
+      removeRelease: vi.fn(),
+      refreshApplications: vi.fn().mockResolvedValue(undefined),
+      refreshReleases: vi.fn().mockResolvedValue(undefined),
+      createAndSelectApplication: vi.fn(),
+      createAndSelectRelease: vi.fn(),
+    }
+    const originalProject = projectState.activeProject
+    try {
+      await act(async () => root.render(
+        <ApplicationContext.Provider value={appValue}>
+          <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />
+        </ApplicationContext.Provider>,
+      ))
+      await flushPromises()
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Project One Draft'))
+      await act(async () => setSelectValue(container.querySelector<HTMLSelectElement>('.scenario-core-grid select')!, 'rel-1'))
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('Draft · Saved in the project')
+
+      // Switch to project-2 without unmounting: projectDraftRef, scenarioReleaseId, and builder session reset.
+      projectState.activeProject = { id: 'project-2', name: 'Project Two', created_at: '', updated_at: '' }
+      await act(async () => root.render(
+        <ApplicationContext.Provider value={appValue}>
+          <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />
+        </ApplicationContext.Provider>,
+      ))
+      await flushPromises()
+      expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('New scenario · Unsaved')
+      expect(container.querySelector('.scenario-save-notice')).toBeNull()
+      expect(container.querySelector<HTMLSelectElement>('.scenario-core-grid select')?.value).toBe('')
+      expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-2')).toBeNull()
+
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Project Two Own Draft'))
+      const createsBefore = apiMock.createScenarioDraft.mock.calls.length
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(apiMock.createScenarioDraft.mock.calls.length).toBe(createsBefore + 1)
+      expect(apiMock.createScenarioDraft).toHaveBeenLastCalledWith('project-2', expect.objectContaining({ name: 'Project Two Own Draft' }))
+      expect(apiMock.updateScenarioDraft).not.toHaveBeenCalled()
+
+      // Stale in-flight openProjectDraft from project-1 must stay ignored even if bounced project-1 -> project-2 -> project-1.
+      projectState.activeProject = originalProject
+      const staleOpen = deferred<{ id: string; project_id: string; name: string; revision: number; created_at: string; updated_at: string; document: unknown }>()
+      apiMock.listScenarioDrafts.mockResolvedValue({ drafts: [{ id: 'draft-stale-open', name: 'Stale Open', updated_at: '2026-05-12T00:00:00Z' }], count: 1 })
+      apiMock.getScenarioDraft.mockReturnValueOnce(staleOpen.promise as never)
+      await act(async () => root.render(
+        <ApplicationContext.Provider value={appValue}>
+          <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />
+        </ApplicationContext.Provider>,
+      ))
+      await flushPromises()
+      await clickButton('Continue')
+      projectState.activeProject = { id: 'project-2', name: 'Project Two', created_at: '', updated_at: '' }
+      await act(async () => root.render(
+        <ApplicationContext.Provider value={appValue}>
+          <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />
+        </ApplicationContext.Provider>,
+      ))
+      await flushPromises()
+      projectState.activeProject = originalProject
+      await act(async () => root.render(
+        <ApplicationContext.Provider value={appValue}>
+          <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />
+        </ApplicationContext.Provider>,
+      ))
+      await flushPromises()
+      await act(async () => {
+        staleOpen.resolve({
+          id: 'draft-stale-open',
+          project_id: 'project-1',
+          name: 'Stale Open',
+          revision: 1,
+          created_at: '',
+          updated_at: '',
+          document: scenarioAuthoringDraftFromScripts('project-1', 'Stale Open', [{ id: 'script-1', name: 'Checkout Flow' }]),
+        })
+      })
+      await flushPromises()
+      expect(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')?.value).toBe('')
+    } finally {
+      projectState.activeProject = originalProject
+      localStorage.clear()
+    }
+  })
+
+  it('resets scriptReleaseFilter and in-flight poolCreating across non-remounting project switches', async () => {
+    const originalProject = projectState.activeProject
+    const originalListScriptsImpl = apiMock.listScripts.getMockImplementation()
+    const originalAccessImpl = apiMock.getAuthEffectiveAccess.getMockImplementation()
+    let finishPool!: (pool: { id: string; name: string }) => void
+    try {
+      apiMock.getAuthEffectiveAccess.mockResolvedValue({
+        resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }, { id: 'manage_data_pools', allowed: true }] }],
+      })
+      apiMock.listScripts.mockResolvedValue({
+        scripts: [{
+          id: 'script-p1',
+          name: 'Project 1 Checkout',
+          protocol: 'http',
+          created_at: '',
+          updated_at: '',
+          associated_releases: [{ id: 'rel-1', name: 'Sprint 24', application_id: 'app-1' }],
+        }],
+        count: 1,
+      })
+      apiMock.createDataPool.mockImplementationOnce(() => new Promise(resolve => { finishPool = resolve }))
+
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      const openGroup1Picker = async () => {
+        const trigger = container.querySelector<HTMLButtonElement>('.scenario-script-select-button')
+        if (!trigger) throw new Error('Group 1 script picker button missing')
+        await act(async () => { trigger.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+        await flushTimeouts()
+      }
+      await openGroup1Picker()
+      const pickerModal = () => document.body.querySelector('.scenario-existing-script-library')!
+      const closePickerModal = async () => {
+        const cancelBtn = Array.from(pickerModal().querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Cancel')
+        if (!cancelBtn) throw new Error('Cancel button missing in script picker')
+        await act(async () => { cancelBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+        await flushPromises()
+      }
+      const releaseFilter = pickerModal().querySelector<HTMLSelectElement>('.scenario-picker-filters select')!
+      await act(async () => setSelectValue(releaseFilter, 'Sprint 24'))
+      expect(releaseFilter.value).toBe('Sprint 24')
+      await closePickerModal()
+
+      await clickWizardStep('Data')
+      const poolInput = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('New data pool name'))?.querySelector<HTMLInputElement>('input')
+      if (!poolInput) throw new Error('New data pool name input missing')
+      await act(async () => setInputValue(poolInput, 'Pending Pool'))
+      await clickButton('Create and attach data pool')
+      const creatingBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Creating…')
+      expect(creatingBtn?.disabled).toBe(true)
+
+      await clickWizardStep('Run settings')
+      await clickScenarioSettingsSection('Advanced settings')
+      expect(container.querySelector('.scenario-run-settings-tab.active')?.textContent).toBe('Advanced settings')
+
+      // Switch to project-2 without unmounting while createDataPool is still pending.
+      apiMock.listScripts.mockResolvedValue({
+        scripts: [{
+          id: 'script-p2',
+          name: 'Project 2 Payments',
+          protocol: 'http',
+          created_at: '',
+          updated_at: '',
+          associated_releases: [{ id: 'rel-2', name: 'Sprint 25', application_id: 'app-1' }],
+        }],
+        count: 1,
+      })
+      projectState.activeProject = { id: 'project-2', name: 'Project Two', created_at: '', updated_at: '' }
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+      await flushPromises()
+
+      await openGroup1Picker()
+      expect(pickerModal().querySelector<HTMLSelectElement>('.scenario-picker-filters select')?.value).toBe('all')
+      expect(pickerModal().textContent).toContain('Project 2 Payments')
+      await closePickerModal()
+
+      await act(async () => finishPool({ id: 'late-p1-pool', name: 'Pending Pool' }))
+      await flushPromises()
+      await clickWizardStep('Run settings')
+      expect(container.querySelector('.scenario-run-settings-tab.active')?.textContent).toBe('Target load')
+
+      await clickWizardStep('Data')
+      const nextPoolInput = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('New data pool name'))?.querySelector<HTMLInputElement>('input')
+      if (!nextPoolInput) throw new Error('Project 2 New data pool name input missing')
+      expect(nextPoolInput.value).toBe('')
+      await act(async () => setInputValue(nextPoolInput, 'Project 2 Pool'))
+      const createBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Create and attach data pool')
+      expect(createBtn?.disabled).toBe(false)
+    } finally {
+      projectState.activeProject = originalProject
+      if (originalListScriptsImpl) apiMock.listScripts.mockImplementation(originalListScriptsImpl)
+      if (originalAccessImpl) apiMock.getAuthEffectiveAccess.mockImplementation(originalAccessImpl)
+      localStorage.clear()
+    }
+  })
+
+  it('clears checkpointBaselineRef on 409 draft revision conflict so unsaved status and autosave stay active', async () => {
+    const linkedDraft = {
+      ...scenarioAuthoringDraftFromScripts('project-1', 'Conflicted Checkpoint', [{ id: 'script-1', name: 'Checkout Flow' }]),
+      projectDraft: { id: 'draft-rev-409', revision: 1 },
+    }
+    saveScenarioAuthoringDraft(linkedDraft, 'draft:draft-rev-409')
+    apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('draft revision conflict', 409))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      await clickButton('Resume draft')
+      expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('Draft · Unsaved changes')
+
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(container.querySelector('.page-error-banner')?.textContent).toContain('Someone saved this draft after you opened it')
+      expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('New scenario · Unsaved')
+      expect(container.querySelector('.scenario-builder-progress')?.textContent).not.toContain('Browser draft · Saved locally')
+      expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1.draft%3Adraft-rev-409')).toBeNull()
+
+      await act(async () => { vi.advanceTimersByTime(2000) })
+      expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1')).toContain('Conflicted Checkpoint')
+    } finally {
+      vi.useRealTimers()
       localStorage.clear()
     }
   })
