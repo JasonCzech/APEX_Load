@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { Blob as NodeBlob } from 'node:buffer'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -271,7 +270,8 @@ describe('DatabaseBrowserPage', () => {
     await act(async () => pending.resolve(new Response('id,v\nalpha-id,ALPHA-VALUE\n', {
       status: 200, headers: { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="apexload-alpha-2026-11-20.csv"' },
     })))
-    expect(downloadBlob).toHaveBeenCalledWith(expect.any(NodeBlob), 'apexload-alpha-2026-11-20.csv')
+    expect(downloadBlob).toHaveBeenCalledWith(expect.objectContaining({ type: 'text/csv' }), 'apexload-alpha-2026-11-20.csv')
+    await expect(downloadBlob.mock.calls[0][0].text()).resolves.toBe('id,v\nalpha-id,ALPHA-VALUE\n')
     expect(container.textContent).toContain('Export downloaded.')
     expect(button('Export CSV')?.getAttribute('aria-disabled')).toBe('false')
 
@@ -306,7 +306,8 @@ describe('DatabaseBrowserPage', () => {
     // Without a readable Content-Disposition the file is named like the controller names it.
     downloadBlob.mockResolvedValueOnce('cancelled')
     await act(async () => pending.resolve(new Response('id\n', { status: 200 })))
-    expect(downloadBlob).toHaveBeenCalledWith(expect.any(NodeBlob), expect.stringMatching(/^apexload-alpha-\d{4}-\d{2}-\d{2}\.csv$/))
+    expect(downloadBlob).toHaveBeenCalledWith(expect.objectContaining({ size: 3 }), expect.stringMatching(/^apexload-alpha-\d{4}-\d{2}-\d{2}\.csv$/))
+    await expect(downloadBlob.mock.calls[0][0].text()).resolves.toBe('id\n')
     expect(container.querySelector('[role="status"]')?.textContent).toBe('')
     expect(tableButtons.every(item => !item.disabled)).toBe(true)
     // An address change during an export waits until it ends.
