@@ -33,7 +33,7 @@ describe('TransactionResponseTimeSLATable', () => {
     expect(bodyRows).toHaveLength(2)
     expect(bodyRows[0].textContent).toContain('Failing group')
     expect(bodyRows[0].textContent).toContain('10.00%')
-    expect(bodyRows[0].querySelector('[aria-label="SLA status: Fail"]')).not.toBeNull()
+    expect(bodyRows[0].textContent).toContain('SLA status: Fail')
     const selection = bodyRows[1].querySelector<HTMLButtonElement>('button[aria-label="Show archived samples for Checkout in Passing group"]')
     expect(selection).not.toBeNull()
     expect(selection?.getAttribute('aria-pressed')).toBe('false')
@@ -45,6 +45,6 @@ describe('TransactionResponseTimeSLATable', () => {
     const empty: TransactionResponseTimeSLAResult = { group: 'Empty', transaction: '', threshold_ms: 500, total_count: 0, eligible_success_count: 0, excluded_error_count: 0, missed_count: 0, missed_pct: 0, met_pct: 0, required_met_pct: 95, status: 'not_evaluated' }
     await act(async () => root.render(<TransactionResponseTimeSLATable rows={[empty]} />))
     expect(container.textContent).toContain('No named transaction observed')
-    expect(container.querySelector('[aria-label="SLA status: Not evaluated"]')).not.toBeNull()
+    expect(container.textContent).toContain('SLA status: Not evaluated')
   })
 })

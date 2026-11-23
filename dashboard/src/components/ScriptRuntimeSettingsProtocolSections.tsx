@@ -2,6 +2,7 @@ import { type RunLogicBlock, type ScriptDefinition } from '../types/scripts'
 import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { useState } from 'react'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
+import './runtime-settings/ScenarioOverrideFields.css'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import MillisecondsInput from './MillisecondsInput'
 import { parseIntegerInput } from './runtimeFieldParsers'
@@ -546,7 +547,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               Proxy routing (proxy mode, PAC URL, proxy URL and bypass hosts) is managed in Security, proxy &amp; auth → HTTP transport → Proxy ({httpProxySummary}).
             </span>
             {onOpenCanonicalProxy && (
-              <button type="button" className="link-button" onClick={onOpenCanonicalProxy}>
+              <button type="button" className="link-button runtime-override-action-link" onClick={onOpenCanonicalProxy}>
                 Open proxy settings
               </button>
             )}

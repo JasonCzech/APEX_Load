@@ -954,4 +954,97 @@ describe('InputsPanel', () => {
     await flush()
     expect(container.textContent).toContain('You do not have permission to change data bindings for this execution plan entry.')
   })
+
+  it('deduplicates shared alias issues handled in another group row and identical panel notices', async () => {
+    const sharedEffective: EffectiveInputsResponse = {
+      editable: true,
+      snapshot: false,
+      groups: [
+        {
+          group_index: 0,
+          name: 'Checkout buyers',
+          script_id: 's1',
+          script_name: 'Checkout',
+          data: [{ alias: 'customers', columns: ['email'], source: 'data_pool', layer: 'scenario' }],
+          parameters: [],
+        },
+        {
+          group_index: 1,
+          name: 'Search browsers',
+          script_id: 's2',
+          script_name: 'Search',
+          data: [],
+          parameters: [],
+        },
+        {
+          group_index: 2,
+          name: 'UX canary',
+          script_id: 's3',
+          script_name: 'Canary',
+          data: [],
+          parameters: [],
+        },
+      ],
+      issues: [
+        {
+          severity: 'error',
+          code: 'empty_pool',
+          group: 'Checkout buyers',
+          alias: 'customers',
+          message: 'Data pool "Customers" has no rows.',
+        },
+        {
+          severity: 'error',
+          code: 'empty_pool',
+          group: 'Search browsers',
+          alias: 'customers',
+          message: 'Data pool "Customers" has no rows.',
+        },
+        {
+          severity: 'error',
+          code: 'empty_pool',
+          group: 'UX canary',
+          alias: 'customers',
+          message: 'Data pool "Customers" has no rows.',
+        },
+        {
+          severity: 'warning',
+          code: 'unbound_pool',
+          group: 'Search browsers',
+          alias: 'inventory',
+          message: 'Alias "inventory" is not bound to any data pool.',
+        },
+        {
+          severity: 'warning',
+          code: 'unbound_pool',
+          group: 'UX canary',
+          alias: 'inventory',
+          message: 'Alias "inventory" is not bound to any data pool.',
+        },
+      ],
+    }
+
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={sharedEffective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run'], editParameters: true }}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+
+    const notices = [...container.querySelectorAll('.inputs-panel > .ux-notice')].map(el => el.textContent || '')
+    // "customers" was already shown inside Checkout buyers' data row, so sibling groups do not emit top-level duplicates.
+    expect(notices.filter(text => text.includes('Data pool "Customers" has no rows.'))).toHaveLength(0)
+    // "inventory" is unbound across multiple groups that lack data rows; the top-level notice renders once, not per group.
+    expect(notices.filter(text => text.includes('Alias "inventory" is not bound to any data pool.'))).toHaveLength(1)
+  })
 })

@@ -311,7 +311,7 @@ describe('CreateTestModal', () => {
 
     it('resets the iteration alongside another drawer edit and keeps the other override', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Reset Iterations per VUser to inherited')
+      await clickIn(drawer, 'Reset to inherited (Iterations per VUser)')
       await act(async () => { runtimePanelButton(drawer, 'Iteration pacing').click() })
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
@@ -324,8 +324,8 @@ describe('CreateTestModal', () => {
 
     it('clears the whole row when every override is reset', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Reset Iterations per VUser to inherited')
-      await clickIn(drawer, 'Reset VUser log level to inherited')
+      await clickIn(drawer, 'Reset to inherited (Iterations per VUser)')
+      await clickIn(drawer, 'Reset to inherited (VUser log level)')
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings).toBeUndefined()
       expect(group.iterations).toBeUndefined()
@@ -1394,6 +1394,72 @@ describe('CreateTestModal', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('keeps an in-progress group SLA override draft when renaming the group, swapping its script, or deleting a later group', async () => {
+    const scripts = [
+      { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: {}, actions: [] } },
+      { id: 'script-2', name: 'Browse', protocol: 'http', script: { config: {}, actions: [] } },
+    ] as unknown as Parameters<typeof CreateTestModal>[0]['scripts']
+    const initialScenario = {
+      ...weightedScenarioDraft(),
+      groups: [
+        { name: 'Buyers', scriptId: 'script-1', vusers: 10, rampUp: '', rampDown: '', initialization: 'at_runtime' as const },
+        { name: 'Sellers', scriptId: 'script-2', vusers: 5, rampUp: '', rampDown: '', initialization: 'at_runtime' as const },
+      ],
+    }
+
+    await act(async () => {
+      root.render(
+        <CreateTestModal
+          scripts={scripts}
+          projectId="project-1"
+          initialScenario={initialScenario}
+          onClose={vi.fn()}
+          onCreated={vi.fn()}
+        />,
+      )
+    })
+
+    const slaSelectBefore = container.querySelector<HTMLSelectElement>('select[aria-label="Buyers SLA source"]')!
+    await act(async () => {
+      slaSelectBefore.value = 'override'
+      slaSelectBefore.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const slaInput = () => container.querySelector<HTMLInputElement>('.transaction-sla-override-input input')!
+    await act(async () => {
+      setInputValue(slaInput(), '0')
+    })
+    expect(slaInput().getAttribute('aria-invalid')).toBe('true')
+
+    const groupRows = container.querySelectorAll('.group-row')
+    const groupOneNameInput = groupRows[0].querySelector<HTMLInputElement>('input[type="text"]')!
+    await act(async () => {
+      setInputValue(groupOneNameInput, 'Buyers v2')
+    })
+    const groupOneScriptSelect = groupRows[0].querySelector<HTMLSelectElement>('select')!
+    await act(async () => {
+      groupOneScriptSelect.value = 'script-2'
+      groupOneScriptSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const removeGroupTwoButton = container.querySelectorAll<HTMLButtonElement>('.group-row .btn-remove')[1]
+    await act(async () => {
+      removeGroupTwoButton.click()
+    })
+
+    const slaSelectAfter = container.querySelector<HTMLSelectElement>('select[aria-label="Buyers v2 SLA source"]')
+    expect(slaSelectAfter?.value).toBe('override')
+    expect(slaInput().value).toBe('0')
+    expect(slaInput().getAttribute('aria-invalid')).toBe('true')
+    const submitButton = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(candidate => candidate.type === 'submit' && candidate.textContent?.includes('Create queued run'))
+    expect(submitButton()?.disabled).toBe(true)
+
+    await act(async () => {
+      setInputValue(slaInput(), '2')
+    })
+    expect(slaInput().getAttribute('aria-invalid')).toBeNull()
+    expect(submitButton()?.disabled).toBe(false)
   })
 
   async function click(label: string) {

@@ -23,7 +23,7 @@
 }
 
 .link-data-pool-option.is-selected {
-  background: var(--surface-selected, rgba(0, 120, 212, 0.12));
+  background: var(--accent-soft);
 }
 
 .link-data-pool-option small {

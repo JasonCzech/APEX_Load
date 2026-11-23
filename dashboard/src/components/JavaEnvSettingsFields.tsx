@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from 'react'
 
 import type { JavaVuserConfig } from '../types/scripts'
 import { ExactStringListRows } from './ExactStringListRows'
+import { RuntimeSectionHeading } from './runtimeTabs/RuntimeHeadingContext'
 
 /** The script-owned Java Env settings that are editable in the RTS panel and
  * overridable per scenario group. Operator-owned runner fields (enablement,
@@ -112,7 +113,7 @@ export function JavaEnvSettingsFields({
   return (
     <div className="java-env-settings-fields">
       {showBehavior && <div className="settings-sub-group">
-        <h5>Virtual machine</h5>
+        <RuntimeSectionHeading>Virtual machine</RuntimeSectionHeading>
         {wrap('jdk_selection', 'Java VM selection', (
           <div>
         <div className="runtime-checkbox-list" role="radiogroup" aria-label="Java VM selection" data-catalog-path="config.java_vuser.jdk_selection">
@@ -210,13 +211,13 @@ export function JavaEnvSettingsFields({
       </div>}
 
       {showBehavior && <div className="settings-sub-group">
-        <h5>Class loading</h5>
+        <RuntimeSectionHeading>Class loading</RuntimeSectionHeading>
         {toggle('dedicated_class_loader', 'Load each VUser using a dedicated class loader')}
         {dedicatedClassLoaderNote && <div className="cell-muted">{dedicatedClassLoaderNote}</div>}
       </div>}
 
       {showSharing && <div className="settings-sub-group" data-catalog-path="config.java_vuser.jvm_sharing">
-        <h5>JVM sharing</h5>
+        <RuntimeSectionHeading>JVM sharing</RuntimeSectionHeading>
         <div className="runtime-checkbox-list" role="radiogroup" aria-label="JVM sharing">
           {listOverrideInherits && (
             <label className="checkbox-label">
@@ -291,7 +292,7 @@ export function JavaEnvSettingsFields({
       </div>}
 
       {showBehavior && <div className="settings-sub-group">
-        <h5>Performance</h5>
+        <RuntimeSectionHeading>Performance</RuntimeSectionHeading>
         {toggle('skip_parameter_evaluation', 'Skip automatic parameter evaluation')}
         <div className="cell-muted">
           Skips the automatic snapshot of data-source rows and named parameters that is otherwise injected before each Java action. Explicitly authored parameters are still delivered, and parameter rows are not advanced per invocation.
@@ -299,7 +300,7 @@ export function JavaEnvSettingsFields({
       </div>}
 
       {showBehavior && <div className="settings-sub-group" data-catalog-path="config.java_vuser.classpath">
-        <h5>Classpath</h5>
+        <RuntimeSectionHeading>Classpath</RuntimeSectionHeading>
         {wrap('classpath', 'Classpath', (
           <div>
         <ExactStringListRows

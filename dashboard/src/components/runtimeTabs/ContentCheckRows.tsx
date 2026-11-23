@@ -54,7 +54,7 @@ export default function ContentCheckRows({ checks, onChange, onAdd, rowClassName
               <input type="checkbox" checked={Boolean(check.case_insensitive)} onChange={event => patch(index, { case_insensitive: event.target.checked })} />
               <div><strong>Case insensitive</strong></div>
             </label>
-            <button type="button" className="link-button" aria-label={`Remove content check ${index + 1}`} onClick={() => onChange(checks.filter((_, i) => i !== index))}>Remove</button>
+            <button type="button" className="link-button runtime-override-action-link" aria-label={`Remove content check ${index + 1}`} onClick={() => onChange(checks.filter((_, i) => i !== index))}>Remove</button>
           </div>
         )
       })}

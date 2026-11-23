@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { loadTimeTicks, loadValueTicks } from './loadPlanSteps'
 import { formatTrafficProfileAxisTime } from './trafficProfilePreviewModel'
@@ -39,6 +39,7 @@ const OBSERVED_KEY = 'observedVusers'
 // Stable defaults, so a chart without them keeps its merged rows between renders.
 const NO_SERIES: LoadPlanSeries[] = []
 const NO_SAMPLES: LoadPlanObservedPoint[] = []
+const MAX_LEGEND_GROUPS = 8
 const TOTAL_KEY = '__plannedVusers'
 
 type Row = Record<string, number | undefined>
@@ -105,6 +106,7 @@ function LoadPlanTooltip({ active, payload, groups, tps, showVUsers }: {
  * total, which the tooltip states); a run's observed VUsers are laid over it.
  */
 export default function LoadPlanChart({ points, totalSeconds, groups, showVUsers = true, tps = NO_SERIES, phases, observed = NO_SAMPLES, nowSecond, height = 220, label, compact = false }: Props) {
+  const [legendExpanded, setLegendExpanded] = useState(false)
   const rows = useMemo(() => mergeRows(points, groups, observed), [groups, observed, points])
   const plannedPeak = rows.reduce((peak, row) => Math.max(peak, Number(row[TOTAL_KEY]) || 0), 0)
   const observedPeak = observed.reduce((peak, sample) => Math.max(peak, sample.vusers), 0)
@@ -130,7 +132,7 @@ export default function LoadPlanChart({ points, totalSeconds, groups, showVUsers
       <div className="load-plan-chart-plot" role="img" aria-label={summary}>
         <ResponsiveContainer width="100%" height={height}>
           <ComposedChart data={rows} margin={{ top: 8, right: tps.length && showVUsers ? 4 : 12, left: 0, bottom: compact ? 0 : 12 }} accessibilityLayer={false}>
-            <CartesianGrid stroke="var(--chart-grid, var(--border))" strokeDasharray="3 3" vertical={false} />
+            <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
             <XAxis
               dataKey="second"
               type="number"
@@ -244,7 +246,17 @@ export default function LoadPlanChart({ points, totalSeconds, groups, showVUsers
         </ResponsiveContainer>
       </div>
       <div className="load-plan-legend">
-        {showVUsers && groups.map(group => <span key={group.key}><i style={{ background: group.color }} />{group.label}</span>)}
+        {showVUsers && (legendExpanded ? groups : groups.slice(0, MAX_LEGEND_GROUPS)).map(group => <span key={group.key}><i style={{ background: group.color }} />{group.label}</span>)}
+        {showVUsers && groups.length > MAX_LEGEND_GROUPS && (
+          <button
+            type="button"
+            className="link-button load-plan-legend-toggle"
+            aria-expanded={legendExpanded}
+            onClick={() => setLegendExpanded(expanded => !expanded)}
+          >
+            {legendExpanded ? 'Show fewer' : `Show all ${groups.length} groups`}
+          </button>
+        )}
         {showVUsers && observed.length > 0 && <span><i className="line" />Observed VUsers</span>}
         {stackedTps.map(series => <span key={series.key}><i style={{ background: series.color }} />{series.label}</span>)}
         {lineTps.map(series => <span key={series.key}><i className="line dashed" style={{ borderColor: series.color }} />{series.label}</span>)}

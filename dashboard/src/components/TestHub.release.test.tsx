@@ -201,7 +201,7 @@ describe('TestHub scenario release picker', () => {
     await act(async () => setInputValue(nameInput(), 'Local name'))
     await act(async () => { vi.advanceTimersByTime(2000) })
     vi.useRealTimers()
-    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1')).toContain('Local name')
+    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1.scenario%3Ascenario-s')).toContain('Local name')
 
     // Reload, then "Resume draft" from this browser's unsaved work.
     await act(async () => root.unmount())

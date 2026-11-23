@@ -1013,6 +1013,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [immediatePreflight, setImmediatePreflight] = useState<LaunchPreflightResponse | null>(null)
   const [immediatePreflightLoading, setImmediatePreflightLoading] = useState(false)
   const [immediatePreflightError, setImmediatePreflightError] = useState('')
+  const [immediatePreflightValidationRejected, setImmediatePreflightValidationRejected] = useState(false)
   const [scheduledPreflight, setScheduledPreflight] = useState<LaunchPreflightResponse | null>(null)
   const [scheduledPreflightLoading, setScheduledPreflightLoading] = useState(false)
   const [scheduledStartLocal, setScheduledStartLocal] = useState(initialPrefillStartLocal || '')
@@ -1855,7 +1856,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         : capacityAdvisory
           ? `${formatCount(capacityAdvisory.recommended_generators, 'generator')} estimated; ${capacityAdvisory.available_generators} targets in the capacity estimate. Check live host inventory below. Updated ${immediatePreflight?.capacity_advisory ? preflightCheckedAt : estimateCheckedAt}.`
           : estimateUnavailable
-            ? 'Estimate unavailable. Use Refresh host inventory to retry.'
+            ? immediatePreflightValidationRejected
+              ? 'Estimate unavailable. Review scenario configuration, Inputs, and Data bindings.'
+              : 'Estimate unavailable. Use Refresh host inventory to retry.'
             : 'Pending estimate'
     const bottleneckValue = !scenario || !canManageTests
       ? 'Not available'
@@ -1884,7 +1887,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       { label: 'Conflicts', value: formatLaunchConflicts(immediatePreflight), tone: launchConflict ? 'warning' : 'normal' },
       { label: 'Next Blocking Event', value: formatNextBlockingEvent(immediatePreflight), tone: launchBlocked ? 'warning' : 'normal' },
     ]
-  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
+  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, immediatePreflightValidationRejected, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
   const readiness = useMemo(() => {
     const checks: Array<{ label: string; ready: boolean; field: LaunchField }> = [
       { label: activeApplication ? `Application: ${activeApplication.name}` : 'Select an application', ready: !!activeApplication, field: 'application' },
@@ -2047,6 +2050,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   useEffect(() => {
     if (!runCreatePayload || !canManageTests) {
       setImmediatePreflightError('')
+      setImmediatePreflightValidationRejected(false)
       setImmediatePreflight(null)
       setImmediatePreflightLoading(false)
       return
@@ -2054,6 +2058,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     let cancelled = false
     setImmediatePreflight(null)
     setImmediatePreflightError('')
+    setImmediatePreflightValidationRejected(false)
     setImmediatePreflightLoading(true)
     const timer = window.setTimeout(async () => {
       try {
@@ -2062,7 +2067,13 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       } catch (cause: unknown) {
         if (!cancelled) {
           setImmediatePreflight(null)
-          setImmediatePreflightError(`Launch readiness could not be checked (${getErrorMessage(cause, 'no response')}). Use Refresh host inventory to retry.`)
+          const validationRejected = cause instanceof ApiError && cause.status >= 400 && cause.status < 500
+          setImmediatePreflightValidationRejected(validationRejected)
+          setImmediatePreflightError(
+            validationRejected
+              ? `Launch readiness check rejected (${getErrorMessage(cause, 'invalid scenario or test data')}). Review scenario configuration, Inputs, and Data bindings.`
+              : `Launch readiness could not be checked (${getErrorMessage(cause, 'no response')}). Use Refresh host inventory to retry.`,
+          )
         }
       } finally {
         if (!cancelled) setImmediatePreflightLoading(false)
@@ -3501,7 +3512,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <div className="new-test-step-header">
                 <span className="new-test-step-index">1</span>
                 <div className="new-test-step-header-content">
-                  <h3>Scenario schedule</h3>
+                  <h2>Scenario schedule</h2>
                   <p>Choose when the stored scenario runs. Run setup overrides are not used by recurring schedules.</p>
                 </div>
               </div>
@@ -3554,11 +3565,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 </div>
                 <div className="setting-row">
                   <div className="setting-info">
-                    <span className="setting-label" id="schedule-timezone-label">Timezone</span>
+                    <label className="setting-label" htmlFor="schedule-timezone-input">Timezone</label>
                     <span className="setting-desc">IANA timezone used for cron evaluation</span>
                     <ScheduleCurrentUtc now={scheduleClock} />
                   </div>
-                  <TimezoneSelect className="settings-input" labelledBy="schedule-timezone-label" value={scheduleDraft.timezone} now={scheduleClock} onChange={timezone => setScheduleDraft(prev => ({ ...prev, timezone }))} />
+                  <TimezoneSelect id="schedule-timezone-input" className="settings-input" value={scheduleDraft.timezone} now={scheduleClock} onChange={timezone => setScheduleDraft(prev => ({ ...prev, timezone }))} />
                 </div>
                 <div className="setting-row">
                   <div className="setting-info">
@@ -3594,7 +3605,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   disabled={!canManageSchedules || scheduleSubmitting}
                 />
                 <section className="new-test-schedule-policy" aria-label="Effective schedule policies">
-                  <h4>Effective schedule policies</h4>
+                  <h3>Effective schedule policies</h3>
                   {!editingScheduleId && scheduleDefaultsStatus !== 'ready' && <p role="alert">Scheduling defaults {scheduleDefaultsStatus === 'loading' ? 'are loading' : 'could not be loaded'}. Save is unavailable until they are verified.<button type="button" className="btn btn-secondary btn-sm" onClick={() => setScheduleDefaultsRetry(value => value + 1)}>Retry scheduling defaults</button></p>}
                   <p>Source: {editingScheduleId ? 'saved schedule' : 'system scheduling defaults'}. These policies are submitted with this schedule.</p>
                   <dl><dt>Approval</dt><dd>{formatScheduleToken(scheduleDraft.approval_policy)}</dd><dt>Missed runs</dt><dd>{formatScheduleToken(scheduleDraft.missed_run_policy)}</dd></dl>
@@ -3683,7 +3694,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <div className="new-test-step-header">
                 <span className="new-test-step-index">2</span>
                 <div>
-                  <h3>Saved schedules</h3>
+                  <h2>Saved schedules</h2>
                   <p>Schedules for {scenario ? scenarioIdentity(scenario) : 'the selected scenario'}</p>
                   <p>Review next run times, recent executions, and disable or remove stale schedules.</p>
                 </div>
@@ -3691,7 +3702,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               {scheduleLoading ? (
                 <div className="new-test-empty">Loading schedules…</div>
               ) : schedules.length > 0 ? (
-                <div className="data-table">
+                <div className="data-table" role="region" aria-label="Saved schedules" tabIndex={0}>
                   <table>
                     <thead>
                       <tr>
@@ -3736,7 +3747,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                               </td>
                               <td>{formatScheduleInstant(item.last_run_at, item.timezone)}</td>
                               <td>{releases.find(releaseItem => releaseItem.id === item.release_id)?.name || 'None'}</td>
-                          <td aria-label="Schedule governance">
+                          <td>
                                 <div className="schedule-governance-chips">
                                   <span className="script-health-token">{formatScheduleToken(item.approval_policy || 'auto')}</span>
                                   <span className="script-health-token">{formatScheduleToken(item.missed_run_policy || 'skip')}</span>
@@ -3801,7 +3812,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                                     ) : occurrences.length === 0 ? (
                                       <div className="cell-muted">No materialized occurrences recorded yet.</div>
                                     ) : (
-                                      <div className="data-table">
+                                      <div className="data-table" role="region" aria-label={`Schedule occurrences for ${item.name}`} tabIndex={0}>
                                         <table>
                                           <thead>
                                             <tr>
@@ -3827,7 +3838,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                                                 <td>{occurrence.conflict_summary || 'None'}</td>
 											<td>
 											  {(occurrence.status === 'blocked' || occurrence.status === 'failed') && occurrence.reason_code !== 'approval_required' && canManageProjects ? (
-												<div className="inline-create-row" aria-label="Resolve occurrence">
+												<div className="inline-create-row" role="group" aria-label="Resolve occurrence">
 												  <button className="btn btn-secondary" disabled={scheduleSubmitting} onClick={() => resolveScheduleOccurrence(item, occurrence, 'retry')}>Retry</button>
 												  <button className="btn btn-secondary" disabled={scheduleSubmitting} onClick={() => resolveScheduleOccurrence(item, occurrence, 'catch_up')}>Catch up</button>
 												  <button className="btn btn-secondary" disabled={scheduleSubmitting} onClick={() => resolveScheduleOccurrence(item, occurrence, 'skip')}>Skip</button>
@@ -3877,7 +3888,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
             <div className="new-test-step-header">
               <span className={`new-test-step-index${step1Complete ? ' complete' : ''}`}>{step1Complete ? '✓' : '1'}</span>
               <div className="new-test-step-header-content">
-                <h3>Scenario</h3>
+                <h2>Scenario</h2>
                 <p>{!scenarioListOpen ? 'The reusable workload this run starts from. Settings you change here apply to this run only.' : 'Choose the reusable workload definition below, or create a new scenario in the scenario builder.'}</p>
               </div>
               {onOpenScenarioBuilder && (
@@ -3893,7 +3904,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
             {scenario && <div className="new-test-selected" role="group" aria-label="Selected scenario">
               <div className="new-test-selected-header">
                 <div>
-                  <h4 ref={selectedScenarioHeadingRef} tabIndex={-1}>{scenarioIdentity(scenario)} <span className={scenarioModeChipClass(scenario)}>{formatScenarioModeShort(scenario)}</span></h4>
+                  <h3 ref={selectedScenarioHeadingRef} tabIndex={-1}>{scenarioIdentity(scenario)} <span className={scenarioModeChipClass(scenario)}>{formatScenarioModeShort(scenario)}</span></h3>
                   <p className="new-test-selected-meta">{formatScenarioWorkloadSummary(scenario)} · {scenario.termination_mode === 'iterations' ? 'All iterations' : scenario.duration || 'Duration not set'} · Results release: {release?.name || 'Select a release'}</p>
                   <p className="new-test-selected-meta">{scenario.associated_releases?.length ? `Previously run in ${formatScenarioReleaseSummary(scenario)}` : 'Not run in a release yet'} · Most recent run: {formatDate(scenario.last_run_at)}</p>
                 </div>
@@ -3914,7 +3925,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   <strong>Script groups</strong>
                   <span>{formatCount(effectiveScenarioGroups.length, 'group')}</span>
                 </div>
-                <div className="data-table">
+                <div className="data-table" role="region" aria-label="Scenario script groups" tabIndex={0}>
                   <table className="new-test-script-table">
                     <thead><tr><th>Group / script</th><th>Workload</th><th>Runtime / placement</th></tr></thead>
                     <tbody>
@@ -3944,7 +3955,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                               <button type="button" className="btn btn-secondary btn-sm" aria-label={`Edit settings for ${group.name || group.script_name || 'script group'}`} onClick={event => { event.stopPropagation(); openGroupEditor(sourceGroup) }}>Edit settings</button>
                               {rowOverridden && <em className="new-test-override-pill">Run override</em>}
                             </td>
-          <td aria-label="Group workload">
+          <td>
                               <div className="new-test-workload-stack">
                                 <strong>{group.vusers} VUsers</strong>
                                 <span>{group.ramp_up || 'No ramp up'} / {group.ramp_down || 'No ramp down'}</span>
@@ -4008,7 +4019,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   </div>
                   {filteredScenarios.length > 0 ? (
                     <div className="new-test-table-wrap new-test-scenario-table-wrap">
-                      <div className="data-table">
+                      <div className="data-table" role="region" aria-label="Available scenarios" tabIndex={0}>
                         <table className="new-test-scenario-table" aria-label="Available scenarios">
                           <thead>
                             <tr>
@@ -4093,7 +4104,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <div className="new-test-step-header">
                 <span className={`new-test-step-index${step2Complete ? ' complete' : ''}`}>{step2Complete ? '✓' : '2'}</span>
                 <div>
-                  <h3>Run setup</h3>
+                  <h2>Run setup</h2>
                   <p>Name the run and attach it to a release.</p>
                 </div>
               </div>
@@ -4183,7 +4194,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <div className="new-test-step-header">
                 <span className={`new-test-step-index${step3Complete ? ' complete' : ''}`}>{step3Complete ? '✓' : '3'}</span>
                 <div>
-                  <h3>Global run settings</h3>
+                  <h2>Global run settings</h2>
                   <p>Run-wide defaults for duration, shakeout, baseline, and runtime behavior.</p>
                 </div>
               </div>
@@ -4271,18 +4282,19 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 canManageDataPools={false}
                 disabled={creating}
                 issues={runInputsCheck.error ? undefined : runInputsCheck.data?.issues}
+                sectionHeadingLevel="h3"
               />
             </details>
           )}
 
-          {readinessScenario && <NewTestReadiness scenario={readinessScenario} projectId={activeProjectID} summary />}
+          {readinessScenario && <NewTestReadiness scenario={readinessScenario} projectId={activeProjectID} summary headingLevel="h3" />}
         </div>
 
         <aside className="new-test-sidebar-column" hidden={!scenario}>
           <section className="new-test-profile-card" aria-label="Modeled load profile">
             <div className="new-test-profile-header">
               <div>
-                <h3>Modeled load profile</h3>
+                <h2>Modeled load profile</h2>
                 <p>{runLoadProfilePreview.runtimeTarget === 'tps' ? `${scenario?.traffic_profile?.runtime_target === 'tps' ? 'Production-derived adaptive' : 'Configured adaptive'} TPS targets. VUser demand is controlled at runtime${runLoadProfilePreview.estimatedPeakVUsers !== undefined ? '; the ART-backed VUser figure is a Little’s Law planning estimate' : ''}.` : runLoadProfilePreview.showVUsers ? 'Planned VUsers for this run.' : 'VUser demand is determined by the goal controller at runtime.'}</p>
               </div>
               {runLoadProfilePreview.showVUsers && runLoadProfilePreview.peakTps === undefined && <div className="new-test-profile-stat">
@@ -4326,7 +4338,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
 
           <section className="new-test-launch-card" aria-label="Run timing">
             <FormErrorSummary issues={[{ message: immediatePreflightError || '' }, { message: runSetupValidationError || '' }]} />
-            <h3>Run timing</h3>
+            <h2>Run timing</h2>
             <p>Start now, hold for a manual start, or schedule once. For repetition, use Schedules.</p>
             {scenario && <p><strong>{scenarioIdentity(scenario)}</strong> · {totalVUsers} VUsers · {effectiveRunDuration} · {release?.name || 'No release selected'}</p>}
               <div className="new-test-launch-actions">
@@ -4390,7 +4402,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           </section>
 
           <section className="new-test-summary">
-            <h3>Run summary</h3>
+            <h2>Run summary</h2>
             <p>Capacity is an estimate. The proposed window is not reserved until you hold or schedule the run.</p>
             <p>{generatorInventoryError || (inventoryCheckedAt ? (generatorInventory.length > 0 ? `${generatorInventory.length} live inventory hosts · checked ${inventoryCheckedAt}` : `No live generator inventory (local or static mode); capacity uses the configured generator count · checked ${inventoryCheckedAt}`) : 'Live inventory not yet verified')}</p>
             <button type="button" className="btn btn-secondary btn-sm" disabled={generatorInventoryLoading} onClick={() => { setInventoryRefresh(value => value + 1); void refreshBindableTimeslots() }}>Refresh capacity and inventory</button>

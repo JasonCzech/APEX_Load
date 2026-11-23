@@ -386,7 +386,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       </div>
 
       <div className="manifest-section">
-        <h4>Scripts & Groups</h4>
+        <h4>Scripts & groups</h4>
         <div className="manifest-table-wrap">
           <table className="manifest-table">
             <thead>
@@ -431,7 +431,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       {renderEffectiveRuntime(manifest)}
 
       <div className="manifest-section">
-        <h4>Load Generators</h4>
+        <h4>Load generators</h4>
         {renderDefinitions([
           ['Assignment Mode', manifest.load_generators.assignment?.mode],
           ['Selected Targets', manifest.load_generators.assignment?.selected_targets?.join(', ')],

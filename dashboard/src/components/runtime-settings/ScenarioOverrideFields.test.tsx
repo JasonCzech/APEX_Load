@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MapOverrideEditor from '../runtimeTabs/MapOverrideEditor'
 import SecretNameOverrideInput from '../runtimeTabs/SecretNameOverrideInput'
+import WebHttpTab from '../runtimeTabs/WebHttpTab'
 import {
   ClearableTextOverrideInput,
   MaskedTextOverrideInput,
@@ -151,7 +152,7 @@ describe('RuntimeOverrideField', () => {
     const fields = Array.from(container.querySelectorAll('.runtime-override-field'))
     expect(fields.map(field => field.querySelector('.runtime-field-provenance')?.textContent)).toEqual(['Group override', 'Script value'])
     expect(fields[1].querySelector('.runtime-override-reset')).toBeNull()
-    const reset = fields[0].querySelector('button[aria-label="Reset Request timeout (ms) to inherited"]')
+    const reset = fields[0].querySelector('button[aria-label="Reset to inherited (Request timeout (ms))"]')
     expect(reset).toBeTruthy()
     act(() => reset!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(onReset).toHaveBeenCalledTimes(1)
@@ -170,7 +171,7 @@ describe('RuntimeOverridePanelList', () => {
     expect(labels.map(label => label.textContent)).toEqual(['Whole-page timeout (ms)', 'Authentication password'])
     expect(labels.map(label => label.getAttribute('title'))).toEqual(['http.page_timeout_ms', 'http.auth.password'])
     expect(container.querySelector('code')).toBeNull()
-    act(() => container.querySelector('button[aria-label="Reset Authentication password to inherited"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    act(() => container.querySelector('button[aria-label="Reset to inherited (Authentication password)"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(onReset).toHaveBeenCalledWith('http.auth.password')
   })
 })
@@ -228,19 +229,19 @@ describe('per-field override actions', () => {
     )
     const names = Array.from(container.querySelectorAll('button')).map(button => button.getAttribute('aria-label') ?? button.textContent ?? '')
     expect(names).toEqual([
-      'Clear stored SASL password',
-      'Clear stored OAuth client secret',
-      'Override Truststore password with no value',
-      'Override Transactional ID with no value',
-      'Override Client ID with no value',
-      'Override SASL username with no value',
-      'Override SASL password secret name with no value',
-      'Reset Metadata trace to inherited',
+      'Clear stored secret (SASL password)',
+      'Clear stored secret (OAuth client secret)',
+      'Override with no value (Truststore password)',
+      'Override with no value (Transactional ID)',
+      'Override with no value (Client ID)',
+      'Override with no value (SASL username)',
+      'Override with no value (SASL password secret name)',
+      'Reset to inherited (Metadata trace)',
       'Remove Metadata trace',
-      'Add Metadata entry',
-      'Reset Record headers trace to inherited',
+      'Add entry (Metadata)',
+      'Reset to inherited (Record headers trace)',
       'Remove Record headers trace',
-      'Add Record headers entry',
+      'Add entry (Record headers)',
     ])
     // The visible text stays short.
     expect(Array.from(container.querySelectorAll('button')).filter(button => button.textContent === 'Add entry')).toHaveLength(2)
@@ -254,18 +255,52 @@ describe('per-field override actions', () => {
       .map(match => match[2])
       .join('')
     const coarse = /@media \(pointer: coarse\)\s*\{([\s\S]*?\})\s*\}/.exec(overrideFieldsCss)?.[1] ?? ''
-    for (const selector of ['.runtime-override-reset', '.runtime-override-secret-clear', '.runtime-override-summary .link-button']) {
+    for (const selector of [
+      '.link-button.runtime-override-reset',
+      '.link-button.runtime-override-secret-clear',
+      '.link-button.runtime-override-secret-restore',
+      '.runtime-override-summary .link-button',
+      '.runtime-override-active-banner .link-button',
+      '.runtime-stale-settings-list .link-button',
+      '.runtime-override-input-field .link-button',
+      '.link-button.runtime-override-unrecognized-remove',
+      '.link-button.runtime-stale-sections-remove',
+      '.link-button.runtime-override-action-link',
+    ]) {
       const fine = overrideFieldsCss.replace(/@media \(pointer: coarse\)\s*\{[\s\S]*?\}\s*\}/, '')
       expect(rule(selector, fine), selector).toMatch(/min-height:\s*24px/)
       expect(rule(selector, fine), selector).toMatch(/align-self:\s*flex-start/)
       expect(rule(selector, coarse), selector).toMatch(/min-height:\s*44px/)
     }
     expect(rule('.link-button', overrideFieldsCss)).toBe('')
+
+    const indexCss = await readStylesheet('../index.css')
+    const forcedColors = /@media \(forced-colors: active\)\s*\{([\s\S]*?\})\s*\}/.exec(indexCss)?.[1] ?? ''
+    expect(forcedColors).toContain("[role='radio'][aria-checked='true']")
+    const coarseBlocks = (css: string) => Array.from(css.matchAll(/@media \(pointer: coarse\)\s*\{([\s\S]*?\})\s*\}/g)).map(m => m[1]).join('\n')
+    const indexCoarse = coarseBlocks(indexCss)
+    expect(rule('.btn-sm', indexCoarse)).toMatch(/min-height:\s*44px/)
+    expect(rule('.btn-ghost', indexCoarse)).toMatch(/min-height:\s*44px/)
+    const testHubCss = await readStylesheet('TestHub.css')
+    expect(rule('.scenario-script-select-shell', coarseBlocks(testHubCss))).toMatch(/min-height:\s*44px/)
     // The map rows' Reset to inherited uses the same sized class.
     render(
       <MapOverrideEditor spec={{ path: 'grpc.metadata', label: 'Metadata', kind: 'map' }} effective={{}} inherited={{ trace: 'on' }} overridden={() => true} setPath={() => {}} resetPath={() => {}} />,
     )
-    expect(container.querySelector('[aria-label="Reset Metadata trace to inherited"]')?.classList.contains('runtime-override-reset')).toBe(true)
+    expect(container.querySelector('[aria-label="Reset to inherited (Metadata trace)"]')?.classList.contains('runtime-override-reset')).toBe(true)
+    render(
+      <WebHttpTab
+        web={{
+          network_profiles: [{ name: 'Mobile', weight: 1 }],
+          data_formatting: { chain: [{ type: 'base64' }] },
+          content_checks: [{ left_boundary: 'a', right_boundary: 'b' }],
+        }}
+        setWeb={() => {}}
+      />,
+    )
+    expect(container.querySelector('[aria-label="Remove network profile 1"]')?.classList.contains('runtime-override-action-link')).toBe(true)
+    expect(container.querySelector('[aria-label="Remove transform 1"]')?.classList.contains('runtime-override-action-link')).toBe(true)
+    expect(container.querySelector('[aria-label="Remove content check 1"]')?.classList.contains('runtime-override-action-link')).toBe(true)
   })
 })
 

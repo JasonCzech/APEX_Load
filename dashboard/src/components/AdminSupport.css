@@ -5,7 +5,37 @@
 }
 
 .app-layout:has(.scenario-builder-actions) {
-  --support-launcher-offset-bottom: 88px;
+  --support-launcher-offset-bottom: 12px;
+}
+
+.app-layout:has(.scenario-builder-actions) .admin-support-launcher,
+.app-layout:has(.new-test-sidebar-column:not([hidden])) .admin-support-launcher {
+  inset-block-end: 12px;
+  inset-inline-end: 16px;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  block-size: 44px;
+  inline-size: 44px;
+  padding: 0;
+}
+
+.app-layout:has(.scenario-builder-actions) .admin-support-launcher-label,
+.app-layout:has(.new-test-sidebar-column:not([hidden])) .admin-support-launcher-label {
+  display: none;
+}
+
+.app-layout:has(.new-test-sidebar-column:not([hidden])) .new-test-launch-card {
+  padding-inline-end: 72px;
+}
+
+.app-layout:has(.new-test-sidebar-column:not([hidden])) .new-test-sidebar-column:not([hidden]) {
+  padding-block-end: 68px;
+}
+
+@media (max-width: 600px) {
+  .app-layout:has(.scenario-builder-actions) .scenario-builder-actions {
+    padding-block-end: 68px;
+  }
 }
 
 .app-layout:has(.action-parameter-editor) {

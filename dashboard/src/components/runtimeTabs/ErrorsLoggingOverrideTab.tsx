@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react'
+import { RuntimeSectionHeading } from './RuntimeHeadingContext'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../../types'
 import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
@@ -296,7 +297,7 @@ export default function ErrorsLoggingOverrideTab({
         ), true)}
       </div>
       <section aria-labelledby={loggingHeadingId} data-testid="error-handling-logging">
-        <h5 id={loggingHeadingId}>Logging</h5>
+        <RuntimeSectionHeading id={loggingHeadingId}>Logging</RuntimeSectionHeading>
         <div className="scenario-browser-grid">
           {renderField('log.level', catalogLabel('log.level'), (
             <label>

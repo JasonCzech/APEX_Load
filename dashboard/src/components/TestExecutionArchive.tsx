@@ -552,7 +552,7 @@ function buildArchiveCompactPanels(
         { label: 'Max Sample Age', value: compactDurationMs(telemetry?.max_sample_age_ms) },
         { label: 'Generator Lag', value: compactDurationMs(telemetry?.max_generator_processing_lag_ms) },
         { label: 'Transport Lag', value: compactDurationMs(telemetry?.max_transport_lag_ms) },
-        { label: 'Breach Window', value: telemetry?.first_breach_at || telemetry?.last_breach_at ? `${compactTimestamp(telemetry?.first_breach_at)} - ${compactTimestamp(telemetry?.last_breach_at)}` : MISSING_VALUE },
+        { label: 'Breach window', value: telemetry?.first_breach_at || telemetry?.last_breach_at ? `${compactTimestamp(telemetry?.first_breach_at)} - ${compactTimestamp(telemetry?.last_breach_at)}` : MISSING_VALUE },
       ],
     },
     {

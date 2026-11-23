@@ -221,9 +221,13 @@ test('[U09] source switching, runtime scope and save recovery keep the scenario 
   await expect(page.getByRole('heading', { name: 'Scenarios', level: 1 })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Scenario library', pressed: true })).toBeVisible()
   await page.goBack()
+  await expect(page).toHaveURL(/scenarioId=.*step=run|step=run.*scenarioId=/)
+  await expect(page.getByRole('heading', { name: 'Run settings', level: 4 })).toBeVisible()
   await steps.getByRole('button', { name: /^Start/ }).click()
-  await expect(page.getByPlaceholder('Scenario name')).toHaveValue('')
-  await expect(page.getByRole('button', { name: 'Add script to Group 1' })).toContainText('Add script')
+  await expect(page.getByPlaceholder('Scenario name')).toHaveValue('Scenario audit regression')
+  await expect(page.getByRole('button', { name: /Tier_0_Checkout_Script: change the script/ })).toBeVisible()
+  await page.reload()
+  await expect(page.getByPlaceholder('Scenario name')).toHaveValue('Scenario audit regression')
 })
 
 

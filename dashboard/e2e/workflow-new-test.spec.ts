@@ -586,7 +586,7 @@ test('queued-copy preserves iteration completion and explicitly clears source de
   await editor.getByLabel('Scenario Name', { exact: true }).fill('Delay and root runtime cleared')
   await expect(editor.getByLabel('Global Start Delay', { exact: true })).toHaveValue('10')
   await editor.getByLabel('Global Start Delay', { exact: true }).fill('')
-  await editor.getByRole('button', { name: 'Reset VUser log level to inherited', exact: true }).click()
+  await editor.getByRole('button', { name: 'Reset to inherited (VUser log level)', exact: true }).click()
   saved = page.waitForResponse(result => result.request().method() === 'POST' && new URL(result.url()).pathname === '/api/v1/tests')
   await editor.getByRole('button', { name: /^Create revised copy \(\d+ groups?\)$/ }).click()
   response = await saved
@@ -794,7 +794,7 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
   expect(wsResponse.request().postDataJSON().runtime_settings.websocket).toEqual({ callback_interval_ms: 0, read_timeout_ms: 100, compression: true })
   await expect(wsDialog).toBeHidden()
   const clearDialog = await open('WS')
-  await clearDialog.getByRole('button', { name: 'Reset WebSocket to inherited', exact: true }).click()
+  await clearDialog.getByRole('button', { name: 'Reset to inherited (WebSocket)', exact: true }).click()
   const cleared = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/tests/${run}/groups/WS/runtime-settings`)
   await clearDialog.getByRole('button', { name: 'Save to run', exact: true }).click()
   const clearResponse = await cleared

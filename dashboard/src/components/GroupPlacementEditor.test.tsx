@@ -421,8 +421,8 @@ describe('GroupPlacementEditor', () => {
     act(() => root.render(<AssignmentHarness initialAssignment={{ mode: 'auto' }} generatorInventory={inventory} scope="scenario" />))
     act(() => radio('Load-zone-weighted placement').click())
 
-    const name = container.querySelector<HTMLInputElement>('[aria-label="New placement weight name"]')
-    const value = container.querySelector<HTMLInputElement>('[aria-label="New placement weight value"]')
+    const name = Array.from(container.querySelectorAll<HTMLLabelElement>('label')).find(label => label.textContent?.includes('Load zone name'))?.querySelector('input') ?? null
+    const value = Array.from(container.querySelectorAll<HTMLLabelElement>('label')).find(label => label.textContent?.trim() === 'Weight')?.querySelector('input') ?? null
     const setInput = (input: HTMLInputElement | null, next: string) => {
       expect(input).toBeTruthy()
       if (!input) return
@@ -609,4 +609,13 @@ it('keeps producer and observer hosts selectable while showing processor reserva
   expect(option.textContent).toContain('100 capacity')
   expect(option.textContent).toContain('0/4 processors, 0/32 workers available')
   expect(option.textContent).toContain('2 processors/16 workers draining')
+})
+
+it('assigns one shared radio group name to every native placement radio', () => {
+  act(() => root.render(<AssignmentHarness initialAssignment={{ mode: 'auto' }} scope="scenario" />))
+  const radios = Array.from(container.querySelectorAll<HTMLInputElement>('.new-test-placement-toggle input[type="radio"]'))
+  expect(radios.length).toBeGreaterThanOrEqual(4)
+  const names = new Set(radios.map(input => input.getAttribute('name')))
+  expect(names.size).toBe(1)
+  expect([...names][0]).toBeTruthy()
 })

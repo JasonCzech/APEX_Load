@@ -1,5 +1,4 @@
 .inputs-panel {
-  container-type: inline-size;
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -14,7 +13,10 @@
   font-size: 13px;
 }
 
+/* Own the table's inline-size container query on each group card so dynamic
+   child swaps in .inputs-bindings do not trigger Chromium checkVisibility() bugs. */
 .inputs-group {
+  container-type: inline-size;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px 14px;
@@ -42,8 +44,8 @@
   font-size: 12px;
 }
 
-.inputs-group h5,
-.inputs-bindings h5 {
+.inputs-group :is(h2, h3, h4, h5),
+.inputs-bindings :is(h2, h3, h4, h5) {
   margin: 14px 0 8px;
   font-size: 13px;
   color: var(--text-secondary);
@@ -55,7 +57,7 @@
   min-width: 0;
 }
 
-.inputs-bindings h5 {
+.inputs-bindings :is(h2, h3, h4, h5) {
   margin: 0;
   font-size: 14px;
   color: var(--text-primary);

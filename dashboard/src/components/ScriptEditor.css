@@ -4414,7 +4414,7 @@ details.replay-code-block > summary,
   padding: 12px 0; border-top: 1px solid color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .settings-sub-group:first-child { border-top: none; padding-top: 0; }
-.settings-sub-group h5 {
+.settings-sub-group :is(h4, h5) {
   font-size: 11px; text-transform: var(--label-case, uppercase); letter-spacing: var(--label-tracking, 0.06em);
   color: var(--accent-text); font-weight: 600; margin: 0 0 10px 0;
 }

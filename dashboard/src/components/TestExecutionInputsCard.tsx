@@ -103,6 +103,7 @@ export default function TestExecutionInputsCard({ testId, status, canManage }: P
             canImportRows={false}
             canManageDataPools={false}
             issues={inputs.data.issues}
+            sectionHeadingLevel="h3"
           />
         </Suspense>
       </LazyLoadBoundary>

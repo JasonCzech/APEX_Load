@@ -1,5 +1,5 @@
 import { confirmAction } from './ux/confirmAction'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CartesianGrid, ComposedChart, Legend, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
 import type {
@@ -29,6 +29,7 @@ interface Props {
   scenarioDraft: ScenarioUpsertPayload
   existingProfile?: TrafficProfile
   onApply: (result: TrafficProfileDeriveResponse) => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 const previewLimit = 1000
@@ -172,8 +173,11 @@ function durationMilliseconds(value?: string): number {
   return consumed === value ? total : 0
 }
 
-export default function TrafficProfileSourcePanel({ projectId, groupNames, scenarioDraft, existingProfile, onApply }: Props) {
+export default function TrafficProfileSourcePanel({ projectId, groupNames, scenarioDraft, existingProfile, onApply, onDirtyChange }: Props) {
   const api = useApi()
+  const onDirtyChangeRef = useRef(onDirtyChange)
+  onDirtyChangeRef.current = onDirtyChange
+  useEffect(() => () => { onDirtyChangeRef.current?.(false) }, [])
   const savedSource = existingProfile?.source
   const savedQuery = savedSource?.prometheus
   const savedOpenSearch = savedSource?.opensearch
@@ -182,7 +186,28 @@ export default function TrafficProfileSourcePanel({ projectId, groupNames, scena
   const [assignmentMode, setAssignmentMode] = useState<'shared' | 'per_group'>(savedSource?.kind === 'multiple' ? 'per_group' : 'shared')
   const [sourceKind, setSourceKind] = useState<'file' | 'prometheus' | 'opensearch'>(savedSource?.kind === 'prometheus' || savedSource?.kind === 'opensearch' ? savedSource.kind : 'file')
   const [file, setFile] = useState<File | null>(null)
+  const [fileRevision, setFileRevision] = useState(0)
   const [groupUploads, setGroupUploads] = useState<Record<string, GroupUploadSelection>>({})
+  const [groupCardStates, setGroupCardStates] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (assignmentMode !== 'per_group') {
+      setGroupUploads(current => (Object.keys(current).length ? {} : current))
+      setGroupCardStates(current => (Object.keys(current).length ? {} : current))
+    }
+  }, [assignmentMode])
+  const [appliedProfileJson, setAppliedProfileJson] = useState('')
+  const handleGroupCardStateChange = useCallback((groupName: string, state: string | null) => {
+    setGroupCardStates(current => {
+      if (state === null) {
+        if (!(groupName in current)) return current
+        const next = { ...current }
+        delete next[groupName]
+        return next
+      }
+      if (current[groupName] === state) return current
+      return { ...current, [groupName]: state }
+    })
+  }, [])
   const [analysis, setAnalysis] = useState<TrafficProfileAnalyzeResponse | null>(null)
   const [fileAnalysisDirty, setFileAnalysisDirty] = useState(false)
   const fileConfigRevisionRef = useRef(0)
@@ -228,8 +253,90 @@ export default function TrafficProfileSourcePanel({ projectId, groupNames, scena
   const [fileWorkingLabel, setFileWorkingLabel] = useState('')
   const [error, setError] = useState('')
   const candidateMatchesExisting = useMemo(() => Boolean(
-    derived && existingProfile && JSON.stringify(derived.traffic_profile) === JSON.stringify(existingProfile),
-  ), [derived, existingProfile])
+    derived && ((Boolean(existingProfile) && JSON.stringify(derived.traffic_profile) === JSON.stringify(existingProfile))
+      || (Boolean(appliedProfileJson) && JSON.stringify(derived.traffic_profile) === appliedProfileJson)),
+  ), [appliedProfileJson, derived, existingProfile])
+  const appliedFileDefaultsRef = useRef({
+    sheet,
+    timestampColumn,
+    timestampMode,
+    relativeStartTime,
+    valueColumns,
+    artColumns,
+    seriesColumn,
+    timezone,
+    groupSeries,
+    groupART,
+  })
+  const makePanelSnapshot = (
+    overrides?: {
+      fileIdentity?: { name: string; size: number; lastModified: number; revision: number } | null
+      uploadCount?: number
+      groupUploads?: Record<string, { seriesKey: string; art: GroupARTSelection }>
+      groupCardStates?: Record<string, string>
+      analyzed?: boolean
+    },
+  ) => JSON.stringify({
+    assignmentMode,
+    sourceKind,
+    fileIdentity: overrides && 'fileIdentity' in overrides
+      ? overrides.fileIdentity
+      : file ? { name: file.name, size: file.size, lastModified: file.lastModified, revision: fileRevision } : null,
+    uploadCount: overrides?.uploadCount ?? Object.keys(groupUploads).length,
+    groupUploads: overrides?.groupUploads ?? Object.fromEntries(
+      Object.entries(groupUploads)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([name, upload]) => [name, { seriesKey: upload.seriesKey, art: upload.art ?? null }]),
+    ),
+    groupCardStates: overrides?.groupCardStates ?? groupCardStates,
+    analyzed: overrides?.analyzed ?? Boolean(analysis),
+    sheet,
+    timestampColumn,
+    timestampMode,
+    relativeStartTime,
+    valueColumns,
+    artColumns,
+    seriesColumn,
+    timezone,
+    query,
+    index,
+    timestampField,
+    metric,
+    metricField,
+    openSearchFilter,
+    rangeMode,
+    lookback,
+    rangeStart,
+    rangeEnd,
+    stepSeconds,
+    semantics,
+    gapPolicy,
+    windowMode,
+    peakScope,
+    peakDuration,
+    windowStart,
+    windowEnd,
+    windowStartOffset,
+    windowEndOffset,
+    targetDuration,
+    amplitudeMode,
+    amplitude,
+    groupSeries,
+    groupART,
+  })
+  const panelSnapshot = makePanelSnapshot()
+  const [appliedSnapshot, setAppliedSnapshot] = useState(() => panelSnapshot)
+  const [appliedRestSnapshot, setAppliedRestSnapshot] = useState(() => makePanelSnapshot({
+    fileIdentity: null,
+    uploadCount: 0,
+    groupUploads: {},
+    groupCardStates: {},
+    analyzed: false,
+  }))
+  const panelDirty = !candidateMatchesExisting && ((panelSnapshot !== appliedSnapshot && panelSnapshot !== appliedRestSnapshot) || Boolean(derived))
+  useEffect(() => {
+    onDirtyChangeRef.current?.(panelDirty)
+  }, [panelDirty])
 
   useEffect(() => {
     void api.getTrafficProfileSources().then(setCapabilities).catch(cause => setError(getErrorMessage(cause, 'Unable to load traffic-profile sources.')))
@@ -237,7 +344,36 @@ export default function TrafficProfileSourcePanel({ projectId, groupNames, scena
 
   useEffect(() => {
     setDerived(null)
-  }, [amplitude, amplitudeMode, assignmentMode, gapPolicy, groupART, groupSeries, groupUploads, peakDuration, semantics, targetDuration, windowEnd, windowEndOffset, windowMode, windowStart, windowStartOffset])
+  }, [
+    amplitude,
+    amplitudeMode,
+    assignmentMode,
+    gapPolicy,
+    groupART,
+    groupCardStates,
+    groupSeries,
+    groupUploads,
+    index,
+    lookback,
+    metric,
+    metricField,
+    openSearchFilter,
+    peakDuration,
+    peakScope,
+    query,
+    rangeEnd,
+    rangeMode,
+    rangeStart,
+    semantics,
+    stepSeconds,
+    targetDuration,
+    timestampField,
+    windowEnd,
+    windowEndOffset,
+    windowMode,
+    windowStart,
+    windowStartOffset,
+  ])
 
   const selectedSheet = analysis?.sheets?.find(candidate => candidate.name === sheet) || analysis?.sheets?.[0]
   const usesRelativeWindow = assignmentMode === 'per_group'
@@ -540,6 +676,27 @@ export default function TrafficProfileSourcePanel({ projectId, groupNames, scena
       const message = `Apply this profile and replace goal guardrails${currentMin !== undefined || currentMax !== undefined ? ` (${currentMin ?? 'unset'}-${currentMax ?? 'unset'})` : ''} with the ART-based recommendation ${sizing.suggested_min_vusers}-${sizing.suggested_max_vusers} VUsers?`
       if (!(await confirmAction(message, { title: 'Replace goal guardrails', confirmLabel: 'Apply profile' }))) return
     }
+    appliedFileDefaultsRef.current = {
+      sheet,
+      timestampColumn,
+      timestampMode,
+      relativeStartTime,
+      valueColumns,
+      artColumns,
+      seriesColumn,
+      timezone,
+      groupSeries,
+      groupART,
+    }
+    setAppliedSnapshot(panelSnapshot)
+    setAppliedRestSnapshot(makePanelSnapshot({
+      fileIdentity: null,
+      uploadCount: 0,
+      groupUploads: {},
+      groupCardStates: {},
+      analyzed: false,
+    }))
+    setAppliedProfileJson(JSON.stringify(derived.traffic_profile))
     onApply(derived)
   }
   const sourceUsesOwnAxis = chartModel.lines.some(line => line.kind === 'source')
@@ -567,16 +724,16 @@ export default function TrafficProfileSourcePanel({ projectId, groupNames, scena
     <div className="traffic-profile-panel">
       {groupNames.length > 1 && <div className="traffic-profile-assignment-mode">
         <span className="traffic-profile-section-label">Workload assignment</span>
-        <div className="scenario-source-toggle" aria-label="Workload assignment mode">
-          <button type="button" className={`mode-chip ${assignmentMode === 'shared' ? 'active' : ''}`} aria-pressed={assignmentMode === 'shared'} onClick={() => setAssignmentMode('shared')}>One source for all groups</button>
-          <button type="button" className={`mode-chip ${assignmentMode === 'per_group' ? 'active' : ''}`} aria-pressed={assignmentMode === 'per_group'} onClick={() => setAssignmentMode('per_group')}>Separate file per group</button>
+        <div className="scenario-source-toggle" role="group" aria-label="Workload assignment mode">
+          <button type="button" className={`mode-chip ${assignmentMode === 'shared' ? 'active' : ''}`} aria-pressed={assignmentMode === 'shared'} onClick={() => { setAssignmentMode('shared'); setDerived(null) }}>One source for all groups</button>
+          <button type="button" className={`mode-chip ${assignmentMode === 'per_group' ? 'active' : ''}`} aria-pressed={assignmentMode === 'per_group'} onClick={() => { setAssignmentMode('per_group'); setDerived(null) }}>Separate file per group</button>
         </div>
         <p className="secondary">{assignmentMode === 'shared' ? 'Analyze one source, then choose the series each group follows. Groups can share a series.' : 'Upload and select an independent production series for each group.'}</p>
       </div>}
 
       {assignmentMode === 'per_group' ? (
         <div className="traffic-profile-group-uploads">
-          {groupNames.map(groupName => <GroupFileUploadCard key={groupName} groupName={groupName} projectId={projectId} savedFile={existingProfile?.mappings.find(mapping => mapping.group_name.trim().toLowerCase() === groupName.trim().toLowerCase())?.source?.file} savedART={savedARTSelection(existingProfile, groupName)} onReady={selection => setGroupUploads(current => {
+          {groupNames.map(groupName => <GroupFileUploadCard key={groupName} groupName={groupName} projectId={projectId} savedFile={existingProfile?.mappings.find(mapping => mapping.group_name.trim().toLowerCase() === groupName.trim().toLowerCase())?.source?.file} savedART={savedARTSelection(existingProfile, groupName)} onCardStateChange={handleGroupCardStateChange} onReady={selection => setGroupUploads(current => {
             const next = { ...current }
             if (selection) next[groupName] = selection
             else delete next[groupName]
@@ -584,7 +741,7 @@ export default function TrafficProfileSourcePanel({ projectId, groupNames, scena
           })} />)}
         </div>
       ) : <>
-        <div className="scenario-source-toggle" aria-label="Traffic profile source">
+        <div className="scenario-source-toggle" role="group" aria-label="Traffic profile source">
           {(['file', 'prometheus', 'opensearch'] as const).map(kind => (
             <button key={kind} type="button" className={`mode-chip ${sourceKind === kind ? 'active' : ''}`} aria-pressed={sourceKind === kind} title={!sourceAvailable(kind) ? `${kind === 'prometheus' ? 'Prometheus' : 'OpenSearch'} must be enabled and configured on the controller by an administrator. Use CSV / XLSX meanwhile.` : undefined} disabled={!sourceAvailable(kind)} onClick={() => { fileConfigRevisionRef.current += 1; setSourceKind(kind); setAnalysis(null); setFileAnalysisDirty(false); setDerived(null) }}>{kind === 'file' ? 'CSV / XLSX' : kind === 'prometheus' ? 'Prometheus' : 'OpenSearch'}</button>
           ))}
@@ -595,16 +752,35 @@ export default function TrafficProfileSourcePanel({ projectId, groupNames, scena
           <>
             <ImportDropzone accept=".csv,.tsv,.txt,.xlsx" file={file} onFile={next => {
               fileConfigRevisionRef.current += 1
+              if (next) setFileRevision(value => value + 1)
               setFile(next)
               setAnalysis(null)
               setFileAnalysisDirty(false)
               setDerived(null)
-              const refreshesSavedFile = Boolean(next && savedSource?.file && next.name === savedSource.file.filename)
+              if (!next) {
+                const restored = appliedFileDefaultsRef.current
+                setSheet(restored.sheet)
+                setTimestampColumn(restored.timestampColumn)
+                setTimestampMode(restored.timestampMode)
+                setRelativeStartTime(restored.relativeStartTime)
+                setValueColumns(restored.valueColumns)
+                setARTColumns(restored.artColumns)
+                setSeriesColumn(restored.seriesColumn)
+                setTimezone(restored.timezone)
+                setGroupSeries(restored.groupSeries)
+                setGroupART(restored.groupART)
+                setError('')
+                return
+              }
+              const refreshesSavedFile = Boolean(savedSource?.file && next.name === savedSource.file.filename)
               setSheet(refreshesSavedFile ? savedSource?.file?.sheet || '' : '')
               setTimestampColumn(refreshesSavedFile ? savedSource?.file?.timestamp_column || '' : '')
+              setTimestampMode(refreshesSavedFile && savedSource?.file?.timestamp_mode === 'relative' ? 'relative' : 'absolute')
+              setRelativeStartTime(refreshesSavedFile ? savedSource?.file?.relative_start_time || '00:00' : '00:00')
               setValueColumns(refreshesSavedFile ? savedSource?.file?.value_columns || [] : [])
               setARTColumns(refreshesSavedFile ? savedSource?.file?.art_columns || [] : [])
               setSeriesColumn(refreshesSavedFile ? savedSource?.file?.series_column || '' : '')
+              setTimezone(refreshesSavedFile ? savedSource?.file?.timezone || 'UTC' : 'UTC')
               setError('')
             }} dropHint="Drop a production traffic CSV or XLSX file" onError={setError} disabled={busy} workingLabel={fileWorkingLabel} />
             {analysis?.sheets?.length ? <div className="traffic-profile-fields">
@@ -639,22 +815,22 @@ export default function TrafficProfileSourcePanel({ projectId, groupNames, scena
           <label className="scenario-field"><span>Scale load</span><select className="settings-input" value={amplitudeMode} onChange={event => setAmplitudeMode(event.target.value as typeof amplitudeMode)}><option value="factor">Multiply by a factor</option><option value="peak">Scale the peak to</option></select></label>
           <label className="scenario-field"><span>{amplitudeMode === 'factor' ? 'Factor' : semantics === 'vusers' ? 'Peak VUsers' : 'Peak TPS'}</span><input className="settings-input" type="number" min={0} step="any" value={amplitude} onChange={event => setAmplitude(Number(event.target.value))} /></label>
         </div>
-        {assignmentMode === 'shared' && analysis?.series?.length ? <div className="data-table"><table aria-label="Series for each group"><thead><tr><th>Group</th><th>Follows series</th><th>Source peak</th><th>Cadence</th><th>Points</th></tr></thead><tbody>{groupNames.map(groupName => {
+        {assignmentMode === 'shared' && analysis?.series?.length ? <div className="data-table" role="region" aria-label="Series for each group" tabIndex={0}><table aria-label="Series for each group"><thead><tr><th>Group</th><th>Follows series</th><th>Source peak</th><th>Cadence</th><th>Points</th></tr></thead><tbody>{groupNames.map(groupName => {
           const chosen = analysis.series?.find(item => item.series.key === groupSeries[groupName])
           return <tr key={groupName}><td>{groupName}</td><td><select className="settings-input" aria-label={`Series for ${groupName}`} value={chosen?.series.key || ''} onChange={event => setGroupSeries(current => ({ ...current, [groupName]: event.target.value }))}><option value="">None (keeps its own load)</option>{analysis.series?.map(item => <option key={item.series.key} value={item.series.key}>{item.series.name}</option>)}</select></td><td>{chosen ? chosen.stats.max : '—'}</td><td>{chosen ? `${Math.round(chosen.stats.detected_bucket / 1e9)}s` : '—'}</td><td>{chosen ? chosen.stats.count.toLocaleString() : '—'}</td></tr>
         })}</tbody></table></div> : null}
-        {assignmentMode === 'shared' && semantics !== 'vusers' ? <div className="data-table"><table><thead><tr><th>Group</th><th>ART basis</th><th>ART value or series</th><th>Unit</th></tr></thead><tbody>{groupNames.map(groupName => {
+        {assignmentMode === 'shared' && semantics !== 'vusers' ? <div className="data-table" role="region" aria-label="Group ART basis configuration" tabIndex={0}><table><thead><tr><th>Group</th><th>ART basis</th><th>ART value or series</th><th>Unit</th></tr></thead><tbody>{groupNames.map(groupName => {
           const selection = groupART[groupName] || { basis: 'none', unit: 'milliseconds' as const }
           return <tr key={groupName}><td>{groupName}</td><td><select className="settings-input" aria-label={`ART basis for ${groupName}`} value={selection.basis} onChange={event => setGroupART(current => ({ ...current, [groupName]: { basis: event.target.value as GroupARTSelection['basis'], unit: current[groupName]?.unit || 'milliseconds' } }))}><option value="none">Not provided</option>{analysis?.art_series?.length ? <option value="source_series">File ART series</option> : null}<option value="operator_peak">Estimated peak ART</option></select></td><td>{selection.basis === 'source_series' ? <select className="settings-input" aria-label={`ART series for ${groupName}`} value={selection.seriesKey || ''} onChange={event => setGroupART(current => ({ ...current, [groupName]: { ...selection, seriesKey: event.target.value } }))}><option value="">Select…</option>{analysis?.art_series?.map(item => <option key={item.series.key} value={item.series.key}>{item.series.name} · peak {item.stats.max}</option>)}</select> : selection.basis === 'operator_peak' ? <input className="settings-input" aria-label={`Estimated peak ART for ${groupName}`} type="number" min={0.001} step="any" value={selection.value ?? ''} onChange={event => setGroupART(current => ({ ...current, [groupName]: { ...selection, value: Number(event.target.value) } }))} /> : <span className="secondary">Sizing remains incomplete</span>}</td><td>{selection.basis !== 'none' ? <select className="settings-input" aria-label={`ART unit for ${groupName}`} value={selection.unit} onChange={event => setGroupART(current => ({ ...current, [groupName]: { ...selection, unit: event.target.value as ARTUnit } }))}><option value="milliseconds">Milliseconds</option><option value="seconds">Seconds</option></select> : '—'}</td></tr>
         })}</tbody></table></div> : null}
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void derive()}>Build profile preview</button>
       </> : null}
 
-      {chartModel.data.length ? <>{derived && <p className="secondary">{chartModel.selections.length ? 'The graph shows the complete analyzed source range. Shaded areas mark the source window used to build the candidate profile.' : 'The graph shows the complete analyzed source range used to build the candidate profile.'}</p>}<div style={{ height: 280 }}><ResponsiveContainer width="100%" height="100%"><ComposedChart data={chartModel.data} margin={{ top: 8, right: sourceUsesOwnAxis ? 24 : 12, bottom: 4, left: 24 }}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="elapsed" type="number" domain={[0, chartModel.fullSpan]} tickFormatter={value => formatTrafficProfileAxisTime(Number(value) / 1000)} /><YAxis yAxisId="target" label={{ value: primaryAxisLabel, angle: -90, position: 'left' }} />{sourceUsesOwnAxis && <YAxis yAxisId="source" orientation="right" label={{ value: semantics === 'cumulative_counter' ? 'Source counter' : 'Transactions / bucket', angle: 90, position: 'right' }} />}<Tooltip labelFormatter={value => `Elapsed: ${formatTrafficProfileAxisTime(Number(value) / 1000)}`} /><Legend />{chartModel.selections.map(selection => <ReferenceArea key={selection.key} yAxisId="target" x1={selection.start} x2={selection.end} fill={selection.color} fillOpacity={0.12} stroke={selection.color} strokeOpacity={0.45} label={{ value: selection.name, position: 'insideTop', fill: selection.color, fontSize: 10 }} />)}{chartModel.lines.map(line => <Line key={line.key} yAxisId={line.kind === 'source' && sourceUsesOwnAxis ? 'source' : 'target'} type={line.kind === 'source' ? 'linear' : 'stepAfter'} dataKey={line.key} name={line.name} stroke={line.color} strokeWidth={line.kind === 'total' ? 3 : line.kind === 'candidate' ? 2 : 1.5} strokeDasharray={line.kind === 'source' ? '2 4' : line.kind === 'saved' ? '8 4' : undefined} strokeOpacity={line.kind === 'source' ? 0.65 : 1} dot={false} connectNulls isAnimationActive={false} />)}</ComposedChart></ResponsiveContainer></div></> : null}
+      {chartModel.data.length ? <>{derived && <p className="secondary">{chartModel.selections.length ? 'The graph shows the complete analyzed source range. Shaded areas mark the source window used to build the candidate profile.' : 'The graph shows the complete analyzed source range used to build the candidate profile.'}</p>}<div style={{ height: 280 }} role="img" aria-label={`Production traffic profile chart over ${formatTrafficProfileAxisTime(chartModel.fullSpan / 1000)}`}><ResponsiveContainer width="100%" height="100%"><ComposedChart data={chartModel.data} margin={{ top: 8, right: sourceUsesOwnAxis ? 24 : 12, bottom: 4, left: 24 }} accessibilityLayer={false}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="elapsed" type="number" domain={[0, chartModel.fullSpan]} tickFormatter={value => formatTrafficProfileAxisTime(Number(value) / 1000)} /><YAxis yAxisId="target" label={{ value: primaryAxisLabel, angle: -90, position: 'left' }} />{sourceUsesOwnAxis && <YAxis yAxisId="source" orientation="right" label={{ value: semantics === 'cumulative_counter' ? 'Source counter' : 'Transactions / bucket', angle: 90, position: 'right' }} />}<Tooltip labelFormatter={value => `Elapsed: ${formatTrafficProfileAxisTime(Number(value) / 1000)}`} /><Legend />{chartModel.selections.map(selection => <ReferenceArea key={selection.key} yAxisId="target" x1={selection.start} x2={selection.end} fill={selection.color} fillOpacity={0.12} stroke={selection.color} strokeOpacity={0.45} label={{ value: selection.name, position: 'insideTop', fill: selection.color, fontSize: 10 }} />)}{chartModel.lines.map(line => <Line key={line.key} yAxisId={line.kind === 'source' && sourceUsesOwnAxis ? 'source' : 'target'} type={line.kind === 'source' ? 'linear' : 'stepAfter'} dataKey={line.key} name={line.name} stroke={line.color} strokeWidth={line.kind === 'total' ? 3 : line.kind === 'candidate' ? 2 : 1.5} strokeDasharray={line.kind === 'source' ? '2 4' : line.kind === 'saved' ? '8 4' : undefined} strokeOpacity={line.kind === 'source' ? 0.65 : 1} dot={false} connectNulls isAnimationActive={false} />)}</ComposedChart></ResponsiveContainer></div></> : null}
       {derived && <div className="scenario-shape-guidance" role="status">
         <strong>{derived.traffic_profile.mappings.reduce((sum, mapping) => sum + mapping.points.length, 0).toLocaleString()} full-resolution points</strong>
         <p>{derived.traffic_profile.runtime_target.toUpperCase()} profile · {derived.traffic_profile.target_duration}{derivedTpsStatistics ? ` · minimum ${formatUpTo(derivedTpsStatistics.minimum)} TPS · average ${formatUpTo(derivedTpsStatistics.average)} TPS · peak ${formatUpTo(derivedTpsStatistics.maximum)} TPS` : ` · peak ${Math.max(...derived.traffic_profile.mappings.map(mapping => mapping.peak_target))}`}</p>
-        {derived.traffic_profile.runtime_target === 'tps' && <div className="data-table"><table><thead><tr><th>Group</th><th>Candidate ART basis</th><th>Peak ART</th><th>Estimated peak VUsers</th>{existingProfile && <th>Saved ART / estimate</th>}</tr></thead><tbody>{derived.traffic_profile.mappings.map(mapping => {
+        {derived.traffic_profile.runtime_target === 'tps' && <div className="data-table" role="region" aria-label="Candidate ART estimates" tabIndex={0}><table><thead><tr><th>Group</th><th>Candidate ART basis</th><th>Peak ART</th><th>Estimated peak VUsers</th>{existingProfile && <th>Saved ART / estimate</th>}</tr></thead><tbody>{derived.traffic_profile.mappings.map(mapping => {
           const savedART = existingProfile?.mappings.find(saved => saved.group_name.trim().toLowerCase() === mapping.group_name.trim().toLowerCase())?.art
           return <tr key={mapping.group_name}><td>{mapping.group_name}</td><td>{mapping.art?.basis === 'source_series' ? mapping.art.fallback_to_peak ? 'File series (peak fallback)' : 'File series' : mapping.art?.basis === 'operator_peak' ? 'Operator estimate' : 'Not provided'}</td><td>{mapping.art ? `${formatUpTo(mapping.art.peak_art_ms)} ms` : '—'}</td><td>{mapping.art ? mapping.art.estimated_peak_vusers.toLocaleString() : '—'}</td>{existingProfile && <td>{savedART ? `${savedART.basis === 'source_series' ? savedART.fallback_to_peak ? 'File series (peak fallback)' : 'File series' : 'Operator estimate'} · ${formatUpTo(savedART.peak_art_ms)} ms · ${savedART.estimated_peak_vusers.toLocaleString()} VUsers` : 'Not provided'}</td>}</tr>
         })}</tbody></table></div>}
@@ -678,12 +854,22 @@ interface GroupFileUploadCardProps {
   projectId?: string
   savedFile?: TrafficProfileSourceEntry['file']
   savedART: GroupARTSelection
+  onCardStateChange?: (groupName: string, state: string | null) => void
   onReady: (selection: GroupUploadSelection | null) => void
 }
 
-function GroupFileUploadCard({ groupName, projectId, savedFile, savedART, onReady }: GroupFileUploadCardProps) {
+function GroupFileUploadCard({ groupName, projectId, savedFile, savedART, onCardStateChange, onReady }: GroupFileUploadCardProps) {
   const api = useApi()
+  const onCardStateChangeRef = useRef(onCardStateChange)
+  onCardStateChangeRef.current = onCardStateChange
+  const onReadyRef = useRef(onReady)
+  onReadyRef.current = onReady
+  useEffect(() => () => {
+    onCardStateChangeRef.current?.(groupName, null)
+    onReadyRef.current(null)
+  }, [groupName])
   const [file, setFile] = useState<File | null>(null)
+  const [fileRevision, setFileRevision] = useState(0)
   const [analysis, setAnalysis] = useState<TrafficProfileAnalyzeResponse | null>(null)
   const [analysisDirty, setAnalysisDirty] = useState(false)
   const configRevisionRef = useRef(0)
@@ -703,6 +889,31 @@ function GroupFileUploadCard({ groupName, projectId, savedFile, savedART, onRead
   const [artUnit, setARTUnit] = useState<ARTUnit>(savedART.unit)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const cardDirtyState = (file || analysisDirty || seriesKey)
+    ? JSON.stringify({
+        fileName: file?.name || '',
+        fileSize: file?.size || 0,
+        fileLastModified: file?.lastModified || 0,
+        fileRevision,
+        analysisDirty,
+        sheet,
+        timestampColumn,
+        timestampMode,
+        relativeStartTime,
+        valueColumns,
+        artColumns,
+        seriesColumn,
+        timezone,
+        seriesKey,
+        artBasis,
+        artSeriesKey,
+        artValue: artValue ?? null,
+        artUnit,
+      })
+    : null
+  useEffect(() => {
+    onCardStateChangeRef.current?.(groupName, cardDirtyState)
+  }, [cardDirtyState, groupName])
   const selectedSheet = analysis?.sheets?.find(candidate => candidate.name === sheet) || analysis?.sheets?.[0]
   const ready = Boolean(!analysisDirty && seriesKey && analysis?.series?.some(item => item.series.key === seriesKey))
 
@@ -780,7 +991,7 @@ function GroupFileUploadCard({ groupName, projectId, savedFile, savedART, onRead
       <div><span className="traffic-profile-section-label">Scenario group</span><strong>{groupName}</strong></div>
       {ready ? <span className="status-badge success">Ready</span> : <span className="status-badge">File required</span>}
     </div>
-    <ImportDropzone accept=".csv,.tsv,.txt,.xlsx" file={file} onFile={next => { setFile(next); clearSelection(Boolean(!next || !savedFile || next.name !== savedFile.filename)) }} dropHint={`Drop CSV/XLSX for ${groupName}`} onError={setError} disabled={busy} workingLabel={busy && file ? describeWorking('Analyzing', file.name) : undefined} />
+    <ImportDropzone accept=".csv,.tsv,.txt,.xlsx" file={file} onFile={next => { if (next) setFileRevision(v => v + 1); setFile(next); clearSelection(Boolean(!next || !savedFile || next.name !== savedFile.filename)) }} dropHint={`Drop CSV/XLSX for ${groupName}`} onError={setError} disabled={busy} workingLabel={busy && file ? describeWorking('Analyzing', file.name) : undefined} />
     {analysis?.sheets?.length ? <div className="traffic-profile-fields">
       {analysis.sheets.length > 1 && <label className="scenario-field"><span>{groupName} worksheet</span><select className="settings-input" aria-label={`${groupName} worksheet`} value={sheet} onChange={event => { setSheet(event.target.value); setARTColumns([]); setSeriesColumn(''); applyColumnSuggestions(analysis.sheets?.find(item => item.name === event.target.value), { timestampColumn: '', valueColumns: [], exclude: [], setTimestampColumn, setTimestampMode, setValueColumns }); invalidateColumns() }}>{analysis.sheets.map(item => <option key={item.name}>{item.name}</option>)}</select></label>}
       <label className="scenario-field"><span>{groupName} timestamp column</span><select className="settings-input" aria-label={`${groupName} timestamp column`} value={timestampColumn} onChange={event => { const next = event.target.value; setTimestampColumn(next); const inferred = selectedSheet ? inferTimestampMode(selectedSheet.samples, selectedSheet.columns, next) : undefined; if (inferred) setTimestampMode(inferred); invalidateColumns() }}><option value="">Select…</option>{selectedSheet?.columns.map(column => <option key={column}>{column}</option>)}</select></label>

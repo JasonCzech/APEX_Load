@@ -23,7 +23,7 @@ export type AppView = AppWorkspaceScope & (
   | { page: 'report'; testId: string; lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: 'action' | 'transaction' | 'unknown'; focus?: ReportFocus } & RootCauseRouteState
   // scenarioId opens that scenario in the builder, at scenarioStep when given.
   // scenarioDraftId opens that project scenario draft in the builder.
-  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioDraftId?: string }
+  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'inspect' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioDraftId?: string }
   | { page: 'new-test'; scenarioId?: string; prefillStartLocal?: string }
   // The Script builder's steps are routes of one page: the builder (create,
   // with its workflow and Start new category), Recording Studio (record,
@@ -78,7 +78,7 @@ export function scriptsPageStep(view: AppView): ScriptsPageStep | null {
 export function scriptsPageStepDepth(step: ScriptsPageStep): number {
   return SCRIPTS_PAGE_STEP_DEPTH[step]
 }
-const SCENARIO_VIEWS = ['library', 'builder', 'plans'] as const
+const SCENARIO_VIEWS = ['library', 'builder', 'inspect', 'plans'] as const
 const SCENARIO_STEPS: readonly ScenarioWizardStep[] = ['scripts', 'source', 'run', 'data', 'review']
 const TEST_WORKSPACE_TABS = ['overview', 'diagnostics', 'configuration', 'infrastructure', 'control', 'graphs', 'archive', 'action-summary', 'load-impact', 'transaction-drilldown'] as const
 const MONITORING_CATEGORIES = ['overview', 'telemetry', 'alerts'] as const
@@ -258,15 +258,24 @@ export function parseAppViewFromHash(hash: string): AppView {
 
   if (page === 'tests') {
     const scenarioView = params.get('view')
-    const scenarioId = params.get('scenarioId') || undefined
+    const scenarioId = params.get('scenarioId')?.trim() || undefined
     const scenarioStep = SCENARIO_STEPS.find(step => step === params.get('step'))
-    // A scenario opens in the builder; the library and plans name none.
+    // A scenario opens in the builder (or read-only inspect view); the library and plans name none.
+    if (scenarioId && scenarioView === 'inspect') {
+      return { page: 'tests', scenarioView: 'inspect', scenarioId, ...workspaceScope }
+    }
     if (scenarioId && (!scenarioView || scenarioView === 'builder')) {
       return { page: 'tests', scenarioView: 'builder', scenarioId, ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
     }
-    const scenarioDraftId = params.get('draftId') || undefined
+    const scenarioDraftId = params.get('draftId')?.trim() || params.get('scenarioDraftId')?.trim() || undefined
     if (scenarioDraftId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
+    }
+    if (scenarioView === 'builder') {
+      return { page: 'tests', scenarioView: 'builder', ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
+    }
+    if (scenarioView === 'inspect') {
+      return { page: 'tests', scenarioView: 'library', ...workspaceScope }
     }
     return {
       page: 'tests',
@@ -537,8 +546,12 @@ export function viewToLocationHash(view: AppView): string {
     const params = new URLSearchParams()
     if (view.scenarioView) params.set('view', view.scenarioView)
     if (view.scenarioId) params.set('scenarioId', view.scenarioId)
-    if (view.scenarioId && view.scenarioStep) params.set('step', view.scenarioStep)
     if (!view.scenarioId && view.scenarioDraftId) params.set('draftId', view.scenarioDraftId)
+    if (view.scenarioView === 'builder' && view.scenarioStep && (!view.scenarioId && !view.scenarioDraftId ? view.scenarioStep !== 'scripts' : true)) {
+      params.set('step', view.scenarioStep)
+    } else if (view.scenarioId && view.scenarioStep) {
+      params.set('step', view.scenarioStep)
+    }
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/tests?${query}` : '#/tests'
@@ -721,6 +734,54 @@ export function scriptsRouteForAuthoringState(
   }
 }
 
+export type ScenarioAuthoringRouteState = {
+  view: 'library' | 'builder' | 'inspect' | 'plans'
+  scenarioId?: string | null
+  scenarioDraftId?: string | null
+  scenarioStep?: ScenarioWizardStep | null
+}
+
+export function scenarioRouteForAuthoringState(
+  state: ScenarioAuthoringRouteState,
+  scope: AppWorkspaceScope,
+): Extract<AppView, { page: 'tests' }> {
+  if (state.view === 'plans') {
+    return {
+      page: 'tests',
+      scenarioView: 'plans',
+      ...scope,
+    }
+  }
+  if (state.view === 'inspect') {
+    const scenarioId = state.scenarioId?.trim() || undefined
+    return scenarioId
+      ? { page: 'tests', scenarioView: 'inspect', scenarioId, ...scope }
+      : { page: 'tests', ...scope }
+  }
+  if (state.view === 'builder') {
+    const scenarioId = state.scenarioId?.trim() || undefined
+    const scenarioDraftId = !scenarioId ? state.scenarioDraftId?.trim() || undefined : undefined
+    const scenarioStep =
+      state.scenarioStep &&
+      SCENARIO_STEPS.includes(state.scenarioStep) &&
+      state.scenarioStep !== 'scripts'
+        ? state.scenarioStep
+        : undefined
+    return {
+      page: 'tests',
+      scenarioView: 'builder',
+      ...(scenarioId ? { scenarioId } : {}),
+      ...(scenarioDraftId ? { scenarioDraftId } : {}),
+      ...(scenarioStep ? { scenarioStep } : {}),
+      ...scope,
+    }
+  }
+  return {
+    page: 'tests',
+    ...scope,
+  }
+}
+
 export function scopeAppViewToWorkspace(view: AppView, scope: AppWorkspaceScope): AppView {
   const next = { ...view }
   delete next.projectId
@@ -800,7 +861,7 @@ export function recoveryViewForUnscopedProjectAsset(asset: UnscopedProjectAsset)
 // the previous project. Keeping those identifiers would make the destination
 // page request an asset that cannot belong to the newly selected project.
 export function resetProjectScopedAssetView(view: AppView, projectId?: string): AppView {
-  if (view.page === 'tests' && view.scenarioView === 'builder') {
+  if (view.page === 'tests' && (view.scenarioView === 'builder' || view.scenarioView === 'inspect')) {
     return { page: 'tests', scenarioView: 'library' }
   }
   if (view.page === 'scripts') {

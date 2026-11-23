@@ -83,8 +83,8 @@
 .new-test-step > .new-test-selected { flex-direction: column; align-items: stretch; margin: 0 18px 18px; }
 .new-test-selected-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .new-test-selected-header > div:first-child { min-width: 0; flex: 1 1 280px; }
-.new-test-selected-header h4 { margin: 0 0 4px; overflow-wrap: anywhere; }
-.new-test-selected-header h4:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.new-test-selected-header h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
+.new-test-selected-header h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .new-test-selected-meta { margin: 0; color: var(--text-secondary); overflow-wrap: break-word; }
 .new-test-selected-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .new-test-selected .new-test-scenario-groups-panel { padding: 0; background: transparent; }
@@ -116,7 +116,7 @@
 .new-test-readiness-summary-actions p { margin: 0; color: var(--text-secondary); }
 
 /* A launch blocker the user can fix here takes them to its field. */
-.new-test-blocker-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.new-test-blocker-link { display: inline-flex; align-items: center; min-height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .new-test-blocker-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .new-test-group-full-runtime {

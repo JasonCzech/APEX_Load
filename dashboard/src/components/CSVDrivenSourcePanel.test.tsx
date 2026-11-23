@@ -99,7 +99,7 @@ describe('CSVDrivenSourcePanel', () => {
     const root = createRoot(container)
     await act(async () => { root.render(<CSVDrivenSourcePanel groupNames={['Checkout']} scenarioDraft={draft} onApply={vi.fn()} />) })
 
-    expect(container.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('VUser Driven')
+    expect(container.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('VUser driven')
     expect(container.textContent).not.toContain('Optional ART columns')
     expect(container.textContent).not.toContain('Minimum VUsers')
     expect(container.textContent).not.toContain('Maximum VUsers')
@@ -255,13 +255,13 @@ describe('CSVDrivenSourcePanel', () => {
     container.remove()
   })
 
-  it('reveals TPS ART and guardrail controls only in Goal Driven mode', async () => {
+  it('reveals TPS ART and guardrail controls only in Goal driven mode', async () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
     await act(async () => { root.render(<CSVDrivenSourcePanel groupNames={['Checkout']} scenarioDraft={draft} onApply={vi.fn()} />) })
 
-    const goal = Array.from(container.querySelectorAll('[role="radio"]')).find(element => element.textContent?.includes('Goal Driven'))
+    const goal = Array.from(container.querySelectorAll('[role="radio"]')).find(element => element.textContent?.includes('Goal driven'))
     await act(async () => { goal?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
@@ -331,6 +331,197 @@ describe('CSVDrivenSourcePanel', () => {
     await act(async () => finish(derived))
     expect(container.textContent).not.toContain('Apply CSV schedule')
     expect(onApply).not.toHaveBeenCalled()
+    await act(async () => root.unmount()); container.remove()
+  })
+
+  it('reports unapplied CSV edits through onDirtyChange until applied', async () => {
+    const container = document.createElement('div'); document.body.appendChild(container)
+    const root = createRoot(container); const onApply = vi.fn(); const onDirtyChange = vi.fn()
+    await act(async () => root.render(<CSVDrivenSourcePanel groupNames={['Checkout']} scenarioDraft={draft} onApply={onApply} onDirtyChange={onDirtyChange} />))
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    const input = container.querySelector('input[type=file]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['elapsed,checkout\n0s,10\n5s,20'], 'schedule.csv')] })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    const click = async (text: string) => act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === text)?.click() })
+    await click('Inspect columns')
+    await click('Analyze schedule')
+    await click('Build exact schedule preview')
+    await click('Apply CSV schedule')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    // Unrelated parent scenarioDraft name edits do not falsely mark CSV panel dirty.
+    await act(async () => root.render(<CSVDrivenSourcePanel groupNames={['Checkout']} scenarioDraft={{ ...draft, name: 'Renamed' }} onApply={onApply} onDirtyChange={onDirtyChange} />))
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    // Post-Apply ART / guardrail edits clear the stale preview and re-dirty the panel.
+    const goalRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(btn => btn.textContent?.includes('Goal driven'))!
+    await act(async () => goalRadio.click())
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    const artInput = container.querySelector<HTMLInputElement>('[aria-label="Estimated peak ART for Checkout"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(artInput, '200')
+      artInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const minInput = container.querySelector<HTMLInputElement>('label:has(span) input[type="number"][min="1"]')!
+    await click('Build exact schedule preview')
+    await click('Apply CSV schedule')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(minInput, '5')
+      minInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).not.toContain('Apply CSV schedule')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    await act(async () => root.unmount()); container.remove()
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('keeps onDirtyChange true when re-uploading and analyzing a replacement CSV with identical columns', async () => {
+    const container = document.createElement('div'); document.body.appendChild(container)
+    const root = createRoot(container); const onApply = vi.fn(); const onDirtyChange = vi.fn()
+    await act(async () => root.render(<CSVDrivenSourcePanel groupNames={['Checkout']} scenarioDraft={draft} onApply={onApply} onDirtyChange={onDirtyChange} />))
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    const button = (label: string) => Array.from(container.querySelectorAll('button')).find(item => item.textContent === label)
+    const click = (label: string) => act(async () => { button(label)?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const named = (label: string) => Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.querySelector('span')?.textContent === label) as HTMLSelectElement
+
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['elapsed,checkout\n0s,10\n5s,20'], 'schedule.csv', { type: 'text/csv', lastModified: 1000 })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    await click('Inspect columns')
+    await act(async () => {
+      setSelect(named('Time column'), 'elapsed')
+      setSelect(named('Time values'), 'relative')
+      Array.from(named('Target columns').options).forEach(option => { option.selected = option.value === 'checkout' })
+      named('Target columns').dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click('Analyze schedule')
+    await act(async () => setSelect(container.querySelector('[aria-label="Map checkout"]') as HTMLSelectElement, 'Checkout'))
+    await click('Build exact schedule preview')
+    await click('Apply CSV schedule')
+    expect(onApply).toHaveBeenCalledTimes(1)
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    apiMock.analyzeCSVDriven.mockReset().mockResolvedValueOnce(inspection).mockResolvedValueOnce(analysis)
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['elapsed,checkout\n0s,40\n5s,80'], 'schedule.csv', { type: 'text/csv', lastModified: 2000 })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    if (button('Inspect columns')) await click('Inspect columns')
+    await click('Analyze schedule')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    await click('Build exact schedule preview')
+    await click('Apply CSV schedule')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await act(async () => root.unmount()); container.remove()
+  })
+
+  it('returns onDirtyChange to false when a picked CSV is cleared via Dropzone Remove', async () => {
+    const container = document.createElement('div'); document.body.appendChild(container)
+    const root = createRoot(container); const onDirtyChange = vi.fn()
+    await act(async () => root.render(<CSVDrivenSourcePanel groupNames={['Checkout']} scenarioDraft={draft} onApply={vi.fn()} onDirtyChange={onDirtyChange} />))
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['elapsed,checkout\n0s,10'], 'schedule.csv', { type: 'text/csv' })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    const remove = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Remove')!
+    await act(async () => { remove.click() })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await act(async () => root.unmount()); container.remove()
+  })
+
+  it('returns onDirtyChange to false when Dropzone Remove restores an existing CSV profile', async () => {
+    const existingProfile = {
+      version: 1,
+      source: { kind: 'file' as const, file: { filename: 'schedule.csv', timestamp_column: 'elapsed', timestamp_mode: 'relative' as const, relative_start_time: '00:00', value_columns: ['checkout'], timezone: 'UTC' } },
+      value_semantics: 'vusers' as const,
+      runtime_target: 'vusers' as const,
+      interpolation: 'step' as const,
+      source_duration: '10s',
+      target_duration: '10s',
+      gap_policy: 'hold' as const,
+      mappings: [{ series_key: 'checkout', series_name: 'checkout', group_name: 'Checkout', peak_target: 10, points: [{ offset_ms: 0, target: 10 }] }],
+      refreshed_at: '2026-08-27T00:00:00Z',
+    }
+    const container = document.createElement('div'); document.body.appendChild(container)
+    const root = createRoot(container); const onDirtyChange = vi.fn()
+    await act(async () => root.render(<CSVDrivenSourcePanel groupNames={['Checkout']} scenarioDraft={draft} existingProfile={existingProfile} onApply={vi.fn()} onDirtyChange={onDirtyChange} />))
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['elapsed,other\n0s,15'], 'replacement.csv', { type: 'text/csv' })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    const remove = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Remove')!
+    await act(async () => { remove.click() })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await act(async () => root.unmount()); container.remove()
+  })
+
+  it('keeps onDirtyChange false on Post-Apply Dropzone Remove and restores Goal-Driven settings on Remove', async () => {
+    const existingProfile = {
+      version: 1,
+      source: { kind: 'file' as const, file: { filename: 'schedule.csv', timestamp_column: 'elapsed', timestamp_mode: 'relative' as const, relative_start_time: '00:00', value_columns: ['checkout'], timezone: 'UTC' } },
+      value_semantics: 'vusers' as const,
+      runtime_target: 'vusers' as const,
+      interpolation: 'step' as const,
+      source_duration: '10s',
+      target_duration: '10s',
+      gap_policy: 'hold' as const,
+      mappings: [{ series_key: 'checkout', series_name: 'checkout', group_name: 'Checkout', peak_target: 10, points: [{ offset_ms: 0, target: 10 }] }],
+      refreshed_at: '2026-08-27T00:00:00Z',
+    }
+    const container = document.createElement('div'); document.body.appendChild(container)
+    const root = createRoot(container); const onApply = vi.fn(); const onDirtyChange = vi.fn()
+    await act(async () => root.render(<CSVDrivenSourcePanel groupNames={['Checkout']} scenarioDraft={draft} existingProfile={existingProfile} onApply={onApply} onDirtyChange={onDirtyChange} />))
+
+    // Case A: Switch to Goal driven, pick replacement file, edit guardrails, then Dropzone Remove -> restores VUser driven & clean state.
+    const goalRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')).find(button => button.textContent?.includes('Goal driven'))!
+    await act(async () => { goalRadio.click() })
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['elapsed,checkout\n0s,15'], 'schedule2.csv', { type: 'text/csv', lastModified: 1500 })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    const removeBtn = () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Remove')!
+    await act(async () => { removeBtn().click() })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    expect(Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')).find(button => button.textContent?.includes('VUser driven'))?.getAttribute('aria-checked')).toBe('true')
+
+    // Case B: Upload, analyze, apply, then click Dropzone Remove -> stays clean (false) until another setting changes.
+    apiMock.analyzeCSVDriven.mockReset().mockResolvedValueOnce(inspection).mockResolvedValueOnce(analysis)
+    const button = (label: string) => Array.from(container.querySelectorAll('button')).find(item => item.textContent === label)
+    const click = (label: string) => act(async () => { button(label)?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const named = (label: string) => Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.querySelector('span')?.textContent === label) as HTMLSelectElement
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['elapsed,checkout\n0s,10\n5s,20'], 'schedule.csv', { type: 'text/csv', lastModified: 2000 })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    await click('Inspect columns')
+    await act(async () => {
+      setSelect(named('Time column'), 'elapsed')
+      setSelect(named('Time values'), 'relative')
+      Array.from(named('Target columns').options).forEach(option => { option.selected = option.value === 'checkout' })
+      named('Target columns').dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click('Analyze schedule')
+    await act(async () => setSelect(container.querySelector('[aria-label="Map checkout"]') as HTMLSelectElement, 'Checkout'))
+    await click('Build exact schedule preview')
+    await click('Apply CSV schedule')
+    expect(onApply).toHaveBeenCalledTimes(1)
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await act(async () => { removeBtn().click() })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await act(async () => { goalRadio.click() })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
     await act(async () => root.unmount()); container.remove()
   })
 

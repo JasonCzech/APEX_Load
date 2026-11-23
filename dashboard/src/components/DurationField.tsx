@@ -7,6 +7,7 @@ const DEFAULT_PRESETS = ['30s', '1m', '5m', '10m', '30m', '1h']
 
 interface DurationFieldProps {
   label?: string
+  ariaLabel?: string
   value: string
   onChange: (value: string) => void
   allowEmpty?: boolean
@@ -35,6 +36,7 @@ const UNIT_LABELS: Record<DurationUnit, string> = {
 
 export default function DurationField({
   label,
+  ariaLabel,
   value,
   onChange,
   allowEmpty = false,
@@ -117,7 +119,7 @@ export default function DurationField({
           placeholder={placeholder}
           disabled={disabled}
           required={required}
-          aria-label={label || 'Duration value'}
+          aria-label={ariaLabel || label || 'Duration value'}
           aria-invalid={Boolean(error)}
           onChange={(event) => {
             emitValue(event.target.value, displayedUnit)
@@ -127,7 +129,7 @@ export default function DurationField({
           className="duration-field-unit"
           value={displayedUnit}
           disabled={disabled}
-          aria-label={label ? `${label} ${unitLabel}` : unitLabel}
+          aria-label={ariaLabel ? `${ariaLabel} ${unitLabel}` : label ? `${label} ${unitLabel}` : unitLabel}
           onChange={(event) => {
             const nextUnit = event.target.value as DurationUnit
             emitValue(displayedValue, nextUnit)
@@ -140,11 +142,12 @@ export default function DurationField({
         </select>
       </div>
       {showPresets && presets.length > 0 && (
-        <div className="duration-field-presets" aria-label={label ? `${label} presets` : 'Duration presets'}>
+        <div className="duration-field-presets" role="group" aria-label={(ariaLabel || label) ? `${ariaLabel || label} presets` : 'Duration presets'}>
           {presets.map((preset) => (
             <button
               key={preset}
               type="button"
+              aria-pressed={value === preset}
               className={`duration-field-preset ${value === preset ? 'active' : ''}`}
               disabled={disabled}
               onClick={() => onChange(preset)}

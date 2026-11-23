@@ -48,7 +48,7 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
   return (
     <div className="goal-settings">
       <div className="goal-settings-header">
-        <h4>{profileManaged ? 'Limits and guardrails' : 'Goal Settings'}</h4>
+        <h4>{profileManaged ? 'Limits and guardrails' : 'Goal settings'}</h4>
         <p>{profileManaged
           ? 'The traffic profile sets the throughput. Set how many VUsers the controller may use and the ceilings it watches.'
           : 'Define the target and guardrails. The script groups below still provide the starting seed load and script mix for the scenario.'}</p>

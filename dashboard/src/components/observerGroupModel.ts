@@ -82,3 +82,86 @@ export function validateGroupExecutionEnvelope({
   }
   return undefined
 }
+
+export type StageTargetEntry = { target_vusers?: number }
+
+export type ObserverRoleClampSnapshot<TStage extends StageTargetEntry = StageTargetEntry> = {
+  clampedVUsers: number
+  clampedStages?: TStage[]
+  previousVUsers: number
+  previousStages?: TStage[]
+}
+
+export function sameStageTargetValues<TStage extends StageTargetEntry>(left?: TStage[], right?: TStage[]): boolean {
+  if (!left || !right) return !left && !right
+  if (left.length !== right.length) return false
+  return left.every((stage, index) => stage.target_vusers === right[index].target_vusers)
+}
+
+export function scaleGroupStagesToPeak<TStage extends StageTargetEntry>(stages: TStage[], nextPeak: number): TStage[] {
+  const currentPeak = stagePeakVUsers(stages)
+  if (currentPeak <= 0 || nextPeak <= 0 || currentPeak === nextPeak) {
+    return stages
+  }
+  return stages.map(stage => {
+    const target = stage.target_vusers
+    if (target === undefined || target <= 0) return stage
+    if (target >= currentPeak) return { ...stage, target_vusers: nextPeak }
+    return {
+      ...stage,
+      target_vusers: Math.max(1, Math.min(nextPeak, Math.round((target * nextPeak) / currentPeak))),
+    }
+  })
+}
+
+export function clampGroupIntoObserverRoleSnapshot<TStage extends StageTargetEntry>(
+  group: { vusers: number; stages?: TStage[] },
+): { patch: { vusers?: number; stages?: TStage[] }; snapshot?: ObserverRoleClampSnapshot<TStage> } {
+  const clampedVUsers = clampVUsersForRole(group.vusers, 'observer', 1)
+  const clampedStages = group.stages?.map(stage => ({
+    ...stage,
+    ...(stage.target_vusers !== undefined
+      ? { target_vusers: clampVUsersForRole(stage.target_vusers, 'observer') }
+      : {}),
+  }))
+  const vusersChanged = clampedVUsers !== group.vusers
+  const stagesChanged = clampedStages !== undefined && !sameStageTargetValues(clampedStages, group.stages)
+  const snapshot = vusersChanged || stagesChanged
+    ? {
+        clampedVUsers,
+        clampedStages: stagesChanged ? clampedStages : group.stages,
+        previousVUsers: group.vusers,
+        previousStages: group.stages,
+      }
+    : undefined
+  return {
+    patch: {
+      ...(vusersChanged ? { vusers: clampedVUsers } : {}),
+      ...(stagesChanged ? { stages: clampedStages } : {}),
+    },
+    snapshot,
+  }
+}
+
+export function restoreObserverRoleSnapshot<TStage extends StageTargetEntry>(
+  group: { vusers: number; stages?: TStage[] },
+  snapshot?: ObserverRoleClampSnapshot<TStage>,
+): { vusers?: number; stages?: TStage[] } {
+  if (!snapshot) return {}
+  if (group.vusers !== snapshot.clampedVUsers || !sameStageTargetValues(group.stages, snapshot.clampedStages)) {
+    return {}
+  }
+  return {
+    vusers: snapshot.previousVUsers,
+    ...(snapshot.previousStages ? { stages: snapshot.previousStages } : {}),
+  }
+}
+
+export function remapIndexMapOnRemove<T>(map: Map<number, T>, removedIndex: number): Map<number, T> {
+  const next = new Map<number, T>()
+  map.forEach((value, index) => {
+    if (index < removedIndex) next.set(index, value)
+    else if (index > removedIndex) next.set(index - 1, value)
+  })
+  return next
+}

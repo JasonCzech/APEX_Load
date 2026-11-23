@@ -82,4 +82,30 @@ describe('NewTestReadiness browser evidence', () => {
       resolveScript(scripts.api)
     })
   })
+
+  it('refetches cached script details inside ScenarioScriptDetailsProvider when group script_version bumps', async () => {
+    const { ScenarioScriptDetailsProvider } = await import('./useScenarioScriptDetails')
+    apiMock.getScript
+      .mockResolvedValueOnce({ script: { name: 'Shop', version: '1', protocol: 'browser', config: { browser: { capture_document_metrics: false } }, actions: [] } })
+      .mockResolvedValueOnce({ script: { name: 'Shop', version: '2', protocol: 'browser', config: { browser: { capture_document_metrics: true } }, actions: [] } })
+
+    await act(async () => {
+      root.render(
+        <ScenarioScriptDetailsProvider>
+          <NewTestReadiness projectId="p" scenario={{ id: 's', updated_at: '', data_pools: [], scripts: [{ order: 0, name: 'Shop', script_id: 'shop', script_version: '1', vusers: 1 }] }} />
+        </ScenarioScriptDetailsProvider>,
+      )
+    })
+    expect(container.textContent).toContain('captures no page timings')
+
+    await act(async () => {
+      root.render(
+        <ScenarioScriptDetailsProvider>
+          <NewTestReadiness projectId="p" scenario={{ id: 's', updated_at: '', data_pools: [], scripts: [{ order: 0, name: 'Shop', script_id: 'shop', script_version: '2', vusers: 1 }] }} />
+        </ScenarioScriptDetailsProvider>,
+      )
+    })
+    expect(apiMock.getScript).toHaveBeenCalledTimes(2)
+    expect(container.textContent).toContain('Page timings and Web Vitals are captured for every browser group.')
+  })
 })

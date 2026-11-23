@@ -189,7 +189,7 @@ export default function TestExecutionScenarioEditor({ open, test, onClose, onSel
   }
 
   if (scriptsLoad.status === 'loading') {
-    return <LoadingState what="scenario editor" />
+    return <LoadingScenarioEditorDialog onClose={onClose} />
   }
 
   if (scriptsLoad.status === 'failed') {
@@ -206,33 +206,54 @@ export default function TestExecutionScenarioEditor({ open, test, onClose, onSel
     )
   }
 
+  const staleValidationNotice = staleValidationMessage ? (
+    <div className="scenario-source-pending scenario-validation-stale-notice" role="status">
+      <span>{staleValidationMessage}</span>
+      <button type="button" className="btn btn-sm btn-secondary" onClick={() => void recheckScenarioValidation()}>Recheck validation</button>
+    </div>
+  ) : undefined
+
   return (
-    <>
-      {staleValidationMessage && (
-        <div className="scenario-source-pending scenario-validation-stale-notice" role="status">
-          <span>{staleValidationMessage}</span>
-          <button type="button" className="btn btn-sm btn-secondary" onClick={() => void recheckScenarioValidation()}>Recheck validation</button>
+    <LazyLoadBoundary dialog title="The scenario editor dialog could not be loaded." onDismiss={onClose}>
+      <Suspense fallback={<LoadingScenarioEditorDialog onClose={onClose} />}>
+        <CreateTestModal
+          mode="revise-queued-run"
+          projectId={owningProjectId}
+          scripts={scriptsLoad.scripts}
+          initialScenario={initialScenario}
+          profileManaged={test.traffic_profile?.runtime_target === 'tps' && Boolean(test.traffic_profile.mappings?.length)}
+          staleValidationNotice={staleValidationNotice}
+          onClose={onClose}
+          onCreated={(createdTest) => {
+            if (createdTest?.id) {
+              onSelectTest(createdTest.id)
+            }
+            onClose()
+          }}
+        />
+      </Suspense>
+    </LazyLoadBoundary>
+  )
+}
+
+function LoadingScenarioEditorDialog({ onClose }: { onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const titleId = useId()
+  useModalDialog({ dialogRef, onClose })
+  return (
+    <DialogLayer>
+      <div className="modal-overlay" {...dialogBackdropProps(onClose)}>
+        <div ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+          <div className="modal-header">
+            <h3 id={titleId}>Create revised queued run</h3>
+            <button className="btn btn-sm btn-ghost" type="button" onClick={onClose}>Close</button>
+          </div>
+          <div className="modal-form">
+            <LoadingState what="scenario editor" />
+          </div>
         </div>
-      )}
-      <LazyLoadBoundary dialog title="The scenario editor dialog could not be loaded." onDismiss={onClose}>
-        <Suspense fallback={<LoadingState what="scenario editor" />}>
-          <CreateTestModal
-            mode="revise-queued-run"
-            projectId={owningProjectId}
-            scripts={scriptsLoad.scripts}
-            initialScenario={initialScenario}
-            profileManaged={test.traffic_profile?.runtime_target === 'tps' && Boolean(test.traffic_profile.mappings?.length)}
-            onClose={onClose}
-            onCreated={(createdTest) => {
-              if (createdTest?.id) {
-                onSelectTest(createdTest.id)
-              }
-              onClose()
-            }}
-          />
-        </Suspense>
-      </LazyLoadBoundary>
-    </>
+      </div>
+    </DialogLayer>
   )
 }
 

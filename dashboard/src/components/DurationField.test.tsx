@@ -215,6 +215,17 @@ describe('DurationField', () => {
     expect(input.getAttribute('aria-invalid')).toBe('true')
     expect(container.textContent).toContain('Enter a positive duration.')
   })
+
+  it('exposes group role, aria-pressed presets, and explicit ariaLabel controls', async () => {
+    await act(async () => root.render(<DurationField compact showPresets ariaLabel="Stage 1 duration" value="5m" onChange={vi.fn()} />))
+    expect(container.querySelector('.duration-field-presets')?.getAttribute('role')).toBe('group')
+    expect(container.querySelector('.duration-field-presets')?.getAttribute('aria-label')).toBe('Stage 1 duration presets')
+    const presetButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.duration-field-preset'))
+    expect(presetButtons.find(button => button.textContent === '5m')?.getAttribute('aria-pressed')).toBe('true')
+    expect(presetButtons.find(button => button.textContent === '10m')?.getAttribute('aria-pressed')).toBe('false')
+    expect(container.querySelector('input[aria-label="Stage 1 duration"]')).not.toBeNull()
+    expect(container.querySelector('select[aria-label="Stage 1 duration Unit"]')).not.toBeNull()
+  })
 })
 
 function setInputValue(input: HTMLInputElement, value: string) {

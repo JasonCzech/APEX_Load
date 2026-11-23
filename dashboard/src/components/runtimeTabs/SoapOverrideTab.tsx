@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { RuntimeSectionHeading } from './RuntimeHeadingContext'
 
 import { type ScenarioRuntimeSettingsDraft } from '../../types'
 import { type SOAPConfig } from '../../types/scripts'
@@ -203,7 +204,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
   return (
     <div className="runtime-soap-overrides" data-testid="runtime-soap-overrides" data-soap-part={part}>
       {part !== 'ws_security' && <>
-      <h5>Envelope</h5>
+      <RuntimeSectionHeading>Envelope</RuntimeSectionHeading>
       <div className="scenario-browser-grid">
         {renderField(VERSION, 'SOAP version', (
           <label>
@@ -247,7 +248,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
       </div>
 
       <div className="sub-header">
-        <h5>Namespaces</h5>
+        <RuntimeSectionHeading>Namespaces</RuntimeSectionHeading>
         <SoapNamespacesBodyModeBadge />
       </div>
       {renderField(NAMESPACES, 'Namespaces', (
@@ -292,7 +293,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
             <div key={`removed-${prefix}`} className="runtime-override-kv-row runtime-override-kv-removed" data-override-path={keyPath(prefix)}>
               <code><s>{prefix}</s></code>
               <span className="form-hint">Removed for this layer</span>
-              <button type="button" className="link-button runtime-override-reset" aria-label={`Reset namespace ${prefix} to inherited`} onClick={() => resetPath(keyPath(prefix))}>
+              <button type="button" className="link-button runtime-override-reset" aria-label={`Reset to inherited (namespace ${prefix})`} onClick={() => resetPath(keyPath(prefix))}>
                 Reset to inherited
               </button>
             </div>
@@ -318,7 +319,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
       </>}
 
       {part !== 'envelope' && <>
-      <h5>WS-Security username token</h5>
+      <RuntimeSectionHeading>WS-Security username token</RuntimeSectionHeading>
       <div className="scenario-browser-grid">
         {renderField(`${TOKEN}.username`, 'WS-Security username', (
           // A masked stored username is sent back unchanged until replaced;
@@ -368,7 +369,7 @@ export default function SoapOverrideTab({ effective, inherited, overridden, over
           These overrides add a WS-Security username token, which needs a username and password. Set them here or in the script, or reset these overrides.
         </p>
       )}
-      <h5>WS-Security timestamp</h5>
+      <RuntimeSectionHeading>WS-Security timestamp</RuntimeSectionHeading>
       <div className="scenario-browser-grid">
         {renderField(TIMESTAMP, 'Send WS-Security timestamp', (
           <TriStateOverrideSelect

@@ -102,7 +102,7 @@ test('nested script editor owns title and help and returns the scenario context'
   await page.getByRole('button', { name: /API Visual Editor/ }).click()
   await expect(page.locator('.main-topbar h1')).not.toHaveText('Scenarios')
   await expect(page.getByRole('link', { name: 'Help for this page', exact: true })).toHaveAttribute('href', /article=authoring/)
-  await page.getByRole('button', { name: 'Back to scenario draft' }).click()
+  await page.getByRole('button', { name: 'Return to scenario builder' }).click()
   const discard = page.getByRole('button', { name: 'Discard changes', exact: true })
   if (await discard.isVisible()) await discard.click()
   await expect(page.getByPlaceholder('Scenario name')).toHaveValue('Retained scenario')
