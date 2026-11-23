@@ -56,44 +56,6 @@ func sanitizedAvailableFor(t *testing.T, store *SQLiteStore, id string) int {
 	return value
 }
 
-// TestSanitizedAvailabilityBackfillDistinguishesRawOnlyRevisions is the property
-// that lets this migration run on every start instead of exactly once.
-//
-// A revision written before the column existed always came from Bruno, which
-// produces two distinct artifacts. A raw-only revision points both columns at
-// the same artifact. If the backfill keyed on "column is 0" alone it would
-// promote raw-only revisions into editor-visible sanitized downloads on the
-// next restart -- silently, and for every such row.
-func TestSanitizedAvailabilityBackfillDistinguishesRawOnlyRevisions(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "backfill.db")
-
-	first, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("create store: %v", err)
-	}
-	seedRevisionPrerequisites(t, first)
-	// Legacy Bruno shape: distinct raw and sanitized artifacts, flag not set.
-	seedRevisionRow(t, first, "legacy-bruno", "artifact-raw", "artifact-sanitized", nil)
-	// Raw-only shape: both columns reference the same artifact.
-	seedRevisionRow(t, first, "raw-only", "artifact-raw", "artifact-raw", nil)
-	if err := first.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-
-	second, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("reopen store: %v", err)
-	}
-	defer second.Close()
-
-	if got := sanitizedAvailableFor(t, second, "legacy-bruno"); got != 1 {
-		t.Fatalf("legacy Bruno revision sanitized_available = %d, want 1 (backfill should have marked it)", got)
-	}
-	if got := sanitizedAvailableFor(t, second, "raw-only"); got != 0 {
-		t.Fatalf("raw-only revision sanitized_available = %d, want 0 — the backfill promoted a raw-only revision", got)
-	}
-}
-
 // TestSanitizedAvailabilityBackfillIsIdempotent runs the migration repeatedly.
 // A raw-only revision must never drift to 1 no matter how many times the process
 // restarts.

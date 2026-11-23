@@ -447,7 +447,7 @@ export default function FleetGeneratorsCard({ canManage = false }: Props) {
                   onChange={e => setDraft(d => (d ? { ...d, target: e.target.value } : d))}
                   placeholder={draft.generator_id.trim() || 'host:port or pod DNS name'}
                 />
-                {draftTargetError && <small id="generator-target-error" className="field-error" role="alert">{draftTargetError}</small>}
+                {draftTargetError && <small id="generator-target-error" className="pp-field-error" role="alert">{draftTargetError}</small>}
                 <small className="pp-muted">Required for pool placement. Blank defaults to the generator ID.</small>
               </label>
               <div className="pp-field-row">

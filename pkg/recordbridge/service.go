@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/recorder"
 )
 
@@ -14,24 +15,25 @@ import (
 // adapters supply project, audit and response policies; the local bridge supplies
 // its paired-session policies. Constructing this view does not start goroutines.
 type Service struct {
-	RetainedReplay      RetainedReplayReader
-	Conversion          ConversionPorts
-	Library             *MemoryScriptLibrary
-	Recording           *BrowserRecordingManager
-	Replay              *BrowserReplayManager
-	Recorder            *recorder.Recorder
-	Install             *InstallState
-	Device              *DeviceCapture
-	Retention           time.Duration
-	Availability        func() BrowserRecordingAvailability
-	AuthorizedProject   func(*http.Request, string) string
-	CanExportRaw        func(*http.Request, string) bool
-	Audit               func(*http.Request, string, string, string, string, string, map[string]any)
-	WriteError          func(http.ResponseWriter, int, string)
-	DecodeJSON          func(http.ResponseWriter, *http.Request, any) bool
-	DecodeOptionalJSON  func(http.ResponseWriter, *http.Request, any) bool
-	LogServerError      func(http.ResponseWriter, int, error, ...any) string
-	ExtendWriteDeadline func(http.ResponseWriter)
+	RetainedReplay        RetainedReplayReader
+	Conversion            ConversionPorts
+	Library               *MemoryScriptLibrary
+	Recording             *BrowserRecordingManager
+	Replay                *BrowserReplayManager
+	Recorder              *recorder.Recorder
+	Install               *InstallState
+	Device                *DeviceCapture
+	Retention             time.Duration
+	Availability          func() BrowserRecordingAvailability
+	AuthorizedProject     func(*http.Request, string) string
+	CanExportRaw          func(*http.Request, string) bool
+	Audit                 func(*http.Request, string, string, string, string, string, map[string]any)
+	RecordReplayRedaction func(sessionID string, secrets []string, scripts ...*dsl.Script)
+	WriteError            func(http.ResponseWriter, int, string)
+	DecodeJSON            func(http.ResponseWriter, *http.Request, any) bool
+	DecodeOptionalJSON    func(http.ResponseWriter, *http.Request, any) bool
+	LogServerError        func(http.ResponseWriter, int, error, ...any) string
+	ExtendWriteDeadline   func(http.ResponseWriter)
 }
 
 func (s *Service) availability() BrowserRecordingAvailability {
@@ -52,6 +54,11 @@ func (s *Service) canExportRaw(r *http.Request, project string) bool {
 func (s *Service) audit(r *http.Request, action, outcome, kind, id, project string, metadata map[string]any) {
 	if s.Audit != nil {
 		s.Audit(r, action, outcome, kind, id, project, metadata)
+	}
+}
+func (s *Service) recordReplayRedaction(sessionID string, secrets []string, scripts ...*dsl.Script) {
+	if s.RecordReplayRedaction != nil {
+		s.RecordReplayRedaction(sessionID, secrets, scripts...)
 	}
 }
 func (s *Service) retention() time.Duration { return s.Retention }

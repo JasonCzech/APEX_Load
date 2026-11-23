@@ -2668,7 +2668,12 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 		archiveScripts = append(archiveScripts, group.ScriptID)
 	}
 	archiveScripts = append(archiveScripts, storage.ExecutionSourceScriptIDs(test.MaterializationKey)...)
-	if err := tr.checkArchivedExecution(test.ScenarioID, archiveScripts); err != nil {
+	// Only a scenario the run chose stops it when archived.
+	archiveScenario := ""
+	if storage.ScenarioChosenByRun(test.ScenarioID, test.ScenarioAutoAssigned) {
+		archiveScenario = test.ScenarioID
+	}
+	if err := tr.checkArchivedExecution(archiveScenario, archiveScripts); err != nil {
 		return nil, err
 	}
 	if err := tr.projectDeletionErrorLocked(test.ProjectID); err != nil {

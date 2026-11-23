@@ -52,21 +52,3 @@ func TestPostgresRewrittenSchemaIsWellFormed(t *testing.T) {
 		}
 	}
 }
-
-// TestPostgresRewrittenColumnMigrationsAreWellFormed applies the same guard to
-// the additive ALTER TABLE path, which upgrades run but fresh installs do not.
-func TestPostgresRewrittenColumnMigrationsAreWellFormed(t *testing.T) {
-	for _, migration := range schemaColumnMigrations() {
-		rewritten := rewriteSQL(migration.query, storeDialectPostgres)
-		compact := strings.Join(strings.Fields(rewritten), " ")
-		if strings.Contains(rewritten, "REFERENCES") || strings.Contains(rewritten, "FOREIGN KEY") || strings.Contains(rewritten, "ON DELETE") {
-			t.Errorf("%s: a foreign key survived the Postgres rewrite: %s", migration.name, compact)
-		}
-		if regexp.MustCompile(`(?i)\b(?:DATETIME|BLOB)\b`).MatchString(rewritten) {
-			t.Errorf("%s: SQLite-only type survived the Postgres rewrite: %s", migration.name, compact)
-		}
-		if strings.Count(rewritten, "(") != strings.Count(rewritten, ")") {
-			t.Errorf("%s: unbalanced parentheses: %s", migration.name, compact)
-		}
-	}
-}

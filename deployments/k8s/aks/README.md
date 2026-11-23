@@ -98,7 +98,13 @@ nothing in APEX Load assumes a single installation.
 
 ### 2. Migrate the database
 
-* **On-prem PostgreSQL → Azure PostgreSQL** (typical enterprise setup):
+* **On-prem PostgreSQL → Azure PostgreSQL** (typical enterprise setup). The
+  on-prem database must already be at this release's baseline schema (a
+  database this release created): a database an earlier build created is not
+  upgraded, and the AKS controller refuses a restore of it at startup without
+  changing it (see
+  [Upgrade And Migration Policy](../../../docs/ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy)).
+  Run the same build on both sides.
   ```bash
   pg_dump --no-owner --no-privileges -Fc "$ONPREM_DSN" -f apexload.dump
   pg_restore --no-owner --no-privileges -d "$(terraform output -raw apexload_database_url)" apexload.dump
@@ -108,7 +114,7 @@ nothing in APEX Load assumes a single installation.
   `sslmode=require` (already in the DSN output).
 * **On-prem SQLite → Azure PostgreSQL**: there is no automated converter.
   Recommended: start the AKS controller against the empty PostgreSQL database
-  (schema migrates automatically on first boot) and move scripts across via
+  (it builds the schema on first boot) and move scripts across via
   the API (`GET /api/v1/scripts/{id}/download` → `POST /api/v1/scripts`) or
   the GitHub integration (push from on-prem, import on AKS). Historical run
   rows can stay on the on-prem instance until its retention window lapses.

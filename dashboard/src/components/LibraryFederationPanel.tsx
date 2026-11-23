@@ -20,6 +20,7 @@ type LibraryFederationPanelProps = {
   applicationName?: string
   releaseId?: string
   releaseName?: string
+  canEdit?: boolean
 }
 
 type RemoteDraft = {
@@ -105,7 +106,8 @@ const EMPTY_PROJECTS: NonNullable<LibraryFederationPanelProps['projects']> = []
 const EMPTY_APPLICATIONS: NonNullable<LibraryFederationPanelProps['applications']> = []
 const EMPTY_RELEASES: NonNullable<LibraryFederationPanelProps['releases']> = []
 
-export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, applications = EMPTY_APPLICATIONS, releases = EMPTY_RELEASES, projectId, applicationId, applicationName, releaseId, releaseName }: LibraryFederationPanelProps) {
+export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, applications = EMPTY_APPLICATIONS, releases = EMPTY_RELEASES, projectId, applicationId, applicationName, releaseId, releaseName, canEdit = true }: LibraryFederationPanelProps) {
+  const readOnly = !canEdit
   const libraryApi = useLibraryApi()
   const { runGuarded } = useNavigationGuardRunner()
   const [remotes, setRemotes] = useState<LibraryRemote[]>([])
@@ -140,7 +142,7 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
   useEffect(() => {
     discoveryGeneration.current += 1
     setDiscovered(null); setDiscoverError('')
-  }, [selectedRemoteId, draft.base_url, draft.auth_method, draft.credential_ref, draft.api_key])
+  }, [selectedRemoteId, draft.base_url, draft.auth_method, draft.credential_ref, draft.api_key, readOnly])
   useEffect(() => {
     let active = true
     setMappingApplications(applications.filter(item => item.project_id === draft.local_project_id))
@@ -155,7 +157,7 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
   }, [releases, draft.local_application_id, listReleases])
   async function discoverMappings() {
     const remoteId = selectedRemoteId
-    if (!remoteId || discoverBusy) return
+    if (readOnly || !remoteId || discoverBusy) return
     const generation = discoveryGeneration.current
     setDiscoverBusy(true); setDiscoverError('')
     try {
@@ -281,6 +283,7 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
   }, [applicationId, contextKey, projectId, releaseId, replaceDraft, selectedRemote])
 
   async function saveRemote(): Promise<boolean> {
+    if (readOnly) return false
     const pendingDraft = draftRef.current
     const pendingRemoteId = selectedRemoteIdRef.current
     const pendingRemote = remotesRef.current.find(remote => remote.id === pendingRemoteId)
@@ -353,6 +356,7 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
   }
 
   async function probeRemote(remoteId: string) {
+    if (readOnly) return
     setActionMessage('')
     setActionError('')
     setActionLoading(true)
@@ -370,6 +374,7 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
   }
 
   async function deleteRemote(remote: LibraryRemote) {
+    if (readOnly) return
     if (!(await confirmAction(`Delete remote workspace "${remote.name}"? Sync links for this host will also be removed.`, { title: 'Delete remote workspace', confirmLabel: 'Delete', destructive: true }))) return
     setActionMessage('')
     setActionError('')
@@ -401,6 +406,7 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
   }
 
   function applyNewRemote() {
+    if (readOnly) return
     selectedRemoteIdRef.current = ''
     setSelectedRemoteId('')
     replaceDraft(remoteToDraft(undefined, projectId, applicationId, releaseId))
@@ -429,11 +435,11 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
   const navigationGuard = useMemo<NavigationGuard>(() => ({
     id: `library-federation-draft-${projectId || 'unscoped'}`,
     label: 'Remote workspace mapping and credential draft',
-    isDirty: () => draftDirtyRef.current,
+    isDirty: () => !readOnly && draftDirtyRef.current,
     save: () => saveRemoteRef.current(),
     discard: () => discardDraftRef.current(),
-  }), [projectId])
-  useNavigationGuard(navigationGuard, draftDirty)
+  }), [projectId, readOnly])
+  useNavigationGuard(navigationGuard, !readOnly && draftDirty)
 
   const canSave = Boolean(draft.name.trim() && draft.base_url.trim() && draft.local_project_id.trim() && draft.default_project_id.trim())
 
@@ -446,9 +452,10 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
         </div>
         <strong>{remotes.length}</strong>
       </div>
+      {readOnly && <p className="setting-desc">System administrator permission is required to add, edit, probe, or remove remote workspaces.</p>}
 
       <div className="settings-inline-actions">
-        <button className="btn btn-secondary" type="button" onClick={() => runGuarded(applyNewRemote)} disabled={loading}>
+        <button className="btn btn-secondary" type="button" onClick={() => runGuarded(applyNewRemote)} disabled={loading || readOnly}>
           New Remote
         </button>
         <button className="btn btn-secondary" type="button" onClick={requestRefresh} disabled={loading}>
@@ -456,7 +463,7 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
         </button>
         {selectedRemote && (
           <>
-            <button className="btn btn-secondary" type="button" onClick={() => runGuarded(() => { void probeRemote(selectedRemote.id) })} disabled={loading}>
+            <button className="btn btn-secondary" type="button" onClick={() => runGuarded(() => { void probeRemote(selectedRemote.id) })} disabled={loading || readOnly}>
               Probe Remote
             </button>
             <button
@@ -466,7 +473,7 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
                 const currentRemote = remotesRef.current.find(remote => remote.id === selectedRemote.id)
                 if (currentRemote) void deleteRemote(currentRemote)
               })}
-              disabled={loading}
+              disabled={loading || readOnly}
               style={{ color: 'var(--danger-text)' }}
             >
               Delete
@@ -505,9 +512,9 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
       )}
 
       <div className="settings-subsection">
-        <button className="btn btn-secondary" type="button" disabled={loading || draftDirty || !selectedRemoteId || discoverBusy} onClick={() => void discoverMappings()}>{discoverBusy ? 'Discovering workspaces…' : 'Discover remote workspaces'}</button>
+        <button className="btn btn-secondary" type="button" disabled={loading || readOnly || draftDirty || !selectedRemoteId || discoverBusy} onClick={() => void discoverMappings()}>{discoverBusy ? 'Discovering workspaces…' : 'Discover remote workspaces'}</button>
         <p>Discover authorized projects, including empty workspaces. Choose a remote project to load its applications, then an application to load its releases. Save and probe the connection first.</p>
-        {discoverError && <p role="alert">{discoverError}</p>}
+        {discoverError && <p className="settings-error-inline" role="alert">{discoverError}</p>}
         {discovered?.remoteId === selectedRemoteId && <p role="status">{discovered.items.length} remote projects available.</p>}
         <datalist id={`${hintsId}-project`}>{(discovered?.remoteId === selectedRemoteId ? discovered.items : []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</datalist>
         <datalist id={`${hintsId}-application`}>{remoteApplications.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</datalist>
@@ -517,61 +524,61 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
       <div className="project-redaction-rule-grid">
         <label className="project-redaction-rule-field">
           <span>Remote Name</span>
-          <input className="settings-input" value={draft.name} onChange={event => editDraft(prev => ({ ...prev, name: event.target.value }))} placeholder="Team AKS" disabled={loading} />
+          <input className="settings-input" value={draft.name} onChange={event => editDraft(prev => ({ ...prev, name: event.target.value }))} placeholder="Team AKS" disabled={loading || readOnly} />
         </label>
         <label className="project-redaction-rule-field">
           <span>Base URL</span>
-          <input className="settings-input" value={draft.base_url} onChange={event => editDraft(prev => ({ ...prev, base_url: event.target.value }))} placeholder="https://apexload.example.com" disabled={loading} />
+          <input className="settings-input" type="url" value={draft.base_url} onChange={event => editDraft(prev => ({ ...prev, base_url: event.target.value }))} placeholder="https://apexload.example.com" disabled={loading || readOnly} />
         </label>
         <label className="project-redaction-rule-field">
           <span>Local Project</span>
-          <select className="settings-input" value={draft.local_project_id} onChange={event => editDraft(prev => ({ ...prev, local_project_id: event.target.value, default_project_id: prev.project_mappings[event.target.value] || '', local_application_id: '', remote_application_id: '', local_release_id: '', remote_release_id: '' }))} disabled={loading}><option value="">Select project</option>{projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{draft.local_project_id && !projects.some(item => item.id === draft.local_project_id) && <option value={draft.local_project_id}>Unavailable project ({draft.local_project_id})</option>}</select>
+          <select className="settings-select" value={draft.local_project_id} onChange={event => editDraft(prev => ({ ...prev, local_project_id: event.target.value, default_project_id: prev.project_mappings[event.target.value] || '', local_application_id: '', remote_application_id: '', local_release_id: '', remote_release_id: '' }))} disabled={loading || readOnly}><option value="">Select project</option>{projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{draft.local_project_id && !projects.some(item => item.id === draft.local_project_id) && <option value={draft.local_project_id}>Unavailable project ({draft.local_project_id})</option>}</select>
         </label>
         <label className="project-redaction-rule-field">
           <span>Remote Project</span>
-          <input className="settings-input" list={`${hintsId}-project`} value={draft.default_project_id} onChange={event => editDraft(prev => ({ ...prev, default_project_id: event.target.value, remote_application_id: '', remote_release_id: '' }))} placeholder="remote-project-id" disabled={loading} />
+          <input className="settings-input" list={`${hintsId}-project`} value={draft.default_project_id} onChange={event => editDraft(prev => ({ ...prev, default_project_id: event.target.value, remote_application_id: '', remote_release_id: '' }))} placeholder="remote-project-id" disabled={loading || readOnly} />
         </label>
         <label className="project-redaction-rule-field">
           <span>Local Application{applicationName ? ` (${applicationName})` : ''}</span>
-          <select className="settings-input" value={draft.local_application_id} onChange={event => editDraft(prev => ({ ...prev, local_application_id: event.target.value, remote_application_id: prev.application_mappings[event.target.value.trim()] || '', local_release_id: '', remote_release_id: '' }))} disabled={loading}><option value="">Select application</option>{mappingApplications.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{draft.local_application_id && !mappingApplications.some(item => item.id === draft.local_application_id) && <option value={draft.local_application_id}>Unavailable application ({draft.local_application_id})</option>}</select>
+          <select className="settings-select" value={draft.local_application_id} onChange={event => editDraft(prev => ({ ...prev, local_application_id: event.target.value, remote_application_id: prev.application_mappings[event.target.value.trim()] || '', local_release_id: '', remote_release_id: '' }))} disabled={loading || readOnly}><option value="">Select application</option>{mappingApplications.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{draft.local_application_id && !mappingApplications.some(item => item.id === draft.local_application_id) && <option value={draft.local_application_id}>Unavailable application ({draft.local_application_id})</option>}</select>
         </label>
         <label className="project-redaction-rule-field">
           <span>Remote Application</span>
-          <input className="settings-input" list={`${hintsId}-application`} value={draft.remote_application_id} onChange={event => editDraft(prev => ({ ...prev, remote_application_id: event.target.value, remote_release_id: '' }))} placeholder="remote-application-id" disabled={loading} />
+          <input className="settings-input" list={`${hintsId}-application`} value={draft.remote_application_id} onChange={event => editDraft(prev => ({ ...prev, remote_application_id: event.target.value, remote_release_id: '' }))} placeholder="remote-application-id" disabled={loading || readOnly} />
         </label>
         <label className="project-redaction-rule-field">
           <span>Local Release{releaseName ? ` (${releaseName})` : ''}</span>
-          <select className="settings-input" value={draft.local_release_id} onChange={event => editDraft(prev => ({ ...prev, local_release_id: event.target.value, remote_release_id: prev.release_mappings[event.target.value.trim()] || '' }))} disabled={loading}><option value="">Select release</option>{mappingReleases.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{draft.local_release_id && !mappingReleases.some(item => item.id === draft.local_release_id) && <option value={draft.local_release_id}>Unavailable release ({draft.local_release_id})</option>}</select>
+          <select className="settings-select" value={draft.local_release_id} onChange={event => editDraft(prev => ({ ...prev, local_release_id: event.target.value, remote_release_id: prev.release_mappings[event.target.value.trim()] || '' }))} disabled={loading || readOnly}><option value="">Select release</option>{mappingReleases.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{draft.local_release_id && !mappingReleases.some(item => item.id === draft.local_release_id) && <option value={draft.local_release_id}>Unavailable release ({draft.local_release_id})</option>}</select>
         </label>
         <label className="project-redaction-rule-field">
           <span>Remote Release</span>
-          <input className="settings-input" list={`${hintsId}-release`} value={draft.remote_release_id} onChange={event => editDraft(prev => ({ ...prev, remote_release_id: event.target.value }))} placeholder="remote-release-id" disabled={loading} />
+          <input className="settings-input" list={`${hintsId}-release`} value={draft.remote_release_id} onChange={event => editDraft(prev => ({ ...prev, remote_release_id: event.target.value }))} placeholder="remote-release-id" disabled={loading || readOnly} />
         </label>
         <label className="project-redaction-rule-field">
           <span>Auth Method</span>
-          <select className="settings-select" value={draft.auth_method} onChange={event => editDraft(prev => ({ ...prev, auth_method: event.target.value }))} disabled={loading}>
+          <select className="settings-select" value={draft.auth_method} onChange={event => editDraft(prev => ({ ...prev, auth_method: event.target.value }))} disabled={loading || readOnly}>
             <option value="service_account">Service account</option>
             <option value="none">None</option>
           </select>
         </label>
         <label className="project-redaction-rule-field">
           <span>Credential Ref</span>
-          <input className="settings-input" value={draft.credential_ref} onChange={event => editDraft(prev => ({ ...prev, credential_ref: event.target.value }))} placeholder="env:APEXLOAD_LIBRARY_REMOTE_TOKEN" disabled={loading} />
+          <input className="settings-input" value={draft.credential_ref} onChange={event => editDraft(prev => ({ ...prev, credential_ref: event.target.value }))} placeholder="env:APEXLOAD_LIBRARY_REMOTE_TOKEN" disabled={loading || readOnly} />
         </label>
         <label className="project-redaction-rule-field">
           <span>{selectedRemoteId ? 'Rotate API key' : 'API key'}</span>
-          <input className="settings-input" type="password" value={draft.api_key} onChange={event => editDraft(prev => ({ ...prev, api_key: event.target.value }))} placeholder="Paste once; never returned" disabled={loading} />
+          <input className="settings-input" type="password" autoComplete="new-password" value={draft.api_key} onChange={event => editDraft(prev => ({ ...prev, api_key: event.target.value }))} placeholder="Paste once; never returned" disabled={loading || readOnly} />
         </label>
       </div>
 
       <div className="settings-inline-actions">
-        <button className="btn btn-primary" type="button" onClick={() => void saveRemote()} disabled={!canSave || loading}>
+        <button className="btn btn-primary" type="button" onClick={() => void saveRemote()} disabled={!canSave || loading || readOnly}>
           {selectedRemote ? 'Save Remote' : 'Add Remote'}
         </button>
       </div>
 
-      {actionMessage && <p className="settings-notice">{actionMessage}</p>}
-      {actionError && <p className="settings-error-inline">{actionError}</p>}
+      {actionMessage && <p className="settings-notice" role="status">{actionMessage}</p>}
+      {actionError && <p className="settings-error-inline" role="alert">{actionError}</p>}
     </div>
   )
 }

@@ -186,6 +186,8 @@ func (s *Server) handleCreateScenarioDraft(w http.ResponseWriter, r *http.Reques
 	if err := store.CreateScenarioDraft(draft); errors.Is(err, storage.ErrScenarioDraftProjectNotFound) {
 		writeError(w, http.StatusNotFound, "project not found")
 		return
+	} else if writeScenarioDeletedConflict(w, err) {
+		return
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save the scenario draft: "+err.Error())
 		return
@@ -215,6 +217,9 @@ func (s *Server) handleUpdateScenarioDraft(w http.ResponseWriter, r *http.Reques
 	}
 	draft.ID = r.PathValue("draftID")
 	updated, err := store.UpdateScenarioDraftIfRevision(draft, req.Revision)
+	if writeScenarioDeletedConflict(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save the scenario draft: "+err.Error())
 		return

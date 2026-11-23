@@ -865,12 +865,32 @@ func (s *SQLiteStore) hasInvalidScriptRecordingSidecars() (bool, error) {
 	}
 }
 
+// scriptRecordingsConverged reports whether no recording needs a binding,
+// projection, sidecar or status repair.
+func (s *SQLiteStore) scriptRecordingsConverged() (bool, error) {
+	for _, stale := range []func() (bool, error){
+		s.hasInvalidScriptRecordingBindings, s.hasStaleScriptRecordingObservationProjection,
+		s.hasInvalidScriptRecordingSidecars, s.hasStaleScriptRecordingCorrelationStatusMetadata,
+	} {
+		found, err := stale()
+		if err != nil || found {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // RepairLegacyScriptRecordings performs the CAS-safe recording repairs needed
 // both during store initialization and whenever an HA replica acquires
 // execution leadership. Re-running it on takeover closes the rolling-upgrade
 // window where an older controller can insert a legacy row after the standby's
 // store was initialized but before that standby becomes active.
 func (s *SQLiteStore) RepairLegacyScriptRecordings() error {
+	// Nothing to repair is the state every pass converges to; checking it
+	// first keeps a start from writing (a read-only database still opens).
+	if converged, err := s.scriptRecordingsConverged(); err != nil || converged {
+		return err
+	}
 	for pass := 0; pass < legacyScriptRecordingRepairConvergencePasses; pass++ {
 		if err := s.purgeInvalidScriptRecordings(); err != nil {
 			return err

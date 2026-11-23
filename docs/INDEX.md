@@ -44,6 +44,7 @@ kept for planning or audit context only.
 | [deployments/azure/appservice/README.md](../deployments/azure/appservice/README.md) | Azure App Service `launcher.js` supervisor, single-port constraints, and static/reverse generator topology |
 | [deployments/docker/README.md](../deployments/docker/README.md) | Local multi-service Docker Compose stack (`controller`, `generator`, `prometheus`, optional `java-vuser`) |
 | [AUTH_RBAC_OPERATIONS_RUNBOOK.md](AUTH_RBAC_OPERATIONS_RUNBOOK.md) | Auth/RBAC operations, production break-glass recovery, service accounts, and audit evidence |
+| [ENTRA_SIGN_IN_SPEC.md](ENTRA_SIGN_IN_SPEC.md) | Microsoft Entra sign-in, directory grants, session revocation, and optional Graph synchronization |
 | [CICD_INTEGRATION.md](CICD_INTEGRATION.md) | CI/CD performance gates, GitHub Enterprise integration, and pipeline examples (see also [.github/actions/apexload-run/README.md](../.github/actions/apexload-run/README.md)) |
 | [GITHUB_ACTIONS_RELEASE_AND_DEPLOYMENT.md](GITHUB_ACTIONS_RELEASE_AND_DEPLOYMENT.md) | 12-workflow CI/release inventory, 6-lane image promotion, protected deployments, and rollback operations |
 | [CLUSTERS_AND_CLOUD.md](CLUSTERS_AND_CLOUD.md) | Registered Kubernetes connections, 6-rule restart controls, and Azure/AWS PaaS compute |

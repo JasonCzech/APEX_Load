@@ -92,11 +92,15 @@ func (s *SQLiteStore) GetReusableBlock(id string) (*ReusableBlock, error) {
 }
 
 func (s *SQLiteStore) ListReusableBlocks(projectID string) ([]*ReusableBlock, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := reusableBlockSelect
 	args := []any{}
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY created_at DESC`
 	rows, err := s.db.Query(query, args...)

@@ -15,7 +15,10 @@ interface Props {
   resourceId?: string
   projects: Project[]
   defaultProjectId?: string
+  onProjectChange?: (projectId: string) => void
   prometheusConfigured: boolean
+  canEdit?: boolean
+  canAdoptMonitorSource?: boolean
 }
 
 type PanelMode = 'list' | 'review'
@@ -25,7 +28,7 @@ type PanelMode = 'list' | 'review'
 // required variables, and manage the imported dashboards. It lives next to the
 // Prometheus datasource it depends on — not in the script-import wizard, which produces
 // a very different artifact.
-export default function ImportedDashboardsPanel({ projects, defaultProjectId, prometheusConfigured, resourceId = '' }: Props) {
+export default function ImportedDashboardsPanel({ projects, defaultProjectId, onProjectChange, prometheusConfigured, resourceId = '', canEdit = true, canAdoptMonitorSource = canEdit }: Props) {
   const { listImportedDashboards, importGrafanaDashboard, importGrafanaDashboardByUID, commitGrafanaDashboardImport, previewGrafanaDashboardImport, resolveGrafanaImportLabelValues, getImportedDashboardPanels, deleteImportedDashboard, patchImportedDashboard } = useSystemApi()
   const { runGuarded } = useNavigationGuardRunner()
 
@@ -42,6 +45,7 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
   // by the dropzone, so the zone reports it from here rather than from a file.
   const [parsingFile, setParsingFile] = useState('')
 	const [mutatingDashboardId, setMutatingDashboardId] = useState('')
+	const [testingDashboardId, setTestingDashboardId] = useState('')
   const [error, setError] = useState('')
 	const [notice, setNotice] = useState('')
 	const [preview, setPreview] = useState<ImportedDashboardGraphsResponse | null>(null)
@@ -50,9 +54,19 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
 	const [testedResult, setTestedResult] = useState<ImportedDashboardGraphsResponse | null>(null)
 	const [grafanaUID, setGrafanaUID] = useState('')
 	const [previewTestId, setPreviewTestId] = useState('')
+	const [testingPromptId, setTestingPromptId] = useState<string | null>(null)
+	const [testRunIdInput, setTestRunIdInput] = useState('')
+	const [editingBindingsId, setEditingBindingsId] = useState<string | null>(null)
+	const [bindingsDraft, setBindingsDraft] = useState<Record<string, string>>({})
 	const operationInFlight = useRef(false)
 	const refreshGeneration = useRef(0)
 	const previousDefaultProjectId = useRef(defaultProjectId)
+	const editingBindingsIdRef = useRef(editingBindingsId)
+	editingBindingsIdRef.current = editingBindingsId
+	const testingPromptIdRef = useRef(testingPromptId)
+	testingPromptIdRef.current = testingPromptId
+	const testedDashboardIdRef = useRef(testedDashboardId)
+	testedDashboardIdRef.current = testedDashboardId
 	const scopeRef = useRef({ projectId, generation: 0 })
 	if (scopeRef.current.projectId !== projectId) {
 		scopeRef.current = { projectId, generation: scopeRef.current.generation + 1 }
@@ -60,7 +74,7 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
 	const isCurrentScope = useCallback((scope: { projectId: string; generation: number }) => (
 		scopeRef.current.projectId === scope.projectId && scopeRef.current.generation === scope.generation
 	), [])
-	const controlsBusy = busy || mutatingDashboardId !== ''
+	const controlsBusy = busy || mutatingDashboardId !== '' || testingDashboardId !== ''
 	const discardReview = useCallback(() => {
 		setMode('list')
 		setReview(null)
@@ -116,9 +130,14 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
 		setPreviewTestId('')
 		setTestedDashboardId('')
 		setTestedResult(null)
+		setTestingPromptId(null)
+		setTestRunIdInput('')
+		setEditingBindingsId(null)
+		setBindingsDraft({})
 		setBusy(false)
 		setParsingFile('')
 		setMutatingDashboardId('')
+		setTestingDashboardId('')
 		setError('')
 		setNotice('')
 	}, [projectId])
@@ -154,41 +173,49 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
 		return () => { cancelled = true; window.clearTimeout(timer) }
 	}, [activeReview, bindingValues, previewGrafanaDashboardImport, previewTestId, projectId, prometheusConfigured, requiredBindings, reviewNeedsTestId])
 
-	const handleFile = useCallback(async (file: File | null) => {
-		if (!file) return
-		if (operationInFlight.current) return
+	const handleFile = useCallback((file: File | null) => {
+		if (!canEdit || !file || operationInFlight.current) return
     if (!projectId) {
       setError('Select a project before importing a dashboard.')
       return
     }
-		operationInFlight.current = true
-		const scope = { ...scopeRef.current }
-		refreshGeneration.current += 1
-		setBusy(true)
-		setParsingFile(file.name)
-    setError('')
-    setNotice('')
-    try {
-      const content = await file.text()
-		if (!isCurrentScope(scope)) return
-      const result = await importGrafanaDashboard({ project_id: scope.projectId, name: file.name.replace(/\.json$/i, ''), content })
-		if (!isCurrentScope(scope)) return
-      setReview(result)
-		setReviewProjectId(scope.projectId)
-      setBindingValues({})
-      setBindingOptions({})
-		setPreviewTestId('')
-      setMode('review')
-    } catch (err) {
-		if (isCurrentScope(scope)) setError(getErrorMessage(err, 'Failed to parse the dashboard JSON.'))
-		} finally {
-			if (isCurrentScope(scope)) {
-				operationInFlight.current = false
-				setBusy(false)
-				setParsingFile('')
-			}
-    }
-	}, [importGrafanaDashboard, isCurrentScope, projectId])
+		runGuarded(() => {
+			if (!canEdit || operationInFlight.current) return
+			operationInFlight.current = true
+			const scope = { ...scopeRef.current }
+			refreshGeneration.current += 1
+			setBusy(true)
+			setParsingFile(file.name)
+			setError('')
+			setNotice('')
+			void (async () => {
+				try {
+					const content = await file.text()
+					if (!isCurrentScope(scope)) return
+					const result = await importGrafanaDashboard({ project_id: scope.projectId, name: file.name.replace(/\.json$/i, ''), content })
+					if (!isCurrentScope(scope)) return
+					setEditingBindingsId(null)
+					setBindingsDraft({})
+					setTestingPromptId(null)
+					setTestRunIdInput('')
+					setReview(result)
+					setReviewProjectId(scope.projectId)
+					setBindingValues({})
+					setBindingOptions({})
+					setPreviewTestId('')
+					setMode('review')
+				} catch (err) {
+					if (isCurrentScope(scope)) setError(getErrorMessage(err, 'Failed to parse the dashboard JSON.'))
+				} finally {
+					if (isCurrentScope(scope)) {
+						operationInFlight.current = false
+						setBusy(false)
+						setParsingFile('')
+					}
+				}
+			})()
+		})
+	}, [canEdit, importGrafanaDashboard, isCurrentScope, projectId, runGuarded])
 
   const handleLoadBindingOptions = useCallback(async (name: string) => {
 		const scopedReview = activeReview
@@ -206,25 +233,35 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
     }
 	}, [activeReview, bindingValues, isCurrentScope, loadingBinding, previewTestId, resolveGrafanaImportLabelValues])
 
-	const handleLiveUID = useCallback(async () => {
-		if (!projectId || !grafanaUID.trim() || operationInFlight.current) return
-		operationInFlight.current = true
-		const scope = { ...scopeRef.current }
-		setBusy(true); setError('')
-		try {
-			const result = await importGrafanaDashboardByUID({ project_id: scope.projectId, uid: grafanaUID.trim() })
-			if (!isCurrentScope(scope)) return
-			setReview(result); setReviewProjectId(scope.projectId); setBindingValues({}); setBindingOptions({}); setPreviewTestId(''); setMode('review')
-		} catch (err) { if (isCurrentScope(scope)) setError(getErrorMessage(err, 'Failed to fetch Grafana dashboard.')) }
-		finally {
-			if (isCurrentScope(scope)) {
-				operationInFlight.current = false
-				setBusy(false)
-			}
-		}
-	}, [grafanaUID, importGrafanaDashboardByUID, isCurrentScope, projectId])
+	const handleLiveUID = useCallback(() => {
+		if (!canEdit || !projectId || !grafanaUID.trim() || operationInFlight.current) return
+		runGuarded(() => {
+			if (!canEdit || !projectId || !grafanaUID.trim() || operationInFlight.current) return
+			operationInFlight.current = true
+			const scope = { ...scopeRef.current }
+			setBusy(true); setError(''); setNotice('')
+			void (async () => {
+				try {
+					const result = await importGrafanaDashboardByUID({ project_id: scope.projectId, uid: grafanaUID.trim() })
+					if (!isCurrentScope(scope)) return
+					setEditingBindingsId(null)
+					setBindingsDraft({})
+					setTestingPromptId(null)
+					setTestRunIdInput('')
+					setReview(result); setReviewProjectId(scope.projectId); setBindingValues({}); setBindingOptions({}); setPreviewTestId(''); setMode('review')
+				} catch (err) { if (isCurrentScope(scope)) setError(getErrorMessage(err, 'Failed to fetch Grafana dashboard.')) }
+				finally {
+					if (isCurrentScope(scope)) {
+						operationInFlight.current = false
+						setBusy(false)
+					}
+				}
+			})()
+		})
+	}, [canEdit, grafanaUID, importGrafanaDashboardByUID, isCurrentScope, projectId, runGuarded])
 
 	const handleCommit = useCallback(async (): Promise<boolean> => {
+		if (!canEdit) return false
 		const scopedReview = activeReview
 		if (!scopedReview) return false
 		if (scopedReview.has_blockers || !requiredBindings.every(name => (bindingValues[name] ?? '').trim())) {
@@ -244,6 +281,10 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
       })
 			if (!isCurrentScope(scope)) return false
 			setDashboards(current => [...current.filter(dashboard => dashboard.id !== committed.id), committed])
+      setEditingBindingsId(null)
+      setBindingsDraft({})
+      setTestingPromptId(null)
+      setTestRunIdInput('')
       setReview(null)
 			setReviewProjectId('')
 		setPreviewTestId('')
@@ -260,94 +301,181 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
 				setBusy(false)
 			}
     }
-	}, [activeReview, bindingValues, commitGrafanaDashboardImport, isCurrentScope, refresh, requiredBindings])
+	}, [activeReview, bindingValues, canEdit, commitGrafanaDashboardImport, isCurrentScope, refresh, requiredBindings])
 
   const handleToggle = useCallback(async (dashboard: ImportedDashboard) => {
-		if (operationInFlight.current) return
+		if (!canEdit || operationInFlight.current) return
+		const scope = { ...scopeRef.current }
 		operationInFlight.current = true
 		setMutatingDashboardId(dashboard.id)
     setError('')
     try {
 			const saved = await patchImportedDashboard(dashboard.id, { enabled: !dashboard.enabled })
+			if (!isCurrentScope(scope)) return
 			setDashboards(current => current.map(candidate => candidate.id === saved.id ? saved : candidate))
-      await refresh(projectId)
+      await refresh(scope.projectId)
     } catch (err) {
-      setError(getErrorMessage(err, 'Failed to update the dashboard.'))
+      if (isCurrentScope(scope)) setError(getErrorMessage(err, 'Failed to update the dashboard.'))
 		} finally {
-			operationInFlight.current = false
-			setMutatingDashboardId('')
-    }
-  }, [patchImportedDashboard, projectId, refresh])
-
-  const handleDelete = useCallback(async (dashboard: ImportedDashboard) => {
-		if (operationInFlight.current) return
-		if (!(await confirmAction(`Delete imported dashboard "${dashboard.name}"? This cannot be undone.`, { title: 'Delete imported dashboard', confirmLabel: 'Delete', destructive: true }))) return
-		operationInFlight.current = true
-		setMutatingDashboardId(dashboard.id)
-    setError('')
-    try {
-      await deleteImportedDashboard(dashboard.id)
-			setDashboards(current => current.filter(candidate => candidate.id !== dashboard.id))
-      await refresh(projectId)
-    } catch (err) {
-      setError(getErrorMessage(err, 'Failed to delete the dashboard.'))
-		} finally {
-			operationInFlight.current = false
-			setMutatingDashboardId('')
-    }
-  }, [deleteImportedDashboard, projectId, refresh])
-
-	const handleTestDashboard = useCallback(async (dashboard: ImportedDashboard) => {
-		if (operationInFlight.current) return
-		let testId = ''
-		if (dashboardUsesTestID(dashboard.panels ?? [])) {
-			const supplied = window.prompt('Run ID to use for test-scoped dashboard queries')
-			if (supplied === null) return
-			testId = supplied.trim()
-			if (!testId) {
-				setError('A run ID is required to test this dashboard.')
-				return
+			if (isCurrentScope(scope)) {
+				operationInFlight.current = false
+				setMutatingDashboardId('')
 			}
-		}
+    }
+  }, [canEdit, isCurrentScope, patchImportedDashboard, refresh])
+
+  const handleDelete = useCallback((dashboard: ImportedDashboard) => {
+		if (!canEdit || operationInFlight.current) return
+		runGuarded(() => {
+			if (!canEdit || operationInFlight.current) return
+			const scope = { ...scopeRef.current }
+			void (async () => {
+				if (!(await confirmAction(`Delete imported dashboard "${dashboard.name}"? This cannot be undone.`, { title: 'Delete imported dashboard', confirmLabel: 'Delete', destructive: true }))) return
+				if (!canEdit || !isCurrentScope(scope) || operationInFlight.current) return
+				operationInFlight.current = true
+				setMutatingDashboardId(dashboard.id)
+				setError('')
+				try {
+					await deleteImportedDashboard(dashboard.id)
+					if (!isCurrentScope(scope)) return
+					setDashboards(current => current.filter(candidate => candidate.id !== dashboard.id))
+					if (editingBindingsIdRef.current === dashboard.id) {
+						setEditingBindingsId(null)
+						setBindingsDraft({})
+					}
+					if (testingPromptIdRef.current === dashboard.id) {
+						setTestingPromptId(null)
+						setTestRunIdInput('')
+					}
+					if (testedDashboardIdRef.current === dashboard.id) {
+						setTestedDashboardId('')
+						setTestedResult(null)
+					}
+					await refresh(scope.projectId)
+				} catch (err) {
+					if (isCurrentScope(scope)) setError(getErrorMessage(err, 'Failed to delete the dashboard.'))
+				} finally {
+					if (isCurrentScope(scope)) {
+						operationInFlight.current = false
+						setMutatingDashboardId('')
+					}
+				}
+			})()
+		})
+  }, [canEdit, deleteImportedDashboard, isCurrentScope, refresh, runGuarded])
+
+	const runTestDashboard = useCallback(async (dashboard: ImportedDashboard, testId: string) => {
+		if (operationInFlight.current) return
+		const scope = { ...scopeRef.current }
 		operationInFlight.current = true
+		setTestingDashboardId(dashboard.id)
+		setTestingPromptId(null)
 		setTestedDashboardId(dashboard.id)
 		setTestedResult(null)
 		setError('')
 		try {
 			const end = new Date()
-			setTestedResult(await getImportedDashboardPanels(dashboard.id, { test_id: testId || undefined, start: new Date(end.getTime() - 15 * 60_000).toISOString(), end: end.toISOString(), step_seconds: 15 }))
+			const result = await getImportedDashboardPanels(dashboard.id, { test_id: testId || undefined, start: new Date(end.getTime() - 15 * 60_000).toISOString(), end: end.toISOString(), step_seconds: 15 })
+			if (!isCurrentScope(scope)) return
+			setTestedResult(result)
 		} catch (err) {
-			setError(getErrorMessage(err, 'Prometheus test failed.'))
+			if (isCurrentScope(scope)) setError(getErrorMessage(err, 'Prometheus test failed.'))
 		} finally {
-			operationInFlight.current = false
+			if (isCurrentScope(scope)) {
+				operationInFlight.current = false
+				setTestingDashboardId('')
+			}
 		}
-	}, [getImportedDashboardPanels])
+	}, [getImportedDashboardPanels, isCurrentScope])
 
-	const handleEditBindings = useCallback(async (dashboard: ImportedDashboard) => {
-		const current = dashboard.bindings ?? {}
-		if (Object.keys(current).length === 0 || operationInFlight.current) return
+	const handleTestDashboard = useCallback((dashboard: ImportedDashboard) => {
+		if (operationInFlight.current) return
+		runGuarded(() => {
+			setEditingBindingsId(null)
+			setBindingsDraft({})
+			if (dashboardUsesTestID(dashboard.panels ?? [])) {
+				setTestingPromptId(dashboard.id)
+				setTestRunIdInput('')
+				setError('')
+				return
+			}
+			void runTestDashboard(dashboard, '')
+		})
+	}, [runGuarded, runTestDashboard])
+
+	const submitTestDashboard = useCallback((dashboard: ImportedDashboard) => {
+		const trimmed = testRunIdInput.trim()
+		if (!trimmed) {
+			setError('A run ID is required to test this dashboard.')
+			return
+		}
+		void runTestDashboard(dashboard, trimmed)
+	}, [runTestDashboard, testRunIdInput])
+
+	const dashboardsRef = useRef(dashboards)
+	dashboardsRef.current = dashboards
+	const handleEditBindings = useCallback((dashboard: ImportedDashboard) => {
+		if (!canEdit || Object.keys(dashboard.bindings ?? {}).length === 0 || operationInFlight.current) return
+		if (editingBindingsId === dashboard.id) return
+		runGuarded(() => {
+			const latest = dashboardsRef.current.find(candidate => candidate.id === dashboard.id) ?? dashboard
+			const current = latest.bindings ?? {}
+			if (Object.keys(current).length === 0) return
+			setTestingPromptId(null)
+			setTestRunIdInput('')
+			setEditingBindingsId(dashboard.id)
+			setBindingsDraft({ ...current })
+			setError('')
+		})
+	}, [canEdit, editingBindingsId, runGuarded])
+
+	const submitBindings = useCallback(async (dashboard: ImportedDashboard): Promise<boolean> => {
+		if (!canEdit || operationInFlight.current) return false
+		const scope = { ...scopeRef.current }
 		const next: Record<string, string> = {}
-		for (const [name, value] of Object.entries(current)) {
-			const edited = window.prompt(`Value for $${name}`, value)
-			if (edited === null) return
-			next[name] = edited.trim()
+		for (const [name, value] of Object.entries(bindingsDraft)) {
+			next[name] = value.trim()
 		}
 		operationInFlight.current = true
 		setMutatingDashboardId(dashboard.id)
+		setError('')
+		setNotice('')
 		try {
 			const saved = await patchImportedDashboard(dashboard.id, { bindings: next })
+			if (!isCurrentScope(scope)) return false
 			setDashboards(current => current.map(candidate => candidate.id === saved.id ? saved : candidate))
+			setEditingBindingsId(null)
+			setBindingsDraft({})
 			setNotice('Dashboard bindings updated.')
-			await refresh(projectId)
+			await refresh(scope.projectId)
+			return true
 		} catch (err) {
-			setError(getErrorMessage(err, 'Failed to update dashboard bindings.'))
+			if (isCurrentScope(scope)) setError(getErrorMessage(err, 'Failed to update dashboard bindings.'))
+			return false
 		} finally {
-			operationInFlight.current = false
-			setMutatingDashboardId('')
+			if (isCurrentScope(scope)) {
+				operationInFlight.current = false
+				setMutatingDashboardId('')
+			}
 		}
-	}, [patchImportedDashboard, projectId, refresh])
+	}, [bindingsDraft, canEdit, isCurrentScope, patchImportedDashboard, refresh])
 
-	const reviewDirty = activeReview !== null
+	const editingDashboard = useMemo(
+		() => (editingBindingsId ? dashboards.find(candidate => candidate.id === editingBindingsId) ?? null : null),
+		[dashboards, editingBindingsId],
+	)
+	const bindingsDirty = Boolean(
+		canEdit
+		&& editingDashboard
+		&& Object.keys(bindingsDraft).some(name => (bindingsDraft[name] ?? '') !== (editingDashboard.bindings?.[name] ?? '')),
+	)
+	const discardBindings = useCallback(() => {
+		setEditingBindingsId(null)
+		setBindingsDraft({})
+		setError('')
+	}, [])
+
+	const reviewDirty = canEdit && activeReview !== null
 	const reviewDirtyRef = useRef(reviewDirty)
 	reviewDirtyRef.current = reviewDirty
 	const handleCommitRef = useRef(handleCommit)
@@ -361,7 +489,22 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
 	}), [discardReview])
 	useNavigationGuard(importNavigationGuard, reviewDirty)
 
-  const canCommit = activeReview !== null && !activeReview.has_blockers && requiredBindings.every(name => (bindingValues[name] ?? '').trim() !== '')
+	const bindingsDirtyRef = useRef(bindingsDirty)
+	bindingsDirtyRef.current = bindingsDirty
+	const editingDashboardRef = useRef(editingDashboard)
+	editingDashboardRef.current = editingDashboard
+	const submitBindingsRef = useRef(submitBindings)
+	submitBindingsRef.current = submitBindings
+	const bindingsNavigationGuard = useMemo<NavigationGuard>(() => ({
+		id: 'imported-dashboard-bindings',
+		label: 'Imported dashboard bindings',
+		isDirty: () => bindingsDirtyRef.current,
+		save: () => (editingDashboardRef.current ? submitBindingsRef.current(editingDashboardRef.current) : Promise.resolve(false)),
+		discard: discardBindings,
+	}), [discardBindings])
+	useNavigationGuard(bindingsNavigationGuard, bindingsDirty)
+
+  const canCommit = canEdit && activeReview !== null && !activeReview.has_blockers && requiredBindings.every(name => (bindingValues[name] ?? '').trim() !== '')
 
   return (
     <div className="settings-group imported-dashboards-panel">
@@ -388,13 +531,16 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
             <span className="setting-desc">Imported dashboards are scoped to a project.</span>
           </div>
           <select
-            className="settings-input"
+            className="settings-select"
             aria-label="Dashboard import project"
 			value={projectId}
 			disabled={controlsBusy}
 			onChange={event => {
 				const nextProjectId = event.target.value
-				runGuarded(() => setProjectId(nextProjectId))
+				runGuarded(() => {
+					setProjectId(nextProjectId)
+					onProjectChange?.(nextProjectId)
+				})
 			}}
           >
             <option value="">Select a project…</option>
@@ -404,43 +550,78 @@ export default function ImportedDashboardsPanel({ projects, defaultProjectId, pr
           </select>
         </div>
 
-        {mode === 'list' ? (
+        {mode === 'list' || !canEdit ? (
           <>
-            <ImportDropzone
-              accept=".json,application/json"
-              file={null}
-              onFile={handleFile}
-              dropHint="Drop a Grafana dashboard JSON export here, or click to browse"
-              onError={setError}
-              workingLabel={parsingFile ? describeWorking('Parsing', parsingFile) : undefined}
-            />
-            <div className="setting-row">
-              <div className="setting-info"><span className="setting-label">Import live Grafana UID</span><span className="setting-desc">Fetch a dashboard through the configured Grafana service account.</span></div>
-              <div className="settings-inline-actions"><input className="settings-input cell-mono" aria-label="Grafana dashboard UID" value={grafanaUID} onChange={event => setGrafanaUID(event.target.value)} placeholder="dashboard-uid" /><button type="button" className="btn btn-secondary" disabled={controlsBusy || !grafanaUID.trim()} onClick={handleLiveUID}>Fetch</button></div>
-            </div>
-            {busy && <div className="settings-inline-notice">Parsing…</div>}
+            {!canEdit ? (
+              <p className="setting-desc">Your role in this project can view and test imported dashboards, but cannot import or change them.</p>
+            ) : (
+              <>
+                <ImportDropzone
+                  accept=".json,application/json"
+                  file={null}
+                  onFile={handleFile}
+                  dropHint="Drop a Grafana dashboard JSON export here, or click to browse"
+                  onError={setError}
+                  workingLabel={parsingFile ? describeWorking('Parsing', parsingFile) : undefined}
+                />
+                <div className="setting-row">
+                  <div className="setting-info"><span className="setting-label">Import live Grafana UID</span><span className="setting-desc">Fetch a dashboard through the configured Grafana service account.</span></div>
+                  <div className="settings-inline-actions"><input className="settings-input cell-mono" aria-label="Grafana dashboard UID" value={grafanaUID} onChange={event => setGrafanaUID(event.target.value)} placeholder="dashboard-uid" /><button type="button" className="btn btn-secondary" disabled={controlsBusy || !grafanaUID.trim()} onClick={handleLiveUID}>Fetch</button></div>
+                </div>
+              </>
+            )}
+            {busy && <div className="settings-inline-notice" role="status">Parsing…</div>}
+            {testingDashboardId && <div className="settings-inline-notice" role="status">Testing dashboard…</div>}
+            {resourceId && <p className="settings-inline-notice" role="status">Selected dashboard: {resourceId}. {!dashboards.some(item => item.id === resourceId) && 'This dashboard is not available in the selected project.'} <a href={window.location.hash.replace(/([?&])resourceId=[^&]*&?/, '$1').replace(/[?&]$/, '')}>Show all dashboards</a></p>}
             <ul className="imported-dashboards-list" aria-label="Imported dashboards">
-              {resourceId && <p role="status">Selected dashboard: {resourceId}. {!dashboards.some(item => item.id === resourceId) && 'This dashboard is not available in the selected project.'} <a href={window.location.hash.replace(/([?&])resourceId=[^&]*&?/, '$1').replace(/[?&]$/, '')}>Show all dashboards</a></p>}
               {dashboards.filter(dashboard => !resourceId || dashboard.id === resourceId).map(dashboard => (
                 <li key={dashboard.id} className="imported-dashboards-item">
-                  <div className="imported-dashboards-item-main">
-                    <strong>{dashboard.name}</strong>
-										<span className="setting-desc">{(dashboard.panels ?? []).length} panel{(dashboard.panels ?? []).length === 1 ? '' : 's'}</span>
+                  <div className="imported-dashboards-item-header">
+                    <div className="imported-dashboards-item-main">
+                      <strong>{dashboard.name}</strong>
+											<span className="setting-desc">{(dashboard.panels ?? []).length} panel{(dashboard.panels ?? []).length === 1 ? '' : 's'}</span>
+                    </div>
+                    <div className="imported-dashboards-item-actions">
+                      <label className="settings-checkbox-label">
+								<input type="checkbox" checked={dashboard.enabled} disabled={controlsBusy || !canEdit} onChange={() => handleToggle(dashboard)} />
+                        <span>Enabled</span>
+                      </label>
+								<button type="button" className="btn btn-sm btn-secondary" disabled={controlsBusy} onClick={() => handleTestDashboard(dashboard)}>{testingDashboardId === dashboard.id ? 'Testing…' : 'Test now'}</button>
+								{canEdit && Object.keys(dashboard.bindings ?? {}).length > 0 && <button type="button" className="btn btn-sm btn-secondary" disabled={controlsBusy} onClick={() => handleEditBindings(dashboard)}>Edit bindings</button>}
+								{canEdit && <button type="button" className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => handleDelete(dashboard)} aria-label={`Delete ${dashboard.name}`}>Delete</button>}
+                    </div>
                   </div>
-                  <div className="imported-dashboards-item-actions">
-                    <label className="settings-checkbox-label">
-							<input type="checkbox" checked={dashboard.enabled} disabled={controlsBusy} onChange={() => handleToggle(dashboard)} />
-                      <span>Enabled</span>
-                    </label>
-							<button type="button" className="btn btn-sm btn-secondary" disabled={controlsBusy} onClick={() => handleTestDashboard(dashboard)}>Test now</button>
-							{Object.keys(dashboard.bindings ?? {}).length > 0 && <button type="button" className="btn btn-sm btn-secondary" disabled={controlsBusy} onClick={() => handleEditBindings(dashboard)}>Edit bindings</button>}
-							<button type="button" className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => handleDelete(dashboard)} aria-label={`Delete ${dashboard.name}`}>Delete</button>
-                  </div>
-                  <PrometheusDashboardAdoption key={`${projectId}:${dashboard.id}`} dashboard={dashboard} projectId={projectId} />
+                  {testingPromptId === dashboard.id && (
+                    <form className="settings-subsection" aria-label={`Run test for ${dashboard.name}`} onSubmit={event => { event.preventDefault(); submitTestDashboard(dashboard) }}>
+                      <label className="settings-field">
+                        <span>Run ID for test-scoped dashboard queries</span>
+                        <input className="settings-input cell-mono" aria-label="Test run ID" value={testRunIdInput} onChange={event => setTestRunIdInput(event.target.value)} placeholder="run-123" />
+                      </label>
+                      <div className="settings-inline-actions">
+                        <button type="submit" className="btn btn-primary btn-sm" disabled={controlsBusy}>Run test</button>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setTestingPromptId(null); setTestRunIdInput(''); setError('') }}>Cancel</button>
+                      </div>
+                    </form>
+                  )}
+                  {canEdit && editingBindingsId === dashboard.id && (
+                    <form className="settings-subsection" aria-label={`Edit bindings for ${dashboard.name}`} onSubmit={event => { event.preventDefault(); void submitBindings(dashboard) }}>
+                      {Object.keys(bindingsDraft).map(name => (
+                        <label key={name} className="settings-field">
+                          <span>${name}</span>
+                          <input className="settings-input cell-mono" aria-label={`Binding ${name}`} value={bindingsDraft[name] ?? ''} onChange={event => setBindingsDraft(prev => ({ ...prev, [name]: event.target.value }))} />
+                        </label>
+                      ))}
+                      <div className="settings-inline-actions">
+                        <button type="submit" className="btn btn-primary btn-sm" disabled={controlsBusy}>Save bindings</button>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => runGuarded(discardBindings)}>Cancel</button>
+                      </div>
+                    </form>
+                  )}
+                  {canEdit && canAdoptMonitorSource && <PrometheusDashboardAdoption key={`${projectId}:${dashboard.id}`} dashboard={dashboard} projectId={projectId} />}
 					{testedDashboardId === dashboard.id && testedResult?.dashboards.flatMap(result => result.panels).map(panel => (
 						<PrometheusPanelCard key={panel.panel_id} title={panel.title} unit={panel.unit} kind={panel.kind} series={panel.series} value={panel.value} error={panel.error} thresholds={panel.thresholds} height={150} />
 					))}
-					{testedDashboardId === dashboard.id && testedResult && (!testedResult.enabled || !testedResult.configured) && <div className="settings-inline-error" role="status">The dashboard datasource is disabled or not fully configured.</div>}
+					{testedDashboardId === dashboard.id && testedResult && (!testedResult.enabled || !testedResult.configured) && <div className="settings-inline-error" role="alert">The dashboard datasource is disabled or not fully configured.</div>}
                 </li>
               ))}
               {dashboards.length === 0 && projectId && <li className="setting-desc">No dashboards imported yet.</li>}

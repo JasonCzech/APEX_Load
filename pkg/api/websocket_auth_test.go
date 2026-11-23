@@ -123,6 +123,93 @@ func TestWebSocketAuthorizerRevokesOnLiveAuthProviderChange(t *testing.T) {
 	}
 }
 
+func TestHostedLegacyWebSocketsStopAtNextDeliveryAfterEntraCutover(t *testing.T) {
+	t.Setenv("APEXLOAD_ENV", "production")
+	t.Setenv("APEXLOAD_ENTRA_CLIENT_SECRET", "fixture-client-secret")
+	t.Setenv("APEXLOAD_AUTH_SESSION_SECRET", "fixture-session-secret-local-test-only")
+	for _, tc := range []struct {
+		name     string
+		rollback bool
+	}{
+		{name: "activation"},
+		{name: "activation and rollback", rollback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "websocket-cutover.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			writer := NewServer(ServerConfig{Store: store})
+			legacy := normalizeAuthSettings(AuthSettings{Mode: authModeTrustedHeaders, TrustedProxyCIDRs: []string{"127.0.0.1/32", "::1/128"}})
+			settings := writer.runner.GetSystemSettings()
+			settings.Auth = legacy
+			if _, err := writer.runner.UpdateSystemSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			const testID = "legacy-cutover-test"
+			const projectID = storage.DefaultProjectID
+			now := time.Now().UTC()
+			if err := store.SaveTest(&storage.TestRecord{ID: testID, ProjectID: projectID, Name: "Legacy cutover", Status: "RUNNING", StartTime: now}); err != nil {
+				t.Fatal(err)
+			}
+			user := &storage.User{ID: "legacy-socket-user", Subject: "legacy-socket-user", Active: true, CreatedAt: now, UpdatedAt: now}
+			binding := &storage.UserRoleBinding{ID: "legacy-socket-viewer", UserID: user.ID, ScopeType: "project", ScopeID: projectID,
+				Role: RoleViewer, CreatedAt: now, UpdatedAt: now}
+			if err := store.SaveUserWithRoleBindings(user, []*storage.UserRoleBinding{binding}); err != nil {
+				t.Fatal(err)
+			}
+			replica := NewServer(ServerConfig{Store: store})
+			replica.runner.mu.Lock()
+			replica.runner.tests[testID] = &ManagedTest{ID: testID, ProjectID: projectID}
+			replica.runner.mu.Unlock()
+			go replica.hub.Run()
+			defer replica.hub.Stop()
+			httpServer := httptest.NewServer(replica.mux)
+			defer httpServer.Close()
+			sockets := make(map[string]*websocket.Conn)
+			for _, path := range []string{"/api/v1/ws?project_id=" + projectID, "/api/v1/tests/" + testID + "/stream"} {
+				headers := http.Header{}
+				headers.Set(legacy.UserHeader, user.Subject)
+				conn, response, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+path, headers)
+				if err != nil {
+					if response != nil {
+						response.Body.Close()
+					}
+					t.Fatalf("open %s: %v", path, err)
+				}
+				defer conn.Close()
+				sockets[path] = conn
+			}
+			waitForHubClientCount(t, replica.hub, len(sockets))
+			replica.hub.BroadcastScopedJSON(testID, projectID, map[string]string{"type": "before_cutover"})
+			for path, conn := range sockets {
+				_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+				if _, payload, err := conn.ReadMessage(); err != nil || !strings.Contains(string(payload), "before_cutover") {
+					t.Fatalf("active %s read = %s, %v", path, payload, err)
+				}
+			}
+			settings.Auth = entraGovernanceTestAuth()
+			if _, err := writer.runner.UpdateSystemSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			if tc.rollback {
+				settings.Auth = legacy
+				if _, err := writer.runner.UpdateSystemSettings(settings); err != nil {
+					t.Fatal(err)
+				}
+			}
+			replica.hub.BroadcastScopedJSON(testID, projectID, map[string]string{"type": "after_cutover"})
+			for path, conn := range sockets {
+				_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+				if _, payload, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
+					t.Fatalf("retired %s read = %s, %v; want policy close before delivery", path, payload, err)
+				}
+			}
+		})
+	}
+}
+
 func TestWebSocketUpgradeRejectsProviderChangeAfterMiddlewareAdmission(t *testing.T) {
 	t.Setenv("APEXLOAD_ENV", "development")
 	server := NewServer(ServerConfig{})

@@ -91,7 +91,40 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
   useEffect(() => { formDrafts.current.clear(); setReviewed(new Set()) }, [scope])
   const [now, setNow] = useState(Date.now())
   const detailRef = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { if (view === 'overview') detailRef.current?.focus() }, [selection, view])
+  const workspaceSectionRef = useRef<HTMLElement | null>(null)
+  const [detailFocusRequest, setDetailFocusRequest] = useState(0)
+  const consumedDetailFocusRef = useRef(0)
+  useEffect(() => {
+    if (view !== 'overview') {
+      consumedDetailFocusRef.current = detailFocusRequest
+      return
+    }
+    if (detailFocusRequest > consumedDetailFocusRef.current) {
+      consumedDetailFocusRef.current = detailFocusRequest
+      detailRef.current?.focus()
+    }
+  }, [detailFocusRequest, view])
+  useEffect(() => {
+    const workspace = workspaceSectionRef.current
+    if (!workspace) return undefined
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const target = event.target as HTMLElement | null
+      const section = target?.closest('.lr-issue-detail')
+      if (!section || target?.tagName === 'SELECT' || target?.closest('[role="dialog"], [aria-expanded="true"]')) return
+      const activeIssue = section.closest('.lr-issue-layout')?.querySelector<HTMLButtonElement>('.lr-issue-row[aria-pressed="true"]')
+      if (!activeIssue || activeIssue.disabled) return
+      const groupDetails = activeIssue.closest('details')
+      const returnTarget = groupDetails && !groupDetails.open
+        ? (groupDetails.firstElementChild?.tagName === 'SUMMARY' ? groupDetails.firstElementChild as HTMLElement : null)
+        : activeIssue
+      if (!returnTarget) return
+      event.preventDefault()
+      returnTarget.focus()
+    }
+    workspace.addEventListener('keydown', handleKeyDown)
+    return () => workspace.removeEventListener('keydown', handleKeyDown)
+  }, [])
   const entries = useMemo(() => importActionEntries(script), [script])
   const selected = issues.find(i => i.id === selection) || resolved.find(i => i.id === selection)
   // A configuration reference reads as its configuration finding, whichever
@@ -103,8 +136,15 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
   // the unresolved counts and moves to the reviewed filter.
   const counts = readinessCounts(issues, reviewed)
   const unresolvedCount = unresolvedIssueCount(counts)
-  const inView = (i: ImportIssue) => (category === 'all' || i.category === category) && (filter !== 'blockers' || i.blocking) && (filter !== 'warnings' || i.severity === 'warning') && (filter !== 'review' || i.severity === 'note') && `${i.title} ${i.findings.map(f => `${f.source_ref} ${f.action_path} ${f.detail}`).join(' ')}`.toLowerCase().includes(search.toLowerCase())
-  const shown = (filter === 'resolved' ? resolved : issues).filter(i => inView(i) && (filter === 'reviewed' ? reviewed.has(i.id) : filter === 'resolved' || i.blocking || !reviewed.has(i.id)))
+  const matchesViewFilters = (i: ImportIssue, activeCategory: IssueCategory | 'all', activeFilter: string) =>
+    (activeCategory === 'all' || i.category === activeCategory)
+    && (activeFilter !== 'blockers' || i.blocking)
+    && (activeFilter !== 'warnings' || i.severity === 'warning')
+    && (activeFilter !== 'review' || i.severity === 'note')
+    && `${i.title} ${i.findings.map(f => `${f.source_ref} ${f.action_path} ${f.detail}`).join(' ')}`.toLowerCase().includes(search.toLowerCase())
+    && (activeFilter === 'reviewed' ? reviewed.has(i.id) : activeFilter === 'resolved' || i.blocking || !reviewed.has(i.id))
+  const inView = (i: ImportIssue) => matchesViewFilters(i, category, filter)
+  const shown = (filter === 'resolved' ? resolved : issues).filter(inView)
   // Notes this view would list if they were not marked reviewed.
   const hiddenAsReviewed = filter === 'all' || filter === 'warnings' || filter === 'review' ? issues.filter(i => inView(i) && !i.blocking && reviewed.has(i.id)).length : 0
   const expiry = review?.expires_at ? new Date(review.expires_at).getTime() : NaN
@@ -162,29 +202,18 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
     return () => { active = false }
   }, [candidate, projectId, inspectionPaused])
   const lastFocus = useRef<number | undefined>(undefined)
-  useEffect(() => {
-    if (!focusPath || lastFocus.current === focusRequest) return
-    const issue = issues.find(i => i.findings.some(f => f.action_path === focusPath))
-    if (!issue) return
-    lastFocus.current = focusRequest
-    setCategory('all'); setFilter('all'); setSearch('')
-    const saved = formDrafts.current.get(issue.id)
-    // A configuration reference keeps no step occurrence, so no step form opens for it now or later.
-    const config = isConfigReferenceIssue(issue)
-    setSelection(issue.id); setOccurrence(config ? '' : focusPath)
-    setKind(saved?.kind || issueRepairOptions((config ? issue.findings[0] : issue.findings.find(f => f.action_path === focusPath))?.code || '')[0]?.value || '')
-    setValue(saved?.value || ''); setResponsePath(saved?.responsePath || ''); setExtractorType(saved?.extractorType || 'jsonpath'); resetPreview()
-  }, [focusPath, focusRequest, issues])
+  const initialAutoSelectedScopeRef = useRef('')
   function choose(issue: ImportIssue) {
+    setDetailFocusRequest(n => n + 1)
     const saved = formDrafts.current.get(issue.id)
     setSelection(issue.id); setOccurrence(isConfigReferenceIssue(issue) ? '' : saved?.occurrence || issue.findings[0]?.action_path || ''); setKind(saved?.kind || issueRepairOptions(issue.findings[0]?.code || '')[0]?.value || '')
     setValue(saved?.value || ''); setResponsePath(saved?.responsePath || ''); setExtractorType(saved?.extractorType || 'jsonpath'); setError(''); resetPreview()
   }
-  async function run(operation: RepairOperation, apply = false) {
+  async function run(operation: RepairOperation, apply = false, explicitTarget?: ImportFinding) {
     if (locked || (operation.type === 'preview_allocation' && allocationUnavailable)) return
     const requestScope = currentScope.current
     const requestPreviewVersion = previewVersion.current
-    const target = apply ? pending?.finding : finding
+    const target = apply ? (explicitTarget ?? pending?.finding) : finding
     setBusy(true); setError('')
     try {
       const result = await request<RepairResult>(`/scripts/import/repairs/${apply ? 'apply' : 'preview'}`, { method: 'POST', body: JSON.stringify(requestPayload(operation, target)) })
@@ -208,9 +237,45 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
     if (change.extractorType !== undefined) setExtractorType(change.extractorType)
     resetPreview()
   }
+  useEffect(() => {
+    if (focusPath && lastFocus.current !== focusRequest) {
+      const issue = issues.find(i => i.findings.some(f => f.action_path === focusPath))
+      if (issue) {
+        lastFocus.current = focusRequest
+        initialAutoSelectedScopeRef.current = scope
+        setCategory('all'); setFilter('all'); setSearch('')
+        const saved = formDrafts.current.get(issue.id)
+        // A configuration reference keeps no step occurrence, so no step form opens for it now or later.
+        const config = isConfigReferenceIssue(issue)
+        setDetailFocusRequest(n => n + 1)
+        setSelection(issue.id); setOccurrence(config ? '' : focusPath)
+        setKind(saved?.kind || issueRepairOptions((config ? issue.findings[0] : issue.findings.find(f => f.action_path === focusPath))?.code || '')[0]?.value || '')
+        setValue(saved?.value || ''); setResponsePath(saved?.responsePath || ''); setExtractorType(saved?.extractorType || 'jsonpath'); resetPreview()
+        return
+      }
+    }
+    const categoryNavigationPending = Boolean(categoryFocus && categoryFocus.revision > 0)
+    if (categoryNavigationPending || filter === 'resolved' || selection || shown.length === 0 || initialAutoSelectedScopeRef.current === scope) return
+    const first = shown[0]
+    initialAutoSelectedScopeRef.current = scope
+    const saved = formDrafts.current.get(first.id)
+    const config = isConfigReferenceIssue(first)
+    setSelection(first.id)
+    setOccurrence(config ? '' : saved?.occurrence || first.findings[0]?.action_path || '')
+    setKind(saved?.kind || issueRepairOptions(first.findings[0]?.code || '')[0]?.value || '')
+    setValue(saved?.value || '')
+    setResponsePath(saved?.responsePath || '')
+    setExtractorType(saved?.extractorType || 'jsonpath')
+    setError('')
+    resetPreview()
+  }, [categoryFocus, filter, focusPath, focusRequest, issues, scope, selection, shown])
   const nextIssues = shown.filter(issue => !reviewed.has(issue.id))
   const nextIssue = nextIssues[(nextIssues.findIndex(issue => issue.id === selection) + 1) % nextIssues.length]
   const issueLocation = finding?.source_ref || finding?.action_path
+  const issueActionName = finding?.action_path ? entries.find(e => e.path === finding.action_path)?.action.name : undefined
+  const formattedIssueLocation = issueLocation && issueActionName && !issueLocation.includes(issueActionName)
+    ? `${issueActionName} · ${issueLocation}`
+    : issueLocation
   const canViewSource = !!finding && !!onViewSource && !!(finding.action_path || finding.source_mapping_id || finding.source_file)
   const narrowerAssertion = /web_reg_find.*Search=ALL/i.test(finding?.detail || '')
   const tlsSettings = isTLSReviewFinding(finding)
@@ -219,8 +284,24 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
   const issueImpact = (finding && repairImpactText(finding.code, finding.detail)) || 'Inspect the evidence and choose an available resolution below.'
   const previewIssues = useMemo(() => preview ? regroup(preview) : [], [preview, regroup])
   const previewBlockers = readinessCounts(previewIssues).blockers
+  function selectFirstForFilterChange(nextCategory: IssueCategory | 'all', nextFilter: string) {
+    resetPreview()
+    const nextCandidates = (nextFilter === 'resolved' ? resolved : issues).filter(i => matchesViewFilters(i, nextCategory, nextFilter))
+    if (nextCandidates.some(i => i.id === selection)) return
+    const first = nextCandidates[0]
+    if (!first) { setSelection(''); return }
+    const saved = formDrafts.current.get(first.id)
+    const config = isConfigReferenceIssue(first)
+    setSelection(first.id)
+    setOccurrence(config ? '' : saved?.occurrence || first.findings[0]?.action_path || '')
+    setKind(saved?.kind || issueRepairOptions(first.findings[0]?.code || '')[0]?.value || '')
+    setValue(saved?.value || '')
+    setResponsePath(saved?.responsePath || '')
+    setExtractorType(saved?.extractorType || 'jsonpath')
+    setError('')
+  }
   const previewContent = preview && <RepairPreview preview={preview} blockers={previewBlockers} apply={pending && pending.operation.type !== 'preview_allocation' ? { disabled: locked, onApply: () => run(pending.operation, true) } : undefined} />
-  return <section className="lr-issue-workspace" aria-label={view === 'data' ? 'Preview unique data allocation' : 'Guided import repair'} hidden={view === 'hidden' || (view === 'data' && (!hasUniqueParameters || (!!settings && settings.dataView !== 'allocation')))}>
+  return <section ref={workspaceSectionRef} className="lr-issue-workspace" aria-label={view === 'data' ? 'Preview unique data allocation' : 'Guided import repair'} hidden={view === 'hidden' || (view === 'data' && (!hasUniqueParameters || (!!settings && settings.dataView !== 'allocation')))}>
     <p className="lr-repair-announcement" role="status">{announcement}</p>
     {view !== 'data' ? <>
       <ImportReviewSectionHeader title="Resolve import issues" description={`${resolved.length} resolved${counts.reviewed ? ` and ${counts.reviewed} reviewed` : ''} in this session. Repeated findings are grouped; request locations are available within each issue.`} actions={
@@ -230,8 +311,8 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
         ? <button type="button" className="btn btn-secondary btn-sm" disabled={validateAgain.disabled} title="Validate this archive again. The repairs applied to its reviewed draft are discarded." onClick={validateAgain.onValidate}>Validate again</button>
         : onReimport && <button type="button" className="btn btn-secondary btn-sm" onClick={onReimport}>Open archive setup to revalidate</button>}</div>}
       <div className="import-review-toolbar"><label>Find an issue<input type="search" autoComplete="off" value={search} placeholder="Search values or source locations" onChange={e => setSearch(e.target.value)} /></label>
-        <label>Show<select value={filter} onChange={e => setFilter(e.target.value)}><option value="all">{counted('All unresolved', unresolvedCount)}</option><option value="blockers">{counted('Blockers', counts.blockers)}</option><option value="warnings">{counted('Warnings', counts.warnings)}</option><option value="review">{counted('Review notes', counts.notes)}</option><option value="resolved">{counted('Resolved', resolved.length)}</option><option value="reviewed">{counted('Reviewed with limitation', counts.reviewed)}</option></select></label>
-        <label>Issue category<select value={category} onChange={e => { setCategory(e.target.value as IssueCategory | 'all'); setSelection(''); resetPreview() }}><option value="all">All categories</option>{(Object.keys(issueCategories) as IssueCategory[]).map(key => <option value={key} key={key}>{issueCategories[key]}</option>)}</select></label>
+        <label>Show<select value={filter} onChange={e => { const next = e.target.value; setFilter(next); selectFirstForFilterChange(category, next) }}><option value="all">{counted('All unresolved', unresolvedCount)}</option><option value="blockers">{counted('Blockers', counts.blockers)}</option><option value="warnings">{counted('Warnings', counts.warnings)}</option><option value="review">{counted('Review notes', counts.notes)}</option><option value="resolved">{counted('Resolved', resolved.length)}</option><option value="reviewed">{counted('Reviewed with limitation', counts.reviewed)}</option></select></label>
+        <label>Issue category<select value={category} onChange={e => { const next = e.target.value as IssueCategory | 'all'; setCategory(next); selectFirstForFilterChange(next, filter) }}><option value="all">All categories</option>{(Object.keys(issueCategories) as IssueCategory[]).map(key => <option value={key} key={key}>{issueCategories[key]}</option>)}</select></label>
         {/* The one place a running inspection is announced. */}
         <span role="status">{loading ? 'Checking repair requirements…' : `${shown.length} matching issues`}</span>
       </div>
@@ -253,16 +334,16 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
         {!shown.length && <p>{hiddenAsReviewed ? 'Every issue in this view is marked reviewed. Show "Reviewed with limitation" to reopen one.' : search ? 'No issues match this search.' : filter === 'resolved' ? 'Applied repairs will appear here when their issues are resolved.' : 'No issues in this view.'}</p>}
       </div><section className="lr-issue-detail" aria-label="Selected issue">
         {!selected || !finding ? <><h4>Select an issue to get started</h4><p>See its impact, inspect the source, and preview the repair before applying it.</p></> : <>
-          <header className="lr-issue-detail-heading"><h4 tabIndex={-1} ref={detailRef} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.closest('.lr-issue-layout')?.querySelector<HTMLButtonElement>('.lr-issue-row[aria-pressed="true"]')?.focus() } }}>{selected.title}</h4>
+          <header className="lr-issue-detail-heading"><h4 tabIndex={-1} ref={detailRef}>{selected.title}</h4>
           <p><span>{selectedResolved ? 'Resolved · ' : reviewed.has(selected.id) ? 'Reviewed with limitation · this session · ' : ''}{issueScope(selected)}</span></p></header>
           <section aria-label="Problem and impact"><h5>Why this matters</h5><p>{issueImpact}</p></section>
           {narrowerAssertion && <dl className="lr-issue-comparison"><div><dt>Source behavior</dt><dd>Search all response content</dd></div><div><dt>Current replay behavior</dt><dd>Search the main response body only</dd></div></dl>}
-          {issueLocation && <p className="lr-issue-location"><strong>Location</strong> {issueLocation} {canViewSource && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onViewSource?.(finding.action_path || '', finding)}>Inspect {finding.source_ref || 'selected request'}</button>}</p>}
+          {formattedIssueLocation && <p className="lr-issue-location"><strong>Location</strong> {formattedIssueLocation} {canViewSource && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onViewSource?.(finding.action_path || '', finding)}>Inspect {finding.source_ref || 'selected request'}</button>}</p>}
           {runtimeDiagnostic && <ImportIssueRuntimeEditor script={script} migrationPending={issues.some(issue => issue.findings.some(item => item.code === 'legacy_tls_replacement'))} />}
           {selected.category === 'credentials' && onCredentialTarget && view === 'overview' && <section aria-label="Fix credential bindings here"><h5>Configure credentials</h5><div ref={onCredentialTarget} /></section>}
           {inlineTLS && !selectedResolved && <ImportIssueRuntimeEditor script={script} migrationPending={false} tlsOnly />}
           {selectedResolved ? <p>This issue was removed by an applied repair. Remaining requirements are evaluated independently.</p> : canRepair && options.length ? <GuidedRepairForm finding={finding} occurrences={selected.findings} options={options} entries={entries} fields={fields} onChange={changeFields}
-            onOccurrence={path => { setOccurrence(path); setResponsePath(''); resetPreview() }} locked={locked} busy={busy} onPreview={operation => run(operation)}>
+            onOccurrence={path => { setOccurrence(path); setResponsePath(''); resetPreview() }} locked={locked} busy={busy} onPreview={operation => run(operation)} onApplyDirect={operation => run(operation, true, finding)}>
             {previewContent}
           </GuidedRepairForm> : inlineTLS ? null : <div className="lr-repair-actions"><h5>{options.length ? 'Repair availability' : 'Available resolution'}</h5><p>{options.length ? (loading ? 'Checking whether a guided repair applies to this issue…' : 'Protected repairs are unavailable until this archive has a current protected draft. Use archive setup to revalidate after encrypted import storage is configured.') : selected.blocking ? (actionAwaitsRuntimeSupport(entries.find(entry => entry.path === finding?.action_path)?.action) ? AWAITING_RUNTIME_SUPPORT_TEXT : 'This requires a supported source or configuration change. Reviewing the limitation cannot clear this blocker.') : 'Review the specific behavior above. A review decision records your assessment; it does not change replay behavior or prove compatibility.'}</p>
             {onSection && selected.category !== 'review' && !(selected.category === 'credentials' && onCredentialTarget) && <button className="btn btn-secondary btn-sm" type="button" onClick={() => onSection(selected.category === 'credentials' ? 'credentials' : selected.category === 'values' ? 'data' : selected.category === 'runtime' ? 'preserved' : 'source')}>{selected.category === 'credentials' ? 'Configure credential bindings' : selected.category === 'values' ? 'Edit data and parameters' : selected.category === 'runtime' ? 'Open all runtime settings' : 'Inspect source files'}</button>}

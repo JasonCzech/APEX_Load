@@ -468,47 +468,61 @@ func (s *SQLiteStore) listScenarioScripts(scenarioID string) ([]ScenarioScript, 
 	return listScenarioScriptsReader(s.db, scenarioID)
 }
 
+// scenarioScriptColumns is the scenario_scripts projection that
+// scanScenarioScriptRow reads.
+const scenarioScriptColumns = `scenario_id, sort_order, COALESCE(name, ''), script_id, COALESCE(vusers, 0), COALESCE(ramp_up, ''), COALESCE(ramp_down, ''), COALESCE(start_offset, ''), COALESCE(stages_json, ''), iterations, COALESCE(initialization, ''), COALESCE(role, ''), COALESCE(runtime_settings_json, ''), COALESCE(assignment_json, ''), transaction_response_time_sla_ms, COALESCE(parameter_overrides_json, '')`
+
 func listScenarioScriptsReader(reader libraryAssignmentReader, scenarioID string) ([]ScenarioScript, error) {
-	rows, err := reader.Query(`SELECT scenario_id, sort_order, COALESCE(name, ''), script_id, COALESCE(vusers, 0), COALESCE(ramp_up, ''), COALESCE(ramp_down, ''), COALESCE(start_offset, ''), COALESCE(stages_json, ''), iterations, COALESCE(initialization, ''), COALESCE(role, ''), COALESCE(runtime_settings_json, ''), COALESCE(assignment_json, ''), transaction_response_time_sla_ms, COALESCE(parameter_overrides_json, '') FROM scenario_scripts WHERE scenario_id = ? ORDER BY sort_order ASC`, scenarioID)
+	rows, err := reader.Query(`SELECT `+scenarioScriptColumns+` FROM scenario_scripts WHERE scenario_id = ? ORDER BY sort_order ASC`, scenarioID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var scripts []ScenarioScript
 	for rows.Next() {
-		var script ScenarioScript
-		var iterations sql.NullInt64
-		var stagesJSON, runtimeSettingsJSON, assignmentJSON, overridesJSON string
-		if err := rows.Scan(&script.ScenarioID, &script.Order, &script.Name, &script.ScriptID, &script.VUsers, &script.RampUp, &script.RampDown, &script.StartOffset, &stagesJSON, &iterations, &script.Initialization, &script.Role, &runtimeSettingsJSON, &assignmentJSON, &script.TransactionResponseTimeSLAMs, &overridesJSON); err != nil {
+		script, err := scanScenarioScriptRow(rows)
+		if err != nil {
 			return nil, err
-		}
-		if iterations.Valid {
-			value := int(iterations.Int64)
-			script.Iterations = &value
-		}
-		if strings.TrimSpace(stagesJSON) != "" {
-			if err := json.Unmarshal([]byte(stagesJSON), &script.Stages); err != nil {
-				return nil, fmt.Errorf("decode scenario %s script %d stages_json: %w", scenarioID, script.Order, err)
-			}
-		}
-		if strings.TrimSpace(runtimeSettingsJSON) != "" && runtimeSettingsJSON != "null" {
-			if err := json.Unmarshal([]byte(runtimeSettingsJSON), &script.RuntimeSettings); err != nil {
-				return nil, fmt.Errorf("decode scenario %s script %d runtime_settings_json: %w", scenarioID, script.Order, err)
-			}
-		}
-		if strings.TrimSpace(assignmentJSON) != "" && assignmentJSON != "null" {
-			if err := json.Unmarshal([]byte(assignmentJSON), &script.Assignment); err != nil {
-				return nil, fmt.Errorf("decode scenario %s script %d assignment_json: %w", scenarioID, script.Order, err)
-			}
-		}
-		if strings.TrimSpace(overridesJSON) != "" && overridesJSON != "null" {
-			if err := json.Unmarshal([]byte(overridesJSON), &script.ParameterOverrides); err != nil {
-				return nil, fmt.Errorf("decode scenario %s script %d parameter_overrides_json: %w", scenarioID, script.Order, err)
-			}
 		}
 		scripts = append(scripts, script)
 	}
 	return scripts, rows.Err()
+}
+
+// scanScenarioScriptRow reads one scenarioScriptColumns row.
+func scanScenarioScriptRow(rows *sql.Rows) (ScenarioScript, error) {
+	var script ScenarioScript
+	var iterations sql.NullInt64
+	var stagesJSON, runtimeSettingsJSON, assignmentJSON, overridesJSON string
+	if err := rows.Scan(&script.ScenarioID, &script.Order, &script.Name, &script.ScriptID, &script.VUsers, &script.RampUp, &script.RampDown, &script.StartOffset, &stagesJSON, &iterations, &script.Initialization, &script.Role, &runtimeSettingsJSON, &assignmentJSON, &script.TransactionResponseTimeSLAMs, &overridesJSON); err != nil {
+		return ScenarioScript{}, err
+	}
+	scenarioID := script.ScenarioID
+	if iterations.Valid {
+		value := int(iterations.Int64)
+		script.Iterations = &value
+	}
+	if strings.TrimSpace(stagesJSON) != "" {
+		if err := json.Unmarshal([]byte(stagesJSON), &script.Stages); err != nil {
+			return ScenarioScript{}, fmt.Errorf("decode scenario %s script %d stages_json: %w", scenarioID, script.Order, err)
+		}
+	}
+	if strings.TrimSpace(runtimeSettingsJSON) != "" && runtimeSettingsJSON != "null" {
+		if err := json.Unmarshal([]byte(runtimeSettingsJSON), &script.RuntimeSettings); err != nil {
+			return ScenarioScript{}, fmt.Errorf("decode scenario %s script %d runtime_settings_json: %w", scenarioID, script.Order, err)
+		}
+	}
+	if strings.TrimSpace(assignmentJSON) != "" && assignmentJSON != "null" {
+		if err := json.Unmarshal([]byte(assignmentJSON), &script.Assignment); err != nil {
+			return ScenarioScript{}, fmt.Errorf("decode scenario %s script %d assignment_json: %w", scenarioID, script.Order, err)
+		}
+	}
+	if strings.TrimSpace(overridesJSON) != "" && overridesJSON != "null" {
+		if err := json.Unmarshal([]byte(overridesJSON), &script.ParameterOverrides); err != nil {
+			return ScenarioScript{}, fmt.Errorf("decode scenario %s script %d parameter_overrides_json: %w", scenarioID, script.Order, err)
+		}
+	}
+	return script, nil
 }
 
 func (s *SQLiteStore) DeleteScenario(id string) error {
@@ -821,8 +835,12 @@ func saveScenarioDataPoolBindingsTx(tx *storeTx, scenarioID string, bindings []S
 	return nil
 }
 
+// scenarioDataPoolBindingColumns is the binding projection, joined to
+// shared_data_pools as p, that scanScenarioDataPoolBindingRow reads.
+const scenarioDataPoolBindingColumns = `b.id, b.scenario_id, COALESCE(b.pool_id,''), COALESCE(p.name, ''), b.alias, b.access_mode, b.selection_strategy, b.created_at, b.updated_at, COALESCE(b.live_options_json,'null'), COALESCE(b.scope,''), COALESCE(b.project_table_id,'')`
+
 func (s *SQLiteStore) ListScenarioDataPoolBindings(scenarioID string) ([]ScenarioDataPoolBinding, error) {
-	rows, err := s.db.Query(`SELECT b.id, b.scenario_id, COALESCE(b.pool_id,''), COALESCE(p.name, ''), b.alias, b.access_mode, b.selection_strategy, b.created_at, b.updated_at, COALESCE(b.live_options_json,'null'), COALESCE(b.scope,''), COALESCE(b.project_table_id,'')
+	rows, err := s.db.Query(`SELECT `+scenarioDataPoolBindingColumns+`
 		FROM scenario_data_pool_bindings b
 		LEFT JOIN shared_data_pools p ON p.id = b.pool_id
 		WHERE b.scenario_id = ?
@@ -833,17 +851,26 @@ func (s *SQLiteStore) ListScenarioDataPoolBindings(scenarioID string) ([]Scenari
 	defer rows.Close()
 	var out []ScenarioDataPoolBinding
 	for rows.Next() {
-		var binding ScenarioDataPoolBinding
-		var liveOptions string
-		if err := rows.Scan(&binding.ID, &binding.ScenarioID, &binding.PoolID, &binding.PoolName, &binding.Alias, &binding.AccessMode, &binding.SelectionStrategy, &binding.CreatedAt, &binding.UpdatedAt, &liveOptions, &binding.Scope, &binding.ProjectTableID); err != nil {
+		binding, err := scanScenarioDataPoolBindingRow(rows)
+		if err != nil {
 			return nil, err
-		}
-		if err := json.Unmarshal([]byte(liveOptions), &binding.LiveOptions); err != nil {
-			return nil, fmt.Errorf("decode live table options: %w", err)
 		}
 		out = append(out, binding)
 	}
 	return out, rows.Err()
+}
+
+// scanScenarioDataPoolBindingRow reads one scenarioDataPoolBindingColumns row.
+func scanScenarioDataPoolBindingRow(rows *sql.Rows) (ScenarioDataPoolBinding, error) {
+	var binding ScenarioDataPoolBinding
+	var liveOptions string
+	if err := rows.Scan(&binding.ID, &binding.ScenarioID, &binding.PoolID, &binding.PoolName, &binding.Alias, &binding.AccessMode, &binding.SelectionStrategy, &binding.CreatedAt, &binding.UpdatedAt, &liveOptions, &binding.Scope, &binding.ProjectTableID); err != nil {
+		return ScenarioDataPoolBinding{}, err
+	}
+	if err := json.Unmarshal([]byte(liveOptions), &binding.LiveOptions); err != nil {
+		return ScenarioDataPoolBinding{}, fmt.Errorf("decode live table options: %w", err)
+	}
+	return binding, nil
 }
 
 func (s *SQLiteStore) DeleteScenarioDataPoolBinding(id string) error {

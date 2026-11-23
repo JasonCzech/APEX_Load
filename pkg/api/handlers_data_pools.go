@@ -139,7 +139,7 @@ func (s *Server) handleListDataPools(w http.ResponseWriter, r *http.Request) {
 	includeArchived := r.URL.Query().Get("include_archived") == "true"
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
 	if lister, ok := s.store.(dataPoolEntryLister); ok {
-		entries, err := lister.ListDataPoolEntries(includeArchived, projectID)
+		entries, err := lister.ListDataPoolEntries(includeArchived, storageListProjectScope(projectID))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -235,6 +235,9 @@ func (s *Server) handleCreateDataPool(w http.ResponseWriter, r *http.Request) {
 		req.ID = uuid.New().String()
 	}
 	req.Name = strings.TrimSpace(req.Name)
+	if !refuseAllProjectsSentinel(w, req.ProjectID) {
+		return
+	}
 	req.ProjectID = normalizeProjectID(req.ProjectID)
 	// Archiving is a governed transition on PUT. A create request must never
 	// smuggle in an archived_at value that hides the new pool from normal
@@ -975,6 +978,10 @@ func (s *Server) handleUpdateScenarioDataPools(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if !updated {
+		// The compare-and-swap proves the cached updated_at is not the stored
+		// one, whether or not the content token moved, so the retry the
+		// response asks for must see a rebuilt cache.
+		s.runner.forgetScenarioContentToken()
 		s.runner.refreshScenariosForHARead(true)
 		writeError(w, http.StatusConflict, "scenario changed while data-pool bindings were being updated; reload and retry")
 		return

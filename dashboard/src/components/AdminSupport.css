@@ -1,0 +1,494 @@
+/* Floating launcher, modal dialog, and triage inbox for Admin support channel. */
+
+.app-layout {
+  --support-launcher-offset-bottom: 20px;
+}
+
+.app-layout:has(.scenario-builder-actions) {
+  --support-launcher-offset-bottom: 88px;
+}
+
+.app-layout:has(.action-parameter-editor) {
+  --support-launcher-offset-bottom: 220px;
+}
+
+@supports not selector(:has(*)) {
+  .app-layout.has-sticky-footer {
+    --support-launcher-offset-bottom: 88px;
+  }
+
+  .app-layout.has-parameter-editor {
+    --support-launcher-offset-bottom: 220px;
+  }
+}
+
+.admin-support-launcher {
+  position: fixed;
+  inset-block-end: var(--support-launcher-offset-bottom, 20px);
+  inset-inline-end: 20px;
+  z-index: var(--z-support-launcher, 60);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-block-size: 48px;
+  min-inline-size: 48px;
+  padding: 10px 16px;
+  border: 1px solid var(--accent-border, var(--border));
+  border-radius: 999px;
+  background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.admin-support-launcher:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+  transform: translateY(-1px);
+}
+
+.admin-support-launcher:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.admin-support-launcher--setup {
+  border-style: dashed;
+  color: var(--text-secondary);
+}
+
+.admin-support-launcher-icon {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: var(--accent-text);
+}
+
+@media (max-width: 768px) {
+  .admin-support-launcher {
+    padding: 12px;
+  }
+
+  .admin-support-launcher-label {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-support-launcher {
+    transition: none;
+  }
+
+  .admin-support-launcher:hover {
+    transform: none;
+  }
+}
+
+@media print {
+  .admin-support-launcher {
+    display: none !important;
+  }
+}
+
+/* Native <dialog> modal inside DialogLayer */
+.admin-support-dialog {
+  box-sizing: border-box;
+  width: min(640px, calc((100vw - 32px) * var(--dashboard-zoom-inverse, 1)));
+  max-width: calc((100vw - 32px) * var(--dashboard-zoom-inverse, 1));
+  max-height: calc((100dvh - 32px) * var(--dashboard-zoom-inverse, 1));
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 20px 48px rgb(0 0 0 / 34%);
+  overflow: hidden;
+}
+
+.admin-support-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-support-dialog > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.admin-support-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.admin-support-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--modal-backdrop, rgb(0 0 0 / 55%));
+  backdrop-filter: blur(4px);
+}
+
+.admin-support-dialog-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-support-dialog-header h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.admin-support-dialog-subtitle {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.admin-support-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 24px 20px;
+}
+
+.admin-support-guidance {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--info-border, var(--border));
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--info-bg, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.admin-support-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.admin-support-fieldset > legend {
+  padding: 0;
+  margin-block-end: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.admin-support-radio-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-support-radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  font-size: 13px;
+}
+
+.admin-support-radio-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft, var(--bg-hover));
+}
+
+.admin-support-radio-option input[type='radio'] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.admin-support-radio-option label {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.admin-support-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-support-field > label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.admin-support-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.admin-support-field :is(input[type='text'], textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-block-size: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: max(0.875rem, 13px);
+}
+
+.admin-support-field textarea {
+  min-block-size: 104px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.admin-support-field :is(input[type='text'], textarea):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.admin-support-field :is(input[type='text'], textarea):is(:user-invalid, [aria-invalid='true']) {
+  border-color: var(--danger);
+}
+
+.admin-support-field-error {
+  margin: 2px 0 0;
+  color: var(--danger-text, var(--danger));
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.admin-support-identity-box {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.admin-support-identity-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.admin-support-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-block-size: 36px;
+}
+
+.admin-support-checkbox-row input[type='checkbox'] {
+  margin-block-start: 3px;
+  accent-color: var(--accent);
+}
+
+.admin-support-checkbox-row label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.admin-support-diagnostics-preview {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.admin-support-diagnostics-preview > summary {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.admin-support-diagnostics-preview-body {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-secondary);
+  display: grid;
+  gap: 6px;
+}
+
+.admin-support-diagnostics-preview-body pre {
+  margin: 4px 0 0;
+  padding: 8px;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-support-dialog-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 24px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.admin-support-discard-warning {
+  margin: 0;
+  min-block-size: 18px;
+  font-size: 12px;
+  color: var(--warning-text, var(--text-secondary));
+  visibility: hidden;
+}
+
+.admin-support-discard-warning.visible {
+  visibility: visible;
+}
+
+.admin-support-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Triage inbox & bundle inspector in Settings */
+.admin-support-inbox {
+  margin-block-start: 20px;
+  padding-block-start: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-support-inbox-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-support-request-list {
+  display: grid;
+  gap: 8px;
+}
+
+.admin-support-request-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.admin-support-request-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft, var(--bg-hover));
+}
+
+.admin-support-request-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.admin-support-inspector {
+  padding: 16px;
+  border: 1px solid var(--accent-border, var(--border));
+  border-radius: 10px;
+  background: var(--bg-primary);
+  display: grid;
+  gap: 12px;
+}
+
+.admin-support-inspector-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-support-inspector-section {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  display: grid;
+  gap: 6px;
+}
+
+.admin-support-inspector-section h4 {
+  margin: 0;
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-support-inspector-pre {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}

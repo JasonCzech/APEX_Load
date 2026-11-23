@@ -16,7 +16,7 @@ func (s *SQLiteStore) SaveExecutionPlan(plan *ExecutionPlan) error {
 	return saveExecutionPlanWithExecutor(s.db, plan)
 }
 
-func saveExecutionPlanWithExecutor(executor testSaveExecutor, plan *ExecutionPlan) error {
+func saveExecutionPlanLocked(executor testSaveExecutor, plan *ExecutionPlan) error {
 	var originalRevision int64
 	if plan != nil {
 		originalRevision = plan.Revision
@@ -62,6 +62,9 @@ func prepareExecutionPlanForWrite(plan *ExecutionPlan) ([]byte, error) {
 	if strings.TrimSpace(plan.ID) == "" {
 		return nil, fmt.Errorf("execution plan id is required")
 	}
+	if err := rejectAllProjectsProjectID(plan.ProjectID); err != nil {
+		return nil, err
+	}
 	plan.ProjectID = normalizeProjectID(plan.ProjectID)
 	plan.ApplicationID = strings.TrimSpace(plan.ApplicationID)
 	plan.ReleaseID = strings.TrimSpace(plan.ReleaseID)
@@ -88,7 +91,7 @@ func (s *SQLiteStore) CreateExecutionPlanIfAbsent(plan *ExecutionPlan) (bool, er
 	return createExecutionPlanIfAbsentWithExecutor(s.db, plan)
 }
 
-func createExecutionPlanIfAbsentWithExecutor(executor testSaveExecutor, plan *ExecutionPlan) (bool, error) {
+func createExecutionPlanIfAbsentLocked(executor testSaveExecutor, plan *ExecutionPlan) (bool, error) {
 	var originalRevision int64
 	if plan != nil {
 		originalRevision = plan.Revision
@@ -120,7 +123,7 @@ func (s *SQLiteStore) CompareAndSwapExecutionPlan(plan *ExecutionPlan, expectedR
 	return compareAndSwapExecutionPlanWithExecutor(s.db, plan, expectedRevision)
 }
 
-func compareAndSwapExecutionPlanWithExecutor(executor testSaveExecutor, plan *ExecutionPlan, expectedRevision int64) (bool, error) {
+func compareAndSwapExecutionPlanLocked(executor testSaveExecutor, plan *ExecutionPlan, expectedRevision int64) (bool, error) {
 	if expectedRevision <= 0 {
 		return false, fmt.Errorf("expected execution-plan revision must be positive")
 	}
@@ -221,11 +224,15 @@ func (s *SQLiteStore) GetExecutionPlan(id string) (*ExecutionPlan, error) {
 }
 
 func (s *SQLiteStore) ListExecutionPlans(projectID string, limit int, offset int) ([]*ExecutionPlan, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := executionPlanSelect
 	args := []any{}
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY created_at DESC`
 	if limit > 0 {
@@ -288,7 +295,7 @@ func deleteExecutionPlanGuardedWithExecutor(executor executionPlanDeleteExecutor
 	}
 	var activeRuns int
 	if err := executor.QueryRow(`SELECT COUNT(*) FROM execution_plan_runs
-		WHERE plan_id = ? AND LOWER(COALESCE(status, '')) NOT IN ('completed', 'halted', 'failed')`, id).Scan(&activeRuns); err != nil {
+		WHERE plan_id = ? AND LOWER(COALESCE(status, '')) NOT IN `+executionPlanRunFinishedIn, joinArgs([]any{id}, executionPlanRunFinishedArgs)...).Scan(&activeRuns); err != nil {
 		return "", err
 	}
 	if activeRuns > 0 {
@@ -396,6 +403,10 @@ func (s *SQLiteStore) DeleteExecutionPlanIfLeaseTermHeld(id, leaseName, leaseOwn
 }
 
 func (s *SQLiteStore) SaveExecutionPlanRun(run *ExecutionPlanRun) error {
+	return saveExecutionPlanRunWithExecutor(s.db, run)
+}
+
+func saveExecutionPlanRunLocked(executor testSaveExecutor, run *ExecutionPlanRun) error {
 	var originalRevision int64
 	if run != nil {
 		originalRevision = run.Revision
@@ -407,11 +418,11 @@ func (s *SQLiteStore) SaveExecutionPlanRun(run *ExecutionPlanRun) error {
 		}
 		return err
 	}
-	if err := bindExecutionPlanRunParent(s.db, run); err != nil {
+	if err := bindExecutionPlanRunParent(executor, run); err != nil {
 		run.Revision = originalRevision
 		return err
 	}
-	result, err := s.db.Exec(`INSERT INTO execution_plan_runs (
+	result, err := executor.Exec(`INSERT INTO execution_plan_runs (
 			id, plan_id, project_id, run_mode, status, entries_json, transition_token, revision, created_at, updated_at, completed_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
@@ -445,7 +456,7 @@ func (s *SQLiteStore) CreateExecutionPlanRunIfAbsent(run *ExecutionPlanRun) (boo
 	return createExecutionPlanRunIfAbsentWithExecutor(s.db, run)
 }
 
-func createExecutionPlanRunIfAbsentWithExecutor(executor testSaveExecutor, run *ExecutionPlanRun) (bool, error) {
+func createExecutionPlanRunIfAbsentLocked(executor testSaveExecutor, run *ExecutionPlanRun) (bool, error) {
 	var originalRevision int64
 	if run != nil {
 		originalRevision = run.Revision
@@ -505,7 +516,7 @@ func (s *SQLiteStore) CompareAndSwapExecutionPlanRun(run *ExecutionPlanRun, expe
 	return compareAndSwapExecutionPlanRunWithExecutor(s.db, run, expectedRevision)
 }
 
-func compareAndSwapExecutionPlanRunWithExecutor(executor testSaveExecutor, run *ExecutionPlanRun, expectedRevision int64) (bool, error) {
+func compareAndSwapExecutionPlanRunLocked(executor testSaveExecutor, run *ExecutionPlanRun, expectedRevision int64) (bool, error) {
 	var originalRevision int64
 	if run != nil {
 		originalRevision = run.Revision
@@ -719,4 +730,108 @@ func (s *SQLiteStore) ListRunningExecutionPlanRuns() ([]*ExecutionPlanRun, error
 		runs = append(runs, run)
 	}
 	return runs, rows.Err()
+}
+
+// The execution-plan and plan-run writers name scenarios inside
+// entries_json, with no foreign key: each holds the scenario use locks
+// (scenario_use_locks.go) while it writes.
+
+func saveExecutionPlanWithExecutor(executor testSaveExecutor, plan *ExecutionPlan) error {
+	if plan == nil {
+		return saveExecutionPlanLocked(executor, plan)
+	}
+	original := plan.Revision
+	err := withScenarioUseLocks(executor, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+		return saveExecutionPlanLocked(e, plan)
+	})
+	if err != nil {
+		plan.Revision = original
+	}
+	return err
+}
+
+func createExecutionPlanIfAbsentWithExecutor(executor testSaveExecutor, plan *ExecutionPlan) (bool, error) {
+	if plan == nil {
+		return createExecutionPlanIfAbsentLocked(executor, plan)
+	}
+	original := plan.Revision
+	var created bool
+	err := withScenarioUseLocks(executor, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+		var err error
+		created, err = createExecutionPlanIfAbsentLocked(e, plan)
+		return err
+	})
+	if err != nil {
+		plan.Revision = original
+		return false, err
+	}
+	return created, nil
+}
+
+func compareAndSwapExecutionPlanWithExecutor(executor testSaveExecutor, plan *ExecutionPlan, expectedRevision int64) (bool, error) {
+	if plan == nil {
+		return compareAndSwapExecutionPlanLocked(executor, plan, expectedRevision)
+	}
+	original := plan.Revision
+	var swapped bool
+	err := withScenarioUseLocks(executor, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+		var err error
+		swapped, err = compareAndSwapExecutionPlanLocked(e, plan, expectedRevision)
+		return err
+	})
+	if err != nil {
+		plan.Revision = original
+		return false, err
+	}
+	return swapped, nil
+}
+
+func saveExecutionPlanRunWithExecutor(executor testSaveExecutor, run *ExecutionPlanRun) error {
+	if run == nil {
+		return saveExecutionPlanRunLocked(executor, run)
+	}
+	original := run.Revision
+	err := withScenarioUseLocks(executor, executionPlanRunScenarioIDs(run.Entries), func(e testSaveExecutor) error {
+		return saveExecutionPlanRunLocked(e, run)
+	})
+	if err != nil {
+		run.Revision = original
+	}
+	return err
+}
+
+func createExecutionPlanRunIfAbsentWithExecutor(executor testSaveExecutor, run *ExecutionPlanRun) (bool, error) {
+	if run == nil {
+		return createExecutionPlanRunIfAbsentLocked(executor, run)
+	}
+	original := run.Revision
+	var created bool
+	err := withScenarioUseLocks(executor, executionPlanRunScenarioIDs(run.Entries), func(e testSaveExecutor) error {
+		var err error
+		created, err = createExecutionPlanRunIfAbsentLocked(e, run)
+		return err
+	})
+	if err != nil {
+		run.Revision = original
+		return false, err
+	}
+	return created, nil
+}
+
+func compareAndSwapExecutionPlanRunWithExecutor(executor testSaveExecutor, run *ExecutionPlanRun, expectedRevision int64) (bool, error) {
+	if run == nil {
+		return compareAndSwapExecutionPlanRunLocked(executor, run, expectedRevision)
+	}
+	original := run.Revision
+	var swapped bool
+	err := withScenarioUseLocks(executor, executionPlanRunScenarioIDs(run.Entries), func(e testSaveExecutor) error {
+		var err error
+		swapped, err = compareAndSwapExecutionPlanRunLocked(e, run, expectedRevision)
+		return err
+	})
+	if err != nil {
+		run.Revision = original
+		return false, err
+	}
+	return swapped, nil
 }

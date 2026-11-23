@@ -235,15 +235,25 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
   const draftTitleId = useId()
   const provisionTitleId = useId()
   const resultTitleId = useId()
+  const sizingErrorId = useId()
+  const provisionErrorId = useId()
+  const [poolNumberDrafts, setPoolNumberDrafts] = useState<Record<string, string>>({})
+  const [provisionCountDraft, setProvisionCountDraft] = useState<string | null>(null)
 
   const discardDraft = useCallback(() => {
-    if (!actionInFlightRef.current) setDraft(null)
+    if (!actionInFlightRef.current) {
+      setDraft(null)
+      setPoolNumberDrafts({})
+    }
   }, [])
   const closeDraft = useCallback(() => {
     if (!actionInFlightRef.current) runGuarded(discardDraft)
   }, [discardDraft, runGuarded])
   const discardProvision = useCallback(() => {
-    if (!actionInFlightRef.current) setProvisionFor(null)
+    if (!actionInFlightRef.current) {
+      setProvisionFor(null)
+      setProvisionCountDraft(null)
+    }
   }, [])
   const closeProvision = useCallback(() => {
     if (!actionInFlightRef.current) runGuarded(discardProvision)
@@ -500,6 +510,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
         committed,
       ].sort((left, right) => left.name.localeCompare(right.name)))
       setDraft(null)
+      setPoolNumberDrafts({})
       await load()
       return true
     } catch (err) {
@@ -549,6 +560,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
       committedProvisionRequestsRef.current.set(res.id, res)
       setProvisionRequests(current => [res, ...current.filter(request => request.id !== res.id)])
       setProvisionFor(null)
+      setProvisionCountDraft(null)
       setProvisionResult(res)
       await load()
       return true
@@ -606,14 +618,40 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
     discardDraft()
     discardProvision()
   }, [discardDraft, discardProvision])
+  const activeModalKind = draft ? 'draft' : provisionFor ? 'provision' : null
+  const activeModalKindRef = useRef(activeModalKind)
+  activeModalKindRef.current = activeModalKind
   const modalDraftGuard = useMemo<NavigationGuard>(() => ({
     id: 'fleet-pool-modal-draft',
-    label: draft ? 'Fleet pool editor' : 'Fleet provisioning request',
+    label: activeModalKind === 'draft' ? 'Fleet pool editor' : 'Fleet provisioning request',
     isDirty: () => modalDraftDirtyRef.current,
-    save: () => draft ? submitDraftRef.current() : submitProvisionRef.current(),
+    save: () => activeModalKindRef.current === 'draft' ? submitDraftRef.current() : submitProvisionRef.current(),
     discard: discardModalDraft,
-  }), [discardModalDraft, draft])
-  useNavigationGuard(draft || provisionFor ? modalDraftGuard : null, modalDraftDirty)
+  }), [activeModalKind, discardModalDraft])
+  useNavigationGuard(activeModalKind ? modalDraftGuard : null, modalDraftDirty)
+
+  type PoolNumberField = 'min_size' | 'desired_size' | 'max_size' | 'warm_floor' | 'readiness_timeout_seconds' | 'idle_grace_seconds'
+  const poolNumberValue = (field: PoolNumberField) => poolNumberDrafts[field] ?? (draft ? String(draft[field]) : '')
+  const changePoolNumber = (field: PoolNumberField, raw: string) => {
+    setPoolNumberDrafts(prev => ({ ...prev, [field]: raw }))
+    if (raw.trim() !== '') {
+      const parsed = Number(raw)
+      if (Number.isFinite(parsed)) {
+        setDraft(d => (d ? { ...d, [field]: parsed } : d))
+      }
+    }
+  }
+  const blurPoolNumber = (field: PoolNumberField, fallback: number) => {
+    if (field in poolNumberDrafts && poolNumberDrafts[field].trim() === '') {
+      setDraft(d => (d ? { ...d, [field]: fallback } : d))
+    }
+    setPoolNumberDrafts(prev => {
+      if (!(field in prev)) return prev
+      const next = { ...prev }
+      delete next[field]
+      return next
+    })
+  }
 
   return (
     <div className="monitor-body pp-panel">
@@ -628,7 +666,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
           ) : null}
         </span>
         {canManage && (
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => setDraft(emptyDraft())}>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => { setPoolNumberDrafts({}); setDraft(emptyDraft()) }}>
             New pool
           </button>
         )}
@@ -674,7 +712,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
               </div>
               {canManage && (
                 <div className="pp-row-actions">
-                  <button type="button" className="btn btn-secondary btn-sm" disabled={busy || (!pool.execution_target_id && memberCount < initialProvisionCount)} title={!pool.execution_target_id && memberCount < initialProvisionCount ? 'Associate runtime targets before provisioning this pool.' : undefined} onClick={() => setProvisionFor({ pool, count: initialProvisionCount, baselineCount: initialProvisionCount })}>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={busy || (!pool.execution_target_id && memberCount < initialProvisionCount)} title={!pool.execution_target_id && memberCount < initialProvisionCount ? 'Associate runtime targets before provisioning this pool.' : undefined} onClick={() => { setProvisionCountDraft(null); setProvisionFor({ pool, count: initialProvisionCount, baselineCount: initialProvisionCount }) }}>
                     Provision
                   </button>
                   <button
@@ -683,6 +721,7 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
                     disabled={busy}
                     onClick={() => {
                       const next = { id: pool.id, name: pool.name, cloud_provider: pool.cloud_provider, domain_id: pool.domain_id || '', cluster_id: pool.cluster_id || '', execution_target_id: pool.execution_target_id || '', region: pool.region || '', min_size: pool.min_size ?? 0, max_size: pool.max_size ?? 0, desired_size: pool.desired_size ?? 0, status: pool.status, lifecycle_mode: pool.lifecycle_mode || 'standing', warm_floor: pool.warm_floor ?? 0, readiness_timeout_seconds: pool.readiness_timeout_seconds ?? 300, idle_grace_seconds: pool.idle_grace_seconds ?? 300, capacity_admission: pool.capacity_admission || 'strict' }
+                      setPoolNumberDrafts({})
                       setDraft({ ...next, baseline: poolDraftSnapshot(next) })
                     }}
                   >
@@ -868,29 +907,29 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
               <div className="pp-field-row">
                 <label className="pp-field">
                   <span>Min size</span>
-                  <input type="number" min={0} step={1} disabled={busy} value={draft.min_size} aria-invalid={Boolean(sizingError) || undefined} aria-describedby={sizingError ? 'pool-sizing-error' : undefined} onChange={e => setDraft(d => (d ? { ...d, min_size: Number(e.target.value) } : d))} />
+                  <input type="number" min={0} step={1} disabled={busy} value={poolNumberValue('min_size')} aria-invalid={Boolean(sizingError) || undefined} aria-describedby={sizingError ? sizingErrorId : undefined} onChange={e => changePoolNumber('min_size', e.target.value)} onBlur={() => blurPoolNumber('min_size', 0)} />
                 </label>
                 <label className="pp-field">
                   <span>Desired</span>
-                  <input type="number" min={0} step={1} disabled={busy} value={draft.desired_size} aria-invalid={Boolean(sizingError) || undefined} aria-describedby={sizingError ? 'pool-sizing-error' : undefined} onChange={e => setDraft(d => (d ? { ...d, desired_size: Number(e.target.value) } : d))} />
+                  <input type="number" min={0} step={1} disabled={busy} value={poolNumberValue('desired_size')} aria-invalid={Boolean(sizingError) || undefined} aria-describedby={sizingError ? sizingErrorId : undefined} onChange={e => changePoolNumber('desired_size', e.target.value)} onBlur={() => blurPoolNumber('desired_size', 0)} />
                 </label>
                 <label className="pp-field">
                   <span>Max size (0 = no limit)</span>
-                  <input type="number" min={0} step={1} disabled={busy} value={draft.max_size} aria-invalid={Boolean(sizingError) || undefined} aria-describedby={sizingError ? 'pool-sizing-error' : undefined} onChange={e => setDraft(d => (d ? { ...d, max_size: Number(e.target.value) } : d))} />
+                  <input type="number" min={0} step={1} disabled={busy} value={poolNumberValue('max_size')} aria-invalid={Boolean(sizingError) || undefined} aria-describedby={sizingError ? sizingErrorId : undefined} onChange={e => changePoolNumber('max_size', e.target.value)} onBlur={() => blurPoolNumber('max_size', 0)} />
                 </label>
               </div>
               <details><summary>Advanced lifecycle & admission policy</summary><p>Defaults inherit the execution target policy. Standing pools keep capacity available; warm and on-demand pools manage capacity around runs.</p>
               <div className="pp-field-row">
                 <label className="pp-field"><span>Capacity lifecycle</span><select value={draft.lifecycle_mode} disabled={busy} onChange={e => setDraft(d => d ? { ...d, lifecycle_mode: e.target.value as PoolDraft['lifecycle_mode'] } : d)}><option value="">Target default</option><option value="standing">Standing</option><option value="warm_burst">Warm floor + burst</option><option value="on_demand">On demand</option></select></label>
-                <label className="pp-field"><span>Warm floor</span><input type="number" min={0} step={1} value={draft.warm_floor} disabled={busy || draft.lifecycle_mode === 'standing'} onChange={e => setDraft(d => d ? { ...d, warm_floor: Number(e.target.value) } : d)} /></label>
+                <label className="pp-field"><span>Warm floor</span><input type="number" min={0} step={1} value={poolNumberValue('warm_floor')} disabled={busy || draft.lifecycle_mode === 'standing'} onChange={e => changePoolNumber('warm_floor', e.target.value)} onBlur={() => blurPoolNumber('warm_floor', 0)} /></label>
                 <label className="pp-field"><span>Admission</span><select value={draft.capacity_admission} disabled={busy} onChange={e => setDraft(d => d ? { ...d, capacity_admission: e.target.value as PoolDraft['capacity_admission'] } : d)}><option value="strict">Require all requested capacity</option><option value="best_effort">Proceed with partial capacity</option></select></label>
               </div>
               <div className="pp-field-row">
-                <label className="pp-field"><span>Readiness timeout (seconds)</span><input type="number" min={1} step={1} value={draft.readiness_timeout_seconds} disabled={busy} onChange={e => setDraft(d => d ? { ...d, readiness_timeout_seconds: Number(e.target.value) } : d)} /></label>
-                <label className="pp-field"><span>Idle grace (seconds)</span><input type="number" min={0} step={1} value={draft.idle_grace_seconds} disabled={busy} onChange={e => setDraft(d => d ? { ...d, idle_grace_seconds: Number(e.target.value) } : d)} /></label>
+                <label className="pp-field"><span>Readiness timeout (seconds)</span><input type="number" min={1} step={1} value={poolNumberValue('readiness_timeout_seconds')} disabled={busy} onChange={e => changePoolNumber('readiness_timeout_seconds', e.target.value)} onBlur={() => blurPoolNumber('readiness_timeout_seconds', 1)} /></label>
+                <label className="pp-field"><span>Idle grace (seconds)</span><input type="number" min={0} step={1} value={poolNumberValue('idle_grace_seconds')} disabled={busy} onChange={e => changePoolNumber('idle_grace_seconds', e.target.value)} onBlur={() => blurPoolNumber('idle_grace_seconds', 0)} /></label>
               </div>
               </details>
-              {sizingError ? <div id="pool-sizing-error" className="pp-error" role="alert">{sizingError}</div> : null}
+              {sizingError ? <div id={sizingErrorId} className="pp-error" role="alert">{sizingError}</div> : null}
             </div>
             <div className="pp-modal-actions">
               <button type="button" className="btn btn-secondary" onClick={closeDraft} disabled={busy}>Cancel</button>
@@ -927,11 +966,28 @@ export default function FleetPoolsCard({ canManage = false, resourceId = '' }: P
                   max={(provisionFor.pool.max_size ?? 0) > 0 ? provisionFor.pool.max_size : undefined}
                   step={1}
                   disabled={busy}
-                  value={provisionFor.count}
-                  onChange={e => setProvisionFor(p => (p ? { ...p, count: Number(e.target.value) } : p))}
+                  aria-invalid={Boolean(provisionValidationError) || undefined}
+                  aria-describedby={provisionValidationError ? provisionErrorId : undefined}
+                  value={provisionCountDraft ?? String(provisionFor.count)}
+                  onChange={e => {
+                    const raw = e.target.value
+                    setProvisionCountDraft(raw)
+                    if (raw.trim() !== '') {
+                      const parsed = Number(raw)
+                      if (Number.isFinite(parsed)) {
+                        setProvisionFor(p => (p ? { ...p, count: parsed } : p))
+                      }
+                    }
+                  }}
+                  onBlur={() => {
+                    if (provisionCountDraft !== null && provisionCountDraft.trim() === '') {
+                      setProvisionFor(p => (p ? { ...p, count: p.baselineCount } : p))
+                    }
+                    setProvisionCountDraft(null)
+                  }}
                 />
               </label>
-              {provisionValidationError ? <div className="pp-error" role="alert">{provisionValidationError}</div> : null}
+              {provisionValidationError ? <div id={provisionErrorId} className="pp-error" role="alert">{provisionValidationError}</div> : null}
               {provisioner?.can_provision ? (
                 <p className="pp-muted">Reconciles requested capacity through <code>{provisioner.name}</code>. PaaS targets launch registered templates asynchronously; Kubernetes retains its existing member-aware behavior.</p>
               ) : (

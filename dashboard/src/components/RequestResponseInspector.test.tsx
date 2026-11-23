@@ -213,12 +213,31 @@ describe('RequestResponseInspector', () => {
     expect(panel().id).toBe(tab('Request')!.getAttribute('aria-controls'))
     expect(panel().getAttribute('aria-labelledby')).toBe(tab('Request')!.id)
     expect(button('Copy full request', panel())).toBeDefined()
-    // Only the active view is shown; the others stay mounted but hidden.
+    // Unvisited panels stay empty until clicked, and visited ones stay mounted when hidden.
     expect(button('Copy full response', panel())).toBeUndefined()
     expect(panels().filter(node => !node.hidden)).toHaveLength(1)
     const responsePanel = document.getElementById(tab('Response')!.getAttribute('aria-controls')!)!
     expect(responsePanel.hidden).toBe(true)
     expect(button('Copy full response', responsePanel)).toBeDefined()
+    const correlationPanel = document.getElementById(tab('Correlation')!.getAttribute('aria-controls')!)!
+    expect(correlationPanel.childElementCount).toBe(0)
+  })
+
+  it('defers protocol_evidence serialization until the Raw sub-tab is opened', () => {
+    const protocolEvidence = { protocol: 'http', largePayload: 'x'.repeat(256) }
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      render(<Harness event={event({ snapshot: wireSnapshot, protocol_evidence: protocolEvidence })} />)
+      expect(stringify.mock.calls.some(([value]) => value === protocolEvidence)).toBe(false)
+      const rawPanel = document.getElementById(tab('Raw')!.getAttribute('aria-controls')!)!
+      expect(rawPanel.childElementCount).toBe(0)
+
+      act(() => tab('Raw')!.click())
+      expect(stringify.mock.calls.some(([value]) => value === protocolEvidence)).toBe(true)
+      expect(rawPanel.textContent).toContain('Protocol Evidence')
+    } finally {
+      stringify.mockRestore()
+    }
   })
 
   it('moves between tabs with the arrow, Home and End keys', () => {

@@ -58,6 +58,7 @@ function Harness({
   onRevealInScript,
   activeWorkspace,
   onOpenRequestResponse,
+  onOpenRuntimeSettings,
   script = SAMPLE_SCRIPT,
   onReplayOptions,
   onPromoteSessionOverrides,
@@ -83,6 +84,7 @@ function Harness({
   onRevealInScript?: (event: BrowserReplayEvent) => void
   activeWorkspace?: string
   onOpenRequestResponse?: () => void
+  onOpenRuntimeSettings?: () => void
 }) {
   const [expandedEvent, setExpandedEvent] = useState<number | null>(initialExpandedEvent)
   const [replayOptions, setReplayOptions] = useState<ReplayOptionsState>(DEFAULT_REPLAY_OPTIONS)
@@ -113,6 +115,7 @@ function Harness({
       addExtractorDefinition={() => ({ status: 'applied', actionName: 'Load catalog', extractorAdded: true, extractorAvailable: true, requestRepaired: false })}
       activeWorkspace={activeWorkspace}
       onOpenRequestResponse={onOpenRequestResponse}
+      onOpenRuntimeSettings={onOpenRuntimeSettings}
       replaceExtractorDefinition={() => true}
       applyReplaySuggestedLocator={() => {}}
       breakpointSummary="0 breakpoints"
@@ -806,5 +809,66 @@ describe('ScriptReplayDebuggerView', () => {
       Array.from(inspector.querySelectorAll('button')).find(b => b.textContent === 'Find usages in source')!.click()
     })
     expect(selectOutlineParameter).toHaveBeenCalledWith('account')
+  })
+
+  it('uses a section landmark for #debug-detail-panel, defaults right rail to Variables, pairs tablists, and offers full-override handoff in Debug options', async () => {
+    const onOpenRuntimeSettings = vi.fn()
+    await act(async () => {
+      root.render(<Harness detailHost={portalHost} report={null} session={null} onOpenRuntimeSettings={onOpenRuntimeSettings} />)
+    })
+
+    const detailSection = host.querySelector('section#debug-detail-panel[aria-label="Debug detail"]')
+    expect(detailSection).toBeTruthy()
+    const railTabs = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Debug detail views"] [role="tab"]'))
+    expect(railTabs.find(tab => tab.textContent?.includes('Variables'))?.getAttribute('aria-selected')).toBe('true')
+    // Active tab sets aria-controls to the mounted tabpanel; inactive unmounted tabs omit dangling IDREFs.
+    for (const tab of railTabs) {
+      if (tab.getAttribute('aria-selected') === 'true') {
+        const panelId = tab.getAttribute('aria-controls')
+        expect(panelId).toBeTruthy()
+        const controlled = document.getElementById(panelId!)
+        expect(controlled?.getAttribute('role')).toBe('tabpanel')
+        expect(controlled?.getAttribute('aria-labelledby')).toBe(tab.id)
+      } else {
+        expect(tab.hasAttribute('aria-controls')).toBe(false)
+      }
+    }
+
+    const bottomTabs = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Debug logs and problems"] [role="tab"]'))
+    expect(bottomTabs.length).toBe(3)
+    for (const tab of bottomTabs) {
+      if (tab.getAttribute('aria-selected') === 'true') {
+        const panelId = tab.getAttribute('aria-controls')
+        expect(panelId).toBeTruthy()
+        expect(document.getElementById(panelId!)?.getAttribute('role')).toBe('tabpanel')
+      } else {
+        expect(tab.hasAttribute('aria-controls')).toBe(false)
+      }
+    }
+    const problemsTab = bottomTabs.find(tab => tab.textContent?.includes('Problems'))!
+    await act(async () => { problemsTab.click() })
+    expect(problemsTab.getAttribute('aria-controls')).toBe('debug-bottom-panel-problems')
+    expect(host.querySelector('#debug-bottom-panel-problems')?.getAttribute('aria-labelledby')).toBe('debug-bottom-tab-problems')
+
+    const optionsBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.startsWith('Debug options'))!
+    expect(optionsBtn.hasAttribute('aria-controls')).toBe(false)
+    await act(async () => { optionsBtn.click() })
+    expect(optionsBtn.getAttribute('aria-controls')).toBe('debug-session-options')
+    await vi.waitFor(() => expect(host.querySelector('#debug-session-options [data-testid="debug-open-all-session-overrides"]')).toBeTruthy())
+    expect(host.querySelector('#debug-session-options [data-testid="runtime-settings-canonical-groups"]')).toBeNull()
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('#debug-session-options [data-testid="debug-open-all-session-overrides"]')!.click()
+    })
+    expect(onOpenRuntimeSettings).toHaveBeenCalledTimes(1)
+    expect(optionsBtn.hasAttribute('aria-controls')).toBe(false)
+
+    // Opening via Session overrides and closing immediately resets runtimeOverridesFocusRef so next normal open focuses first input.
+    const runtimeEntry = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-overrides-entry"]')!
+    await act(async () => { runtimeEntry.click() })
+    expect(optionsBtn.getAttribute('aria-controls')).toBe('debug-session-options')
+    await act(async () => { optionsBtn.click() })
+    expect(optionsBtn.hasAttribute('aria-controls')).toBe(false)
+    await act(async () => { optionsBtn.click() })
+    expect(document.activeElement).toBe(host.querySelector('#debug-session-options input'))
   })
 })

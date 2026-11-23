@@ -29,7 +29,7 @@ export type SwaggerRequestBody = {
 }
 
 export type SwaggerOperation = {
-  source: string
+  source?: string
   method: string
   path: string
   category: string
@@ -41,6 +41,14 @@ export type SwaggerOperation = {
   parameters: SwaggerParameter[]
   requestBody: SwaggerRequestBody | null
   responses: SwaggerResponse[]
+}
+
+const operationSourceRanges = new WeakMap<SwaggerOperation, { rawSource: string; start: number; end: number }>()
+
+export function getSwaggerOperationSource(operation: SwaggerOperation): string {
+  if (typeof operation.source === 'string') return operation.source
+  const range = operationSourceRanges.get(operation)
+  return range ? range.rawSource.slice(range.start, range.end) : ''
 }
 
 export type SwaggerDocument = {
@@ -55,11 +63,14 @@ export type SwaggerDocument = {
 const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options'])
 
 const CATEGORY_BY_PATH_SEGMENT: Record<string, string> = {
+  '.well-known': 'CI/CD',
   ai: 'AI Assistance',
+  analysis: 'Analytics & Root Cause',
   'application-repository': 'Workspace & Assets',
   applications: 'Workspace & Assets',
   archives: 'Results & Reporting',
   auth: 'Identity & Access',
+  bridge: 'Recording & Replay',
   'browser-recorder': 'Recording & Replay',
   'browser-replay': 'Recording & Replay',
   capacity: 'Scheduling',
@@ -75,8 +86,10 @@ const CATEGORY_BY_PATH_SEGMENT: Record<string, string> = {
   'execution-plans': 'Test Execution',
   fleet: 'Operations & Observability',
   folders: 'Workspace & Assets',
+  'generator-gateway': 'Operations & Observability',
   integrations: 'Integrations & Protocols',
   library: 'Script Library',
+  llm: 'LLM Performance',
   metrics: 'Operations & Observability',
   monitoring: 'Operations & Observability',
   'object-repositories': 'Script Authoring',
@@ -279,7 +292,6 @@ function parseOperation(path: string, method: string, lines: string[]): SwaggerO
   const summary = readField(lines, 'summary', 6) || `${method.toUpperCase()} ${path}`
   const tags = parseTags(lines)
   return {
-    source: lines.join("\n"),
     method: method.toUpperCase(),
     path,
     category: categoryForPath(path),
@@ -296,6 +308,12 @@ function parseOperation(path: string, method: string, lines: string[]): SwaggerO
 
 export function parseSwaggerDocument(source: string): SwaggerDocument {
   const lines = source.split('\n')
+  const lineOffsets = new Array<number>(lines.length)
+  let offset = 0
+  for (let i = 0; i < lines.length; i += 1) {
+    lineOffsets[i] = offset
+    offset += lines[i].length + 1
+  }
   const title = cleanYamlValue(lines.find(line => /^ {2}title:\s+/.test(line))?.replace(/^ {2}title:\s+/, '') || 'APEX Load API')
   const version = cleanYamlValue(lines.find(line => /^ {2}version:\s+/.test(line))?.replace(/^ {2}version:\s+/, '') || '')
   const serverUrl = cleanYamlValue(lines.find(line => /^\s*-\s+url:\s+/.test(line))?.replace(/^\s*-\s+url:\s+/, '') || '')
@@ -325,7 +343,13 @@ export function parseSwaggerDocument(source: string): SwaggerDocument {
       while (operationEnd < lines.length && !/^ {4}[a-z]+:\s*$/.test(lines[operationEnd]) && !/^ {2}\/.+:\s*$/.test(lines[operationEnd])) {
         operationEnd += 1
       }
-      operations.push(parseOperation(path, method, lines.slice(operationStart, operationEnd)))
+      const operation = parseOperation(path, method, lines.slice(operationStart, operationEnd))
+      const rawStart = operationStart < lineOffsets.length ? lineOffsets[operationStart] : source.length
+      const rawEnd = operationEnd < lineOffsets.length
+        ? Math.max(rawStart, lineOffsets[operationEnd] - 1)
+        : source.length
+      operationSourceRanges.set(operation, { rawSource: source, start: rawStart, end: rawEnd })
+      operations.push(operation)
       cursor = operationEnd
       if (cursor < lines.length && /^ {2}\/.+:\s*$/.test(lines[cursor])) break
     }

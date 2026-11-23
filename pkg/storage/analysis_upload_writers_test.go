@@ -402,44 +402,6 @@ func TestAnalysisUploadMissingProjectCannotAcceptLegacyOrphanImport(t *testing.T
 		t.Fatal("orphan cursor was mutated", current, err)
 	}
 }
-func TestAnalysisUploadSchemaMigrationRecreatesJournalAndPreservesPriorLedgerIdentity(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.db")
-	first, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedMonitorFixture(t, first)
-	if _, err = first.db.Exec(`DROP TABLE analysis_upload_writers`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = first.db.Exec(`DELETE FROM schema_migrations WHERE version=34`); err != nil {
-		t.Fatal(err)
-	}
-	if err = first.Close(); err != nil {
-		t.Fatal(err)
-	}
-	upgraded, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upgraded.Close()
-	var prior string
-	if err = upgraded.db.QueryRow(`SELECT fingerprint FROM schema_migrations WHERE version=33`).Scan(&prior); err != nil || prior != "348e5bff6128c23431046d91f301e65f219eaa542faead33fc42d1508c4587df" {
-		t.Fatal("prior migration identity changed", prior, err)
-	}
-	var uploadRelease string
-	if err = upgraded.db.QueryRow(`SELECT fingerprint FROM schema_migrations WHERE version=34`).Scan(&uploadRelease); err != nil || uploadRelease != "52971cd3c20e72aefeb2c719f02e125a3689f107a50981c4da14d01a8e34783b" {
-		t.Fatal("published upload migration identity changed", uploadRelease, err)
-	}
-	var current string
-	if err = upgraded.db.QueryRow(`SELECT fingerprint FROM schema_migrations WHERE version=?`, currentSchemaRelease().Version).Scan(&current); err != nil || current != schemaConvergenceFingerprint() {
-		t.Fatal("latest schema migration did not converge", current, err)
-	}
-	in := uploadWriterFixture(t, upgraded)
-	if _, err = upgraded.BeginAnalysisUploadWriter(t.Context(), uploadWriterRequest(in)); err != nil {
-		t.Fatal("recreated upload journal unavailable", err)
-	}
-}
 func TestAnalysisUploadQuiescenceAcceptsExactWriterBudgetAndRejectsOneBeyond(t *testing.T) {
 	s, _, _ := monitorFixture(t)
 	in := uploadWriterFixture(t, s)

@@ -50,6 +50,11 @@ function classifyAuth(route: ApiEndpointCatalogRoute) {
   if (path === '/api/v1/auth/access-review') return classification(['view_audit'])
   if (path.startsWith('/api/v1/auth/user-activity')) return classification(['view_user_activity'])
   if (path.startsWith('/api/v1/auth/service-accounts')) return classification(['manage_service_accounts'])
+  if (path.startsWith('/api/v1/auth/directory-mappings')) return classification(['manage_user_bindings'])
+  if (path === '/api/v1/auth/directory/groups' || path === '/api/v1/auth/directory/users') {
+    return classification(['manage_users', 'manage_user_bindings'])
+  }
+  if (path === '/api/v1/auth/directory/sync' || path === '/api/v1/auth/directory/status') return classification(['manage_users'])
   if (path === '/api/v1/auth/users') {
     return method === 'GET' ? classification(['manage_users', 'manage_user_bindings']) : classification(['manage_users'])
   }
@@ -142,6 +147,7 @@ function classifySystem(route: ApiEndpointCatalogRoute) {
   }
   if (path === '/api/v1/runtime-settings/support-matrix') return classification(['view_system', 'view_scripts', 'view_tests'])
   if (path.startsWith('/api/v1/downloads')) return classification(['view_system'])
+  if (path.startsWith('/api/v1/system/support/')) return classification(['manage_system'])
   if (path.includes('/settings') || path.includes('/snapshots') || path.includes('/generators/drain') || path.includes('/restarts')) {
     return readWrite(method, ['view_system'], ['manage_system'])
   }
@@ -151,6 +157,7 @@ function classifySystem(route: ApiEndpointCatalogRoute) {
 function classifyIntegrations(route: ApiEndpointCatalogRoute) {
   const { method, path } = route
   if (path === '/api/v1/integrations/github/webhook') return classification([])
+  if (path.includes('/admin-support/')) return classification(['manage_system'])
   if (path.includes('/github/config') || path.includes('/github/diagnostics')) return classification(['view_scripts', 'view_system'])
   if (path.includes('/github/installations') || path.includes('/github/webhooks')) return classification(['view_system'])
   if (path.includes('/github/check-links')) return classification(['view_tests', 'view_system'])
@@ -258,6 +265,8 @@ export function classifyEndpointForDocs(route: ApiEndpointCatalogRoute): DocsVis
       return readWrite(route.method, ['view_tests'], ['manage_tests'])
     case 'results':
       return readWrite(route.method, ['view_tests', 'view_system'], ['manage_tests'])
+    case 'support':
+      return classification([])
     default:
       return { classified: false, operations: [] }
   }

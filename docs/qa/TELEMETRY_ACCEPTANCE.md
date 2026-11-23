@@ -46,14 +46,14 @@ Each fault in TEL-4's matrix names the tests that accept it. The Go tests run in
 |  | `TestTelemetryCheckpointLegacyAndAmbiguousCommit` (`pkg/api/telemetry_checkpoint_test.go`) | Go |
 |  | `TestTelemetryCheckpointAdoptionDoesNotOverwriteNewerEffects` (`pkg/api/telemetry_checkpoint_test.go`) | Go |
 |  | `TestTelemetryCheckpointFencesAndOrdering` (`pkg/storage/telemetry_checkpoint_test.go`) | Go |
-|  | `TestTelemetryCheckpointMigrationAndRestart` (`pkg/storage/telemetry_checkpoint_test.go`) | Go |
-| Notification outbox storage: replay, leases, upgrade and deletion | `TestTelemetryNotificationOutboxContract` (`pkg/storage/telemetry_notification_outbox_test.go`) | Go |
+|  | `TestTelemetryCheckpointRestart` (`pkg/storage/telemetry_checkpoint_test.go`) | Go |
+| Notification outbox storage: replay, leases, reopen and deletion | `TestTelemetryNotificationOutboxContract` (`pkg/storage/telemetry_notification_outbox_test.go`) | Go |
 |  | `TestTelemetryNotificationOutboxAdmissionAndBounds` (`pkg/storage/telemetry_notification_outbox_test.go`) | Go |
 |  | `TestTelemetryNotificationOutboxExhaustionAndRevocation` (`pkg/storage/telemetry_notification_outbox_test.go`) | Go |
 |  | `TestTelemetryNotificationOutboxIndependentStores` (`pkg/storage/telemetry_notification_outbox_test.go`) | Go |
 |  | `TestTelemetryNotificationOutboxObsoleteIncarnationCannotStarveQueue` (`pkg/storage/telemetry_notification_outbox_test.go`) | Go |
 |  | `TestTelemetryNotificationOutboxPreservesFutureVersions` (`pkg/storage/telemetry_notification_outbox_test.go`) | Go |
-|  | `TestTelemetryNotificationOutboxUpgradeReopenAndProjectDeletion` (`pkg/storage/telemetry_notification_outbox_test.go`) | Go |
+|  | `TestTelemetryNotificationOutboxReopenAndProjectDeletion` (`pkg/storage/telemetry_notification_outbox_test.go`) | Go |
 | Atomic acceptance delivery: archive recovery, authorization, scrubbing, retry and shutdown | `TestTelemetryNotificationRuntimeScrubsAndPinsRecipients` (`pkg/api/telemetry_notification_runtime_test.go`) | Go |
 |  | `TestTelemetryNotificationRuntimeRetriesOnlyFailedDestinations` (`pkg/api/telemetry_notification_runtime_test.go`) | Go |
 |  | `TestTelemetryNotificationRuntimeSaturationAndShutdownRemainRetryable` (`pkg/api/telemetry_notification_runtime_test.go`) | Go |

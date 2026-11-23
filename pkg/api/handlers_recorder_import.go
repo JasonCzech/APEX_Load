@@ -102,6 +102,7 @@ func (s *Server) handleReplayRecorderImport(w http.ResponseWriter, r *http.Reque
 		writeBrowserReplayStartError(w, replayErr)
 		return
 	}
+	s.recordReplaySupportRedaction(replay.ID, result.Script, nil, nil, nil, nil)
 	response["replay_session_id"] = replay.ID
 	response["replay_session"] = replay
 	writeScriptImportResponse(w, http.StatusCreated, response)

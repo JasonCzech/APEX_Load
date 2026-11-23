@@ -60,8 +60,10 @@ func TestTrimPersistedTestHistoryKeepsNewestWindow(t *testing.T) {
 		if err := store.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE test_id = ?`, "history-retention").Scan(&count); err != nil {
 			t.Fatal(err)
 		}
-		if count != 3 {
-			t.Fatalf("%s tied-timestamp count = %d, want strict cap 3", table, count)
+		// The five rows at +10s tie the cutoff (the 3rd-newest timestamp), so
+		// all of them stay and every older row goes.
+		if count != 5 {
+			t.Fatalf("%s tied-timestamp count = %d, want the 5 rows that tie the cutoff", table, count)
 		}
 	}
 }

@@ -285,54 +285,353 @@ The dashboard renders this payload in **Monitoring** (`#/monitoring?category=ove
 
 ### Upgrade And Migration Policy
 
-Metadata migrations must be additive, idempotent, and safe to run at controller startup. SQLite remains suitable for local development and single-node evaluation. PostgreSQL is the production target for shared enterprise deployments because controller replicas and singleton leases need shared transactional coordination.
+SQLite remains suitable for local development and single-node evaluation. PostgreSQL is the production target for shared enterprise deployments because controller replicas and singleton leases need shared transactional coordination.
 
 Archive bundles carry schema versions in both metadata and manifest files. Readers should preserve backwards compatibility for supported archive schema versions and expose report-completeness warnings for missing optional files.
 
 Dashboard static assets are versioned with the controller binary. Production rollout should build the dashboard before packaging the controller and verify that root SPA routing serves `index.html`.
 
-PostgreSQL integer width (one-time, on upgrade): earlier releases created every
-schema `INTEGER` column as PostgreSQL `int4`, which cannot hold the int64 values
-the schema stores (a test longer than about 2.1s could not be saved). The
-controller now widens every int4 column in APEX Load's own tables to `BIGINT`
-at startup. This is lossless, but PostgreSQL rewrites each affected table under
-an `ACCESS EXCLUSIVE` lock, so the first start after upgrading takes time
-proportional to table size; each table logs `widened PostgreSQL int4 columns to
-BIGINT` with its elapsed time. Replicas serialize on an advisory lock, and later
-starts skip the step. During a rolling upgrade, replicas still running the old
-binary can log a transient `cached plan must not change result type` once per
-cached statement; upgrading all replicas clears it. Tables in the same schema
-that APEX Load did not create are never altered.
+Metadata schema (fresh baseline): this release starts from a new database
+schema, recorded as version 100 (`baseline`) in `schema_migrations` with a
+per-dialect fingerprint. It creates its schema only in an empty database and
+does not upgrade a database an earlier build created. Building the baseline
+in an empty PostgreSQL schema is one transaction of about 930 statements, one
+round trip each: on a high-latency database the first start can take
+minutes. A liveness kill part way rolls the build back, and the next start
+begins it again, so the pod could crash-loop: the Helm chart's controller
+therefore has a startup probe (`controller.startupProbe`, 10 s × 180 = 30
+minutes by default) that holds liveness off until the first answer; raise
+`failureThreshold` for a slower database. At startup,
+before any DDL, the controller decides:
+
+- **Empty database** (no tables with names APEX Load uses, and no object of
+  another application with a name the baseline gives one of its own indexes,
+  triggers, sequences, types or functions; on PostgreSQL, in the schema the
+  first entry of `search_path` names): it builds the whole schema in one
+  transaction, creating every object without `IF NOT EXISTS`, checks every
+  named index and trigger is on its table, and records the baseline row. A
+  failure leaves the database empty. Replicas starting together build it once.
+- **At the baseline** (the version 100 row is present, its fingerprint
+  matches this build and every baseline table exists): no DDL runs, except
+  the opt-in TimescaleDB setup (`APEXLOAD_TIMESCALEDB`). Tracking triggers
+  that are missing, disabled or set to fire only on replicas, named indexes
+  and triggers missing or on another table, and scripts without a content
+  revision are logged as warnings (`schema drift at the baseline (not
+  repaired)`), and so is an `insert_seq` column dropped by hand, left
+  without its default, or whose sequence was dropped (none is re-added); they
+  never stop the start. On PostgreSQL the trigger functions
+  are checked too: one whose body or `search_path` is not the baseline's for
+  this schema is refused (`trigger_functions_changed`, below), because
+  writes would then bump no counter, or another schema's. Repairs of rows the
+  start makes on every start are skipped with a warning when the database or
+  the login may only read, so a read-only SQLite file or a read-only
+  login still opens; a login that may not read every baseline table (SELECT on
+  the table, or on each of its columns) fails the start (`may not read N
+  tables`), and so does a login that may insert into `audit_events` or
+  `object_activity_events` (INSERT on the table or any of its columns,
+  directly, through a role or through PUBLIC) but has neither USAGE nor
+  UPDATE on that table's sequence (`audit_events_insert_seq`,
+  `object_activity_events_insert_seq`), without which every such insert
+  fails (`has no USAGE on the sequence ...`, naming each one missing). A
+  login that is not the schema's owner needs USAGE on the schema; SELECT,
+  INSERT, UPDATE and DELETE on every table (SELECT alone for a read-only
+  controller); and USAGE (or UPDATE) on both sequences, for example `GRANT USAGE ON SCHEMA apexload TO app;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA apexload TO
+  app; GRANT USAGE ON SEQUENCE apexload.audit_events_insert_seq,
+  apexload.object_activity_events_insert_seq TO app;`.
+- **Anything else is refused** and nothing in the database is changed. The
+  start fails with `database refused (<cause>): <where> cannot be opened by
+  this build: <what was found>. <what was left unchanged> <what to do>`, for
+  example `database refused (pre_baseline): this SQLite database cannot be
+  opened by this build: ...`. What was left unchanged reads `Nothing in it
+  was changed.` for PostgreSQL; for a SQLite database in WAL mode `Nothing
+  in it was changed: the database file and its -wal are left unchanged; a
+  -shm index file may be created.`; and for one in a rollback journal mode
+  `Nothing in it was changed: the database file and its -journal are left
+  unchanged.` The controller and the desktop app log `database refused` with
+  the `cause`, `where`, `detail`, `remedy` and `start_fresh` fields. The
+  message never suggests deleting the old database.
+
+A SQLite file is inspected in place before the store's own pragmas run,
+through the target of a symbolic link, by a read-only connection. A
+rollback-journal file is read read-only, creating no file: the database file
+and its -journal are left unchanged. For a WAL file, the database file and
+its -wal are left unchanged; a -shm index file may be created. A WAL file with a `-wal`
+(it was not closed cleanly, or another process has it open) is read with
+`mode=ro` and its real `-shm`, which SQLite may create or update and the
+controller never removes; a WAL file without a `-wal` is read with
+`immutable=1`, which creates no sidecar. In a directory the controller may
+not write, a WAL file without a `-wal` (closed cleanly) is inspected and, at
+the baseline, opened read-only that way, whether the file itself is writable
+or not and whether a `-shm` is left over or not; one with a `-wal` is refused
+as `cannot_inspect` (`read-only directory`, with SQLite's own error). A busy
+read (another connection holds a lock it needs) is retried for up to 10
+seconds. A page that does not parse is read again only while another process
+shows signs of writing the database (the database file or its `-wal` changed
+size or modification time, or, checked on Unix, another process holds a
+writer's lock: the `-shm`'s WRITE or CHECKPOINT byte in WAL mode, the
+database file's RESERVED or PENDING byte in a rollback journal mode), within
+the same 10 seconds; otherwise the file is damaged and is refused at once as
+`corrupt`. A process that only has the database open (an idle `sqlite3`
+shell, a backup tool, another controller) is no such sign, so a damaged
+database it holds open is still refused as `corrupt` at once. A database that stays busy or
+keeps changing past the deadline fails the start with SQLite's error and
+`start again`, which is not a refusal and offers no Start fresh. A refusal
+is confirmed by a second inspection before it is reported. A damaged
+rollback-journal file is refused as `corrupt` too, and so is a file that
+starts with the SQLite header but whose header is damaged (a page size or
+payload fractions SQLite rejects: `file is not a database`); a file without
+the SQLite header keeps the driver's own error. A header naming a file
+format version above 2 is `corrupt` too (no SQLite release writes one; a
+future format would change the header string), and so is a schema format
+number above 4 (header bytes 44 to 47); with a `-journal` beside a
+rollback-journal file the header is judged after the hot-journal decision
+(SQLite rolls a hot journal back before it reads the header, so a page 1
+torn mid-write is judged on the rolled-back copy). The file is inspected as
+a WAL database when the header's read version (byte 19) says WAL or a
+`-wal` exists (SQLite opens one that exists, and creates a `-shm` for it).
+Whenever a `schema_migrations` table can be read, a version newer than this
+build's decides first: `newer_build`, whatever else a newer build changed (a
+table it turned into a view, a view under a retired table name). A schema SQLite
+cannot parse (`malformed database schema`, whatever follows: a syntax error,
+an unknown table option, datatype, function or collation, a statement naming
+a missing table or column, an invalid root page) is read again, still
+read-only, with the statements that do not parse skipped, and its ledger
+decides (that read drops the `_pragma` parameters of `APEXLOAD_DB` but
+`busy_timeout`: the driver runs them in sorted order, and one that needs the
+schema, such as `cache_size`, would run before it): newer than this build is
+`newer_build` (no Start fresh: open it with the build that wrote it); a ledger this build knows (its own baseline, a
+pre-baseline one, a different draft of the baseline, a baseline missing
+tables) is `corrupt`, with Start fresh and the backup advice (at the baseline
+the detail says the database holds an object this build cannot parse: damage,
+or an index or view a newer SQLite added); no APEX Load tables at all is
+`foreign_objects`; and only when the ledger cannot be read either (that read
+fails, or the ledger table's own statement does not parse: never a foreign
+ledger) is it `corrupt` when that read fails on a damaged page, for an
+invalid root page or an orphan index, or when the ledger table's stored
+statement is plainly damaged (not `CREATE ... TABLE schema_migrations`), and
+`cannot_inspect` (`unparsable_schema`) otherwise, with no Start fresh: a
+newer build most likely wrote it; open it with that build, or restore a
+backup. A
+rollback-journal file with a hot journal is refused as `hot_journal` when it
+is read-only, or when `APEXLOAD_DB` opens it read-only (`mode=ro`; when
+both hold, the refusal names the read-only file and mentions `mode=ro`); a
+writable one is decided on a copy of it and its `-journal` in
+a private `.apexload-inspect-*` directory beside it, and opened normally
+(which rolls the journal back) unless it would be refused anyway. The start
+holds that directory's `owner.lock` while it copies and checks (an exclusive
+lock on Unix, an open handle on Windows) and removes the directory when it
+is done. Before the copy, inspection directories a stopped start left (no
+start holds their `owner.lock` and it is more than 10 seconds old, or dated
+more than a minute in the future; or, without an owner file, the directory
+is older than a minute or dated more than an hour in the future) are
+removed, and the free space beside the
+database is checked (the database plus twice its `-journal`: the copies,
+and the copy's rollback, which can write the journal's pages back past the
+end of the copied file): when there is too little the start is refused as
+`hot_journal` with `not enough free space beside the database to check it
+safely (needs N bytes, M free)`, and when the copy cannot be made for
+another reason (a read-only folder, say) with `a copy to check it safely
+could not be made beside it` and the copy's error; a copy that was made but
+could not be read is refused with SQLite's error. The database file and its
+`-journal` are stamped before and after the copy (size, modification time,
+the file's identity: inode and device on Unix, volume and file index on
+Windows, and on Unix the change time): a `-journal` that disappears while it
+is copied, or either file changing or being replaced, even with the same
+size within one timestamp tick (another program rolled the journal back and
+wrote meanwhile), makes the start check the database again, up to three
+times. A refusal decided on a copy is reported only when a second,
+independent copy gives the same cause; otherwise the check starts again.
+`mode=ro` in `APEXLOAD_DB` opens the database read-only.
+
+| Cause | What was found | What to do |
+| --- | --- | --- |
+| `pre_baseline` | A ledger from a build before the new schema (versions up to 98) | Start this build on a new, empty database or PostgreSQL schema. Keep the old database and the old build if you need its data |
+| `tables_without_ledger` | Tables with names APEX Load uses, but no `schema_migrations` | Use a new, empty database or schema |
+| `foreign_objects` | A view, index or other non-table object with a name APEX Load uses for a table, or, in a database with none of its tables, an index, trigger, sequence, type or function of another application with a name the baseline gives its own (tables renamed aside in the same schema leave their indexes behind under those names) | Use a new, empty database or schema |
+| `foreign_ledger` | A `schema_migrations` table another tool created, or one recording versions no APEX Load build wrote (such as 0 or 99) or this build does not know | Use a database or schema of its own |
+| `incomplete_baseline` | The ledger records the baseline, but baseline tables are missing | Restore the database from a backup, or start on a new, empty database |
+| `hot_journal` | SQLite only: a rollback-journal file whose `-journal` holds a transaction the program that last wrote it did not finish, when the file is read-only, `APEXLOAD_DB` opens it read-only (`mode=ro`), there is not enough free space beside it for the copy that checks it, or that copy cannot be made or read (a writable one is otherwise rolled back unless it would be refused for another cause) | For a read-only file: make it writable. For `mode=ro`: remove it for one start. For free space: free the space the message names. For a copy that could not be made: make the folder writable. Or let that program recover it, or open it with the `sqlite3` shell as a user who may write it, which rolls the journal back; keep the `-journal` file next to the database |
+| `cannot_inspect` | SQLite only: a WAL file with a `-wal` in a directory the controller may not write (`read-only directory`: SQLite cannot create or use the `-shm` it needs to read the `-wal`), or one SQLite could not read read-only for another reason (`could not read it read-only`, with SQLite's error), or a schema this build cannot parse whose ledger cannot be read either (`unparsable_schema`) | Make the directory writable, or open the database once with the program that wrote it (or `sqlite3`) so it closes cleanly; for SQLite's own error, fix what it names; then start again. For `unparsable_schema`: a newer build most likely wrote it; open it with that build, or restore a backup (reopening it changes nothing) |
+| `corrupt` | SQLite only: a page of the database file does not parse and no other process was changing it (`the database file is damaged`, with SQLite's error) | Restore it from a backup, or keep the file for SQLite's `.recover` command (`sqlite3 <file> .recover`), and start on a new, empty database; in the desktop app Start fresh moves it aside |
+| `fingerprint_mismatch` | A baseline row from a different draft of the baseline (a development or pre-release build) | Start on a new, empty database |
+| `newer_build` | A ledger version above this build's | Run the build that created it, or a newer one |
+| `missing_schema` | PostgreSQL only: the first schema `search_path` names does not exist (a `"$user"` entry without such a schema is skipped, as PostgreSQL does), or it names none | Create the schema, or fix `search_path` in `APEXLOAD_DATABASE_URL` |
+| `schema_not_usable` | PostgreSQL only: that schema exists, but the login has no `USAGE` privilege on it; or the first entry is a system schema (`pg_catalog`, any `pg_*`, `information_schema`) | Grant `USAGE` (and `CREATE` for the first start), or fix `search_path` |
+| `trigger_functions_changed` | PostgreSQL only: a revision-tracking function's body or `search_path` is not the baseline's for this schema (the schema was renamed after its build, or a function replaced or repointed) | After a rename, run the statements the message prints, exactly as printed: `ALTER FUNCTION "<schema>".<function>() SET search_path = "<schema>", pg_temp;` for each function, the schema quoted as an identifier; a replaced body needs a restore or a new schema |
+
+On PostgreSQL the start logs the schema it selected (`PostgreSQL schema
+selected`). It reads `search_path` as PostgreSQL does (unquoted names have
+their ASCII letters folded to lower case, names are truncated to 63 bytes, a
+`"$user"` entry without a usable schema is skipped). PostgreSQL itself skips
+any entry that does not exist or that the login may not use, and would
+resolve names in the next one; the start refuses instead, so it never builds
+in, or reads, a schema the operator did not name first. The build keeps the
+configured path after the target schema (event triggers and extension
+functions of other applications resolve as before), and pins each trigger
+function's `search_path` to exactly its own schema, then `pg_temp`, so a
+write to a schema's tables from a session of another schema advances that
+schema's own counters. A fresh build also checks every index name it made
+against the baseline's (an index of another application named like one
+PostgreSQL derives for a baseline unique constraint is refused before the
+build).
+
+In the desktop app the startup screen explains the refusal and offers
+**Start fresh** only for the private SQLite database in the app data folder,
+when it is a regular file, and the cause is one a new database answers. There
+is no button, and the message says why or what to do instead, for
+`newer_build`, `hot_journal` (saying whether a read-only file, a read-only
+open, free space, or a copy that could not be made or read stopped the
+check), `cannot_inspect` (saying whether the folder is read-only, SQLite
+could not read the file read-only, or a newer build most likely wrote a
+schema this build cannot parse, `unparsable_schema`), the PostgreSQL causes (`missing_schema`, `schema_not_usable`,
+`trigger_functions_changed`), a database outside the app data folder
+(`APEXLOAD_DB`), a PostgreSQL store (the screen then speaks of the schema
+and `APEXLOAD_DATABASE_URL`, never of a local file, with advice for the
+cause: a new, empty schema, keeping the old one for the build that created
+it; one of APEX Load's own when another application's objects are there,
+when its `schema_migrations` ledger is another tool's, or when it holds APEX
+Load tables without a ledger (a partial or older APEX Load schema); or a
+restore from a backup), and a database path
+that is a symbolic link. Start fresh is offered for the
+other SQLite causes, `corrupt` included (it only moves the files aside). Only
+on that click it renames
+`apexload.db` and its `-wal`, `-shm` and `-journal` files to
+`apexload.pre-baseline-<UTC date-time>.db` with the same suffixes (a name
+is used only when none of the four exists under it; a hot `-journal` moves
+with its database, so the moved file can still be rolled back and the new
+database inherits nothing; never overwriting a file, never
+deleting one; on a file system without hard links, a rename after checking
+the new name is free), starts on a new, empty database and shows where the old
+file went, and why if the engine then did not start. If a move fails and
+moving back what had moved fails too, Start fresh does not start, its error
+names every file still under its new name, to be moved back by hand, and the
+button is turned off; a move that gave a file its new name but could remove
+neither name leaves that file under both, and is recorded the same way. A
+database file (or `-wal`, `-shm`, `-journal`) that is read-only on Windows, or
+locked on macOS or a BSD (Finder's Locked, an immutable or append-only flag),
+or immutable or append-only on Linux (`chattr +i`, `+a`), is refused before
+anything moves, with the step that clears the flag actually set (`chflags
+nouchg`, `nouappnd`; a system flag needs an administrator, on macOS from
+Recovery; `chattr -i`, `-a`); so is a folder that refuses the record of the
+moves, with the same advice for the folder. Before its first move Start fresh records the planned
+moves, and once every move succeeded (or the undo put everything back) it
+removes the record; a failed undo rewrites it with the files left under
+their new names. Each database has a record of its own beside it,
+`.apexload-start-fresh-<key>.json`, where the key is the first 16 hex digits
+of the SHA-256 of the database file name, NFC-normalised and lower-cased
+(for `apexload.db`, `.apexload-start-fresh-439ad753df9942d1.json`): every
+spelling of the same file on a case-insensitive file system has one record,
+and no database name is too long for its record's. The record holds the
+database file name, its state and its files, with names relative to the
+folder (so a moved app data folder keeps them); names compare as the file
+system does (NFC-normalised and case-folded on macOS and Windows, exactly
+elsewhere). One database's Start fresh never touches another's record: a
+record that names another database, or whose every entry is ignored, blocks
+and names itself, to be inspected, and is never removed. It is written atomically and owner-only (a temporary file, flushed
+and renamed over it; stale temporary files older than a minute are removed
+on the next start), and removed with a few retries, the folder flushed
+after; if it still cannot be removed, the Start fresh screen says so. A
+crash part way through the moves leaves the planned moves: the files
+already moved block. Once the last move succeeds the record is rewritten as
+finished (`moved`) before it is removed, and so is a leftover record of
+planned moves a later start reads as finished: one that then cannot be
+removed blocks nothing, whatever the original names hold later. The record of
+planned moves also holds the database file's identity (device and inode, or
+volume and file index; only the inode or file index is compared, the folder
+fixing the volume, since device numbers change across mounts on btrfs, NFS,
+ZFS or overlay file systems) and its size and modification time (which
+decide where no identity can be read). Only that file found under its
+planned new name proves the move: the database file moves last, so every
+move happened, the record is finished whatever the original names hold (the
+new database's files), it lists nothing, and the old sidecars or database
+are never sent beside the new database. A different file at the database's
+name with no such proof (a new database after the kept one was renamed, or
+a copy of the never-moved database restored there), or an unproven file
+under the planned new name, blocks without listing anything to move, and
+says not to move any of the files beside this database: delete the record
+once the old database and its sidecars are found together. A record of
+planned moves whose sidecars are all under their new names and whose
+database file is proven moved is removed and blocks nothing. The same file under both names (the move linked the new name but
+did not remove the old one) is still one move short and blocks, with the
+advice to remove the extra name; a file whose original name now holds a
+different file blocks with the advice to compare the two, never to move one
+over the other, and then to keep the one needed: moving the listed file out
+of the folder (or deleting it), or renaming the file at the original name
+aside and moving the listed file back, ends that entry's block. (A record an unreleased draft wrote, the shared
+`.apexload-start-fresh-stuck.json` or one named after the database file,
+blocks only a database it names, or every database of its folder when it
+cannot be read.) While
+one of them is still under its new name the desktop app does not open the
+local database at all (a `-wal` stuck under another name would make it read
+as an older or emptier database, and the baseline could be built inside the
+old file), offers no Start fresh, and lists each file and the name to move
+it back to (or the extra name to remove, or the two files to compare), then
+asks to quit and reopen APEX Load; once none is, the
+record is removed and the next start goes on as usual. A record that exists
+but cannot be read or parsed blocks the same way and names itself: inspect
+it, or delete it once the files are back. Entries naming a file outside the
+folder, another database's files, or the database itself, are flagged and ignored; nothing is ever
+moved or deleted because of a record entry; ignored entries are logged. If
+the list of stuck files cannot be written, the record of the planned moves
+still holds the block; only when neither is left does the block last just
+this session, and the screen and the error then say so: move the files back
+before quitting (a later start without a record offers Start fresh again). A `.pre-baseline-` sidecar without that
+record (a kept database deleted later, say) never turns it off. The diagnostics bundle (Export diagnostics)
+carries a `startup_refusal` section: the cause, the reason, the scrubbed
+detail and remedy, whether Start fresh was offered, and the stuck files and
+the record's path; its `startup_error` is the screen's current text.
+
+A write that names a scenario (a draft, an execution plan, a timeslot, an
+external result import, a scenario schedule and its approval) while that
+scenario is being deleted with a scripts-only run's last run (its unedited
+auto scenario) fails with HTTP 409 `the scenario was deleted while saving;
+reload and retry` (body code `scenario_deleted`; the dashboard then keeps
+the draft it was saving and saves it again without the scenario), instead
+of saving a row that names a deleted scenario. A
+scenario draft also needs its scenario to exist when it is saved, so a save
+that arrives after the delete (from a replica whose scenario list has not
+caught up yet) gets the same 409. Execution plans may name scenarios that do
+not exist (yet), and keep doing so.
+
+PostgreSQL lock table: the baseline is built in one transaction that holds
+about 2,600 locks at once (measured on PostgreSQL 16, about four in five of
+them relation locks; the count grows a little with each schema change).
+PostgreSQL's shared lock table has `max_locks_per_transaction * (max_connections
++ autovacuum_max_workers + 1 + max_worker_processes + max_wal_senders +
+max_prepared_transactions)` slots shared by every session; the defaults hold
+the build. A
+server with a smaller table, or one busy enough that fewer than about 2,600
+slots are free, fails the first start with SQLSTATE 53200 (`out of shared
+memory`); the controller reports `PostgreSQL ran out of lock table space`,
+names the current settings and a `max_locks_per_transaction` to set (at least
+128), and leaves the database empty. Raise the setting, restart PostgreSQL and
+start the controller again. Later starts at the baseline take no such locks.
+
+PostgreSQL integer width: every schema `INTEGER` column is created as
+`BIGINT`. The one-time `int4` widening of earlier releases is gone with the
+other upgrade steps, because no earlier database is upgraded.
+
+Upgrades and HA: every controller replica of a deployment moves to this
+release together, on the same new database. A rolling upgrade from an earlier
+build is not possible: the new build refuses the old database, and an earlier
+build refuses the new one (`database schema version 100 is newer than
+supported version 98`) before it changes anything. Back up before upgrading;
+nothing is backed up automatically. Later releases add numbered migrations
+after the baseline that run once at startup, each in its own transaction.
 
 The controller also refuses to start with `APEXLOAD_CONTROLLER_HA=true` unless
 `APEXLOAD_STORE=postgres`. The store backend is selected by `APEXLOAD_STORE`,
 not by the presence of `APEXLOAD_DATABASE_URL`, which is ignored (with a
 warning) on the SQLite store.
 
-Partial runtime override rows (schema version 89): from this release the
-dashboard, apexctl and the API store scenario, group, run and plan entry
-runtime settings as partial rows, which list the paths they override in
-`override_fields` (see the
+Partial runtime override rows: the dashboard, apexctl and the API store
+scenario, group, run and plan entry runtime settings as partial rows, which
+list the paths they override in `override_fields` (see the
 [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows)).
-A controller built before schema version 89 does not know
-`override_fields`: it reads such a row as a whole-section row, so the sections
-it carries replace the script's (auth, default headers, TLS and proxy are
-wiped for that run), and its next save of the scenario or plan writes the row
-back without `override_fields`. Schema version 89 changes no table; it exists
-so that a pre-89 controller refuses to start against a database this release
-has opened (`database schema version 89 is newer than supported version 88`).
-That check runs only at startup, so it does not stop old replicas that are
-already running during a rolling upgrade:
-
-- Upgrade every controller replica before anyone edits scenarios, execution
-  plans or Command Center runtime settings, or close admission for the
-  upgrade window as for other contract changes.
-- A client can check the controller first: `GET /api/v1/dsl/config-catalog`
-  lists `runtime_overrides_partial` in `capabilities` on a controller that
-  applies partial rows path by path.
-- Rolling back after this release has written partial rows requires restoring
-  the pre-upgrade database backup; the startup check refuses the older binary
-  otherwise.
+A client can check the controller first: `GET /api/v1/dsl/config-catalog`
+lists `runtime_overrides_partial` in `capabilities` on a controller that
+applies partial rows path by path.
 
 A stored runtime settings row this controller cannot use, because it cannot
 decode it or its `override_fields` names a path this build does not know (a
@@ -416,12 +715,15 @@ partial runtime override rows above.
 
 Rollback expectations:
 
-- Additive metadata columns may remain after rollback.
-- Columns widened from `int4` to `BIGINT` stay `BIGINT`; older binaries read and write them unchanged.
+- A database this release created cannot be opened by an earlier build: it
+  refuses it at startup (`database schema version 100 is newer than supported
+  version 98`) without changing it. Rolling back means starting the earlier
+  build on its own pre-upgrade database, or restoring the pre-upgrade backup;
+  data written since the upgrade stays only in the new database.
+- No release can be rolled back across a schema version without a restore.
+  Back up before upgrading; nothing is backed up automatically.
+- All replicas move together, forward and back.
 - Older binaries may ignore newer optional archive fields. Retained replay reports are the exception: an older binary refuses one a newer build wrote (see "Retained replay reports" above) until the controller is rolled forward.
-- Destructive migrations require an explicit backup and release note.
-- A database this release has opened (schema version 89 or later) refuses a pre-89 controller, because it may hold partial runtime override rows; roll back by restoring the pre-upgrade backup.
-- Schema version 92 adds the nullable `bound_values_json` column to the four project and application secret tables (secret bound values). A pre-92 controller refuses a database a 92+ controller has opened; roll back by restoring the pre-upgrade backup.
 
 ### Failure Modes And Recovery
 
@@ -461,9 +763,20 @@ APEX Load supports SQLite for local development and PostgreSQL for shared enterp
 - Back up the SQLite file and archive directory.
 - Provision PostgreSQL 16 or newer.
 - Set object archive storage before migrating production evidence when possible.
-- Run the target controller once against PostgreSQL in a staging environment to initialize schema migrations.
+- Run the target controller once against an empty PostgreSQL database in a staging environment to confirm it builds the schema.
 
 ### Export
+
+The source must be a SQLite database this release created or opened: one at
+the baseline (schema version 100, see [Upgrade And Migration
+Policy](#upgrade-and-migration-policy)). A database an earlier build created
+cannot be migrated to PostgreSQL with this release, because this release
+neither upgrades it nor reads it; it would also refuse a PostgreSQL database
+copied from it. Start this build once against the SQLite file
+(`APEXLOAD_STORE=sqlite`, `APEXLOAD_DB` pointing at it) to confirm it is at the
+baseline: a start that is refused names the cause, and nothing in the file is
+changed. Use exactly the build you are migrating to on both sides, so source
+and target have the same baseline.
 
 Create a consistent SQLite export:
 
@@ -499,6 +812,8 @@ APEXLOAD_DATABASE_URL=postgres://apexload:***@postgresql:5432/apexload?sslmode=r
 | 8 | service accounts, service-account roles, settings |
 
 5. Preserve IDs exactly. Existing scripts, scenarios, runs, archive metadata, RBAC grants, and dashboard links depend on stable IDs.
+6. Do not copy `schema_migrations`; the target already holds its own baseline row. Step 2 built the target with the same seed rows the source has (the default domain, project, legacy application and release); copy over them by ID instead of inserting duplicates.
+7. Start the controller normally. It finds the target at the baseline and runs no DDL. No repair mode or backfill step is needed: both sides have the same schema, and the steps this release runs on every start (release groups for new projects, generator pool pointers, Kubernetes execution targets) cover the copied rows.
 
 ### Validation Counts
 

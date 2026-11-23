@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
+import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import { useComputeApi } from '../hooks/api/useComputeApi'
 import type { CloudConnection, CloudConnectionInput, ExecutionTarget, ExecutionTargetInput, ExecutionTargetTestResult } from '../types/compute'
 import { getErrorMessage } from '../utils/errorUtils'
 import { cloudConnectionError, executionTargetError, parseComputeRegistrationManifest } from './computeInfrastructureModel'
+import LoadingState from './ux/LoadingState'
+import EmptyState from './ux/EmptyState'
 import './parityPanels.css'
 
 interface Props { canManage?: boolean }
@@ -34,18 +36,23 @@ function splitList(value: string): string[] {
 
 export default function ComputeInfrastructureCard({ canManage = false }: Props) {
   const api = useComputeApi()
+  const { runGuarded } = useNavigationGuardRunner()
   const [connections, setConnections] = useState<CloudConnection[]>([])
   const [targets, setTargets] = useState<ExecutionTarget[]>([])
   const [connectionDraft, setConnectionDraft] = useState<CloudConnectionInput | null>(null)
   const [targetDraft, setTargetDraft] = useState<ExecutionTargetInput | null>(null)
+  const [subnetsDraft, setSubnetsDraft] = useState<string | null>(null)
+  const [securityGroupsDraft, setSecurityGroupsDraft] = useState<string | null>(null)
   const [manifest, setManifest] = useState('')
   const [showManifest, setShowManifest] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [oneTimeTokens, setOneTimeTokens] = useState<Array<{ target: string; token: string }>>([])
   const [testResult, setTestResult] = useState<{ target: string; result: ExecutionTargetTestResult } | null>(null)
 
   const load = useCallback(async () => {
+    setLoading(true)
     try {
       const [connectionResponse, targetResponse] = await Promise.all([api.listCloudConnections(), api.listExecutionTargets()])
       setConnections(connectionResponse.cloud_connections || [])
@@ -53,6 +60,8 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
       setError(null)
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to load compute infrastructure.'))
+    } finally {
+      setLoading(false)
     }
   }, [api])
 
@@ -75,6 +84,8 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
   const discardDrafts = useCallback(() => {
     setConnectionDraft(null)
     setTargetDraft(null)
+    setSubnetsDraft(null)
+    setSecurityGroupsDraft(null)
     setManifest('')
     setShowManifest(false)
     setError(null)
@@ -165,15 +176,25 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
           <div className="pp-muted">Separate reusable cloud identities from runtime placement. Terraform creates infrastructure; APEX Load registers and manages capacity.</div>
         </div>
         {canManage ? <div className="pp-row-actions">
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => setConnectionDraft(emptyConnection())}>Cloud Connection</button>
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy || connections.length === 0} onClick={() => setTargetDraft(emptyTarget())}>Execution Target</button>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setShowManifest(value => !value)}>Import Terraform Manifest</button>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => runGuarded(() => { discardDrafts(); setConnectionDraft(emptyConnection()) })}>Cloud Connection</button>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy || connections.length === 0} onClick={() => runGuarded(() => { discardDrafts(); setTargetDraft(emptyTarget()) })}>Execution Target</button>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => {
+            const wasOpen = showManifest
+            runGuarded(() => {
+              if (wasOpen) {
+                discardDrafts()
+              } else {
+                discardDrafts()
+                setShowManifest(true)
+              }
+            })
+          }}>Import Terraform Manifest</button>
         </div> : null}
       </div>
 
       {!canManage ? <div className="pp-muted">Compute infrastructure requires the manage_system permission.</div> : null}
       {error ? <div className="pp-error" role="alert">{error}</div> : null}
-      {oneTimeTokens.length > 0 ? <div className="pp-error" role="status">
+      {oneTimeTokens.length > 0 ? <div className="pp-notice-warning" role="status">
         <strong>One-time reverse enrollment token{oneTimeTokens.length === 1 ? '' : 's'}</strong>
         {oneTimeTokens.map(item => <div key={item.target}>
           <div>{item.target}</div>
@@ -191,51 +212,59 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
         <div className="pp-row-actions"><button type="button" className="btn btn-primary btn-sm" disabled={busy || !manifest.trim()} onClick={() => void importManifest()}>Import</button></div>
       </div> : null}
 
-      <div className="pp-section">
-        <div className="pp-section-header"><span>Cloud Connections</span><span className="pp-muted">{connections.length}</span></div>
-        {connections.length === 0 ? <div className="pp-empty pp-empty-compact">Register an Azure subscription or AWS account identity first.</div> : <div className="pp-list">{connections.map(connection =>
-          <div className="pp-row" key={connection.id}><div className="pp-row-main"><div className="pp-row-title">{connection.name}<span className={statusPill(connection.status)}>{connection.status}</span></div>
-            <div className="pp-row-meta"><span>{connection.provider}</span><span>{connection.auth_mode}</span><span>{connection.azure_subscription_id || connection.aws_account_id || 'ambient scope'}</span><span>{connection.aws_region || connection.azure_resource_group || 'provider default scope'}</span></div>
-          </div></div>)}</div>}
-      </div>
+      {loading && connections.length === 0 && targets.length === 0 ? (
+        <LoadingState what="compute infrastructure" className="pp-loading" />
+      ) : (
+        <>
+          <div className="pp-section">
+            <div className="pp-section-header"><span>Cloud Connections</span><span className="pp-muted">{connections.length}</span></div>
+            {connections.length === 0 ? <EmptyState compact title="Register an Azure subscription or AWS account identity first." /> : <div className="pp-list">{connections.map(connection =>
+              <div className="pp-row" key={connection.id}><div className="pp-row-main"><div className="pp-row-title">{connection.name}<span className={statusPill(connection.status)}>{connection.status}</span></div>
+                <div className="pp-row-meta"><span>{connection.provider}</span><span>{connection.auth_mode}</span><span>{connection.azure_subscription_id || connection.aws_account_id || 'ambient scope'}</span><span>{connection.aws_region || connection.azure_resource_group || 'provider default scope'}</span></div>
+              </div></div>)}</div>}
+          </div>
 
-      <div className="pp-section">
-        <div className="pp-section-header"><span>Execution Targets</span><span className="pp-muted">{targets.length}</span></div>
-        {targets.length === 0 ? <div className="pp-empty pp-empty-compact">No PaaS execution targets registered.</div> : <div className="pp-list">{targets.map(target => {
-          const tested = testResult?.target === target.id ? testResult.result : null
-          return <div className="pp-row" key={target.id}><div className="pp-row-main">
-            <div className="pp-row-title">{target.name}<span className={statusPill(target.last_check_status || target.status)}>{target.last_check_status || target.status}</span></div>
-            <div className="pp-row-meta"><span>{target.kind}</span><span>{target.connectivity_mode} connectivity</span><span>{target.capabilities.can_scale ? 'warm scale' : 'no warm scale'}</span><span>{target.capabilities.can_launch ? 'burst launch' : 'no burst launch'}</span>{target.enrollment_token_expires_at ? <span>token expires {new Date(target.enrollment_token_expires_at).toLocaleDateString()}</span> : null}</div>
-            {tested ? <div className="pp-list">{tested.probes.map(probe => <div key={probe.probe} className={probe.ok ? 'pp-muted' : 'pp-error'}>{probe.probe}: {probe.message || (probe.ok ? 'ready' : 'failed')}</div>)}</div> : null}
-          </div>{canManage ? <div className="pp-row-actions"><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void testTarget(target)}>Test</button></div> : null}</div>
-        })}</div>}
-      </div>
+          <div className="pp-section">
+            <div className="pp-section-header"><span>Execution Targets</span><span className="pp-muted">{targets.length}</span></div>
+            {targets.length === 0 ? <EmptyState compact title="No PaaS execution targets registered." /> : <div className="pp-list">{targets.map(target => {
+              const tested = testResult?.target === target.id ? testResult.result : null
+              return <div className="pp-row" key={target.id}><div className="pp-row-main">
+                <div className="pp-row-title">{target.name}<span className={statusPill(target.last_check_status || target.status)}>{target.last_check_status || target.status}</span></div>
+                <div className="pp-row-meta"><span>{target.kind}</span><span>{target.connectivity_mode} connectivity</span><span>{target.capabilities.can_scale ? 'warm scale' : 'no warm scale'}</span><span>{target.capabilities.can_launch ? 'burst launch' : 'no burst launch'}</span>{target.enrollment_token_expires_at ? <span>token expires {new Date(target.enrollment_token_expires_at).toLocaleDateString()}</span> : null}</div>
+                {tested ? <div className="pp-list">{tested.probes.map(probe => <div key={probe.probe} className={probe.ok ? 'pp-muted' : 'pp-error'}>{probe.probe}: {probe.message || (probe.ok ? 'ready' : 'failed')}</div>)}</div> : null}
+              </div>{canManage ? <div className="pp-row-actions"><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void testTarget(target)}>Test</button></div> : null}</div>
+            })}</div>}
+          </div>
+        </>
+      )}
 
-      {connectionDraft ? <div className="pp-section" aria-label="Cloud connection editor">
+      {connectionDraft ? <section className="pp-section" aria-label="Cloud connection editor">
         <div className="pp-section-header"><span>New Cloud Connection</span></div>
         <div className="pp-field-row"><label className="pp-field"><span>Name</span><input value={connectionDraft.name} onChange={event => setConnectionDraft({ ...connectionDraft, name: event.target.value })} /></label>
           <label className="pp-field"><span>Provider</span><select value={connectionDraft.provider} onChange={event => { const provider = event.target.value as 'azure' | 'aws'; setConnectionDraft(provider === 'azure' ? emptyConnection() : { name: '', provider: 'aws', auth_mode: 'aws_ambient', aws_partition: 'aws', aws_region: '', status: 'active' }) }}><option value="azure">Azure</option><option value="aws">AWS</option></select></label></div>
         {connectionDraft.provider === 'azure' ? <>
           <div className="pp-field-row"><label className="pp-field"><span>Subscription ID</span><input value={connectionDraft.azure_subscription_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, azure_subscription_id: event.target.value })} /></label><label className="pp-field"><span>Default resource group</span><input value={connectionDraft.azure_resource_group || ''} onChange={event => setConnectionDraft({ ...connectionDraft, azure_resource_group: event.target.value })} /></label></div>
           <label className="pp-field"><span>Authentication</span><select value={connectionDraft.auth_mode} onChange={event => setConnectionDraft({ ...connectionDraft, auth_mode: event.target.value as CloudConnectionInput['auth_mode'] })}><option value="azure_identity">Managed/workload identity</option><option value="azure_service_principal">Service principal</option></select></label>
-          {connectionDraft.auth_mode === 'azure_service_principal' ? <div className="pp-field-row"><label className="pp-field"><span>Tenant ID</span><input value={connectionDraft.azure_tenant_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, azure_tenant_id: event.target.value })} /></label><label className="pp-field"><span>Client ID</span><input value={connectionDraft.azure_client_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, azure_client_id: event.target.value })} /></label><label className="pp-field"><span>Client secret (write-only)</span><input type="password" value={connectionDraft.client_secret || ''} onChange={event => setConnectionDraft({ ...connectionDraft, client_secret: event.target.value })} /></label></div> : null}
+          {connectionDraft.auth_mode === 'azure_service_principal' ? <div className="pp-field-row"><label className="pp-field"><span>Tenant ID</span><input value={connectionDraft.azure_tenant_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, azure_tenant_id: event.target.value })} /></label><label className="pp-field"><span>Client ID</span><input value={connectionDraft.azure_client_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, azure_client_id: event.target.value })} /></label><label className="pp-field"><span>Client secret (write-only)</span><input type="password" autoComplete="new-password" value={connectionDraft.client_secret || ''} onChange={event => setConnectionDraft({ ...connectionDraft, client_secret: event.target.value })} /></label></div> : null}
           {connectionDraft.auth_mode === 'azure_service_principal' ? <label className="pp-field"><span>Credential environment variable (alternative to client secret)</span><input value={connectionDraft.credential_env_var || ''} onChange={event => setConnectionDraft({ ...connectionDraft, credential_env_var: event.target.value })} /></label> : null}
         </> : <>
           <div className="pp-field-row"><label className="pp-field"><span>AWS region</span><input value={connectionDraft.aws_region || ''} onChange={event => setConnectionDraft({ ...connectionDraft, aws_region: event.target.value })} /></label><label className="pp-field"><span>Account ID</span><input value={connectionDraft.aws_account_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, aws_account_id: event.target.value })} /></label></div>
           <label className="pp-field"><span>Authentication</span><select value={connectionDraft.auth_mode} onChange={event => { const authMode = event.target.value as CloudConnectionInput['auth_mode']; setConnectionDraft({ ...connectionDraft, auth_mode: authMode, credential_env_var: authMode === 'aws_static_keys' ? connectionDraft.credential_env_var : '' }) }}><option value="aws_ambient">Task/workload role</option><option value="aws_assume_role">Assume role</option><option value="aws_static_keys">Static keys</option></select></label>
           {connectionDraft.auth_mode === 'aws_assume_role' ? <label className="pp-field"><span>Role ARN</span><input value={connectionDraft.aws_role_arn || ''} onChange={event => setConnectionDraft({ ...connectionDraft, aws_role_arn: event.target.value })} /></label> : null}
-          {connectionDraft.auth_mode === 'aws_assume_role' ? <label className="pp-field"><span>External ID (write-only, optional)</span><input type="password" value={connectionDraft.aws_external_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, aws_external_id: event.target.value })} /></label> : null}
-          {connectionDraft.auth_mode === 'aws_static_keys' ? <div className="pp-field-row"><label className="pp-field"><span>Access key ID</span><input value={connectionDraft.aws_access_key_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, aws_access_key_id: event.target.value })} /></label><label className="pp-field"><span>Secret access key (write-only)</span><input type="password" value={connectionDraft.aws_secret_access_key || ''} onChange={event => setConnectionDraft({ ...connectionDraft, aws_secret_access_key: event.target.value })} /></label></div> : null}
+          {connectionDraft.auth_mode === 'aws_assume_role' ? <label className="pp-field"><span>External ID (write-only, optional)</span><input type="password" autoComplete="new-password" value={connectionDraft.aws_external_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, aws_external_id: event.target.value })} /></label> : null}
+          {connectionDraft.auth_mode === 'aws_static_keys' ? <div className="pp-field-row"><label className="pp-field"><span>Access key ID</span><input value={connectionDraft.aws_access_key_id || ''} onChange={event => setConnectionDraft({ ...connectionDraft, aws_access_key_id: event.target.value })} /></label><label className="pp-field"><span>Secret access key (write-only)</span><input type="password" autoComplete="new-password" value={connectionDraft.aws_secret_access_key || ''} onChange={event => setConnectionDraft({ ...connectionDraft, aws_secret_access_key: event.target.value })} /></label></div> : null}
           {connectionDraft.auth_mode === 'aws_static_keys' ? <label className="pp-field"><span>Credential environment variable (alternative to secret access key)</span><input value={connectionDraft.credential_env_var || ''} onChange={event => setConnectionDraft({ ...connectionDraft, credential_env_var: event.target.value })} /></label> : null}
         </>}
-        <div className="pp-row-actions"><button type="button" className="btn btn-secondary btn-sm" onClick={() => setConnectionDraft(null)}>Cancel</button><button type="button" className="btn btn-primary btn-sm" disabled={busy || Boolean(cloudConnectionError(connectionDraft))} onClick={() => void saveConnection()}>Save Connection</button></div>
-      </div> : null}
+        <div className="pp-row-actions"><button type="button" className="btn btn-secondary btn-sm" onClick={() => runGuarded(() => { setConnectionDraft(null); setError(null) })}>Cancel</button><button type="button" className="btn btn-primary btn-sm" disabled={busy || Boolean(cloudConnectionError(connectionDraft))} onClick={() => void saveConnection()}>Save Connection</button></div>
+      </section> : null}
 
-      {targetDraft ? <div className="pp-section" aria-label="Execution target editor">
+      {targetDraft ? <section className="pp-section" aria-label="Execution target editor">
         <div className="pp-section-header"><span>New Execution Target</span></div>
         <div className="pp-field-row"><label className="pp-field"><span>Name</span><input value={targetDraft.name} onChange={event => setTargetDraft({ ...targetDraft, name: event.target.value })} /></label>
           <label className="pp-field"><span>Runtime</span><select value={targetDraft.kind} onChange={event => {
             const kind = event.target.value
+            setSubnetsDraft(null)
+            setSecurityGroupsDraft(null)
             if (kind === 'azure_container_apps') { setTargetDraft(emptyTarget()); return }
             if (kind === 'azure_container_instances') {
               setTargetDraft({ ...emptyTarget(), kind: 'azure_container_instances', connectivity_mode: 'direct', standing_owner: 'external', azure_container_apps: undefined, azure_container_instances: { resource_group: '', container_group_template: '', subnet_id: '', location: '', expected_principal_id: '' } })
@@ -260,12 +289,12 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
         </> : null}
         {targetDraft.kind === 'aws_ecs_fargate' && targetDraft.aws_ecs_fargate ? <>
           <div className="pp-field-row"><label className="pp-field"><span>ECS cluster</span><input value={targetDraft.aws_ecs_fargate.cluster} onChange={event => setTargetDraft({ ...targetDraft, aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, cluster: event.target.value } })} /></label><label className="pp-field"><span>Warm service</span><input value={targetDraft.aws_ecs_fargate.warm_service || ''} onChange={event => setTargetDraft({ ...targetDraft, aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, warm_service: event.target.value } })} /></label><label className="pp-field"><span>Burst task definition</span><input value={targetDraft.aws_ecs_fargate.burst_task_definition || ''} onChange={event => setTargetDraft({ ...targetDraft, burst_owner: event.target.value ? 'apex' : 'disabled', aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, burst_task_definition: event.target.value } })} /></label></div>
-          <div className="pp-field-row"><label className="pp-field"><span>Subnets (comma-separated)</span><input value={(targetDraft.aws_ecs_fargate.subnets || []).join(', ')} onChange={event => setTargetDraft({ ...targetDraft, aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, subnets: splitList(event.target.value) } })} /></label><label className="pp-field"><span>Security groups</span><input value={(targetDraft.aws_ecs_fargate.security_groups || []).join(', ')} onChange={event => setTargetDraft({ ...targetDraft, aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, security_groups: splitList(event.target.value) } })} /></label><label className="pp-field"><span>Public IP assignment</span><select value={targetDraft.aws_ecs_fargate.assign_public_ip || 'disabled'} onChange={event => setTargetDraft({ ...targetDraft, aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, assign_public_ip: event.target.value as 'enabled' | 'disabled' } })}><option value="disabled">Disabled (private subnets)</option><option value="enabled">Enabled</option></select></label></div>
+          <div className="pp-field-row"><label className="pp-field"><span>Subnets (comma-separated)</span><input value={subnetsDraft ?? (targetDraft.aws_ecs_fargate.subnets || []).join(', ')} onChange={event => { setSubnetsDraft(event.target.value); setTargetDraft({ ...targetDraft, aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, subnets: splitList(event.target.value) } }) }} /></label><label className="pp-field"><span>Security groups</span><input value={securityGroupsDraft ?? (targetDraft.aws_ecs_fargate.security_groups || []).join(', ')} onChange={event => { setSecurityGroupsDraft(event.target.value); setTargetDraft({ ...targetDraft, aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, security_groups: splitList(event.target.value) } }) }} /></label><label className="pp-field"><span>Public IP assignment</span><select value={targetDraft.aws_ecs_fargate.assign_public_ip || 'disabled'} onChange={event => setTargetDraft({ ...targetDraft, aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, assign_public_ip: event.target.value as 'enabled' | 'disabled' } })}><option value="disabled">Disabled (private subnets)</option><option value="enabled">Enabled</option></select></label></div>
           <label className="pp-field"><span>Expected task role ARN</span><input value={targetDraft.aws_ecs_fargate.expected_task_role_arn || ''} onChange={event => setTargetDraft({ ...targetDraft, aws_ecs_fargate: { ...targetDraft.aws_ecs_fargate!, expected_task_role_arn: event.target.value } })} /></label>
         </> : null}
         <div className="pp-muted">Unsupported combinations are disabled by provider capabilities after registration. Connection tests verify identity, provider API access, runtime sidecars, and the registered template.</div>
-        <div className="pp-row-actions"><button type="button" className="btn btn-secondary btn-sm" onClick={() => setTargetDraft(null)}>Cancel</button><button type="button" className="btn btn-primary btn-sm" disabled={busy || Boolean(executionTargetError(targetDraft))} onClick={() => void saveTarget()}>Register Target</button></div>
-      </div> : null}
+        <div className="pp-row-actions"><button type="button" className="btn btn-secondary btn-sm" onClick={() => runGuarded(() => { setTargetDraft(null); setSubnetsDraft(null); setSecurityGroupsDraft(null); setError(null) })}>Cancel</button><button type="button" className="btn btn-primary btn-sm" disabled={busy || Boolean(executionTargetError(targetDraft))} onClick={() => void saveTarget()}>Register Target</button></div>
+      </section> : null}
     </div>
   )
 }

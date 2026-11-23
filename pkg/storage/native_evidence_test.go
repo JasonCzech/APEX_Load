@@ -83,56 +83,6 @@ func TestNativeEvidenceQueryValidation(t *testing.T) {
 	}
 }
 
-func TestNativeEvidenceUpgradesPriorSchemaWithoutLosingHistory(t *testing.T) {
-	path := t.TempDir() + "/upgrade.db"
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	at := time.Now().UTC()
-	if err := store.SaveTest(&TestRecord{ID: "run", Name: "legacy", Status: "COMPLETE", StartTime: at}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveHistory("run", at, map[string]any{"timestamp": at, "total_transactions": 7}); err != nil {
-		t.Fatal(err)
-	}
-	// Recreate the immediately preceding schema and its immutable ledger.
-	if _, err := store.db.Exec("ALTER TABLE test_interval_summaries DROP COLUMN native_evidence_json"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec("DELETE FROM schema_migrations WHERE version >= 24"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	history, err := store.GetHistoryLimit("run", 1)
-	if err != nil || len(history) != 1 {
-		t.Fatalf("legacy history: %v %v", history, err)
-	}
-	legacy := history[0].(IntervalSummaryRecord)
-	if legacy.TotalTx != 7 || legacy.NativeEvidence != nil {
-		t.Fatalf("changed legacy evidence: %+v", legacy)
-	}
-	next := at.Add(time.Second)
-	evidence := &NativeIntervalEvidence{Version: 1, WindowSeconds: 1, Dimensions: map[string]map[string]NativeIntervalMetric{"action": {"Checkout": {Count: 2, P95: 50}}}}
-	if err := store.SaveHistory("run", next, map[string]any{"timestamp": next, "native_evidence": evidence}); err != nil {
-		t.Fatal(err)
-	}
-	history, err = store.GetHistoryLimit("run", 1)
-	if err != nil || len(history) != 1 {
-		t.Fatalf("new history: %v %v", history, err)
-	}
-	if got := history[0].(IntervalSummaryRecord).NativeEvidence; got == nil || got.Dimensions["action"]["Checkout"].P95 != 50 {
-		t.Fatalf("upgraded evidence: %+v", got)
-	}
-}
-
 // Evidence queries execute over action and transaction observations only:
 // message and browser document populations belong to archive panels, where
 // the evidence executors would answer them with an empty series.

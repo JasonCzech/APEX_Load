@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ScriptCodePane, ScriptJsonDocument } from './ScriptJsonAuthoringView'
+import { ScriptCodePane, ScriptJsonDocument, ScriptJsonInsightsView } from './ScriptJsonAuthoringView'
 import type { ScriptCodePaneProps } from './ScriptJsonAuthoringView'
 
 const { captured } = vi.hoisted(() => ({ captured: [] as { basicSetup: unknown; extensions: unknown; editable?: boolean; onChange: (value: string) => void }[] }))
@@ -87,7 +87,7 @@ it('unlocks direct JSON editing in a single click on Edit in Full Script JSON wh
 
   // Return to Selected Action JSON, then click "Edit in Full Script JSON" for 1-click unlock.
   const scopeSelectedBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.script-json-scope-toggle button'))
-    .find(button => button.textContent === 'Selected Action')!
+    .find(button => button.textContent === 'Selected action')!
   await act(async () => { scopeSelectedBtn.click() })
   expect(showFull).toBe(false)
 
@@ -170,4 +170,45 @@ it('offers no edit, apply or parameterize controls when read-only', async () => 
   expect(container.querySelector('.script-code-readonly-pill')?.getAttribute('title')).toBe(
     'Editing is off while debugging.',
   )
+})
+
+it('starts plural and singular issue pill aria-labels with their exact visible labels (WCAG 2.5.3)', async () => {
+  const renderInsights = (errorCount: number, warningCount: number) => (
+    <ScriptJsonInsightsView
+      actionProblems={[]}
+      dataSourceInspectorItems={[]}
+      errorCount={errorCount}
+      extractorInspectorItems={[]}
+      importReview={null}
+      importedParameterFileMappings={[]}
+      onApplyRepairSuggestion={vi.fn()}
+      onOpenParameterData={vi.fn()}
+      onOpenErrorDetails={vi.fn()}
+      onOpenWarningDetails={vi.fn()}
+      onSelectActionProblem={vi.fn()}
+      onSelectExtractor={vi.fn()}
+      parameterInspectorItems={[]}
+      readiness={null}
+      repairSuggestions={[]}
+      scriptLevelIssues={[]}
+      warningCount={warningCount}
+    />
+  )
+
+  await act(async () => { root.render(renderInsights(2, 5)) })
+  const pluralPills = Array.from(container.querySelectorAll<HTMLButtonElement>('.issue-pill-button'))
+  expect(pluralPills.map(button => [button.textContent?.trim(), button.getAttribute('aria-label')])).toEqual([
+    ['2 errors', '2 errors — view details'],
+    ['5 warnings', '5 warnings — view details'],
+  ])
+  for (const button of pluralPills) {
+    expect(button.getAttribute('aria-label')?.toLowerCase()).toContain(button.textContent!.trim().toLowerCase())
+  }
+
+  await act(async () => { root.render(renderInsights(1, 1)) })
+  const singularPills = Array.from(container.querySelectorAll<HTMLButtonElement>('.issue-pill-button'))
+  expect(singularPills.map(button => [button.textContent?.trim(), button.getAttribute('aria-label')])).toEqual([
+    ['1 error', '1 error — view details'],
+    ['1 warning', '1 warning — view details'],
+  ])
 })

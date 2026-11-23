@@ -224,7 +224,7 @@ func (s *SQLiteStore) ListDueTelemetryNotificationDeliveries(ctx context.Context
 	if now.IsZero() || limit < 1 || limit > 100 {
 		return nil, errors.New("invalid telemetry notification scan")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT event_id,destination,state,attempts,owner_token,next_attempt FROM telemetry_notification_deliveries WHERE state IN ('pending','leased') AND next_attempt<=? AND EXISTS(SELECT 1 FROM telemetry_notification_events e WHERE e.id=event_id AND e.format_version=1) ORDER BY next_attempt,event_id,destination LIMIT ?`, now.UTC(), limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT event_id,destination,state,attempts,owner_token,next_attempt FROM telemetry_notification_deliveries WHERE state IN `+notificationDeliveryOpenIn+` AND next_attempt<=? AND EXISTS(SELECT 1 FROM telemetry_notification_events e WHERE e.id=event_id AND e.format_version=1) ORDER BY next_attempt,event_id,destination LIMIT ?`, joinArgs(notificationDeliveryOpenArgs, []any{now.UTC(), limit})...)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +293,7 @@ func (s *SQLiteStore) ClaimTelemetryNotificationDelivery(ctx context.Context, ca
 		token = ""
 		due = now.UTC()
 	}
-	result, err := tx.Exec(`UPDATE telemetry_notification_deliveries SET state=?,attempts=?,owner_token=?,next_attempt=? WHERE event_id=? AND destination=? AND attempts=? AND state IN ('pending','leased') AND next_attempt<=?`, state, attempts, token, due, candidate.EventID, candidate.Destination, candidate.Attempts, now.UTC())
+	result, err := tx.Exec(`UPDATE telemetry_notification_deliveries SET state=?,attempts=?,owner_token=?,next_attempt=? WHERE event_id=? AND destination=? AND attempts=? AND state IN `+notificationDeliveryOpenIn+` AND next_attempt<=?`, joinArgs([]any{state, attempts, token, due, candidate.EventID, candidate.Destination, candidate.Attempts}, notificationDeliveryOpenArgs, []any{now.UTC()})...)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +363,7 @@ func (s *SQLiteStore) FinishTelemetryNotificationDelivery(ctx context.Context, c
 // Keep obsolete outcomes as evidence, but exclude them from the bounded due
 // scan so an altered/deleted incarnation cannot starve other deliveries.
 func retireFencedTelemetryNotification(tx *storeTx, id string) error {
-	if _, err := tx.Exec(`UPDATE telemetry_notification_deliveries SET state='revoked',owner_token='' WHERE event_id=? AND state IN ('pending','leased')`, id); err != nil {
+	if _, err := tx.Exec(`UPDATE telemetry_notification_deliveries SET state='revoked',owner_token='' WHERE event_id=? AND state IN `+notificationDeliveryOpenIn, joinArgs([]any{id}, notificationDeliveryOpenArgs)...); err != nil {
 		return err
 	}
 	return tx.Commit()

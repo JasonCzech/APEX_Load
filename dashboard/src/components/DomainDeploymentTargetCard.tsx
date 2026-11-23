@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { confirmAction } from './ux/confirmAction'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { useClustersApi } from '../hooks/api/useClustersApi'
 import { useDeploymentTargetsApi } from '../hooks/api/useDeploymentTargetsApi'
@@ -164,6 +165,15 @@ export default function DomainDeploymentTargetCard({ domainId, domainName, canMa
   useNavigationGuard(targetGuard, dirty)
 
   const clear = useCallback(async () => {
+    const confirmed = await confirmAction(
+      'Clear the deployment target constraint for this domain? New runs will no longer be restricted to a specific target.',
+      {
+        title: 'Clear deployment target constraint',
+        confirmLabel: 'Clear constraint',
+        destructive: true,
+      },
+    )
+    if (!confirmed) return
     setBusy(true)
     setError(null)
     setStatus(null)
@@ -261,9 +271,9 @@ export default function DomainDeploymentTargetCard({ domainId, domainName, canMa
         </select>
       </label>
 
-      {eligibleExecutionTargets.length > 0 ? <fieldset className="pp-field">
+      {eligibleExecutionTargets.length > 0 ? <fieldset className="pp-field pp-checkbox-group">
         <legend>Allowed execution targets</legend>
-        {eligibleExecutionTargets.map(candidate => { const allowed = draft.allowedTargetIds || []; return <label key={candidate.id}><input type="checkbox" checked={allowed.includes(candidate.id)} disabled={!canManage || busy || draft.defaultExecutionTargetId === candidate.id} onChange={(e) => setDraft({ ...draft, allowedTargetIds: e.target.checked ? [...allowed, candidate.id] : allowed.filter(id => id !== candidate.id) })} /> {candidate.name}</label> })}
+        {eligibleExecutionTargets.map(candidate => { const allowed = draft.allowedTargetIds || []; return <label key={candidate.id} className="pp-checkbox-option"><input type="checkbox" checked={allowed.includes(candidate.id)} disabled={!canManage || busy || draft.defaultExecutionTargetId === candidate.id} onChange={(e) => setDraft({ ...draft, allowedTargetIds: e.target.checked ? [...allowed, candidate.id] : allowed.filter(id => id !== candidate.id) })} /> <span>{candidate.name}</span></label> })}
       </fieldset> : null}
 
       <div className="pp-muted">
@@ -290,7 +300,7 @@ export default function DomainDeploymentTargetCard({ domainId, domainName, canMa
 
       {validationError && <div className="settings-error-inline">{validationError}</div>}
       {error && <div className="settings-error-inline" role="alert">{error}</div>}
-      {status && <div className="pp-muted">{status}</div>}
+      {status && <div className="pp-muted" role="status">{status}</div>}
 
       <div className="settings-inline-actions">
         <button className="btn btn-primary btn-sm" type="button" disabled={!canSave} onClick={() => void save()}>
@@ -304,7 +314,7 @@ export default function DomainDeploymentTargetCard({ domainId, domainName, canMa
         <button
           className="btn btn-secondary btn-sm"
           type="button"
-          disabled={!canManage || busy || !target?.configured}
+          disabled={!canManage || busy || dirty || !target?.configured}
           onClick={() => void clear()}
         >
           Clear constraint

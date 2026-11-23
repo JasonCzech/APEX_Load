@@ -159,6 +159,7 @@
 
   --radius: 16px;
   --z-topbar: 40;
+  --z-support-launcher: 60;
   --z-sidebar: 80;
   --z-popover: 120;
   --z-modal: 220;
@@ -983,3 +984,10 @@ select option:checked {
   cursor: help;
   color: var(--text-muted);
 }
+
+/* Shared horizontally scrollable tables used across Monitoring, Settings, and Run Execution. */
+.advanced-group-table-wrap { overflow-x: auto; max-width: 100%; }
+.advanced-group-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.advanced-group-table th,
+.advanced-group-table td { border-bottom: 1px solid var(--border); padding: 10px; text-align: left; white-space: nowrap; }
+.advanced-group-table thead th { color: var(--text-muted); font-size: 11px; text-transform: var(--label-case, uppercase); }

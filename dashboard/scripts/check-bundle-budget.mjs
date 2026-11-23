@@ -341,20 +341,72 @@ const mib = (value) => value * 1024 * 1024
 // gzip); keep per-asset, route, and Initial shell (<= 208 KiB) limits unchanged,
 // while holding aggregate totals at 11.22 MiB raw / 3.28 MiB gzip JS and
 // 1182 KiB raw / 218 KiB gzip CSS (~0.8-1.4% headroom).
+//
+// 2026-11-20 Monitoring UX (feat/monitoring-ux merged with origin/main e3531ef6e,
+// PR #407 DatabaseBrowserPage): combining deferred MonitoringRightRail / table
+// accessibility CSS (~0.93 KiB gzip) with lazy DatabaseBrowserPage CSS (~1.2 KiB
+// gzip) puts aggregate CSS at 1.15 MiB raw / 218.46 KiB gzip while JS (11.17 MiB
+// raw / 3.26 MiB gzip), per-asset CSS/JS, Scripts route (197.49 KiB), Test
+// execution route (486.35 KiB), and Initial shell (207.66 KiB <= 208.00 KiB)
+// stay inside their existing guards. Recalibrate only the aggregate CSS ceiling
+// to 1190 KiB raw / 221 KiB gzip (~1.16% headroom).
+//
+// 2026-11-21 Scripts UX (feat/scripts-ux stacked PRs after origin/main #407 and
+// #419-#423): measured totals are 11.22 MiB raw / 3.27 MiB gzip JS and CSS
+// 1.15 MiB raw / 218.83 KiB gzip (Initial shell 206.23 KiB <= 208.00 KiB,
+// Scripts library 198.24 KiB <= 238.00 KiB). Keep per-asset, CSS, and route
+// ceilings unchanged while recalibrating aggregate JS totals to 11.35 MiB raw /
+// 3.31 MiB gzip (~1.15% headroom for lazy Scripts UX chunks across PR 1-4).
+//
+// 2026-11-21 Admin support channel & triage inbox (feat/admin-support-teams on
+// origin/main 7d167351a): AdminSupportLauncher, AdminSupportDialog, and
+// AdminSupportSettingsPanel are lazy chunks (with AdminSupportDialog and
+// AdminSupportSettingsPanel explicitly forbidden from Initial shell). What
+// intentionally runs from first paint in Initial shell is AdminSupportProvider
+// plus the 25-entry session-isolated client/API error rings in
+// clientErrorReporting.ts, apiClient.ts, and AuthGate.tsx (+1.35 KiB gzip ->
+// 209.01 KiB gzip). Deferred support chunks, Settings catalog/help metadata,
+// and Help Center / Admin Guide documentation bring aggregate JS to 11.28 MiB
+// raw / 3.29 MiB gzip and aggregate CSS to 1189 KiB raw / 220.83 KiB gzip,
+// while Scripts route (198.03 KiB <= 238 KiB), Test execution route (486.99 KiB
+// <= 520 KiB), and all per-asset JS/CSS ceilings stay unchanged. Move Initial
+// shell to 212 KiB gzip and aggregate totals to 11.45 MiB raw / 3.34 MiB gzip
+// JS and 1204 KiB raw / 224 KiB gzip CSS (~1.4% headroom).
+//
+// 2026-11-22 Recording UX (Slices 1-6 merged with origin/main cc70a48d4 on
+// feat/recording-ux): deferred RecordingStudio, RecordingReviewWorkspace,
+// BrowserRecorderControlPanel, DeviceCapturePanel, RecordingProfilesCard, and
+// lazy RecordingRightRail UI alongside origin/main AdminSupport, Scripts UX,
+// and Entra chunks measures 11.48 MiB raw / 3.34 MiB gzip JS and 1.17 MiB raw
+// (1194.18 KiB) / 222.58 KiB gzip CSS while keeping Initial shell (209.21 KiB
+// <= 212.00 KiB), Scripts route (199.07 KiB <= 238.00 KiB), Test execution route
+// (487.52 KiB <= 520.00 KiB), per-asset JS/CSS, and aggregate CSS limits
+// unchanged. Recalibrate aggregate JS totals to 11.60 MiB raw / 3.38 MiB gzip
+// (~1.1–1.2% headroom).
+//
+// 2026-11-22 Scripts UX consolidated (PRs 2-4 + follow-ups merged with
+// origin/main #427 AdminSupport + #429 Recording UX): combined lazy chunks
+// measure 11.58 MiB raw / 3.39 MiB gzip JS (371 .js files; largest gzip asset
+// 185.93 KiB <= 261 KiB) and 1.12 MiB raw / 218.21 KiB gzip CSS (97 .css
+// files; largest gzip asset 35.56 KiB <= 38 KiB) while keeping Initial shell
+// (208.96 KiB <= 212.00 KiB), Scripts library route (201.87 KiB <= 238.00 KiB),
+// Test execution route (488.09 KiB <= 520.00 KiB), per-asset JS/CSS, and
+// aggregate CSS ceilings strict. Recalibrate only aggregate JS totals to
+// 11.72 MiB raw / 3.43 MiB gzip (~1.1-1.2% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.22),
-    maxTotalGzipBytes: mib(3.28),
+    maxTotalBytes: mib(11.72),
+    maxTotalGzipBytes: mib(3.43),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1182),
-    maxTotalGzipBytes: kib(218),
+    maxTotalBytes: kib(1204),
+    maxTotalGzipBytes: kib(224),
   }),
 })
 
@@ -363,8 +415,8 @@ export const DEFAULT_ROUTE_BUDGETS = Object.freeze([
     id: 'initial-shell',
     label: 'Initial shell',
     entryKey: 'index.html',
-    maxGzipBytes: kib(208),
-    forbiddenAssets: [/codemirror/i, /vendor-three/i, /ScriptEditor/i],
+    maxGzipBytes: kib(212),
+    forbiddenAssets: [/codemirror/i, /vendor-three/i, /ScriptEditor/i, /AdminSupportDialog/i, /AdminSupportSettingsPanel/i],
   }),
   Object.freeze({
     id: 'scripts-library',

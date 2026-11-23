@@ -536,3 +536,147 @@ func TestValidateNotificationsSettingsCapsRetainedAndOutboundFields(t *testing.T
 		})
 	}
 }
+
+func TestEscapeAdaptiveCardText(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "markdown link",
+			in:   "[Approve](https://evil.example)",
+			want: `\[Approve\]\(https://evil.example\)`,
+		},
+		{
+			name: "escaped bracket bypass",
+			in:   `\[Approve](https://evil.example)`,
+			want: `\\\[Approve\]\(https://evil.example\)`,
+		},
+		{
+			name: "autolink and html angle brackets",
+			in:   "<https://evil.example><script>alert(1)</script>",
+			want: `\<https://evil.example\>\<script\>alert\(1\)\</script\>`,
+		},
+		{
+			name: "control and bidi characters",
+			in:   "hello\nworld\r\t\u202Eevil\u2066\uFEFF\x00",
+			want: "hello world   evil",
+		},
+		{
+			name: "unicode line and paragraph separators",
+			in:   "safe\u2028# Heading\u2029- Bullet",
+			want: "safe # Heading - Bullet",
+		},
+		{
+			name: "invalid utf8",
+			in:   string([]byte{0xff, 'o', 'k'}),
+			want: "\uFFFDok",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := escapeAdaptiveCardText(tc.in); got != tc.want {
+				t.Fatalf("escapeAdaptiveCardText(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildTeamsNotificationPayloadSkipsControlOnlyOptionalFacts(t *testing.T) {
+	payload := buildTeamsNotificationPayload(NotificationEvent{
+		Type:       "test_complete",
+		TestID:     "run-1",
+		TestName:   "Smoke",
+		Status:     "COMPLETE",
+		Severity:   "\u202E",
+		Summary:    "\x00\u2028\u2029",
+		Conditions: []string{"\u2066\x07"},
+		Timestamp:  time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC),
+	})
+	body := payload["attachments"].([]map[string]any)[0]["content"].(map[string]any)["body"].([]map[string]any)
+	facts := body[1]["facts"].([]map[string]any)
+	for _, fact := range facts {
+		title := fact["title"].(string)
+		if title == "Severity" || title == "Summary" || title == "Conditions" {
+			t.Fatalf("unexpected empty optional fact %q: %#v", title, fact)
+		}
+	}
+}
+
+func TestBuildTeamsNotificationPayloadHardening(t *testing.T) {
+	event := NotificationEvent{
+		Type:       "threshold_alert",
+		TestID:     "run<[1]>",
+		ProjectID:  "proj(abc)",
+		TestName:   "[Click](https://evil.example)\nNext\u202ELine",
+		Status:     "FAILED<now>",
+		Severity:   "danger\r\n",
+		Summary:    `\[Bypass](https://evil.example) & <https://bad.example>`,
+		Conditions: []string{"p95>(500ms)", "[breach]"},
+		Timestamp:  time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC),
+	}
+	payload := buildTeamsNotificationPayload(event)
+	attachments := payload["attachments"].([]map[string]any)
+	content := attachments[0]["content"].(map[string]any)
+	msteams, ok := content["msteams"].(map[string]any)
+	if !ok || msteams["width"] != "Full" {
+		t.Fatalf("teams msteams metadata = %#v, want width=Full", content["msteams"])
+	}
+	body := content["body"].([]map[string]any)
+	titleBlock := body[0]
+	if wrap, ok := titleBlock["wrap"].(bool); !ok || !wrap {
+		t.Fatalf("teams title wrap = %#v, want true", titleBlock["wrap"])
+	}
+	facts := body[1]["facts"].([]map[string]any)
+	byTitle := map[string]string{}
+	for _, fact := range facts {
+		byTitle[fact["title"].(string)] = fact["value"].(string)
+	}
+	if byTitle["Test"] != `\[Click\]\(https://evil.example\) Next Line` {
+		t.Fatalf("teams escaped Test = %q", byTitle["Test"])
+	}
+	if byTitle["Summary"] != `\\\[Bypass\]\(https://evil.example\) & \<https://bad.example\>` {
+		t.Fatalf("teams escaped Summary = %q", byTitle["Summary"])
+	}
+	if byTitle["Conditions"] != `p95\>\(500ms\), \[breach\]` {
+		t.Fatalf("teams escaped Conditions = %q", byTitle["Conditions"])
+	}
+	if byTitle["Timestamp"] != "2026-05-16T12:00:00Z" {
+		t.Fatalf("teams Timestamp = %q", byTitle["Timestamp"])
+	}
+}
+
+func TestValidateNotificationsRejectsRedactedURLPlaceholder(t *testing.T) {
+	rejected := []string{
+		"https://hooks.slack.com/[redacted]",
+		"https://hooks.slack.com/[REDACTED]",
+		"https://hooks.slack.com/[redacted-url]",
+		"https://hooks.slack.com/%5Bredacted%5D",
+		"https://hooks.slack.com/services?token=%5Bredacted%5D",
+	}
+	for _, rawURL := range rejected {
+		t.Run(rawURL, func(t *testing.T) {
+			err := validateNotificationsSettings(NotificationsSettings{
+				Webhooks: []NotificationWebhookSettings{{
+					Name:   "Masked",
+					URL:    rawURL,
+					Format: notificationFormatSlack,
+				}},
+			})
+			if err == nil || !strings.Contains(err.Error(), "redacted placeholder") {
+				t.Fatalf("validateNotificationsSettings(%q) = %v, want redacted placeholder rejection", rawURL, err)
+			}
+		})
+	}
+	err := validateNotificationsSettings(NotificationsSettings{
+		Webhooks: []NotificationWebhookSettings{{
+			Name:   "Real",
+			URL:    "https://hooks.slack.com/unredacted/path",
+			Format: notificationFormatSlack,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("valid URL unexpectedly failed: %v", err)
+	}
+}

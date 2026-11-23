@@ -590,7 +590,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin"
     },
     {
       "method": "POST",
@@ -824,6 +824,96 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/auth/directory-mappings",
+      "operationId": "handleListEntraDirectoryMappings",
+      "summary": "List Entra Directory Mappings",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/directory-mappings",
+      "operationId": "handleCreateEntraDirectoryMapping",
+      "summary": "Create Entra Directory Mapping",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/directory-mappings/{id}",
+      "operationId": "handleDeleteEntraDirectoryMapping",
+      "summary": "Delete Entra Directory Mapping",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory-mappings/{id}",
+      "operationId": "handleGetEntraDirectoryMapping",
+      "summary": "Get Entra Directory Mapping",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/auth/directory-mappings/{id}",
+      "operationId": "handlePatchEntraDirectoryMapping",
+      "summary": "Patch Entra Directory Mapping",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory/groups",
+      "operationId": "handleSearchEntraGroups",
+      "summary": "Search Entra Groups",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory/status",
+      "operationId": "handleGetEntraGraphStatus",
+      "summary": "Get Entra Graph Status",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/directory/sync",
+      "operationId": "handleRequestEntraGraphSync",
+      "summary": "Request Entra Graph Sync",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/directory/users",
+      "operationId": "handleSearchEntraUsers",
+      "summary": "Search Entra Users",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/auth/effective-access",
       "operationId": "handleGetAuthEffectiveAccess",
       "summary": "Get Auth Effective Access",
@@ -1043,6 +1133,16 @@
       "access": "Requires authentication; service-account scope: service_accounts:manage"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/auth/users/{id}/bindings/batch",
+      "operationId": "handleBatchEntraUserBindings",
+      "summary": "Batch Entra User Bindings",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v1/auth/users/{id}/bindings/{binding_id}",
       "operationId": "handleDeleteUserBinding",
@@ -1071,6 +1171,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; service-account scope: service_accounts:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/users/{id}/entra-link",
+      "operationId": "handleLinkEntraUser",
+      "summary": "Link Entra User",
+      "category": "Identity \u0026 Access",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: service_accounts:manage"
     },
     {
       "method": "POST",
@@ -1833,7 +1943,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read"
     },
     {
       "method": "POST",
@@ -1863,7 +1973,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes"
     },
     {
       "method": "PUT",
@@ -1883,7 +1993,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes"
     },
     {
       "method": "PUT",
@@ -1903,7 +2013,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; domain roles: Viewer, Editor, ProjectAdmin; Entra sessions may read authorized scopes"
     },
     {
       "method": "POST",
@@ -2524,6 +2634,26 @@
       "public": true,
       "authenticated": false,
       "access": "Public (no authentication required)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/integrations/admin-support/credentials",
+      "operationId": "handleDeleteAdminSupportCredentials",
+      "summary": "Delete Admin Support Credentials",
+      "category": "Integrations \u0026 Protocols",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/integrations/admin-support/credentials",
+      "operationId": "handlePutAdminSupportCredentials",
+      "summary": "Put Admin Support Credentials",
+      "category": "Integrations \u0026 Protocols",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
     },
     {
       "method": "DELETE",
@@ -3453,7 +3583,7 @@
       "category": "Workspace \u0026 Assets",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; Entra sessions may read authorized scopes; service-account scope: read"
     },
     {
       "method": "POST",
@@ -6336,6 +6466,26 @@
       "access": "Requires authentication; service-account scope: write"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/support/requests",
+      "operationId": "handleCreateSupportRequest",
+      "summary": "Create Support Request",
+      "category": "Support",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/support/status",
+      "operationId": "handleGetSupportStatus",
+      "summary": "Get Support Status",
+      "category": "Support",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; service-account scope: read"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/system/acceptance-records",
       "operationId": "handleListFeatureAcceptanceRecords",
@@ -6543,7 +6693,27 @@
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/database/orphans",
+      "operationId": "handleGetDatabaseOrphanAudit",
+      "summary": "Get Database Orphan Audit",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/database/orphans/repair",
+      "operationId": "handleRepairDatabaseOrphans",
+      "summary": "Repair Database Orphans",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
     },
     {
       "method": "GET",
@@ -6553,7 +6723,7 @@
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
     },
     {
       "method": "GET",
@@ -6563,7 +6733,7 @@
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
     },
     {
       "method": "GET",
@@ -6573,7 +6743,7 @@
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
     },
     {
       "method": "GET",
@@ -6583,7 +6753,7 @@
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
     },
     {
       "method": "GET",
@@ -6897,6 +7067,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/system/settings/admin-support/test",
+      "operationId": "handleTestAdminSupportWebhook",
+      "summary": "Test Admin Support Webhook",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/system/settings/connections/test",
       "operationId": "handleConnectionTest",
       "summary": "Connection Test",
@@ -6930,6 +7110,46 @@
       "path": "/api/v1/system/settings/notifications/test",
       "operationId": "handleNotificationTest",
       "summary": "Notification Test",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/support/requests",
+      "operationId": "handleListAdminSupportRequests",
+      "summary": "List Admin Support Requests",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/support/requests/{id}",
+      "operationId": "handleGetAdminSupportRequest",
+      "summary": "Get Admin Support Request",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/system/support/requests/{id}",
+      "operationId": "handleUpdateAdminSupportRequest",
+      "summary": "Update Admin Support Request",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/support/requests/{id}/retry",
+      "operationId": "handleRetryAdminSupportDelivery",
+      "summary": "Retry Admin Support Delivery",
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,

@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import './ux.css'
 import { useAnchoredPopover } from './useAnchoredPopover'
 
@@ -7,7 +7,7 @@ import { useAnchoredPopover } from './useAnchoredPopover'
  * non-modal dialog: it takes focus when it opens, closes on Escape (focus
  * returns to the badge), an outside click, or once the badge scrolls away.
  */
-export default function InfoPopover({ label, title, triggerClassName = '', trigger, align = 'start', children }: {
+export default function InfoPopover({ label, title, triggerClassName = '', trigger, align = 'start', onOpenChange, children }: {
   /** Accessible name of the badge, e.g. "Details for Checkout_Flow". */
   label: string
   /** Heading of the panel. */
@@ -16,14 +16,22 @@ export default function InfoPopover({ label, title, triggerClassName = '', trigg
   /** Visible badge content (icon and short text). */
   trigger: ReactNode
   align?: 'start' | 'end'
+  onOpenChange?: (open: boolean) => void
   children: ReactNode
 }) {
   const { open, position, toggle, containerRef, triggerRef, panelRef } = useAnchoredPopover({ align })
   const panelId = useId()
   const titleId = useId()
+  const onOpenChangeRef = useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
+  const prevOpenRef = useRef(open)
 
   useEffect(() => {
     if (open) panelRef.current?.focus()
+    if (prevOpenRef.current !== open) {
+      prevOpenRef.current = open
+      onOpenChangeRef.current?.(open)
+    }
   }, [open, panelRef])
 
   // The badge and its panel sit inside clickable rows: their clicks must not select or expand the row.

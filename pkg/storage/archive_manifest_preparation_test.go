@@ -2,7 +2,6 @@ package storage
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"path/filepath"
 	"strings"
@@ -113,46 +112,5 @@ func TestArchiveManifestPreparationSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	testArchiveManifestPreparation(t, s)
-}
-
-func TestArchiveManifestPreparationMigratesLegacyTable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`CREATE TABLE archive_finalization_jobs(test_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, archive_record_json TEXT NOT NULL, persist_artifacts INTEGER NOT NULL DEFAULT 1, generation INTEGER NOT NULL DEFAULT 1, intent_token TEXT NOT NULL DEFAULT '', refresh_token TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)`)
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(schemaMigrationLedgerDDL); err != nil {
-		t.Fatal(err)
-	}
-	appliedAt := time.Date(2026, 9, 27, 0, 0, 0, 0, time.UTC)
-	for _, prior := range schemaReleases[:17] {
-		if _, err := db.Exec(`INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (?, ?, ?, ?)`, prior.Version, prior.Name, prior.Fingerprint, appliedAt); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	status, err := s.SchemaStatus()
-	if err != nil || status.AppliedVersion != currentSchemaRelease().Version || len(status.Applied) != len(schemaReleases) || len(status.Pending) != 0 {
-		t.Fatalf("release 17 upgrade: %+v %v", status, err)
-	}
-	for i, applied := range status.Applied[:17] {
-		prior := schemaReleases[i]
-		if applied.Name != prior.Name || applied.Fingerprint != prior.Fingerprint || !applied.AppliedAt.Equal(appliedAt) {
-			t.Fatalf("upgrade changed prior release: %+v", applied)
-		}
-	}
 	testArchiveManifestPreparation(t, s)
 }

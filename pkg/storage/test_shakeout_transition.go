@@ -135,7 +135,7 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 	}
 
 	result, err := tx.Exec(`UPDATE tests SET status = ?, pending_since = ?, error = ?, start_authorization_json = ?
-		WHERE id = ? AND ref_key = ? AND project_id = ? AND UPPER(TRIM(COALESCE(status, ''))) = 'SHAKEOUT'`,
+		WHERE id = ? AND ref_key = ? AND project_id = ? AND status = 'SHAKEOUT'`,
 		transition.Status, transition.PendingSince, strings.TrimSpace(transition.Error), authorizationJSON,
 		transition.ID, transition.RefKey, transition.ProjectID)
 	if err != nil {

@@ -927,6 +927,10 @@ func (s *Server) handleCreateProvisioningRequest(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// provisioning_requests.project_id has no foreign key to projects.
+	if !s.requireStorableProjectID(w, req.ProjectID) {
+		return
+	}
 	req.DesiredCount = effectiveDesiredCount
 	req.ID = uuid.New().String()
 	req.Revision = 1

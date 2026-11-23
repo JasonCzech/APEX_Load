@@ -202,4 +202,69 @@ describe('useScriptAuthoringSession', () => {
     expect(session.validationIsCurrent).toBe(false)
     expect(session.admitValidation(request, { validated_fingerprint: request.sent.fingerprint })).toBe('superseded')
   })
+
+  it('defers lazyDocumentKey until validation while tracking structural document changes across edits and reverts', async () => {
+    let lazyCalls = 0
+    const initialBaseline = script('Initial')
+    let lazyDoc: ScriptDefinition = initialBaseline
+    let lazySession!: Session
+
+    function LazyHarness() {
+      lazySession = useScriptAuthoringSession({
+        initialScript: initialBaseline,
+        resolveCurrentScript: () => lazyDoc,
+        flushPendingEdits: base => ({ script: base, editGeneration: 1 }),
+        documentKey: null,
+        lazyDocumentKey: () => {
+          lazyCalls += 1
+          return formatScriptJson(lazyDoc)
+        },
+        contentRevision: props.revision,
+        context: props.context,
+        document: {
+          jsonDirty: false,
+          pendingEditCount: 0,
+          formattedDocument: '',
+          savedDocumentKey: formatScriptJson(initialBaseline),
+          currentScript: lazyDoc,
+          baselineScript: initialBaseline,
+        },
+      })
+      return null
+    }
+
+    await act(async () => root.render(<LazyHarness />))
+    expect(lazyCalls).toBe(0)
+    expect(lazySession.currentBinding).toBeNull()
+    expect(lazySession.dirty).toBe(false)
+
+    // Structured edit marks dirty without eagerly formatting the whole document.
+    lazyDoc = script('Edited')
+    await act(async () => root.render(<LazyHarness />))
+    expect(lazyCalls).toBe(0)
+    expect(lazySession.currentBinding).toBeNull()
+    expect(lazySession.dirty).toBe(true)
+    expect(lazySession.hasDocumentChanges).toBe(true)
+
+    // Revert back to equivalent field values (distinct object ref) clears dirty.
+    lazyDoc = script('Initial')
+    await act(async () => root.render(<LazyHarness />))
+    expect(lazyCalls).toBe(0)
+    expect(lazySession.dirty).toBe(false)
+
+    // Validation resolves the lazy key on demand and keeps binding current until next edit.
+    const request = lazySession.beginValidation(lazySession.resolveDraft(), false)
+    expect(lazyCalls).toBe(1)
+    expect(lazySession.admitValidation(request, { validated_fingerprint: request.sent.fingerprint })).toBe('current')
+    act(() => lazySession.adoptValidated(request, formatScriptJson(lazyDoc)))
+    await act(async () => root.render(<LazyHarness />))
+    expect(lazySession.validationIsCurrent).toBe(true)
+    expect(lazyCalls).toBeGreaterThanOrEqual(2)
+
+    // A post-validation edit recomputes currentBinding and invalidates the held result.
+    lazyDoc = script('Edited again')
+    await act(async () => root.render(<LazyHarness />))
+    expect(lazySession.validationIsCurrent).toBe(false)
+    expect(lazySession.currentBinding?.fingerprint).toBe(draftFingerprint(formatScriptJson(lazyDoc)))
+  })
 })

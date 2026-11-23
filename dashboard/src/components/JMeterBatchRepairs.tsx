@@ -176,7 +176,7 @@ export default function JMeterBatchRepairs({ result, projectId, disabled, reques
     finally { setBusy(false); onBusyChange(false) }
   }
   return <section ref={sectionRef} aria-label="Reviewed JMeter batch repairs" className="lr-warnings">
-    <h4>Reviewed repairs for all scripts</h4>
+    <h3>Reviewed repairs for all scripts</h3>
     <p>Preview and apply a revision of the complete import. Remaining execution blockers stay enforced. Add several repairs to apply them together in one revision.</p>
     <fieldset disabled={disabled || busy}>
       <label>Repair <select ref={repairSelectRef} value={type} onChange={e => { setType(e.target.value); setSecret(null); setClient(null) }}>{choices.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
@@ -210,6 +210,6 @@ export default function JMeterBatchRepairs({ result, projectId, disabled, reques
       </ol>
     </div>}
     {error && <p role="alert">{error}</p>}
-    {previewCurrent && <div aria-label="Batch repair comparison">{preview.scripts.map((s, i) => <details key={i}><summary>{s.name} — {JSON.stringify(s) === JSON.stringify(preview.before[i]) ? 'Unchanged' : 'Changed'}</summary><h5>Before</h5><pre>{JSON.stringify(preview.before[i], null, 2)}</pre><h5>After</h5><pre>{JSON.stringify(s, null, 2)}</pre></details>)}<details><summary>Scenario and remaining blockers</summary><pre>{JSON.stringify({ scenario: preview.scenario_draft, readiness: preview.readiness }, null, 2)}</pre></details></div>}
+    {previewCurrent && <div aria-label="Batch repair comparison">{preview.scripts.map((s, i) => <details key={i}><summary>{s.name} — {JSON.stringify(s) === JSON.stringify(preview.before[i]) ? 'Unchanged' : 'Changed'}</summary><h4>Before</h4><pre>{JSON.stringify(preview.before[i], null, 2)}</pre><h4>After</h4><pre>{JSON.stringify(s, null, 2)}</pre></details>)}<details><summary>Scenario and remaining blockers</summary><pre>{JSON.stringify({ scenario: preview.scenario_draft, readiness: preview.readiness }, null, 2)}</pre></details></div>}
   </section>
 }

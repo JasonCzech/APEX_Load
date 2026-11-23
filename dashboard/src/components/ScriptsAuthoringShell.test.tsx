@@ -413,7 +413,7 @@ describe('ScriptsAuthoringShell', () => {
     expect(headers.some(header => header.includes('Actions'))).toBe(true)
     expect(container.querySelector('.script-create-existing-table tbody tr td:first-child')?.classList.contains('cell-name')).toBe(true)
 
-    const searchInput = container.querySelector('input[aria-label="Search existing scripts"]') as HTMLInputElement | null
+    const searchInput = container.querySelector('.script-create-existing-toolbar input[type="search"]') as HTMLInputElement | null
     expect(searchInput).toBeTruthy()
     if (!searchInput) return
 
@@ -427,7 +427,7 @@ describe('ScriptsAuthoringShell', () => {
 
     await clickButton('Reset')
 
-    const protocolSelect = container.querySelector('select[aria-label="Filter existing scripts by protocol"]') as HTMLSelectElement | null
+    const protocolSelect = container.querySelectorAll('.script-create-existing-toolbar select')[0] as HTMLSelectElement | undefined
     expect(protocolSelect).toBeTruthy()
     if (!protocolSelect) return
 

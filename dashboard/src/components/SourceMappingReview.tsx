@@ -1,4 +1,5 @@
 import TooltipButton from './ux/TooltipButton'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import ImportReviewSectionHeader from './ImportReviewSectionHeader'
 import { MappingReviewDetails, SourceMapPopupDialog } from './MappingReviewDetails'
 import { useMappingReviewState } from './useMappingReviewState'
@@ -17,6 +18,7 @@ import {
 import { canCopyTextToClipboard, copyTextToClipboard } from '../utils/clipboardUtils'
 import { downloadTextFile } from '../utils/fileUtils'
 import CodeLineWrapToggle from './CodeLineWrapToggle'
+import { shouldWrapScriptJsonLines } from './scriptEditorJsonModel'
 import { useCodeLineWrapPreference } from './codeLineWrapPreference'
 import { scrollMappingRowIntoTableView } from './sourceMappingScroll'
 import { buildDslDocument, lineRangeForTargetPath } from './dslJsonPointers'
@@ -808,7 +810,23 @@ export default function SourceMappingReview({
     return () => window.removeEventListener('keydown', handleGlobalKeyDown)
   }, [acknowledgedMappingIds, filteredMappings, selectMapping, selectedMappingId])
 
-  if (files.length === 0 && mappings.length === 0) {
+  const hasReviewContent = files.length > 0 || mappings.length > 0
+  useEffect(() => {
+    const wrap = tableWrapRef.current
+    if (!wrap) return
+    const handleRowClick = (event: MouseEvent) => {
+      const selection = window.getSelection()
+      if (selection && !selection.isCollapsed && selection.toString()) return
+      const target = event.target instanceof Element ? event.target : null
+      if (!target || target.closest('button, a, input, select, textarea')) return
+      const row = target.closest<HTMLTableRowElement>('tbody tr[data-mapping-id]')
+      row?.querySelector<HTMLButtonElement>('[data-mapping-select]')?.click()
+    }
+    wrap.addEventListener('click', handleRowClick)
+    return () => wrap.removeEventListener('click', handleRowClick)
+  }, [hasReviewContent])
+
+  if (!hasReviewContent) {
     return null
   }
 
@@ -881,6 +899,11 @@ export default function SourceMappingReview({
     { key: 'review', label: 'Needs review', value: coverage.review, tooltip: COVERAGE_TOOLTIPS.review },
     { key: 'unsupported', label: 'Unsupported', value: coverage.unsupported, tooltip: COVERAGE_TOOLTIPS.unsupported },
   ]
+
+  const sourceWrapDisabled = Boolean(selectedFile && !noOriginTarget && !shouldWrapScriptJsonLines(sourceText))
+  const dslWrapDisabled = Boolean(!sourceOnly && dslDocument && destinationPath && dslActiveRange && !shouldWrapScriptJsonLines(dslDocument.text))
+  const wrapDisabledBySize = sourceWrapDisabled || dslWrapDisabled
+  const effectiveWrapLines = !wrapDisabledBySize && wrapLines
 
   return (
     <section ref={reviewRootRef} id={id} className={`source-map-review${sourceOnly ? ' source-map-original-only' : ''}`} aria-label={sourceOnly ? 'Original import source review' : undefined}>
@@ -1008,7 +1031,11 @@ export default function SourceMappingReview({
           <input value={filter} onChange={event => { setFilter(event.target.value); setIsTableCollapsed(false) }} placeholder="Function, target, status…" />
         </label>
         {(filter || categoryFilter !== '') && <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setFilter(''); setCategoryFilter('') }}>Clear filters</button>}
-        <CodeLineWrapToggle wrapLines={wrapLines} onChange={setWrapLines} />
+        <CodeLineWrapToggle
+          disabled={wrapDisabledBySize}
+          wrapLines={effectiveWrapLines}
+          onChange={setWrapLines}
+        />
         <button
           type="button"
           className="btn btn-sm btn-secondary source-map-view-options-trigger"
@@ -1100,9 +1127,8 @@ export default function SourceMappingReview({
                 className={mapping.id === selectedMapping?.id ? 'active' : ''}
                 data-mapping-id={mapping.id}
                 data-target-path={mapping.target_path || ''}
-                onClick={() => selectMapping(mapping)}
               >
-                <td className="cell-mono source-map-source-cell" title={formatSourceRange(mapping)}><button type="button" data-mapping-select aria-current={mapping.id === selectedMappingId ? 'true' : undefined} tabIndex={mapping.id === selectedMappingId ? 0 : -1} onClick={event => { event.stopPropagation(); selectMapping(mapping) }}>{formatSourceRange(mapping)}</button></td>
+                <td className="cell-mono source-map-source-cell" title={formatSourceRange(mapping)}><button type="button" data-mapping-select aria-current={mapping.id === selectedMappingId ? 'true' : undefined} tabIndex={mapping.id === selectedMappingId ? 0 : -1} onClick={() => selectMapping(mapping)}>{formatSourceRange(mapping)}</button></td>
                 <td className="source-map-function-cell" title={mapping.function || '-'}>{mapping.function || '-'}</td>
                 <td className="cell-mono source-map-target-cell" title={mappingTargetLabel(mapping)}>{mappingTargetLabel(mapping)}{identity.resolved[mapping.id]?.status === 'moved' && <small>Current: {identity.resolved[mapping.id].path}</small>}{['changed', 'missing', 'ambiguous'].includes(identity.resolved[mapping.id]?.status) && <small>Identity: {identity.resolved[mapping.id].status}</small>}</td>
                 <td className="source-map-status-cell">
@@ -1175,23 +1201,25 @@ export default function SourceMappingReview({
           </div>
           {selectedFile && !noOriginTarget && sourceTextNote && <p className="source-map-text-limit" role="status">{sourceTextNote}</p>}
           {selectedFile && !noOriginTarget ? (
-            <Suspense fallback={<PaneFallback />}>
-              <LinkedCodePane
-                value={sourceText}
-                language={selectedFile.language}
-                searchQuery={filter}
-                gutterStatuses={sourceGutter}
-                activeRange={sourceActiveRange}
-                onLineClick={handleSourceLineClick}
-                ariaLabel={`${selectedFile.path} source`}
-                maxHeight="100%"
-                wrapLines={wrapLines}
-                contextLines={contextOnly ? 4 : undefined}
-                revealMode="request"
-                revealRequestId={sourceRevealRequestId}
-                revealOnMount
-              />
-            </Suspense>
+            <LazyLoadBoundary title="The source code comparison pane could not be loaded.">
+              <Suspense fallback={<PaneFallback />}>
+                <LinkedCodePane
+                  value={sourceText}
+                  language={selectedFile.language}
+                  searchQuery={filter}
+                  gutterStatuses={sourceGutter}
+                  activeRange={sourceActiveRange}
+                  onLineClick={handleSourceLineClick}
+                  ariaLabel={`${selectedFile.path} source`}
+                  maxHeight="100%"
+                  wrapLines={effectiveWrapLines}
+                  contextLines={contextOnly ? 4 : undefined}
+                  revealMode="request"
+                  revealRequestId={sourceRevealRequestId}
+                  revealOnMount
+                />
+              </Suspense>
+            </LazyLoadBoundary>
           ) : (
             <div className="source-map-empty">{noOriginTarget ? 'This destination item has no source mapping.' : 'No source file content was captured.'}</div>
           )}
@@ -1213,24 +1241,26 @@ export default function SourceMappingReview({
             </div>
           </div>
           {dslDocument && destinationPath && dslActiveRange ? (
-            <Suspense fallback={<PaneFallback />}>
-              <LinkedCodePane
-                value={dslDocument.text}
-                language="json"
-                semanticMode="apex-dsl"
-                searchQuery={filter}
-                gutterStatuses={dslStatus.lines}
-                activeRange={dslActiveRange}
-                onLineClick={handleDslLineClick}
-                ariaLabel="Generated DSL"
-                maxHeight="100%"
-                wrapLines={wrapLines}
-                contextLines={contextOnly ? 4 : undefined}
-                revealMode="request"
-                revealRequestId={destinationRevealRequestId}
-                revealOnMount
-              />
-            </Suspense>
+            <LazyLoadBoundary title="The generated DSL comparison pane could not be loaded.">
+              <Suspense fallback={<PaneFallback />}>
+                <LinkedCodePane
+                  value={dslDocument.text}
+                  language="json"
+                  semanticMode="apex-dsl"
+                  searchQuery={filter}
+                  gutterStatuses={dslStatus.lines}
+                  activeRange={dslActiveRange}
+                  onLineClick={handleDslLineClick}
+                  ariaLabel="Generated DSL"
+                  maxHeight="100%"
+                  wrapLines={effectiveWrapLines}
+                  contextLines={contextOnly ? 4 : undefined}
+                  revealMode="request"
+                  revealRequestId={destinationRevealRequestId}
+                  revealOnMount
+                />
+              </Suspense>
+            </LazyLoadBoundary>
           ) : (
             <div className="source-map-empty">{!dslDocument ? 'Destination is not available yet.' : identity.checking ? 'Verifying mapping identity…' : !selectedMapping ? unmappedIssueFocus ? 'No destination mapping is linked to this finding. Other mappings for this source file are listed above.' : 'This captured file has no destination mappings. Select a mapped file or inspect destination items without source origin.' : !selectedMapping.target_path && !identity.resolved[selectedMapping.id]?.path && isWholeConfigMapping(selectedMapping) ? 'This source element shaped the script configuration as a whole rather than one field, so there is no single destination to highlight. Its notes say where its values went.' : !selectedMapping.target_path && !identity.resolved[selectedMapping.id]?.path ? 'This source construct has no mapped destination. Its conversion status and review notes explain what needs attention.' : 'No verified destination. Inspect mapping details to re-link an edited, removed, or ambiguous target.'}</div>
           )}

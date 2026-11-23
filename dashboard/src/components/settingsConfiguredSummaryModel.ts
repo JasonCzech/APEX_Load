@@ -57,6 +57,7 @@ export interface ConfiguredSettingsSummary {
 export interface BuildConfiguredSettingsInput {
   mode: 'workspace' | 'personal'
   canManageSystem?: boolean
+  deploymentRestricted?: boolean
   settings?: DashboardSystemSettings
   savedSettings?: DashboardSystemSettings
   capacityFieldDrafts?: Record<string, string>
@@ -419,6 +420,8 @@ export function buildConfiguredSettingsSummary(
     deploymentState = 'loading'
   } else if (input.loadFailed) {
     deploymentState = 'unavailable'
+  } else if (input.deploymentRestricted) {
+    deploymentState = 'omitted'
   } else {
     // Platform
     const platformEntries: ConfiguredSettingEntry[] = [
@@ -570,6 +573,21 @@ export function buildConfiguredSettingsSummary(
 
     const canJumpToSchedule = input.canManageSystem ?? true
     alertsEntries.push(
+      makeEntryFromCatalog('admin_support.enabled', context, { domSelector: '[data-setting-field="admin_support.enabled"] input' }),
+      makeEntryFromCatalog('admin_support.dashboard_base_url', context, { domSelector: '[data-setting-field="admin_support.dashboard_base_url"] input' }),
+      makeEntryFromCatalog('admin_support.channel_label', context, { domSelector: '[data-setting-field="admin_support.channel_label"] input' }),
+      makeEntryFromCatalog('admin_support.guidance', context, { domSelector: '[data-setting-field="admin_support.guidance"] textarea' }),
+      makeEntryFromCatalog('admin_support.entra_auth_mode', context, { domSelector: '[data-setting-field="admin_support.entra_auth_mode"] select' }),
+      makeEntryFromCatalog('admin_support.tenant_id', context, { domSelector: '[data-setting-field="admin_support.tenant_id"] input' }),
+      makeEntryFromCatalog('admin_support.client_id', context, { domSelector: '[data-setting-field="admin_support.client_id"] input' }),
+      makeEntryFromCatalog('admin_support.auth_base_url', context, { domSelector: '[data-setting-field="admin_support.auth_base_url"] input' }),
+      makeEntryFromCatalog('admin_support.scope', context, { domSelector: '[data-setting-field="admin_support.scope"] input' }),
+      makeEntryFromCatalog('admin_support.client_secret_env_var', context, { domSelector: '[data-setting-field="admin_support.client_secret_env_var"] input' }),
+      makeEntryFromCatalog('admin_support.stored_client_secret', context, { domSelector: '[data-setting-field="admin_support.stored_client_secret"] input' }),
+      makeEntryFromCatalog('admin_support.webhook_url_env_var', context, { domSelector: '[data-setting-field="admin_support.webhook_url_env_var"] input' }),
+      makeEntryFromCatalog('admin_support.stored_webhook_url', context, { domSelector: '[data-setting-field="admin_support.stored_webhook_url"] input' }),
+      makeEntryFromCatalog('admin_support.allow_agent_requests', context, { domSelector: '[data-setting-field="admin_support.allow_agent_requests"] input' }),
+      makeEntryFromCatalog('admin_support.retention_days', context, { domSelector: '[data-setting-field="admin_support.retention_days"] input' }),
       makeEntryFromCatalog('schedule_defaults.approval_policy', context, {
         focusFieldId: 'schedule_defaults.approval_policy',
         canJump: canJumpToSchedule,

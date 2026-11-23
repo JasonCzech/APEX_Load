@@ -316,6 +316,27 @@ func TestDataPoolCursorPaginationIsDocumented(t *testing.T) {
 	}
 }
 
+func TestDatabaseExportOpenAPIContractIsCSV(t *testing.T) {
+	data, err := GenerateOpenAPIYAML("server.go")
+	if err != nil {
+		t.Fatalf("GenerateOpenAPIYAML: %v", err)
+	}
+	var spec struct {
+		Paths map[string]map[string]oasOperation `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatalf("decode generated OpenAPI: %v", err)
+	}
+	responses := spec.Paths["/api/v1/system/database/tables/{table}/export.csv"]["get"].Responses
+	success := responses["200"]
+	if len(success.Content) != 1 || success.Content["text/csv"].Schema.Type != "string" {
+		t.Errorf("database export 200 content = %#v, want text/csv only", success.Content)
+	}
+	if errorResponse := responses["403"].Content["application/json"]; errorResponse.Schema.Ref != "#/components/schemas/ErrorResponse" {
+		t.Errorf("database export 403 content = %#v, want JSON ErrorResponse", responses["403"].Content)
+	}
+}
+
 func TestDataPoolImportExportOpenAPIContractIsExact(t *testing.T) {
 	data, err := GenerateOpenAPIYAML("server.go")
 	if err != nil {
@@ -1891,6 +1912,9 @@ func TestSystemSettingsOpenAPIContractIsTyped(t *testing.T) {
 	if hasToken, ok := webhooks.Items.Properties[redactedSecretConfiguredField]; !ok || hasToken.Type != "boolean" {
 		t.Errorf("settings GET webhook schema has_api_token = %#v, want response-only boolean", hasToken)
 	}
+	if urlRedacted, ok := webhooks.Items.Properties[redactedWebhookURLField]; !ok || urlRedacted.Type != "boolean" {
+		t.Errorf("settings GET webhook schema url_redacted = %#v, want response-only boolean", urlRedacted)
+	}
 	if !strings.Contains(getSchema.Schema.Description, "redacted") {
 		t.Errorf("settings GET schema description does not document redaction: %q", getSchema.Schema.Description)
 	}
@@ -1969,6 +1993,10 @@ func TestSystemSettingsOpenAPIContractIsTyped(t *testing.T) {
 	hasToken, ok := putWebhooks.Items.Properties[redactedSecretConfiguredField]
 	if !ok || hasToken.Type != "boolean" || !strings.Contains(hasToken.Description, "ignored") {
 		t.Errorf("settings PUT webhook has_api_token = %#v, want tolerated-and-ignored boolean echo field", hasToken)
+	}
+	urlRedacted, ok := putWebhooks.Items.Properties[redactedWebhookURLField]
+	if !ok || urlRedacted.Type != "boolean" || !strings.Contains(urlRedacted.Description, "ignored") {
+		t.Errorf("settings PUT webhook url_redacted = %#v, want tolerated-and-ignored boolean echo field", urlRedacted)
 	}
 	capacity, ok := putSchema.Schema.Properties["capacity_planning"]
 	if !ok {

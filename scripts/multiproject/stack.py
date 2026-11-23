@@ -151,15 +151,29 @@ def auth_settings():
             'roles_header': 'X-APEXLoad-Roles', 'trusted_proxy_secret_env_var': PROXY_SECRET_ENV}
 
 
+# BASELINE_NOT_READY is the error the bootstrap SQL raises until a controller
+# has built the APEX Load schema; bootstrap_auth retries only on it.
+BASELINE_NOT_READY = 'the APEX Load baseline schema is not built yet'
+
+
 def render_bootstrap_sql():
-    """Seed trusted-header auth before the controllers start. The SQL never
-    overwrites an existing, different auth setting; it fails instead."""
+    """Seed trusted-header auth into the schema the first controller builds.
+
+    A controller builds its schema only in an empty database and refuses one
+    holding APEX Load tables without its ledger, so the SQL creates nothing:
+    it raises BASELINE_NOT_READY until schema_migrations records the baseline
+    (version 100), and the caller retries. A controller that starts before the
+    setting exists builds the baseline, then refuses the bypass auth mode in
+    production and is restarted. The SQL never overwrites an existing,
+    different auth setting; it fails instead."""
     auth = json.dumps(auth_settings(), separators=(',', ':'), sort_keys=True)
     settings = json.dumps({'auth': auth_settings()}, separators=(',', ':'), sort_keys=True)
     if "'" in settings:
         raise StackError('auth settings must not contain a quote')
     return ("BEGIN;\n"
-            "CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT,updated_at TIMESTAMPTZ);\n"
+            "DO $$ BEGIN IF to_regclass('schema_migrations') IS NULL THEN RAISE EXCEPTION '" + BASELINE_NOT_READY + "'; END IF; END $$;\n"
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 100 AND name = 'baseline') "
+            "THEN RAISE EXCEPTION '" + BASELINE_NOT_READY + "'; END IF; END $$;\n"
             "INSERT INTO app_settings(key,value,updated_at) VALUES ('system_settings','" + settings + "',NOW()) "
             "ON CONFLICT(key) DO NOTHING;\n"
             "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM app_settings WHERE key='system_settings' "
@@ -523,10 +537,14 @@ class Stack:
         self.compose('run', '--rm', '--no-deps', 'bundle-init', timeout=300, log_name='compose-up.log')
         self.compose('up', '--detach', '--wait', '--wait-timeout', '240', 'postgres', 'redis', 's3',
                      timeout=600, log_name='compose-up.log')
-        self.compose('run', '--rm', '--no-deps', 'db-bootstrap', timeout=120, log_name='compose-up.log')
         self.create_bucket()
         self.compose('up', '--detach', '--wait', '--wait-timeout', '180', 'target', *GENERATORS,
                      timeout=300, log_name='compose-up.log')
+        # The first controller builds the schema (and, until auth is seeded,
+        # refuses to serve, exits and is restarted); then auth is seeded into
+        # that schema.
+        self.compose('up', '--detach', *CONTROLLERS, timeout=300, log_name='compose-up.log')
+        self.bootstrap_auth()
         self.compose('up', '--detach', '--wait', '--wait-timeout', '300', *CONTROLLERS, 'router',
                      timeout=420, log_name='compose-up.log')
         ports = {'router': self.port('router', 8080), 'target': self.port('target', 8090)}
@@ -547,6 +565,31 @@ class Stack:
         configure_capacity(base, headers, len(GENERATORS))
         wait_http('http://127.0.0.1:%d/healthz' % ports['target'], lambda status, _: status == 204, 60)
         print('stack ready: router %s' % base, flush=True)
+
+    def bootstrap_auth(self, timeout=240, interval=3):
+        """Run db-bootstrap until it seeds auth, retrying only while no
+        controller has built the baseline schema yet."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                result = self.compose('run', '--rm', '--no-deps', 'db-bootstrap', timeout=120, check=False, capture=True)
+            except subprocess.TimeoutExpired:
+                # A hung run (a database that does not answer) is retried
+                # until the deadline, then reported like any other failure.
+                if time.monotonic() > deadline:
+                    raise StackError('db-bootstrap did not finish within %ds' % timeout)
+                time.sleep(interval)
+                continue
+            output = result.stdout or ''
+            with open(self.logs / 'compose-up.log', 'a') as log:
+                log.write(output)
+            if result.returncode == 0:
+                return
+            if BASELINE_NOT_READY not in output:
+                raise StackError('could not seed authentication: ' + output.strip()[-400:])
+            if time.monotonic() > deadline:
+                raise StackError('no controller built the APEX Load schema within %ds' % timeout)
+            time.sleep(interval)
 
     def create_bucket(self):
         script = ("printf 's3.bucket.create -name %s\\nexit\\n' | weed shell -master=127.0.0.1:9333 >/dev/null 2>&1; "

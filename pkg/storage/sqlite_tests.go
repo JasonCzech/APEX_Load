@@ -17,6 +17,8 @@ import (
 )
 
 func (s *SQLiteStore) SaveTest(test *TestRecord) error {
+	committed := false
+	defer keepScenarioIDUnlessCommitted(test, &committed)()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -25,12 +27,18 @@ func (s *SQLiteStore) SaveTest(test *TestRecord) error {
 	if err := s.saveTestWithExecutor(tx, test); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 // CreateTestIfAbsent persists a newly materialized test without allowing a
 // deterministic/requested ID to replace an existing lifecycle row.
 func (s *SQLiteStore) CreateTestIfAbsent(test *TestRecord) (bool, error) {
+	committed := false
+	defer keepScenarioIDUnlessCommitted(test, &committed)()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
@@ -43,6 +51,7 @@ func (s *SQLiteStore) CreateTestIfAbsent(test *TestRecord) (bool, error) {
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
+	committed = true
 	return true, nil
 }
 
@@ -53,18 +62,26 @@ func (s *SQLiteStore) CreateTestIfAbsentIfLeaseHeld(test *TestRecord, leaseName,
 	if test == nil {
 		return false, fmt.Errorf("test is required")
 	}
-	return s.withLeaseOwnerTx(leaseName, leaseOwnerID, func(tx *storeTx) (bool, error) {
+	committed := false
+	defer keepScenarioIDUnlessCommitted(test, &committed)()
+	created, err := s.withLeaseOwnerTx(leaseName, leaseOwnerID, func(tx *storeTx) (bool, error) {
 		return s.createTestIfAbsentWithExecutor(tx, test)
 	})
+	committed = created && err == nil
+	return created, err
 }
 
 func (s *SQLiteStore) CreateTestIfAbsentIfLeaseTermHeld(test *TestRecord, leaseName, leaseOwnerID string, leaseGeneration uint64) (bool, error) {
 	if test == nil {
 		return false, fmt.Errorf("test is required")
 	}
-	return s.withLeaseTermTx(leaseName, leaseOwnerID, leaseGeneration, func(tx *storeTx) (bool, error) {
+	committed := false
+	defer keepScenarioIDUnlessCommitted(test, &committed)()
+	created, err := s.withLeaseTermTx(leaseName, leaseOwnerID, leaseGeneration, func(tx *storeTx) (bool, error) {
 		return s.createTestIfAbsentWithExecutor(tx, test)
 	})
+	committed = created && err == nil
+	return created, err
 }
 
 type testSaveExecutor interface {
@@ -79,11 +96,16 @@ const (
 )
 
 func (s *SQLiteStore) saveTestWithExecutor(executor testSaveExecutor, test *TestRecord) error {
-	args, err := prepareTestSaveArgs(test)
-	if err != nil {
+	// Normalize and validate first: placement reads the normalized fields.
+	if _, err := prepareTestSaveArgs(test); err != nil {
 		return err
 	}
 	if err := s.validateTestSavePlacement(executor, test); err != nil {
+		return err
+	}
+	// Prepared after placement, which may set the run's scenario.
+	args, err := prepareTestSaveArgs(test)
+	if err != nil {
 		return err
 	}
 	return s.writePreparedTestWithExecutor(executor, test, args)
@@ -135,8 +157,8 @@ func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, t
 		}
 		allowMaterializedPrelaunchAbort = strings.EqualFold(strings.TrimSpace(previousStatus), "INITIALIZING")
 	}
-	query := `INSERT INTO tests (id, ref_key, materialization_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, runtime_settings_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id)
-			  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	query := `INSERT INTO tests (id, ref_key, materialization_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, runtime_settings_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned)
+			  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			  ON CONFLICT(id) DO UPDATE SET
 			  ref_key=excluded.ref_key,
 			  materialization_key=excluded.materialization_key,
@@ -156,7 +178,7 @@ func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, t
 			    WHEN tests.initial_provenance_json IS NULL OR TRIM(tests.initial_provenance_json) IN ('', 'null') THEN excluded.initial_provenance_json
 			    ELSE tests.initial_provenance_json
 			  END,
-			  timeslot_id=excluded.timeslot_id, monitor_bindings_json=excluded.monitor_bindings_json, trace_context_json=excluded.trace_context_json, joint_evidence_json=excluded.joint_evidence_json, analysis_policy_selections_json=excluded.analysis_policy_selections_json, telemetry_acceptance_policy_id=excluded.telemetry_acceptance_policy_id, telemetry_budget_policy_id=excluded.telemetry_budget_policy_id
+			  timeslot_id=excluded.timeslot_id, monitor_bindings_json=excluded.monitor_bindings_json, trace_context_json=excluded.trace_context_json, joint_evidence_json=excluded.joint_evidence_json, analysis_policy_selections_json=excluded.analysis_policy_selections_json, telemetry_acceptance_policy_id=excluded.telemetry_acceptance_policy_id, telemetry_budget_policy_id=excluded.telemetry_budget_policy_id, scenario_auto_assigned=excluded.scenario_auto_assigned
 			  WHERE tests.project_id=excluded.project_id`
 
 	result, err := executor.Exec(query, args...)
@@ -187,8 +209,8 @@ func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, t
 }
 
 func (s *SQLiteStore) createTestIfAbsentWithExecutor(executor testSaveExecutor, test *TestRecord) (bool, error) {
-	args, err := prepareTestSaveArgs(test)
-	if err != nil {
+	// Normalize and validate first: placement reads the normalized fields.
+	if _, err := prepareTestSaveArgs(test); err != nil {
 		return false, err
 	}
 	exists, err := validateTestPlacement(executor, test, false, false)
@@ -210,8 +232,13 @@ func (s *SQLiteStore) createTestIfAbsentWithExecutor(executor testSaveExecutor, 
 	if err := lockActiveReleaseForNewTest(executor, test); err != nil {
 		return false, err
 	}
-	result, err := executor.Exec(`INSERT INTO tests (id, ref_key, materialization_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, runtime_settings_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	// Prepared after placement, which may set the run's scenario.
+	args, err := prepareTestSaveArgs(test)
+	if err != nil {
+		return false, err
+	}
+	result, err := executor.Exec(`INSERT INTO tests (id, ref_key, materialization_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, runtime_settings_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING`, args...)
 	if err != nil {
 		return false, err
@@ -253,6 +280,15 @@ func lockActiveReleaseForNewTest(executor testSaveExecutor, test *TestRecord) er
 	return nil
 }
 
+// scenarioAutoAssignedValue is tests.scenario_auto_assigned, an INTEGER
+// (BIGINT on PostgreSQL): 1 for a run with an auto-assigned scenario.
+func scenarioAutoAssignedValue(test *TestRecord) int {
+	if test.ScenarioAutoAssigned && strings.TrimSpace(test.ScenarioID) != "" {
+		return 1
+	}
+	return 0
+}
+
 func prepareTestSaveArgs(test *TestRecord) ([]any, error) {
 	if test == nil {
 		return nil, fmt.Errorf("test is required")
@@ -261,6 +297,7 @@ func prepareTestSaveArgs(test *TestRecord) ([]any, error) {
 	if test.ID == "" {
 		return nil, errors.New("test id is required")
 	}
+	test.Status = canonicalTestStatus(test.Status)
 	test.ProjectID = normalizeProjectID(strings.TrimSpace(test.ProjectID))
 	test.ApplicationID = strings.TrimSpace(test.ApplicationID)
 	if test.ApplicationID == "" || (test.ApplicationID == LegacyApplicationID && test.ProjectID != DefaultProjectID) {
@@ -343,7 +380,7 @@ func prepareTestSaveArgs(test *TestRecord) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []any{test.ID, test.RefKey, test.MaterializationKey, test.Name, test.Status, test.ApplicationID, test.ReleaseID, nullableString(test.ScenarioID), test.ProjectID, nullableStringPointer(test.FolderID), test.ScenarioMode, test.TerminationMode, test.ScriptShakeout, test.ResourceBaseline, test.StartDelay, assignmentJSON, test.TotalVUsers, test.Duration, test.StartTime, test.ScheduledStartAt, test.StartedAt, test.PendingSince, test.PausedAt, test.CumulativePause, test.CapacityWindowStartAt, test.CapacityWindowEndAt, test.BaselinePinned, test.BaselinePinnedAt, test.EndTime, test.Error, test.CreatedBySubject, test.CreatedByDisplayName, test.StartedBySubject, test.StartedByDisplayName, test.StoppedBySubject, test.StoppedByDisplayName, groupsJSON, dataPoolsJSON, runtimeSettingsJSON, goalConfigJSON, trafficProfileJSON, elkCaptureJSON, dynatraceCaptureJSON, startAuthorizationJSON, executionPlanApprovalJSON, executionPlanJSON, initialProvenanceValue, nullableStringPointer(test.TimeslotID), monitorBindingsJSON, traceContextJSON, jointEvidenceJSON, analysisPolicySelectionsJSON, nullableString(strings.TrimSpace(test.TelemetryAcceptancePolicyID)), nullableString(strings.TrimSpace(test.TelemetryBudgetPolicyID))}, nil
+	return []any{test.ID, test.RefKey, test.MaterializationKey, test.Name, test.Status, test.ApplicationID, test.ReleaseID, nullableString(test.ScenarioID), test.ProjectID, nullableStringPointer(test.FolderID), test.ScenarioMode, test.TerminationMode, test.ScriptShakeout, test.ResourceBaseline, test.StartDelay, assignmentJSON, test.TotalVUsers, test.Duration, test.StartTime, test.ScheduledStartAt, test.StartedAt, test.PendingSince, test.PausedAt, test.CumulativePause, test.CapacityWindowStartAt, test.CapacityWindowEndAt, test.BaselinePinned, test.BaselinePinnedAt, test.EndTime, test.Error, test.CreatedBySubject, test.CreatedByDisplayName, test.StartedBySubject, test.StartedByDisplayName, test.StoppedBySubject, test.StoppedByDisplayName, groupsJSON, dataPoolsJSON, runtimeSettingsJSON, goalConfigJSON, trafficProfileJSON, elkCaptureJSON, dynatraceCaptureJSON, startAuthorizationJSON, executionPlanApprovalJSON, executionPlanJSON, initialProvenanceValue, nullableStringPointer(test.TimeslotID), monitorBindingsJSON, traceContextJSON, jointEvidenceJSON, analysisPolicySelectionsJSON, nullableString(strings.TrimSpace(test.TelemetryAcceptancePolicyID)), nullableString(strings.TrimSpace(test.TelemetryBudgetPolicyID)), scenarioAutoAssignedValue(test)}, nil
 }
 
 // validateTestPlacement locks and verifies every durable tenant-bearing parent
@@ -428,6 +465,17 @@ func validateTestPlacement(executor testSaveExecutor, test *TestRecord, rejectRe
 		return false, fmt.Errorf("test release %q changed while the run was being prepared", test.ReleaseID)
 	}
 
+	// A run's scenario is set once: a new scripts-only run gets its
+	// project's scenario here, and a save that names none keeps an existing
+	// run's (scripts_only_run_scenario.go). Callers prepare their arguments
+	// again after this.
+	if exists {
+		if err := keepExistingRunScenario(executor, test); err != nil {
+			return false, err
+		}
+	} else if err := linkScriptsOnlyRunScenario(executor, test); err != nil {
+		return false, err
+	}
 	if test.ScenarioID != "" {
 		if err := validateScenarioProjectPlacement(executor, test.ScenarioID, test.ProjectID, "test"); err != nil {
 			return false, err
@@ -464,9 +512,24 @@ func lockRequiredPlacementParent(executor testSaveExecutor, query, id, owner, ki
 		return err
 	}
 	if affected != 1 {
+		if kind == "project" {
+			return placementProjectNotFoundError{fmt.Sprintf("%s %s not found: %s", owner, kind, id)}
+		}
 		return fmt.Errorf("%s %s not found: %s", owner, kind, id)
 	}
 	return nil
+}
+
+// errPlacementProjectNotFound marks lockRequiredPlacementParent's missing
+// project (errors.Is), whatever its message or the ids it names.
+var errPlacementProjectNotFound = errors.New("placement project not found")
+
+type placementProjectNotFoundError struct{ message string }
+
+func (e placementProjectNotFoundError) Error() string { return e.message }
+
+func (e placementProjectNotFoundError) Is(target error) bool {
+	return target == errPlacementProjectNotFound
 }
 
 func lockExistingTestPlacement(executor testSaveExecutor, testID string) (bool, string, error) {
@@ -541,12 +604,16 @@ func (s *SQLiteStore) SaveTestIfLeaseHeld(test *TestRecord, leaseName, leaseOwne
 	if test == nil {
 		return false, fmt.Errorf("test is required")
 	}
-	return s.withLeaseOwnerTx(leaseName, leaseOwnerID, func(tx *storeTx) (bool, error) {
+	committed := false
+	defer keepScenarioIDUnlessCommitted(test, &committed)()
+	saved, err := s.withLeaseOwnerTx(leaseName, leaseOwnerID, func(tx *storeTx) (bool, error) {
 		if err := s.saveTestWithExecutor(tx, test); err != nil {
 			return false, err
 		}
 		return true, nil
 	})
+	committed = saved && err == nil
+	return saved, err
 }
 
 // SaveTestInitialProvenance writes only the immutable start-of-run evidence.
@@ -744,15 +811,33 @@ func (s *SQLiteStore) GetTest(id string) (*TestRecord, error) {
 	return s.GetTestContext(context.Background(), id)
 }
 
-// GetTestContext includes database pool waits in the caller deadline.
+// GetTestContext reads a run by its id or, failing that, by its ref key. It
+// includes database pool waits in the caller deadline.
+//
+// The lookup is one statement with two indexed probes: by id (the primary
+// key) and by ref key through the partial unique index idx_tests_ref_key,
+// whose predicate testRefKeyLookup repeats so both planners can use it. (The
+// `id = ? OR ref_key = ?` it replaces scanned the table on SQLite.) When one
+// string is both a run's id and another run's ref key, the id match wins;
+// before, either row could be returned. A blank id matches nothing.
 func (s *SQLiteStore) GetTestContext(ctx context.Context, id string) (*TestRecord, error) {
-	query := testSelectColumns() + ` FROM tests WHERE id = ? OR ref_key = ?`
-	test, err := scanTest(s.db.QueryRowContext(ctx, query, id, id))
+	test, err := scanTest(s.db.QueryRowContext(ctx, getTestByIDOrRefKeyQuery, id, id))
 	if err != nil {
 		return nil, err
 	}
 	return &test, nil
 }
+
+// getTestByIDOrRefKeyQuery picks the id match before the ref-key match, then
+// reads that run by primary key; the arguments are the id twice.
+var getTestByIDOrRefKeyQuery = testSelectColumns() + ` FROM tests WHERE id = (
+	SELECT candidate.id FROM (
+		SELECT 0 AS match_rank, id FROM tests WHERE id = ?
+		UNION ALL
+		SELECT 1 AS match_rank, id FROM tests WHERE ` + testRefKeyLookup + `
+	) candidate ORDER BY candidate.match_rank LIMIT 1)`
+
+const testRefKeyLookup = `ref_key = ? AND ref_key IS NOT NULL AND ref_key != ''`
 
 const testCapacityBindingReadBatchSize = 500
 
@@ -807,7 +892,7 @@ func (s *SQLiteStore) ListTestCapacityBindings(testIDs []string) ([]TestCapacity
 }
 
 func testSelectColumns() string {
-	return `SELECT id, COALESCE(ref_key, ''), COALESCE(materialization_key, ''), name, status, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(project_id, ''), folder_id, COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(start_delay, ''), COALESCE(assignment_json, ''), total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, COALESCE(cumulative_pause_ns, 0), capacity_window_start_at, capacity_window_end_at, COALESCE(baseline_pinned, 0), baseline_pinned_at, end_time, error, COALESCE(created_by_subject, ''), COALESCE(created_by_display_name, ''), COALESCE(started_by_subject, ''), COALESCE(started_by_display_name, ''), COALESCE(stopped_by_subject, ''), COALESCE(stopped_by_display_name, ''), groups_json, COALESCE(data_pools_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(goal_config_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(elk_capture_json, ''), COALESCE(dynatrace_capture_json, ''), COALESCE(start_authorization_json, ''), COALESCE(execution_plan_approval_json, ''), COALESCE(execution_plan_json, ''), COALESCE(initial_provenance_json, ''), timeslot_id, COALESCE(continuity_checkpoint_json, ''), COALESCE(monitor_bindings_json,''), COALESCE(trace_context_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(execution_generation, 0), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, '')`
+	return `SELECT id, COALESCE(ref_key, ''), COALESCE(materialization_key, ''), name, status, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(project_id, ''), folder_id, COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(start_delay, ''), COALESCE(assignment_json, ''), total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, COALESCE(cumulative_pause_ns, 0), capacity_window_start_at, capacity_window_end_at, COALESCE(baseline_pinned, 0), baseline_pinned_at, end_time, error, COALESCE(created_by_subject, ''), COALESCE(created_by_display_name, ''), COALESCE(started_by_subject, ''), COALESCE(started_by_display_name, ''), COALESCE(stopped_by_subject, ''), COALESCE(stopped_by_display_name, ''), groups_json, COALESCE(data_pools_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(goal_config_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(elk_capture_json, ''), COALESCE(dynatrace_capture_json, ''), COALESCE(start_authorization_json, ''), COALESCE(execution_plan_approval_json, ''), COALESCE(execution_plan_json, ''), COALESCE(initial_provenance_json, ''), timeslot_id, COALESCE(continuity_checkpoint_json, ''), COALESCE(monitor_bindings_json,''), COALESCE(trace_context_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(execution_generation, 0), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, ''), COALESCE(scenario_auto_assigned, 0)`
 }
 
 // rowScanner abstracts *sql.Row and *sql.Rows so scan helpers work with both
@@ -822,7 +907,7 @@ func scanTest(scanner rowScanner) (TestRecord, error) {
 	var test TestRecord
 	var groupsJSON, dataPoolsJSON, assignmentJSON, runtimeSettingsJSON, goalConfigJSON, trafficProfileJSON, elkCaptureJSON, dynatraceCaptureJSON, startAuthorizationJSON, executionPlanApprovalJSON, executionPlanJSON, initialProvenanceJSON, monitorBindingsJSON, traceContextJSON, jointEvidenceJSON, analysisPolicySelectionsJSON string
 	var executionGeneration int64
-	if err := scanner.Scan(&test.ID, &test.RefKey, &test.MaterializationKey, &test.Name, &test.Status, &test.ApplicationID, &test.ReleaseID, &test.ScenarioID, &test.ProjectID, &test.FolderID, &test.ScenarioMode, &test.TerminationMode, &test.ScriptShakeout, &test.ResourceBaseline, &test.StartDelay, &assignmentJSON, &test.TotalVUsers, &test.Duration, &test.StartTime, &test.ScheduledStartAt, &test.StartedAt, &test.PendingSince, &test.PausedAt, &test.CumulativePause, &test.CapacityWindowStartAt, &test.CapacityWindowEndAt, &test.BaselinePinned, &test.BaselinePinnedAt, &test.EndTime, &test.Error, &test.CreatedBySubject, &test.CreatedByDisplayName, &test.StartedBySubject, &test.StartedByDisplayName, &test.StoppedBySubject, &test.StoppedByDisplayName, &groupsJSON, &dataPoolsJSON, &runtimeSettingsJSON, &goalConfigJSON, &trafficProfileJSON, &elkCaptureJSON, &dynatraceCaptureJSON, &startAuthorizationJSON, &executionPlanApprovalJSON, &executionPlanJSON, &initialProvenanceJSON, &test.TimeslotID, &test.ContinuityCheckpoint, &monitorBindingsJSON, &traceContextJSON, &jointEvidenceJSON, &analysisPolicySelectionsJSON, &executionGeneration, &test.TelemetryAcceptancePolicyID, &test.TelemetryBudgetPolicyID); err != nil {
+	if err := scanner.Scan(&test.ID, &test.RefKey, &test.MaterializationKey, &test.Name, &test.Status, &test.ApplicationID, &test.ReleaseID, &test.ScenarioID, &test.ProjectID, &test.FolderID, &test.ScenarioMode, &test.TerminationMode, &test.ScriptShakeout, &test.ResourceBaseline, &test.StartDelay, &assignmentJSON, &test.TotalVUsers, &test.Duration, &test.StartTime, &test.ScheduledStartAt, &test.StartedAt, &test.PendingSince, &test.PausedAt, &test.CumulativePause, &test.CapacityWindowStartAt, &test.CapacityWindowEndAt, &test.BaselinePinned, &test.BaselinePinnedAt, &test.EndTime, &test.Error, &test.CreatedBySubject, &test.CreatedByDisplayName, &test.StartedBySubject, &test.StartedByDisplayName, &test.StoppedBySubject, &test.StoppedByDisplayName, &groupsJSON, &dataPoolsJSON, &runtimeSettingsJSON, &goalConfigJSON, &trafficProfileJSON, &elkCaptureJSON, &dynatraceCaptureJSON, &startAuthorizationJSON, &executionPlanApprovalJSON, &executionPlanJSON, &initialProvenanceJSON, &test.TimeslotID, &test.ContinuityCheckpoint, &monitorBindingsJSON, &traceContextJSON, &jointEvidenceJSON, &analysisPolicySelectionsJSON, &executionGeneration, &test.TelemetryAcceptancePolicyID, &test.TelemetryBudgetPolicyID, &test.ScenarioAutoAssigned); err != nil {
 		return test, err
 	}
 	if executionGeneration > 0 {
@@ -910,12 +995,16 @@ func scanTest(scanner rowScanner) (TestRecord, error) {
 }
 
 func (s *SQLiteStore) ListTests(projectID string, folderID *string) ([]*TestRecord, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	args := []any{}
 	query := testSelectColumns() + ` FROM tests`
 	var filters []string
-	if projectID != "" {
+	if !allProjects {
 		filters = append(filters, `project_id = ?`)
-		args = append(args, projectID)
+		args = append(args, projectFilter)
 	}
 	if folderID != nil {
 		if *folderID == "" {
@@ -950,13 +1039,17 @@ func (s *SQLiteStore) ListTests(projectID string, folderID *string) ([]*TestReco
 // ListTestsMentioningRuntimeText query carries.
 const maxRuntimeTextNeedlesPerQuery = 50
 
-// ListTestsMentioningRuntimeText returns the runs of projectID ("" for every
-// project) whose stored runtime settings or groups contain any of needles as
+// ListTestsMentioningRuntimeText returns the runs of projectID (AllProjects
+// for every project) whose stored runtime settings or groups contain any of needles as
 // literal text, newest first. It reads only the rows that mention a needle,
 // so a caller checking whether a few names are still referenced does not load
 // every run of the project. The match is a prefilter (LIKE is
 // case-insensitive in SQLite): callers decode and check each row.
 func (s *SQLiteStore) ListTestsMentioningRuntimeText(projectID string, needles []string) ([]*TestRecord, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	var tests []*TestRecord
 	for start := 0; start < len(needles); start += maxRuntimeTextNeedlesPerQuery {
@@ -975,9 +1068,9 @@ func (s *SQLiteStore) ListTestsMentioningRuntimeText(projectID string, needles [
 			continue
 		}
 		query := testSelectColumns() + ` FROM tests WHERE (` + strings.Join(terms, ` OR `) + `)`
-		if projectID != "" {
+		if !allProjects {
 			query += ` AND project_id = ?`
-			args = append(args, projectID)
+			args = append(args, projectFilter)
 		}
 		query += ` ORDER BY start_time DESC`
 		rows, err := s.db.Query(query, args...)
@@ -1070,6 +1163,7 @@ func (s *SQLiteStore) ListTestsByContext(applicationID string, releaseID string,
 }
 
 func (s *SQLiteStore) UpdateTestStatus(id string, status string, endTime *time.Time, errStr string) error {
+	status = canonicalTestStatus(status)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -1090,17 +1184,22 @@ func (s *SQLiteStore) UpdateTestStatus(id string, status string, endTime *time.T
 	if err := recordUnconfirmedTerminalArchive(tx, id, status); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.finishPersistedTestHistory(id, status)
+	return nil
 }
 
 func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime *time.Time, errStr string) (TestStatusTransitionResult, error) {
+	status = canonicalTestStatus(status)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
-		WHERE id = ? AND (status = ? OR status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING', 'RESERVED', 'PENDING', 'SCHEDULED', 'SHAKEOUT', 'SHAKEOUT_REVIEW', 'QUEUED'))`, status, endTime, errStr, id, status)
+		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr, id, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1124,6 +1223,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUpdated, nil
 	}
 	var current string
@@ -1149,6 +1249,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUnchanged, nil
 	}
 	return TestStatusTransitionFenced, nil
@@ -1159,6 +1260,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime
 // predicate is part of the UPDATE, so an ID deleted/recreated between a prior
 // read and this write cannot be changed by stale recovery work.
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, materializationKey, status string, endTime *time.Time, errStr string) (TestStatusTransitionResult, error) {
+	status = canonicalTestStatus(status)
 	materializationKey = strings.TrimSpace(materializationKey)
 	if materializationKey == "" {
 		return TestStatusTransitionFenced, nil
@@ -1170,8 +1272,8 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, material
 	defer tx.Rollback()
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
 		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
-		  AND (status = ? OR status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING', 'RESERVED', 'PENDING', 'SCHEDULED', 'SHAKEOUT', 'SHAKEOUT_REVIEW', 'QUEUED'))`,
-		status, endTime, errStr, id, materializationKey, status)
+		  AND (status = ? OR status IN `+activeRunStatusIn+`)`,
+		joinArgs([]any{status, endTime, errStr, id, materializationKey, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1186,6 +1288,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, material
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUpdated, nil
 	}
 	if err := tx.Rollback(); err != nil {
@@ -1199,6 +1302,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, material
 // transaction. Neither an ID reuse nor a superseded controller epoch can land
 // a stale execution-plan cleanup on a successor's test row.
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(id, materializationKey, status string, endTime *time.Time, errStr, leaseName, leaseOwnerID string, leaseGeneration uint64) (TestStatusTransitionResult, error) {
+	status = canonicalTestStatus(status)
 	materializationKey = strings.TrimSpace(materializationKey)
 	leaseName = strings.TrimSpace(leaseName)
 	leaseOwnerID = strings.TrimSpace(leaseOwnerID)
@@ -1219,8 +1323,8 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	}
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
 		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
-		  AND (status = ? OR status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING', 'RESERVED', 'PENDING', 'SCHEDULED', 'SHAKEOUT', 'SHAKEOUT_REVIEW', 'QUEUED'))`,
-		status, endTime, errStr, id, materializationKey, status)
+		  AND (status = ? OR status IN `+activeRunStatusIn+`)`,
+		joinArgs([]any{status, endTime, errStr, id, materializationKey, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1235,6 +1339,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUpdated, nil
 	}
 	var currentStatus, currentKey string
@@ -1276,6 +1381,7 @@ func (s *SQLiteStore) classifyMaterializationStatusTransition(id, materializatio
 // callback from an older controller epoch cannot terminalize a successor's
 // active run.
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status string, endTime *time.Time, errStr, leaseName, leaseOwnerID string) (TestStatusTransitionResult, error) {
+	status = canonicalTestStatus(status)
 	leaseName = strings.TrimSpace(leaseName)
 	leaseOwnerID = strings.TrimSpace(leaseOwnerID)
 	if leaseName == "" || leaseOwnerID == "" {
@@ -1296,7 +1402,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status str
 	}
 
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
-		WHERE id = ? AND (status = ? OR status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING', 'RESERVED', 'PENDING', 'SCHEDULED', 'SHAKEOUT', 'SHAKEOUT_REVIEW', 'QUEUED'))`, status, endTime, errStr, id, status)
+		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr, id, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1320,6 +1426,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status str
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUpdated, nil
 	}
 	var current string
@@ -1345,6 +1452,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status str
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUnchanged, nil
 	}
 	return TestStatusTransitionFenced, nil
@@ -1400,8 +1508,8 @@ func (s *SQLiteStore) AdvanceTestExecutionGenerationIfLeaseTermHeld(id, leaseNam
 		return false, errors.New("test id and a complete execution lease term are required")
 	}
 	return s.withLeaseTermTx(leaseName, leaseOwnerID, generation, func(tx *storeTx) (bool, error) {
-		result, err := tx.Exec(`UPDATE tests SET execution_generation = ? WHERE id = ? AND status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING') AND COALESCE(execution_generation, 0) <= ?`,
-			int64(generation), id, int64(generation))
+		result, err := tx.Exec(`UPDATE tests SET execution_generation = ? WHERE id = ? AND status IN `+executingRunStatusIn+` AND COALESCE(execution_generation, 0) <= ?`,
+			joinArgs([]any{int64(generation), id}, executingRunStatusArgs, []any{int64(generation)})...)
 		if err != nil {
 			return false, err
 		}
@@ -1428,13 +1536,13 @@ func (s *SQLiteStore) updateTestContinuityCheckpointIfLeaseHeld(id string, expec
 	if !held {
 		return TestStatusTransitionFenced, nil
 	}
-	var value any
 	query := `UPDATE tests SET continuity_checkpoint_json = ? WHERE id = ?`
+	args := []any{nil, id}
 	if strings.TrimSpace(checkpoint) != "" {
-		value = checkpoint
-		query += ` AND status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING')`
+		args[0] = checkpoint
+		query += ` AND status IN ` + executingRunStatusIn
+		args = append(args, executingRunStatusArgs...)
 	}
-	args := []any{value, id}
 	if expected != nil {
 		query += ` AND COALESCE(continuity_checkpoint_json, '') = ?`
 		args = append(args, *expected)
@@ -1750,6 +1858,12 @@ func lockCapacityReservationsForTestMutation(tx *storeTx, testID string, timeslo
 }
 
 func deleteTestGraphTx(tx *storeTx, id, projectID string) error {
+	var autoScenarioID sql.NullString
+	var autoAssigned bool
+	if err := tx.QueryRow(`SELECT scenario_id, COALESCE(scenario_auto_assigned, 0) FROM tests WHERE id = ?`, id).
+		Scan(&autoScenarioID, &autoAssigned); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if err := recordDeletedTestIdentitiesTx(tx, `WHERE id = ?`, id); err != nil {
 		return err
 	}
@@ -1893,6 +2007,9 @@ func deleteTestGraphTx(tx *storeTx, id, projectID string) error {
 	if _, err := tx.Exec(`DELETE FROM tests WHERE id = ?`, id); err != nil {
 		return err
 	}
+	if autoAssigned {
+		return deleteUneditedAutoScenarioTx(tx, autoScenarioID.String, projectID)
+	}
 	return nil
 }
 
@@ -2001,7 +2118,7 @@ func (s *SQLiteStore) SaveHistory(testID string, timestamp time.Time, metrics an
 		if err != nil {
 			return err
 		}
-		return s.trimPersistedTestHistory("test_interval_summaries", testID, maxPersistedTestHistoryPoints)
+		return s.trimHistoryAfterInsert("test_interval_summaries", testID)
 	}
 
 	metricsJSON, err := json.Marshal(metrics)
@@ -2012,48 +2129,94 @@ func (s *SQLiteStore) SaveHistory(testID string, timestamp time.Time, metrics an
 	if err != nil {
 		return err
 	}
-	return s.trimPersistedTestHistory("test_history", testID, maxPersistedTestHistoryPoints)
+	return s.trimHistoryAfterInsert("test_history", testID)
 }
 
 const maxPersistedTestHistoryPoints = 3600
 
+// persistedHistoryCutoffQueries select the timestamp of a run's limit-th
+// newest row (OFFSET limit-1): the oldest timestamp the store keeps for the
+// run. The writer trim deletes below it and the unbounded readers read from
+// it (persistedHistoryCutoff), so readers see the same window whether or not
+// the paced trim has run since the last insert. No row means the run holds
+// fewer than limit rows and has no cutoff.
+var persistedHistoryCutoffQueries = map[string]string{
+	"test_interval_summaries": persistedHistoryCutoffSQL("test_interval_summaries"),
+	"test_history":            persistedHistoryCutoffSQL("test_history"),
+}
+
+func persistedHistoryCutoffSQL(table string) string {
+	return `SELECT timestamp FROM ` + table + ` WHERE test_id = ?
+		ORDER BY timestamp DESC LIMIT 1 OFFSET ?`
+}
+
+// persistedHistoryTrimQueries delete one run's rows older than its cutoff.
+// Rows that tie the cutoff are kept. Both the outer range and the cutoff
+// lookup lead on (test_id, timestamp), so each planner reads them from
+// idx_test_interval_summaries_test_time or idx_test_history_test_time. The
+// statement names its run on both levels and uses no physical row address
+// (rowid, ctid), which is not unique across the chunks of a TimescaleDB
+// hypertable.
+var persistedHistoryTrimQueries = map[string]string{
+	"test_interval_summaries": `DELETE FROM test_interval_summaries WHERE test_id = ? AND timestamp < (
+		` + persistedHistoryCutoffQueries["test_interval_summaries"] + `
+	)`,
+	"test_history": `DELETE FROM test_history WHERE test_id = ? AND timestamp < (
+		` + persistedHistoryCutoffQueries["test_history"] + `
+	)`,
+}
+
+// persistedHistoryCutoff returns the run's cutoff in table at the store's
+// limit, and false when the run holds fewer rows than the limit.
+func (s *SQLiteStore) persistedHistoryCutoff(ctx context.Context, table, testID string) (time.Time, bool, error) {
+	query, ok := persistedHistoryCutoffQueries[table]
+	if !ok {
+		return time.Time{}, false, fmt.Errorf("unsupported test history table %q", table)
+	}
+	var cutoff time.Time
+	err := s.db.QueryRowContext(ctx, query, testID, maxPersistedTestHistoryPoints-1).Scan(&cutoff)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return cutoff, true, nil
+}
+
+// persistedHistoryWindowPredicate adds the cutoff to an unbounded history read
+// (limit <= 0 or above the store's limit). A read of at most the store's limit
+// newest rows already lies inside the window and needs no extra lookup.
+func (s *SQLiteStore) persistedHistoryWindowPredicate(table, testID string, limit int) (string, []any, error) {
+	if limit > 0 && limit <= maxPersistedTestHistoryPoints {
+		return "", nil, nil
+	}
+	cutoff, ok, err := s.persistedHistoryCutoff(context.Background(), table, testID)
+	if err != nil || !ok {
+		return "", nil, err
+	}
+	return ` AND timestamp >= ?`, []any{cutoff}, nil
+}
+
 // trimPersistedTestHistory keeps the controller's restart/live-history window
 // bounded. Complete interval history is already streamed into the run archive;
 // retaining every one-second controller snapshot in the database as well grows
-// without limit on long-running tests.
+// without limit on long-running tests. SaveHistory paces the calls (every
+// historyTrimInterval inserts per run) and a run's terminal status change
+// makes the final one.
 func (s *SQLiteStore) trimPersistedTestHistory(table string, testID string, limit int) error {
+	return s.trimPersistedTestHistoryContext(context.Background(), table, testID, limit)
+}
+
+func (s *SQLiteStore) trimPersistedTestHistoryContext(ctx context.Context, table string, testID string, limit int) error {
 	if limit <= 0 {
 		return nil
 	}
-	var sqliteQuery string
-	var postgresQuery string
-	switch table {
-	case "test_interval_summaries":
-		sqliteQuery = `DELETE FROM test_interval_summaries WHERE rowid IN (
-			SELECT rowid FROM test_interval_summaries WHERE test_id = ?
-			ORDER BY timestamp DESC, rowid DESC LIMIT -1 OFFSET ?
-		)`
-		postgresQuery = `DELETE FROM test_interval_summaries WHERE ctid IN (
-			SELECT ctid FROM test_interval_summaries WHERE test_id = ?
-			ORDER BY timestamp DESC, ctid DESC OFFSET ?
-		)`
-	case "test_history":
-		sqliteQuery = `DELETE FROM test_history WHERE rowid IN (
-			SELECT rowid FROM test_history WHERE test_id = ?
-			ORDER BY timestamp DESC, rowid DESC LIMIT -1 OFFSET ?
-		)`
-		postgresQuery = `DELETE FROM test_history WHERE ctid IN (
-			SELECT ctid FROM test_history WHERE test_id = ?
-			ORDER BY timestamp DESC, ctid DESC OFFSET ?
-		)`
-	default:
+	query, ok := persistedHistoryTrimQueries[table]
+	if !ok {
 		return fmt.Errorf("unsupported test history table %q", table)
 	}
-	query := sqliteQuery
-	if s.db.dialect == storeDialectPostgres {
-		query = postgresQuery
-	}
-	_, err := s.db.Exec(query, testID, limit)
+	_, err := s.db.ExecContext(ctx, query, testID, testID, limit-1)
 	return err
 }
 
@@ -2070,15 +2233,19 @@ func (s *SQLiteStore) GetHistoryLimit(testID string, limit int) ([]any, error) {
 		return typedHistory, nil
 	}
 
-	query := `SELECT metrics_json FROM test_history WHERE test_id = ? ORDER BY timestamp ASC`
-	args := []any{testID}
+	window, windowArgs, err := s.persistedHistoryWindowPredicate("test_history", testID, limit)
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT metrics_json FROM test_history WHERE test_id = ?` + window + ` ORDER BY timestamp ASC`
+	args := append([]any{testID}, windowArgs...)
 	if limit > 0 {
 		// PostgreSQL requires an alias on a subquery in FROM; SQLite does not.
 		// rewriteSQL() does not synthesize one, so it must be written here or the
 		// Postgres dialect rejects the query.
 		query = `SELECT metrics_json FROM (
 			SELECT timestamp, metrics_json FROM test_history
-			WHERE test_id = ?
+			WHERE test_id = ?` + window + `
 			ORDER BY timestamp DESC
 			LIMIT ?
 		) AS recent ORDER BY timestamp ASC`
@@ -2109,46 +2276,55 @@ func (s *SQLiteStore) getTypedHistory(testID string) ([]any, error) {
 	return s.getTypedHistoryLimit(testID, 0)
 }
 
+// typedHistoryColumns is the test_interval_summaries projection that
+// scanTypedHistoryRecord reads, in order.
+var typedHistoryColumns = []string{
+	"schema_version",
+	"timestamp",
+	"active_vusers",
+	"tps",
+	"avg_response_ms",
+	"error_pct",
+	"total_transactions",
+	"total_errors",
+	"p50_ms",
+	"p90_ms",
+	"p95_ms",
+	"p99_ms",
+	"native_evidence_json",
+	"llm_json",
+	"java_http_json",
+	"messaging_json",
+	"messaging_progress_json",
+	"transactions_json",
+	"by_region_json",
+	"browser_json",
+	"browser_by_device_json",
+	"latency_json",
+	"network_phases_json",
+	"dropped_results_available",
+	"dropped_results",
+	"websocket_clients",
+	"websocket_dropped_messages",
+	"websocket_dropped_events",
+	"generator_published_at",
+	"controller_received_at",
+	"collected_at",
+	"published_at",
+	"generator_processing_lag_ms",
+	"transport_lag_ms",
+	"controller_fanout_lag_ms",
+	"sample_age_ms",
+}
+
 func (s *SQLiteStore) getTypedHistoryLimit(testID string, limit int) ([]any, error) {
-	query := `SELECT
-		schema_version,
-		timestamp,
-		active_vusers,
-		tps,
-		avg_response_ms,
-		error_pct,
-		total_transactions,
-		total_errors,
-		p50_ms,
-		p90_ms,
-		p95_ms,
-		p99_ms,
-		native_evidence_json,
-		llm_json,
-		java_http_json,
-		messaging_json,
-		messaging_progress_json,
-		transactions_json,
-		by_region_json,
-		browser_json,
-		browser_by_device_json,
-		latency_json,
-		network_phases_json,
-		dropped_results_available,
-		dropped_results,
-		websocket_clients,
-		websocket_dropped_messages,
-		websocket_dropped_events,
-		generator_published_at,
-		controller_received_at,
-		collected_at,
-		published_at,
-		generator_processing_lag_ms,
-		transport_lag_ms,
-		controller_fanout_lag_ms,
-		sample_age_ms
-	FROM test_interval_summaries WHERE test_id = ?`
-	args := []any{testID}
+	query := `SELECT ` + strings.Join(typedHistoryColumns, ", ") + ` FROM test_interval_summaries WHERE test_id = ?`
+	window, windowArgs, err := s.persistedHistoryWindowPredicate("test_interval_summaries", testID, limit)
+	if err != nil {
+		return nil, err
+	}
+	query += window
+	args := append([]any{testID}, windowArgs...)
 	if limit > 0 {
 		// Alias the derived table so the Postgres dialect accepts it (SQLite is
 		// lenient; rewriteSQL() does not add one). See GetHistoryLimit above.
@@ -2165,151 +2341,162 @@ func (s *SQLiteStore) getTypedHistoryLimit(testID string, limit int) ([]any, err
 
 	history := make([]any, 0)
 	for rows.Next() {
-		var record IntervalSummaryRecord
-		var llmJSON, javaHTTPJSON, messagingJSON, messagingProgressJSON sql.NullString
-		var transactionsJSON sql.NullString
-		var byRegionJSON sql.NullString
-		var browserJSON sql.NullString
-		var browserByDeviceJSON sql.NullString
-		var latencyJSON sql.NullString
-		var networkPhasesJSON sql.NullString
-		var droppedResultsAvailable sql.NullBool
-		var droppedResults sql.NullInt64
-		var websocketClients sql.NullInt64
-		var websocketDroppedMessages sql.NullInt64
-		var websocketDroppedEvents sql.NullInt64
-		var generatorPublishedAt sql.NullTime
-		var controllerReceivedAt sql.NullTime
-		var collectedAt sql.NullTime
-		var publishedAt sql.NullTime
-		var generatorProcessingLagMs sql.NullFloat64
-		var transportLagMs sql.NullFloat64
-		var controllerFanoutLagMs sql.NullFloat64
-		var sampleAgeMs sql.NullFloat64
-		var nativeJSON sql.NullString
-		var schemaVersion sql.NullString
-		if err := rows.Scan(
-			&schemaVersion,
-			&record.Timestamp,
-			&record.ActiveVUsers,
-			&record.TPS,
-			&record.AvgResponseMs,
-			&record.ErrorPct,
-			&record.TotalTx,
-			&record.TotalErrors,
-			&record.P50Ms,
-			&record.P90Ms,
-			&record.P95Ms,
-			&record.P99Ms,
-			&nativeJSON,
-			&llmJSON,
-			&javaHTTPJSON,
-			&messagingJSON,
-			&messagingProgressJSON,
-			&transactionsJSON,
-			&byRegionJSON,
-			&browserJSON,
-			&browserByDeviceJSON,
-			&latencyJSON,
-			&networkPhasesJSON,
-			&droppedResultsAvailable,
-			&droppedResults,
-			&websocketClients,
-			&websocketDroppedMessages,
-			&websocketDroppedEvents,
-			&generatorPublishedAt,
-			&controllerReceivedAt,
-			&collectedAt,
-			&publishedAt,
-			&generatorProcessingLagMs,
-			&transportLagMs,
-			&controllerFanoutLagMs,
-			&sampleAgeMs,
-		); err != nil {
+		record, err := scanTypedHistoryRecord(rows)
+		if err != nil {
 			return nil, err
-		}
-		if nativeJSON.Valid && nativeJSON.String != "" {
-			if err := json.Unmarshal([]byte(nativeJSON.String), &record.NativeEvidence); err != nil {
-				return nil, err
-			}
-		}
-		if llmJSON.Valid && strings.TrimSpace(llmJSON.String) != "" && strings.TrimSpace(llmJSON.String) != "null" {
-			record.LLM = json.RawMessage(strings.TrimSpace(llmJSON.String))
-		}
-		record.JavaHTTP = protocol.ParseJavaHTTPActionsJSON(javaHTTPJSON.String)
-		record.Messaging = decodeMessagingHistoryJSON(messagingJSON.String)
-		record.MessagingProgress = decodeMessagingProgressHistoryJSON(messagingProgressJSON.String)
-		record.SchemaVersion = normalizeTelemetrySchemaVersion(schemaVersion.String, intervalSummarySchemaVersionV1)
-		if transactionsJSON.Valid && strings.TrimSpace(transactionsJSON.String) != "" {
-			if err := json.Unmarshal([]byte(transactionsJSON.String), &record.Transactions); err != nil {
-				return nil, err
-			}
-		}
-		if byRegionJSON.Valid && strings.TrimSpace(byRegionJSON.String) != "" {
-			if err := json.Unmarshal([]byte(byRegionJSON.String), &record.ByRegion); err != nil {
-				return nil, err
-			}
-		}
-		if browserJSON.Valid && strings.TrimSpace(browserJSON.String) != "" {
-			if err := json.Unmarshal([]byte(browserJSON.String), &record.Browser); err != nil {
-				return nil, err
-			}
-		}
-		if browserByDeviceJSON.Valid && strings.TrimSpace(browserByDeviceJSON.String) != "" {
-			if err := json.Unmarshal([]byte(browserByDeviceJSON.String), &record.BrowserByDevice); err != nil {
-				return nil, err
-			}
-		}
-		if latencyJSON.Valid && strings.TrimSpace(latencyJSON.String) != "" {
-			if err := json.Unmarshal([]byte(latencyJSON.String), &record.Latency); err != nil {
-				return nil, err
-			}
-		}
-		if networkPhasesJSON.Valid && strings.TrimSpace(networkPhasesJSON.String) != "" {
-			if err := json.Unmarshal([]byte(networkPhasesJSON.String), &record.NetworkPhases); err != nil {
-				return nil, err
-			}
-		}
-		record.DroppedResultsAvailable = droppedResultsAvailable.Valid && droppedResultsAvailable.Bool
-		if droppedResults.Valid {
-			record.DroppedResults = droppedResults.Int64
-		}
-		if websocketClients.Valid {
-			record.WebsocketClients = int(websocketClients.Int64)
-		}
-		if websocketDroppedMessages.Valid {
-			record.WebsocketDroppedMessages = websocketDroppedMessages.Int64
-		}
-		if websocketDroppedEvents.Valid {
-			record.WebsocketDroppedEvents = websocketDroppedEvents.Int64
-		}
-		if generatorPublishedAt.Valid {
-			record.GeneratorPublishedAt = generatorPublishedAt.Time
-		}
-		if controllerReceivedAt.Valid {
-			record.ControllerReceivedAt = controllerReceivedAt.Time
-		}
-		if collectedAt.Valid {
-			record.CollectedAt = collectedAt.Time
-		}
-		if publishedAt.Valid {
-			record.PublishedAt = publishedAt.Time
-		}
-		if generatorProcessingLagMs.Valid {
-			record.GeneratorProcessingLagMs = generatorProcessingLagMs.Float64
-		}
-		if transportLagMs.Valid {
-			record.TransportLagMs = transportLagMs.Float64
-		}
-		if controllerFanoutLagMs.Valid {
-			record.ControllerFanoutLagMs = controllerFanoutLagMs.Float64
-		}
-		if sampleAgeMs.Valid {
-			record.SampleAgeMs = sampleAgeMs.Float64
 		}
 		history = append(history, record)
 	}
 	return history, rows.Err()
+}
+
+// scanTypedHistoryRecord reads one typedHistoryColumns row. leading receives
+// the columns a caller selects ahead of the list (a batched read's test_id).
+func scanTypedHistoryRecord(rows *sql.Rows, leading ...any) (IntervalSummaryRecord, error) {
+	var record IntervalSummaryRecord
+	var llmJSON, javaHTTPJSON, messagingJSON, messagingProgressJSON sql.NullString
+	var transactionsJSON sql.NullString
+	var byRegionJSON sql.NullString
+	var browserJSON sql.NullString
+	var browserByDeviceJSON sql.NullString
+	var latencyJSON sql.NullString
+	var networkPhasesJSON sql.NullString
+	var droppedResultsAvailable sql.NullBool
+	var droppedResults sql.NullInt64
+	var websocketClients sql.NullInt64
+	var websocketDroppedMessages sql.NullInt64
+	var websocketDroppedEvents sql.NullInt64
+	var generatorPublishedAt sql.NullTime
+	var controllerReceivedAt sql.NullTime
+	var collectedAt sql.NullTime
+	var publishedAt sql.NullTime
+	var generatorProcessingLagMs sql.NullFloat64
+	var transportLagMs sql.NullFloat64
+	var controllerFanoutLagMs sql.NullFloat64
+	var sampleAgeMs sql.NullFloat64
+	var nativeJSON sql.NullString
+	var schemaVersion sql.NullString
+	dest := append(leading,
+		&schemaVersion,
+		&record.Timestamp,
+		&record.ActiveVUsers,
+		&record.TPS,
+		&record.AvgResponseMs,
+		&record.ErrorPct,
+		&record.TotalTx,
+		&record.TotalErrors,
+		&record.P50Ms,
+		&record.P90Ms,
+		&record.P95Ms,
+		&record.P99Ms,
+		&nativeJSON,
+		&llmJSON,
+		&javaHTTPJSON,
+		&messagingJSON,
+		&messagingProgressJSON,
+		&transactionsJSON,
+		&byRegionJSON,
+		&browserJSON,
+		&browserByDeviceJSON,
+		&latencyJSON,
+		&networkPhasesJSON,
+		&droppedResultsAvailable,
+		&droppedResults,
+		&websocketClients,
+		&websocketDroppedMessages,
+		&websocketDroppedEvents,
+		&generatorPublishedAt,
+		&controllerReceivedAt,
+		&collectedAt,
+		&publishedAt,
+		&generatorProcessingLagMs,
+		&transportLagMs,
+		&controllerFanoutLagMs,
+		&sampleAgeMs,
+	)
+	if err := rows.Scan(dest...); err != nil {
+		return IntervalSummaryRecord{}, err
+	}
+	if nativeJSON.Valid && nativeJSON.String != "" {
+		if err := json.Unmarshal([]byte(nativeJSON.String), &record.NativeEvidence); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if llmJSON.Valid && strings.TrimSpace(llmJSON.String) != "" && strings.TrimSpace(llmJSON.String) != "null" {
+		record.LLM = json.RawMessage(strings.TrimSpace(llmJSON.String))
+	}
+	record.JavaHTTP = protocol.ParseJavaHTTPActionsJSON(javaHTTPJSON.String)
+	record.Messaging = decodeMessagingHistoryJSON(messagingJSON.String)
+	record.MessagingProgress = decodeMessagingProgressHistoryJSON(messagingProgressJSON.String)
+	record.SchemaVersion = normalizeTelemetrySchemaVersion(schemaVersion.String, intervalSummarySchemaVersionV1)
+	if transactionsJSON.Valid && strings.TrimSpace(transactionsJSON.String) != "" {
+		if err := json.Unmarshal([]byte(transactionsJSON.String), &record.Transactions); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if byRegionJSON.Valid && strings.TrimSpace(byRegionJSON.String) != "" {
+		if err := json.Unmarshal([]byte(byRegionJSON.String), &record.ByRegion); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if browserJSON.Valid && strings.TrimSpace(browserJSON.String) != "" {
+		if err := json.Unmarshal([]byte(browserJSON.String), &record.Browser); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if browserByDeviceJSON.Valid && strings.TrimSpace(browserByDeviceJSON.String) != "" {
+		if err := json.Unmarshal([]byte(browserByDeviceJSON.String), &record.BrowserByDevice); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if latencyJSON.Valid && strings.TrimSpace(latencyJSON.String) != "" {
+		if err := json.Unmarshal([]byte(latencyJSON.String), &record.Latency); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if networkPhasesJSON.Valid && strings.TrimSpace(networkPhasesJSON.String) != "" {
+		if err := json.Unmarshal([]byte(networkPhasesJSON.String), &record.NetworkPhases); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	record.DroppedResultsAvailable = droppedResultsAvailable.Valid && droppedResultsAvailable.Bool
+	if droppedResults.Valid {
+		record.DroppedResults = droppedResults.Int64
+	}
+	if websocketClients.Valid {
+		record.WebsocketClients = int(websocketClients.Int64)
+	}
+	if websocketDroppedMessages.Valid {
+		record.WebsocketDroppedMessages = websocketDroppedMessages.Int64
+	}
+	if websocketDroppedEvents.Valid {
+		record.WebsocketDroppedEvents = websocketDroppedEvents.Int64
+	}
+	if generatorPublishedAt.Valid {
+		record.GeneratorPublishedAt = generatorPublishedAt.Time
+	}
+	if controllerReceivedAt.Valid {
+		record.ControllerReceivedAt = controllerReceivedAt.Time
+	}
+	if collectedAt.Valid {
+		record.CollectedAt = collectedAt.Time
+	}
+	if publishedAt.Valid {
+		record.PublishedAt = publishedAt.Time
+	}
+	if generatorProcessingLagMs.Valid {
+		record.GeneratorProcessingLagMs = generatorProcessingLagMs.Float64
+	}
+	if transportLagMs.Valid {
+		record.TransportLagMs = transportLagMs.Float64
+	}
+	if controllerFanoutLagMs.Valid {
+		record.ControllerFanoutLagMs = controllerFanoutLagMs.Float64
+	}
+	if sampleAgeMs.Valid {
+		record.SampleAgeMs = sampleAgeMs.Float64
+	}
+	return record, nil
 }
 
 func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (IntervalSummaryRecord, error) {

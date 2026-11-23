@@ -559,7 +559,7 @@ describe('GitHubSyncModal (import)', () => {
       // One expiry sentence for every importer: wall-clock time with its zone.
       expect(container.textContent).toContain(`This import review expires at ${formatDateTime(initialExpiry)}`)
       await act(async () => {
-        findButton('Apply Selected (1)')?.click()
+        findButton('Apply selected (1)')?.click()
         await Promise.resolve()
       })
       await flushPromises()
@@ -882,7 +882,7 @@ describe('GitHubSyncModal (import)', () => {
     await flushPromises()
     expect(applyBody).not.toBeNull()
 
-    const parameterizationApply = findButton('Apply Selected (1)')
+    const parameterizationApply = findButton('Apply selected (1)')
     expect(parameterizationApply?.disabled).toBe(true)
     await act(async () => { parameterizationApply?.click() })
     await flushPromises()

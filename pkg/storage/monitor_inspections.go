@@ -32,20 +32,9 @@ type MonitorInspection struct {
 	ExpiresAt          time.Time  `json:"expires_at"`
 }
 
-func (s *SQLiteStore) EnsureMonitorInspectionSchema() error {
-	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS appdynamics_inspections (id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,connection_id TEXT NOT NULL,connection_revision BIGINT NOT NULL,collector_id TEXT NOT NULL DEFAULT '',provider TEXT NOT NULL DEFAULT 'appdynamics',kind TEXT NOT NULL,state TEXT NOT NULL,payload_json TEXT NOT NULL,result_json TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',owner_token TEXT NOT NULL DEFAULT '',lease_expires_at DATETIME,created_at DATETIME NOT NULL,expires_at DATETIME NOT NULL)`)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_appdynamics_inspections_poll ON appdynamics_inspections(collector_id,state,expires_at)`)
-	return err
-}
 func (s *SQLiteStore) createProviderInspection(op *MonitorInspection, provider string) error {
 	if op == nil || strings.TrimSpace(op.ID) == "" || op.ProjectID == "" || op.ConnectionID == "" || op.ConnectionRevision < 1 || len(op.PayloadJSON) > 96<<10 || !op.ExpiresAt.After(op.CreatedAt) || op.ExpiresAt.Sub(op.CreatedAt) > time.Minute || (op.Kind != "test" && op.Kind != "discover" && (provider != "prometheus" || op.Kind != "preview")) || provider != monitorprovider.ProviderPrometheus {
 		return errors.New("invalid provider inspection")
-	}
-	if err := s.EnsureMonitorInspectionSchema(); err != nil {
-		return err
 	}
 	op.State = "pending"
 	op.Provider = provider
@@ -69,10 +58,7 @@ func scanMonitorInspection(row interface{ Scan(...any) error }) (*MonitorInspect
 	return &op, nil
 }
 func (s *SQLiteStore) getProviderInspection(id, provider string) (*MonitorInspection, error) {
-	if err := s.EnsureMonitorInspectionSchema(); err != nil {
-		return nil, err
-	}
-	if _, err := s.db.Exec(`UPDATE appdynamics_inspections SET state='error',error='Inspection deadline expired',owner_token='',lease_expires_at=NULL WHERE id=? AND provider=? AND state IN ('pending','running') AND expires_at<=?`, id, provider, time.Now().UTC()); err != nil {
+	if _, err := s.db.Exec(`UPDATE appdynamics_inspections SET state='error',error='Inspection deadline expired',owner_token='',lease_expires_at=NULL WHERE id=? AND provider=? AND state IN `+inspectionOpenIn+` AND expires_at<=?`, joinArgs([]any{id, provider}, inspectionOpenArgs, []any{time.Now().UTC()})...); err != nil {
 		return nil, err
 	}
 	return scanMonitorInspection(s.db.QueryRow(`SELECT `+monitorInspectionColumns+` FROM appdynamics_inspections WHERE id=? AND provider=?`, id, provider))
@@ -84,17 +70,18 @@ func (s *SQLiteStore) listProviderInspections(project, collector, provider strin
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid inspection list limit")
 	}
-	if err := s.EnsureMonitorInspectionSchema(); err != nil {
+	projectFilter, allProjects, err := resolveListProjectScope(project)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := s.db.Exec(`UPDATE appdynamics_inspections SET state='error',error='Inspection deadline expired',owner_token='',lease_expires_at=NULL WHERE provider=? AND collector_id=? AND state IN ('pending','running') AND expires_at<=?`, provider, collector, time.Now().UTC()); err != nil {
+	if _, err := s.db.Exec(`UPDATE appdynamics_inspections SET state='error',error='Inspection deadline expired',owner_token='',lease_expires_at=NULL WHERE provider=? AND collector_id=? AND state IN `+inspectionOpenIn+` AND expires_at<=?`, joinArgs([]any{provider, collector}, inspectionOpenArgs, []any{time.Now().UTC()})...); err != nil {
 		return nil, err
 	}
-	query := `SELECT ` + monitorInspectionColumns + ` FROM appdynamics_inspections WHERE collector_id=? AND provider=? AND state IN ('pending','running') AND expires_at>?`
-	args := []any{collector, provider, time.Now().UTC()}
-	if project != "" {
+	query := `SELECT ` + monitorInspectionColumns + ` FROM appdynamics_inspections WHERE collector_id=? AND provider=? AND state IN ` + inspectionOpenIn + ` AND expires_at>?`
+	args := joinArgs([]any{collector, provider}, inspectionOpenArgs, []any{time.Now().UTC()})
+	if !allProjects {
 		query += ` AND project_id=?`
-		args = append(args, project)
+		args = append(args, projectFilter)
 	}
 	query += ` ORDER BY created_at,id LIMIT ?`
 	args = append(args, limit)

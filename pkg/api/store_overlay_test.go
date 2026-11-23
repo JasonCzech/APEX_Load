@@ -401,6 +401,24 @@ func (o *sqliteStoreOverlay) AttestAnalysisImportWritersStopped(a0 context.Conte
 	return o.base().AttestAnalysisImportWritersStopped(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) AuditEntraAdminAvailability(a0 context.Context, a1 int64, a2 time.Time) error {
+	if fake, ok := o.fake.(interface {
+		AuditEntraAdminAvailability(context.Context, int64, time.Time) error
+	}); ok {
+		return fake.AuditEntraAdminAvailability(a0, a1, a2)
+	}
+	return o.base().AuditEntraAdminAvailability(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) AuditOrphans(a0 context.Context) (storage.OrphanAuditReport, error) {
+	if fake, ok := o.fake.(interface {
+		AuditOrphans(context.Context) (storage.OrphanAuditReport, error)
+	}); ok {
+		return fake.AuditOrphans(a0)
+	}
+	return o.base().AuditOrphans(a0)
+}
+
 func (o *sqliteStoreOverlay) AuthorizeTelemetryNotificationDelivery(a0 context.Context, a1 storage.TelemetryNotificationDelivery, a2 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		AuthorizeTelemetryNotificationDelivery(context.Context, storage.TelemetryNotificationDelivery, time.Time) (bool, error)
@@ -491,6 +509,15 @@ func (o *sqliteStoreOverlay) BootstrapFirstAdmin(a0 *storage.User, a1 *storage.U
 	return o.base().BootstrapFirstAdmin(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) BootstrapLegacyFirstAdmin(a0 context.Context, a1 int64, a2 *storage.User, a3 *storage.UserRoleBinding, a4 *storage.AuditEvent) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		BootstrapLegacyFirstAdmin(context.Context, int64, *storage.User, *storage.UserRoleBinding, *storage.AuditEvent) (bool, error)
+	}); ok {
+		return fake.BootstrapLegacyFirstAdmin(a0, a1, a2, a3, a4)
+	}
+	return o.base().BootstrapLegacyFirstAdmin(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) BrowseCatalog(a0 context.Context) (storage.BrowseCatalog, error) {
 	if fake, ok := o.fake.(interface {
 		BrowseCatalog(context.Context) (storage.BrowseCatalog, error)
@@ -572,6 +599,15 @@ func (o *sqliteStoreOverlay) BumpArchiveRefreshJob(a0 string) (*storage.ArchiveR
 	return o.base().BumpArchiveRefreshJob(a0)
 }
 
+func (o *sqliteStoreOverlay) BumpLegacyUserSessionEpoch(a0 context.Context, a1 int64, a2 string, a3 time.Time) (int, error) {
+	if fake, ok := o.fake.(interface {
+		BumpLegacyUserSessionEpoch(context.Context, int64, string, time.Time) (int, error)
+	}); ok {
+		return fake.BumpLegacyUserSessionEpoch(a0, a1, a2, a3)
+	}
+	return o.base().BumpLegacyUserSessionEpoch(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) BumpUserSessionEpoch(a0 string, a1 time.Time) (int, error) {
 	if fake, ok := o.fake.(interface {
 		BumpUserSessionEpoch(string, time.Time) (int, error)
@@ -642,6 +678,15 @@ func (o *sqliteStoreOverlay) CheckBrowserAcceptanceDependencies(a0 *storage.Feat
 		return fake.CheckBrowserAcceptanceDependencies(a0)
 	}
 	return o.base().CheckBrowserAcceptanceDependencies(a0)
+}
+
+func (o *sqliteStoreOverlay) ClaimAdminSupportRequestDeliveryAttempt(a0 context.Context, a1 string, a2 int, a3 time.Time, a4 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		ClaimAdminSupportRequestDeliveryAttempt(context.Context, string, int, time.Time, time.Time) (bool, error)
+	}); ok {
+		return fake.ClaimAdminSupportRequestDeliveryAttempt(a0, a1, a2, a3, a4)
+	}
+	return o.base().ClaimAdminSupportRequestDeliveryAttempt(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) ClaimAnalysisImportAttempt(a0 context.Context, a1 string, a2 string, a3 int64, a4 time.Duration) (*storage.AnalysisImport, *storage.AnalysisAttempt, error) {
@@ -1137,6 +1182,15 @@ func (o *sqliteStoreOverlay) CompareAndSwapTestContinuityCheckpointIfLeaseHeld(a
 	return o.base().CompareAndSwapTestContinuityCheckpointIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) CompleteAdminSupportRequestDeliveryAttempt(a0 context.Context, a1 string, a2 int, a3 string, a4 string, a5 time.Time) error {
+	if fake, ok := o.fake.(interface {
+		CompleteAdminSupportRequestDeliveryAttempt(context.Context, string, int, string, string, time.Time) error
+	}); ok {
+		return fake.CompleteAdminSupportRequestDeliveryAttempt(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().CompleteAdminSupportRequestDeliveryAttempt(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) CompleteAnalysisCleanupJob(a0 storage.AnalysisCleanupJob) error {
 	if fake, ok := o.fake.(interface {
 		CompleteAnalysisCleanupJob(storage.AnalysisCleanupJob) error
@@ -1227,6 +1281,15 @@ func (o *sqliteStoreOverlay) CompleteElasticInspection(a0 string, a1 string, a2 
 	return o.base().CompleteElasticInspection(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) CompleteEntraLogin(a0 context.Context, a1 storage.EntraLogin) (string, error) {
+	if fake, ok := o.fake.(interface {
+		CompleteEntraLogin(context.Context, storage.EntraLogin) (string, error)
+	}); ok {
+		return fake.CompleteEntraLogin(a0, a1)
+	}
+	return o.base().CompleteEntraLogin(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) CompleteEvaluationJobFenced(a0 string, a1 string, a2 string, a3 string, a4 string, a5 string, a6 string, a7 time.Time, a8 string, a9 string, a10 uint64) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		CompleteEvaluationJobFenced(string, string, string, string, string, string, string, time.Time, string, string, uint64) (bool, error)
@@ -1290,6 +1353,15 @@ func (o *sqliteStoreOverlay) ConfirmAnalysisAttemptWritersQuiesced(a0 context.Co
 	return o.base().ConfirmAnalysisAttemptWritersQuiesced(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) ConsumeEntraLoginAttempt(a0 context.Context, a1 string, a2 string, a3 int64, a4 time.Time) (storage.EntraLoginAttempt, error) {
+	if fake, ok := o.fake.(interface {
+		ConsumeEntraLoginAttempt(context.Context, string, string, int64, time.Time) (storage.EntraLoginAttempt, error)
+	}); ok {
+		return fake.ConsumeEntraLoginAttempt(a0, a1, a2, a3, a4)
+	}
+	return o.base().ConsumeEntraLoginAttempt(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) ConsumePreparation(a0 string, a1 int64, a2 string, a3 string, a4 string) (*storage.Preparation, error) {
 	if fake, ok := o.fake.(interface {
 		ConsumePreparation(string, int64, string, string, string) (*storage.Preparation, error)
@@ -1345,6 +1417,15 @@ func (o *sqliteStoreOverlay) CountUsers(a0 storage.UserFilter) (int, error) {
 		return fake.CountUsers(a0)
 	}
 	return o.base().CountUsers(a0)
+}
+
+func (o *sqliteStoreOverlay) CreateAdminSupportRequest(a0 context.Context, a1 *storage.AdminSupportRequest) error {
+	if fake, ok := o.fake.(interface {
+		CreateAdminSupportRequest(context.Context, *storage.AdminSupportRequest) error
+	}); ok {
+		return fake.CreateAdminSupportRequest(a0, a1)
+	}
+	return o.base().CreateAdminSupportRequest(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) CreateAuthoringSession(a0 *storage.AuthoringSession) (bool, error) {
@@ -1552,6 +1633,15 @@ func (o *sqliteStoreOverlay) CreateImportAsset(a0 *storage.ImportAsset) error {
 		return fake.CreateImportAsset(a0)
 	}
 	return o.base().CreateImportAsset(a0)
+}
+
+func (o *sqliteStoreOverlay) CreateOrGetAdminSupportRequest(a0 context.Context, a1 *storage.AdminSupportRequest) (*storage.AdminSupportRequest, bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateOrGetAdminSupportRequest(context.Context, *storage.AdminSupportRequest) (*storage.AdminSupportRequest, bool, error)
+	}); ok {
+		return fake.CreateOrGetAdminSupportRequest(a0, a1)
+	}
+	return o.base().CreateOrGetAdminSupportRequest(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) CreatePreparation(a0 storage.Preparation) (*storage.Preparation, error) {
@@ -2306,6 +2396,24 @@ func (o *sqliteStoreOverlay) DeleteGrafanaDashboardIfUnchanged(a0 string, a1 str
 	return o.base().DeleteGrafanaDashboardIfUnchanged(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) DeleteLegacyUser(a0 context.Context, a1 int64, a2 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteLegacyUser(context.Context, int64, string) (bool, error)
+	}); ok {
+		return fake.DeleteLegacyUser(a0, a1, a2)
+	}
+	return o.base().DeleteLegacyUser(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) DeleteLegacyUserRoleBinding(a0 context.Context, a1 int64, a2 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteLegacyUserRoleBinding(context.Context, int64, string) (bool, error)
+	}); ok {
+		return fake.DeleteLegacyUserRoleBinding(a0, a1, a2)
+	}
+	return o.base().DeleteLegacyUserRoleBinding(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) DeleteLocalAuthSessionByTokenHash(a0 string) error {
 	if fake, ok := o.fake.(interface{ DeleteLocalAuthSessionByTokenHash(string) error }); ok {
 		return fake.DeleteLocalAuthSessionByTokenHash(a0)
@@ -2758,20 +2866,6 @@ func (o *sqliteStoreOverlay) EnsureAnalysisVolumeIdentity(a0 string) (string, er
 	return o.base().EnsureAnalysisVolumeIdentity(a0)
 }
 
-func (o *sqliteStoreOverlay) EnsureDynatraceOperationSchema() error {
-	if fake, ok := o.fake.(interface{ EnsureDynatraceOperationSchema() error }); ok {
-		return fake.EnsureDynatraceOperationSchema()
-	}
-	return o.base().EnsureDynatraceOperationSchema()
-}
-
-func (o *sqliteStoreOverlay) EnsureElasticInspectionSchema() error {
-	if fake, ok := o.fake.(interface{ EnsureElasticInspectionSchema() error }); ok {
-		return fake.EnsureElasticInspectionSchema()
-	}
-	return o.base().EnsureElasticInspectionSchema()
-}
-
 func (o *sqliteStoreOverlay) EnsureLegacyDynatraceMonitorSource(a0 string, a1 string) (*storage.MonitorSource, error) {
 	if fake, ok := o.fake.(interface {
 		EnsureLegacyDynatraceMonitorSource(string, string) (*storage.MonitorSource, error)
@@ -2788,27 +2882,6 @@ func (o *sqliteStoreOverlay) EnsureLocalAuthFixtures(a0 []storage.LocalAuthFixtu
 		return fake.EnsureLocalAuthFixtures(a0)
 	}
 	return o.base().EnsureLocalAuthFixtures(a0)
-}
-
-func (o *sqliteStoreOverlay) EnsureMonitorInspectionSchema() error {
-	if fake, ok := o.fake.(interface{ EnsureMonitorInspectionSchema() error }); ok {
-		return fake.EnsureMonitorInspectionSchema()
-	}
-	return o.base().EnsureMonitorInspectionSchema()
-}
-
-func (o *sqliteStoreOverlay) EnsurePrometheusInspectionSchema() error {
-	if fake, ok := o.fake.(interface{ EnsurePrometheusInspectionSchema() error }); ok {
-		return fake.EnsurePrometheusInspectionSchema()
-	}
-	return o.base().EnsurePrometheusInspectionSchema()
-}
-
-func (o *sqliteStoreOverlay) EnsurePrometheusSchema() error {
-	if fake, ok := o.fake.(interface{ EnsurePrometheusSchema() error }); ok {
-		return fake.EnsurePrometheusSchema()
-	}
-	return o.base().EnsurePrometheusSchema()
 }
 
 func (o *sqliteStoreOverlay) EnsureRCAAutoAdmission(a0 context.Context, a1 string) (*storage.RCAAutoAdmission, error) {
@@ -2874,6 +2947,60 @@ func (o *sqliteStoreOverlay) EnsureTestRefKey(a0 string, a1 string) (string, err
 	return o.base().EnsureTestRefKey(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) EntraAuthority(a0 context.Context) (string, int64, error) {
+	if fake, ok := o.fake.(interface {
+		EntraAuthority(context.Context) (string, int64, error)
+	}); ok {
+		return fake.EntraAuthority(a0)
+	}
+	return o.base().EntraAuthority(a0)
+}
+
+func (o *sqliteStoreOverlay) EntraDirectoryBindingsForUsers(a0 context.Context, a1 storage.EntraDirectory, a2 []string, a3 time.Time) (map[string][]*storage.UserRoleBinding, error) {
+	if fake, ok := o.fake.(interface {
+		EntraDirectoryBindingsForUsers(context.Context, storage.EntraDirectory, []string, time.Time) (map[string][]*storage.UserRoleBinding, error)
+	}); ok {
+		return fake.EntraDirectoryBindingsForUsers(a0, a1, a2, a3)
+	}
+	return o.base().EntraDirectoryBindingsForUsers(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) EntraGraphFresh(a0 context.Context, a1 storage.EntraDirectory, a2 string, a3 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		EntraGraphFresh(context.Context, storage.EntraDirectory, string, time.Time) (bool, error)
+	}); ok {
+		return fake.EntraGraphFresh(a0, a1, a2, a3)
+	}
+	return o.base().EntraGraphFresh(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) EntraGraphSyncStatus(a0 context.Context, a1 storage.EntraDirectory, a2 time.Time) (storage.EntraGraphStatus, error) {
+	if fake, ok := o.fake.(interface {
+		EntraGraphSyncStatus(context.Context, storage.EntraDirectory, time.Time) (storage.EntraGraphStatus, error)
+	}); ok {
+		return fake.EntraGraphSyncStatus(a0, a1, a2)
+	}
+	return o.base().EntraGraphSyncStatus(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) EntraSettingsSeeded(a0 context.Context) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		EntraSettingsSeeded(context.Context) (bool, error)
+	}); ok {
+		return fake.EntraSettingsSeeded(a0)
+	}
+	return o.base().EntraSettingsSeeded(a0)
+}
+
+func (o *sqliteStoreOverlay) EntraUserBindings(a0 context.Context, a1 storage.EntraDirectory, a2 string, a3 time.Time) ([]*storage.UserRoleBinding, error) {
+	if fake, ok := o.fake.(interface {
+		EntraUserBindings(context.Context, storage.EntraDirectory, string, time.Time) ([]*storage.UserRoleBinding, error)
+	}); ok {
+		return fake.EntraUserBindings(a0, a1, a2, a3)
+	}
+	return o.base().EntraUserBindings(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ExhaustRunArchiveCollection(a0 string, a1 string, a2 int, a3 string, a4 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ExhaustRunArchiveCollection(string, string, int, string, string) (bool, error)
@@ -2928,6 +3055,15 @@ func (o *sqliteStoreOverlay) FinishConfluencePublication(a0 string, a1 string, a
 	return o.base().FinishConfluencePublication(a0, a1, a2, a3, a4, a5)
 }
 
+func (o *sqliteStoreOverlay) FinishEntraGraphSync(a0 context.Context, a1 storage.EntraDirectory, a2 time.Time, a3 string, a4 string, a5 uint64) error {
+	if fake, ok := o.fake.(interface {
+		FinishEntraGraphSync(context.Context, storage.EntraDirectory, time.Time, string, string, uint64) error
+	}); ok {
+		return fake.FinishEntraGraphSync(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().FinishEntraGraphSync(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) FinishRCAAutoAdmission(a0 context.Context, a1 storage.RCAAutoAdmission) error {
 	if fake, ok := o.fake.(interface {
 		FinishRCAAutoAdmission(context.Context, storage.RCAAutoAdmission) error
@@ -2978,6 +3114,24 @@ func (o *sqliteStoreOverlay) GetActiveImportSourceRevision(a0 string, a1 string)
 		return fake.GetActiveImportSourceRevision(a0, a1)
 	}
 	return o.base().GetActiveImportSourceRevision(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetAdminSupportRequest(a0 context.Context, a1 string) (*storage.AdminSupportRequest, error) {
+	if fake, ok := o.fake.(interface {
+		GetAdminSupportRequest(context.Context, string) (*storage.AdminSupportRequest, error)
+	}); ok {
+		return fake.GetAdminSupportRequest(a0, a1)
+	}
+	return o.base().GetAdminSupportRequest(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetAdminSupportRequestByIdempotencyKey(a0 context.Context, a1 string) (*storage.AdminSupportRequest, error) {
+	if fake, ok := o.fake.(interface {
+		GetAdminSupportRequestByIdempotencyKey(context.Context, string) (*storage.AdminSupportRequest, error)
+	}); ok {
+		return fake.GetAdminSupportRequestByIdempotencyKey(a0, a1)
+	}
+	return o.base().GetAdminSupportRequestByIdempotencyKey(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) GetAnalysisDefinition(a0 string, a1 string, a2 int64) (*storage.AnalysisDefinition, error) {
@@ -3262,6 +3416,15 @@ func (o *sqliteStoreOverlay) GetDeploymentLease(a0 string) (*storage.DeploymentL
 		return fake.GetDeploymentLease(a0)
 	}
 	return o.base().GetDeploymentLease(a0)
+}
+
+func (o *sqliteStoreOverlay) GetDirectoryRoleMapping(a0 context.Context, a1 storage.EntraDirectory, a2 string) (storage.DirectoryRoleMapping, error) {
+	if fake, ok := o.fake.(interface {
+		GetDirectoryRoleMapping(context.Context, storage.EntraDirectory, string) (storage.DirectoryRoleMapping, error)
+	}); ok {
+		return fake.GetDirectoryRoleMapping(a0, a1, a2)
+	}
+	return o.base().GetDirectoryRoleMapping(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) GetDomain(a0 string) (*storage.Domain, error) {
@@ -4386,6 +4549,15 @@ func (o *sqliteStoreOverlay) LatestScenarioScheduleOccurrence(a0 string) (*stora
 	return o.base().LatestScenarioScheduleOccurrence(a0)
 }
 
+func (o *sqliteStoreOverlay) LinkEntraUser(a0 context.Context, a1 storage.EntraUserMutation) error {
+	if fake, ok := o.fake.(interface {
+		LinkEntraUser(context.Context, storage.EntraUserMutation) error
+	}); ok {
+		return fake.LinkEntraUser(a0, a1)
+	}
+	return o.base().LinkEntraUser(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListActiveDataPoolRowsPageAfter(a0 string, a1 string, a2 string, a3 int) (storage.ActiveDataPoolRowsPage, error) {
 	if fake, ok := o.fake.(interface {
 		ListActiveDataPoolRowsPageAfter(string, string, string, int) (storage.ActiveDataPoolRowsPage, error)
@@ -4393,6 +4565,15 @@ func (o *sqliteStoreOverlay) ListActiveDataPoolRowsPageAfter(a0 string, a1 strin
 		return fake.ListActiveDataPoolRowsPageAfter(a0, a1, a2, a3)
 	}
 	return o.base().ListActiveDataPoolRowsPageAfter(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) ListAdminSupportRequests(a0 context.Context, a1 storage.AdminSupportRequestFilter) ([]storage.AdminSupportRequest, int, error) {
+	if fake, ok := o.fake.(interface {
+		ListAdminSupportRequests(context.Context, storage.AdminSupportRequestFilter) ([]storage.AdminSupportRequest, int, error)
+	}); ok {
+		return fake.ListAdminSupportRequests(a0, a1)
+	}
+	return o.base().ListAdminSupportRequests(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) ListAllExecutionPlanScheduleOccurrences() ([]*storage.ExecutionPlanScheduleOccurrence, error) {
@@ -4701,6 +4882,15 @@ func (o *sqliteStoreOverlay) ListDataPoolsForProject(a0 bool, a1 string) ([]*sto
 	return o.base().ListDataPoolsForProject(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListDirectoryRoleMappings(a0 context.Context, a1 storage.EntraDirectory, a2 string, a3 int) ([]storage.DirectoryRoleMapping, error) {
+	if fake, ok := o.fake.(interface {
+		ListDirectoryRoleMappings(context.Context, storage.EntraDirectory, string, int) ([]storage.DirectoryRoleMapping, error)
+	}); ok {
+		return fake.ListDirectoryRoleMappings(a0, a1, a2, a3)
+	}
+	return o.base().ListDirectoryRoleMappings(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ListDomainDeploymentTargets() ([]*storage.DomainDeploymentTarget, error) {
 	if fake, ok := o.fake.(interface {
 		ListDomainDeploymentTargets() ([]*storage.DomainDeploymentTarget, error)
@@ -4798,6 +4988,15 @@ func (o *sqliteStoreOverlay) ListElasticSecretConsumers(a0 string, a1 string) ([
 		return fake.ListElasticSecretConsumers(a0, a1)
 	}
 	return o.base().ListElasticSecretConsumers(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ListEntraGraphWork(a0 context.Context, a1 storage.EntraDirectory, a2 time.Time, a3 time.Duration, a4 int) ([]storage.EntraGraphUser, error) {
+	if fake, ok := o.fake.(interface {
+		ListEntraGraphWork(context.Context, storage.EntraDirectory, time.Time, time.Duration, int) ([]storage.EntraGraphUser, error)
+	}); ok {
+		return fake.ListEntraGraphWork(a0, a1, a2, a3, a4)
+	}
+	return o.base().ListEntraGraphWork(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) ListEvaluationJobs(a0 string, a1 string, a2 int, a3 int) ([]*storage.EvaluationJob, error) {
@@ -5095,6 +5294,15 @@ func (o *sqliteStoreOverlay) ListLatestAnalysisDefinitions(a0 string, a1 string)
 		return fake.ListLatestAnalysisDefinitions(a0, a1)
 	}
 	return o.base().ListLatestAnalysisDefinitions(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ListLatestHistoryByTestIDs(a0 []string) (map[string][]any, error) {
+	if fake, ok := o.fake.(interface {
+		ListLatestHistoryByTestIDs([]string) (map[string][]any, error)
+	}); ok {
+		return fake.ListLatestHistoryByTestIDs(a0)
+	}
+	return o.base().ListLatestHistoryByTestIDs(a0)
 }
 
 func (o *sqliteStoreOverlay) ListLibraryAssignments(a0 string, a1 []string) (map[string]*storage.LibraryAssignment, error) {
@@ -5430,6 +5638,15 @@ func (o *sqliteStoreOverlay) ListRunArchiveCollections(a0 int, a1 time.Time) ([]
 	return o.base().ListRunArchiveCollections(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListRunArchivesByTestIDs(a0 []string) (map[string]*storage.RunArchiveRecord, error) {
+	if fake, ok := o.fake.(interface {
+		ListRunArchivesByTestIDs([]string) (map[string]*storage.RunArchiveRecord, error)
+	}); ok {
+		return fake.ListRunArchivesByTestIDs(a0)
+	}
+	return o.base().ListRunArchivesByTestIDs(a0)
+}
+
 func (o *sqliteStoreOverlay) ListRunEvidenceReceipts(a0 string) ([]storage.RunEvidenceReceipt, error) {
 	if fake, ok := o.fake.(interface {
 		ListRunEvidenceReceipts(string) ([]storage.RunEvidenceReceipt, error)
@@ -5473,6 +5690,15 @@ func (o *sqliteStoreOverlay) ListScenarioDataPoolBindings(a0 string) ([]storage.
 		return fake.ListScenarioDataPoolBindings(a0)
 	}
 	return o.base().ListScenarioDataPoolBindings(a0)
+}
+
+func (o *sqliteStoreOverlay) ListScenarioDataPoolBindingsByScenarioIDs(a0 []string) (map[string][]storage.ScenarioDataPoolBinding, error) {
+	if fake, ok := o.fake.(interface {
+		ListScenarioDataPoolBindingsByScenarioIDs([]string) (map[string][]storage.ScenarioDataPoolBinding, error)
+	}); ok {
+		return fake.ListScenarioDataPoolBindingsByScenarioIDs(a0)
+	}
+	return o.base().ListScenarioDataPoolBindingsByScenarioIDs(a0)
 }
 
 func (o *sqliteStoreOverlay) ListScenarioDrafts(a0 string) ([]*storage.ScenarioDraft, error) {
@@ -5545,6 +5771,15 @@ func (o *sqliteStoreOverlay) ListScenarioSchedules(a0 string) ([]*storage.Scenar
 		return fake.ListScenarioSchedules(a0)
 	}
 	return o.base().ListScenarioSchedules(a0)
+}
+
+func (o *sqliteStoreOverlay) ListScenarioScriptsByScenarioIDs(a0 []string) (map[string][]storage.ScenarioScript, error) {
+	if fake, ok := o.fake.(interface {
+		ListScenarioScriptsByScenarioIDs([]string) (map[string][]storage.ScenarioScript, error)
+	}); ok {
+		return fake.ListScenarioScriptsByScenarioIDs(a0)
+	}
+	return o.base().ListScenarioScriptsByScenarioIDs(a0)
 }
 
 func (o *sqliteStoreOverlay) ListScenarios() ([]*storage.Scenario, error) {
@@ -5691,6 +5926,15 @@ func (o *sqliteStoreOverlay) ListUsers(a0 storage.UserFilter) ([]*storage.User, 
 	return o.base().ListUsers(a0)
 }
 
+func (o *sqliteStoreOverlay) LoadSchemaCatalog(a0 context.Context) (*storage.SchemaCatalog, error) {
+	if fake, ok := o.fake.(interface {
+		LoadSchemaCatalog(context.Context) (*storage.SchemaCatalog, error)
+	}); ok {
+		return fake.LoadSchemaCatalog(a0)
+	}
+	return o.base().LoadSchemaCatalog(a0)
+}
+
 func (o *sqliteStoreOverlay) LoadTelemetryCheckpoint(a0 string, a1 string, a2 string, a3 time.Time) (string, int64, error) {
 	if fake, ok := o.fake.(interface {
 		LoadTelemetryCheckpoint(string, string, string, time.Time) (string, int64, error)
@@ -5793,6 +6037,33 @@ func (o *sqliteStoreOverlay) MoveTest(a0 string, a1 *string) error {
 	return o.base().MoveTest(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) MutateDirectoryRoleMapping(a0 context.Context, a1 storage.DirectoryMappingMutation) (storage.DirectoryRoleMapping, error) {
+	if fake, ok := o.fake.(interface {
+		MutateDirectoryRoleMapping(context.Context, storage.DirectoryMappingMutation) (storage.DirectoryRoleMapping, error)
+	}); ok {
+		return fake.MutateDirectoryRoleMapping(a0, a1)
+	}
+	return o.base().MutateDirectoryRoleMapping(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) MutateEntraDirectBindings(a0 context.Context, a1 storage.EntraUserMutation) ([]storage.DirectoryRoleGrant, error) {
+	if fake, ok := o.fake.(interface {
+		MutateEntraDirectBindings(context.Context, storage.EntraUserMutation) ([]storage.DirectoryRoleGrant, error)
+	}); ok {
+		return fake.MutateEntraDirectBindings(a0, a1)
+	}
+	return o.base().MutateEntraDirectBindings(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) MutateEntraUserLifecycle(a0 context.Context, a1 storage.EntraUserLifecycleMutation) error {
+	if fake, ok := o.fake.(interface {
+		MutateEntraUserLifecycle(context.Context, storage.EntraUserLifecycleMutation) error
+	}); ok {
+		return fake.MutateEntraUserLifecycle(a0, a1)
+	}
+	return o.base().MutateEntraUserLifecycle(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) NativeIntervalEvidenceTrimmed(a0 context.Context, a1 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		NativeIntervalEvidenceTrimmed(context.Context, string) (bool, error)
@@ -5800,6 +6071,15 @@ func (o *sqliteStoreOverlay) NativeIntervalEvidenceTrimmed(a0 context.Context, a
 		return fake.NativeIntervalEvidenceTrimmed(a0, a1)
 	}
 	return o.base().NativeIntervalEvidenceTrimmed(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) NextEntraGraphSequence(a0 context.Context, a1 int64) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		NextEntraGraphSequence(context.Context, int64) (int64, error)
+	}); ok {
+		return fake.NextEntraGraphSequence(a0, a1)
+	}
+	return o.base().NextEntraGraphSequence(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) NextSettingSequence(a0 string) (int, error) {
@@ -5825,6 +6105,15 @@ func (o *sqliteStoreOverlay) ObjectRestoredAfter(a0 string, a1 string, a2 time.T
 		return fake.ObjectRestoredAfter(a0, a1, a2)
 	}
 	return o.base().ObjectRestoredAfter(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) OnboardEntraUser(a0 context.Context, a1 storage.EntraUserMutation) error {
+	if fake, ok := o.fake.(interface {
+		OnboardEntraUser(context.Context, storage.EntraUserMutation) error
+	}); ok {
+		return fake.OnboardEntraUser(a0, a1)
+	}
+	return o.base().OnboardEntraUser(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) PatchGeneratorMetadata(a0 string, a1 storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error) {
@@ -5917,6 +6206,24 @@ func (o *sqliteStoreOverlay) PrometheusCollectorPublicKey(a0 string, a1 string, 
 	return o.base().PrometheusCollectorPublicKey(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) PruneAdminSupportRequests(a0 context.Context, a1 time.Time, a2 int) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		PruneAdminSupportRequests(context.Context, time.Time, int) (int64, error)
+	}); ok {
+		return fake.PruneAdminSupportRequests(a0, a1, a2)
+	}
+	return o.base().PruneAdminSupportRequests(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) PruneEntraAuth(a0 context.Context, a1 time.Time) error {
+	if fake, ok := o.fake.(interface {
+		PruneEntraAuth(context.Context, time.Time) error
+	}); ok {
+		return fake.PruneEntraAuth(a0, a1)
+	}
+	return o.base().PruneEntraAuth(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) PruneManagementPolls(a0 string, a1 time.Time, a2 int) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		PruneManagementPolls(string, time.Time, int) (int64, error)
@@ -5942,6 +6249,15 @@ func (o *sqliteStoreOverlay) PublishAnalysisImportAttempt(a0 context.Context, a1
 		return fake.PublishAnalysisImportAttempt(a0, a1)
 	}
 	return o.base().PublishAnalysisImportAttempt(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) PublishEntraGraphRefresh(a0 context.Context, a1 storage.EntraGraphRefresh) error {
+	if fake, ok := o.fake.(interface {
+		PublishEntraGraphRefresh(context.Context, storage.EntraGraphRefresh) error
+	}); ok {
+		return fake.PublishEntraGraphRefresh(a0, a1)
+	}
+	return o.base().PublishEntraGraphRefresh(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) PublishLiveTableCheckpoint(a0 context.Context, a1 string, a2 uint64, a3 []byte, a4 storage.LiveTableExecutionTerm) error {
@@ -6091,6 +6407,15 @@ func (o *sqliteStoreOverlay) RecoverDirectImportReceipt(a0 string, a1 string, a2
 		return fake.RecoverDirectImportReceipt(a0, a1, a2, a3, a4, a5, a6, a7)
 	}
 	return o.base().RecoverDirectImportReceipt(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+func (o *sqliteStoreOverlay) RecoverEntraAuth(a0 context.Context, a1 string, a2 string, a3 int64, a4 *storage.ServiceAccount, a5 *storage.AuditEvent) error {
+	if fake, ok := o.fake.(interface {
+		RecoverEntraAuth(context.Context, string, string, int64, *storage.ServiceAccount, *storage.AuditEvent) error
+	}); ok {
+		return fake.RecoverEntraAuth(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().RecoverEntraAuth(a0, a1, a2, a3, a4, a5)
 }
 
 func (o *sqliteStoreOverlay) ReleaseAuthoringMutationReceiptLease(a0 string, a1 string) (bool, error) {
@@ -6301,6 +6626,15 @@ func (o *sqliteStoreOverlay) RepairLegacyScriptRecordings() error {
 	return o.base().RepairLegacyScriptRecordings()
 }
 
+func (o *sqliteStoreOverlay) RepairOrphans(a0 context.Context, a1 storage.OrphanRepairRequest) (storage.OrphanRepairResult, error) {
+	if fake, ok := o.fake.(interface {
+		RepairOrphans(context.Context, storage.OrphanRepairRequest) (storage.OrphanRepairResult, error)
+	}); ok {
+		return fake.RepairOrphans(a0, a1)
+	}
+	return o.base().RepairOrphans(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) RepairTestRuntimeSnapshot(a0 string, a1 string, a2 string, a3 time.Time, a4 any, a5 any) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		RepairTestRuntimeSnapshot(string, string, string, time.Time, any, any) (bool, error)
@@ -6373,6 +6707,15 @@ func (o *sqliteStoreOverlay) ReplaceScriptLibraryAssignmentIfCurrent(a0 string, 
 	return o.base().ReplaceScriptLibraryAssignmentIfCurrent(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) RequestEntraGraphSync(a0 context.Context, a1 int64, a2 string, a3 time.Time) (string, error) {
+	if fake, ok := o.fake.(interface {
+		RequestEntraGraphSync(context.Context, int64, string, time.Time) (string, error)
+	}); ok {
+		return fake.RequestEntraGraphSync(a0, a1, a2, a3)
+	}
+	return o.base().RequestEntraGraphSync(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ReserveDynatraceScan(a0 string, a1 string, a2 string, a3 int64, a4 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ReserveDynatraceScan(string, string, string, int64, time.Time) (bool, error)
@@ -6434,6 +6777,24 @@ func (o *sqliteStoreOverlay) ResolveAnalysisUploadWriter(a0 context.Context, a1 
 		return fake.ResolveAnalysisUploadWriter(a0, a1, a2, a3)
 	}
 	return o.base().ResolveAnalysisUploadWriter(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) ResolveEntraSession(a0 context.Context, a1 storage.EntraDirectory, a2 string, a3 time.Time) (storage.EntraSessionResult, error) {
+	if fake, ok := o.fake.(interface {
+		ResolveEntraSession(context.Context, storage.EntraDirectory, string, time.Time) (storage.EntraSessionResult, error)
+	}); ok {
+		return fake.ResolveEntraSession(a0, a1, a2, a3)
+	}
+	return o.base().ResolveEntraSession(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) ResolveEntraSubjectAccess(a0 context.Context, a1 storage.EntraDirectory, a2 string, a3 time.Time) (*storage.User, error) {
+	if fake, ok := o.fake.(interface {
+		ResolveEntraSubjectAccess(context.Context, storage.EntraDirectory, string, time.Time) (*storage.User, error)
+	}); ok {
+		return fake.ResolveEntraSubjectAccess(a0, a1, a2, a3)
+	}
+	return o.base().ResolveEntraSubjectAccess(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) ResolveExecutionPlanScheduleOccurrence(a0 *storage.ExecutionPlanScheduleOccurrence, a1 int64, a2 *storage.ExecutionPlanSchedule, a3 int) (bool, error) {
@@ -6571,6 +6932,15 @@ func (o *sqliteStoreOverlay) RetireProjectLiveTableAttachment(a0 context.Context
 	return o.base().RetireProjectLiveTableAttachment(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) RevokeEntraSession(a0 context.Context, a1 string) error {
+	if fake, ok := o.fake.(interface {
+		RevokeEntraSession(context.Context, string) error
+	}); ok {
+		return fake.RevokeEntraSession(a0, a1)
+	}
+	return o.base().RevokeEntraSession(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) RevokeGitHubConnection(a0 string, a1 time.Time) error {
 	if fake, ok := o.fake.(interface{ RevokeGitHubConnection(string, time.Time) error }); ok {
 		return fake.RevokeGitHubConnection(a0, a1)
@@ -6704,6 +7074,15 @@ func (o *sqliteStoreOverlay) SaveAuditEvent(a0 *storage.AuditEvent) error {
 	return o.base().SaveAuditEvent(a0)
 }
 
+func (o *sqliteStoreOverlay) SaveAuditEventContext(a0 context.Context, a1 *storage.AuditEvent) error {
+	if fake, ok := o.fake.(interface {
+		SaveAuditEventContext(context.Context, *storage.AuditEvent) error
+	}); ok {
+		return fake.SaveAuditEventContext(a0, a1)
+	}
+	return o.base().SaveAuditEventContext(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) SaveAuthoringSession(a0 *storage.AuthoringSession) error {
 	if fake, ok := o.fake.(interface {
 		SaveAuthoringSession(*storage.AuthoringSession) error
@@ -6808,6 +7187,15 @@ func (o *sqliteStoreOverlay) SaveDomain(a0 *storage.Domain) error {
 		return fake.SaveDomain(a0)
 	}
 	return o.base().SaveDomain(a0)
+}
+
+func (o *sqliteStoreOverlay) SaveEntraLoginAttempt(a0 context.Context, a1 storage.EntraLoginAttempt) error {
+	if fake, ok := o.fake.(interface {
+		SaveEntraLoginAttempt(context.Context, storage.EntraLoginAttempt) error
+	}); ok {
+		return fake.SaveEntraLoginAttempt(a0, a1)
+	}
+	return o.base().SaveEntraLoginAttempt(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) SaveExecutionPlan(a0 *storage.ExecutionPlan) error {
@@ -7040,6 +7428,33 @@ func (o *sqliteStoreOverlay) SaveHistory(a0 string, a1 time.Time, a2 any) error 
 		return fake.SaveHistory(a0, a1, a2)
 	}
 	return o.base().SaveHistory(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) SaveLegacySignInAudit(a0 context.Context, a1 int64, a2 *storage.AuditEvent) error {
+	if fake, ok := o.fake.(interface {
+		SaveLegacySignInAudit(context.Context, int64, *storage.AuditEvent) error
+	}); ok {
+		return fake.SaveLegacySignInAudit(a0, a1, a2)
+	}
+	return o.base().SaveLegacySignInAudit(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) SaveLegacyUserRoleBinding(a0 context.Context, a1 int64, a2 *storage.UserRoleBinding) error {
+	if fake, ok := o.fake.(interface {
+		SaveLegacyUserRoleBinding(context.Context, int64, *storage.UserRoleBinding) error
+	}); ok {
+		return fake.SaveLegacyUserRoleBinding(a0, a1, a2)
+	}
+	return o.base().SaveLegacyUserRoleBinding(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) SaveLegacyUserWithRoleBindings(a0 context.Context, a1 int64, a2 *storage.User, a3 []*storage.UserRoleBinding) error {
+	if fake, ok := o.fake.(interface {
+		SaveLegacyUserWithRoleBindings(context.Context, int64, *storage.User, []*storage.UserRoleBinding) error
+	}); ok {
+		return fake.SaveLegacyUserWithRoleBindings(a0, a1, a2, a3)
+	}
+	return o.base().SaveLegacyUserWithRoleBindings(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) SaveLiveTableSnapshotAsPool(a0 context.Context, a1 storage.LiveTableSnapshotPoolRequest, a2 storage.LiveTableExecutionTerm) (*storage.LiveTableSnapshotPoolResult, error) {
@@ -7437,6 +7852,15 @@ func (o *sqliteStoreOverlay) SaveUser(a0 *storage.User) error {
 	return o.base().SaveUser(a0)
 }
 
+func (o *sqliteStoreOverlay) SaveUserAtAuthGeneration(a0 context.Context, a1 int64, a2 bool, a3 *storage.User) error {
+	if fake, ok := o.fake.(interface {
+		SaveUserAtAuthGeneration(context.Context, int64, bool, *storage.User) error
+	}); ok {
+		return fake.SaveUserAtAuthGeneration(a0, a1, a2, a3)
+	}
+	return o.base().SaveUserAtAuthGeneration(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) SaveUserRoleBinding(a0 *storage.UserRoleBinding) error {
 	if fake, ok := o.fake.(interface {
 		SaveUserRoleBinding(*storage.UserRoleBinding) error
@@ -7453,6 +7877,13 @@ func (o *sqliteStoreOverlay) SaveUserWithRoleBindings(a0 *storage.User, a1 []*st
 		return fake.SaveUserWithRoleBindings(a0, a1)
 	}
 	return o.base().SaveUserWithRoleBindings(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ScenarioDataPoolNamesVersion() (string, error) {
+	if fake, ok := o.fake.(interface{ ScenarioDataPoolNamesVersion() (string, error) }); ok {
+		return fake.ScenarioDataPoolNamesVersion()
+	}
+	return o.base().ScenarioDataPoolNamesVersion()
 }
 
 func (o *sqliteStoreOverlay) SchedulerContentVersion() (string, error) {
@@ -7478,6 +7909,15 @@ func (o *sqliteStoreOverlay) ScrubExpiredAuthoringReceipts(a0 time.Time) (int64,
 		return fake.ScrubExpiredAuthoringReceipts(a0)
 	}
 	return o.base().ScrubExpiredAuthoringReceipts(a0)
+}
+
+func (o *sqliteStoreOverlay) SeedEntraSettings(a0 context.Context, a1 string, a2 string, a3 *storage.DirectoryRoleMapping, a4 *storage.AuditEvent) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		SeedEntraSettings(context.Context, string, string, *storage.DirectoryRoleMapping, *storage.AuditEvent) (bool, error)
+	}); ok {
+		return fake.SeedEntraSettings(a0, a1, a2, a3, a4)
+	}
+	return o.base().SeedEntraSettings(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) SetObjectArchived(a0 string, a1 string, a2 time.Time, a3 bool) (bool, error) {
@@ -7679,6 +8119,15 @@ func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseWithGeneration(a0 string, a
 		return fake.TryAcquireSchedulerLeaseWithGeneration(a0, a1, a2, a3)
 	}
 	return o.base().TryAcquireSchedulerLeaseWithGeneration(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) UpdateAdminSupportRequestStatusCAS(a0 context.Context, a1 string, a2 string, a3 string, a4 string, a5 time.Time) (*storage.AdminSupportRequest, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateAdminSupportRequestStatusCAS(context.Context, string, string, string, string, time.Time) (*storage.AdminSupportRequest, bool, error)
+	}); ok {
+		return fake.UpdateAdminSupportRequestStatusCAS(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().UpdateAdminSupportRequestStatusCAS(a0, a1, a2, a3, a4, a5)
 }
 
 func (o *sqliteStoreOverlay) UpdateApplicationIfUnchanged(a0 *storage.Application, a1 time.Time) (bool, error) {
@@ -8102,6 +8551,33 @@ func (o *sqliteStoreOverlay) UpdateGrafanaDashboardIfUnchanged(a0 *storage.Grafa
 		return fake.UpdateGrafanaDashboardIfUnchanged(a0, a1)
 	}
 	return o.base().UpdateGrafanaDashboardIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpdateLegacyUserActive(a0 context.Context, a1 int64, a2 string, a3 bool, a4 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateLegacyUserActive(context.Context, int64, string, bool, time.Time) (bool, error)
+	}); ok {
+		return fake.UpdateLegacyUserActive(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateLegacyUserActive(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) UpdateLegacyUserIdentitySeen(a0 context.Context, a1 int64, a2 string, a3 string, a4 string, a5 string, a6 time.Time, a7 time.Time) error {
+	if fake, ok := o.fake.(interface {
+		UpdateLegacyUserIdentitySeen(context.Context, int64, string, string, string, string, time.Time, time.Time) error
+	}); ok {
+		return fake.UpdateLegacyUserIdentitySeen(a0, a1, a2, a3, a4, a5, a6, a7)
+	}
+	return o.base().UpdateLegacyUserIdentitySeen(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+func (o *sqliteStoreOverlay) UpdateLegacyUserIfUnchanged(a0 context.Context, a1 int64, a2 *storage.User, a3 *storage.User) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateLegacyUserIfUnchanged(context.Context, int64, *storage.User, *storage.User) (bool, error)
+	}); ok {
+		return fake.UpdateLegacyUserIfUnchanged(a0, a1, a2, a3)
+	}
+	return o.base().UpdateLegacyUserIfUnchanged(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) UpdateMonitoringCollectorHealth(a0 string, a1 string, a2 time.Time) error {
@@ -8555,6 +9031,15 @@ func (o *sqliteStoreOverlay) VisitBaselineComparisons(a0 string, a1 string, a2 i
 		return fake.VisitBaselineComparisons(a0, a1, a2, a3)
 	}
 	return o.base().VisitBaselineComparisons(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) VisitEntraUserPages(a0 context.Context, a1 storage.EntraDirectory, a2 time.Time, a3 *bool, a4 func(storage.EntraUserPage) error) error {
+	if fake, ok := o.fake.(interface {
+		VisitEntraUserPages(context.Context, storage.EntraDirectory, time.Time, *bool, func(storage.EntraUserPage) error) error
+	}); ok {
+		return fake.VisitEntraUserPages(a0, a1, a2, a3, a4)
+	}
+	return o.base().VisitEntraUserPages(a0, a1, a2, a3, a4)
 }
 
 // storeInterfaceOverlay presents a fake that holds a storage.Store in its Store field

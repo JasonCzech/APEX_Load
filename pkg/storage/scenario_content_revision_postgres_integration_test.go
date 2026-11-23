@@ -79,7 +79,6 @@ func TestPostgresScenarioContentRevisionIntegration(t *testing.T) {
 		{"reparent_rollback", exerciseScenarioRevisionReparent},
 		{"active_dependencies_context", exerciseScenarioAuthoringLifecycle},
 		{"monitor_corruption", exerciseScenarioAuthoringMonitorCorruption},
-		{"blank_source_repair", exerciseScenarioRevisionBlankIDRepair},
 		{"joint_evidence", exerciseScenarioJointEvidence},
 		{"telemetry_acceptance_policy", exerciseScenarioTelemetryPolicy},
 		{"telemetry_budget_policy", exerciseScenarioTelemetryBudgetPolicy},
@@ -129,7 +128,6 @@ func TestPostgresScenarioContentRevisionIntegration(t *testing.T) {
 			t.Fatal("create not single winner")
 		}
 	})
-	t.Run("migration38_backfill_verified_functions", testPostgresScenarioRevisionMigration)
 	t.Run("project_first_legacy_and_conditioned_writers", testPostgresScenarioRevisionWriterLockOrder)
 	t.Run("child_commit_fences_old_nonce", testPostgresScenarioRevisionChildCommit)
 	t.Run("policy_enable_race", testPostgresScenarioRevisionPolicyRace)
@@ -175,91 +173,6 @@ func testPostgresScenarioParameterOverridesRoundTrip(t *testing.T) {
 	after := requireScenarioAuthoring(t, store, "pg-po-scn")
 	if after.ContentRevision == beforeRev {
 		t.Fatalf("expected direct UPDATE to scenario_scripts.parameter_overrides_json to rotate Postgres content_revision (%s)", beforeRev)
-	}
-}
-
-func testPostgresScenarioRevisionMigration(t *testing.T) {
-	store, url := newPostgresScenarioRevisionFixture(t)
-	defer func() { store.Close() }()
-	old := seedScenarioRevision(t, store)
-	before, err := store.SchemaStatus()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := removeScenarioRevisionTrackingForTest(store); err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range []string{`ALTER TABLE scenarios DROP COLUMN content_revision`, `DELETE FROM schema_migrations WHERE version=38`} {
-		if _, err := store.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	store.Close()
-	opened, err := NewPostgresStore(url, StoreConnectionOptions{}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store = opened.SQLiteStore
-	after, err := store.SchemaStatus()
-	if err != nil || after.AppliedVersion != currentSchemaRelease().Version || !reflect.DeepEqual(before.Applied[:37], after.Applied[:37]) {
-		t.Fatalf("released ledger changed %v", err)
-	}
-	backfill := requireScenarioAuthoring(t, store, old.Scenario.ID)
-	if backfill.ContentRevision == old.ContentRevision || !reflect.DeepEqual(backfill.Scripts, old.Scripts) {
-		t.Fatal("backfill changed groups or failed nonce")
-	}
-	if _, err := store.db.Exec(`ALTER TABLE scenario_scripts DISABLE TRIGGER apexload_scenario_content_group`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`CREATE OR REPLACE FUNCTION apexload_bump_scenario_group_revision() RETURNS TRIGGER AS $body$BEGIN RETURN NEW; END;$body$ LANGUAGE plpgsql`); err != nil {
-		t.Fatal(err)
-	}
-	store.Close()
-	opened, err = NewPostgresStore(url, StoreConnectionOptions{}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store = opened.SQLiteStore
-	if requireScenarioAuthoring(t, store, old.Scenario.ID).ContentRevision != backfill.ContentRevision {
-		t.Fatal("reopen reminted valid nonce")
-	}
-	if _, err := store.db.Exec(`UPDATE scenario_scripts SET vusers=2 WHERE scenario_id=?`, old.Scenario.ID); err != nil {
-		t.Fatal(err)
-	}
-	if requireScenarioAuthoring(t, store, old.Scenario.ID).ContentRevision == backfill.ContentRevision {
-		t.Fatal("disabled/wrong function not restored")
-	}
-	if _, err := store.db.Exec(`UPDATE scenarios SET content_revision='' WHERE id=?`, old.Scenario.ID); err != nil {
-		t.Fatal(err)
-	}
-	store.Close()
-	opened, err = NewPostgresStore(url, StoreConnectionOptions{}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store = opened.SQLiteStore
-	missing := requireScenarioAuthoring(t, store, old.Scenario.ID)
-	store.Close()
-	opened, err = NewPostgresStore(url, StoreConnectionOptions{}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store = opened.SQLiteStore
-	if requireScenarioAuthoring(t, store, old.Scenario.ID).ContentRevision != missing.ContentRevision {
-		t.Fatal("missing-only backfill repeated")
-	}
-	if _, err := store.db.Exec(`UPDATE scenarios SET content_revision='invalid' WHERE id=?`, old.Scenario.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.GetScenarioAuthoringSnapshot(old.Scenario.ID); !errors.Is(err, ErrScenarioAuthoringUnavailable) {
-		t.Fatal("malformed nonce qualified")
-	}
-	store.Close()
-	if rejected, err := NewPostgresStore(url, StoreConnectionOptions{}, false); !errors.Is(err, ErrScenarioAuthoringUnavailable) {
-		if rejected != nil {
-			rejected.Close()
-		}
-		t.Fatalf("malformed nonce silently repaired: %v", err)
 	}
 }
 

@@ -204,4 +204,16 @@ describe('accessConfiguredSummaryModel', () => {
     expect(auditOnlyEntries.find(e => e.id === 'access.governance.audit')?.canJump).toBe(true)
     expect(auditOnlyEntries.find(e => e.id === 'access.governance.roles')?.canJump).toBe(false)
   })
+
+  it('preserves loading state while effective access is still loading before marking deployment restricted', () => {
+    const stillLoading = buildConfiguredAccessSummary({
+      canManageSystem: false,
+      canReadSystemSettings: false,
+      loading: true,
+      loadFailed: false,
+      canUseUsers: true,
+    })
+    expect(stillLoading.deploymentState).toBe('loading')
+    expect(stillLoading.groups.flatMap(g => g.entries).find(e => e.key === 'auth.mode')?.valueText).toBe('Loading…')
+  })
 })

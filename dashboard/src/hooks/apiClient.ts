@@ -409,6 +409,39 @@ export class ApiError extends Error {
   }
 }
 
+const MAX_RECENT_API_FAILURES = 25;
+
+export interface RecentApiFailureEntry {
+  method: string;
+  path: string;
+  status: number;
+  request_id?: string;
+  message?: string;
+  timestamp: string;
+}
+
+let recentApiFailures: RecentApiFailureEntry[] = [];
+const recordedFailureByResponse = new WeakMap<object, RecentApiFailureEntry>();
+
+export function getRecentApiFailures(): RecentApiFailureEntry[] {
+  return recentApiFailures.map(item => ({ ...item }));
+}
+
+export function clearRecentApiFailures(): void {
+  recentApiFailures = [];
+}
+
+function recordRecentApiFailure(entry: RecentApiFailureEntry): boolean {
+  if (entry.path.endsWith('/support/requests') || entry.path.endsWith('/system/client-errors')) {
+    return false;
+  }
+  recentApiFailures.push(entry);
+  if (recentApiFailures.length > MAX_RECENT_API_FAILURES) {
+    recentApiFailures = recentApiFailures.slice(recentApiFailures.length - MAX_RECENT_API_FAILURES);
+  }
+  return true;
+}
+
 function apiRequestPath(target: string): string {
   try {
     return new URL(target).pathname;
@@ -420,21 +453,47 @@ function apiRequestPath(target: string): string {
 // A 5xx without the controller's request ID was produced before the request
 // reached the API (an ingress or proxy timeout, a gateway error page), so the
 // controller has no record of it; report it from the browser instead.
-function observeApiResponse(target: string, method: string | undefined, response: Response): void {
+function observeApiResponse(target: string, method: string | undefined, response: Response): RecentApiFailureEntry | undefined {
+  const reqPath = apiRequestPath(target);
+  let recordedEntry: RecentApiFailureEntry | undefined;
+  if (!response.ok && reqPath) {
+    const candidate: RecentApiFailureEntry = {
+      method: (method || "GET").toUpperCase().slice(0, 16),
+      path: reqPath.slice(0, 256),
+      status: response.status,
+      request_id: response.headers.get(REQUEST_ID_HEADER)?.slice(0, 128) || undefined,
+      message: (response.statusText || `HTTP ${response.status}`).slice(0, 300),
+      timestamp: new Date().toISOString(),
+    };
+    if (recordRecentApiFailure(candidate)) {
+      recordedEntry = candidate;
+    }
+  }
   if (response.status >= 500 && !response.headers.get(REQUEST_ID_HEADER)) {
     reportClientError(
       "gateway",
       `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""} without a controller request ID`,
-      { request_method: method || "GET", request_path: apiRequestPath(target), request_status: response.status },
+      { request_method: method || "GET", request_path: reqPath, request_status: response.status },
     );
   }
+  return recordedEntry;
 }
 
 // Network failures (fetch rejects with TypeError) and client-side timeouts
 // never reach the controller. Caller-initiated aborts are not failures.
 function observeApiTransportFailure(target: string, method: string | undefined, error: unknown, timedOut: boolean): void {
   if (!timedOut && !(error instanceof TypeError)) return;
-  reportClientError("network", error, { request_method: method || "GET", request_path: apiRequestPath(target) });
+  const reqPath = apiRequestPath(target);
+  if (reqPath) {
+    recordRecentApiFailure({
+      method: (method || "GET").toUpperCase().slice(0, 16),
+      path: reqPath.slice(0, 256),
+      status: 0,
+      message: (error instanceof Error ? error.message : String(error)).slice(0, 300),
+      timestamp: new Date().toISOString(),
+    });
+  }
+  reportClientError("network", error, { request_method: method || "GET", request_path: reqPath });
 }
 
 function mergeAbortSignals(
@@ -585,8 +644,12 @@ export function apiFetchFromOrigin(
     ? Promise.race([pendingFetch, timeout.deadline])
     : pendingFetch).then(response => {
     if (silent) return response;
-    observeApiResponse(target, init.method, response);
-    return isDesktopController ? notifyActivityResponse(response, init.method) : response;
+    const recorded = observeApiResponse(target, init.method, response);
+    const finalResponse = isDesktopController ? notifyActivityResponse(response, init.method) : response;
+    if (recorded && finalResponse && typeof finalResponse === "object") {
+      recordedFailureByResponse.set(finalResponse, recorded);
+    }
+    return finalResponse;
   }).catch((error: unknown) => {
     const timedOut = isTimeoutAbort(error, timeout.timedOut());
     const failure = timedOut ? new Error(`Request timed out after ${timeoutMs}ms`) : error;
@@ -657,7 +720,14 @@ async function requestEnvelopeFromOrigin<T>(
         isApiErrorPayload(body) && typeof body.error === "string" && body.error
           ? body.error
           : res.statusText;
-      throw new ApiError(message, res.status, body, res.headers.get(REQUEST_ID_HEADER));
+      const reqId = res.headers.get(REQUEST_ID_HEADER);
+      const matchedRecorded = !options?.silent && res && typeof res === "object"
+        ? recordedFailureByResponse.get(res)
+        : undefined;
+      if (matchedRecorded) {
+        matchedRecorded.message = (message || `HTTP ${res.status}`).slice(0, 300);
+      }
+      throw new ApiError(message, res.status, body, reqId);
     }
     return { body: (await parseJsonResponse(res, maxResponseBytes)) as T, headers: new Headers(res.headers), status: res.status };
   })();

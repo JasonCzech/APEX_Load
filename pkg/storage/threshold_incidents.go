@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 // ThresholdIncident is one breach episode. Acknowledgement does not resolve a breach.
@@ -95,7 +96,7 @@ func (s *SQLiteStore) RecordThresholdEvaluation(projectID, testID, testName stri
 	if err != nil {
 		return err
 	}
-	terminal := status == "COMPLETE" || status == "FAILED" || status == "ABORTED" || status == "STOPPED" || status == "ERROR"
+	terminal := runcontract.ThresholdIncidentClosingRunStatuses.Contains(status)
 	seen := map[string]bool{}
 	for _, incident := range incidents {
 		if incident.Key == "" || seen[incident.Key] {
@@ -133,8 +134,9 @@ func (s *SQLiteStore) RecordThresholdEvaluation(projectID, testID, testName stri
 	return tx.Commit()
 }
 
-const thresholdIncidentSelect = `SELECT i.id, i.project_id, i.test_id, i.test_name, i.incident_key, i.severity, i.payload_json,
- CASE WHEN t.status IN ('COMPLETE','FAILED','ABORTED','STOPPED','ERROR') THEN FALSE ELSE i.active END,
+// thresholdIncidentSelect binds thresholdClosingRunStatusArgs first.
+var thresholdIncidentSelect = `SELECT i.id, i.project_id, i.test_id, i.test_name, i.incident_key, i.severity, i.payload_json,
+ CASE WHEN t.status IN ` + thresholdClosingRunStatusIn + ` THEN FALSE ELSE i.active END,
  i.first_seen_at, i.last_seen_at, i.resolved_at, i.acknowledged_by, i.acknowledged_at
  FROM threshold_incidents i JOIN tests t ON t.id=i.test_id`
 
@@ -161,15 +163,18 @@ func (s *SQLiteStore) ListThresholdIncidents(projectID string, limit, offset int
 		offset = 0
 	}
 	where := ` WHERE i.project_id=?`
-	args := []any{projectID}
-	active := `(i.active=1 AND t.status NOT IN ('COMPLETE','FAILED','ABORTED','STOPPED','ERROR'))`
+	args := joinArgs(thresholdClosingRunStatusArgs, []any{projectID})
+	active := `(i.active=1 AND t.status NOT IN ` + thresholdClosingRunStatusIn + `)`
 	switch filter.Status {
 	case "active":
 		where += " AND " + active
+		args = append(args, thresholdClosingRunStatusArgs...)
 	case "resolved":
 		where += " AND NOT " + active
+		args = append(args, thresholdClosingRunStatusArgs...)
 	case "unacknowledged":
 		where += " AND " + active + " AND i.acknowledged_at IS NULL"
+		args = append(args, thresholdClosingRunStatusArgs...)
 	case "acknowledged":
 		where += " AND i.acknowledged_at IS NOT NULL"
 	}
@@ -203,7 +208,7 @@ func (s *SQLiteStore) ListThresholdIncidents(projectID string, limit, offset int
 	return result, rows.Err()
 }
 func (s *SQLiteStore) GetThresholdIncident(id string) (*ThresholdIncident, error) {
-	return scanThresholdIncident(s.db.QueryRow(thresholdIncidentSelect+` WHERE i.id=?`, id))
+	return scanThresholdIncident(s.db.QueryRow(thresholdIncidentSelect+` WHERE i.id=?`, joinArgs(thresholdClosingRunStatusArgs, []any{id})...))
 }
 func (s *SQLiteStore) AcknowledgeThresholdIncident(id, projectID, actor string, acknowledged bool, at time.Time) (bool, error) {
 	if acknowledged && strings.TrimSpace(actor) == "" {
@@ -235,6 +240,6 @@ func (s *SQLiteStore) LastThresholdEvaluation(projectID string) (*time.Time, err
 }
 
 func (s *SQLiteStore) ThresholdIncidentCounts(projectID string) (active, unacknowledged, danger int, err error) {
-	err = s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN acknowledged_at IS NULL THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN severity='danger' THEN 1 ELSE 0 END),0) FROM threshold_incidents i JOIN tests t ON t.id=i.test_id WHERE i.project_id=? AND i.active=1 AND t.status NOT IN ('COMPLETE','FAILED','ABORTED','STOPPED','ERROR')`, projectID).Scan(&active, &unacknowledged, &danger)
+	err = s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN acknowledged_at IS NULL THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN severity='danger' THEN 1 ELSE 0 END),0) FROM threshold_incidents i JOIN tests t ON t.id=i.test_id WHERE i.project_id=? AND i.active=1 AND t.status NOT IN `+thresholdClosingRunStatusIn, joinArgs([]any{projectID}, thresholdClosingRunStatusArgs)...).Scan(&active, &unacknowledged, &danger)
 	return
 }

@@ -806,7 +806,7 @@ func getPublishedImportScriptByIDOrRefKey(store storage.Store, id string) (*dsl.
 		}
 		return nil, sql.ErrNoRows
 	}
-	scripts, listErr := listPublishedImportScripts(store, "", nil)
+	scripts, listErr := listPublishedImportScripts(store, storage.AllProjects, nil)
 	if listErr != nil {
 		return nil, listErr
 	}

@@ -80,7 +80,7 @@ export default function EntitlementsPanel() {
         </button>
       </div>
 
-      {error && <div className="pp-error">{error}</div>}
+      {error && <div className="pp-error" role="alert">{error}</div>}
 
       {loading && !entitlements ? (
         <LoadingState what="entitlements" className="pp-loading" />

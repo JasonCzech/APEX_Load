@@ -119,6 +119,7 @@ const navigationGuardMock = vi.hoisted(() => {
     state,
     runner: {
       hasDirtyGuard: () => state.dirty,
+      markClean: () => undefined,
       runGuarded: (proceed: () => void) => {
         if (state.dirty) {
           state.pending = proceed
@@ -132,6 +133,7 @@ const navigationGuardMock = vi.hoisted(() => {
 
 vi.mock('./hooks/NavigationGuardProvider', () => ({
   useNavigationGuard: () => undefined,
+  useUnsavedWorkGuard: () => undefined,
   useNavigationGuardRunner: () => navigationGuardMock.runner,
 }))
 
@@ -185,6 +187,7 @@ const projectLegacyApplicationID = 'legacy-0123456789ab'
 const projectLegacyReleaseID = 'legacy-imported-0123456789ab'
 let domainCatalogFails = false
 let adminSettingsAccessEnabled = false
+let scriptAuthoringAccessEnabled = false
 
 const scopeDomains = [
   { id: 'domain-a', name: 'Domain A', created_at: '', updated_at: '' },
@@ -263,6 +266,20 @@ function payloadForUrl(url: string): unknown {
       status: 'COMPLETED', groups: [], total_vusers: 0, duration: '1m', created_at: '',
     }
   }
+  if (scopeFixturesEnabled && url.includes('/tests/run-live')) {
+    return {
+      id: 'run-live',
+      name: 'Live Run',
+      project_id: 'project-b',
+      application_id: 'project-b-app-b',
+      release_id: 'project-b-app-b-release-b',
+      status: 'RUNNING',
+      groups: [],
+      total_vusers: 10,
+      duration: '5m',
+      created_at: '',
+    }
+  }
   if (scopeFixturesEnabled && url.includes('/tests/run-b')) {
     return {
       id: 'run-b',
@@ -288,9 +305,67 @@ function payloadForUrl(url: string): unknown {
     }
   }
   if (url.includes('/system/services')) return { services: [] }
+  if (url.includes('/system/readiness')) return { status: 'ready', generated_at: '', checks: [] }
+  if (url.includes('/system/inventory')) {
+    return {
+      execution_mode: 'local',
+      controller: { id: 'ctrl', status: 'healthy', address: ':8080', version: '2.0.0', execution_mode: 'local' },
+      data_platform: { metadata_store: 'sqlite', archive_backend: 'local', cache_backend: 'memory', metrics_retention: '30d' },
+      generators: [],
+    }
+  }
+  if (url.includes('/schedules/health')) return { total: 2, enabled: 1, due: 0, blocked: 0, failed: 0, pending_approval: 0, is_leader: true }
+  if (url.includes('/integrations/apm/profiles')) {
+    return {
+      generated_at: '',
+      configured_count: 0,
+      generic_correlation: { status: 'ready', propagation: 'W3C', correlation_fields: [] },
+      profiles: [],
+    }
+  }
+  if (url.includes('/system/health')) return { status: 'ok', version: '2.0.0', ws_clients: 1, test_count: 0 }
+  if (url.includes('/system/restarts/capabilities')) {
+    return {
+      enabled: false,
+      execution_mode: 'local',
+      supports: { controller_workload: false, generator_drain: false, managed_targets: false },
+    }
+  }
+  if (url.includes('/monitoring/collectors')) return { collectors: [], count: 0 }
+  if (url.includes('/auth/audit')) return { events: [] }
+  if (url.includes('/monitoring/packs')) return { generated_at: '', packs: [] }
+  if (url.includes('/monitoring/prometheus/graphs')) return { graphs: [], enabled: false, configured: false, generated_at: '' }
+  if (url.includes('/monitoring/threshold-incidents')) {
+    return {
+      incidents: [],
+      limit: 50,
+      offset: 0,
+      global_policy_count: 0,
+      last_evaluated_at: null,
+      generated_at: '',
+      active_count: 0,
+      unacknowledged_count: 0,
+      danger_count: 0,
+    }
+  }
+  if (url.includes('/run-calendar')) return { generated_at: '', range: { from: '', to: '' }, events: [], count: 0 }
+  if (url.includes('/fleet/provisioner')) return null
+  if (url.includes('/fleet/capacity')) return null
+  if (url.includes('/capacity/timeslots')) return { timeslots: [], count: 0 }
+  if (url.includes('/fleet/alerts')) return { alerts: [] }
   if (adminSettingsAccessEnabled && url.includes('/system/settings')) return DEFAULT_SETTINGS
   if (url.includes('/desktop/status')) return { desktop_mode: false }
   if (url.includes('/auth/effective-access')) {
+    if (scriptAuthoringAccessEnabled) {
+      return {
+        resources: [
+          {
+            resource: 'project',
+            operations: [{ id: 'manage_scripts', allowed: true }],
+          },
+        ],
+      }
+    }
     return adminSettingsAccessEnabled
       ? {
           resources: [
@@ -367,6 +442,7 @@ describe('AppShell hook-order stability across navigation', () => {
     legacyFixturesEnabled = false
     domainCatalogFails = false
     adminSettingsAccessEnabled = false
+    scriptAuthoringAccessEnabled = false
     window.localStorage.clear()
     delete (window as DesktopWindow).go
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
@@ -431,6 +507,7 @@ describe('AppShell hook-order stability across navigation', () => {
     legacyFixturesEnabled = false
     domainCatalogFails = false
     adminSettingsAccessEnabled = false
+    scriptAuthoringAccessEnabled = false
   })
 
   it('does not change hook order navigating between top-level pages via the left nav', async () => {
@@ -1077,5 +1154,269 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(currentPage()).toBe('page-dashboard')
     expect(window.location.hash).toBe('#/dashboard')
     expect(readAppHistoryIndex(window.history.state)).toBe(2)
+  })
+
+  it('keeps MonitoringPage mounted across monitoring, fleet, and schedules routes without stealing focus on Configured jumps', async () => {
+    adminSettingsAccessEnabled = true
+    await import('./components/MonitoringPage')
+    const waitForCondition = async (predicate: () => boolean, description = 'condition') => {
+      await act(async () => {
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          if (predicate()) return
+          await new Promise(resolve => setTimeout(resolve, 20))
+          for (let j = 0; j < 4; j += 1) {
+            await Promise.resolve()
+          }
+        }
+        throw new Error(`Timed out waiting for: ${description}`)
+      })
+    }
+
+    await act(async () => {
+      root.render(<ApiProvider><App /></ApiProvider>)
+    })
+    await flush()
+
+    await clickNav('Monitoring')
+    await waitForCondition(
+      () => Boolean(container.querySelector('[data-testid="monitoring-right-rail"]')) && Boolean(container.querySelector('.monitor-tab-row')),
+      'MonitoringPage rail & tabs mount',
+    )
+    expect(currentPage()).toBe('page-monitoring')
+
+    const configuredTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="monitoring-right-rail"] [role="tab"]'))
+      .find(tab => tab.textContent?.startsWith('Configured'))
+    expect(configuredTab).toBeTruthy()
+    await act(async () => {
+      configuredTab?.click()
+    })
+    await waitForCondition(() => Boolean(container.querySelector('[data-testid="monitoring-configured-panel"]')))
+
+    const clickJump = async (label: string) => {
+      const btn = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-configured-jump'))
+        .find(el => el.textContent === label)
+      expect(btn, `expected jump button "${label}"`).toBeTruthy()
+      btn!.focus()
+      await act(async () => {
+        btn!.click()
+      })
+      await flush()
+    }
+
+    // Overview -> Telemetry (#/monitoring?category=telemetry)
+    await clickJump('Platform metrics feed')
+    await waitForCondition(() => window.location.hash === '#/monitoring?category=telemetry' && Boolean(container.querySelector('[data-card-id="target-evidence"].monitor-card-highlighted')))
+    expect(container.querySelector('[data-card-id="target-evidence"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+    expect(document.activeElement).not.toBe(container.querySelector('.main-content'))
+    await waitForCondition(() => {
+      const text = container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent ?? ''
+      return text.includes('0 series')
+    })
+
+    // Telemetry -> Schedules (#/schedules): crosses view.page boundary without remounting or pulling focus to .main-content
+    await clickJump('Schedules enabled')
+    await waitForCondition(() => window.location.hash === '#/schedules' && Boolean(container.querySelector('[data-card-id="run-calendar"].monitor-card-highlighted')))
+    expect(container.querySelector('[data-card-id="run-calendar"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+    expect(document.activeElement).not.toBe(container.querySelector('.main-content'))
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('0 series')
+
+    // Schedules -> Fleet (#/fleet): crosses view.page boundary without losing settled Telemetry summary
+    await clickJump('Generator pods')
+    await waitForCondition(() => window.location.hash === '#/fleet' && Boolean(container.querySelector('[data-card-id="generators"].monitor-card-highlighted')))
+    expect(container.querySelector('[data-card-id="generators"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+    expect(document.activeElement).not.toBe(container.querySelector('.main-content'))
+    expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('0 series')
+
+    // Navigating via Sidebar Monitoring from #/fleet focuses .main-content cleanly
+    await clickNav('Monitoring')
+    await waitForCondition(() => window.location.hash === '#/monitoring')
+    expect(document.activeElement).toBe(container.querySelector('.main-content'))
+
+    // Navigating via popstate across shared monitoring routes also restores focus to .main-content
+    const oldUrl = window.location.href
+    const fleetState = withAppHistoryIndex(window.history.state, (readAppHistoryIndex(window.history.state) ?? 0) + 1)
+    window.history.replaceState(fleetState, '', '#/fleet')
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: fleetState }))
+      window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: oldUrl, newURL: window.location.href }))
+    })
+    await flush()
+    expect(window.location.hash).toBe('#/fleet')
+    expect(document.activeElement).toBe(container.querySelector('.main-content'))
+    expect(hookOrderErrors).toEqual([])
+  })
+
+  it('restores main-content focus on CommandCenterPrototype to TestExecution transition and back', async () => {
+    scopeFixturesEnabled = true
+    await import('./components/CommandCenterPrototype')
+    window.history.replaceState({}, '', `#/command-center/run-live?${projectBWorkspaceQuery}`)
+    await act(async () => {
+      root.render(<ApiProvider><App /></ApiProvider>)
+    })
+    await flush()
+
+    const detailsBtn = await (async () => {
+      for (let i = 0; i < 60; i += 1) {
+        const el = container.querySelector<HTMLButtonElement>('[data-command-details]')
+        if (el) return el
+        await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+      }
+      return null
+    })()
+    expect(detailsBtn).not.toBeNull()
+    detailsBtn!.focus()
+    await act(async () => { detailsBtn!.click() })
+    await flush()
+
+    expect(currentPage()).toBe('page-test')
+    expect(document.activeElement).toBe(container.querySelector('.main-content'))
+
+    const backBtn = container.querySelector<HTMLButtonElement>('[data-testid="mock-execution-back"]')
+    expect(backBtn).not.toBeNull()
+    await act(async () => { backBtn!.click() })
+    await flush()
+
+    expect(currentPage()).toBe('page-command-center')
+    expect(document.activeElement).toBe(container.querySelector('[data-command-details]'))
+    expect(hookOrderErrors).toEqual([])
+  })
+
+  it('keeps HelpWorkspace mounted across article switches, updates document.title, and clears Help title on page exit', async () => {
+    const titleSets: string[] = []
+    const originalTitleDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'title')!
+    Object.defineProperty(document, 'title', {
+      configurable: true,
+      get: () => originalTitleDesc.get!.call(document),
+      set: (value: string) => {
+        titleSets.push(value)
+        originalTitleDesc.set!.call(document, value)
+      },
+    })
+    try {
+      await act(async () => {
+        root.render(<ApiProvider><App /></ApiProvider>)
+      })
+      await flush()
+
+      await act(async () => {
+        window.location.hash = '#/docs?guide=user-guide&article=scenarios'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      await act(async () => {
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+          if (container.querySelector('.help-workspace') && document.title.startsWith('Model load — Help & documentation')) break
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      })
+      const workspaceEl = container.querySelector('.help-workspace')
+      expect(workspaceEl).not.toBeNull()
+      expect(document.title).toBe('Model load — Help & documentation | APEX Load')
+
+      await act(async () => {
+        window.location.hash = '#/docs?guide=user-guide&article=authoring'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      await act(async () => {
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+          if (document.title.startsWith('Author a script — Help & documentation')) break
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      })
+      expect(container.querySelector('.help-workspace')).toBe(workspaceEl)
+      expect(document.title).toBe('Author a script — Help & documentation | APEX Load')
+
+      titleSets.length = 0
+      await clickNav('Dashboard')
+      expect(document.title).toBe('Dashboard | APEX Load')
+      expect(titleSets.some((entry) => entry.includes('Author a script'))).toBe(false)
+
+      // Full AppShell denied-admin redirect keeps history length, appHistoryIndex, and single Back transition intact.
+      const dashboardHistoryIndex = readAppHistoryIndex(window.history.state)
+      expect(dashboardHistoryIndex).not.toBeNull()
+      const replaceStateSpy = vi.spyOn(window.history, 'replaceState')
+      const pushStateSpy = vi.spyOn(window.history, 'pushState')
+      adminSettingsAccessEnabled = false
+      await act(async () => {
+        window.location.hash = '#/docs?guide=admin-guide&article=administration'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      await act(async () => {
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+          if (window.location.hash === '#/docs?article=first-test' && container.textContent?.includes('Administration requires administrative access')) break
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      })
+      expect(window.location.hash).toBe('#/docs?article=first-test')
+      expect(container.textContent).toContain('Administration requires administrative access')
+      expect(replaceStateSpy).toHaveBeenCalled()
+      expect(pushStateSpy).not.toHaveBeenCalled()
+      expect(readAppHistoryIndex(window.history.state)).toBe(dashboardHistoryIndex! + 1)
+
+      await act(async () => {
+        window.history.replaceState(withAppHistoryIndex(window.history.state, dashboardHistoryIndex!), '', '#/dashboard')
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
+      })
+      await flush()
+      expect(window.location.hash).toBe('#/dashboard')
+      expect(currentPage()).toBe('page-dashboard')
+      replaceStateSpy.mockRestore()
+      pushStateSpy.mockRestore()
+    } finally {
+      Object.defineProperty(document, 'title', originalTitleDesc)
+    }
+  })
+
+  it('keeps ScriptsPage mounted across recording method and session route updates (routeBoundaryView)', async () => {
+    scriptAuthoringAccessEnabled = true
+    await import('./components/ScriptsPage')
+    await import('./components/ScriptsAuthoringSurface')
+    await import('./components/RecordingStudio')
+    window.location.hash = '#/scripts?mode=record&method=browser'
+    await act(async () => {
+      root.render(
+        <ApiProvider>
+          <App />
+        </ApiProvider>,
+      )
+    })
+    for (let attempt = 0; attempt < 15 && !container.querySelector('.recording-studio'); attempt += 1) {
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      await flush()
+    }
+    expect(currentPage()).toBe('page-scripts')
+    const studioEl = container.querySelector('.recording-studio')
+    expect(studioEl).not.toBeNull()
+
+    await act(async () => {
+      window.location.hash = '#/scripts?mode=record&method=device'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await flush()
+    expect(container.querySelector('.recording-studio')).toBe(studioEl)
+    expect(container.querySelector('.rec-stage-heading')?.textContent).toBe('Set up device capture')
+
+    await act(async () => {
+      window.location.hash = '#/scripts?mode=record&method=browser&session=brec-1'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await flush()
+    expect(container.querySelector('.recording-studio')).toBe(studioEl)
+    expect(browserRecorderPanelPropsMock).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'brec-1',
+    }))
+
+    // Navigating to a sessionless record route clears the active session back to setup.
+    await act(async () => {
+      window.location.hash = '#/scripts?mode=record&method=browser'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await flush()
+    expect(container.querySelector('.recording-studio')).toBe(studioEl)
+    expect(container.querySelector('[data-testid="mock-browser-recorder-panel"]')).toBeNull()
+    expect(container.querySelector('.rec-stage-heading')?.textContent).toBe('Set up browser recording')
+    expect(hookOrderErrors).toEqual([])
   })
 })

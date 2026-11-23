@@ -3,7 +3,7 @@
  * Imported only by lazy-loaded SettingsRightRail.tsx so zero bytes enter the initial shell.
  */
 
-body .settings-tabbed-layout.has-settings-right-rail > :is(.settings-right-rail, .settings-right-rail-restore) {
+body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > :is(.settings-right-rail, .settings-right-rail-restore) {
   min-width: 0;
 }
 
@@ -189,6 +189,12 @@ body .settings-tabbed-layout.has-settings-right-rail > :is(.settings-right-rail,
   border-color: var(--accent-border, var(--border));
   background: var(--accent-soft);
   color: var(--accent-text, var(--text-primary));
+}
+
+.settings-companion-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .settings-help-kv {
@@ -490,7 +496,15 @@ body .settings-tabbed-layout.has-settings-right-rail > :is(.settings-right-rail,
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail {
+  body .help-columns.has-help-right-rail:not(.right-rail-collapsed) {
+    grid-template-columns: 264px minmax(0, 1fr) 300px;
+  }
+
+  body .help-columns.has-help-right-rail.right-rail-collapsed {
+    grid-template-columns: 264px minmax(0, 1fr) auto;
+  }
+
+  body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > .settings-right-rail {
     position: sticky;
     top: 64px;
     max-height: var(--settings-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px));
@@ -499,7 +513,7 @@ body .settings-tabbed-layout.has-settings-right-rail > :is(.settings-right-rail,
     overscroll-behavior-y: contain;
   }
 
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore {
+  body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > .settings-right-rail-restore {
     position: sticky;
     top: 64px;
     width: 36px;
@@ -510,17 +524,16 @@ body .settings-tabbed-layout.has-settings-right-rail > :is(.settings-right-rail,
 
 /* Medium desktop (1101px–1320px): keep left rail + generous center column, stack right rail below .settings-main. */
 @media (min-width: 1101px) and (max-width: 1320px) {
-  body .settings-tabbed-layout.has-settings-right-rail:not(.navigation-collapsed) > :is(.settings-right-rail, .settings-right-rail-restore) {
+  body :is(.settings-tabbed-layout.has-settings-right-rail:not(.navigation-collapsed), .help-columns.has-help-right-rail) > :is(.settings-right-rail, .settings-right-rail-restore) {
     grid-column: 2;
   }
 
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail,
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore {
+  body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > :is(.settings-right-rail, .settings-right-rail-restore) {
     position: static;
     max-height: none;
   }
 
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail {
+  body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail {
     flex-direction: row;
     justify-content: center;
     width: 100%;
@@ -528,28 +541,27 @@ body .settings-tabbed-layout.has-settings-right-rail > :is(.settings-right-rail,
     padding: 8px 12px;
   }
 
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail > span {
+  body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail > span {
     writing-mode: horizontal-tb;
   }
 }
 
 /* Narrow viewports (<= 1100px): single column stack, full-width horizontal restore strip. */
 @media (max-width: 1100px) {
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail,
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore {
+  body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > :is(.settings-right-rail, .settings-right-rail-restore) {
     position: static;
     max-height: none;
     width: 100%;
   }
 
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail {
+  body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail {
     flex-direction: row;
     justify-content: center;
     min-height: 38px;
     padding: 8px 12px;
   }
 
-  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail > span {
+  body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help-right-rail) > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail > span {
     writing-mode: horizontal-tb;
   }
 }

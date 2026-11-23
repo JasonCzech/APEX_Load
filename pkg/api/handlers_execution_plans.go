@@ -61,6 +61,10 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	// execution_plans.project_id has no foreign key to projects.
+	if !s.requireStorableProjectID(w, plan.ProjectID) {
+		return
+	}
 	plan.ID = "exec-plan-" + uuid.New().String()
 	plan.ProjectID = normalizeProjectID(plan.ProjectID)
 	if plan.RunMode == "" {
@@ -75,6 +79,9 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	if err := service.Create(&plan, fence); err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
+			return
+		}
+		if writeScenarioDeletedConflict(w, err) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -94,7 +101,7 @@ func (s *Server) handleListExecutionPlans(w http.ResponseWriter, r *http.Request
 		return
 	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	plans, err := service.List(projectID, limit, offset)
+	plans, err := service.List(storageListProjectScope(projectID), limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -200,6 +207,9 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 		}
 		if errors.Is(err, errExecutionPlanRevisionConflict) {
 			writeError(w, http.StatusConflict, "execution plan was modified by another request; reload and retry")
+			return
+		}
+		if writeScenarioDeletedConflict(w, err) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())

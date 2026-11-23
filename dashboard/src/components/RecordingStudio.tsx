@@ -1,7 +1,10 @@
 import { useRecordingRequestSelection, type RecordingRequestUpdate } from "./useRecordingRequestSelection";
 import type { RecorderRequestRecord as RecordedRequest, RecorderSession as RecordingSession } from "../hooks/api/useRecorderApi";
 import { confirmAction } from './ux/confirmAction'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import {
+  lazy,
+  Suspense,
   useState,
   useEffect,
   useCallback,
@@ -17,6 +20,10 @@ import {
   downloadFilenameFromDisposition,
 } from "../utils/fileUtils";
 import { useAsyncTask } from "../hooks/useAsyncTask";
+import {
+  useNavigationGuardRunner,
+  useUnsavedWorkGuard,
+} from "../hooks/NavigationGuardProvider";
 import { useRecordingApi } from "../hooks/useApi";
 import {
   API_ORIGIN,
@@ -49,8 +56,14 @@ import {
 } from "../utils/httpUrlInput";
 import { withFallbackPersistedScript } from "./importSaveUtils";
 import { useSourceSecretSessionLifecycle } from "./sourceSecretSessionLifecycle";
-import BrowserRecorderControlPanel from "./BrowserRecorderControlPanel";
+import BrowserRecorderControlPanel, {
+  type SelectedRecordingStepSummary,
+} from "./BrowserRecorderControlPanel";
 import DeviceCapturePanel from "./DeviceCapturePanel";
+import RecordingHelpPopover, {
+  type RecordingHelpFieldId,
+} from "./RecordingHelpPopover";
+import { readStoredString, writeStoredString } from "../utils/browserStorage";
 import RecordingMarkerControls from "./RecordingMarkerControls";
 import {
   CLIENT_DOWNLOAD_PLATFORMS,
@@ -59,9 +72,13 @@ import {
   platformLabel,
 } from "./clientDownloadPlatforms";
 import PageViewToggle from "./PageViewToggle";
-import ParameterizationReview from "./ParameterizationReview";
+import ParameterizationReview, {
+  type ParameterizationReviewHandle,
+} from "./ParameterizationReview";
+import UnappliedParameterizationModal from "./UnappliedParameterizationModal";
 import SecretBindingReview, {
   type PreparedSecretBindings,
+  type RequirementDestinationState,
   type SecretBindingReviewHandle,
 } from "./SecretBindingReview";
 import {
@@ -77,6 +94,7 @@ import {
   DEFAULT_MACOS_NETWORK_SERVICE,
   buildMacOSRestoreProxyCommand,
   buildMacOSStartProxyCommand,
+  buildMacOSStartProxyCommandPreview,
   buildWindowsRestoreProxyCommand,
   buildWindowsStartProxyCommand,
   recorderProxyHost,
@@ -84,9 +102,20 @@ import {
   recorderProxyPort,
 } from "./recordingProxyCommands";
 import "./RecordingStudio.css";
+import { HTTPVersionModeField } from "./HTTPVersionModeField";
+import { type HTTPVersionImportMode } from "./httpVersionModel";
+import AuraOutcomeReview from "./AuraOutcomeReview";
 import RecordingProfilesCard from "./RecordingProfilesCard";
+import RecordingReviewWorkspace from "./RecordingReviewWorkspace";
+import { useProxyRecordingReview } from "./useProxyRecordingReview";
 import {
   RECORDING_REVIEW_STEP_LIMIT,
+  activeSelectedSecretBindingCount,
+  applyRecordingBaseScriptName,
+  buildSecretBindingSignature,
+  isDraftAttestationRejectedError,
+  isPreClaimValidationError,
+  normalizeRecordingCorrelations,
   recordedScriptSteps,
   sentenceCaseNote,
 } from "./recordingReviewModel";
@@ -95,6 +124,10 @@ import { requirementNeedsSecretBinding } from "./secretBindingUtils";
 import type { RecordingProfile } from "../types/recordingProfiles";
 import { formatDateTime } from "../utils/dateTime";
 import { importWarningsText } from "./importSaveWarnings";
+import type { ScriptsRecordMethod } from "../appRouting";
+
+const RecordingRightRail = lazy(() => import("./RecordingRightRail"));
+const RECORDING_RIGHT_RAIL_COLLAPSED_KEY = "apexload.recording.rightRailCollapsed";
 
 type RecentRecording =
   | { kind: "browser"; session: BrowserRecorderSession; at: string }
@@ -105,12 +138,49 @@ function recordingTime(at: string): number {
   return Number.isNaN(time) ? 0 : time;
 }
 
+function scriptHasImportAttestation(
+  candidate: ScriptDefinition | null | undefined,
+): boolean {
+  const token =
+    candidate?.metadata?.import?.preserved?.server_import_attestation_v1;
+  return typeof token === "string" && token.trim().length > 0;
+}
+
+function updatedSingleScriptDraftExpiry(
+  previousScript: ScriptDefinition | null | undefined,
+  nextScript: ScriptDefinition | null | undefined,
+  returnedRawExpiry: string | undefined,
+  scriptCount = 1,
+): { import_draft_expires_at?: string } {
+  const returnedExpiry = returnedRawExpiry?.trim() || undefined;
+  if (scriptCount <= 1) {
+    if (returnedExpiry) {
+      return { import_draft_expires_at: returnedExpiry };
+    }
+    if (
+      scriptHasImportAttestation(previousScript) &&
+      !scriptHasImportAttestation(nextScript)
+    ) {
+      return { import_draft_expires_at: undefined };
+    }
+    return {};
+  }
+  return returnedExpiry ? { import_draft_expires_at: returnedExpiry } : {};
+}
+
 const STORAGE_STATE_NOT_KEPT =
   "The recorder could not keep this login state, so it cannot be reused.";
 
 // hostFilterList is a profile's host filter without blank entries.
 function hostFilterList(hosts?: string[]): string[] {
   return (hosts || []).map((host) => host.trim()).filter(Boolean);
+}
+
+function parseHostList(value: string): string[] {
+  return value
+    .split(/[\s,]+/)
+    .map((host) => host.trim())
+    .filter(Boolean);
 }
 
 // confidenceTone buckets a 0..1 correlation confidence for badge styling.
@@ -152,6 +222,58 @@ function recordingLooksSalesforce(session: RecordingSession): boolean {
     "mulesoft",
     "anypoint",
   ].some((signal) => text.includes(signal));
+}
+
+const PROXY_SETUP_STORAGE_KEY = "apexload.recording.proxySetupOpen";
+
+function readProxySetupPreference(): boolean | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const value = window.localStorage.getItem(PROXY_SETUP_STORAGE_KEY);
+    if (value === "open" || value === "true") return true;
+    if (value === "collapsed" || value === "false") return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeProxySetupPreference(open: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      PROXY_SETUP_STORAGE_KEY,
+      open ? "open" : "collapsed",
+    );
+  } catch {
+    // Storage unavailable (private mode or disabled); keep in-memory state.
+  }
+}
+
+function isWindowsClientOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const uaDataPlatform = (
+    navigator as Navigator & { userAgentData?: { platform?: string } }
+  ).userAgentData?.platform;
+  if (typeof uaDataPlatform === "string" && uaDataPlatform.trim()) {
+    return /\bwin/i.test(uaDataPlatform);
+  }
+  return /\bwin/i.test(
+    `${navigator.userAgent || ""} ${navigator.platform || ""}`,
+  );
+}
+
+function uniqueSessionWarnings(warnings?: string[]): string[] {
+  if (!warnings?.length) return [];
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const warning of warnings) {
+    const trimmed = warning.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    unique.push(trimmed);
+  }
+  return unique;
 }
 
 function mergeRecordingSession(
@@ -605,12 +727,16 @@ interface RecordingStudioProps {
   onImported?: (result: ImportedSaveResult) => void;
   onEdit?: (script: ScriptDefinition) => void;
   /** The recording method, when the page holds it (to route it). */
-  method?: "browser" | "proxy";
+  method?: ScriptsRecordMethod;
   /** byUser is false when the studio changes the method itself. */
   onMethodChange?: (
-    method: "browser" | "proxy",
+    method: ScriptsRecordMethod,
     choice: { byUser: boolean },
   ) => void;
+  /** Active or reviewed recording session ID, when held by the route. */
+  sessionId?: string | null;
+  onSessionChange?: (sessionId: string | null) => void;
+  hidden?: boolean;
   onClose?: () => void;
   onOperationBusyChange?: (busy: boolean) => void;
 }
@@ -625,25 +751,38 @@ export default function RecordingStudio({
   onOperationBusyChange,
   method,
   onMethodChange,
+  sessionId,
+  onSessionChange,
+  hidden = false,
 }: RecordingStudioProps) {
-  const [internalRecordingMode, setInternalRecordingMode] = useState<'browser' | 'proxy'>('browser');
+  const [internalRecordingMode, setInternalRecordingMode] =
+    useState<ScriptsRecordMethod>("browser");
   const recordingMode = method ?? internalRecordingMode;
-  const setRecordingMode = useCallback((nextMode: 'browser' | 'proxy', byUser = true) => {
-    if (onMethodChange) onMethodChange(nextMode, { byUser });
-    else setInternalRecordingMode(nextMode);
-  }, [onMethodChange]);
+  const setRecordingMode = useCallback(
+    (nextMode: ScriptsRecordMethod, byUser = true) => {
+      if (onMethodChange) onMethodChange(nextMode, { byUser });
+      else setInternalRecordingMode(nextMode);
+    },
+    [onMethodChange],
+  );
   const [browserURLError, setBrowserURLError] = useState('');
   const browserURLRef = useRef<HTMLInputElement>(null);
   const api = useRecordingApi();
+  const navigationGuardRunner = useNavigationGuardRunner();
+  const studioRootRef = useRef<HTMLDivElement | null>(null);
   const studioActiveRef = useRef(true);
   useEffect(() => {
     studioActiveRef.current = true;
+    const hostNode = studioRootRef.current;
+    const wasConnected = Boolean(hostNode?.isConnected);
     return () => {
+      if (wasConnected && hostNode?.isConnected) return;
       studioActiveRef.current = false;
     };
   }, []);
   const sourceSecretSessions = useSourceSecretSessionLifecycle(
     api.discardImportSecretSession,
+    { hostRef: studioRootRef },
   );
   const [sessions, setSessions] = useState<RecordingSession[]>([]);
   const [activeSession, setActiveSession] = useState<RecordingSession | null>(
@@ -657,6 +796,7 @@ export default function RecordingStudio({
   >("macos");
   const [proxyAddr, setProxyAddr] = useState("");
   const [proxyAuthToken, setProxyAuthToken] = useState("");
+  const [proxyPasswordRevealed, setProxyPasswordRevealed] = useState(false);
   const [caCertPath, setCaCertPath] = useState("");
   const [proxyAvailability, setProxyAvailability] =
     useState<RecorderProxyAvailability | null>(null);
@@ -672,6 +812,8 @@ export default function RecordingStudio({
   const [excludeHosts, setExcludeHosts] = useState("");
   const [captureCookies, setCaptureCookies] = useState(false);
   const [scrubSensitive, setScrubSensitive] = useState(false);
+  const userChangedCaptureCookiesRef = useRef(false);
+  const userChangedScrubRef = useRef(false);
   // The project recording profile recordings started here apply.
   const [recordingProfileId, setRecordingProfileId] = useState("");
   const [recordingProfileLevel, setRecordingProfileLevel] = useState<
@@ -686,9 +828,12 @@ export default function RecordingStudio({
       setRecordingProfileId(id);
       setRecordingProfile(id ? profile : undefined);
       setRecordingProfileLevel(profile?.http_script_level || undefined);
-      // Show the profile's cookie capture and scrubbing; the session records what is shown.
-      setCaptureCookies(profile?.capture_cookies === true);
-      setScrubSensitive(profile?.scrub_sensitive === true);
+      if (!userChangedCaptureCookiesRef.current) {
+        setCaptureCookies(profile?.capture_cookies === true);
+      }
+      if (!userChangedScrubRef.current) {
+        setScrubSensitive(profile?.scrub_sensitive === true);
+      }
     },
     [],
   );
@@ -698,8 +843,13 @@ export default function RecordingStudio({
   );
   const {
     selectedSession, selectedRequest, requestDraft, setRequestDraft,
-    selectSession, selectRequest, clearSelection, beginRequestUpdate, acceptRequestUpdate, isRequestUpdateCurrent, isRequestUpdating, finishRequestUpdate,
-  } = useRecordingRequestSelection(JSON.stringify([activeProject?.id, api.browserRecorderRequestScope]));
+    selectSession, selectRequest, clearSelection, getSelectedSessionId, beginRequestUpdate, acceptRequestUpdate, isRequestUpdateCurrent, isRequestUpdating, finishRequestUpdate,
+  } = useRecordingRequestSelection(
+    JSON.stringify([activeProject?.id, api.browserRecorderRequestScope]),
+    { hostRef: studioRootRef },
+  );
+  const selectedSessionRef = useRef(selectedSession);
+  selectedSessionRef.current = selectedSession;
   const requestTableRef = useRef<HTMLDivElement | null>(null);
   const selectedRequests = selectedSession?.requests || [];
   const virtualizeSelectedRequests = selectedRequests.length > 100;
@@ -718,15 +868,61 @@ export default function RecordingStudio({
     ? Math.max(0, selectedRequestVirtualizer.getTotalSize() - selectedRequestVirtualRows[selectedRequestVirtualRows.length - 1].end)
     : 0;
   const [showSetup, setShowSetup] = useState(false);
+  const proxySetupInitializedRef = useRef(false);
+  const proxySetupUserToggledRef = useRef(false);
+  useEffect(() => {
+    setProxyPasswordRevealed(false);
+  }, [proxyAuthToken]);
   const [parameterizeInputs, setParameterizeInputs] = useState(false);
+  const [httpVersionMode, setHTTPVersionMode] =
+    useState<HTTPVersionImportMode>("upgrade");
+  const [convertedOptionsSnapshot, setConvertedOptionsSnapshot] = useState<
+    string | null
+  >(null);
   const [browserAvailability, setBrowserAvailability] =
     useState<BrowserRecorderAvailability | null>(null);
   const [browserSessions, setBrowserSessions] = useState<
     BrowserRecorderSession[]
   >([]);
+  const normalizedPropSessionId = sessionId?.trim() || null;
+  const initialMethod: ScriptsRecordMethod = method ?? "browser";
   const [browserPanelSessionId, setBrowserPanelSessionId] = useState<
     string | null
+  >(() => (initialMethod === "browser" ? normalizedPropSessionId : null));
+  const [browserPanelState, setBrowserPanelState] = useState<{
+    sessionId: string;
+    status: BrowserRecorderSession["status"] | null;
+    loadError: string;
+  } | null>(null);
+  const [deviceCaptureStage, setDeviceCaptureStage] = useState<
+    "setup" | "capture" | "review"
+  >("setup");
+  const [proxySessionsLoadedScope, setProxySessionsLoadedScope] = useState<
+    string | null
   >(null);
+  const restoredBrowserSessionRef = useRef<string | null>(
+    initialMethod === "browser" ? normalizedPropSessionId : null,
+  );
+  const pendingRestoreRef = useRef<{
+    method: ScriptsRecordMethod;
+    sessionId: string;
+    inFlight: boolean;
+  } | null>(
+    initialMethod === "proxy" && normalizedPropSessionId
+      ? { method: "proxy", sessionId: normalizedPropSessionId, inFlight: false }
+      : null,
+  );
+  const lastReportedSessionRef = useRef<string | null | undefined>(
+    normalizedPropSessionId,
+  );
+  const prevPropSessionRef = useRef<string | null>(normalizedPropSessionId);
+  const prevPropMethodRef = useRef<ScriptsRecordMethod>(recordingMode);
+  const clearedStaleSessionRef = useRef<string | null>(null);
+  const recordingModeRef = useRef(recordingMode);
+  recordingModeRef.current = recordingMode;
+  const normalizedPropSessionRef = useRef(normalizedPropSessionId);
+  normalizedPropSessionRef.current = normalizedPropSessionId;
+  const restoreRequestIdRef = useRef(0);
   const [browserStartInProgress, setBrowserStartInProgress] = useState(false);
   const [browserName, setBrowserName] = useState("");
   const [browserStartScheme, setBrowserStartScheme] = useState<HttpURLScheme>(
@@ -735,6 +931,9 @@ export default function RecordingStudio({
   const [browserStartAddress, setBrowserStartAddress] = useState("");
   const [browserCaptureHAR, setBrowserCaptureHAR] = useState(true);
   const [browserDevice, setBrowserDevice] = useState("");
+  const [browserInitialSection, setBrowserInitialSection] = useState<
+    "actions" | "init" | "teardown"
+  >("actions");
   const [browserDevices, setBrowserDevices] = useState<
     { name: string; platform: string }[]
   >([]);
@@ -753,19 +952,51 @@ export default function RecordingStudio({
   const [storageStateSavingId, setStorageStateSavingId] = useState<
     string | null
   >(null);
+  const [browserIncludeHosts, setBrowserIncludeHosts] = useState("");
   const [browserExcludeHosts, setBrowserExcludeHosts] = useState("");
   const [browserSidebar, setBrowserSidebar] = useState(true);
   // Hover steps are opt-in for each recording.
   const [browserCaptureHovers, setBrowserCaptureHovers] = useState(false);
   const [browserOptionsOpen, setBrowserOptionsOpen] = useState(false);
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(
+    () => readStoredString(RECORDING_RIGHT_RAIL_COLLAPSED_KEY) === "true",
+  );
+  const toggleRightRailCollapsed = useCallback(() => {
+    setRightRailCollapsed((previous) => {
+      const next = !previous;
+      writeStoredString(RECORDING_RIGHT_RAIL_COLLAPSED_KEY, String(next));
+      return next;
+    });
+  }, []);
+  const [selectedHelpField, setSelectedHelpField] =
+    useState<RecordingHelpFieldId | null>(null);
+  const [detailsFocusTrigger, setDetailsFocusTrigger] = useState(0);
+  const [helpFocusTrigger, setHelpFocusTrigger] = useState(0);
+  const handleSelectHelpField = useCallback((fieldId: RecordingHelpFieldId) => {
+    setSelectedHelpField(fieldId);
+    setHelpFocusTrigger((count) => count + 1);
+  }, []);
+  const handleClearHelpField = useCallback(() => {
+    setSelectedHelpField(null);
+  }, []);
+  const [selectedBrowserStepSummary, setSelectedBrowserStepSummary] =
+    useState<SelectedRecordingStepSummary | null>(null);
+  const handleBrowserStepSelected = useCallback(() => {
+    setDetailsFocusTrigger((count) => count + 1);
+  }, []);
+  const [browserConversionOptions, setBrowserConversionOptions] = useState<{
+    alsoCreateHTTP: boolean;
+    httpScriptLevel: "url" | "html";
+  }>({ alsoCreateHTTP: false, httpScriptLevel: "url" });
+  const [deviceIncludeHosts, setDeviceIncludeHosts] = useState<string[]>([]);
+  const [resolvedFolderName, setResolvedFolderName] = useState<string | null>(
+    null,
+  );
   const [installState, setInstallState] = useState<{
     status: string;
     error?: string;
   } | null>(null);
   const [bridgeOrigin, setBridgeOrigin] = useState(DEFAULT_BRIDGE_ORIGIN);
-  // Capturing a phone or tablet runs in the Recording Agent, so its setup is
-  // offered even where this controller opens a browser itself.
-  const [deviceAgentSetup, setDeviceAgentSetup] = useState(false);
   const [bridgeToken, setBridgeToken] = useState(initialBridgePairingToken);
   const [bridgeTokenRevealed, setBridgeTokenRevealed] = useState(false);
   const [bridgePairing, setBridgePairing] = useState(false);
@@ -786,13 +1017,239 @@ export default function RecordingStudio({
   const convertTask = useAsyncTask<RecorderImportResult>();
   const convertResultRef = useRef<HTMLDivElement | null>(null);
   const salesforceTask = useAsyncTask<SalesforceImportResult>();
+  const [convertedSourceMeta, setConvertedSourceMeta] = useState<{
+    sessionId: string;
+    sessionName: string;
+    baseUrl?: string;
+    revision: number;
+  } | null>(null);
+  const convertedSourceMetaRef = useRef(convertedSourceMeta);
+  convertedSourceMetaRef.current = convertedSourceMeta;
+  const [salesforceSourceMeta, setSalesforceSourceMeta] = useState<{
+    sessionId: string;
+    sessionName: string;
+    baseUrl?: string;
+    revision: number;
+  } | null>(null);
+  const salesforceSourceMetaRef = useRef(salesforceSourceMeta);
+  salesforceSourceMetaRef.current = salesforceSourceMeta;
+  const [unselectedProxySessionId, setUnselectedProxySessionId] = useState<
+    string | null
+  >(null);
+  const unselectedProxySessionIdRef = useRef(unselectedProxySessionId);
+  unselectedProxySessionIdRef.current = unselectedProxySessionId;
+  const activeProxyTargetSessionId =
+    selectedSession?.id ||
+    unselectedProxySessionId ||
+    convertedSourceMeta?.sessionId ||
+    salesforceSourceMeta?.sessionId;
+  const convertMatchesActiveSession = Boolean(
+    convertTask.value &&
+      (recorderImportReviewScript(convertTask.value) ||
+        recorderImportStoredScript(convertTask.value)) &&
+      (!activeProxyTargetSessionId ||
+        convertedSourceMeta?.sessionId === activeProxyTargetSessionId),
+  );
+  const salesforceMatchesActiveSession = Boolean(
+    salesforceTask.value &&
+      (salesforceTask.value.script || salesforceTask.value.scripts?.[0]) &&
+      (!activeProxyTargetSessionId ||
+        salesforceSourceMeta?.sessionId === activeProxyTargetSessionId),
+  );
+  const {
+    activeTab: activeProxyReviewTab,
+    setActiveTab: setActiveProxyReviewTab,
+    notifyConvertArrived: notifyProxyConvertArrived,
+    notifySalesforceArrived: notifyProxySalesforceArrived,
+    resetReviewTabs: resetProxyReviewTabs,
+  } = useProxyRecordingReview({
+    hasConvertResult: convertMatchesActiveSession,
+    hasSalesforceResult: salesforceMatchesActiveSession,
+  });
+  const resetProxyReviewTabsRef = useRef(resetProxyReviewTabs);
+  resetProxyReviewTabsRef.current = resetProxyReviewTabs;
+  const [handedOffLane, setHandedOffLane] = useState<
+    "converted" | "salesforce" | null
+  >(null);
   const convertedCredentialReviewRef = useRef<SecretBindingReviewHandle | null>(
     null,
   );
   const salesforceCredentialReviewRef =
     useRef<SecretBindingReviewHandle | null>(null);
+  const convertedParamReviewRef =
+    useRef<ParameterizationReviewHandle | null>(null);
+  const salesforceParamReviewRef =
+    useRef<ParameterizationReviewHandle | null>(null);
+  const [proxyScriptNamesBySession, setProxyScriptNamesBySession] = useState<
+    Record<string, { draft: string; initial: string }>
+  >({});
+  const proxyScriptNamesBySessionRef = useRef(proxyScriptNamesBySession);
+  proxyScriptNamesBySessionRef.current = proxyScriptNamesBySession;
+  const activeProxyNameSessionKey =
+    selectedSession?.id ||
+    unselectedProxySessionId ||
+    convertedSourceMeta?.sessionId ||
+    salesforceSourceMeta?.sessionId ||
+    "__default__";
+  const convertedOwnerSessionKey =
+    convertedSourceMeta?.sessionId || selectedSession?.id || "__default__";
+  const proxyScriptName =
+    proxyScriptNamesBySession[activeProxyNameSessionKey]?.draft ?? "";
+  const initialProxyScriptName =
+    proxyScriptNamesBySession[activeProxyNameSessionKey]?.initial ?? "";
+  const setProxyScriptNameForSession = useCallback(
+    (sessionKey: string | undefined | null, draft: string) => {
+      const key = sessionKey || "__default__";
+      setProxyScriptNamesBySession((prev) => ({
+        ...prev,
+        [key]: { draft, initial: prev[key]?.initial ?? "" },
+      }));
+    },
+    [],
+  );
+  const seedProxyScriptNameForSession = useCallback(
+    (
+      sessionKey: string | undefined | null,
+      draft: string,
+      initial = draft,
+    ) => {
+      const key = sessionKey || "__default__";
+      setProxyScriptNamesBySession((prev) => ({
+        ...prev,
+        [key]: { draft, initial },
+      }));
+    },
+    [],
+  );
+  const clearProxyScriptNameForSession = useCallback(
+    (sessionKey?: string | null) => {
+      if (!sessionKey) {
+        setProxyScriptNamesBySession({});
+        return;
+      }
+      setProxyScriptNamesBySession((prev) => {
+        if (!(sessionKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[sessionKey];
+        return next;
+      });
+    },
+    [],
+  );
+  const [savedConvertedGeneration, setSavedConvertedGeneration] =
+    useState<number | null>(null);
+  const savedConvertedGenerationRef = useRef<number | null>(null);
+  const updateSavedConvertedGeneration = useCallback((value: number | null) => {
+    savedConvertedGenerationRef.current = value;
+    setSavedConvertedGeneration(value);
+  }, []);
+  const [savedProxyScriptName, setSavedProxyScriptName] =
+    useState<string | null>(null);
+  const savedProxyScriptNameRef = useRef<string | null>(null);
+  const updateSavedProxyScriptName = useCallback((value: string | null) => {
+    savedProxyScriptNameRef.current = value;
+    setSavedProxyScriptName(value);
+  }, []);
+  const [savedConvertedRecord, setSavedConvertedRecord] = useState<{
+    generation: number;
+    name: string;
+    secretSignature: string | null;
+    script: StoredScript;
+  } | null>(null);
+  const savedConvertedRecordRef = useRef<{
+    generation: number;
+    name: string;
+    secretSignature: string | null;
+    script: StoredScript;
+  } | null>(null);
+  const updateSavedConvertedRecord = useCallback(
+    (
+      next: {
+        generation: number;
+        name: string;
+        secretSignature: string | null;
+        script: StoredScript;
+      } | null,
+    ) => {
+      savedConvertedRecordRef.current = next;
+      setSavedConvertedRecord(next);
+    },
+    [],
+  );
+  const [savedSalesforceGeneration, setSavedSalesforceGeneration] =
+    useState<number | null>(null);
+  const savedSalesforceGenerationRef = useRef<number | null>(null);
+  const updateSavedSalesforceGeneration = useCallback(
+    (value: number | null) => {
+      savedSalesforceGenerationRef.current = value;
+      setSavedSalesforceGeneration(value);
+    },
+    [],
+  );
+  const [savedSalesforceRecord, setSavedSalesforceRecord] = useState<{
+    generation: number;
+    secretSignature: string | null;
+    script: StoredScript;
+  } | null>(null);
+  const savedSalesforceRecordRef = useRef<{
+    generation: number;
+    secretSignature: string | null;
+    script: StoredScript;
+  } | null>(null);
+  const updateSavedSalesforceRecord = useCallback(
+    (
+      next: {
+        generation: number;
+        secretSignature: string | null;
+        script: StoredScript;
+      } | null,
+    ) => {
+      savedSalesforceRecordRef.current = next;
+      setSavedSalesforceRecord(next);
+    },
+    [],
+  );
+  const discardEpochRef = useRef(0);
+  const [convertedParamResetEpoch, setConvertedParamResetEpoch] = useState(0);
+  const [salesforceParamResetEpoch, setSalesforceParamResetEpoch] = useState(0);
+  const sessionRevisionsRef = useRef<Record<string, number>>({});
+  const [sessionRevisions, setSessionRevisions] = useState<
+    Record<string, number>
+  >({});
+  const [unappliedParamPrompt, setUnappliedParamPrompt] = useState<{
+    target: "converted" | "salesforce";
+    count: number;
+    applying: boolean;
+    error: string | null;
+  } | null>(null);
+  const [pendingPostParamSaveTarget, setPendingPostParamSaveTarget] = useState<{
+    target: "converted" | "salesforce";
+    discardEpoch: number;
+  } | null>(null);
   const convertedReviewGenerationRef = useRef(0);
   const salesforceReviewGenerationRef = useRef(0);
+  const convertedConversionAttemptRef = useRef(0);
+  const salesforceConversionAttemptRef = useRef(0);
+  const [inFlightConvertedAttempt, setInFlightConvertedAttempt] = useState<{
+    attemptId: number;
+    sessionId: string;
+    sourceGeneration: number;
+  } | null>(null);
+  const inFlightConvertedAttemptRef = useRef<{
+    attemptId: number;
+    sessionId: string;
+    sourceGeneration: number;
+  } | null>(null);
+  const [inFlightSalesforceAttempt, setInFlightSalesforceAttempt] = useState<{
+    attemptId: number;
+    sessionId: string;
+    sourceGeneration: number;
+  } | null>(null);
+  const inFlightSalesforceAttemptRef = useRef<{
+    attemptId: number;
+    sessionId: string;
+    sourceGeneration: number;
+  } | null>(null);
   const [convertedReviewGeneration, setConvertedReviewGeneration] = useState(0);
   const [salesforceReviewGeneration, setSalesforceReviewGeneration] =
     useState(0);
@@ -810,12 +1267,44 @@ export default function RecordingStudio({
     const next = convertedReviewGenerationRef.current + 1;
     convertedReviewGenerationRef.current = next;
     setConvertedReviewGeneration(next);
+    const activeAttempt = inFlightConvertedAttemptRef.current;
+    if (activeAttempt && activeAttempt.sourceGeneration !== next) {
+      convertedConversionAttemptRef.current += 1;
+      inFlightConvertedAttemptRef.current = null;
+      setInFlightConvertedAttempt((prev) => (prev === null ? prev : null));
+      if (
+        convertedSourceRecordingSessionIDRef.current === activeAttempt.sessionId &&
+        !convertedSourceMetaRef.current
+      ) {
+        convertedSourceRecordingSessionIDRef.current = null;
+      }
+    }
+    savedConvertedRecordRef.current = null;
+    setSavedConvertedRecord(null);
+    convertedBatchSaveOperationRef.current = null;
+    setPendingProxyBatchSave(false);
     return next;
   }, []);
   const advanceSalesforceReviewGeneration = useCallback(() => {
     const next = salesforceReviewGenerationRef.current + 1;
     salesforceReviewGenerationRef.current = next;
     setSalesforceReviewGeneration(next);
+    const activeAttempt = inFlightSalesforceAttemptRef.current;
+    if (activeAttempt && activeAttempt.sourceGeneration !== next) {
+      salesforceConversionAttemptRef.current += 1;
+      inFlightSalesforceAttemptRef.current = null;
+      setInFlightSalesforceAttempt((prev) => (prev === null ? prev : null));
+      if (
+        salesforceSourceRecordingSessionIDRef.current === activeAttempt.sessionId &&
+        !salesforceSourceMetaRef.current
+      ) {
+        salesforceSourceRecordingSessionIDRef.current = null;
+      }
+    }
+    savedSalesforceRecordRef.current = null;
+    setSavedSalesforceRecord(null);
+    salesforceBatchSaveOperationRef.current = null;
+    setPendingSalesforceBatchSave(false);
     return next;
   }, []);
   const convertedPreparedScriptRef = useRef<ScriptDefinition | null>(null);
@@ -824,18 +1313,83 @@ export default function RecordingStudio({
   // selecting that session in the request-detail panel. Keep provenance with
   // the review result instead of deriving it later from selectedSession.
   const convertedSourceRecordingSessionIDRef = useRef<string | null>(null);
+  const salesforceSourceRecordingSessionIDRef = useRef<string | null>(null);
   const [convertedPreparedSecrets, setConvertedPreparedSecrets] =
     useState<PreparedSecretBindings | null>(null);
+  const convertedPreparedSecretsRef = useRef<PreparedSecretBindings | null>(
+    null,
+  );
+  const handleConvertedPreparedSecretsChange = useCallback(
+    (next: PreparedSecretBindings | null) => {
+      convertedPreparedSecretsRef.current = next;
+      setConvertedPreparedSecrets(next);
+    },
+    [],
+  );
+  const [convertedSecretDestState, setConvertedSecretDestState] = useState<
+    Record<string, RequirementDestinationState>
+  >({});
+  const convertedSecretDestStateRef = useRef<
+    Record<string, RequirementDestinationState>
+  >({});
+  const handleConvertedSecretDestStateChange = useCallback(
+    (next: Record<string, RequirementDestinationState>) => {
+      convertedSecretDestStateRef.current = next;
+      setConvertedSecretDestState(next);
+    },
+    [],
+  );
+  const [convertedConfiguredSecretsSeq, setConvertedConfiguredSecretsSeq] =
+    useState(0);
+  const convertedConfiguredSecretsSeqRef = useRef(0);
   const [salesforcePreparedSecrets, setSalesforcePreparedSecrets] =
     useState<PreparedSecretBindings | null>(null);
+  const salesforcePreparedSecretsRef = useRef<PreparedSecretBindings | null>(
+    null,
+  );
+  const handleSalesforcePreparedSecretsChange = useCallback(
+    (next: PreparedSecretBindings | null) => {
+      salesforcePreparedSecretsRef.current = next;
+      setSalesforcePreparedSecrets(next);
+    },
+    [],
+  );
+  const [salesforceSecretDestState, setSalesforceSecretDestState] = useState<
+    Record<string, RequirementDestinationState>
+  >({});
+  const salesforceSecretDestStateRef = useRef<
+    Record<string, RequirementDestinationState>
+  >({});
+  const handleSalesforceSecretDestStateChange = useCallback(
+    (next: Record<string, RequirementDestinationState>) => {
+      salesforceSecretDestStateRef.current = next;
+      setSalesforceSecretDestState(next);
+    },
+    [],
+  );
+  const [salesforceConfiguredSecretsSeq, setSalesforceConfiguredSecretsSeq] =
+    useState(0);
+  const salesforceConfiguredSecretsSeqRef = useRef(0);
   const [
     convertedParameterizationApplying,
     setConvertedParameterizationApplying,
   ] = useState(false);
+  const convertedParameterizationApplyingRef = useRef(false);
+  convertedParameterizationApplyingRef.current = convertedParameterizationApplying;
+  const updateConvertedParameterizationApplying = useCallback((next: boolean) => {
+    convertedParameterizationApplyingRef.current = next;
+    setConvertedParameterizationApplying(next);
+  }, []);
   const [
     salesforceParameterizationApplying,
     setSalesforceParameterizationApplying,
   ] = useState(false);
+  const salesforceParameterizationApplyingRef = useRef(false);
+  salesforceParameterizationApplyingRef.current = salesforceParameterizationApplying;
+  const updateSalesforceParameterizationApplying = useCallback((next: boolean) => {
+    salesforceParameterizationApplyingRef.current = next;
+    setSalesforceParameterizationApplying(next);
+  }, []);
   const [
     convertedCredentialActionInProgress,
     setConvertedCredentialActionInProgress,
@@ -844,29 +1398,78 @@ export default function RecordingStudio({
     salesforceCredentialActionInProgress,
     setSalesforceCredentialActionInProgress,
   ] = useState(false);
-  const convertedSaveInFlightRef = useRef(false);
-  const salesforceSaveInFlightRef = useRef(false);
+  const convertedSaveInFlightRef = useRef<object | null>(null);
+  const salesforceSaveInFlightRef = useRef<object | null>(null);
+  const convertedCredentialActionTokenRef = useRef(0);
+  const convertedCredentialActionInFlightRef = useRef<number | null>(null);
+  const salesforceCredentialActionTokenRef = useRef(0);
+  const salesforceCredentialActionInFlightRef = useRef<number | null>(null);
   const convertedBatchSaveOperationRef = useRef<{
     generation: number;
     projectId?: string;
     folderId: string | null;
     recordingSessionId: string;
+    secretSignature: string;
+    scriptName: string;
     operationId: string;
+    uncertain: boolean;
+    scripts?: ScriptDefinition[];
   } | null>(null);
+  const [pendingProxyBatchSave, setPendingProxyBatchSave] = useState(false);
   const salesforceBatchSaveOperationRef = useRef<{
     generation: number;
     projectId?: string;
     folderId: string | null;
+    secretSignature: string;
+    scriptName: string;
     operationId: string;
+    uncertain: boolean;
+    scripts?: ScriptDefinition[];
   } | null>(null);
+  const [pendingSalesforceBatchSave, setPendingSalesforceBatchSave] =
+    useState(false);
   const [convertedSaveInProgress, setConvertedSaveInProgress] = useState(false);
   const [salesforceSaveInProgress, setSalesforceSaveInProgress] =
     useState(false);
   const [browserPanelOperationBusy, setBrowserPanelOperationBusy] =
     useState(false);
+  const converting = inFlightConvertedAttempt !== null;
+  const reviewingSalesforce = inFlightSalesforceAttempt !== null;
+  const convertedOwnerSessionId = convertedSourceMeta?.sessionId;
+  const offSessionSalesforceBusyForConverted = Boolean(
+    inFlightSalesforceAttempt &&
+      convertedOwnerSessionId &&
+      inFlightSalesforceAttempt.sessionId !== convertedOwnerSessionId,
+  );
+  const convertedLockedByPending =
+    converting || offSessionSalesforceBusyForConverted;
+  const salesforceOwnerSessionId = salesforceSourceMeta?.sessionId;
+  const offSessionConvertedBusyForSalesforce = Boolean(
+    inFlightConvertedAttempt &&
+      salesforceOwnerSessionId &&
+      inFlightConvertedAttempt.sessionId !== salesforceOwnerSessionId,
+  );
+  const salesforceLockedByPending =
+    reviewingSalesforce || offSessionConvertedBusyForSalesforce;
+  const hasConvertedPendingLock = () =>
+    inFlightConvertedAttemptRef.current !== null ||
+    Boolean(
+      inFlightSalesforceAttemptRef.current &&
+        convertedSourceMetaRef.current?.sessionId &&
+        inFlightSalesforceAttemptRef.current.sessionId !==
+          convertedSourceMetaRef.current.sessionId,
+    );
+  const hasSalesforcePendingLock = () =>
+    inFlightSalesforceAttemptRef.current !== null ||
+    Boolean(
+      inFlightConvertedAttemptRef.current &&
+        salesforceSourceMetaRef.current?.sessionId &&
+        inFlightConvertedAttemptRef.current.sessionId !==
+          salesforceSourceMetaRef.current.sessionId,
+    );
   const operationBusy =
-    convertTask.pending ||
-    salesforceTask.pending ||
+    converting ||
+    reviewingSalesforce ||
     convertedSaveInProgress ||
     salesforceSaveInProgress ||
     convertedParameterizationApplying ||
@@ -874,12 +1477,191 @@ export default function RecordingStudio({
     convertedCredentialActionInProgress ||
     salesforceCredentialActionInProgress ||
     browserPanelOperationBusy;
+  const operationBusyRef = useRef(operationBusy);
+  operationBusyRef.current = operationBusy;
   useEffect(() => {
     onOperationBusyChange?.(operationBusy);
     return () => onOperationBusyChange?.(false);
   }, [onOperationBusyChange, operationBusy]);
-  const resetConvertTask = convertTask.reset;
+  const clearInFlightConvertedAttempt = useCallback((onlySessionId?: string) => {
+    const current = inFlightConvertedAttemptRef.current;
+    if (onlySessionId && current?.sessionId !== onlySessionId) {
+      return;
+    }
+    convertedConversionAttemptRef.current += 1;
+    inFlightConvertedAttemptRef.current = null;
+    setInFlightConvertedAttempt((prev) => (prev === null ? prev : null));
+    if (
+      current &&
+      convertedSourceRecordingSessionIDRef.current === current.sessionId &&
+      !convertedSourceMetaRef.current
+    ) {
+      convertedSourceRecordingSessionIDRef.current = null;
+    }
+  }, []);
+  const clearInFlightSalesforceAttempt = useCallback(
+    (onlySessionId?: string) => {
+      const current = inFlightSalesforceAttemptRef.current;
+      if (onlySessionId && current?.sessionId !== onlySessionId) {
+        return;
+      }
+      salesforceConversionAttemptRef.current += 1;
+      inFlightSalesforceAttemptRef.current = null;
+      setInFlightSalesforceAttempt((prev) => (prev === null ? prev : null));
+      if (
+        current &&
+        salesforceSourceRecordingSessionIDRef.current === current.sessionId &&
+        !salesforceSourceMetaRef.current
+      ) {
+        salesforceSourceRecordingSessionIDRef.current = null;
+      }
+    },
+    [],
+  );
+  const resetConvertTaskRaw = convertTask.reset;
+  const resetConvertTask = useCallback(() => {
+    resetConvertTaskRaw();
+    setConvertedOptionsSnapshot(null);
+  }, [resetConvertTaskRaw]);
   const resetSalesforceTask = salesforceTask.reset;
+  const resetConvertedDraftState = useCallback(
+    (options?: {
+      advanceGeneration?: boolean;
+      clearSourceMeta?: boolean;
+      clearTask?: boolean;
+      clearSecretSession?: boolean;
+      sourceRecordingSessionId?: string | null;
+    }) => {
+      if (options?.advanceGeneration) {
+        advanceConvertedReviewGeneration();
+      }
+      setHandedOffLane((current) =>
+        current === "converted" ? null : current,
+      );
+      convertedCredentialActionTokenRef.current += 1;
+      convertedCredentialActionInFlightRef.current = null;
+      convertedParameterizationApplyingRef.current = false;
+      setConvertedParameterizationApplying(false);
+      setConvertedCredentialActionInProgress(false);
+      if (options?.clearSourceMeta) {
+        convertedSourceMetaRef.current = null;
+        setConvertedSourceMeta(null);
+      }
+      if (options?.clearTask) {
+        resetConvertTask();
+      }
+      updateSavedConvertedGeneration(null);
+      updateSavedProxyScriptName(null);
+      updateSavedConvertedRecord(null);
+      setConvertedParamResetEpoch((c) => c + 1);
+      convertedPreparedScriptRef.current = null;
+      if (options && "sourceRecordingSessionId" in options) {
+        convertedSourceRecordingSessionIDRef.current =
+          options.sourceRecordingSessionId ?? null;
+      } else if (options?.clearSourceMeta) {
+        convertedSourceRecordingSessionIDRef.current = null;
+      }
+      convertedBatchSaveOperationRef.current = null;
+      setPendingProxyBatchSave(false);
+      handleConvertedPreparedSecretsChange(null);
+      handleConvertedSecretDestStateChange({});
+      convertedConfiguredSecretsSeqRef.current = 0;
+      setConvertedConfiguredSecretsSeq(0);
+      if (
+        options?.advanceGeneration ||
+        options?.clearSourceMeta ||
+        options?.clearTask
+      ) {
+        setUnappliedParamPrompt((current) =>
+          current?.target === "converted" ? null : current,
+        );
+        setPendingPostParamSaveTarget((current) =>
+          current?.target === "converted" ? null : current,
+        );
+      }
+      if (options?.clearSecretSession) {
+        sourceSecretSessions.clear("converted");
+      }
+    },
+    [
+      advanceConvertedReviewGeneration,
+      handleConvertedPreparedSecretsChange,
+      handleConvertedSecretDestStateChange,
+      resetConvertTask,
+      sourceSecretSessions,
+      updateSavedConvertedGeneration,
+      updateSavedConvertedRecord,
+      updateSavedProxyScriptName,
+    ],
+  );
+  const resetSalesforceDraftState = useCallback(
+    (options?: {
+      advanceGeneration?: boolean;
+      clearSourceMeta?: boolean;
+      clearTask?: boolean;
+      clearSecretSession?: boolean;
+      sourceRecordingSessionId?: string | null;
+    }) => {
+      if (options?.advanceGeneration) {
+        advanceSalesforceReviewGeneration();
+      }
+      setHandedOffLane((current) =>
+        current === "salesforce" ? null : current,
+      );
+      salesforceCredentialActionTokenRef.current += 1;
+      salesforceCredentialActionInFlightRef.current = null;
+      salesforceParameterizationApplyingRef.current = false;
+      setSalesforceParameterizationApplying(false);
+      setSalesforceCredentialActionInProgress(false);
+      if (options?.clearSourceMeta) {
+        salesforceSourceMetaRef.current = null;
+        setSalesforceSourceMeta(null);
+      }
+      if (options?.clearTask) {
+        resetSalesforceTask();
+      }
+      updateSavedSalesforceGeneration(null);
+      updateSavedSalesforceRecord(null);
+      setSalesforceParamResetEpoch((c) => c + 1);
+      salesforcePreparedScriptRef.current = null;
+      if (options && "sourceRecordingSessionId" in options) {
+        salesforceSourceRecordingSessionIDRef.current =
+          options.sourceRecordingSessionId ?? null;
+      } else if (options?.clearSourceMeta) {
+        salesforceSourceRecordingSessionIDRef.current = null;
+      }
+      salesforceBatchSaveOperationRef.current = null;
+      setPendingSalesforceBatchSave(false);
+      handleSalesforcePreparedSecretsChange(null);
+      handleSalesforceSecretDestStateChange({});
+      salesforceConfiguredSecretsSeqRef.current = 0;
+      setSalesforceConfiguredSecretsSeq(0);
+      if (
+        options?.advanceGeneration ||
+        options?.clearSourceMeta ||
+        options?.clearTask
+      ) {
+        setUnappliedParamPrompt((current) =>
+          current?.target === "salesforce" ? null : current,
+        );
+        setPendingPostParamSaveTarget((current) =>
+          current?.target === "salesforce" ? null : current,
+        );
+      }
+      if (options?.clearSecretSession) {
+        sourceSecretSessions.clear("salesforce");
+      }
+    },
+    [
+      advanceSalesforceReviewGeneration,
+      handleSalesforcePreparedSecretsChange,
+      handleSalesforceSecretDestStateChange,
+      resetSalesforceTask,
+      sourceSecretSessions,
+      updateSavedSalesforceGeneration,
+      updateSavedSalesforceRecord,
+    ],
+  );
   const refreshInFlightRef = useRef<{
     projectId?: string;
     recorderRequestScope: string;
@@ -927,17 +1709,36 @@ export default function RecordingStudio({
   }, [activeSession]);
 
   // Leave the HTTP proxy method once the controller says this browser cannot
-  // use it, unless a live proxy recording needs it to be stopped. Earlier
-  // proxy recordings stay in Recent recordings, which every method shows.
+  // use it, unless a live proxy recording, pending deep-link restore, or proxy
+  // review is active. Earlier proxy recordings stay in Recent recordings.
   useEffect(() => {
     if (
       proxyAvailability?.available === false &&
       !activeSession &&
+      !selectedSession &&
+      !convertTask.value &&
+      !salesforceTask.value &&
+      !converting &&
+      !reviewingSalesforce &&
+      !pendingRestoreRef.current &&
+      !(method === "proxy" && normalizedPropSessionId) &&
       recordingMode === "proxy"
     ) {
       setRecordingMode("browser", false);
     }
-  }, [activeSession, proxyAvailability?.available, recordingMode, setRecordingMode]);
+  }, [
+    activeSession,
+    converting,
+    convertTask.value,
+    method,
+    normalizedPropSessionId,
+    proxyAvailability?.available,
+    recordingMode,
+    reviewingSalesforce,
+    salesforceTask.value,
+    selectedSession,
+    setRecordingMode,
+  ]);
 
   // A proxy recording that stays empty suggests the browser is not sending
   // its traffic through the proxy; say so once it has been quiet a while.
@@ -1032,6 +1833,14 @@ export default function RecordingStudio({
     recordingAgentPlatform,
   ]);
 
+  const dismissFeedback = useCallback(() => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    setFeedback("");
+  }, []);
+
   const handleCopyCAPath = async () => {
     if (!caCertPath) return;
     try {
@@ -1072,7 +1881,7 @@ export default function RecordingStudio({
       );
       return;
     }
-    setFeedback("");
+    dismissFeedback();
     try {
       const resourcePath = `${DEFAULT_RECORDING_AGENT_DOWNLOAD_PATH}?platform=${encodeURIComponent(recordingAgentPlatform)}`;
       const filename =
@@ -1283,12 +2092,16 @@ export default function RecordingStudio({
     (msg: string, type: "success" | "error" = "success") => {
       setFeedback(msg);
       setFeedbackType(type);
-      if (feedbackTimerRef.current !== null)
+      if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current);
-      feedbackTimerRef.current = window.setTimeout(() => {
         feedbackTimerRef.current = null;
-        setFeedback("");
-      }, 4000);
+      }
+      if (type !== "error") {
+        feedbackTimerRef.current = window.setTimeout(() => {
+          feedbackTimerRef.current = null;
+          setFeedback("");
+        }, 4000);
+      }
     },
     [],
   );
@@ -1320,7 +2133,20 @@ export default function RecordingStudio({
         ]);
         if (!isCurrentScope()) return;
         const recorderStatus = statusRes as RecorderStatus;
-        setSessions(listRes.sessions || []);
+        const loadedSessions = listRes.sessions || [];
+        setSessions(loadedSessions);
+        setProxySessionsLoadedScope(scope.recorderRequestScope);
+        if (!proxySetupInitializedRef.current) {
+          proxySetupInitializedRef.current = true;
+          if (!proxySetupUserToggledRef.current) {
+            const remembered = readProxySetupPreference();
+            if (remembered !== null) {
+              setShowSetup(remembered);
+            } else if (loadedSessions.length === 0) {
+              setShowSetup(true);
+            }
+          }
+        }
         setBrowserSessions(browserListRes.sessions || []);
         setProxyAddr(recorderStatus.proxy_addr || "");
         setProxyAuthToken(recorderStatus.proxy_auth_token || "");
@@ -1341,6 +2167,7 @@ export default function RecordingStudio({
               setBrowserAvailability(bridgeRes.bridge.availability);
               setInstallState(null);
               liveBrowser = bridgeRes.bridge.active || null;
+              setBridgeStatusTone("success");
               setBridgeStatus(
                 `Connected to ${api.browserRecorderBridge.origin}`,
               );
@@ -1369,6 +2196,7 @@ export default function RecordingStudio({
               return;
             }
             setBrowserAvailability({ available: false, reason: message });
+            setBridgeStatusTone("error");
             setBridgeStatus("The Recording Agent is not responding");
           }
         } else if (recorderStatus.browser) {
@@ -1459,10 +2287,20 @@ export default function RecordingStudio({
     if (browserOptionsOpen) void refreshStorageStates();
   }, [browserOptionsOpen, refreshStorageStates]);
 
+  const previousScopeResetKeyRef = useRef<string | null>(null);
   useLayoutEffect(() => {
+    const scopeResetKey = JSON.stringify([activeProject?.id ?? null, recorderRequestScope]);
     const recorderEndpointChanged =
       previousRecorderRequestScopeRef.current !== recorderRequestScope;
     previousRecorderRequestScopeRef.current = recorderRequestScope;
+    if (
+      previousScopeResetKeyRef.current === null ||
+      previousScopeResetKeyRef.current === scopeResetKey
+    ) {
+      previousScopeResetKeyRef.current = scopeResetKey;
+      return;
+    }
+    previousScopeResetKeyRef.current = scopeResetKey;
     sourceSecretSessions.clear("converted");
     sourceSecretSessions.clear("salesforce");
     if (feedbackTimerRef.current !== null) {
@@ -1470,10 +2308,21 @@ export default function RecordingStudio({
       feedbackTimerRef.current = null;
     }
     setSessions([]);
+    setProxySessionsLoadedScope(null);
     setActiveSession(null);
     clearSelection();
     setBrowserSessions([]);
     setBrowserPanelSessionId(null);
+    setBrowserPanelState(null);
+    setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
+    setSelectedHelpField(null);
+    restoredBrowserSessionRef.current = null;
+    pendingRestoreRef.current = null;
+    clearedStaleSessionRef.current = null;
+    restoreRequestIdRef.current += 1;
+    setDeviceCaptureStage("setup");
+    setBrowserInitialSection("actions");
+    setBrowserIncludeHosts("");
     setStorageStates([]);
     setStorageStatesListed(null);
     setBrowserStorageState("");
@@ -1484,6 +2333,7 @@ export default function RecordingStudio({
       setRecorderStatusFailed(false);
       setProxyAddr("");
       setProxyAuthToken("");
+      setProxyPasswordRevealed(false);
       setCaCertPath("");
       setProxyAvailability(null);
       setLocalClient(null);
@@ -1501,26 +2351,88 @@ export default function RecordingStudio({
       endpointArrivalRef.current = null;
       if (arrival && recorderRequestScope.startsWith(arrival.scopePrefix)) arrival.apply();
     }
+    discardEpochRef.current += 1;
+    clearInFlightConvertedAttempt();
+    clearInFlightSalesforceAttempt();
+    convertedSaveInFlightRef.current = null;
+    salesforceSaveInFlightRef.current = null;
+    convertedCredentialActionTokenRef.current += 1;
+    convertedCredentialActionInFlightRef.current = null;
+    salesforceCredentialActionTokenRef.current += 1;
+    salesforceCredentialActionInFlightRef.current = null;
+    setConvertedSaveInProgress(false);
+    setSalesforceSaveInProgress(false);
+    convertedParameterizationApplyingRef.current = false;
+    salesforceParameterizationApplyingRef.current = false;
     setConvertedParameterizationApplying(false);
     setSalesforceParameterizationApplying(false);
     setConvertedCredentialActionInProgress(false);
     setSalesforceCredentialActionInProgress(false);
+    updateSavedConvertedGeneration(null);
+    updateSavedProxyScriptName(null);
+    updateSavedConvertedRecord(null);
+    updateSavedSalesforceGeneration(null);
+    updateSavedSalesforceRecord(null);
+    setConvertedParamResetEpoch((c) => c + 1);
+    setSalesforceParamResetEpoch((c) => c + 1);
+    handleConvertedPreparedSecretsChange(null);
+    handleConvertedSecretDestStateChange({});
+    convertedConfiguredSecretsSeqRef.current = 0;
+    setConvertedConfiguredSecretsSeq(0);
+    handleSalesforcePreparedSecretsChange(null);
+    handleSalesforceSecretDestStateChange({});
+    salesforceConfiguredSecretsSeqRef.current = 0;
+    setSalesforceConfiguredSecretsSeq(0);
+    sessionRevisionsRef.current = {};
+    setSessionRevisions({});
+    convertedSourceMetaRef.current = null;
+    setConvertedSourceMeta(null);
+    salesforceSourceMetaRef.current = null;
+    setSalesforceSourceMeta(null);
+    setUnselectedProxySessionId(null);
+    clearProxyScriptNameForSession();
+    resetProxyReviewTabsRef.current("requests");
+    setUnappliedParamPrompt(null);
+    setPendingPostParamSaveTarget(null);
     advanceConvertedReviewGeneration();
     advanceSalesforceReviewGeneration();
     resetConvertTask();
     resetSalesforceTask();
+    setHandedOffLane(null);
     convertedSourceRecordingSessionIDRef.current = null;
+    salesforceSourceRecordingSessionIDRef.current = null;
     convertedBatchSaveOperationRef.current = null;
+    salesforceBatchSaveOperationRef.current = null;
+    setPendingProxyBatchSave(false);
+    setPendingSalesforceBatchSave(false);
   }, [
     activeProject?.id,
     recorderRequestScope,
+    clearInFlightConvertedAttempt,
+    clearInFlightSalesforceAttempt,
+    clearProxyScriptNameForSession,
     clearSelection,
     advanceConvertedReviewGeneration,
     advanceSalesforceReviewGeneration,
+    handleConvertedPreparedSecretsChange,
+    handleConvertedSecretDestStateChange,
+    handleSalesforcePreparedSecretsChange,
+    handleSalesforceSecretDestStateChange,
     resetConvertTask,
     resetSalesforceTask,
     sourceSecretSessions,
+    updateSavedConvertedGeneration,
+    updateSavedConvertedRecord,
+    updateSavedProxyScriptName,
+    updateSavedSalesforceGeneration,
+    updateSavedSalesforceRecord,
   ]);
+
+  useEffect(() => {
+    if (!api.browserRecorderBridge) {
+      setDeviceCaptureStage("setup");
+    }
+  }, [api.browserRecorderBridge]);
 
   useEffect(() => {
     void refresh();
@@ -1535,6 +2447,28 @@ export default function RecordingStudio({
     },
     [],
   );
+
+  const [importDraftExpiryGeneration, setImportDraftExpiryGeneration] =
+    useState(0);
+  useEffect(() => {
+    const now = Date.now();
+    const nextExpiry = [
+      Date.parse(convertTask.value?.import_draft_expires_at || ""),
+      Date.parse(salesforceTask.value?.import_draft_expires_at || ""),
+    ]
+      .filter((expiry) => Number.isFinite(expiry) && expiry > now)
+      .sort((left, right) => left - right)[0];
+    if (nextExpiry === undefined) return;
+    const timeout = window.setTimeout(
+      () => setImportDraftExpiryGeneration((current) => current + 1),
+      Math.min(nextExpiry - now + 10, 2_147_483_647),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [
+    importDraftExpiryGeneration,
+    convertTask.value?.import_draft_expires_at,
+    salesforceTask.value?.import_draft_expires_at,
+  ]);
 
   // Load device presets once for the launcher.
   useEffect(() => {
@@ -1720,6 +2654,7 @@ export default function RecordingStudio({
     browserStartScopeRef.current = sourceRecorderScope;
     setBrowserStartInProgress(true);
     try {
+      const browserIncludeHostList = parseHostList(browserIncludeHosts);
       const res = await api.startBrowserRecording({
         name: browserName.trim() || "Browser Recording",
         start_url: startURL,
@@ -1733,6 +2668,12 @@ export default function RecordingStudio({
         storage_state_path: browserStorageState.trim() || undefined,
         sidebar: browserSidebar,
         capture_hovers: browserCaptureHovers,
+        ...(browserInitialSection !== "actions"
+          ? { section: browserInitialSection }
+          : {}),
+        ...(browserIncludeHostList.length > 0
+          ? { include_hosts: browserIncludeHostList }
+          : {}),
         exclude_hosts: browserExcludeHosts.trim()
           ? browserExcludeHosts
               .split(",")
@@ -1742,6 +2683,12 @@ export default function RecordingStudio({
       });
       if (refreshScopeRef.current !== sourceRecorderScope) return;
       const sessionId = res.session.id;
+      restoredBrowserSessionRef.current = null;
+      setBrowserPanelState({
+        sessionId,
+        status: res.session.status,
+        loadError: "",
+      });
       setBrowserPanelSessionId(sessionId);
       // The recorded page carries its own control bar and this studio docks
       // the full panel below, so no companion window is opened.
@@ -1766,6 +2713,12 @@ export default function RecordingStudio({
     // The control panel lives on the browser method's card; opening one is
     // not a choice of method to remember.
     setRecordingMode("browser", false);
+    restoredBrowserSessionRef.current = null;
+    setBrowserPanelState({
+      sessionId: session.id,
+      status: session.status,
+      loadError: "",
+    });
     setBrowserPanelSessionId(session.id);
     showFeedback(
       activeSession
@@ -1832,6 +2785,7 @@ export default function RecordingStudio({
       if (!isCurrentProject()) return;
       if (browserPanelSessionId === session.id) {
         setBrowserPanelSessionId(null);
+        setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
       }
       setBrowserSessions((prev) =>
         prev.filter((item) => item.id !== session.id),
@@ -1880,10 +2834,12 @@ export default function RecordingStudio({
 
   const handleStop = async () => {
     if (!activeSession) return;
+    const stoppingSession = activeSession;
+    const stoppedId = stoppingSession.id;
     try {
-      const stopped = await api.stopRecording(activeSession.id);
+      const stopped = await api.stopRecording(stoppedId);
       if (!isCurrentProject()) return;
-      const blocked = activeSession.rejected_requests ?? 0;
+      const blocked = stoppingSession.rejected_requests ?? 0;
       // Transactions still open at the stop end there.
       const autoClosed = (stopped?.markers ?? [])
         .filter((marker) => marker.auto && marker.kind === "transaction_end")
@@ -1893,9 +2849,17 @@ export default function RecordingStudio({
           ? `${autoClosed.slice(0, 3).join(", ")} and ${autoClosed.length - 3} more`
           : autoClosed.join(", ");
       showFeedback(
-        `Recording stopped — ${activeSession.request_count ?? activeSession.requests?.length ?? 0} requests captured${blocked > 0 ? `, ${blocked} blocked (private address)` : ""}${ended ? `. Ended ${ended}, still open at the stop` : ""}`,
+        `Recording stopped — ${stoppingSession.request_count ?? stoppingSession.requests?.length ?? 0} requests captured${blocked > 0 ? `, ${blocked} blocked (private address)` : ""}${ended ? `. Ended ${ended}, still open at the stop` : ""}`,
       );
       setActiveSession(null);
+      const stoppedSession = stopped ?? stoppingSession;
+      const currentSelection = selectedSessionRef.current;
+      if (!currentSelection || currentSelection.id === stoppedId) {
+        if (currentSelection?.id === stoppedId) {
+          clearSelection(stoppedId);
+        }
+        void handleSelectSession(stoppedSession);
+      }
       void refresh();
     } catch (e: any) {
       if (isCurrentProject()) showFeedback(e.message, "error");
@@ -1982,8 +2946,109 @@ export default function RecordingStudio({
     return true;
   };
 
-  const handleSelectSession = (session: RecordingSession) =>
-    selectSession(session, (id) => api.getRecording(id, { includeRequests: true }));
+  const bumpSessionRevision = useCallback((mutatedSessionId: string) => {
+    const nextRevision = (sessionRevisionsRef.current[mutatedSessionId] ?? 0) + 1;
+    sessionRevisionsRef.current = {
+      ...sessionRevisionsRef.current,
+      [mutatedSessionId]: nextRevision,
+    };
+    setSessionRevisions((prev) => ({
+      ...prev,
+      [mutatedSessionId]: nextRevision,
+    }));
+  }, []);
+
+  const effectiveProxySessionId = activeProxyTargetSessionId || undefined;
+  const prevEffectiveProxySessionIdRef = useRef<string | undefined>(
+    effectiveProxySessionId,
+  );
+  useLayoutEffect(() => {
+    if (selectedSession?.id && unselectedProxySessionId) {
+      setUnselectedProxySessionId(null);
+    }
+    if (prevEffectiveProxySessionIdRef.current === effectiveProxySessionId) {
+      return;
+    }
+    prevEffectiveProxySessionIdRef.current = effectiveProxySessionId;
+    setUnappliedParamPrompt((current) => {
+      if (!current) return null;
+      const staleConverted =
+        current.target === "converted" &&
+        convertedSourceMetaRef.current?.sessionId !== effectiveProxySessionId;
+      const staleSalesforce =
+        current.target === "salesforce" &&
+        salesforceSourceMetaRef.current?.sessionId !== effectiveProxySessionId;
+      return staleConverted || staleSalesforce ? null : current;
+    });
+    setPendingPostParamSaveTarget((current) => {
+      if (!current) return null;
+      const staleConverted =
+        current.target === "converted" &&
+        convertedSourceMetaRef.current?.sessionId !== effectiveProxySessionId;
+      const staleSalesforce =
+        current.target === "salesforce" &&
+        salesforceSourceMetaRef.current?.sessionId !== effectiveProxySessionId;
+      return staleConverted || staleSalesforce ? null : current;
+    });
+    if (!effectiveProxySessionId) {
+      resetProxyReviewTabsRef.current("requests");
+      return;
+    }
+    const matchesConverted = Boolean(
+      convertTaskValueRef.current &&
+        convertedSourceMetaRef.current?.sessionId === effectiveProxySessionId,
+    );
+    const matchesSalesforce = Boolean(
+      salesforceTaskValueRef.current &&
+        salesforceSourceMetaRef.current?.sessionId === effectiveProxySessionId,
+    );
+    resetProxyReviewTabsRef.current(
+      matchesConverted
+        ? "review"
+        : matchesSalesforce
+          ? "salesforce"
+          : "requests",
+    );
+  }, [effectiveProxySessionId, selectedSession?.id, unselectedProxySessionId]);
+
+  const handleSelectSession = (session: RecordingSession) => {
+    if (
+      inFlightConvertedAttemptRef.current &&
+      inFlightConvertedAttemptRef.current.sessionId !== session.id
+    ) {
+      clearInFlightConvertedAttempt();
+    }
+    if (
+      inFlightSalesforceAttemptRef.current &&
+      inFlightSalesforceAttemptRef.current.sessionId !== session.id
+    ) {
+      clearInFlightSalesforceAttempt();
+    }
+    if (selectedSession?.id !== session.id) {
+      const matchesConverted = Boolean(
+        convertTask.value && convertedSourceMeta?.sessionId === session.id,
+      );
+      const matchesSalesforce = Boolean(
+        salesforceTask.value && salesforceSourceMeta?.sessionId === session.id,
+      );
+      resetProxyReviewTabs(
+        matchesConverted
+          ? "review"
+          : matchesSalesforce
+            ? "salesforce"
+            : "requests",
+      );
+    }
+    if (recordingModeRef.current !== "proxy") {
+      setRecordingMode("proxy", false);
+      if (selectedSession?.id === session.id) {
+        return Promise.resolve();
+      }
+    }
+    return selectSession(session, (id) =>
+      api.getRecording(id, { includeRequests: true }),
+    );
+  };
 
   const handleToggleRequestExcluded = async (
     session: RecordingSession,
@@ -1996,7 +3061,9 @@ export default function RecordingStudio({
         excluded: !req.excluded,
       });
       if (!isCurrentProject()) return;
-      replaceRequest(update, updated, true);
+      if (replaceRequest(update, updated, true)) {
+        bumpSessionRevision(session.id);
+      }
     } catch (e: any) {
       if (isCurrentProject() && isRequestUpdateCurrent(update)) showFeedback(e.message, "error");
     } finally {
@@ -2015,7 +3082,10 @@ export default function RecordingStudio({
         requestDraft,
       );
       if (!isCurrentProject()) return;
-      if (replaceRequest(update, updated)) showFeedback(`Request #${updated.seq} updated`);
+      if (replaceRequest(update, updated)) {
+        bumpSessionRevision(selectedSession.id);
+        showFeedback(`Request #${updated.seq} updated`);
+      }
     } catch (e: any) {
       if (isCurrentProject() && isRequestUpdateCurrent(update)) showFeedback(e.message, "error");
     } finally {
@@ -2025,25 +3095,89 @@ export default function RecordingStudio({
 
   const runRecordingConversion = useCallback(
     async (session: RecordingSession) => {
-      const sourceGeneration = advanceConvertedReviewGeneration();
+      if (
+        inFlightConvertedAttemptRef.current !== null ||
+        convertedSaveInFlightRef.current !== null ||
+        convertedCredentialActionInFlightRef.current !== null ||
+        convertedParameterizationApplyingRef.current ||
+        (inFlightSalesforceAttemptRef.current &&
+          convertedSourceMetaRef.current?.sessionId === session.id &&
+          inFlightSalesforceAttemptRef.current.sessionId !== session.id) ||
+        (salesforceSourceMetaRef.current?.sessionId &&
+          salesforceSourceMetaRef.current.sessionId !== session.id &&
+          (salesforceSaveInFlightRef.current !== null ||
+            salesforceCredentialActionInFlightRef.current !== null ||
+            salesforceParameterizationApplyingRef.current))
+      ) {
+        return;
+      }
+      if (recordingModeRef.current !== "proxy") {
+        setRecordingMode("proxy", false);
+      }
+      const initialSelectedId = getSelectedSessionId();
+      if (initialSelectedId && initialSelectedId !== session.id) {
+        if (
+          inFlightSalesforceAttemptRef.current &&
+          inFlightSalesforceAttemptRef.current.sessionId !== session.id
+        ) {
+          clearInFlightSalesforceAttempt();
+        }
+        void selectSession(session, (id) =>
+          api.getRecording(id, { includeRequests: true }),
+        );
+      }
+      const preserveExistingConverted =
+        !getSelectedSessionId() &&
+        Boolean(
+          convertedSourceMetaRef.current &&
+            convertedSourceMetaRef.current.sessionId !== session.id,
+        );
+      const attemptId = ++convertedConversionAttemptRef.current;
+      const sourceGeneration = preserveExistingConverted
+        ? convertedReviewGenerationRef.current
+        : advanceConvertedReviewGeneration();
       const sourceScope = refreshScopeRef.current;
       const sourceProjectId = sourceScope.projectId;
-      const requestIsCurrent = () =>
-        refreshScopeRef.current === sourceScope &&
-        convertedReviewGenerationRef.current === sourceGeneration;
+      const startedRevision = sessionRevisionsRef.current[session.id] ?? 0;
+      const startDiscardEpoch = discardEpochRef.current;
+      const requestIsCurrent = () => {
+        const currentSelected = getSelectedSessionId();
+        const selectionMatches =
+          !currentSelected || currentSelected === session.id;
+        return (
+          studioActiveRef.current &&
+          discardEpochRef.current === startDiscardEpoch &&
+          refreshScopeRef.current === sourceScope &&
+          convertedConversionAttemptRef.current === attemptId &&
+          convertedReviewGenerationRef.current === sourceGeneration &&
+          selectionMatches
+        );
+      };
+      const attempt = { attemptId, sessionId: session.id, sourceGeneration };
+      inFlightConvertedAttemptRef.current = attempt;
+      setInFlightConvertedAttempt(attempt);
       try {
-        setConvertedParameterizationApplying(false);
-        setConvertedCredentialActionInProgress(false);
-        convertedPreparedScriptRef.current = null;
-        convertedSourceRecordingSessionIDRef.current = session.id;
-        convertedBatchSaveOperationRef.current = null;
-        setConvertedPreparedSecrets(null);
+        if (!preserveExistingConverted) {
+          resetConvertedDraftState({
+            clearSourceMeta: true,
+            sourceRecordingSessionId: session.id,
+          });
+        }
+        const requestedOptions = { http_version_mode: httpVersionMode };
+        const optionsSnapshot = JSON.stringify({
+          parameterizeInputs,
+          httpVersionMode,
+        });
+        const existingDraftName =
+          proxyScriptNamesBySessionRef.current[session.id]?.draft?.trim() || "";
+        const conversionName = existingDraftName || session.name;
         const result = await convertTask.run(
           async () => {
             const response = await api.previewRecordingConversion(
               session.id,
-              session.name,
+              conversionName,
               parameterizeInputs,
+              requestedOptions,
             );
             if (!requestIsCurrent()) {
               sourceSecretSessions.discardUnaccepted(
@@ -2061,9 +3195,54 @@ export default function RecordingStudio({
             );
             return response;
           },
-          { clearValue: true },
+          { clearValue: !preserveExistingConverted },
         );
         if (!requestIsCurrent()) return;
+        if (
+          inFlightSalesforceAttemptRef.current &&
+          inFlightSalesforceAttemptRef.current.sessionId !== session.id
+        ) {
+          clearInFlightSalesforceAttempt();
+        }
+        if (preserveExistingConverted) {
+          resetConvertedDraftState({
+            advanceGeneration: true,
+            sourceRecordingSessionId: session.id,
+          });
+        }
+        if (
+          salesforceSourceMetaRef.current &&
+          salesforceSourceMetaRef.current.sessionId !== session.id
+        ) {
+          resetSalesforceDraftState({
+            advanceGeneration: true,
+            clearSourceMeta: true,
+            clearTask: true,
+            clearSecretSession: true,
+            sourceRecordingSessionId: null,
+          });
+        }
+        const seededName =
+          existingDraftName ||
+          recorderImportReviewScript(result)?.name ||
+          recorderImportStoredScript(result)?.name ||
+          session.name ||
+          selectedSessionRef.current?.name ||
+          "Recorded Script";
+        seedProxyScriptNameForSession(session.id, seededName, seededName);
+        setConvertedOptionsSnapshot(optionsSnapshot);
+        if (!getSelectedSessionId()) {
+          setUnselectedProxySessionId(session.id);
+        }
+        const nextConvertedMeta = {
+          sessionId: session.id,
+          sessionName: session.name,
+          baseUrl: session.base_url,
+          revision: startedRevision,
+        };
+        convertedSourceMetaRef.current = nextConvertedMeta;
+        setConvertedSourceMeta(nextConvertedMeta);
+        notifyProxyConvertArrived();
         const steps = recordedScriptSteps(recorderImportReviewScript(result)).length;
         const correlations = result.correlations?.length || 0;
         showFeedback(
@@ -2074,20 +3253,45 @@ export default function RecordingStudio({
         );
       } catch (e: any) {
         if (requestIsCurrent()) {
-          sourceSecretSessions.clear("converted");
+          if (!preserveExistingConverted) {
+            convertedSourceRecordingSessionIDRef.current = null;
+            sourceSecretSessions.clear("converted");
+            if (
+              !getSelectedSessionId() &&
+              salesforceSourceMetaRef.current?.sessionId !== session.id
+            ) {
+              setUnselectedProxySessionId((current) =>
+                current === session.id ? null : current,
+              );
+            }
+          }
           showFeedback(e.message, "error");
+        }
+      } finally {
+        if (inFlightConvertedAttemptRef.current?.attemptId === attemptId) {
+          inFlightConvertedAttemptRef.current = null;
+          setInFlightConvertedAttempt(null);
         }
       }
     },
     [
       advanceConvertedReviewGeneration,
+      clearInFlightSalesforceAttempt,
       convertedReviewGenerationRef,
       convertTask,
+      getSelectedSessionId,
+      httpVersionMode,
+      notifyProxyConvertArrived,
       parameterizeInputs,
       refreshScopeRef,
+      resetConvertedDraftState,
+      resetSalesforceDraftState,
+      seedProxyScriptNameForSession,
+      selectSession,
       api,
       sourceSecretSessions,
       showFeedback,
+      setRecordingMode,
     ],
   );
 
@@ -2096,7 +3300,7 @@ export default function RecordingStudio({
   };
 
   const handleExportHAR = async (session: RecordingSession) => {
-    setFeedback("");
+    dismissFeedback();
     try {
       const safeName = safeRecordingFileName(session.name);
       const filename = `${safeName}.har`;
@@ -2140,17 +3344,74 @@ export default function RecordingStudio({
   };
 
   const handleReviewSalesforceSession = async (session: RecordingSession) => {
-    const sourceGeneration = advanceSalesforceReviewGeneration();
+    if (
+      inFlightSalesforceAttemptRef.current !== null ||
+      salesforceSaveInFlightRef.current !== null ||
+      salesforceCredentialActionInFlightRef.current !== null ||
+      salesforceParameterizationApplyingRef.current ||
+      (inFlightConvertedAttemptRef.current &&
+        salesforceSourceMetaRef.current?.sessionId === session.id &&
+        inFlightConvertedAttemptRef.current.sessionId !== session.id) ||
+      (convertedSourceMetaRef.current?.sessionId &&
+        convertedSourceMetaRef.current.sessionId !== session.id &&
+        (convertedSaveInFlightRef.current !== null ||
+          convertedCredentialActionInFlightRef.current !== null ||
+          convertedParameterizationApplyingRef.current))
+    ) {
+      return;
+    }
+    if (recordingModeRef.current !== "proxy") {
+      setRecordingMode("proxy", false);
+    }
+    const initialSelectedId = getSelectedSessionId();
+    if (initialSelectedId && initialSelectedId !== session.id) {
+      if (
+        inFlightConvertedAttemptRef.current &&
+        inFlightConvertedAttemptRef.current.sessionId !== session.id
+      ) {
+        clearInFlightConvertedAttempt();
+      }
+      void selectSession(session, (id) =>
+        api.getRecording(id, { includeRequests: true }),
+      );
+    }
+    const preserveExistingSalesforce =
+      !getSelectedSessionId() &&
+      Boolean(
+        salesforceSourceMetaRef.current &&
+          salesforceSourceMetaRef.current.sessionId !== session.id,
+      );
+    const attemptId = ++salesforceConversionAttemptRef.current;
+    const sourceGeneration = preserveExistingSalesforce
+      ? salesforceReviewGenerationRef.current
+      : advanceSalesforceReviewGeneration();
     const sourceScope = refreshScopeRef.current;
     const sourceProjectId = sourceScope.projectId;
-    const requestIsCurrent = () =>
-      refreshScopeRef.current === sourceScope &&
-      salesforceReviewGenerationRef.current === sourceGeneration;
+    const startedRevision = sessionRevisionsRef.current[session.id] ?? 0;
+    const startDiscardEpoch = discardEpochRef.current;
+    const requestIsCurrent = () => {
+      const currentSelected = getSelectedSessionId();
+      const selectionMatches =
+        !currentSelected || currentSelected === session.id;
+      return (
+        studioActiveRef.current &&
+        discardEpochRef.current === startDiscardEpoch &&
+        refreshScopeRef.current === sourceScope &&
+        salesforceConversionAttemptRef.current === attemptId &&
+        salesforceReviewGenerationRef.current === sourceGeneration &&
+        selectionMatches
+      );
+    };
+    const attempt = { attemptId, sessionId: session.id, sourceGeneration };
+    inFlightSalesforceAttemptRef.current = attempt;
+    setInFlightSalesforceAttempt(attempt);
     try {
-      setSalesforceParameterizationApplying(false);
-      setSalesforceCredentialActionInProgress(false);
-      salesforcePreparedScriptRef.current = null;
-      setSalesforcePreparedSecrets(null);
+      if (!preserveExistingSalesforce) {
+        resetSalesforceDraftState({
+          clearSourceMeta: true,
+          sourceRecordingSessionId: session.id,
+        });
+      }
       const result = await salesforceTask.run(
         async () => {
           const res = await apiFetch(
@@ -2189,36 +3450,89 @@ export default function RecordingStudio({
           );
           return response;
         },
-        { clearValue: true },
+        { clearValue: !preserveExistingSalesforce },
       );
       if (!requestIsCurrent()) return;
+      if (
+        inFlightConvertedAttemptRef.current &&
+        inFlightConvertedAttemptRef.current.sessionId !== session.id
+      ) {
+        clearInFlightConvertedAttempt();
+      }
+      if (preserveExistingSalesforce) {
+        resetSalesforceDraftState({
+          advanceGeneration: true,
+          sourceRecordingSessionId: session.id,
+        });
+      }
+      if (
+        convertedSourceMetaRef.current &&
+        convertedSourceMetaRef.current.sessionId !== session.id
+      ) {
+        resetConvertedDraftState({
+          advanceGeneration: true,
+          clearSourceMeta: true,
+          clearTask: true,
+          clearSecretSession: true,
+          sourceRecordingSessionId: null,
+        });
+      }
+      if (!getSelectedSessionId()) {
+        setUnselectedProxySessionId(session.id);
+      }
+      const nextSalesforceMeta = {
+        sessionId: session.id,
+        sessionName: session.name,
+        baseUrl: session.base_url,
+        revision: startedRevision,
+      };
+      salesforceSourceMetaRef.current = nextSalesforceMeta;
+      setSalesforceSourceMeta(nextSalesforceMeta);
+      notifyProxySalesforceArrived();
       showFeedback(
         `Salesforce HTTP draft generated with ${result.script?.actions?.length || 0} actions`,
       );
     } catch (e: any) {
       if (requestIsCurrent()) {
-        sourceSecretSessions.clear("salesforce");
+        if (!preserveExistingSalesforce) {
+          salesforceSourceRecordingSessionIDRef.current = null;
+          sourceSecretSessions.clear("salesforce");
+          if (
+            !getSelectedSessionId() &&
+            convertedSourceMetaRef.current?.sessionId !== session.id
+          ) {
+            setUnselectedProxySessionId((current) =>
+              current === session.id ? null : current,
+            );
+          }
+        }
         showFeedback(e.message, "error");
+      }
+    } finally {
+      if (inFlightSalesforceAttemptRef.current?.attemptId === attemptId) {
+        inFlightSalesforceAttemptRef.current = null;
+        setInFlightSalesforceAttempt(null);
       }
     }
   };
 
   const buildReviewedScript = (): ScriptDefinition | null => {
-    const script = recorderImportReviewScript(convertTask.value);
+    const current = convertTaskValueRef.current;
+    const script = recorderImportReviewScript(current);
     if (!script) {
       return null;
     }
     return attachImportCorrelationSuggestions(
       script,
       "recorder",
-      convertTask.value?.correlations,
+      current?.correlations,
     );
   };
 
   const handleApplyConvertedSecretBindings = async (
     bindings: SecretBindingSelection[],
   ) => {
-    const result = convertTask.value;
+    const result = convertTaskValueRef.current;
     const script = buildReviewedScript();
     if (!result || !script) return;
     const sourceGeneration = convertedReviewGenerationRef.current;
@@ -2238,22 +3552,36 @@ export default function RecordingStudio({
       result.correlations,
     );
     convertedPreparedScriptRef.current = preparedScript;
-    convertTask.setValue({
+    updateSavedConvertedRecord(null);
+    updateSavedConvertedGeneration(null);
+    const nextScripts = result.scripts?.length
+      ? result.scripts.map((entry, index) =>
+          index === 0 ? preparedScript : entry,
+        )
+      : [preparedScript];
+    const nextConverted = {
       ...result,
       script: preparedScript,
-      scripts: result.scripts?.length
-        ? result.scripts.map((entry, index) =>
-            index === 0 ? preparedScript : entry,
-          )
-        : [preparedScript],
+      scripts: nextScripts,
       secret_binding_requirements: resolved.secret_binding_requirements,
-      import_draft_expires_at: resolved.import_draft_expires_at,
-    });
+      ...updatedSingleScriptDraftExpiry(
+        script,
+        preparedScript,
+        resolved.import_draft_expires_at,
+        nextScripts.length,
+      ),
+    };
+    convertTaskValueRef.current = nextConverted;
+    convertTask.setValue(nextConverted);
   };
 
   const handleConvertedProjectSecretsConfigured = useCallback(
     (names: readonly string[]) => {
       if (names.length > 0) {
+        convertedConfiguredSecretsSeqRef.current += 1;
+        setConvertedConfiguredSecretsSeq(
+          convertedConfiguredSecretsSeqRef.current,
+        );
         setConvertedConfiguredCredentialReviewIdentity(
           convertedCredentialReviewIdentity,
         );
@@ -2268,8 +3596,9 @@ export default function RecordingStudio({
     _selectedIds: string[],
     importDraftExpiresAt?: string,
   ) => {
-    const result = convertTask.value;
+    const result = convertTaskValueRef.current;
     if (!result) return;
+    const previousScript = recorderImportReviewScript(result);
     advanceConvertedReviewGeneration();
     const preparedScript = attachImportCorrelationSuggestions(
       parameterizedScript,
@@ -2277,29 +3606,63 @@ export default function RecordingStudio({
       result.correlations,
     );
     convertedPreparedScriptRef.current = null;
-    convertTask.setValue({
+    const nextScripts = result.scripts?.length
+      ? result.scripts.map((entry, index) =>
+          index === 0 ? preparedScript : entry,
+        )
+      : [preparedScript];
+    const nextConverted = {
       ...result,
       script: preparedScript,
-      scripts: result.scripts?.length
-        ? result.scripts.map((entry, index) =>
-            index === 0 ? preparedScript : entry,
-          )
-        : [preparedScript],
-      ...((result.scripts?.length ?? 1) <= 1
-        ? { import_draft_expires_at: importDraftExpiresAt }
-        : {}),
-    });
+      scripts: nextScripts,
+      ...updatedSingleScriptDraftExpiry(
+        previousScript,
+        preparedScript,
+        importDraftExpiresAt,
+        nextScripts.length,
+      ),
+    };
+    convertTaskValueRef.current = nextConverted;
+    convertTask.setValue(nextConverted);
   };
 
-  const prepareConvertedScript = async (): Promise<ScriptDefinition | null> => {
-    const requirements = convertTask.value?.secret_binding_requirements || [];
+  const prepareConvertedScript = async (
+    startDiscardEpoch = discardEpochRef.current,
+    allowExpiredRetry = false,
+  ): Promise<ScriptDefinition | null> => {
+    const current = convertTaskValueRef.current;
+    if (
+      !allowExpiredRetry &&
+      !recorderImportStoredScript(current) &&
+      importDraftExpiryStatus(current?.import_draft_expires_at)?.expired
+    ) {
+      throw new Error(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+      );
+    }
+    const requirements = current?.secret_binding_requirements || [];
     if (requirements.length === 0) return buildReviewedScript();
     const reviewedScript = buildReviewedScript();
-    const selectedBindingCount =
-      convertedPreparedSecrets?.selectedBindingCount ??
-      requirements.filter(
-        requirementNeedsSecretBinding,
-      ).length;
+    const fallbackSelectedCount = requirements.filter(
+      requirementNeedsSecretBinding,
+    ).length;
+    const selectedBindingCount = activeSelectedSecretBindingCount(
+      requirements,
+      convertedPreparedSecretsRef.current,
+      convertedSecretDestStateRef.current,
+      fallbackSelectedCount,
+    );
+    if (allowExpiredRetry && selectedBindingCount === 0) {
+      return reviewedScript;
+    }
+    if (
+      !recorderImportStoredScript(current) &&
+      importDraftExpiryStatus(current?.import_draft_expires_at)?.expired
+    ) {
+      throw new Error(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+      );
+    }
     const sourceGeneration = convertedReviewGenerationRef.current;
     const sourceRecorderScope = refreshScopeRef.current;
     convertedPreparedScriptRef.current = null;
@@ -2307,37 +3670,379 @@ export default function RecordingStudio({
     if (
       committed &&
       selectedBindingCount === 0 &&
+      discardEpochRef.current === startDiscardEpoch &&
       convertedReviewGenerationRef.current === sourceGeneration &&
       refreshScopeRef.current === sourceRecorderScope
     ) {
       return reviewedScript;
     }
     return committed &&
+      discardEpochRef.current === startDiscardEpoch &&
       convertedReviewGenerationRef.current === sourceGeneration &&
       refreshScopeRef.current === sourceRecorderScope
       ? convertedPreparedScriptRef.current
       : null;
   };
 
+  const currentProxyOptionsKey = JSON.stringify({
+    parameterizeInputs,
+    httpVersionMode,
+  });
+  const convertOptionsStale = Boolean(
+    convertTask.value &&
+      convertedOptionsSnapshot !== null &&
+      convertedOptionsSnapshot !== currentProxyOptionsKey,
+  );
+  const convertResultStale = Boolean(
+    convertTask.value &&
+      ((convertedSourceMeta &&
+        (sessionRevisions[convertedSourceMeta.sessionId] ?? 0) !==
+          convertedSourceMeta.revision) ||
+        convertOptionsStale),
+  );
+  const salesforceResultStale = Boolean(
+    salesforceTask.value &&
+      salesforceSourceMeta &&
+      (sessionRevisions[salesforceSourceMeta.sessionId] ?? 0) !==
+        salesforceSourceMeta.revision,
+  );
+  const resolveSessionForRefresh = (meta: {
+    sessionId: string;
+    sessionName: string;
+    baseUrl?: string;
+  }): RecordingSession =>
+    (selectedSession?.id === meta.sessionId
+      ? selectedSession
+      : sessions.find((s) => s.id === meta.sessionId)) ?? {
+      id: meta.sessionId,
+      name: meta.sessionName,
+      status: "stopped",
+      started_at: "",
+      base_url: meta.baseUrl,
+      filters: { exclude_static: true },
+    };
+
+  const getConvertedOwnerNameEntry = () => {
+    const ownerKey =
+      convertedSourceMetaRef.current?.sessionId ||
+      selectedSessionRef.current?.id ||
+      "__default__";
+    return proxyScriptNamesBySessionRef.current[ownerKey];
+  };
+
+  const applyProxyNameToScript = (script: ScriptDefinition): ScriptDefinition => {
+    const ownerName = getConvertedOwnerNameEntry();
+    const draftName = ownerName?.draft ?? "";
+    const initialName = ownerName?.initial ?? "";
+    const fallbackName =
+      initialName ||
+      script.name ||
+      convertedSourceMetaRef.current?.sessionName ||
+      selectedSessionRef.current?.name ||
+      "Recorded Script";
+    return (
+      applyRecordingBaseScriptName(
+        [script],
+        draftName,
+        initialName,
+        fallbackName,
+      )[0] ?? script
+    );
+  };
+
+  const studioDirtyLiveRef = useRef(false);
+  const requestDraftDirty = Boolean(
+    selectedRequest &&
+      (requestDraft.step_name !== (selectedRequest.step_name || "") ||
+        requestDraft.transaction_name !==
+          (selectedRequest.transaction_name || "") ||
+        requestDraft.note !== (selectedRequest.note || "") ||
+        requestDraft.think_time_ms !== (selectedRequest.think_time_ms || 0) ||
+        requestDraft.excluded !== Boolean(selectedRequest.excluded)),
+  );
+  const requestDraftDirtyRef = useRef(requestDraftDirty);
+  requestDraftDirtyRef.current = requestDraftDirty;
+  const selectedRequestRef = useRef(selectedRequest);
+  selectedRequestRef.current = selectedRequest;
+  const convertTaskValueRef = useRef(convertTask.value);
+  convertTaskValueRef.current = convertTask.value;
+  const salesforceTaskValueRef = useRef(salesforceTask.value);
+  salesforceTaskValueRef.current = salesforceTask.value;
+  const selectedSessionNameRef = useRef(selectedSession?.name);
+  selectedSessionNameRef.current = selectedSession?.name;
+
+  const getConvertedSecretSignature = () =>
+    buildSecretBindingSignature(
+      convertTaskValueRef.current?.secret_binding_requirements,
+      convertedPreparedSecretsRef.current,
+      convertedSecretDestStateRef.current,
+      convertedConfiguredSecretsSeqRef.current,
+    );
+  const getSalesforceSecretSignature = () =>
+    buildSecretBindingSignature(
+      salesforceTaskValueRef.current?.secret_binding_requirements,
+      salesforcePreparedSecretsRef.current,
+      salesforceSecretDestStateRef.current,
+      salesforceConfiguredSecretsSeqRef.current,
+    );
+  useEffect(() => {
+    if (
+      savedConvertedRecordRef.current &&
+      savedConvertedRecordRef.current.secretSignature === null
+    ) {
+      savedConvertedRecordRef.current.secretSignature =
+        getConvertedSecretSignature();
+    }
+    if (
+      savedSalesforceRecordRef.current &&
+      savedSalesforceRecordRef.current.secretSignature === null
+    ) {
+      savedSalesforceRecordRef.current.secretSignature =
+        getSalesforceSecretSignature();
+    }
+  });
+
+  const resetSelectedRequestDraft = useCallback(() => {
+    const currentReq = selectedRequestRef.current;
+    if (currentReq) {
+      setRequestDraft({
+        step_name: currentReq.step_name || "",
+        transaction_name: currentReq.transaction_name || "",
+        note: currentReq.note || "",
+        think_time_ms: currentReq.think_time_ms || 0,
+        excluded: Boolean(currentReq.excluded),
+      });
+    }
+    requestDraftDirtyRef.current = false;
+  }, [setRequestDraft]);
+
+  const isSalesforceDraftStillDirty = () => {
+    const currentSalesforce = salesforceTaskValueRef.current;
+    if (!currentSalesforce) return false;
+    const currentCredSave = credentialPreservingImportDraftRequiresSave(
+      currentSalesforce,
+      currentSalesforce.script || currentSalesforce.scripts?.[0],
+      currentSalesforce.secret_binding_requirements,
+    );
+    const currentSavedCred = Boolean(
+      savedSalesforceRecordRef.current &&
+        savedSalesforceRecordRef.current.generation ===
+          salesforceReviewGenerationRef.current &&
+        currentCredSave,
+    );
+    const currentPostSaveSecretEdited = Boolean(
+      !currentSavedCred &&
+        savedSalesforceRecordRef.current &&
+        savedSalesforceRecordRef.current.generation ===
+          salesforceReviewGenerationRef.current &&
+        savedSalesforceRecordRef.current.secretSignature !== null &&
+        savedSalesforceRecordRef.current.secretSignature !==
+          getSalesforceSecretSignature(),
+    );
+    return (
+      savedSalesforceGenerationRef.current !==
+        salesforceReviewGenerationRef.current || currentPostSaveSecretEdited
+    );
+  };
+
+  const isConvertedDraftStillDirty = () => {
+    const currentConverted = convertTaskValueRef.current;
+    if (!currentConverted || recorderImportStoredScript(currentConverted)) {
+      return false;
+    }
+    const reviewScript = recorderImportReviewScript(currentConverted);
+    const currentCredSave = credentialPreservingImportDraftRequiresSave(
+      currentConverted,
+      reviewScript,
+      currentConverted.secret_binding_requirements,
+    );
+    const currentSavedCred = Boolean(
+      savedConvertedRecordRef.current &&
+        savedConvertedRecordRef.current.generation ===
+          convertedReviewGenerationRef.current &&
+        currentCredSave,
+    );
+    const currentPostSaveSecretEdited = Boolean(
+      !currentSavedCred &&
+        savedConvertedRecordRef.current &&
+        savedConvertedRecordRef.current.generation ===
+          convertedReviewGenerationRef.current &&
+        savedConvertedRecordRef.current.secretSignature !== null &&
+        savedConvertedRecordRef.current.secretSignature !==
+          getConvertedSecretSignature(),
+    );
+    const ownerName = getConvertedOwnerNameEntry();
+    const currentEffectiveName =
+      ownerName?.draft?.trim() ||
+      ownerName?.initial ||
+      reviewScript?.name ||
+      convertedSourceMetaRef.current?.sessionName ||
+      selectedSessionNameRef.current ||
+      "Recorded Script";
+    return (
+      savedConvertedGenerationRef.current !==
+        convertedReviewGenerationRef.current ||
+      (!currentSavedCred &&
+        savedProxyScriptNameRef.current !== currentEffectiveName) ||
+      currentPostSaveSecretEdited
+    );
+  };
+
   const handleEditConvertedScript = async () => {
-    if (convertedCredentialActionInProgress) return;
+    if (
+      hasConvertedPendingLock() ||
+      convertedCredentialActionInFlightRef.current !== null ||
+      convertedCredentialActionInProgress ||
+      convertResultStale
+    ) {
+      return;
+    }
+    const actionToken = ++convertedCredentialActionTokenRef.current;
+    convertedCredentialActionInFlightRef.current = actionToken;
     setConvertedCredentialActionInProgress(true);
+    const sourceGeneration = convertedReviewGenerationRef.current;
+    const sourceRecorderScope = refreshScopeRef.current;
+    const sourceMeta = convertedSourceMeta;
+    const startDiscardEpoch = discardEpochRef.current;
+    const requestIsCurrent = () =>
+      studioActiveRef.current &&
+      discardEpochRef.current === startDiscardEpoch &&
+      convertedReviewGenerationRef.current === sourceGeneration &&
+      refreshScopeRef.current === sourceRecorderScope &&
+      (sourceMeta === null ||
+        (sessionRevisionsRef.current[sourceMeta.sessionId] ?? 0) ===
+          sourceMeta.revision);
     try {
       const result = convertTask.value;
-      // A conversion that is already a stored script opens as that script; as
-      // a draft, saving it would make a second copy.
-      if (recorderImportStoredScript(result)) {
+      const storedFromResult = recorderImportStoredScript(result);
+      const reviewedScript = buildReviewedScript();
+      const requiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+        result,
+        reviewedScript,
+        result?.secret_binding_requirements,
+      );
+      const ownerName = getConvertedOwnerNameEntry();
+      const currentEffectiveName = reviewedScript
+        ? applyProxyNameToScript(reviewedScript).name
+        : ownerName?.draft?.trim() ||
+          ownerName?.initial ||
+          convertedSourceMetaRef.current?.sessionName ||
+          selectedSessionNameRef.current ||
+          "Recorded Script";
+      const reusableSavedRecord =
+        savedConvertedRecordRef.current &&
+        savedConvertedRecordRef.current.generation === sourceGeneration &&
+        (requiresCredentialSave ||
+          savedConvertedRecordRef.current.name === currentEffectiveName) &&
+        (requiresCredentialSave ||
+          savedConvertedRecordRef.current.secretSignature === null ||
+          savedConvertedRecordRef.current.secretSignature ===
+            getConvertedSecretSignature())
+          ? savedConvertedRecordRef.current
+          : null;
+
+      // A conversion that is already stored (or already saved during an earlier
+      // stay-in-review save of this exact draft) opens as that stored script
+      // without re-POSTing a consumed attestation or duplicating it.
+      if (storedFromResult && (result?.secret_binding_requirements?.length || 0) === 0) {
+        let confirmedDiscardRequestDraft = false;
+        if (requestDraftDirtyRef.current) {
+          if (
+            typeof window !== "undefined" &&
+            !(await confirmAction(
+              "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+              {
+                title: "Discard unsaved request edits?",
+                confirmLabel: "Discard & open editor",
+                destructive: true,
+              },
+            ))
+          ) {
+            return;
+          }
+          confirmedDiscardRequestDraft = true;
+        }
+        if (!requestIsCurrent()) return;
+        const persistedStored = reviewedScript
+          ? withFallbackPersistedScript(
+              storedFromResult,
+              applyProxyNameToScript(reviewedScript),
+            )
+          : storedFromResult;
+        const otherStillDirty =
+          isSalesforceDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isSalesforceDraftStillDirty() || requestDraftDirtyRef.current;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onImported?.({ scripts: [persistedStored] });
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+        return;
+      }
+      if (storedFromResult) {
         await handleSaveConvertedScript();
         return;
       }
-      const reviewedScript = buildReviewedScript();
-      if (
-        credentialPreservingImportDraftRequiresSave(
-          result,
-          reviewedScript,
-          result?.secret_binding_requirements,
-        )
-      ) {
+
+      if (reusableSavedRecord && (Boolean(onImported) || requiresCredentialSave)) {
+        if (!onImported) {
+          showFeedback(
+            "Save this credential-preserving import before opening it in the Visual Editor.",
+            "error",
+          );
+          return;
+        }
+        let confirmedDiscardRequestDraft = false;
+        if (requestDraftDirtyRef.current) {
+          if (
+            typeof window !== "undefined" &&
+            !(await confirmAction(
+              "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+              {
+                title: "Discard unsaved request edits?",
+                confirmLabel: "Discard & open editor",
+                destructive: true,
+              },
+            ))
+          ) {
+            return;
+          }
+          confirmedDiscardRequestDraft = true;
+        }
+        if (!requestIsCurrent()) return;
+        const savedToOpen = reusableSavedRecord.script;
+        const otherStillDirty =
+          isSalesforceDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isSalesforceDraftStillDirty() || requestDraftDirtyRef.current;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onImported({ scripts: [savedToOpen] });
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+        return;
+      }
+
+      if (requiresCredentialSave) {
         if (!onImported) {
           showFeedback(
             "Save this credential-preserving import before opening it in the Visual Editor.",
@@ -2348,51 +4053,285 @@ export default function RecordingStudio({
         await handleSaveConvertedScript();
         return;
       }
-      const script = await prepareConvertedScript();
-      if (script) onEdit?.(script);
+
+      let confirmedDiscardRequestDraft = false;
+      if (requestDraftDirtyRef.current) {
+        if (
+          typeof window !== "undefined" &&
+          !(await confirmAction(
+            "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+            {
+              title: "Discard unsaved request edits?",
+              confirmLabel: "Discard & open editor",
+              destructive: true,
+            },
+          ))
+        ) {
+          return;
+        }
+        confirmedDiscardRequestDraft = true;
+      }
+      if (!requestIsCurrent()) return;
+      const prepared = await prepareConvertedScript(startDiscardEpoch);
+      if (prepared && requestIsCurrent()) {
+        const named = applyProxyNameToScript(prepared);
+        const convertedScriptCount = result?.scripts?.length
+          ? result.scripts.length
+          : 1;
+        const hasCompanionConvertedScripts = convertedScriptCount > 1;
+        const otherStillDirty =
+          isSalesforceDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isSalesforceDraftStillDirty() ||
+              requestDraftDirtyRef.current ||
+              hasCompanionConvertedScripts;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!hasCompanionConvertedScripts) {
+              setHandedOffLane("converted");
+            }
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onEdit?.(named);
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+      }
+    } catch (error: unknown) {
+      if (requestIsCurrent()) {
+        showFeedback(
+          error instanceof Error && error.message
+            ? error.message
+            : "Failed to prepare the script for the Visual Editor.",
+          "error",
+        );
+      }
     } finally {
-      setConvertedCredentialActionInProgress(false);
+      if (convertedCredentialActionTokenRef.current === actionToken) {
+        convertedCredentialActionInFlightRef.current = null;
+        if (studioActiveRef.current) {
+          setConvertedCredentialActionInProgress(false);
+        }
+      }
     }
   };
 
-  const handleSaveConvertedScript = async () => {
-    if (convertedSaveInFlightRef.current) return;
-    convertedSaveInFlightRef.current = true;
-    setConvertedSaveInProgress(true);
+  const handleSaveConvertedScript = async (options?: {
+    skipUnappliedPrompt?: boolean;
+  }) => {
+    if (
+      convertedSaveInFlightRef.current ||
+      hasConvertedPendingLock() ||
+      convertResultStale
+    ) {
+      return;
+    }
     const sourceGeneration = convertedReviewGenerationRef.current;
     const sourceRecorderScope = refreshScopeRef.current;
     const sourceProjectId = sourceRecorderScope.projectId;
+    const sourceMeta = convertedSourceMeta;
     const sourceRecordingSessionId =
       convertedSourceRecordingSessionIDRef.current || undefined;
+    const startDiscardEpoch = discardEpochRef.current;
     const requestIsCurrent = () =>
       studioActiveRef.current &&
+      discardEpochRef.current === startDiscardEpoch &&
       convertedReviewGenerationRef.current === sourceGeneration &&
-      refreshScopeRef.current === sourceRecorderScope;
+      refreshScopeRef.current === sourceRecorderScope &&
+      (sourceMeta === null ||
+        (sessionRevisionsRef.current[sourceMeta.sessionId] ?? 0) ===
+          sourceMeta.revision);
+
+    const currentResult = convertTask.value;
+    const currentReviewedScript = buildReviewedScript();
+    const requiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+      currentResult,
+      currentReviewedScript,
+      currentResult?.secret_binding_requirements,
+    );
+    const hasSavedCredConvertedNow = Boolean(
+      savedConvertedRecordRef.current &&
+        savedConvertedRecordRef.current.generation === sourceGeneration &&
+        requiresCredentialSave,
+    );
+    const candidateNamedConverted = currentReviewedScript
+      ? applyProxyNameToScript(currentReviewedScript)
+      : null;
+    const candidateConvertedFolderId =
+      candidateNamedConverted?.folder_id ?? folderId ?? null;
+    const retainedConvertedBeforePrepare = convertedBatchSaveOperationRef.current;
+    const matchingUncertainConverted =
+      retainedConvertedBeforePrepare &&
+      retainedConvertedBeforePrepare.uncertain &&
+      retainedConvertedBeforePrepare.generation === sourceGeneration &&
+      retainedConvertedBeforePrepare.projectId === sourceProjectId &&
+      retainedConvertedBeforePrepare.folderId === candidateConvertedFolderId &&
+      retainedConvertedBeforePrepare.recordingSessionId ===
+        sourceRecordingSessionId &&
+      retainedConvertedBeforePrepare.secretSignature ===
+        getConvertedSecretSignature() &&
+      candidateNamedConverted &&
+      retainedConvertedBeforePrepare.scriptName ===
+        candidateNamedConverted.name &&
+      retainedConvertedBeforePrepare.scripts?.length === 1
+        ? retainedConvertedBeforePrepare
+        : null;
+    const convertedIsExpired = Boolean(
+      !recorderImportStoredScript(currentResult) &&
+        importDraftExpiryStatus(currentResult?.import_draft_expires_at)?.expired,
+    );
+    const paramHandle = convertedParamReviewRef.current;
+    if (
+      !options?.skipUnappliedPrompt &&
+      !hasSavedCredConvertedNow &&
+      !(matchingUncertainConverted && convertedIsExpired) &&
+      paramHandle &&
+      paramHandle.userModified &&
+      paramHandle.unappliedCount > 0
+    ) {
+      setUnappliedParamPrompt({
+        target: "converted",
+        count: paramHandle.unappliedCount,
+        applying: false,
+        error: null,
+      });
+      return;
+    }
+
+    const ownerName = getConvertedOwnerNameEntry();
+    const currentEffectiveName = candidateNamedConverted
+      ? candidateNamedConverted.name
+      : ownerName?.draft?.trim() ||
+        ownerName?.initial ||
+        convertedSourceMetaRef.current?.sessionName ||
+        selectedSessionNameRef.current ||
+        "Recorded Script";
+    const reusableSavedRecord =
+      savedConvertedRecordRef.current &&
+      savedConvertedRecordRef.current.generation === sourceGeneration &&
+      (requiresCredentialSave ||
+        savedConvertedRecordRef.current.name === currentEffectiveName) &&
+      (requiresCredentialSave ||
+        savedConvertedRecordRef.current.secretSignature === null ||
+        savedConvertedRecordRef.current.secretSignature ===
+          getConvertedSecretSignature())
+        ? savedConvertedRecordRef.current
+        : null;
+    if (reusableSavedRecord) {
+      const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+      const stillDirty =
+        isSalesforceDraftStillDirty() || hasUnsavedRequestDraft;
+      studioDirtyLiveRef.current = stillDirty;
+      if (!stillDirty) {
+        navigationGuardRunner.markClean("RecordingStudio");
+      }
+      const keepInReview =
+        !requestIsCurrent() ||
+        stillDirty ||
+        navigationGuardRunner.hasDirtyGuard();
+      onImported?.({
+        scripts: [reusableSavedRecord.script],
+        ...(keepInReview ? { stayInImportReview: true } : {}),
+      });
+      if (requestIsCurrent()) {
+        showFeedback(
+          `Script "${reusableSavedRecord.script.name}" is already in the script library${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
+        );
+      }
+      return;
+    }
+
+    if (!matchingUncertainConverted && convertedIsExpired) {
+      showFeedback(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+        "error",
+      );
+      return;
+    }
+
+    const saveToken = {};
+    convertedSaveInFlightRef.current = saveToken;
+    setConvertedSaveInProgress(true);
     try {
-      const hasSecretRequirements =
-        (convertTask.value?.secret_binding_requirements?.length || 0) > 0;
-      const script = await prepareConvertedScript();
-      if (!requestIsCurrent()) return;
-      if (!script) {
-        if (hasSecretRequirements) return;
-        const stored = recorderImportStoredScript(convertTask.value);
+      const allowExpiredRetry = matchingUncertainConverted !== null;
+      let script: ScriptDefinition;
+      let currentSecretSignature: string;
+      if (matchingUncertainConverted?.scripts?.[0]) {
+        script = matchingUncertainConverted.scripts[0];
+        currentSecretSignature = matchingUncertainConverted.secretSignature;
+      } else {
+        const hasSecretRequirements =
+          (convertTaskValueRef.current?.secret_binding_requirements?.length || 0) > 0;
+        const preparedScript = await prepareConvertedScript(
+          startDiscardEpoch,
+          allowExpiredRetry,
+        );
+        if (!requestIsCurrent()) return;
+        if (!preparedScript) {
+          if (hasSecretRequirements) return;
+          const stored = recorderImportStoredScript(convertTaskValueRef.current);
+          if (stored) {
+            const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+            const stillDirty =
+              isSalesforceDraftStillDirty() || hasUnsavedRequestDraft;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            const keepInReview =
+              !requestIsCurrent() ||
+              stillDirty ||
+              navigationGuardRunner.hasDirtyGuard();
+            onImported?.({
+              scripts: [stored],
+              ...(keepInReview ? { stayInImportReview: true } : {}),
+            });
+            showFeedback(
+              `Script "${stored.name}" is already in the script library${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
+            );
+          }
+          return;
+        }
+        script = applyProxyNameToScript(preparedScript);
+        const stored = recorderImportStoredScript(convertTaskValueRef.current);
         if (stored) {
-          onImported?.({ scripts: [stored] });
+          const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+          const stillDirty =
+            isSalesforceDraftStillDirty() || hasUnsavedRequestDraft;
+          studioDirtyLiveRef.current = stillDirty;
+          if (!stillDirty) {
+            navigationGuardRunner.markClean("RecordingStudio");
+          }
+          const keepInReview =
+            !requestIsCurrent() ||
+            stillDirty ||
+            navigationGuardRunner.hasDirtyGuard();
+          onImported?.({
+            scripts: [withFallbackPersistedScript(stored, script)],
+            ...(keepInReview ? { stayInImportReview: true } : {}),
+          });
           showFeedback(
-            `Script "${stored.name}" is already in the script library`,
+            `Script "${stored.name}" is already in the script library${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
+          );
+          return;
+        }
+        if (
+          !allowExpiredRetry &&
+          importDraftExpiryStatus(
+            convertTaskValueRef.current?.import_draft_expires_at,
+          )?.expired
+        ) {
+          throw new Error(
+            "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
           );
         }
-        return;
-      }
-      const stored = recorderImportStoredScript(convertTask.value);
-      if (stored) {
-        onImported?.({
-          scripts: [withFallbackPersistedScript(stored, script)],
-        });
-        showFeedback(
-          `Script "${stored.name}" is already in the script library`,
-        );
-        return;
+        currentSecretSignature = getConvertedSecretSignature();
       }
       if (!sourceRecordingSessionId) {
         throw new Error(
@@ -2401,58 +4340,126 @@ export default function RecordingStudio({
       }
       const destinationFolderId = script.folder_id ?? folderId ?? null;
       const retained = convertedBatchSaveOperationRef.current;
-      const operationId = retained &&
-        retained.generation === sourceGeneration &&
-        retained.projectId === sourceProjectId &&
-        retained.folderId === destinationFolderId &&
-        retained.recordingSessionId === sourceRecordingSessionId
-        ? retained.operationId
-        : `recording-proxy-import-${createReplaySessionId()}`;
-      convertedBatchSaveOperationRef.current = {
+      const reuseRetained = Boolean(
+        retained &&
+          retained.generation === sourceGeneration &&
+          retained.projectId === sourceProjectId &&
+          retained.folderId === destinationFolderId &&
+          retained.recordingSessionId === sourceRecordingSessionId &&
+          retained.secretSignature === currentSecretSignature &&
+          retained.scriptName === script.name,
+      );
+      const operationId =
+        reuseRetained && retained
+          ? retained.operationId
+          : `recording-proxy-import-${createReplaySessionId()}`;
+      const operation = {
         generation: sourceGeneration,
         projectId: sourceProjectId,
         folderId: destinationFolderId,
         recordingSessionId: sourceRecordingSessionId,
+        secretSignature: currentSecretSignature,
+        scriptName: script.name,
         operationId,
-      };
-      const response = await api.commitGenericImportBatch({
+        uncertain: reuseRetained && retained ? retained.uncertain : false,
         scripts: [script],
-        folder_id: destinationFolderId,
-        operation_id: operationId,
-        source_profile: "recorder",
-        source_recording_session_ids: [sourceRecordingSessionId],
-      });
+      };
+      convertedBatchSaveOperationRef.current = operation;
+      let response: Awaited<ReturnType<typeof api.commitGenericImportBatch>>;
+      try {
+        response = await api.commitGenericImportBatch({
+          scripts: [script],
+          folder_id: destinationFolderId,
+          operation_id: operationId,
+          source_profile: "recorder",
+          source_recording_session_ids: [sourceRecordingSessionId],
+        });
+      } catch (error) {
+        if (!requestIsCurrent()) {
+          throw error;
+        }
+        if (isDraftAttestationRejectedError(error)) {
+          if (convertedBatchSaveOperationRef.current === operation) {
+            convertedBatchSaveOperationRef.current = null;
+          }
+          if (studioActiveRef.current) setPendingProxyBatchSave(false);
+          throw new Error(
+            "The controller rejected this expired or invalid draft. Run conversion again before saving.",
+          );
+        }
+        if (!operation.uncertain && isPreClaimValidationError(error)) {
+          if (convertedBatchSaveOperationRef.current === operation) {
+            convertedBatchSaveOperationRef.current = null;
+          }
+          if (studioActiveRef.current) setPendingProxyBatchSave(false);
+          throw error;
+        }
+        operation.uncertain = true;
+        if (studioActiveRef.current) setPendingProxyBatchSave(true);
+        throw error;
+      }
       if (response.count !== 1 || response.scripts.length !== 1) {
+        if (requestIsCurrent()) {
+          operation.uncertain = true;
+          if (studioActiveRef.current) setPendingProxyBatchSave(true);
+        }
         throw new Error(
           "The atomic recording import save did not return the stored script. Retry the same save to reconcile its result.",
         );
       }
-      if (convertedBatchSaveOperationRef.current?.operationId === operationId) {
+      if (convertedBatchSaveOperationRef.current === operation) {
         convertedBatchSaveOperationRef.current = null;
+      }
+      if (studioActiveRef.current && requestIsCurrent()) {
+        setPendingProxyBatchSave(false);
       }
       const savedScript = response.scripts[0];
       const persistedScript = withFallbackPersistedScript(savedScript, script);
+      const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+      let stillDirty = false;
+      if (requestIsCurrent()) {
+        updateSavedConvertedGeneration(sourceGeneration);
+        updateSavedProxyScriptName(script.name);
+        updateSavedConvertedRecord({
+          generation: sourceGeneration,
+          name: script.name,
+          secretSignature: null,
+          script: persistedScript,
+        });
+        stillDirty =
+          isSalesforceDraftStillDirty() || hasUnsavedRequestDraft;
+        studioDirtyLiveRef.current = stillDirty;
+        if (!stillDirty) {
+          navigationGuardRunner.markClean("RecordingStudio");
+        }
+      }
+      const keepInReview =
+        !requestIsCurrent() ||
+        stillDirty ||
+        navigationGuardRunner.hasDirtyGuard();
       onImported?.({
         scripts: [persistedScript],
         ...(response.warnings?.length ? { warnings: response.warnings } : {}),
-        ...(!requestIsCurrent() ? { stayInImportReview: true } : {}),
+        ...(keepInReview ? { stayInImportReview: true } : {}),
       });
       if (!requestIsCurrent()) return;
       showFeedback(
-        `Script "${script.name}" created with ${convertTask.value?.correlations?.length || 0} correlations detected${importWarningsText(response.warnings)}`,
+        `Script "${script.name}" created with ${convertTask.value?.correlations?.length || 0} correlations detected${importWarningsText(response.warnings)}${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
       );
     } catch (e: any) {
       if (requestIsCurrent()) showFeedback(e.message, "error");
     } finally {
-      convertedSaveInFlightRef.current = false;
-      if (studioActiveRef.current) setConvertedSaveInProgress(false);
+      if (convertedSaveInFlightRef.current === saveToken) {
+        convertedSaveInFlightRef.current = null;
+        if (studioActiveRef.current) setConvertedSaveInProgress(false);
+      }
     }
   };
 
   const handleApplySalesforceSecretBindings = async (
     bindings: SecretBindingSelection[],
   ) => {
-    const result = salesforceTask.value;
+    const result = salesforceTaskValueRef.current;
     const script = result?.script || result?.scripts?.[0];
     if (!result || !script) return;
     const sourceGeneration = salesforceReviewGenerationRef.current;
@@ -2467,22 +4474,36 @@ export default function RecordingStudio({
       );
     }
     salesforcePreparedScriptRef.current = resolved.script;
-    salesforceTask.setValue({
+    updateSavedSalesforceRecord(null);
+    updateSavedSalesforceGeneration(null);
+    const nextScripts = result.scripts?.length
+      ? result.scripts.map((entry, index) =>
+          index === 0 ? resolved.script : entry,
+        )
+      : [resolved.script];
+    const nextSalesforce = {
       ...result,
       script: resolved.script,
-      scripts: result.scripts?.length
-        ? result.scripts.map((entry, index) =>
-            index === 0 ? resolved.script : entry,
-          )
-        : [resolved.script],
+      scripts: nextScripts,
       secret_binding_requirements: resolved.secret_binding_requirements,
-      import_draft_expires_at: resolved.import_draft_expires_at,
-    });
+      ...updatedSingleScriptDraftExpiry(
+        script,
+        resolved.script,
+        resolved.import_draft_expires_at,
+        nextScripts.length,
+      ),
+    };
+    salesforceTaskValueRef.current = nextSalesforce;
+    salesforceTask.setValue(nextSalesforce);
   };
 
   const handleSalesforceProjectSecretsConfigured = useCallback(
     (names: readonly string[]) => {
       if (names.length > 0) {
+        salesforceConfiguredSecretsSeqRef.current += 1;
+        setSalesforceConfiguredSecretsSeq(
+          salesforceConfiguredSecretsSeqRef.current,
+        );
         setSalesforceConfiguredCredentialReviewIdentity(
           salesforceCredentialReviewIdentity,
         );
@@ -2497,69 +4518,176 @@ export default function RecordingStudio({
     _selectedIds: string[],
     importDraftExpiresAt?: string,
   ) => {
-    const result = salesforceTask.value;
+    const result = salesforceTaskValueRef.current;
     if (!result) return;
+    const previousScript = result.script || result.scripts?.[0];
     advanceSalesforceReviewGeneration();
     salesforcePreparedScriptRef.current = null;
-    salesforceTask.setValue({
+    const nextScripts = result.scripts?.length
+      ? result.scripts.map((entry, index) =>
+          index === 0 ? parameterizedScript : entry,
+        )
+      : [parameterizedScript];
+    const nextSalesforce = {
       ...result,
       script: parameterizedScript,
-      scripts: result.scripts?.length
-        ? result.scripts.map((entry, index) =>
-            index === 0 ? parameterizedScript : entry,
-          )
-        : [parameterizedScript],
-      ...((result.scripts?.length ?? 1) <= 1
-        ? { import_draft_expires_at: importDraftExpiresAt }
-        : {}),
-    });
+      scripts: nextScripts,
+      ...updatedSingleScriptDraftExpiry(
+        previousScript,
+        parameterizedScript,
+        importDraftExpiresAt,
+        nextScripts.length,
+      ),
+    };
+    salesforceTaskValueRef.current = nextSalesforce;
+    salesforceTask.setValue(nextSalesforce);
   };
 
-  const prepareSalesforceScript =
-    async (): Promise<ScriptDefinition | null> => {
-      const result = salesforceTask.value;
-      const script = result?.script || result?.scripts?.[0];
-      if (!script) return null;
-      if ((result?.secret_binding_requirements?.length || 0) === 0)
-        return script;
-      const selectedBindingCount =
-        salesforcePreparedSecrets?.selectedBindingCount ??
-        result?.secret_binding_requirements?.filter(
-          requirementNeedsSecretBinding,
-        ).length ??
-        0;
-      const sourceGeneration = salesforceReviewGenerationRef.current;
-      const sourceRecorderScope = refreshScopeRef.current;
-      salesforcePreparedScriptRef.current = null;
-      const committed = await salesforceCredentialReviewRef.current?.commit();
-      if (
-        committed &&
-        selectedBindingCount === 0 &&
-        salesforceReviewGenerationRef.current === sourceGeneration &&
-        refreshScopeRef.current === sourceRecorderScope
-      ) {
-        return script;
-      }
-      return committed &&
-        salesforceReviewGenerationRef.current === sourceGeneration &&
-        refreshScopeRef.current === sourceRecorderScope
-        ? salesforcePreparedScriptRef.current
-        : null;
-    };
+  const prepareSalesforceScript = async (
+    startDiscardEpoch = discardEpochRef.current,
+    allowExpiredRetry = false,
+  ): Promise<ScriptDefinition | null> => {
+    const result = salesforceTaskValueRef.current;
+    const script = result?.script || result?.scripts?.[0];
+    if (!script) return null;
+    if (
+      !allowExpiredRetry &&
+      importDraftExpiryStatus(result?.import_draft_expires_at)?.expired
+    ) {
+      throw new Error(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+      );
+    }
+    const requirements = result?.secret_binding_requirements || [];
+    if (requirements.length === 0) return script;
+    const fallbackSelectedCount = requirements.filter(
+      requirementNeedsSecretBinding,
+    ).length;
+    const selectedBindingCount = activeSelectedSecretBindingCount(
+      requirements,
+      salesforcePreparedSecretsRef.current,
+      salesforceSecretDestStateRef.current,
+      fallbackSelectedCount,
+    );
+    if (allowExpiredRetry && selectedBindingCount === 0) {
+      return script;
+    }
+    if (importDraftExpiryStatus(result?.import_draft_expires_at)?.expired) {
+      throw new Error(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+      );
+    }
+    const sourceGeneration = salesforceReviewGenerationRef.current;
+    const sourceRecorderScope = refreshScopeRef.current;
+    salesforcePreparedScriptRef.current = null;
+    const committed = await salesforceCredentialReviewRef.current?.commit();
+    if (
+      committed &&
+      selectedBindingCount === 0 &&
+      discardEpochRef.current === startDiscardEpoch &&
+      salesforceReviewGenerationRef.current === sourceGeneration &&
+      refreshScopeRef.current === sourceRecorderScope
+    ) {
+      return script;
+    }
+    return committed &&
+      discardEpochRef.current === startDiscardEpoch &&
+      salesforceReviewGenerationRef.current === sourceGeneration &&
+      refreshScopeRef.current === sourceRecorderScope
+      ? salesforcePreparedScriptRef.current
+      : null;
+  };
 
   const handleEditSalesforceScript = async () => {
-    if (salesforceCredentialActionInProgress) return;
+    if (
+      hasSalesforcePendingLock() ||
+      salesforceCredentialActionInFlightRef.current !== null ||
+      salesforceCredentialActionInProgress ||
+      salesforceResultStale
+    ) {
+      return;
+    }
+    const actionToken = ++salesforceCredentialActionTokenRef.current;
+    salesforceCredentialActionInFlightRef.current = actionToken;
     setSalesforceCredentialActionInProgress(true);
+    const sourceGeneration = salesforceReviewGenerationRef.current;
+    const sourceRecorderScope = refreshScopeRef.current;
+    const sourceMeta = salesforceSourceMeta;
+    const startDiscardEpoch = discardEpochRef.current;
+    const requestIsCurrent = () =>
+      studioActiveRef.current &&
+      discardEpochRef.current === startDiscardEpoch &&
+      salesforceReviewGenerationRef.current === sourceGeneration &&
+      refreshScopeRef.current === sourceRecorderScope &&
+      (sourceMeta === null ||
+        (sessionRevisionsRef.current[sourceMeta.sessionId] ?? 0) ===
+          sourceMeta.revision);
     try {
       const result = salesforceTask.value;
       const reviewedScript = result?.script || result?.scripts?.[0];
-      if (
-        credentialPreservingImportDraftRequiresSave(
-          result,
-          reviewedScript,
-          result?.secret_binding_requirements,
-        )
-      ) {
+      const requiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+        result,
+        reviewedScript,
+        result?.secret_binding_requirements,
+      );
+      const reusableSalesforceRecord =
+        savedSalesforceRecordRef.current &&
+        savedSalesforceRecordRef.current.generation === sourceGeneration &&
+        (requiresCredentialSave ||
+          savedSalesforceRecordRef.current.secretSignature === null ||
+          savedSalesforceRecordRef.current.secretSignature ===
+            getSalesforceSecretSignature())
+          ? savedSalesforceRecordRef.current
+          : null;
+      if (reusableSalesforceRecord && (Boolean(onImported) || requiresCredentialSave)) {
+        if (!onImported) {
+          showFeedback(
+            "Save this credential-preserving import before opening it in the Visual Editor.",
+            "error",
+          );
+          return;
+        }
+        let confirmedDiscardRequestDraft = false;
+        if (requestDraftDirtyRef.current) {
+          if (
+            typeof window !== "undefined" &&
+            !(await confirmAction(
+              "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+              {
+                title: "Discard unsaved request edits?",
+                confirmLabel: "Discard & open editor",
+                destructive: true,
+              },
+            ))
+          ) {
+            return;
+          }
+          confirmedDiscardRequestDraft = true;
+        }
+        if (!requestIsCurrent()) return;
+        const savedToOpen = reusableSalesforceRecord.script;
+        const otherStillDirty =
+          isConvertedDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isConvertedDraftStillDirty() || requestDraftDirtyRef.current;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onImported({ scripts: [savedToOpen] });
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+        return;
+      }
+
+      if (requiresCredentialSave) {
         if (!onImported) {
           showFeedback(
             "Save this credential-preserving import before opening it in the Visual Editor.",
@@ -2570,74 +4698,413 @@ export default function RecordingStudio({
         await handleSaveSalesforceScript();
         return;
       }
-      const script = await prepareSalesforceScript();
-      if (script) onEdit?.(script);
+      let confirmedDiscardRequestDraft = false;
+      if (requestDraftDirtyRef.current) {
+        if (
+          typeof window !== "undefined" &&
+          !(await confirmAction(
+            "Unsaved edits to the selected request have not been applied. Discard those request edits and open the current draft in Visual Editor?",
+            {
+              title: "Discard unsaved request edits?",
+              confirmLabel: "Discard & open editor",
+              destructive: true,
+            },
+          ))
+        ) {
+          return;
+        }
+        confirmedDiscardRequestDraft = true;
+      }
+      if (!requestIsCurrent()) return;
+      const script = await prepareSalesforceScript(startDiscardEpoch);
+      if (script && requestIsCurrent()) {
+        const salesforceScriptCount = result?.scripts?.length
+          ? result.scripts.length
+          : 1;
+        const hasCompanionSalesforceScripts = salesforceScriptCount > 1;
+        const otherStillDirty =
+          isConvertedDraftStillDirty() ||
+          (!confirmedDiscardRequestDraft && requestDraftDirtyRef.current);
+        navigationGuardRunner.runGuarded(
+          () => {
+            if (confirmedDiscardRequestDraft) {
+              resetSelectedRequestDraft();
+            }
+            const stillDirty =
+              isConvertedDraftStillDirty() ||
+              requestDraftDirtyRef.current ||
+              hasCompanionSalesforceScripts;
+            studioDirtyLiveRef.current = stillDirty;
+            if (!hasCompanionSalesforceScripts) {
+              setHandedOffLane("salesforce");
+            }
+            if (!stillDirty) {
+              navigationGuardRunner.markClean("RecordingStudio");
+            }
+            onEdit?.(script);
+          },
+          otherStillDirty ? [] : ["RecordingStudio"],
+        );
+      }
+    } catch (error: unknown) {
+      if (requestIsCurrent()) {
+        showFeedback(
+          error instanceof Error && error.message
+            ? error.message
+            : "Failed to prepare the Salesforce draft for the Visual Editor.",
+          "error",
+        );
+      }
     } finally {
-      setSalesforceCredentialActionInProgress(false);
+      if (salesforceCredentialActionTokenRef.current === actionToken) {
+        salesforceCredentialActionInFlightRef.current = null;
+        if (studioActiveRef.current) {
+          setSalesforceCredentialActionInProgress(false);
+        }
+      }
     }
   };
 
-  const handleSaveSalesforceScript = async () => {
-    if (salesforceSaveInFlightRef.current) return;
-    salesforceSaveInFlightRef.current = true;
-    setSalesforceSaveInProgress(true);
+  const handleSaveSalesforceScript = async (options?: {
+    skipUnappliedPrompt?: boolean;
+  }) => {
+    if (
+      salesforceSaveInFlightRef.current ||
+      hasSalesforcePendingLock() ||
+      salesforceResultStale
+    ) {
+      return;
+    }
     const sourceGeneration = salesforceReviewGenerationRef.current;
     const sourceRecorderScope = refreshScopeRef.current;
     const sourceProjectId = sourceRecorderScope.projectId;
+    const sourceMeta = salesforceSourceMeta;
+    const startDiscardEpoch = discardEpochRef.current;
     const requestIsCurrent = () =>
       studioActiveRef.current &&
+      discardEpochRef.current === startDiscardEpoch &&
       salesforceReviewGenerationRef.current === sourceGeneration &&
-      refreshScopeRef.current === sourceRecorderScope;
+      refreshScopeRef.current === sourceRecorderScope &&
+      (sourceMeta === null ||
+        (sessionRevisionsRef.current[sourceMeta.sessionId] ?? 0) ===
+          sourceMeta.revision);
+
+    const currentSalesforceResult = salesforceTask.value;
+    const currentSalesforceScript =
+      currentSalesforceResult?.script || currentSalesforceResult?.scripts?.[0];
+    const requiresCredentialSave = credentialPreservingImportDraftRequiresSave(
+      currentSalesforceResult,
+      currentSalesforceScript,
+      currentSalesforceResult?.secret_binding_requirements,
+    );
+    const hasSavedCredSalesforceNow = Boolean(
+      savedSalesforceRecordRef.current &&
+        savedSalesforceRecordRef.current.generation === sourceGeneration &&
+        requiresCredentialSave,
+    );
+    const candidateSfFolderId =
+      currentSalesforceScript?.folder_id ?? folderId ?? null;
+    const retainedSfBeforePrepare = salesforceBatchSaveOperationRef.current;
+    const matchingUncertainSalesforce =
+      retainedSfBeforePrepare &&
+      retainedSfBeforePrepare.uncertain &&
+      retainedSfBeforePrepare.generation === sourceGeneration &&
+      retainedSfBeforePrepare.projectId === sourceProjectId &&
+      retainedSfBeforePrepare.folderId === candidateSfFolderId &&
+      retainedSfBeforePrepare.secretSignature ===
+        getSalesforceSecretSignature() &&
+      currentSalesforceScript &&
+      retainedSfBeforePrepare.scriptName === currentSalesforceScript.name &&
+      retainedSfBeforePrepare.scripts?.length === 1
+        ? retainedSfBeforePrepare
+        : null;
+    const salesforceIsExpired = Boolean(
+      importDraftExpiryStatus(currentSalesforceResult?.import_draft_expires_at)
+        ?.expired,
+    );
+    const paramHandle = salesforceParamReviewRef.current;
+    if (
+      !options?.skipUnappliedPrompt &&
+      !hasSavedCredSalesforceNow &&
+      !(matchingUncertainSalesforce && salesforceIsExpired) &&
+      paramHandle &&
+      paramHandle.userModified &&
+      paramHandle.unappliedCount > 0
+    ) {
+      setUnappliedParamPrompt({
+        target: "salesforce",
+        count: paramHandle.unappliedCount,
+        applying: false,
+        error: null,
+      });
+      return;
+    }
+
+    const reusableSalesforceRecord =
+      savedSalesforceRecordRef.current &&
+      savedSalesforceRecordRef.current.generation === sourceGeneration &&
+      (requiresCredentialSave ||
+        savedSalesforceRecordRef.current.secretSignature === null ||
+        savedSalesforceRecordRef.current.secretSignature ===
+          getSalesforceSecretSignature())
+        ? savedSalesforceRecordRef.current
+        : null;
+    if (reusableSalesforceRecord) {
+      const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+      const stillDirty =
+        isConvertedDraftStillDirty() || hasUnsavedRequestDraft;
+      studioDirtyLiveRef.current = stillDirty;
+      if (!stillDirty) {
+        navigationGuardRunner.markClean("RecordingStudio");
+      }
+      const keepInReview =
+        !requestIsCurrent() ||
+        stillDirty ||
+        navigationGuardRunner.hasDirtyGuard();
+      onImported?.({
+        scripts: [reusableSalesforceRecord.script],
+        ...(keepInReview ? { stayInImportReview: true } : {}),
+      });
+      if (requestIsCurrent()) {
+        showFeedback(
+          `Salesforce HTTP script "${reusableSalesforceRecord.script.name}" is already in the script library${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
+        );
+      }
+      return;
+    }
+
+    if (!matchingUncertainSalesforce && salesforceIsExpired) {
+      showFeedback(
+        "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+        "error",
+      );
+      return;
+    }
+
+    const saveToken = {};
+    salesforceSaveInFlightRef.current = saveToken;
+    setSalesforceSaveInProgress(true);
     try {
-      const script = await prepareSalesforceScript();
-      if (!script || !requestIsCurrent()) return;
+      const allowExpiredRetry = matchingUncertainSalesforce !== null;
+      let script: ScriptDefinition | null;
+      let currentSecretSignature: string;
+      if (matchingUncertainSalesforce?.scripts?.[0]) {
+        script = matchingUncertainSalesforce.scripts[0];
+        currentSecretSignature = matchingUncertainSalesforce.secretSignature;
+      } else {
+        script = await prepareSalesforceScript(
+          startDiscardEpoch,
+          allowExpiredRetry,
+        );
+        if (!script || !requestIsCurrent()) return;
+        if (
+          !allowExpiredRetry &&
+          importDraftExpiryStatus(
+            salesforceTaskValueRef.current?.import_draft_expires_at,
+          )?.expired
+        ) {
+          throw new Error(
+            "This credential-preserving import draft has expired. Re-run the import before saving or editing it.",
+          );
+        }
+        currentSecretSignature = getSalesforceSecretSignature();
+      }
       // The Salesforce-analyzed draft is not a verbatim conversion of the
       // recording, so it can never pass the server's provenance attestation —
       // save it without claiming the recording session as its source. The
       // stable batch receipt makes a lost successful response safe to retry.
       const destinationFolderId = script.folder_id ?? folderId ?? null;
       const retained = salesforceBatchSaveOperationRef.current;
-      const operationId = retained &&
-        retained.generation === sourceGeneration &&
-        retained.projectId === sourceProjectId &&
-        retained.folderId === destinationFolderId
-        ? retained.operationId
-        : `recording-salesforce-import-${createReplaySessionId()}`;
-      salesforceBatchSaveOperationRef.current = {
+      const reuseRetained = Boolean(
+        retained &&
+          retained.generation === sourceGeneration &&
+          retained.projectId === sourceProjectId &&
+          retained.folderId === destinationFolderId &&
+          retained.secretSignature === currentSecretSignature &&
+          retained.scriptName === script.name,
+      );
+      const operationId =
+        reuseRetained && retained
+          ? retained.operationId
+          : `recording-salesforce-import-${createReplaySessionId()}`;
+      const operation = {
         generation: sourceGeneration,
         projectId: sourceProjectId,
         folderId: destinationFolderId,
+        secretSignature: currentSecretSignature,
+        scriptName: script.name,
         operationId,
-      };
-      const response = await api.commitGenericImportBatch({
+        uncertain: reuseRetained && retained ? retained.uncertain : false,
         scripts: [script],
-        folder_id: destinationFolderId,
-        operation_id: operationId,
-        source_profile: "salesforce",
-      });
+      };
+      salesforceBatchSaveOperationRef.current = operation;
+      let response: Awaited<ReturnType<typeof api.commitGenericImportBatch>>;
+      try {
+        response = await api.commitGenericImportBatch({
+          scripts: [script],
+          folder_id: destinationFolderId,
+          operation_id: operationId,
+          source_profile: "salesforce",
+        });
+      } catch (error) {
+        if (!requestIsCurrent()) {
+          throw error;
+        }
+        if (isDraftAttestationRejectedError(error)) {
+          if (salesforceBatchSaveOperationRef.current === operation) {
+            salesforceBatchSaveOperationRef.current = null;
+          }
+          if (studioActiveRef.current) setPendingSalesforceBatchSave(false);
+          throw new Error(
+            "The controller rejected this expired or invalid draft. Run conversion again before saving.",
+          );
+        }
+        if (!operation.uncertain && isPreClaimValidationError(error)) {
+          if (salesforceBatchSaveOperationRef.current === operation) {
+            salesforceBatchSaveOperationRef.current = null;
+          }
+          if (studioActiveRef.current) setPendingSalesforceBatchSave(false);
+          throw error;
+        }
+        operation.uncertain = true;
+        if (studioActiveRef.current) setPendingSalesforceBatchSave(true);
+        throw error;
+      }
       if (response.count !== 1 || response.scripts.length !== 1) {
+        if (requestIsCurrent()) {
+          operation.uncertain = true;
+          if (studioActiveRef.current) setPendingSalesforceBatchSave(true);
+        }
         throw new Error(
           "The atomic Salesforce import save did not return the stored script. Retry the same save to reconcile its result.",
         );
       }
-      if (salesforceBatchSaveOperationRef.current?.operationId === operationId) {
+      if (salesforceBatchSaveOperationRef.current === operation) {
         salesforceBatchSaveOperationRef.current = null;
       }
+      if (studioActiveRef.current && requestIsCurrent()) {
+        setPendingSalesforceBatchSave(false);
+      }
       const savedScript = response.scripts[0];
+      const persistedSalesforceScript = withFallbackPersistedScript(
+        savedScript,
+        script,
+      );
+      const hasUnsavedRequestDraft = requestDraftDirtyRef.current;
+      let stillDirty = false;
+      if (requestIsCurrent()) {
+        updateSavedSalesforceGeneration(sourceGeneration);
+        updateSavedSalesforceRecord({
+          generation: sourceGeneration,
+          secretSignature: null,
+          script: persistedSalesforceScript,
+        });
+        stillDirty =
+          isConvertedDraftStillDirty() || hasUnsavedRequestDraft;
+        studioDirtyLiveRef.current = stillDirty;
+        if (!stillDirty) {
+          navigationGuardRunner.markClean("RecordingStudio");
+        }
+      }
+      const keepInReview =
+        !requestIsCurrent() ||
+        stillDirty ||
+        navigationGuardRunner.hasDirtyGuard();
       onImported?.({
-        scripts: [withFallbackPersistedScript(savedScript, script)],
+        scripts: [persistedSalesforceScript],
         ...(response.warnings?.length ? { warnings: response.warnings } : {}),
-        ...(!requestIsCurrent() ? { stayInImportReview: true } : {}),
+        ...(keepInReview ? { stayInImportReview: true } : {}),
       });
       if (!requestIsCurrent()) return;
       showFeedback(
-        `Salesforce HTTP script "${script.name}" saved to the script library${importWarningsText(response.warnings)}`,
+        `Salesforce HTTP script "${script.name}" saved to the script library${importWarningsText(response.warnings)}${hasUnsavedRequestDraft ? " — stayed in Recording Studio because the selected request has unsaved edits" : ""}`,
       );
     } catch (e: any) {
       if (requestIsCurrent()) showFeedback(e.message, "error");
     } finally {
-      salesforceSaveInFlightRef.current = false;
-      if (studioActiveRef.current) setSalesforceSaveInProgress(false);
+      if (salesforceSaveInFlightRef.current === saveToken) {
+        salesforceSaveInFlightRef.current = null;
+        if (studioActiveRef.current) setSalesforceSaveInProgress(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingPostParamSaveTarget) return;
+    const { target, discardEpoch } = pendingPostParamSaveTarget;
+    setPendingPostParamSaveTarget(null);
+    if (!studioActiveRef.current || discardEpochRef.current !== discardEpoch) {
+      return;
+    }
+    if (target === "converted") {
+      void handleSaveConvertedScript({ skipUnappliedPrompt: true });
+    } else {
+      void handleSaveSalesforceScript({ skipUnappliedPrompt: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingPostParamSaveTarget]);
+
+  const handleConfirmApplyUnappliedParam = async () => {
+    if (!unappliedParamPrompt || unappliedParamPrompt.applying) return;
+    const { target } = unappliedParamPrompt;
+    if (
+      (target === "converted" && hasConvertedPendingLock()) ||
+      (target === "salesforce" && hasSalesforcePendingLock())
+    ) {
+      return;
+    }
+    const startScope = refreshScopeRef.current;
+    const startDiscardEpoch = discardEpochRef.current;
+    const requestIsCurrent = () =>
+      studioActiveRef.current &&
+      refreshScopeRef.current === startScope &&
+      discardEpochRef.current === startDiscardEpoch &&
+      (target === "converted"
+        ? !hasConvertedPendingLock()
+        : !hasSalesforcePendingLock());
+    setUnappliedParamPrompt((prev) =>
+      prev ? { ...prev, applying: true, error: null } : null,
+    );
+    const handle =
+      target === "converted"
+        ? convertedParamReviewRef.current
+        : salesforceParamReviewRef.current;
+    if (handle && handle.userModified && handle.unappliedCount > 0) {
+      const appliedOk = await handle.applySelected();
+      if (!requestIsCurrent()) return;
+      if (!appliedOk) {
+        setUnappliedParamPrompt((prev) =>
+          prev
+            ? {
+                ...prev,
+                applying: false,
+                error:
+                  "Selected parameterization changes could not be applied. Review the parameterization panel above and try again.",
+              }
+            : null,
+        );
+        return;
+      }
+    }
+    if (!requestIsCurrent()) return;
+    setUnappliedParamPrompt(null);
+    setPendingPostParamSaveTarget({ target, discardEpoch: startDiscardEpoch });
+  };
+
+  const handleSaveWithoutApplyingParam = () => {
+    if (!unappliedParamPrompt || unappliedParamPrompt.applying) return;
+    const { target } = unappliedParamPrompt;
+    if (
+      (target === "converted" && hasConvertedPendingLock()) ||
+      (target === "salesforce" && hasSalesforcePendingLock())
+    ) {
+      return;
+    }
+    setUnappliedParamPrompt(null);
+    if (target === "converted") {
+      void handleSaveConvertedScript({ skipUnappliedPrompt: true });
+    } else {
+      void handleSaveSalesforceScript({ skipUnappliedPrompt: true });
     }
   };
 
@@ -2654,7 +5121,54 @@ export default function RecordingStudio({
     try {
       await api.deleteRecording(id);
       if (!isCurrentProject()) return;
+      const wasSelected = getSelectedSessionId() === id;
+      const wasUnselected = unselectedProxySessionIdRef.current === id;
+      const deletedConverted =
+        convertedSourceMetaRef.current?.sessionId === id ||
+        convertedSourceRecordingSessionIDRef.current === id;
+      const deletedSalesforce =
+        salesforceSourceMetaRef.current?.sessionId === id ||
+        salesforceSourceRecordingSessionIDRef.current === id;
       clearSelection(id);
+      clearProxyScriptNameForSession(id);
+      setUnselectedProxySessionId((current) =>
+        current === id ? null : current,
+      );
+      if (pendingRestoreRef.current?.sessionId === id) {
+        pendingRestoreRef.current = null;
+      }
+      clearInFlightConvertedAttempt(id);
+      clearInFlightSalesforceAttempt(id);
+      if (deletedConverted) {
+        resetConvertedDraftState({
+          advanceGeneration: true,
+          clearSourceMeta: true,
+          clearTask: true,
+          clearSecretSession: true,
+          sourceRecordingSessionId: null,
+        });
+      }
+      if (deletedSalesforce) {
+        resetSalesforceDraftState({
+          advanceGeneration: true,
+          clearSourceMeta: true,
+          clearTask: true,
+          clearSecretSession: true,
+          sourceRecordingSessionId: null,
+        });
+      }
+      if (
+        wasSelected ||
+        wasUnselected ||
+        deletedConverted ||
+        deletedSalesforce
+      ) {
+        resetProxyReviewTabsRef.current("requests");
+      }
+      if (normalizedPropSessionRef.current === id) {
+        lastReportedSessionRef.current = null;
+        onSessionChange?.(null);
+      }
       void refresh();
     } catch (e: any) {
       if (isCurrentProject()) showFeedback(e.message, "error");
@@ -2678,6 +5192,9 @@ export default function RecordingStudio({
     })),
   ].sort((a, b) => recordingTime(b.at) - recordingTime(a.at));
   const convertResult = convertTask.value;
+  const salesforceResult = salesforceTask.value;
+  const salesforceScript =
+    salesforceResult?.script || salesforceResult?.scripts?.[0];
   // Informational observations (for example origins that advertise HTTP/3);
   // warnings and blockers arrive in convertResult.warnings.
   const recordingNotes = (convertResult?.diagnostics || []).filter(
@@ -2730,10 +5247,6 @@ export default function RecordingStudio({
     : convertedDeferredSecretCount > 0
       ? `Save with ${convertedDeferredSecretCount} ${convertedDeferredSecretCount === 1 ? "secret" : "secrets"} to configure`
       : "Save to script library";
-  const converting = convertTask.pending;
-  const salesforceResult = salesforceTask.value;
-  const salesforceScript =
-    salesforceResult?.script || salesforceResult?.scripts?.[0];
   const salesforceSecretRequirements =
     salesforceResult?.secret_binding_requirements || [];
   const salesforceRequiresCredentialPreservingSave =
@@ -2762,7 +5275,6 @@ export default function RecordingStudio({
     : salesforceDeferredSecretCount > 0
       ? `Save with ${salesforceDeferredSecretCount} ${salesforceDeferredSecretCount === 1 ? "secret" : "secrets"} to configure`
       : "Save to script library";
-  const reviewingSalesforce = salesforceTask.pending;
   const browserUnavailableReason = browserAvailability?.reason?.trim() || "";
   const browserUnavailableCode = browserAvailability?.code?.trim() || "";
   const browserUnavailableDueToDisplay =
@@ -2826,9 +5338,956 @@ export default function RecordingStudio({
     agentDownload.managed && recordingAgentPlatform
       ? `${agentDownload.url}?platform=${encodeURIComponent(recordingAgentPlatform)}`
       : agentDownload.url;
+  const convertedOwnerNameEntry = proxyScriptNamesBySession[convertedOwnerSessionKey];
+  const effectiveConvertedScriptName =
+    convertedOwnerNameEntry?.draft?.trim() ||
+    convertedOwnerNameEntry?.initial ||
+    convertedScript?.name ||
+    convertedSourceMeta?.sessionName ||
+    selectedSession?.name ||
+    "Recorded Script";
+  const effectiveProxyScriptName =
+    proxyScriptName.trim() ||
+    initialProxyScriptName ||
+    selectedSession?.name ||
+    convertedScript?.name ||
+    "Recorded Script";
+  const hasSavedCredentialPreservingConverted = Boolean(
+    savedConvertedRecord &&
+      savedConvertedRecord.generation === convertedReviewGeneration &&
+      convertedRequiresCredentialPreservingSave,
+  );
+  const hasSavedCredentialPreservingSalesforce = Boolean(
+    savedSalesforceRecord &&
+      savedSalesforceRecord.generation === salesforceReviewGeneration &&
+      salesforceRequiresCredentialPreservingSave,
+  );
+  const currentConvertedSecretSignature = convertResult
+    ? buildSecretBindingSignature(
+        convertResult.secret_binding_requirements,
+        convertedPreparedSecrets,
+        convertedSecretDestState,
+        convertedConfiguredSecretsSeq,
+      )
+    : "none";
+  const convertedPostSaveSecretEdited = Boolean(
+    !hasSavedCredentialPreservingConverted &&
+      savedConvertedRecord &&
+      savedConvertedRecord.generation === convertedReviewGeneration &&
+      savedConvertedRecord.secretSignature !== null &&
+      savedConvertedRecord.secretSignature !== currentConvertedSecretSignature,
+  );
+  const currentSalesforceSecretSignature = salesforceResult
+    ? buildSecretBindingSignature(
+        salesforceResult.secret_binding_requirements,
+        salesforcePreparedSecrets,
+        salesforceSecretDestState,
+        salesforceConfiguredSecretsSeq,
+      )
+    : "none";
+  const salesforcePostSaveSecretEdited = Boolean(
+    !hasSavedCredentialPreservingSalesforce &&
+      savedSalesforceRecord &&
+      savedSalesforceRecord.generation === salesforceReviewGeneration &&
+      savedSalesforceRecord.secretSignature !== null &&
+      savedSalesforceRecord.secretSignature !== currentSalesforceSecretSignature,
+  );
+  const convertedNamedReviewScript = convertedReviewScript
+    ? applyProxyNameToScript(convertedReviewScript)
+    : null;
+  const convertedDestinationFolderId =
+    convertedNamedReviewScript?.folder_id ?? folderId ?? null;
+  const convertedRetainedBatch = convertedBatchSaveOperationRef.current;
+  const convertedUncertainRetryPending = Boolean(
+    pendingProxyBatchSave &&
+      !convertedStoredScript &&
+      convertedNamedReviewScript &&
+      convertedRetainedBatch &&
+      convertedRetainedBatch.uncertain &&
+      convertedRetainedBatch.generation === convertedReviewGeneration &&
+      convertedRetainedBatch.projectId === activeProject?.id &&
+      convertedRetainedBatch.folderId === convertedDestinationFolderId &&
+      convertedRetainedBatch.recordingSessionId ===
+        convertedSourceRecordingSessionIDRef.current &&
+      convertedRetainedBatch.secretSignature ===
+        currentConvertedSecretSignature &&
+      convertedRetainedBatch.scriptName === convertedNamedReviewScript.name &&
+      convertedRetainedBatch.scripts?.length === 1,
+  );
+  const salesforceDestinationFolderId =
+    salesforceScript?.folder_id ?? folderId ?? null;
+  const salesforceRetainedBatch = salesforceBatchSaveOperationRef.current;
+  const salesforceUncertainRetryPending = Boolean(
+    pendingSalesforceBatchSave &&
+      salesforceScript &&
+      salesforceRetainedBatch &&
+      salesforceRetainedBatch.uncertain &&
+      salesforceRetainedBatch.generation === salesforceReviewGeneration &&
+      salesforceRetainedBatch.projectId === activeProject?.id &&
+      salesforceRetainedBatch.folderId === salesforceDestinationFolderId &&
+      salesforceRetainedBatch.secretSignature ===
+        currentSalesforceSecretSignature &&
+      salesforceRetainedBatch.scriptName === salesforceScript.name &&
+      salesforceRetainedBatch.scripts?.length === 1,
+  );
+  useEffect(() => {
+    if (convertedPostSaveSecretEdited) {
+      updateSavedConvertedGeneration(null);
+      updateSavedConvertedRecord(null);
+    }
+  }, [
+    convertedPostSaveSecretEdited,
+    updateSavedConvertedGeneration,
+    updateSavedConvertedRecord,
+  ]);
+  useEffect(() => {
+    if (salesforcePostSaveSecretEdited) {
+      updateSavedSalesforceGeneration(null);
+      updateSavedSalesforceRecord(null);
+    }
+  }, [
+    salesforcePostSaveSecretEdited,
+    updateSavedSalesforceGeneration,
+    updateSavedSalesforceRecord,
+  ]);
+
+  const convertedResultUnsaved = Boolean(
+    convertResult &&
+      !convertedStoredScript &&
+      (savedConvertedGeneration !== convertedReviewGeneration ||
+        (!hasSavedCredentialPreservingConverted &&
+          savedProxyScriptName !== effectiveConvertedScriptName) ||
+        convertedPostSaveSecretEdited),
+  );
+  const salesforceResultUnsaved = Boolean(
+    salesforceResult &&
+      (savedSalesforceGeneration !== salesforceReviewGeneration ||
+        salesforcePostSaveSecretEdited),
+  );
+  const studioHasUnsavedWork =
+    convertedResultUnsaved || salesforceResultUnsaved || requestDraftDirty;
+  const effectiveConvertedResultUnsaved =
+    convertedResultUnsaved && !(hidden && handedOffLane === "converted");
+  const effectiveSalesforceResultUnsaved =
+    salesforceResultUnsaved && !(hidden && handedOffLane === "salesforce");
+  const effectiveStudioHasUnsavedWork =
+    effectiveConvertedResultUnsaved ||
+    effectiveSalesforceResultUnsaved ||
+    requestDraftDirty;
+  studioDirtyLiveRef.current = effectiveStudioHasUnsavedWork;
+  const discardStudioUnsavedWork = useCallback(() => {
+    discardEpochRef.current += 1;
+    clearInFlightConvertedAttempt();
+    clearInFlightSalesforceAttempt();
+    convertedSaveInFlightRef.current = null;
+    salesforceSaveInFlightRef.current = null;
+    convertedCredentialActionTokenRef.current += 1;
+    convertedCredentialActionInFlightRef.current = null;
+    salesforceCredentialActionTokenRef.current += 1;
+    salesforceCredentialActionInFlightRef.current = null;
+    if (studioActiveRef.current) {
+      setHandedOffLane(null);
+      setConvertedSaveInProgress(false);
+      setSalesforceSaveInProgress(false);
+      setConvertedCredentialActionInProgress(false);
+      setSalesforceCredentialActionInProgress(false);
+    }
+    let nextConvertedMeta = convertedSourceMetaRef.current;
+    let nextSalesforceMeta = salesforceSourceMetaRef.current;
+    const currentConverted = convertTaskValueRef.current;
+    if (currentConverted && !recorderImportStoredScript(currentConverted)) {
+      const reviewScript = recorderImportReviewScript(currentConverted);
+      const currentCredSave = credentialPreservingImportDraftRequiresSave(
+        currentConverted,
+        reviewScript,
+        currentConverted.secret_binding_requirements,
+      );
+      const currentSavedCred = Boolean(
+        savedConvertedRecordRef.current &&
+          savedConvertedRecordRef.current.generation ===
+            convertedReviewGenerationRef.current &&
+          currentCredSave,
+      );
+      const currentPostSaveConvertedSecretEdited = Boolean(
+        !currentSavedCred &&
+          savedConvertedRecordRef.current &&
+          savedConvertedRecordRef.current.generation ===
+            convertedReviewGenerationRef.current &&
+          savedConvertedRecordRef.current.secretSignature !== null &&
+          savedConvertedRecordRef.current.secretSignature !==
+            getConvertedSecretSignature(),
+      );
+      const ownerName = getConvertedOwnerNameEntry();
+      const currentEffectiveName =
+        ownerName?.draft?.trim() ||
+        ownerName?.initial ||
+        reviewScript?.name ||
+        convertedSourceMetaRef.current?.sessionName ||
+        selectedSessionNameRef.current ||
+        "Recorded Script";
+      if (
+        savedConvertedGenerationRef.current !==
+          convertedReviewGenerationRef.current ||
+        currentPostSaveConvertedSecretEdited
+      ) {
+        advanceConvertedReviewGeneration();
+        setConvertedParamResetEpoch((c) => c + 1);
+        convertedParameterizationApplyingRef.current = false;
+        setConvertedParameterizationApplying(false);
+        resetConvertTask();
+        clearProxyScriptNameForSession();
+        nextConvertedMeta = null;
+        convertedSourceMetaRef.current = null;
+        setConvertedSourceMeta(null);
+        updateSavedConvertedGeneration(null);
+        updateSavedProxyScriptName(null);
+        updateSavedConvertedRecord(null);
+        convertedPreparedScriptRef.current = null;
+        convertedSourceRecordingSessionIDRef.current = null;
+        convertedBatchSaveOperationRef.current = null;
+        setPendingProxyBatchSave(false);
+        handleConvertedPreparedSecretsChange(null);
+        handleConvertedSecretDestStateChange({});
+        convertedConfiguredSecretsSeqRef.current = 0;
+        setConvertedConfiguredSecretsSeq(0);
+        sourceSecretSessions.clear("converted");
+      } else {
+        if (convertedParamReviewRef.current?.userModified) {
+          setConvertedParamResetEpoch((c) => c + 1);
+        }
+        if (
+          !currentSavedCred &&
+          savedProxyScriptNameRef.current !== null &&
+          savedProxyScriptNameRef.current !== currentEffectiveName
+        ) {
+          seedProxyScriptNameForSession(
+            convertedSourceMetaRef.current?.sessionId ??
+              selectedSessionRef.current?.id,
+            savedProxyScriptNameRef.current,
+            savedProxyScriptNameRef.current,
+          );
+          convertedBatchSaveOperationRef.current = null;
+          setPendingProxyBatchSave(false);
+        }
+      }
+    }
+    const currentSalesforce = salesforceTaskValueRef.current;
+    if (currentSalesforce) {
+      const currentCredSave = credentialPreservingImportDraftRequiresSave(
+        currentSalesforce,
+        currentSalesforce.script || currentSalesforce.scripts?.[0],
+        currentSalesforce.secret_binding_requirements,
+      );
+      const currentSavedCred = Boolean(
+        savedSalesforceRecordRef.current &&
+          savedSalesforceRecordRef.current.generation ===
+            salesforceReviewGenerationRef.current &&
+          currentCredSave,
+      );
+      const currentPostSaveSalesforceSecretEdited = Boolean(
+        !currentSavedCred &&
+          savedSalesforceRecordRef.current &&
+          savedSalesforceRecordRef.current.generation ===
+            salesforceReviewGenerationRef.current &&
+          savedSalesforceRecordRef.current.secretSignature !== null &&
+          savedSalesforceRecordRef.current.secretSignature !==
+            getSalesforceSecretSignature(),
+      );
+      if (
+        savedSalesforceGenerationRef.current !==
+          salesforceReviewGenerationRef.current ||
+        currentPostSaveSalesforceSecretEdited
+      ) {
+        advanceSalesforceReviewGeneration();
+        setSalesforceParamResetEpoch((c) => c + 1);
+        salesforceParameterizationApplyingRef.current = false;
+        setSalesforceParameterizationApplying(false);
+        resetSalesforceTask();
+        nextSalesforceMeta = null;
+        salesforceSourceMetaRef.current = null;
+        setSalesforceSourceMeta(null);
+        updateSavedSalesforceGeneration(null);
+        updateSavedSalesforceRecord(null);
+        salesforcePreparedScriptRef.current = null;
+        salesforceSourceRecordingSessionIDRef.current = null;
+        salesforceBatchSaveOperationRef.current = null;
+        setPendingSalesforceBatchSave(false);
+        handleSalesforcePreparedSecretsChange(null);
+        handleSalesforceSecretDestStateChange({});
+        salesforceConfiguredSecretsSeqRef.current = 0;
+        setSalesforceConfiguredSecretsSeq(0);
+        sourceSecretSessions.clear("salesforce");
+      } else if (salesforceParamReviewRef.current?.userModified) {
+        setSalesforceParamResetEpoch((c) => c + 1);
+      }
+    }
+    resetSelectedRequestDraft();
+    if (!selectedSessionRef.current && !nextConvertedMeta && !nextSalesforceMeta) {
+      setUnselectedProxySessionId(null);
+    }
+    resetProxyReviewTabsRef.current("requests");
+    setUnappliedParamPrompt(null);
+    setPendingPostParamSaveTarget(null);
+    studioDirtyLiveRef.current = false;
+  }, [
+    advanceConvertedReviewGeneration,
+    advanceSalesforceReviewGeneration,
+    clearInFlightConvertedAttempt,
+    clearInFlightSalesforceAttempt,
+    clearProxyScriptNameForSession,
+    handleConvertedPreparedSecretsChange,
+    handleConvertedSecretDestStateChange,
+    handleSalesforcePreparedSecretsChange,
+    handleSalesforceSecretDestStateChange,
+    resetConvertTask,
+    resetSalesforceTask,
+    resetSelectedRequestDraft,
+    seedProxyScriptNameForSession,
+    sourceSecretSessions,
+    updateSavedConvertedGeneration,
+    updateSavedConvertedRecord,
+    updateSavedProxyScriptName,
+    updateSavedSalesforceGeneration,
+    updateSavedSalesforceRecord,
+  ]);
+
+  useUnsavedWorkGuard(
+    "RecordingStudio",
+    "Recording review",
+    effectiveStudioHasUnsavedWork,
+    discardStudioUnsavedWork,
+    () => studioDirtyLiveRef.current,
+  );
+
+  const finishLeavingStudio = () => {
+    discardEpochRef.current += 1;
+    studioDirtyLiveRef.current = false;
+    navigationGuardRunner.markClean("RecordingStudio");
+    studioActiveRef.current = false;
+    advanceConvertedReviewGeneration();
+    advanceSalesforceReviewGeneration();
+    sourceSecretSessions.clear();
+    onClose?.();
+  };
+
+  const handleBrowserSessionStateChange = useCallback(
+    (next: {
+      sessionId: string;
+      status: BrowserRecorderSession["status"] | null;
+      loadError: string;
+    }) => {
+      setBrowserPanelState((previous) =>
+        previous?.sessionId === next.sessionId &&
+        previous.status === next.status &&
+        previous.loadError === next.loadError
+          ? previous
+          : next,
+      );
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!browserPanelSessionId) return;
+    if (
+      browserPanelState?.sessionId === browserPanelSessionId &&
+      browserPanelState.status !== null
+    ) {
+      restoredBrowserSessionRef.current = null;
+      return;
+    }
+    if (
+      browserPanelState?.sessionId === browserPanelSessionId &&
+      browserPanelState.loadError &&
+      browserPanelState.status === null &&
+      restoredBrowserSessionRef.current === browserPanelSessionId
+    ) {
+      restoredBrowserSessionRef.current = null;
+      setBrowserPanelSessionId(null);
+      setBrowserPanelState(null);
+      setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
+      showFeedback(browserPanelState.loadError, "error");
+    }
+  }, [browserPanelSessionId, browserPanelState, showFeedback]);
+
+  const browserPanelSessionIdRef = useRef<string | null>(browserPanelSessionId);
+  browserPanelSessionIdRef.current = browserPanelSessionId;
+  const selectedSessionIdRef = useRef<string | null>(selectedSession?.id ?? null);
+  selectedSessionIdRef.current = selectedSession?.id ?? null;
+
+  useEffect(() => {
+    const prevPropMethod = prevPropMethodRef.current;
+    prevPropMethodRef.current = recordingMode;
+    if (normalizedPropSessionId === prevPropSessionRef.current) return;
+    prevPropSessionRef.current = normalizedPropSessionId;
+    restoreRequestIdRef.current += 1;
+    if (normalizedPropSessionId === lastReportedSessionRef.current) return;
+    if (!normalizedPropSessionId) {
+      const pendingRestoreSessionId =
+        pendingRestoreRef.current?.method === "proxy"
+          ? pendingRestoreRef.current.sessionId
+          : null;
+      clearedStaleSessionRef.current =
+        recordingMode === "browser"
+          ? browserPanelSessionIdRef.current
+          : recordingMode === "proxy" && !activeSessionRef.current
+            ? selectedSessionIdRef.current || pendingRestoreSessionId
+            : null;
+      pendingRestoreRef.current = null;
+      restoredBrowserSessionRef.current = null;
+      lastReportedSessionRef.current = null;
+      if (recordingMode === "browser" || prevPropMethod === "browser") {
+        setBrowserPanelSessionId(null);
+        setBrowserPanelState(null);
+        setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
+      }
+      if (recordingMode === "proxy" || prevPropMethod === "proxy") {
+        discardStudioUnsavedWork();
+        navigationGuardRunner.markClean("RecordingStudio");
+        clearSelection();
+        clearProxyScriptNameForSession();
+        setUnselectedProxySessionId(null);
+        convertedSourceMetaRef.current = null;
+        setConvertedSourceMeta(null);
+        convertedSourceRecordingSessionIDRef.current = null;
+        salesforceSourceMetaRef.current = null;
+        setSalesforceSourceMeta(null);
+        salesforceSourceRecordingSessionIDRef.current = null;
+        resetConvertTask();
+        resetSalesforceTask();
+        sourceSecretSessions.clear("converted");
+        sourceSecretSessions.clear("salesforce");
+      }
+      return;
+    }
+    if (recordingMode === "browser") {
+      restoredBrowserSessionRef.current = normalizedPropSessionId;
+      setBrowserPanelSessionId(normalizedPropSessionId);
+    } else if (recordingMode === "proxy") {
+      pendingRestoreRef.current = {
+        method: "proxy",
+        sessionId: normalizedPropSessionId,
+        inFlight: false,
+      };
+    }
+  }, [
+    clearProxyScriptNameForSession,
+    clearSelection,
+    discardStudioUnsavedWork,
+    navigationGuardRunner,
+    normalizedPropSessionId,
+    recordingMode,
+    resetConvertTask,
+    resetSalesforceTask,
+    sourceSecretSessions,
+  ]);
+
+  useEffect(() => {
+    if (recordingMode !== "proxy" && pendingRestoreRef.current?.method === "proxy") {
+      pendingRestoreRef.current = null;
+      restoreRequestIdRef.current += 1;
+    }
+  }, [recordingMode]);
+
+  useEffect(() => {
+    const pending = pendingRestoreRef.current;
+    if (!pending || pending.method !== "proxy" || pending.inFlight) return;
+    if (recordingMode !== "proxy") return;
+    if (proxySessionsLoadedScope !== recorderRequestScope) return;
+    if (
+      activeSession?.id === pending.sessionId ||
+      selectedSession?.id === pending.sessionId
+    ) {
+      pendingRestoreRef.current = null;
+      return;
+    }
+    const match = sessions.find((s) => s.id === pending.sessionId);
+    if (match) {
+      pendingRestoreRef.current = null;
+      void selectSession(match, (id) =>
+        api.getRecording(id, { includeRequests: true }),
+      );
+      return;
+    }
+    pending.inFlight = true;
+    const targetId = pending.sessionId;
+    const scope = refreshScopeRef.current;
+    const restoreId = ++restoreRequestIdRef.current;
+    const isStillWanted = () =>
+      refreshScopeRef.current === scope &&
+      restoreRequestIdRef.current === restoreId &&
+      recordingModeRef.current === "proxy" &&
+      normalizedPropSessionRef.current === targetId;
+    void api
+      .getRecording(targetId, { includeRequests: true })
+      .then((session) => {
+        if (pendingRestoreRef.current?.sessionId === targetId) {
+          pendingRestoreRef.current = null;
+        }
+        if (!isStillWanted()) return;
+        void selectSession(session, () => Promise.resolve(session));
+      })
+      .catch((err: unknown) => {
+        if (pendingRestoreRef.current?.sessionId === targetId) {
+          pendingRestoreRef.current = null;
+        }
+        if (!isStillWanted()) return;
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : "Recording session not found";
+        showFeedback(message, "error");
+        lastReportedSessionRef.current = null;
+        onSessionChange?.(null);
+      });
+  }, [
+    activeSession?.id,
+    api,
+    onSessionChange,
+    proxySessionsLoadedScope,
+    recorderRequestScope,
+    recordingMode,
+    selectSession,
+    selectedSession?.id,
+    sessions,
+    showFeedback,
+  ]);
+
+  const activeMethodSessionId: string | null =
+    recordingMode === "browser"
+      ? browserPanelSessionId
+      : recordingMode === "proxy"
+        ? activeSession?.id ||
+          selectedSession?.id ||
+          (pendingRestoreRef.current?.method === "proxy"
+            ? pendingRestoreRef.current.sessionId
+            : null)
+        : null;
+  useEffect(() => {
+    const staleClearedId = clearedStaleSessionRef.current;
+    clearedStaleSessionRef.current = null;
+    if (staleClearedId && activeMethodSessionId === staleClearedId) {
+      return;
+    }
+    if (!onSessionChange) return;
+    if (lastReportedSessionRef.current === activeMethodSessionId) return;
+    lastReportedSessionRef.current = activeMethodSessionId;
+    onSessionChange(activeMethodSessionId);
+  }, [activeMethodSessionId, onSessionChange]);
+
+  const activeBrowserSummary = browserPanelSessionId
+    ? browserSessions.find((s) => s.id === browserPanelSessionId) || null
+    : null;
+  const browserLiveStatus =
+    browserPanelState?.sessionId === browserPanelSessionId
+      ? browserPanelState.status
+      : (activeBrowserSummary?.status ?? null);
+  const browserStage: "setup" | "capture" | "review" = browserPanelSessionId
+    ? browserLiveStatus === "recording" ||
+      browserLiveStatus === "paused" ||
+      browserLiveStatus === "stopping"
+      ? "capture"
+      : "review"
+    : "setup";
+  const proxyStage: "setup" | "capture" | "review" = activeSession
+    ? "capture"
+    : selectedSession || convertTask.value || salesforceTask.value
+      ? "review"
+      : "setup";
+  const stage: "setup" | "capture" | "review" =
+    recordingMode === "browser"
+      ? browserStage
+      : recordingMode === "proxy"
+        ? proxyStage
+        : deviceCaptureStage;
+  const stageHeadingText =
+    stage === "capture"
+      ? recordingMode === "proxy"
+        ? "Live proxy capture"
+        : recordingMode === "device"
+          ? "Live device capture"
+          : "Live browser capture"
+      : stage === "review"
+        ? recordingMode === "proxy"
+          ? "Review proxy recording"
+          : recordingMode === "device"
+            ? "Review device capture"
+            : "Review recorded script"
+        : recordingMode === "proxy"
+          ? "Set up HTTP proxy recording"
+          : recordingMode === "device"
+            ? "Set up device capture"
+            : "Set up browser recording";
+  const stageHeadingRef = useRef<HTMLHeadingElement>(null);
+  const prevStageRef = useRef(stage);
+  const [stageAnnouncement, setStageAnnouncement] = useState("");
+  useEffect(() => {
+    const projectId = activeProject?.id;
+    if (!folderId || !projectId || typeof api.listFolders !== "function") {
+      setResolvedFolderName(null);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listFolders(projectId, "scripts")
+      .then((response) => {
+        if (cancelled) return;
+        const matched = (response.folders || []).find((f) => f.id === folderId);
+        setResolvedFolderName(matched?.name ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedFolderName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProject?.id, api, folderId]);
+  useEffect(() => {
+    const prevStage = prevStageRef.current;
+    prevStageRef.current = stage;
+    if (hidden || prevStage === stage) return;
+    stageHeadingRef.current?.focus();
+    setStageAnnouncement(`${stageHeadingText}.`);
+  }, [hidden, stage, stageHeadingText]);
+
+  const prevStudioHiddenRef = useRef(hidden);
+  useLayoutEffect(() => {
+    const wasHidden = prevStudioHiddenRef.current;
+    prevStudioHiddenRef.current = hidden;
+    if (wasHidden && !hidden) {
+      setHandedOffLane(null);
+      studioDirtyLiveRef.current = studioHasUnsavedWork;
+      setImportDraftExpiryGeneration((current) => current + 1);
+      stageHeadingRef.current?.focus();
+    }
+  }, [hidden, studioHasUnsavedWork]);
+
+  const handleDiscardProxyReview = async () => {
+    if (operationBusyRef.current || operationBusy) return;
+    if (
+      !(await confirmAction(
+        "Discard unsaved review changes and close this recording?",
+        {
+          title: "Discard recording",
+          confirmLabel: "Discard recording",
+          destructive: true,
+        },
+      ))
+    ) {
+      return;
+    }
+    if (operationBusyRef.current) return;
+    setHandedOffLane(null);
+    discardStudioUnsavedWork();
+    navigationGuardRunner.markClean("RecordingStudio");
+    clearSelection();
+    setUnselectedProxySessionId(null);
+    resetConvertTask();
+    resetSalesforceTask();
+    clearProxyScriptNameForSession();
+    convertedSourceMetaRef.current = null;
+    setConvertedSourceMeta(null);
+    convertedSourceRecordingSessionIDRef.current = null;
+    salesforceSourceMetaRef.current = null;
+    setSalesforceSourceMeta(null);
+    salesforceSourceRecordingSessionIDRef.current = null;
+    resetProxyReviewTabs("requests");
+    sourceSecretSessions.clear("converted");
+    sourceSecretSessions.clear("salesforce");
+    lastReportedSessionRef.current = null;
+    onSessionChange?.(null);
+    showFeedback("Recording review discarded.");
+  };
+
+  const renderBridgePairingPanel = (forDevice: boolean) => (
+    <div
+      className="rec-bridge-panel"
+      data-testid="browser-recorder-bridge-panel"
+    >
+      <div className="rec-bridge-panel-header">
+        <div className="rec-browser-unavailable-title">
+          {forDevice
+            ? "Pair the Recording Agent"
+            : browserInstallOffered
+              ? "Or record from your workstation"
+              : "Record from your workstation"}
+        </div>
+      </div>
+      <p className="rec-bridge-lead">
+        {forDevice
+          ? "To capture a phone or tablet, run the APEX Load Recording Agent on a computer on the device's network."
+          : api.browserRecorderBridge
+            ? "If the agent is not running, run the command again on your computer; then connect to the Recording Agent."
+            : browserInstallOffered
+              ? "The browser opens on your computer instead, through the APEX Load Recording Agent."
+              : "This controller can't open a browser for you, so the browser opens on your computer instead, through the APEX Load Recording Agent."}
+      </p>
+      <div className="rec-bridge-steps">
+        <div className="rec-bridge-step">
+          <div className="rec-bridge-step-number">1</div>
+          <div className="rec-bridge-step-content">
+            <div className="rec-bridge-step-title">
+              Download the Recording Agent
+            </div>
+            {agentDownload.managed && (
+              <div className="rec-form-row rec-agent-platform-row">
+                <label className="rec-label" htmlFor="rec-agent-platform">
+                  Platform
+                </label>
+                <select
+                  id="rec-agent-platform"
+                  className="rec-input"
+                  value={recordingAgentPlatform}
+                  onChange={(event) =>
+                    setRecordingAgentPlatform(event.target.value)
+                  }
+                  aria-label="Recording Agent platform"
+                >
+                  <option value="">
+                    {recordingAgentPlatformDetecting
+                      ? "Detecting platform…"
+                      : "Choose platform"}
+                  </option>
+                  {CLIENT_DOWNLOAD_PLATFORMS.map((platform) => (
+                    <option key={platform.value} value={platform.value}>
+                      {platform.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {agentDownload.managed && recordingAgentIntelMac && (
+              <div
+                className="rec-bridge-install-note"
+                data-testid="recording-agent-intel-mac"
+              >
+                {INTEL_MAC_UNSUPPORTED}
+              </div>
+            )}
+            <div className="rec-bridge-install-note">
+              <a
+                href={agentDownloadHref}
+                target="_blank"
+                rel="noreferrer"
+                data-desktop-managed-resource={
+                  agentDownload.managed ? "true" : undefined
+                }
+                onClick={(event) =>
+                  handleDownloadRecordingAgent(event, agentDownload.managed)
+                }
+              >
+                Download the APEX Load Recording Agent
+                {agentDownload.managed && recordingAgentPlatform
+                  ? ` for ${platformLabel(recordingAgentPlatform)}`
+                  : ""}
+              </a>
+            </div>
+            {agentDownload.managed && (
+              <div className="rec-bridge-help">
+                {recordingAgentChecksum?.sha256 ? (
+                  <>
+                    SHA-256 <code>{recordingAgentChecksum.sha256}</code>
+                    {recordingAgentChecksum.filename ? (
+                      <>
+                        {" "}
+                        for <code>{recordingAgentChecksum.filename}</code>
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  recordingAgentChecksumStatus ||
+                  (recordingAgentPlatform
+                    ? "SHA-256 will appear when the package manifest is staged."
+                    : "Choose a platform to show the package SHA-256.")
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="rec-bridge-step">
+          <div className="rec-bridge-step-number">2</div>
+          <div className="rec-bridge-step-content">
+            <div className="rec-bridge-step-title">Run the local command</div>
+            <div className="rec-bridge-step-desc">
+              Paste this command into Terminal (PowerShell on Windows), in the
+              folder you extracted the agent into.
+            </div>
+            <div
+              className="rec-bridge-terminal"
+              data-testid="browser-recorder-bridge-terminal"
+            >
+              <div className="rec-bridge-terminal-header">
+                <span>Local terminal command</span>
+                <span>Token entered at prompt</span>
+              </div>
+              <div className="rec-bridge-command-row">
+                <span className="rec-terminal-prompt">$</span>
+                <code
+                  className="rec-command"
+                  data-testid="browser-recorder-bridge-command"
+                >
+                  {bridgeCommand}
+                </code>
+              </div>
+              <div className="rec-bridge-command-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleCopyBridgeCommand}
+                >
+                  Copy terminal command
+                </button>
+                <button
+                  type="button"
+                  className="rec-inline-action"
+                  onClick={handleRegenerateBridgeToken}
+                >
+                  Regenerate token
+                </button>
+              </div>
+            </div>
+            <div className="rec-bridge-help">
+              When the agent asks, paste this pairing token. It is not included
+              in the command or process arguments.
+            </div>
+            <div className="rec-bridge-command-row">
+              <span className="rec-terminal-prompt">#</span>
+              {/* Masked so screen shares and recordings do not capture it. */}
+              <code
+                className="rec-command"
+                data-testid="browser-recorder-bridge-token"
+              >
+                {bridgeTokenRevealed ? (
+                  bridgeToken
+                ) : (
+                  <>
+                    <span aria-hidden="true">
+                      {"•".repeat(Math.min(Math.max(bridgeToken.length, 8), 32))}
+                    </span>
+                    <span className="sr-only">Pairing token hidden</span>
+                  </>
+                )}
+              </code>
+            </div>
+            <div className="rec-bridge-command-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleCopyBridgeToken}
+              >
+                Copy pairing token
+              </button>
+              <button
+                type="button"
+                className="rec-inline-action"
+                aria-pressed={bridgeTokenRevealed}
+                onClick={() => setBridgeTokenRevealed((revealed) => !revealed)}
+              >
+                {bridgeTokenRevealed ? "Hide token" : "Show token"}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="rec-bridge-step">
+          <div className="rec-bridge-step-number">3</div>
+          <div className="rec-bridge-step-content">
+            <div className="rec-bridge-step-title">Connect to the agent</div>
+            <label className="rec-form-row">
+              <span className="rec-label">Agent address</span>
+              <input
+                className="rec-input"
+                value={bridgeOrigin}
+                onChange={(e) => setBridgeOrigin(e.target.value)}
+                placeholder="http://127.0.0.1:27777"
+              />
+            </label>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={handleConnectBridge}
+              disabled={bridgeVerifying || bridgePairing}
+            >
+              {bridgeVerifying
+                ? "Checking the agent…"
+                : bridgePairing
+                  ? "Connecting…"
+                  : "Connect"}
+            </button>
+          </div>
+        </div>
+      </div>
+      {bridgeStatus && (
+        <div
+          className={`rec-bridge-status ${bridgeStatusTone}`}
+          role={bridgeStatusTone === "error" ? "alert" : "status"}
+        >
+          {bridgeStatus}
+        </div>
+      )}
+    </div>
+  );
+
+  const handleBack = () => {
+    if (!onClose) return;
+    const hadDirtyGuard = navigationGuardRunner.hasDirtyGuard();
+    const confirmActiveProxyOrLeave = () => {
+      if (activeSessionRef.current) {
+        void confirmAction(
+          "A proxy recording is still running on the controller. Leave Recording Studio and keep it running?",
+          { title: "Leave Recording Studio?", confirmLabel: "Leave" },
+        ).then((confirmed) => {
+          if (confirmed) finishLeavingStudio();
+        });
+        return;
+      }
+      finishLeavingStudio();
+    };
+    navigationGuardRunner.runGuarded(() => {
+      if (hadDirtyGuard) {
+        if (navigationGuardRunner.afterPromptClose) {
+          navigationGuardRunner.afterPromptClose(confirmActiveProxyOrLeave);
+        } else {
+          void Promise.resolve().then(confirmActiveProxyOrLeave);
+        }
+        return;
+      }
+      confirmActiveProxyOrLeave();
+    });
+  };
+
+  const targetFolderName = folderId
+    ? resolvedFolderName || folderId
+    : "Project root";
+  const browserStorageStateName = browserStorageState
+    ? storageStates.find((state) => state.path === browserStorageState)?.name ||
+      "Saved login state"
+    : undefined;
+  const activeDetailsItem =
+    recordingMode === "browser" &&
+    browserPanelSessionId &&
+    selectedBrowserStepSummary
+      ? ({ kind: "step", step: selectedBrowserStepSummary } as const)
+      : recordingMode === "proxy" && selectedSession && selectedRequest
+        ? ({ kind: "request", request: selectedRequest } as const)
+        : null;
+  const activeFormIncludeHosts =
+    recordingMode === "browser"
+      ? parseHostList(browserIncludeHosts)
+      : recordingMode === "proxy"
+        ? parseHostList(includeHosts)
+        : deviceIncludeHosts;
+  const activeFormExcludeHosts =
+    recordingMode === "browser"
+      ? parseHostList(browserExcludeHosts)
+      : recordingMode === "proxy"
+        ? parseHostList(excludeHosts)
+        : [];
 
   return (
-    <div className="page recording-studio">
+    <div ref={studioRootRef} className="page recording-studio">
+      <div
+        className={`recording-studio-layout has-recording-right-rail${rightRailCollapsed ? " right-rail-collapsed" : ""}`}
+      >
+        <div className="recording-studio-main">
       <div className="page-header">
         <div>
           <h2>Recording Studio</h2>
@@ -2840,14 +6299,7 @@ export default function RecordingStudio({
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => {
-              studioActiveRef.current = false;
-              convertedReviewGenerationRef.current += 1;
-              salesforceReviewGenerationRef.current += 1;
-              void convertedCredentialReviewRef.current?.discardSourceSession();
-              void salesforceCredentialReviewRef.current?.discardSourceSession();
-              onClose();
-            }}
+            onClick={handleBack}
           >
             Back
           </button>
@@ -2855,21 +6307,38 @@ export default function RecordingStudio({
       </div>
 
       {feedback && (
-        <div className={`rec-feedback ${feedbackType}`}>{feedback}</div>
+        <div
+          className={`rec-feedback ${feedbackType}${feedbackType === "error" ? " rec-feedback-dismissible" : ""}`}
+          role={feedbackType === "error" ? "alert" : "status"}
+        >
+          <span className="rec-feedback-text">{feedback}</span>
+          {feedbackType === "error" && (
+            <button
+              type="button"
+              className="rec-inline-action rec-feedback-dismiss"
+              aria-label="Dismiss error"
+              onClick={dismissFeedback}
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
       )}
 
-      {proxyCanRecord ? (
-        <PageViewToggle
-          value={recordingMode}
-          ariaLabel="Recording method"
-          className="rec-mode-picker script-page-toggle"
-          onChange={(value) => setRecordingMode(value)}
-          options={[
-            { value: "browser", label: "Browser actions" },
-            { value: "proxy", label: "HTTP proxy (advanced)" },
-          ]}
-        />
-      ) : proxyUnavailableNote ? (
+      <PageViewToggle
+        value={recordingMode}
+        ariaLabel="Recording method"
+        className="rec-mode-picker script-page-toggle"
+        onChange={(value) => setRecordingMode(value)}
+        options={[
+          { value: "browser", label: "Browser actions" },
+          ...(proxyCanRecord
+            ? [{ value: "proxy" as const, label: "HTTP proxy (advanced)" }]
+            : []),
+          { value: "device", label: "Phone or tablet" },
+        ]}
+      />
+      {!proxyCanRecord && proxyUnavailableNote && (
         <div className="rec-method-note" data-testid="recording-proxy-unavailable">
           <p>{proxyUnavailableNote.summary}</p>
           {proxyUnavailableNote.details && (
@@ -2879,11 +6348,52 @@ export default function RecordingStudio({
             </details>
           )}
         </div>
-      ) : null}
+      )}
+      <div
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="recording-stage-announcement"
+      >
+        {stageAnnouncement}
+      </div>
+      <div className="rec-stage-bar" data-testid="recording-stage-bar">
+        <ol className="rec-stage-stepper" aria-label="Recording progress">
+          {([
+            { id: "setup", label: "Setup" },
+            { id: "capture", label: "Capture" },
+            { id: "review", label: "Review" },
+          ] as const).map((step) => (
+            <li
+              key={step.id}
+              className={`rec-stage-step${stage === step.id ? " is-active" : ""}`}
+              aria-current={stage === step.id ? "step" : undefined}
+            >
+              {step.label}
+            </li>
+          ))}
+        </ol>
+        <div className="rec-stage-header">
+          <h2 className="rec-stage-heading" tabIndex={-1} ref={stageHeadingRef}>
+            {stageHeadingText}
+          </h2>
+          <button
+            type="button"
+            className="rec-inline-action"
+            aria-expanded={!rightRailCollapsed}
+            onClick={toggleRightRailCollapsed}
+          >
+            Help &amp; context
+          </button>
+        </div>
+      </div>
       <RecordingProfilesCard
         projectId={activeProject?.id}
         selectedId={recordingProfileId}
         onSelect={selectRecordingProfile}
+        onSelectHelpField={handleSelectHelpField}
+        hidden={Boolean(hidden) || stage === "capture"}
       />
       <div className="rec-recorder-options-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
         <div className="rec-controls-card rec-browser-launcher" hidden={recordingMode !== 'browser'}>
@@ -2891,11 +6401,47 @@ export default function RecordingStudio({
             <h3 className="rec-section-title">Record a browser session</h3>
             <p>{browserLaunchDescription}</p>
           </div>
+          {browserPanelSessionId && (
+            <BrowserRecorderControlPanel
+              destinationControl={destinationInBrowserPanel ? destinationControl : undefined}
+              sessionId={browserPanelSessionId}
+              hidden={Boolean(hidden) || recordingMode !== "browser"}
+              recordingProfileId={recordingProfileId || undefined}
+              recordingProfileHTTPScriptLevel={recordingProfileLevel}
+              folderId={folderId}
+              onImported={onImported}
+              onEdit={onEdit}
+              onSessionStateChange={handleBrowserSessionStateChange}
+              onOperationBusyChange={setBrowserPanelOperationBusy}
+              onSelectHelpField={handleSelectHelpField}
+              onSelectedStepSummaryChange={setSelectedBrowserStepSummary}
+              onStepSelected={handleBrowserStepSelected}
+              onConversionOptionsChange={setBrowserConversionOptions}
+              onDiscard={() => {
+                setBrowserPanelOperationBusy(false);
+                setBrowserPanelSessionId(null);
+                setBrowserPanelState(null);
+                setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
+                restoredBrowserSessionRef.current = null;
+                lastReportedSessionRef.current = null;
+                onSessionChange?.(null);
+                showFeedback("Recording review discarded.");
+              }}
+              onDismiss={() => {
+                setBrowserPanelOperationBusy(false);
+                setBrowserPanelSessionId(null);
+                setBrowserPanelState(null);
+                setBrowserConversionOptions({ alsoCreateHTTP: false, httpScriptLevel: "url" });
+                restoredBrowserSessionRef.current = null;
+                refresh();
+              }}
+            />
+          )}
           {!browserAvailability ? (
             <p className="rec-browser-note" role="status">
               Checking how this controller can record…
             </p>
-          ) : !browserAvailability.available || (deviceAgentSetup && !api.browserRecorderBridge) ? (
+          ) : !browserAvailability.available ? (
             <div
               className="rec-browser-workstation"
               data-testid="browser-recorder-unavailable"
@@ -2937,232 +6483,7 @@ export default function RecordingStudio({
                   {browserUnavailableReason}
                 </div>
               )}
-              <div
-                className="rec-bridge-panel"
-                data-testid="browser-recorder-bridge-panel"
-              >
-                <div className="rec-browser-unavailable-title">
-                  {browserInstallOffered
-                    ? "Or record from your workstation"
-                    : "Record from your workstation"}
-                </div>
-                <p className="rec-bridge-lead">
-                  {api.browserRecorderBridge
-                    ? "If the agent is not running, run the command again on your computer; then connect to the Recording Agent."
-                    : browserAvailability.available
-                      ? "To capture a phone or tablet, run the APEX Load Recording Agent on a computer on the device's network."
-                      : browserInstallOffered
-                      ? "The browser opens on your computer instead, through the APEX Load Recording Agent."
-                      : "This controller can't open a browser for you, so the browser opens on your computer instead, through the APEX Load Recording Agent."}
-                </p>
-                <div className="rec-bridge-steps">
-                  <div className="rec-bridge-step">
-                    <div className="rec-bridge-step-number">1</div>
-                    <div className="rec-bridge-step-content">
-                      <div className="rec-bridge-step-title">
-                        Download the Recording Agent
-                      </div>
-                      {agentDownload.managed && (
-                        <div className="rec-form-row rec-agent-platform-row">
-                          <div className="rec-label">Platform</div>
-                          <select
-                            className="rec-input"
-                            value={recordingAgentPlatform}
-                            onChange={(event) =>
-                              setRecordingAgentPlatform(event.target.value)
-                            }
-                            aria-label="Recording Agent platform"
-                          >
-                            <option value="">
-                              {recordingAgentPlatformDetecting
-                                ? "Detecting platform…"
-                                : "Choose platform"}
-                            </option>
-                            {CLIENT_DOWNLOAD_PLATFORMS.map((platform) => (
-                              <option
-                                key={platform.value}
-                                value={platform.value}
-                              >
-                                {platform.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                      {agentDownload.managed && recordingAgentIntelMac && (
-                        <div
-                          className="rec-bridge-install-note"
-                          data-testid="recording-agent-intel-mac"
-                        >
-                          {INTEL_MAC_UNSUPPORTED}
-                        </div>
-                      )}
-                      <div className="rec-bridge-install-note">
-                        <a
-                          href={agentDownloadHref}
-                          target="_blank"
-                          rel="noreferrer"
-                          data-desktop-managed-resource={
-                            agentDownload.managed ? "true" : undefined
-                          }
-                          onClick={(event) =>
-                            handleDownloadRecordingAgent(
-                              event,
-                              agentDownload.managed,
-                            )
-                          }
-                        >
-                          Download the APEX Load Recording Agent
-                          {agentDownload.managed && recordingAgentPlatform
-                            ? ` for ${platformLabel(recordingAgentPlatform)}`
-                            : ""}
-                        </a>
-                      </div>
-                      {agentDownload.managed && (
-                        <div className="rec-bridge-help">
-                          {recordingAgentChecksum?.sha256 ? (
-                            <>
-                              SHA-256{" "}
-                              <code>{recordingAgentChecksum.sha256}</code>
-                              {recordingAgentChecksum.filename ? (
-                                <>
-                                  {" "}
-                                  for{" "}
-                                  <code>{recordingAgentChecksum.filename}</code>
-                                </>
-                              ) : null}
-                            </>
-                          ) : (
-                            recordingAgentChecksumStatus ||
-                            (recordingAgentPlatform
-                              ? "SHA-256 will appear when the package manifest is staged."
-                              : "Choose a platform to show the package SHA-256.")
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="rec-bridge-step">
-                    <div className="rec-bridge-step-number">2</div>
-                    <div className="rec-bridge-step-content">
-                      <div className="rec-bridge-step-title">
-                        Run the local command
-                      </div>
-                      <div className="rec-bridge-step-desc">
-                        Paste this command into Terminal (PowerShell on
-                        Windows), in the folder you extracted the agent into.
-                      </div>
-                      <div
-                        className="rec-bridge-terminal"
-                        data-testid="browser-recorder-bridge-terminal"
-                      >
-                        <div className="rec-bridge-terminal-header">
-                          <span>Local terminal command</span>
-                          <span>Token entered at prompt</span>
-                        </div>
-                        <div className="rec-bridge-command-row">
-                          <span className="rec-terminal-prompt">$</span>
-                          <code
-                            className="rec-command"
-                            data-testid="browser-recorder-bridge-command"
-                          >
-                            {bridgeCommand}
-                          </code>
-                        </div>
-                        <div className="rec-bridge-command-actions">
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={handleCopyBridgeCommand}
-                          >
-                            Copy terminal command
-                          </button>
-                          <button
-                            type="button"
-                            className="rec-inline-action"
-                            onClick={handleRegenerateBridgeToken}
-                          >
-                            Regenerate token
-                          </button>
-                        </div>
-                      </div>
-                      <div className="rec-bridge-help">
-                        When the agent asks, paste this pairing token. It is not
-                        included in the command or process arguments.
-                      </div>
-                      <div className="rec-bridge-command-row">
-                        <span className="rec-terminal-prompt">#</span>
-                        {/* Masked so screen shares and recordings do not capture it. */}
-                        <code
-                          className="rec-command"
-                          data-testid="browser-recorder-bridge-token"
-                        >
-                          {bridgeTokenRevealed ? (
-                            bridgeToken
-                          ) : (
-                            <>
-                              <span aria-hidden="true">
-                                {"•".repeat(Math.min(Math.max(bridgeToken.length, 8), 32))}
-                              </span>
-                              <span className="sr-only">Pairing token hidden</span>
-                            </>
-                          )}
-                        </code>
-                      </div>
-                      <div className="rec-bridge-command-actions">
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={handleCopyBridgeToken}
-                        >
-                          Copy pairing token
-                        </button>
-                        <button
-                          type="button"
-                          className="rec-inline-action"
-                          aria-pressed={bridgeTokenRevealed}
-                          onClick={() => setBridgeTokenRevealed((revealed) => !revealed)}
-                        >
-                          {bridgeTokenRevealed ? "Hide token" : "Show token"}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="rec-bridge-step">
-                    <div className="rec-bridge-step-number">3</div>
-                    <div className="rec-bridge-step-content">
-                      <div className="rec-bridge-step-title">
-                        Connect to the agent
-                      </div>
-                      <label className="rec-form-row">
-                        <span className="rec-label">Agent address</span>
-                        <input
-                          className="rec-input"
-                          value={bridgeOrigin}
-                          onChange={(e) => setBridgeOrigin(e.target.value)}
-                          placeholder="http://127.0.0.1:27777"
-                        />
-                      </label>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={handleConnectBridge}
-                        disabled={bridgeVerifying || bridgePairing}
-                      >
-                        {bridgeVerifying
-                          ? "Checking the agent…"
-                          : bridgePairing
-                            ? "Connecting…"
-                            : "Connect"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                {bridgeStatus && (
-                  <div className={`rec-bridge-status ${bridgeStatusTone}`}>
-                    {bridgeStatus}
-                  </div>
-                )}
-              </div>
+              {recordingMode === "browser" && renderBridgePairingPanel(false)}
               {!api.browserRecorderBridge && browserUnavailableReason && (
                 <details className="rec-admin-details">
                   <summary>Details for administrators</summary>
@@ -3197,7 +6518,7 @@ export default function RecordingStudio({
               )}
             </div>
           ) : (
-            <div className="rec-start-form">
+            <div className="rec-start-form" hidden={!!browserPanelSessionId}>
               {api.browserRecorderBridge && (
                 <div
                   className="rec-bridge-connected"
@@ -3219,7 +6540,9 @@ export default function RecordingStudio({
                 </div>
               )}
               <div className="rec-form-row">
-                <div className="rec-label">Start URL</div>
+                <label className="rec-label" htmlFor="rec-browser-start-url">
+                  Start URL
+                </label>
                 <div className="rec-url-input-group">
                   <select
                     className="rec-input rec-url-scheme-select"
@@ -3233,6 +6556,7 @@ export default function RecordingStudio({
                     <option value="http://">http://</option>
                   </select>
                   <input
+                    id="rec-browser-start-url"
                     className="rec-input"
                     value={browserStartAddress}
                     onChange={(e) =>
@@ -3258,8 +6582,11 @@ export default function RecordingStudio({
                 />
               </div>
               <div className="rec-form-row">
-                <div className="rec-label">Emulated device preset</div>
+                <label className="rec-label" htmlFor="rec-browser-device-preset">
+                  Emulated device preset
+                </label>
                 <select
+                  id="rec-browser-device-preset"
                   className="rec-input"
                   value={browserDevice}
                   onChange={(e) => setBrowserDevice(e.target.value)}
@@ -3279,6 +6606,26 @@ export default function RecordingStudio({
                 Presets emulate viewport, mobile mode and touch on the recording
                 workstation. They do not qualify Chrome on a physical iPad.
               </p>
+              <div className="rec-form-row">
+                <label className="rec-label" htmlFor="rec-browser-initial-section">
+                  Initial section
+                </label>
+                <select
+                  id="rec-browser-initial-section"
+                  className="rec-input"
+                  value={browserInitialSection}
+                  onChange={(e) =>
+                    setBrowserInitialSection(
+                      e.target.value as "actions" | "init" | "teardown",
+                    )
+                  }
+                  aria-label="Initial section"
+                >
+                  <option value="actions">Main (actions)</option>
+                  <option value="init">Init (setup)</option>
+                  <option value="teardown">Teardown (cleanup)</option>
+                </select>
+              </div>
               <label className="rec-checkbox-row">
                 <input
                   type="checkbox"
@@ -3351,30 +6698,71 @@ export default function RecordingStudio({
                         : "Capture WebSocket frame payloads"}
                     </span>
                   </label>
-                  <label className="rec-checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={scrubSensitive}
-                      onChange={(e) => setScrubSensitive(e.target.checked)}
+                  <div className="rec-field-with-help">
+                    <label className="rec-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={scrubSensitive}
+                        onChange={(e) => {
+                          userChangedScrubRef.current = true;
+                          setScrubSensitive(e.target.checked);
+                        }}
+                      />
+                      <span>Scrub sensitive credentials and headers</span>
+                    </label>
+                    <RecordingHelpPopover
+                      fieldId="scrub_sensitive"
+                      onSelectHelpField={handleSelectHelpField}
                     />
-                    <span>Scrub sensitive credentials and headers</span>
-                  </label>
-                  <label className="rec-checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={browserDisableQUIC}
-                      onChange={(e) => setBrowserDisableQUIC(e.target.checked)}
+                  </div>
+                  <div className="rec-field-with-help">
+                    <label className="rec-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={browserDisableQUIC}
+                        onChange={(e) => setBrowserDisableQUIC(e.target.checked)}
+                      />
+                      <span>Disable HTTP/3 (QUIC) in the recorded browser</span>
+                    </label>
+                    <RecordingHelpPopover
+                      fieldId="disable_quic"
+                      onSelectHelpField={handleSelectHelpField}
                     />
-                    <span>Disable HTTP/3 (QUIC) in the recorded browser</span>
-                  </label>
+                  </div>
                   <div className="rec-form-row">
-                    <div className="rec-label">
-                      Exclude hosts{" "}
+                    <div>
+                      <label className="rec-label" htmlFor="rec-browser-include-hosts">
+                        Include hosts
+                      </label>{" "}
+                      <span className="rec-hint">
+                        (comma-separated, optional; each also covers its subdomains)
+                      </span>
+                    </div>
+                    <input
+                      id="rec-browser-include-hosts"
+                      className="rec-input"
+                      aria-describedby={profileIncludeHosts.length > 0 ? "rec-profile-browser-include-hosts" : undefined}
+                      value={browserIncludeHosts}
+                      onChange={(e) => setBrowserIncludeHosts(e.target.value)}
+                      placeholder="api.example.com, app.example.com"
+                    />
+                    {profileIncludeHosts.length > 0 && (
+                      <span className="rec-hint" id="rec-profile-browser-include-hosts">
+                        Recording profile “{recordingProfile?.name}” also includes: {profileIncludeHosts.join(", ")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="rec-form-row">
+                    <div>
+                      <label className="rec-label" htmlFor="rec-browser-exclude-hosts">
+                        Exclude hosts
+                      </label>{" "}
                       <span className="rec-hint">
                         (comma-separated; each also covers its subdomains)
                       </span>
                     </div>
                     <input
+                      id="rec-browser-exclude-hosts"
                       className="rec-input"
                       aria-label="Exclude hosts"
                       aria-describedby={profileBrowserHostsNote ? "rec-profile-browser-hosts" : undefined}
@@ -3390,12 +6778,18 @@ export default function RecordingStudio({
                   </div>
                   {storageStatesListed && (
                     <div className="rec-form-row">
-                      <label className="rec-label" htmlFor="rec-browser-storage-state">
-                        Start signed in{" "}
-                        <span className="rec-hint">
-                          (a login state saved from an earlier recording)
-                        </span>
-                      </label>
+                      <div className="rec-field-with-help">
+                        <label className="rec-label" htmlFor="rec-browser-storage-state">
+                          Start signed in{" "}
+                          <span className="rec-hint">
+                            (a login state saved from an earlier recording)
+                          </span>
+                        </label>
+                        <RecordingHelpPopover
+                          fieldId="start_signed_in"
+                          onSelectHelpField={handleSelectHelpField}
+                        />
+                      </div>
                       <select
                         id="rec-browser-storage-state"
                         className="rec-input"
@@ -3444,59 +6838,46 @@ export default function RecordingStudio({
                 {browserSidebar
                   ? "; its ⋯ button opens sections, transactions, notes and recent steps"
                   : ""}
-                . Manage the session from there or from the control panel
-                docked below.
+                . Manage the session from there or from the control panel that
+                opens here.
               </p>
             </div>
-          )}
-
-          {browserPanelSessionId && (
-            <BrowserRecorderControlPanel
-              destinationControl={destinationInBrowserPanel ? destinationControl : undefined}
-              sessionId={browserPanelSessionId}
-              recordingProfileId={recordingProfileId || undefined}
-              recordingProfileHTTPScriptLevel={recordingProfileLevel}
-              folderId={folderId}
-              onImported={onImported}
-              onEdit={onEdit}
-              onOperationBusyChange={setBrowserPanelOperationBusy}
-              onDismiss={() => {
-                setBrowserPanelOperationBusy(false);
-                setBrowserPanelSessionId(null);
-                refresh();
-              }}
-            />
           )}
 
         </div>
-        {recordingMode === 'browser' && (api.browserRecorderBridge ? (
-          <DeviceCapturePanel
-            connection={api.browserRecorderBridge}
-            projectId={activeProject?.id}
-            folderId={folderId}
-            commitGenericImportBatch={api.commitGenericImportBatch}
-            onImported={onImported}
-            recordingProfile={recordingProfile}
-            scrubSensitive={scrubSensitive}
-          />
-        ) : browserAvailability && (
-          <div className="rec-controls-card rec-device-capture" data-testid="device-capture-setup">
+        {api.browserRecorderBridge ? (
+          <div
+            data-testid="device-capture-slot"
+            hidden={recordingMode !== 'device'}
+          >
+            <DeviceCapturePanel
+              connection={api.browserRecorderBridge}
+              projectId={activeProject?.id}
+              folderId={folderId}
+              hidden={Boolean(hidden) || recordingMode !== 'device'}
+              onStageChange={setDeviceCaptureStage}
+              commitGenericImportBatch={api.commitGenericImportBatch}
+              onImported={onImported}
+              recordingProfile={recordingProfile}
+              scrubSensitive={scrubSensitive}
+              onIncludeHostsChange={setDeviceIncludeHosts}
+            />
+          </div>
+        ) : (
+          <div
+            className="rec-controls-card rec-device-capture"
+            data-testid="device-capture-setup"
+            hidden={recordingMode !== 'device'}
+          >
             <div className="rec-option-heading">
               <h3 className="rec-section-title">Capture a phone or tablet</h3>
               <p>
-                The APEX Load Recording Agent records a device's apps through a proxy on a
-                computer on the same network.
+                Pair your workstation&apos;s APEX Load Recording Agent to proxy traffic from a phone or tablet on the same network.
               </p>
             </div>
-            {browserAvailability.available && !deviceAgentSetup ? (
-              <button type="button" className="btn btn-secondary" onClick={() => setDeviceAgentSetup(true)}>
-                Set up the Recording Agent
-              </button>
-            ) : (
-              <p className="rec-hint">Follow the Recording Agent steps above, then click Connect.</p>
-            )}
+            {recordingMode === 'device' && renderBridgePairingPanel(true)}
           </div>
-        ))}
+        )}
 
         <div
           className="rec-controls-card rec-proxy-recorder-option"
@@ -3516,15 +6897,22 @@ export default function RecordingStudio({
           {/* Proxy setup */}
           <div className="rec-setup-section">
             <button
-              aria-label="Toggle proxy recorder setup"
               type="button"
               className="rec-setup-toggle"
               aria-expanded={showSetup}
               aria-controls="recording-proxy-setup-steps"
-              onClick={() => setShowSetup(!showSetup)}
+              onClick={() => {
+                proxySetupUserToggledRef.current = true;
+                setShowSetup((prev) => {
+                  const next = !prev;
+                  writeProxySetupPreference(next);
+                  return next;
+                });
+              }}
             >
               <div className="rec-proxy-header">
                 <svg
+                  aria-hidden="true"
                   width="18"
                   height="18"
                   viewBox="0 0 24 24"
@@ -3541,6 +6929,7 @@ export default function RecordingStudio({
                 <span>Proxy setup</span>
               </div>
               <svg
+                aria-hidden="true"
                 className={`rec-chevron ${showSetup ? "open" : ""}`}
                 width="16"
                 height="16"
@@ -3703,8 +7092,30 @@ export default function RecordingStudio({
                       <div className="rec-step-note">
                         When the browser requests proxy credentials, use
                         username <code>apexload</code> and password{" "}
-                        <code>{proxyAuthToken}</code>. This per-launch password
-                        changes whenever APEX Load restarts.{" "}
+                        <code data-testid="proxy-auth-password">
+                          {proxyPasswordRevealed ? (
+                            proxyAuthToken
+                          ) : (
+                            <>
+                              <span aria-hidden="true">••••••••</span>
+                              <span className="sr-only">Proxy password hidden</span>
+                            </>
+                          )}
+                        </code>
+                        . This per-launch password changes whenever APEX Load
+                        restarts.{" "}
+                        <button
+                          className="rec-inline-action"
+                          type="button"
+                          aria-pressed={proxyPasswordRevealed}
+                          onClick={() =>
+                            setProxyPasswordRevealed((revealed) => !revealed)
+                          }
+                        >
+                          {proxyPasswordRevealed
+                            ? "Hide password"
+                            : "Show password"}
+                        </button>{" "}
                         <button
                           className="rec-inline-action"
                           type="button"
@@ -3807,14 +7218,34 @@ export default function RecordingStudio({
                             >
                               Copy restore proxy command
                             </button>
-                            <button
-                              className="rec-download-alt"
-                              type="button"
-                              onClick={handleOpenMacOSNetworkSettings}
-                            >
-                              Open network settings
-                            </button>
+                            {isDesktopSurface() ? (
+                              <button
+                                className="rec-download-alt"
+                                type="button"
+                                onClick={handleOpenMacOSNetworkSettings}
+                              >
+                                Open network settings
+                              </button>
+                            ) : (
+                              <span className="rec-hint">
+                                Open System Settings &gt; Network manually on this
+                                device.
+                              </span>
+                            )}
                           </div>
+                          <details className="rec-script-preview">
+                            <summary>Preview terminal script</summary>
+                            <pre>
+                              <code>
+                                {buildMacOSStartProxyCommandPreview(
+                                  proxyPort,
+                                  macOSNetworkService,
+                                  proxyHost,
+                                  Boolean(proxyAuthToken.trim()),
+                                )}
+                              </code>
+                            </pre>
+                          </details>
                         </div>
                       ) : (
                         <div className="rec-proxy-platform">
@@ -3840,14 +7271,32 @@ export default function RecordingStudio({
                             >
                               Copy Windows restore command
                             </button>
-                            <button
-                              className="rec-download-alt"
-                              type="button"
-                              onClick={handleOpenWindowsProxySettings}
-                            >
-                              Open Windows proxy settings
-                            </button>
+                            {isDesktopSurface() ? (
+                              <button
+                                className="rec-download-alt"
+                                type="button"
+                                onClick={handleOpenWindowsProxySettings}
+                              >
+                                Open Windows proxy settings
+                              </button>
+                            ) : (
+                              <span className="rec-hint">
+                                Open Windows Settings &gt; Network &amp;
+                                internet &gt; Proxy manually on this device.
+                              </span>
+                            )}
                           </div>
+                          <details className="rec-script-preview">
+                            <summary>Preview terminal script</summary>
+                            <pre>
+                              <code>
+                                {buildWindowsStartProxyCommand(
+                                  proxyPort,
+                                  proxyHost,
+                                )}
+                              </code>
+                            </pre>
+                          </details>
                         </div>
                       )}
                     </div>
@@ -3955,18 +7404,30 @@ export default function RecordingStudio({
                   <input
                     type="checkbox"
                     checked={captureCookies}
-                    onChange={(e) => setCaptureCookies(e.target.checked)}
+                    onChange={(e) => {
+                      userChangedCaptureCookiesRef.current = true;
+                      setCaptureCookies(e.target.checked);
+                    }}
                   />
                   <span>Capture cookies (may include secrets)</span>
                 </label>
-                <label className="rec-checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={scrubSensitive}
-                    onChange={(e) => setScrubSensitive(e.target.checked)}
+                <div className="rec-field-with-help">
+                  <label className="rec-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={scrubSensitive}
+                      onChange={(e) => {
+                        userChangedScrubRef.current = true;
+                        setScrubSensitive(e.target.checked);
+                      }}
+                    />
+                    <span>Scrub sensitive credentials and headers</span>
+                  </label>
+                  <RecordingHelpPopover
+                    fieldId="scrub_sensitive"
+                    onSelectHelpField={handleSelectHelpField}
                   />
-                  <span>Scrub sensitive credentials and headers</span>
-                </label>
+                </div>
                 <button
                   className="btn btn-primary rec-start-btn"
                   onClick={handleStart}
@@ -4012,6 +7473,25 @@ export default function RecordingStudio({
                     allow private targets for the recording proxy.
                   </div>
                 )}
+                {(() => {
+                  const activeWarnings = uniqueSessionWarnings(
+                    activeSession.warnings,
+                  );
+                  return (
+                    activeWarnings.length > 0 && (
+                      <ul
+                        className="rec-session-warnings"
+                        aria-label="Active session warnings"
+                      >
+                        {activeWarnings.map((warning) => (
+                          <li key={warning} className="rec-session-warning">
+                            {warning}
+                          </li>
+                        ))}
+                      </ul>
+                    )
+                  );
+                })()}
                 {proxyQuiet && (activeSession.rejected_requests ?? 0) === 0 && (
                   <div className="rec-feedback" role="status" data-testid="recording-proxy-quiet">
                     No requests yet. Check that your browser sends its traffic
@@ -4019,7 +7499,10 @@ export default function RecordingStudio({
                     <button
                       type="button"
                       className="rec-inline-action"
-                      onClick={() => setShowSetup(true)}
+                      onClick={() => {
+                        proxySetupUserToggledRef.current = true;
+                        setShowSetup(true);
+                      }}
                     >
                       Show proxy setup
                     </button>
@@ -4037,20 +7520,29 @@ export default function RecordingStudio({
 
                 {/* Live request feed */}
                 {activeSession.requests &&
-                  activeSession.requests.length > 0 && (
-                    <div className="rec-live-feed">
-                      <div className="rec-feed-header">
-                        <span>Live requests</span>
-                        <span className="rec-feed-count">
-                          {activeSession.request_count ??
-                            activeSession.requests.length}
-                        </span>
-                      </div>
-                      <div className="rec-feed-list">
-                        {[...activeSession.requests]
-                          .reverse()
-                          .slice(0, 20)
-                          .map((req) => (
+                  activeSession.requests.length > 0 && (() => {
+                    const totalLiveCount =
+                      activeSession.request_count ??
+                      activeSession.requests.length;
+                    const visibleLiveRequests = [...activeSession.requests]
+                      .reverse()
+                      .slice(0, 20);
+                    return (
+                      <div className="rec-live-feed">
+                        <div className="rec-feed-header">
+                          <span>Live requests</span>
+                          <span className="rec-feed-count">
+                            {totalLiveCount}
+                          </span>
+                        </div>
+                        {(totalLiveCount > 20 ||
+                          activeSession.requests.length > 20) && (
+                          <div className="rec-feed-cap-note">
+                            Showing latest 20 of {totalLiveCount} requests
+                          </div>
+                        )}
+                        <div className="rec-feed-list">
+                          {visibleLiveRequests.map((req) => (
                             <div key={req.seq} className="rec-feed-item">
                               <span
                                 className={`rec-method ${req.method.toLowerCase()}`}
@@ -4070,9 +7562,10 @@ export default function RecordingStudio({
                               </span>
                             </div>
                           ))}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                 <button
                   className="btn btn-secondary rec-stop-btn"
@@ -4096,20 +7589,38 @@ export default function RecordingStudio({
                     ? "Resume recording"
                     : "Pause recording"}
                 </button>
-                <button
-                  className="btn btn-secondary rec-stop-btn"
-                  type="button"
-                  onClick={() => handleCopyMacOSProxyCommand("restore")}
-                >
-                  Copy restore proxy command
-                </button>
-                <button
-                  className="btn btn-secondary rec-stop-btn"
-                  type="button"
-                  onClick={() => handleCopyWindowsProxyCommand("restore")}
-                >
-                  Copy Windows restore command
-                </button>
+                {(() => {
+                  const windowsPrimary = isWindowsClientOS();
+                  const macRestoreButton = (
+                    <button
+                      className="btn btn-secondary rec-stop-btn"
+                      type="button"
+                      onClick={() => handleCopyMacOSProxyCommand("restore")}
+                    >
+                      Copy restore proxy command
+                    </button>
+                  );
+                  const windowsRestoreButton = (
+                    <button
+                      className="btn btn-secondary rec-stop-btn"
+                      type="button"
+                      onClick={() => handleCopyWindowsProxyCommand("restore")}
+                    >
+                      Copy Windows restore command
+                    </button>
+                  );
+                  return (
+                    <>
+                      {windowsPrimary ? windowsRestoreButton : macRestoreButton}
+                      <details className="rec-other-os">
+                        <summary>Other OS</summary>
+                        <div className="rec-other-os-actions">
+                          {windowsPrimary ? macRestoreButton : windowsRestoreButton}
+                        </div>
+                      </details>
+                    </>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -4132,21 +7643,46 @@ export default function RecordingStudio({
 
       {/* Recent recordings, of both methods */}
       {recentRecordings.length > 0 && (
-        <div className="rec-sessions-section" data-testid="recent-recordings">
+        <div
+          className="rec-sessions-section"
+          data-testid="recent-recordings"
+          hidden={stage === "capture" || undefined}
+        >
           <h3 className="rec-section-title">Recent recordings</h3>
-          {stoppedSessions.length > 0 && (
+          {proxyStage === "setup" && stoppedSessions.length > 0 && (
             <label className="rec-convert-option">
               <input
                 type="checkbox"
                 checked={parameterizeInputs}
+                disabled={
+                  converting ||
+                  convertedSaveInProgress ||
+                  convertedCredentialActionInProgress ||
+                  convertedParameterizationApplying
+                }
                 onChange={(e) => {
                   sourceSecretSessions.clear("converted");
                   advanceConvertedReviewGeneration();
+                  convertedCredentialActionTokenRef.current += 1;
+                  convertedCredentialActionInFlightRef.current = null;
+                  setConvertedCredentialActionInProgress(false);
+                  setConvertedParamResetEpoch((c) => c + 1);
+                  convertedParameterizationApplyingRef.current = false;
+                  setConvertedParameterizationApplying(false);
                   resetConvertTask();
+                  clearProxyScriptNameForSession();
+                  setConvertedSourceMeta(null);
+                  updateSavedConvertedGeneration(null);
+                  updateSavedProxyScriptName(null);
+                  updateSavedConvertedRecord(null);
                   convertedPreparedScriptRef.current = null;
                   convertedSourceRecordingSessionIDRef.current = null;
                   convertedBatchSaveOperationRef.current = null;
-                  setConvertedPreparedSecrets(null);
+                  setPendingProxyBatchSave(false);
+                  handleConvertedPreparedSecretsChange(null);
+                  handleConvertedSecretDestStateChange({});
+                  convertedConfiguredSecretsSeqRef.current = 0;
+                  setConvertedConfiguredSecretsSeq(0);
                   setParameterizeInputs(e.target.checked);
                 }}
               />
@@ -4235,7 +7771,15 @@ export default function RecordingStudio({
                     </button>
                   </div>
                 </div>
-              ) : (
+              ) : (() => {
+                const sessionRequestCount =
+                  recording.session.request_count ??
+                  recording.session.requests?.length ??
+                  0;
+                const sessionWarnings = uniqueSessionWarnings(
+                  recording.session.warnings,
+                );
+                return (
                 <div
                   key={`proxy:${recording.session.id}`}
                   className={`rec-session-card ${selectedSession?.id === recording.session.id ? "selected" : ""}`}
@@ -4255,9 +7799,7 @@ export default function RecordingStudio({
                     </span>
                     <span className="rec-session-meta">
                       <span>
-                        {recording.session.request_count ??
-                          recording.session.requests?.length ??
-                          0}{" "}
+                        {sessionRequestCount}{" "}
                         requests
                       </span>
                       <span>{recording.session.base_url || "No base URL"}</span>
@@ -4272,15 +7814,66 @@ export default function RecordingStudio({
                       </span>
                     </span>
                   </button>
+                  {sessionWarnings.length > 0 && (
+                    <ul
+                      className="rec-session-warnings"
+                      aria-label="Session warnings"
+                    >
+                      {sessionWarnings.slice(0, 3).map((warning) => (
+                        <li key={warning} className="rec-session-warning">
+                          {warning}
+                        </li>
+                      ))}
+                      {sessionWarnings.length > 3 && (
+                        <li className="rec-session-warning rec-session-warning-more">
+                          +{sessionWarnings.length - 3} more{" "}
+                          {sessionWarnings.length - 3 === 1
+                            ? "warning"
+                            : "warnings"}
+                        </li>
+                      )}
+                    </ul>
+                  )}
                   <div className="rec-session-actions">
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
+                      aria-label={
+                        converting
+                          ? `Converting… (${recording.session.name})`
+                          : `Convert to script (${recording.session.name})`
+                      }
                       onClick={(e) => {
                         e.stopPropagation();
                         handleConvert(recording.session);
                       }}
-                      disabled={converting}
+                      disabled={
+                        sessionRequestCount === 0 ||
+                        converting ||
+                        convertedSaveInProgress ||
+                        convertedCredentialActionInProgress ||
+                        convertedParameterizationApplying ||
+                        Boolean(
+                          inFlightSalesforceAttempt &&
+                            convertedSourceMeta?.sessionId ===
+                              recording.session.id &&
+                            inFlightSalesforceAttempt.sessionId !==
+                              recording.session.id,
+                        ) ||
+                        Boolean(
+                          salesforceSourceMeta?.sessionId &&
+                            salesforceSourceMeta.sessionId !==
+                              recording.session.id &&
+                            (salesforceSaveInProgress ||
+                              salesforceCredentialActionInProgress ||
+                              salesforceParameterizationApplying),
+                        )
+                      }
+                      title={
+                        sessionRequestCount === 0
+                          ? "Record at least 1 request before converting"
+                          : undefined
+                      }
                     >
                       {converting ? "Converting…" : "Convert to script"}
                     </button>
@@ -4288,11 +7881,36 @@ export default function RecordingStudio({
                       <button
                         type="button"
                         className="btn btn-sm btn-secondary"
+                        aria-label={
+                          reviewingSalesforce
+                            ? `Reviewing… (${recording.session.name})`
+                            : `Review Salesforce HTTP (${recording.session.name})`
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
                           handleReviewSalesforceSession(recording.session);
                         }}
-                        disabled={reviewingSalesforce}
+                        disabled={
+                          reviewingSalesforce ||
+                          salesforceSaveInProgress ||
+                          salesforceCredentialActionInProgress ||
+                          salesforceParameterizationApplying ||
+                          Boolean(
+                            inFlightConvertedAttempt &&
+                              salesforceSourceMeta?.sessionId ===
+                                recording.session.id &&
+                              inFlightConvertedAttempt.sessionId !==
+                                recording.session.id,
+                          ) ||
+                          Boolean(
+                            convertedSourceMeta?.sessionId &&
+                              convertedSourceMeta.sessionId !==
+                                recording.session.id &&
+                              (convertedSaveInProgress ||
+                                convertedCredentialActionInProgress ||
+                                convertedParameterizationApplying),
+                          )
+                        }
                       >
                         {reviewingSalesforce
                           ? "Reviewing…"
@@ -4302,6 +7920,7 @@ export default function RecordingStudio({
                     <button
                       type="button"
                       className="btn btn-sm btn-secondary"
+                      aria-label={`Export HAR (${recording.session.name})`}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleExportHAR(recording.session);
@@ -4321,600 +7940,1390 @@ export default function RecordingStudio({
                     </button>
                   </div>
                 </div>
-              ),
+                );
+              })(),
             )}
           </div>
         </div>
       )}
 
-      {/* Selected session detail */}
-      {selectedSession && (
-        <div className="rec-detail-section">
-          <h3 className="rec-section-title">
-            Request detail: {selectedSession.name}
-            <span className="rec-detail-count">
-              {selectedSession.request_count ??
-                selectedSession.requests?.length ??
-                0}{" "}
-              requests
-            </span>
-          </h3>
-          <div ref={requestTableRef} className="rec-detail-table-wrap">
-            <table className="rec-detail-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Method</th>
-                  <th>Path</th>
-                  <th>Status</th>
-                  <th>Time</th>
-                  <th>Think</th>
-                  <th>Type</th>
-                  <th>Size</th>
-                  <th>Use</th>
-                </tr>
-              </thead>
-              <tbody>
-                {virtualizeSelectedRequests && selectedRequestPaddingTop > 0 && (
-                  <tr aria-hidden="true"><td aria-label="Virtualized rows omitted" colSpan={9} style={{ height: selectedRequestPaddingTop, padding: 0, border: 0 }} /></tr>
-                )}
-                {(virtualizeSelectedRequests
-                  ? selectedRequestVirtualRows.map(item => selectedRequests[item.index])
-                  : selectedRequests
-                ).map((req) => (
-                  <tr
-                    key={req.seq}
-                    className={`${req.is_static ? "static" : ""} ${req.excluded ? "static" : ""} ${selectedRequest?.seq === req.seq ? "selected" : ""}`}
-                  >
-                    <td className="cell-mono">{req.seq}</td>
-                    <td>
-                      <span
-                        className={`rec-method ${req.method.toLowerCase()}`}
-                      >
-                        {req.method}
-                      </span>
-                    </td>
-                    <td className="cell-path" title={req.url}>
-                      <button
-                        aria-label={`Select request ${req.seq}`}
-                        type="button"
-                        className="rec-request-select"
-                        aria-pressed={selectedRequest?.seq === req.seq}
-                        onClick={() => selectRequest(req)}
-                      >
-                        {req.step_name || req.path}
-                        {req.query_string ? `?${req.query_string}` : ""}
-                      </button>
-                    </td>
-                    <td className={req.status_code >= 400 ? "text-danger" : ""}>
-                      {req.status_code}
-                    </td>
-                    <td className="cell-mono">
-                      {req.response_time_ms.toFixed(0)}ms
-                    </td>
-                    <td className="cell-mono">
-                      {req.think_time_ms > 0 ? `${req.think_time_ms}ms` : "—"}
-                    </td>
-                    <td className="cell-muted">
-                      {req.resource_type ||
-                        (req.content_type
-                          ? req.content_type.split(";")[0]
-                          : "—")}
-                    </td>
-                    <td className="cell-mono">
-                      {(req.body_size_bytes || 0) +
-                        (req.response_body_size_bytes || 0)}
-                      B
-                      {req.body_truncated || req.response_body_truncated
-                        ? "*"
-                        : ""}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary"
-                        disabled={isRequestUpdating(selectedSession.id, req.seq)}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleRequestExcluded(selectedSession, req);
-                        }}
-                      >
-                        {req.excluded ? "Include" : "Exclude"}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {virtualizeSelectedRequests && selectedRequestPaddingBottom > 0 && (
-                  <tr aria-hidden="true"><td aria-label="Virtualized rows omitted" colSpan={9} style={{ height: selectedRequestPaddingBottom, padding: 0, border: 0 }} /></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          {selectedRequest && (
-            <div className="rec-request-editor">
-              <div className="rec-editor-header">
-                <div>
-                  <span
-                    className={`rec-method ${selectedRequest.method.toLowerCase()}`}
-                  >
-                    {selectedRequest.method}
+      {/* Proxy recording review workspace */}
+      {(selectedSession ||
+        unselectedProxySessionId ||
+        (convertResult && convertedScript) ||
+        (salesforceResult && salesforceScript)) &&
+        (() => {
+          const unselectedSessionSummary = unselectedProxySessionId
+            ? sessions.find((s) => s.id === unselectedProxySessionId) || null
+            : null;
+          const proxyReviewSession =
+            selectedSession ||
+            (unselectedProxySessionId
+              ? unselectedSessionSummary ||
+                (convertedSourceMeta?.sessionId === unselectedProxySessionId
+                  ? resolveSessionForRefresh(convertedSourceMeta)
+                  : null) ||
+                (salesforceSourceMeta?.sessionId === unselectedProxySessionId
+                  ? resolveSessionForRefresh(salesforceSourceMeta)
+                  : null)
+              : null) ||
+            (convertedSourceMeta
+              ? resolveSessionForRefresh(convertedSourceMeta)
+              : null) ||
+            (salesforceSourceMeta
+              ? resolveSessionForRefresh(salesforceSourceMeta)
+              : null);
+          const proxySessionRequestCount =
+            proxyReviewSession?.request_count ??
+            proxyReviewSession?.requests?.length ??
+            0;
+          const selectedSessionWarnings = proxyReviewSession
+            ? uniqueSessionWarnings(proxyReviewSession.warnings)
+            : [];
+          const hasConvertedDraft = Boolean(
+            convertResult &&
+              convertedScript &&
+              (!proxyReviewSession ||
+                convertedSourceMeta?.sessionId === proxyReviewSession.id),
+          );
+          const hasSalesforceDraft = Boolean(
+            salesforceResult &&
+              salesforceScript &&
+              (!proxyReviewSession ||
+                salesforceSourceMeta?.sessionId === proxyReviewSession.id),
+          );
+          const proxyConvertStale = hasConvertedDraft && convertResultStale;
+          const proxyCredentialsBlocked =
+            hasConvertedDraft &&
+            !hasSavedCredentialPreservingConverted &&
+            !convertedCredentialsValid;
+          const proxyBlockingCredentialCount = proxyCredentialsBlocked
+            ? Math.max(
+                1,
+                convertedDeferredSecretCount ||
+                  convertedSecretRequirements.length,
+              )
+            : 0;
+          const proxyCredentialsBadgeCount = hasConvertedDraft
+            ? proxyBlockingCredentialCount > 0
+              ? proxyBlockingCredentialCount
+              : convertedDeferredSecretCount
+            : 0;
+          const salesforceCredentialsBlocked =
+            hasSalesforceDraft &&
+            !hasSavedCredentialPreservingSalesforce &&
+            !salesforceCredentialsValid;
+          const normalizedProxyCorrelations = hasConvertedDraft
+            ? normalizeRecordingCorrelations(convertResult?.correlations)
+            : [];
+          const proxyDataParametersCount = hasConvertedDraft
+            ? (convertResult?.parameterization?.suggestions?.length || 0) +
+              normalizedProxyCorrelations.length
+            : 0;
+          const activeConvertedWarnings = hasConvertedDraft
+            ? convertedWarnings
+            : [];
+          const activeConvertedInfoNotes = hasConvertedDraft
+            ? convertedInfoNotes
+            : [];
+          const activeRecordingNotes = hasConvertedDraft ? recordingNotes : [];
+          const proxyUnsupportedCount = hasConvertedDraft
+            ? (convertResult?.unsupported_elements?.length ?? 0)
+            : 0;
+          const proxyDiagnosticsCount =
+            selectedSessionWarnings.length +
+            activeConvertedWarnings.length +
+            activeConvertedInfoNotes.length +
+            activeRecordingNotes.length +
+            proxyUnsupportedCount;
+          const convertButtonDisabled =
+            !proxyReviewSession ||
+            proxySessionRequestCount === 0 ||
+            converting ||
+            Boolean(hasConvertedDraft && convertedLockedByPending) ||
+            convertedSaveInProgress ||
+            convertedCredentialActionInProgress ||
+            convertedParameterizationApplying ||
+            Boolean(
+              salesforceSourceMeta?.sessionId &&
+                salesforceSourceMeta.sessionId !== proxyReviewSession.id &&
+                (salesforceSaveInProgress ||
+                  salesforceCredentialActionInProgress ||
+                  salesforceParameterizationApplying),
+            );
+          const saveConvertedDisabled =
+            convertedLockedByPending ||
+            !hasConvertedDraft ||
+            proxyConvertStale ||
+            (!hasSavedCredentialPreservingConverted &&
+              ((!convertedUncertainRetryPending &&
+                Boolean(convertedImportDraftExpiry?.expired)) ||
+                !convertedCredentialsValid)) ||
+            convertedSaveInProgress ||
+            convertedCredentialActionInProgress ||
+            convertedParameterizationApplying;
+          const editConvertedDisabled =
+            convertedLockedByPending ||
+            !hasConvertedDraft ||
+            proxyConvertStale ||
+            !convertedReviewScript ||
+            (!hasSavedCredentialPreservingConverted &&
+              (convertedImportDraftExpiry?.expired ||
+                !convertedCredentialsValid)) ||
+            convertedSaveInProgress ||
+            convertedCredentialActionInProgress ||
+            convertedParameterizationApplying;
+          const refreshSourceSession =
+            hasConvertedDraft && convertedSourceMeta
+              ? resolveSessionForRefresh(convertedSourceMeta)
+              : proxyReviewSession;
+
+          const proxyReviewHeader = (
+            <div className="rec-review-header-bar">
+              <div className="rec-review-title-row">
+                <div className="rec-review-title-meta">
+                  <span className="rec-review-title-name">
+                    {proxyReviewSession?.name || effectiveProxyScriptName}
                   </span>
-                  <code>
-                    {selectedRequest.path}
-                    {selectedRequest.query_string
-                      ? `?${selectedRequest.query_string}`
-                      : ""}
-                  </code>
+                  {proxyReviewSession && (
+                    <span className="rec-detail-count">
+                      {proxySessionRequestCount} requests
+                    </span>
+                  )}
                 </div>
-                <span className="cell-mono">#{selectedRequest.seq}</span>
+                <div className="rec-review-header-actions">
+                  {hasConvertedDraft && onEdit && (
+                    <button
+                      className="btn btn-secondary"
+                      type="button"
+                      onClick={() => {
+                        void handleEditConvertedScript();
+                      }}
+                      disabled={editConvertedDisabled}
+                    >
+                      {convertedCredentialActionInProgress
+                        ? "Preparing editor…"
+                        : convertedRequiresCredentialPreservingSave
+                          ? "Save and open in Visual Editor"
+                          : "Open in Visual Editor"}
+                    </button>
+                  )}
+                  {proxyReviewSession && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => handleExportHAR(proxyReviewSession)}
+                    >
+                      Export HAR
+                    </button>
+                  )}
+                  {proxyReviewSession &&
+                    recordingLooksSalesforce(proxyReviewSession) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() =>
+                          handleReviewSalesforceSession(proxyReviewSession)
+                        }
+                        disabled={
+                          reviewingSalesforce ||
+                          Boolean(hasSalesforceDraft && salesforceLockedByPending) ||
+                          salesforceSaveInProgress ||
+                          salesforceCredentialActionInProgress ||
+                          salesforceParameterizationApplying ||
+                          Boolean(
+                            convertedSourceMeta?.sessionId &&
+                              convertedSourceMeta.sessionId !==
+                                proxyReviewSession.id &&
+                              (convertedSaveInProgress ||
+                                convertedCredentialActionInProgress ||
+                                convertedParameterizationApplying),
+                          )
+                        }
+                      >
+                        {reviewingSalesforce
+                          ? "Reviewing…"
+                          : "Review Salesforce HTTP"}
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    className="rec-inline-action"
+                    disabled={operationBusy}
+                    onClick={() => {
+                      void handleDiscardProxyReview();
+                    }}
+                  >
+                    Discard recording
+                  </button>
+                </div>
               </div>
-              <div className="rec-editor-grid">
-                <label className="rec-form-row">
-                  <span className="rec-label">Step name</span>
-                  <input
-                    className="rec-input"
-                    value={requestDraft.step_name}
-                    onChange={(e) =>
-                      setRequestDraft((prev) => ({
-                        ...prev,
-                        step_name: e.target.value,
-                      }))
-                    }
-                    placeholder={`${selectedRequest.method} ${selectedRequest.path}`}
-                  />
-                </label>
-                <label className="rec-form-row">
-                  <span className="rec-label">Transaction</span>
-                  <input
-                    className="rec-input"
-                    value={requestDraft.transaction_name}
-                    onChange={(e) =>
-                      setRequestDraft((prev) => ({
-                        ...prev,
-                        transaction_name: e.target.value,
-                      }))
-                    }
-                    placeholder="e.g. Login, Browse Catalog, Checkout"
-                  />
-                </label>
-                <label className="rec-form-row">
-                  <span className="rec-label">Think time (ms)</span>
-                  <input
-                    className="rec-input"
-                    type="number"
-                    min="0"
-                    value={requestDraft.think_time_ms}
-                    onChange={(e) =>
-                      setRequestDraft((prev) => ({
-                        ...prev,
-                        think_time_ms: Math.max(0, Number(e.target.value) || 0),
-                      }))
-                    }
-                  />
-                </label>
-                <label className="rec-editor-check">
-                  <input
-                    type="checkbox"
-                    checked={!requestDraft.excluded}
-                    onChange={(e) =>
-                      setRequestDraft((prev) => ({
-                        ...prev,
-                        excluded: !e.target.checked,
-                      }))
-                    }
-                  />
-                  Use in generated script
-                </label>
-              </div>
-              <label className="rec-form-row">
-                <span className="rec-label">Note</span>
-                <textarea
-                  className="rec-input rec-textarea"
-                  value={requestDraft.note}
-                  onChange={(e) =>
-                    setRequestDraft((prev) => ({
-                      ...prev,
-                      note: e.target.value,
-                    }))
-                  }
-                  placeholder="Capture intent, manual correlation notes, or cleanup reminders"
-                />
-              </label>
-              <div className="rec-editor-actions">
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={handleSaveRequestDetails}
-                  disabled={isRequestUpdating(selectedSession.id, selectedRequest.seq)}
-                >
-                  Save request
-                </button>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => selectRequest(null)}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
 
-      {/* Convert Result */}
-      {convertResult && convertedScript && (
-        <div className="rec-convert-result" ref={convertResultRef}>
-          <h3 className="rec-section-title">Review the converted script</h3>
-          {!destinationInBrowserPanel && destinationControl}
-          {convertedSecretRequirements.length > 0 && (
-            <SecretBindingReview
-              ref={convertedCredentialReviewRef}
-              requirements={convertedSecretRequirements}
-              reviewGeneration={convertedCredentialReviewIdentity}
-              projectId={activeProject?.id}
-              sourceSecretSessionId={convertResult.source_secret_session_id}
-              sourceSecretSessionExpiresAt={
-                convertResult.source_secret_session_expires_at
-              }
-              sourceMigrationAllowed={
-                convertResult.source_secret_migration_allowed
-              }
-              disabled={
-                convertedSaveInProgress ||
-                convertedCredentialActionInProgress ||
-                convertedParameterizationApplying
-              }
-              onApply={handleApplyConvertedSecretBindings}
-              onPreparedChange={setConvertedPreparedSecrets}
-              onProjectSecretsConfigured={handleConvertedProjectSecretsConfigured}
-            />
-          )}
-          {convertedProjectSecretsConfiguredForReview && (
-            <div className="rec-feedback" role="status">
-              Project-secret values configured during this review remain in Project Secrets independently of script saving.
-              {" "}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
-            </div>
-          )}
-          {convertResult.parameterization &&
-            (convertResult.parameterization.suggestions?.length || 0) > 0 &&
-            convertedReviewScript && (
-              <ParameterizationReview
-                parameterization={convertResult.parameterization}
-                script={convertedReviewScript}
-                reviewGeneration={`${convertedReviewGeneration}:${activeProject?.id || ""}`}
-                disabled={
-                  convertedSaveInProgress || convertedCredentialActionInProgress
-                }
-                onApplyingChange={setConvertedParameterizationApplying}
-                onApplied={handleApplyConvertedParameterization}
-              />
-            )}
-          <div className="rec-result-summary">
-            <div className="rec-result-item">
-              <span className="rec-result-label">Script</span>
-              <span className="rec-result-value">{convertedScript.name}</span>
-            </div>
-            <div className="rec-result-item">
-              <span className="rec-result-label">Protocol</span>
-              <span className="rec-result-value">
-                {convertedScript.protocol}
-              </span>
-            </div>
-            <div className="rec-result-item">
-              <span className="rec-result-label">Steps</span>
-              <span className="rec-result-value">{convertedSteps.length}</span>
-            </div>
-            <div className="rec-result-item">
-              <span className="rec-result-label">Correlations</span>
-              <span className="rec-result-value">
-                {convertResult.correlations?.length || 0}
-              </span>
-            </div>
-            {convertedExcludedRequests > 0 && (
-              <div className="rec-result-item">
-                <span className="rec-result-label">Left out</span>
-                <span className="rec-result-value">
-                  {convertedExcludedRequests} excluded{" "}
-                  {convertedExcludedRequests === 1 ? "request" : "requests"}
-                </span>
+              <div className="rec-review-header-main rec-review-header-controls">
+                <div className="rec-review-header-fields">
+                  <div className="rec-form-row rec-review-name-field">
+                    <label className="rec-label" htmlFor="rec-proxy-script-name">
+                      Script name
+                    </label>
+                    <input
+                      id="rec-proxy-script-name"
+                      className="rec-input"
+                      value={proxyScriptName}
+                      onChange={(e) =>
+                        setProxyScriptNameForSession(
+                          proxyReviewSession?.id ?? activeProxyNameSessionKey,
+                          e.target.value,
+                        )
+                      }
+                      disabled={
+                        convertedLockedByPending ||
+                        (hasConvertedDraft &&
+                          (convertedSaveInProgress ||
+                            convertedCredentialActionInProgress ||
+                            convertedParameterizationApplying ||
+                            pendingProxyBatchSave ||
+                            hasSavedCredentialPreservingConverted))
+                      }
+                      placeholder={
+                        proxyReviewSession?.name || "e.g. Login & Checkout Flow"
+                      }
+                    />
+                  </div>
+                  {!destinationInBrowserPanel && destinationControl}
+                </div>
+                <div className="rec-review-header-actions rec-review-header-cta">
+                  {!hasConvertedDraft || proxyConvertStale ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={convertButtonDisabled}
+                      title={
+                        proxySessionRequestCount === 0
+                          ? "Record at least 1 request before converting"
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (refreshSourceSession) {
+                          handleConvert(refreshSourceSession);
+                        }
+                      }}
+                    >
+                      {converting ? "Converting…" : "Convert to script"}
+                    </button>
+                  ) : (
+                    <button
+                      className="btn btn-primary"
+                      type="button"
+                      onClick={() => {
+                        void handleSaveConvertedScript();
+                      }}
+                      disabled={saveConvertedDisabled}
+                    >
+                      {convertedSaveLabel}
+                    </button>
+                  )}
+                </div>
               </div>
-            )}
-            {convertedStoredScript?.id && (
-              <div className="rec-result-item">
-                <span className="rec-result-label">Script ID</span>
-                <code className="rec-result-value">
-                  {convertedStoredScript.id}
-                </code>
-              </div>
-            )}
-          </div>
-          {convertedSteps.length > 0 && (
-            <div className="rec-detail-table-wrap rec-review-steps">
-              <table className="rec-detail-table" aria-label="Converted steps">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Step</th>
-                    <th>Method</th>
-                    <th>Target</th>
-                    <th>Transaction</th>
-                    <th>Think time</th>
-                    <th>Checks</th>
-                    <th>Extracts</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {convertedSteps.slice(0, RECORDING_REVIEW_STEP_LIMIT).map((step) => (
-                    <tr key={step.index}>
-                      <td className="cell-mono">{step.index}</td>
-                      <td>{step.name}</td>
-                      <td className="cell-mono">{step.method}</td>
-                      <td className="cell-mono rec-review-target" title={step.target}>
-                        {step.target}
-                      </td>
-                      <td>{step.transaction}</td>
-                      <td>{step.thinkTime}</td>
-                      <td>{step.checks || ""}</td>
-                      <td>{step.extracts || ""}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {convertedSteps.length > RECORDING_REVIEW_STEP_LIMIT && (
-                <p className="rec-hint">
-                  And {convertedSteps.length - RECORDING_REVIEW_STEP_LIMIT}{" "}
-                  more steps; open the script in the editor to see them all.
+
+              {proxyConvertStale && (
+                <div
+                  className="rec-feedback"
+                  role="status"
+                  data-testid="proxy-conversion-stale"
+                >
+                  {convertOptionsStale
+                    ? "Conversion options changed since this conversion. Refresh conversion before saving. "
+                    : "Recorded requests changed since this conversion. Refresh conversion before saving. "}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={convertedLockedByPending || convertButtonDisabled}
+                    onClick={() => {
+                      if (refreshSourceSession) {
+                        handleConvert(refreshSourceSession);
+                      }
+                    }}
+                  >
+                    Refresh conversion
+                  </button>
+                </div>
+              )}
+              {hasConvertedDraft &&
+              pendingProxyBatchSave &&
+              !convertedSaveInProgress ? (
+                <p
+                  className="rec-hint"
+                  data-testid="proxy-script-name-locked-note"
+                >
+                  A previous save has not been confirmed. Retry saving before
+                  renaming, or convert to script again to start a new draft.
                 </p>
+              ) : hasConvertedDraft &&
+                hasSavedCredentialPreservingConverted &&
+                !convertedSaveInProgress ? (
+                <p
+                  className="rec-hint"
+                  data-testid="proxy-script-name-locked-note"
+                >
+                  Saved — open in Visual Editor to rename or edit, or convert to
+                  script again for a new draft.
+                </p>
+              ) : null}
+              {hasConvertedDraft && convertedImportDraftExpiry && (
+                <div
+                  className={`rec-feedback ${convertedImportDraftExpiry.expired ? "error" : ""}`}
+                  role={convertedImportDraftExpiry.expired ? "alert" : "status"}
+                >
+                  {convertedImportDraftExpiry.label}
+                </div>
               )}
             </div>
-          )}
-          <div className="rec-result-actions">
-            <button
-              className="btn btn-primary"
-              type="button"
-              onClick={() => {
-                void handleSaveConvertedScript();
-              }}
-              disabled={
-                convertedImportDraftExpiry?.expired ||
-                !convertedCredentialsValid ||
-                convertedSaveInProgress ||
-                convertedCredentialActionInProgress ||
-                convertedParameterizationApplying
-              }
-            >
-              {convertedSaveLabel}
-            </button>
-            {onEdit && (
-              <button
-                className="btn btn-secondary"
-                type="button"
-                onClick={() => {
-                  void handleEditConvertedScript();
-                }}
-                disabled={
-                  convertedImportDraftExpiry?.expired ||
-                  !convertedReviewScript ||
-                  !convertedCredentialsValid ||
-                  convertedSaveInProgress ||
-                  convertedCredentialActionInProgress ||
-                  convertedParameterizationApplying
-                }
-              >
-                {convertedCredentialActionInProgress
-                  ? "Preparing editor…"
-                  : convertedRequiresCredentialPreservingSave
-                    ? "Save and open in Visual Editor"
-                    : "Open in Visual Editor"}
-              </button>
-            )}
-          </div>
-          {convertedImportDraftExpiry && (
-            <div
-              className={`rec-feedback ${convertedImportDraftExpiry.expired ? "error" : ""}`}
-              role={convertedImportDraftExpiry.expired ? "alert" : "status"}
-            >
-              {convertedImportDraftExpiry.label}
-            </div>
-          )}
+          );
 
-          {convertResult.correlations &&
-            convertResult.correlations.length > 0 && (
-              <div className="rec-correlations">
-                <h4 className="rec-subsection-title">
-                  Auto-detected correlations (
-                  {convertResult.correlations.length})
-                </h4>
-                <div className="rec-corr-list">
-                  {convertResult.correlations.map((c, i) => (
-                    <div key={i} className="rec-corr-item">
-                      <div className="rec-corr-header">
-                        <code className="rec-corr-name">{`{{var.${c.name}}}`}</code>
-                        {confidenceTone(c.confidence) && (
-                          <span
-                            className={`rec-corr-confidence tone-${confidenceTone(c.confidence)}`}
-                            title={c.rule_id ? `rule: ${c.rule_id}` : undefined}
-                          >
-                            {Math.round((c.confidence as number) * 100)}%
-                            confidence
+          const proxyOptionsStrip = (
+            <div
+              className="rec-review-options-group"
+              aria-label="Proxy conversion options"
+            >
+              <span className="rec-review-profile-note">
+                Recording profile:{" "}
+                {recordingProfile ? recordingProfile.name : "Default"}
+              </span>
+              <label className="rec-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={parameterizeInputs}
+                  disabled={
+                    convertedLockedByPending ||
+                    (hasConvertedDraft &&
+                      (convertedSaveInProgress ||
+                        convertedCredentialActionInProgress ||
+                        convertedParameterizationApplying))
+                  }
+                  onChange={(e) => setParameterizeInputs(e.target.checked)}
+                />
+                <span>Parameterize inputs</span>
+              </label>
+              <HTTPVersionModeField
+                className="rec-checkbox-row rec-http-version-mode"
+                value={httpVersionMode}
+                disabled={
+                  convertedLockedByPending ||
+                  (hasConvertedDraft &&
+                    (convertedSaveInProgress ||
+                      convertedCredentialActionInProgress ||
+                      convertedParameterizationApplying))
+                }
+                onChange={setHTTPVersionMode}
+              />
+              {hasConvertedDraft && !proxyConvertStale && refreshSourceSession && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={convertedLockedByPending || convertButtonDisabled}
+                  onClick={() => handleConvert(refreshSourceSession)}
+                >
+                  Refresh conversion
+                </button>
+              )}
+            </div>
+          );
+
+          const proxyReviewTabs = [
+            {
+              id: "review" as const,
+              label: "Review",
+              count: hasConvertedDraft ? convertedSteps.length : undefined,
+              panel: (
+                <div
+                  className={
+                    hasConvertedDraft
+                      ? "rec-convert-result"
+                      : "rec-convert-empty"
+                  }
+                >
+                  <h3 className="rec-section-title">
+                    Review the converted script
+                  </h3>
+                  {hasConvertedDraft && convertResult && convertedScript ? (
+                    <>
+                      <div className="rec-result-summary">
+                        <div className="rec-result-item">
+                          <span className="rec-result-label">Script</span>
+                          <span className="rec-result-value">
+                            {effectiveConvertedScriptName}
                           </span>
+                        </div>
+                        <div className="rec-result-item">
+                          <span className="rec-result-label">Protocol</span>
+                          <span className="rec-result-value">
+                            {convertedScript.protocol}
+                          </span>
+                        </div>
+                        <div className="rec-result-item">
+                          <span className="rec-result-label">Steps</span>
+                          <span className="rec-result-value">
+                            {convertedSteps.length}
+                          </span>
+                        </div>
+                        <div className="rec-result-item">
+                          <span className="rec-result-label">Correlations</span>
+                          <span className="rec-result-value">
+                            {normalizedProxyCorrelations.length}
+                          </span>
+                        </div>
+                        {convertedExcludedRequests > 0 && (
+                          <div className="rec-result-item">
+                            <span className="rec-result-label">Left out</span>
+                            <span className="rec-result-value">
+                              {convertedExcludedRequests} excluded{" "}
+                              {convertedExcludedRequests === 1
+                                ? "request"
+                                : "requests"}
+                            </span>
+                          </div>
                         )}
-                        <span className="rec-corr-type">
-                          {c.extract_type} / {c.source}
-                        </span>
+                        {convertedStoredScript?.id && (
+                          <div className="rec-result-item">
+                            <span className="rec-result-label">Script ID</span>
+                            <code className="rec-result-value">
+                              {convertedStoredScript.id}
+                            </code>
+                          </div>
+                        )}
                       </div>
-                      <div className="rec-corr-detail">
-                        <span>Extracted from request #{c.found_in_seq}</span>
-                        <span>Used in #{c.used_in_seqs.join(", #")}</span>
-                      </div>
-                      {c.reasons && c.reasons.length > 0 && (
-                        <div className="rec-corr-reasons">
-                          Why: {c.reasons.join("; ")}
+                      {convertedSteps.length > 0 && (
+                        <div className="rec-detail-table-wrap rec-review-steps">
+                          <table
+                            className="rec-detail-table"
+                            aria-label="Converted steps"
+                          >
+                            <thead>
+                              <tr>
+                                <th scope="col">#</th>
+                                <th scope="col">Step</th>
+                                <th scope="col">Method</th>
+                                <th scope="col">Target</th>
+                                <th scope="col">Transaction</th>
+                                <th scope="col">Think time</th>
+                                <th scope="col">Checks</th>
+                                <th scope="col">Extracts</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {convertedSteps
+                                .slice(0, RECORDING_REVIEW_STEP_LIMIT)
+                                .map((step) => (
+                                  <tr key={step.index}>
+                                    <td className="cell-mono">{step.index}</td>
+                                    <td>{step.name}</td>
+                                    <td className="cell-mono">{step.method}</td>
+                                    <td
+                                      className="cell-mono rec-review-target"
+                                      title={step.target}
+                                    >
+                                      {step.target}
+                                    </td>
+                                    <td>{step.transaction}</td>
+                                    <td>{step.thinkTime}</td>
+                                    <td>{step.checks || ""}</td>
+                                    <td>{step.extracts || ""}</td>
+                                  </tr>
+                                ))}
+                            </tbody>
+                          </table>
+                          {convertedSteps.length >
+                            RECORDING_REVIEW_STEP_LIMIT && (
+                            <p className="rec-hint">
+                              And{" "}
+                              {convertedSteps.length -
+                                RECORDING_REVIEW_STEP_LIMIT}{" "}
+                              more steps; open the script in the editor to see
+                              them all.
+                            </p>
+                          )}
                         </div>
                       )}
-                      <div className="rec-corr-sample">
-                        Sample: <code>{c.sample_value}</code>
+                    </>
+                  ) : (
+                    <p className="rec-hint">
+                      Click Convert to script to preview generated HTTP actions,
+                      correlations, and credentials.
+                    </p>
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: "requests" as const,
+              label: "Captured requests",
+              hidden: !selectedSession,
+              count: selectedSession ? proxySessionRequestCount : undefined,
+              panel: selectedSession ? (
+                <div className="rec-detail-section">
+                  <h3 className="rec-section-title">
+                    Request detail: {selectedSession.name}
+                    <span className="rec-detail-count">
+                      {proxySessionRequestCount} requests
+                    </span>
+                  </h3>
+                  {selectedSessionWarnings.length > 0 && (
+                    <ul
+                      className="rec-session-warnings"
+                      aria-label="Selected session warnings"
+                    >
+                      {selectedSessionWarnings.map((warning) => (
+                        <li key={warning} className="rec-session-warning">
+                          {warning}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div ref={requestTableRef} className="rec-detail-table-wrap">
+                    <table
+                      className="rec-detail-table"
+                      aria-label="Captured HTTP requests"
+                    >
+                      <thead>
+                        <tr>
+                          <th scope="col">#</th>
+                          <th scope="col">Method</th>
+                          <th scope="col">Path</th>
+                          <th scope="col">Status</th>
+                          <th scope="col">Time</th>
+                          <th scope="col">Think</th>
+                          <th scope="col">Type</th>
+                          <th scope="col">Size</th>
+                          <th scope="col">Use</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {virtualizeSelectedRequests &&
+                          selectedRequestPaddingTop > 0 && (
+                            <tr aria-hidden="true">
+                              <td
+                                aria-label="Virtualized rows omitted"
+                                colSpan={9}
+                                style={{
+                                  height: selectedRequestPaddingTop,
+                                  padding: 0,
+                                  border: 0,
+                                }}
+                              />
+                            </tr>
+                          )}
+                        {(virtualizeSelectedRequests
+                          ? selectedRequestVirtualRows.map(
+                              (item) => selectedRequests[item.index],
+                            )
+                          : selectedRequests
+                        ).map((req) => {
+                          const visibleLabel = `${req.step_name || req.path || ""}${req.query_string ? `?${req.query_string}` : ""}`;
+                          return (
+                            <tr
+                              key={req.seq}
+                              className={`${req.is_static ? "static" : ""} ${req.excluded ? "static" : ""} ${selectedRequest?.seq === req.seq ? "selected" : ""}`}
+                            >
+                              <td className="cell-mono">{req.seq}</td>
+                              <td>
+                                <span
+                                  className={`rec-method ${req.method.toLowerCase()}`}
+                                >
+                                  {req.method}
+                                </span>
+                              </td>
+                              <td className="cell-path" title={req.url}>
+                                <button
+                                  aria-label={
+                                    visibleLabel
+                                      ? `Select request ${req.seq} — ${visibleLabel}`
+                                      : `Select request ${req.seq}`
+                                  }
+                                  type="button"
+                                  className="rec-request-select"
+                                  aria-pressed={selectedRequest?.seq === req.seq}
+                                  onClick={() => {
+                                    selectRequest(req);
+                                    setDetailsFocusTrigger((count) => count + 1);
+                                  }}
+                                >
+                                  {visibleLabel}
+                                </button>
+                              </td>
+                              <td
+                                className={
+                                  req.status_code >= 400 ? "text-danger" : ""
+                                }
+                              >
+                                {req.status_code}
+                              </td>
+                              <td className="cell-mono">
+                                {req.response_time_ms.toFixed(0)}ms
+                              </td>
+                              <td className="cell-mono">
+                                {req.think_time_ms > 0
+                                  ? `${req.think_time_ms}ms`
+                                  : "—"}
+                              </td>
+                              <td className="cell-muted">
+                                {req.resource_type ||
+                                  (req.content_type
+                                    ? req.content_type.split(";")[0]
+                                    : "—")}
+                              </td>
+                              <td className="cell-mono">
+                                {(req.body_size_bytes || 0) +
+                                  (req.response_body_size_bytes || 0)}
+                                B
+                                {req.body_truncated ||
+                                req.response_body_truncated
+                                  ? "*"
+                                  : ""}
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-secondary"
+                                  disabled={isRequestUpdating(
+                                    selectedSession.id,
+                                    req.seq,
+                                  )}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleRequestExcluded(
+                                      selectedSession,
+                                      req,
+                                    );
+                                  }}
+                                >
+                                  {req.excluded ? "Include" : "Exclude"}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {virtualizeSelectedRequests &&
+                          selectedRequestPaddingBottom > 0 && (
+                            <tr aria-hidden="true">
+                              <td
+                                aria-label="Virtualized rows omitted"
+                                colSpan={9}
+                                style={{
+                                  height: selectedRequestPaddingBottom,
+                                  padding: 0,
+                                  border: 0,
+                                }}
+                              />
+                            </tr>
+                          )}
+                      </tbody>
+                    </table>
+                  </div>
+                  {selectedRequest && (
+                    <div className="rec-request-editor">
+                      <div className="rec-editor-header">
+                        <div>
+                          <span
+                            className={`rec-method ${selectedRequest.method.toLowerCase()}`}
+                          >
+                            {selectedRequest.method}
+                          </span>
+                          <code>
+                            {selectedRequest.path}
+                            {selectedRequest.query_string
+                              ? `?${selectedRequest.query_string}`
+                              : ""}
+                          </code>
+                        </div>
+                        <span className="cell-mono">#{selectedRequest.seq}</span>
+                      </div>
+                      <div className="rec-editor-grid">
+                        <label className="rec-form-row">
+                          <span className="rec-label">Step name</span>
+                          <input
+                            className="rec-input"
+                            value={requestDraft.step_name}
+                            onChange={(e) =>
+                              setRequestDraft((prev) => ({
+                                ...prev,
+                                step_name: e.target.value,
+                              }))
+                            }
+                            placeholder={`${selectedRequest.method} ${selectedRequest.path}`}
+                          />
+                        </label>
+                        <label className="rec-form-row">
+                          <span className="rec-label">Transaction</span>
+                          <input
+                            className="rec-input"
+                            value={requestDraft.transaction_name}
+                            onChange={(e) =>
+                              setRequestDraft((prev) => ({
+                                ...prev,
+                                transaction_name: e.target.value,
+                              }))
+                            }
+                            placeholder="e.g. Login, Browse Catalog, Checkout"
+                          />
+                        </label>
+                        <label className="rec-form-row">
+                          <span className="rec-label">Think time (ms)</span>
+                          <input
+                            className="rec-input"
+                            type="number"
+                            min="0"
+                            value={requestDraft.think_time_ms}
+                            onChange={(e) =>
+                              setRequestDraft((prev) => ({
+                                ...prev,
+                                think_time_ms: Math.max(
+                                  0,
+                                  Number(e.target.value) || 0,
+                                ),
+                              }))
+                            }
+                          />
+                        </label>
+                        <label className="rec-editor-check">
+                          <input
+                            type="checkbox"
+                            checked={!requestDraft.excluded}
+                            onChange={(e) =>
+                              setRequestDraft((prev) => ({
+                                ...prev,
+                                excluded: !e.target.checked,
+                              }))
+                            }
+                          />
+                          Use in generated script
+                        </label>
+                      </div>
+                      <label className="rec-form-row">
+                        <span className="rec-label">Note</span>
+                        <textarea
+                          className="rec-input rec-textarea"
+                          value={requestDraft.note}
+                          onChange={(e) =>
+                            setRequestDraft((prev) => ({
+                              ...prev,
+                              note: e.target.value,
+                            }))
+                          }
+                          placeholder="Capture intent, manual correlation notes, or cleanup reminders"
+                        />
+                      </label>
+                      <div className="rec-editor-actions">
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={handleSaveRequestDetails}
+                          disabled={isRequestUpdating(
+                            selectedSession.id,
+                            selectedRequest.seq,
+                          )}
+                        >
+                          Save request
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => selectRequest(null)}
+                        >
+                          Close
+                        </button>
                       </div>
                     </div>
-                  ))}
+                  )}
                 </div>
-              </div>
-            )}
+              ) : null,
+            },
+            {
+              id: "credentials" as const,
+              label: "Credentials",
+              count:
+                proxyCredentialsBadgeCount > 0
+                  ? proxyCredentialsBadgeCount
+                  : undefined,
+              panel: (
+                <div className="rec-credentials-panel">
+                  {hasConvertedDraft &&
+                  convertResult &&
+                  convertedSecretRequirements.length > 0 ? (
+                    <SecretBindingReview
+                      ref={convertedCredentialReviewRef}
+                      requirements={convertedSecretRequirements}
+                      reviewGeneration={convertedCredentialReviewIdentity}
+                      projectId={activeProject?.id}
+                      sourceSecretSessionId={
+                        convertResult.source_secret_session_id
+                      }
+                      sourceSecretSessionExpiresAt={
+                        convertResult.source_secret_session_expires_at
+                      }
+                      sourceMigrationAllowed={
+                        convertResult.source_secret_migration_allowed
+                      }
+                      disabled={
+                        convertedLockedByPending ||
+                        Boolean(convertedImportDraftExpiry?.expired) ||
+                        convertedSaveInProgress ||
+                        convertedCredentialActionInProgress ||
+                        convertedParameterizationApplying ||
+                        hasSavedCredentialPreservingConverted
+                      }
+                      onApply={handleApplyConvertedSecretBindings}
+                      onPreparedChange={handleConvertedPreparedSecretsChange}
+                      onRequirementDestinationStateChange={
+                        handleConvertedSecretDestStateChange
+                      }
+                      onProjectSecretsConfigured={
+                        handleConvertedProjectSecretsConfigured
+                      }
+                      onSourceSessionSettled={(settledSessionId) => {
+                        sourceSecretSessions.settle(
+                          "converted",
+                          activeProject?.id,
+                          settledSessionId,
+                        );
+                      }}
+                    />
+                  ) : (
+                    <p className="rec-hint">
+                      {hasConvertedDraft
+                        ? "No credentials were detected in this recording conversion."
+                        : "Convert to script to inspect and bind credential requirements."}
+                    </p>
+                  )}
+                  {hasConvertedDraft &&
+                    convertedProjectSecretsConfiguredForReview && (
+                      <div className="rec-feedback" role="status">
+                        Project-secret values configured during this review remain
+                        in Project secrets independently of script saving. If
+                        script saving fails, retrying this save reuses those
+                        configured values. Any atomic-save promise on this page
+                        applies to scripts, not external secret-store writes.
+                      </div>
+                    )}
+                </div>
+              ),
+            },
+            {
+              id: "data" as const,
+              label: "Data & parameters",
+              count:
+                proxyDataParametersCount > 0
+                  ? proxyDataParametersCount
+                  : undefined,
+              panel: (
+                <div className="rec-data-panel">
+                  {hasConvertedDraft &&
+                    convertResult?.parameterization &&
+                    (convertResult.parameterization.suggestions?.length || 0) >
+                      0 &&
+                    convertedReviewScript && (
+                      <ParameterizationReview
+                        ref={convertedParamReviewRef}
+                        parameterization={convertResult.parameterization}
+                        script={convertedReviewScript}
+                        reviewGeneration={`${convertedParamResetEpoch}:${convertedReviewGeneration}:${activeProject?.id || ""}`}
+                        disabled={
+                          convertedLockedByPending ||
+                          Boolean(convertedImportDraftExpiry?.expired) ||
+                          convertedSaveInProgress ||
+                          convertedCredentialActionInProgress ||
+                          convertedParameterizationApplying ||
+                          hasSavedCredentialPreservingConverted
+                        }
+                        onApplyingChange={updateConvertedParameterizationApplying}
+                        onApplied={handleApplyConvertedParameterization}
+                      />
+                    )}
+                  {hasConvertedDraft &&
+                    normalizedProxyCorrelations.length > 0 && (
+                      <div className="rec-correlations">
+                        <h4 className="rec-subsection-title">
+                          Auto-detected correlations (
+                          {normalizedProxyCorrelations.length})
+                        </h4>
+                        <div className="rec-corr-list">
+                          {normalizedProxyCorrelations.map((c, i) => {
+                            const statusLabel = c.preApplied
+                              ? "Auto-applied"
+                              : c.reviewAction === "manual_review_required" ||
+                                  Boolean(c.reviewAction)
+                                ? "Manual review required"
+                                : "Needs review";
+                            const typeLabel = [c.extractType, c.source]
+                              .filter(Boolean)
+                              .join(" / ");
+                            return (
+                              <div key={i} className="rec-corr-item">
+                                <div className="rec-corr-header">
+                                  <code className="rec-corr-name">{`{{var.${c.name}}}`}</code>
+                                  <span
+                                    className={`rec-corr-status ${c.preApplied ? "rec-corr-status-applied" : "rec-corr-status-review"}`}
+                                  >
+                                    {statusLabel}
+                                  </span>
+                                  {confidenceTone(c.confidence) && (
+                                    <span
+                                      className={`rec-corr-confidence tone-${confidenceTone(c.confidence)}`}
+                                      title={
+                                        c.ruleId
+                                          ? `rule: ${c.ruleId}`
+                                          : undefined
+                                      }
+                                    >
+                                      {Math.round(
+                                        (c.confidence as number) * 100,
+                                      )}
+                                      % confidence
+                                    </span>
+                                  )}
+                                  {typeLabel && (
+                                    <span className="rec-corr-type">
+                                      {typeLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                {(c.foundInSeq !== undefined ||
+                                  c.usedInSeqs.length > 0) && (
+                                  <div className="rec-corr-detail">
+                                    {c.foundInSeq !== undefined && (
+                                      <span>
+                                        Extracted from request #{c.foundInSeq}
+                                      </span>
+                                    )}
+                                    {c.usedInSeqs.length > 0 && (
+                                      <span>
+                                        Used in #{c.usedInSeqs.join(", #")}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                {c.reasons.length > 0 && (
+                                  <div className="rec-corr-reasons">
+                                    Why: {c.reasons.join("; ")}
+                                  </div>
+                                )}
+                                {c.sampleValue && (
+                                  <div className="rec-corr-sample">
+                                    Sample: <code>{c.sampleValue}</code>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  {hasConvertedDraft &&
+                    convertResult?.summary?.salesforce_review
+                      ?.aura_outcomes && (
+                      <AuraOutcomeReview
+                        report={
+                          convertResult.summary.salesforce_review.aura_outcomes
+                        }
+                        script={convertedReviewScript ?? undefined}
+                      />
+                    )}
+                  {(!hasConvertedDraft ||
+                    ((convertResult?.parameterization?.suggestions?.length ||
+                      0) === 0 &&
+                      normalizedProxyCorrelations.length === 0)) && (
+                    <p className="rec-hint">
+                      {hasConvertedDraft
+                        ? "No parameterization suggestions or correlations were detected in this conversion."
+                        : "Convert to script to review parameterization suggestions and correlations."}
+                    </p>
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: "diagnostics" as const,
+              label: "Diagnostics",
+              count:
+                proxyDiagnosticsCount > 0 ? proxyDiagnosticsCount : undefined,
+              panel: (
+                <div className="rec-diagnostics-panel">
+                  {selectedSessionWarnings.length > 0 && (
+                    <ul
+                      className="rec-session-warnings"
+                      aria-label="Session diagnostics warnings"
+                    >
+                      {selectedSessionWarnings.map((warning) => (
+                        <li key={warning} className="rec-session-warning">
+                          {warning}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {activeConvertedWarnings.length > 0 && (
+                    <div className="rec-warnings">
+                      {activeConvertedWarnings.map((w, i) => (
+                        <div key={i} className="rec-warning-item">
+                          {sentenceCaseNote(w)}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {(activeConvertedInfoNotes.length > 0 ||
+                    activeRecordingNotes.length > 0) && (
+                    <div
+                      className="rec-notes"
+                      role="group"
+                      aria-label="Recording notes"
+                    >
+                      {activeConvertedInfoNotes.map((note, i) => (
+                        <div key={`note-${i}`} className="rec-note-item">
+                          {sentenceCaseNote(note)}
+                        </div>
+                      ))}
+                      {activeRecordingNotes.map((note) => (
+                        <div
+                          key={`${note.code}-${note.location}`}
+                          className="rec-note-item"
+                        >
+                          {note.element}
+                          {note.location ? ` (${note.location})` : ""}:{" "}
+                          {note.detail}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {hasConvertedDraft &&
+                    (convertResult?.unsupported_elements?.length ?? 0) > 0 && (
+                      <div className="rec-warnings">
+                        {convertResult!.unsupported_elements!.map((item, i) => (
+                          <div key={i} className="rec-warning-item">
+                            {typeof item === "string" ? item : String(item)}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  {proxyDiagnosticsCount === 0 && (
+                    <p className="rec-hint">
+                      No session warnings, protocol diagnostics, or unsupported
+                      items reported.
+                    </p>
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: "salesforce" as const,
+              label: "Salesforce HTTP draft",
+              hidden: !hasSalesforceDraft,
+              panel: (
+                <div className="rec-salesforce-panel">
+                  {hasSalesforceDraft && salesforceResult && salesforceScript && (
+                    <>
+                      <h3 className="rec-section-title">
+                        Salesforce HTTP draft
+                      </h3>
+                      {salesforceResultStale && salesforceSourceMeta && (
+                        <div
+                          className="rec-feedback"
+                          role="status"
+                          data-testid="salesforce-conversion-stale"
+                        >
+                          Recorded requests changed since this conversion.
+                          Refresh conversion before saving.{" "}
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={
+                              salesforceLockedByPending ||
+                              salesforceSaveInProgress ||
+                              salesforceCredentialActionInProgress ||
+                              salesforceParameterizationApplying
+                            }
+                            onClick={() => {
+                              void handleReviewSalesforceSession(
+                                resolveSessionForRefresh(salesforceSourceMeta),
+                              );
+                            }}
+                          >
+                            Refresh conversion
+                          </button>
+                        </div>
+                      )}
+                      {salesforceSecretRequirements.length > 0 && (
+                        <SecretBindingReview
+                          ref={salesforceCredentialReviewRef}
+                          requirements={salesforceSecretRequirements}
+                          reviewGeneration={salesforceCredentialReviewIdentity}
+                          projectId={activeProject?.id}
+                          sourceSecretSessionId={
+                            salesforceResult.source_secret_session_id
+                          }
+                          sourceSecretSessionExpiresAt={
+                            salesforceResult.source_secret_session_expires_at
+                          }
+                          sourceMigrationAllowed={
+                            salesforceResult.source_secret_migration_allowed
+                          }
+                          disabled={
+                            salesforceLockedByPending ||
+                            Boolean(salesforceImportDraftExpiry?.expired) ||
+                            salesforceSaveInProgress ||
+                            salesforceCredentialActionInProgress ||
+                            salesforceParameterizationApplying ||
+                            hasSavedCredentialPreservingSalesforce
+                          }
+                          onApply={handleApplySalesforceSecretBindings}
+                          onPreparedChange={
+                            handleSalesforcePreparedSecretsChange
+                          }
+                          onRequirementDestinationStateChange={
+                            handleSalesforceSecretDestStateChange
+                          }
+                          onProjectSecretsConfigured={
+                            handleSalesforceProjectSecretsConfigured
+                          }
+                          onSourceSessionSettled={(settledSessionId) => {
+                            sourceSecretSessions.settle(
+                              "salesforce",
+                              activeProject?.id,
+                              settledSessionId,
+                            );
+                          }}
+                        />
+                      )}
+                      {salesforceProjectSecretsConfiguredForReview && (
+                        <div className="rec-feedback" role="status">
+                          Project-secret values configured during this review
+                          remain in Project secrets independently of script
+                          saving. If script saving fails, retrying this save
+                          reuses those configured values. Any atomic-save
+                          promise on this page applies to scripts, not external
+                          secret-store writes.
+                        </div>
+                      )}
+                      {salesforceResult.parameterization &&
+                        (salesforceResult.parameterization.suggestions?.length ||
+                          0) > 0 && (
+                          <ParameterizationReview
+                            ref={salesforceParamReviewRef}
+                            parameterization={salesforceResult.parameterization}
+                            script={salesforceScript}
+                            reviewGeneration={`${salesforceParamResetEpoch}:${salesforceReviewGeneration}:${activeProject?.id || ""}`}
+                            disabled={
+                              salesforceLockedByPending ||
+                              Boolean(salesforceImportDraftExpiry?.expired) ||
+                              salesforceSaveInProgress ||
+                              salesforceCredentialActionInProgress ||
+                              salesforceParameterizationApplying ||
+                              hasSavedCredentialPreservingSalesforce
+                            }
+                            onApplyingChange={
+                              updateSalesforceParameterizationApplying
+                            }
+                            onApplied={handleApplySalesforceParameterization}
+                          />
+                        )}
+                      <div className="rec-result-summary">
+                        <div className="rec-result-item">
+                          <span className="rec-result-label">Script</span>
+                          <span className="rec-result-value">
+                            {salesforceScript.name}
+                          </span>
+                        </div>
+                        <div className="rec-result-item">
+                          <span className="rec-result-label">Protocol</span>
+                          <span className="rec-result-value">
+                            {salesforceScript.protocol}
+                          </span>
+                        </div>
+                        <div className="rec-result-item">
+                          <span className="rec-result-label">HAR coverage</span>
+                          <span className="rec-result-value">
+                            {Math.round(
+                              salesforceResult.summary?.salesforce_review
+                                ?.har_match_coverage?.coverage_pct || 0,
+                            )}
+                            %
+                          </span>
+                        </div>
+                      </div>
+                      <AuraOutcomeReview
+                        report={
+                          salesforceResult.summary?.salesforce_review
+                            ?.aura_outcomes
+                        }
+                        script={salesforceScript}
+                      />
+                      <div className="rec-result-actions">
+                        <button
+                          className="btn btn-primary"
+                          type="button"
+                          onClick={() => {
+                            void handleSaveSalesforceScript();
+                          }}
+                          disabled={
+                            salesforceLockedByPending ||
+                            salesforceResultStale ||
+                            (!hasSavedCredentialPreservingSalesforce &&
+                              ((!salesforceUncertainRetryPending &&
+                                Boolean(
+                                  salesforceImportDraftExpiry?.expired,
+                                )) ||
+                                !salesforceCredentialsValid)) ||
+                            salesforceSaveInProgress ||
+                            salesforceCredentialActionInProgress ||
+                            salesforceParameterizationApplying
+                          }
+                        >
+                          {salesforceSaveLabel}
+                        </button>
+                        {onEdit && (
+                          <button
+                            className="btn btn-secondary"
+                            type="button"
+                            onClick={() => {
+                              void handleEditSalesforceScript();
+                            }}
+                            disabled={
+                              salesforceLockedByPending ||
+                              salesforceResultStale ||
+                              (!hasSavedCredentialPreservingSalesforce &&
+                                (salesforceImportDraftExpiry?.expired ||
+                                  !salesforceCredentialsValid)) ||
+                              salesforceSaveInProgress ||
+                              salesforceCredentialActionInProgress ||
+                              salesforceParameterizationApplying
+                            }
+                          >
+                            {salesforceCredentialActionInProgress
+                              ? "Preparing editor…"
+                              : salesforceRequiresCredentialPreservingSave
+                                ? "Save and open in Visual Editor"
+                                : "Open in Visual Editor"}
+                          </button>
+                        )}
+                      </div>
+                      {salesforceImportDraftExpiry && (
+                        <div
+                          className={`rec-feedback ${salesforceImportDraftExpiry.expired ? "error" : ""}`}
+                          role={
+                            salesforceImportDraftExpiry.expired
+                              ? "alert"
+                              : "status"
+                          }
+                        >
+                          {salesforceImportDraftExpiry.label}
+                        </div>
+                      )}
+                      {(salesforceResult.warnings?.length || 0) > 0 && (
+                        <div className="rec-warnings">
+                          {salesforceResult.warnings
+                            .slice(0, 4)
+                            .map((warning, idx) => (
+                              <div key={idx} className="rec-warning-item">
+                                {warning}
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              ),
+            },
+          ];
 
-          {convertedWarnings.length > 0 && (
-            <div className="rec-warnings">
-              {convertedWarnings.map((w, i) => (
-                <div key={i} className="rec-warning-item">
-                  {sentenceCaseNote(w)}
-                </div>
-              ))}
-            </div>
-          )}
-          {(convertedInfoNotes.length > 0 || recordingNotes.length > 0) && (
-            <div className="rec-notes" role="group" aria-label="Recording notes">
-              {convertedInfoNotes.map((note, i) => (
-                <div key={`note-${i}`} className="rec-note-item">
-                  {sentenceCaseNote(note)}
-                </div>
-              ))}
-              {recordingNotes.map((note) => (
-                <div key={`${note.code}-${note.location}`} className="rec-note-item">
-                  {note.element}
-                  {note.location ? ` (${note.location})` : ""}: {note.detail}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+          const resolvedProxyReviewTab =
+            !selectedSession && activeProxyReviewTab === "requests"
+              ? hasSalesforceDraft && !hasConvertedDraft
+                ? "salesforce"
+                : "review"
+              : activeProxyReviewTab;
 
-      {salesforceResult && salesforceScript && (
-        <div className="rec-convert-result">
-          <h3 className="rec-section-title">Salesforce HTTP draft</h3>
-          {salesforceSecretRequirements.length > 0 && (
-            <SecretBindingReview
-              ref={salesforceCredentialReviewRef}
-              requirements={salesforceSecretRequirements}
-              reviewGeneration={salesforceCredentialReviewIdentity}
-              projectId={activeProject?.id}
-              sourceSecretSessionId={salesforceResult.source_secret_session_id}
-              sourceSecretSessionExpiresAt={
-                salesforceResult.source_secret_session_expires_at
-              }
-              sourceMigrationAllowed={
-                salesforceResult.source_secret_migration_allowed
-              }
-              disabled={
-                salesforceSaveInProgress ||
-                salesforceCredentialActionInProgress ||
-                salesforceParameterizationApplying
-              }
-              onApply={handleApplySalesforceSecretBindings}
-              onPreparedChange={setSalesforcePreparedSecrets}
-              onProjectSecretsConfigured={handleSalesforceProjectSecretsConfigured}
-            />
-          )}
-          {salesforceProjectSecretsConfiguredForReview && (
-            <div className="rec-feedback" role="status">
-              Project-secret values configured during this review remain in Project Secrets independently of script saving.
-              {" "}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
-            </div>
-          )}
-          {salesforceResult.parameterization &&
-            (salesforceResult.parameterization.suggestions?.length || 0) >
-              0 && (
-              <ParameterizationReview
-                parameterization={salesforceResult.parameterization}
-                script={salesforceScript}
-                reviewGeneration={`${salesforceReviewGeneration}:${activeProject?.id || ""}`}
-                disabled={
-                  salesforceSaveInProgress ||
-                  salesforceCredentialActionInProgress
-                }
-                onApplyingChange={setSalesforceParameterizationApplying}
-                onApplied={handleApplySalesforceParameterization}
-              />
-            )}
-          <div className="rec-result-summary">
-            <div className="rec-result-item">
-              <span className="rec-result-label">Script</span>
-              <span className="rec-result-value">{salesforceScript.name}</span>
-            </div>
-            <div className="rec-result-item">
-              <span className="rec-result-label">Protocol</span>
-              <span className="rec-result-value">
-                {salesforceScript.protocol}
-              </span>
-            </div>
-            <div className="rec-result-item">
-              <span className="rec-result-label">HAR coverage</span>
-              <span className="rec-result-value">
-                {Math.round(
-                  salesforceResult.summary?.salesforce_review
-                    ?.har_match_coverage?.coverage_pct || 0,
-                )}
-                %
-              </span>
-            </div>
-          </div>
-          <div className="rec-result-actions">
-            <button
-              className="btn btn-primary"
-              type="button"
-              onClick={() => {
-                void handleSaveSalesforceScript();
-              }}
-              disabled={
-                salesforceImportDraftExpiry?.expired ||
-                !salesforceCredentialsValid ||
-                salesforceSaveInProgress ||
-                salesforceCredentialActionInProgress ||
-                salesforceParameterizationApplying
-              }
-            >
-              {salesforceSaveLabel}
-            </button>
-            {onEdit && (
-              <button
-                className="btn btn-secondary"
-                type="button"
-                onClick={() => {
-                  void handleEditSalesforceScript();
-                }}
-                disabled={
-                  salesforceImportDraftExpiry?.expired ||
-                  !salesforceCredentialsValid ||
-                  salesforceSaveInProgress ||
-                  salesforceCredentialActionInProgress ||
-                  salesforceParameterizationApplying
-                }
-              >
-                {salesforceCredentialActionInProgress
-                  ? "Preparing editor…"
-                  : salesforceRequiresCredentialPreservingSave
-                    ? "Save and open in Visual Editor"
-                    : "Open in Visual Editor"}
-              </button>
-            )}
-          </div>
-          {salesforceImportDraftExpiry && (
+          return (
             <div
-              className={`rec-feedback ${salesforceImportDraftExpiry.expired ? "error" : ""}`}
-              role={salesforceImportDraftExpiry.expired ? "alert" : "status"}
+              className="rec-proxy-review"
+              ref={convertResultRef}
+              hidden={
+                recordingMode !== "proxy" || stage === "capture" || undefined
+              }
             >
-              {salesforceImportDraftExpiry.label}
+              <RecordingReviewWorkspace
+                header={proxyReviewHeader}
+                optionsStrip={proxyOptionsStrip}
+                blockingNotice={
+                  proxyBlockingCredentialCount > 0
+                    ? {
+                        count: proxyBlockingCredentialCount,
+                        targetTabId: "credentials",
+                      }
+                    : salesforceCredentialsBlocked
+                      ? {
+                          count: Math.max(
+                            1,
+                            salesforceDeferredSecretCount ||
+                              salesforceSecretRequirements.length,
+                          ),
+                          targetTabId: "salesforce",
+                          label:
+                            "Salesforce draft credential bindings need attention before saving.",
+                        }
+                      : null
+                }
+                tabs={proxyReviewTabs}
+                activeTab={resolvedProxyReviewTab}
+                onTabChange={setActiveProxyReviewTab}
+                ariaLabel="HTTP proxy recording review"
+                idPrefix={`proxy-review-${proxyReviewSession?.id || "draft"}`}
+              />
             </div>
-          )}
-          {(salesforceResult.warnings?.length || 0) > 0 && (
-            <div className="rec-warnings">
-              {salesforceResult.warnings.slice(0, 4).map((warning, idx) => (
-                <div key={idx} className="rec-warning-item">
-                  {warning}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+          );
+        })()}
+      {unappliedParamPrompt && (
+        <UnappliedParameterizationModal
+          count={unappliedParamPrompt.count}
+          applying={unappliedParamPrompt.applying}
+          error={unappliedParamPrompt.error}
+          onApplyChanges={() => {
+            void handleConfirmApplyUnappliedParam();
+          }}
+          onSaveWithoutApplying={handleSaveWithoutApplyingParam}
+          onCancel={() => setUnappliedParamPrompt(null)}
+        />
       )}
+        </div>
+        <LazyLoadBoundary title="The recording companion panel could not be loaded.">
+          <Suspense fallback={null}>
+            <RecordingRightRail
+              recordingMode={recordingMode}
+              stage={stage}
+              detailsItem={activeDetailsItem}
+              selectedHelpField={selectedHelpField}
+              onClearHelpField={handleClearHelpField}
+              detailsFocusTrigger={detailsFocusTrigger}
+              helpFocusTrigger={helpFocusTrigger}
+              collapsed={rightRailCollapsed}
+              onToggleCollapsed={toggleRightRailCollapsed}
+              recordingProfile={recordingProfile}
+              profileIncludeHosts={profileIncludeHosts}
+              profileExcludeHosts={profileExcludeHosts}
+              formIncludeHosts={activeFormIncludeHosts}
+              formExcludeHosts={activeFormExcludeHosts}
+              browserAlsoCreateHTTP={Boolean(browserPanelSessionId) && browserConversionOptions.alsoCreateHTTP}
+              browserHTTPScriptLevel={browserPanelSessionId ? browserConversionOptions.httpScriptLevel : undefined}
+              scrubSensitive={scrubSensitive}
+              captureCookies={
+                recordingMode === "proxy"
+                  ? captureCookies
+                  : recordingMode === "device"
+                    ? recordingProfile?.capture_cookies === true
+                    : false
+              }
+              browserDisableQUIC={browserDisableQUIC}
+              browserStorageStateName={browserStorageStateName}
+              targetFolderName={targetFolderName}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
+      </div>
     </div>
   );
 }

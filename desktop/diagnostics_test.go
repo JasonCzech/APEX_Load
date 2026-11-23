@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/jasonczech/apexload/pkg/storage"
 	"strings"
 	"testing"
 )
@@ -182,5 +183,42 @@ func TestReplaceHomeDirCoversWindowsSpellings(t *testing.T) {
 	}
 	if got := replaceHomeDir("/Users/me/a and /users/me/b", "/Users/me", false); got != "~/a and /users/me/b" {
 		t.Errorf("non-windows scrub = %q", got)
+	}
+}
+
+// A refused database's cause, reason, scrubbed detail and remedy, and whether
+// Start fresh was offered, are in the bundle.
+func TestExportDiagnosticsIncludesTheStartupRefusal(t *testing.T) {
+	app := NewApp()
+	app.recordStartupRefusal(&storage.SchemaRefusalError{Cause: storage.SchemaRefusalHotJournal, Reason: storage.SchemaRefusalReasonNoFreeSpace,
+		Where: "this SQLite database", Detail: "needs 10 bytes, at postgres://apex:s3cr3t@db.internal/x", Remedy: "free space"}, "")
+	out, err := app.ExportDiagnostics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Refusal map[string]any `json:"startup_refusal"`
+	}
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatal(err)
+	}
+	r := payload.Refusal
+	if r["cause"] != "hot_journal" || r["reason"] != "no_free_space" || r["remedy"] != "free space" || r["start_fresh_offered"] != false ||
+		!strings.Contains(r["detail"].(string), "needs 10 bytes") || strings.Contains(out, "s3cr3t") {
+		t.Fatalf("startup_refusal = %v", r)
+	}
+}
+
+// The diagnostics bundle carries the stuck files and the marker path.
+func TestExportDiagnosticsIncludesTheStuckFiles(t *testing.T) {
+	app := NewApp()
+	app.recordStartFreshMarkerBlock("/data/apexload.db", startFreshMarkerState{path: "/data/.apexload-start-fresh-stuck.json",
+		stuck: []stuckStartFreshFile{{Current: "/data/apexload.pre-baseline-1.db-wal", Original: "/data/apexload.db-wal"}}})
+	out, err := app.ExportDiagnostics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"marker_path"`) || !strings.Contains(out, "apexload.pre-baseline-1.db-wal") {
+		t.Fatalf("diagnostics:\n%s", out)
 	}
 }

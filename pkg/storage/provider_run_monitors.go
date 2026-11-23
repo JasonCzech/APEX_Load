@@ -219,7 +219,7 @@ func (s *SQLiteStore) ListProviderObservationHeads(project, run, source, kind, a
 	return heads, rows.Err()
 }
 func (s *SQLiteStore) PollDirectRunMonitorJobs(now time.Time) ([]RunMonitorJob, error) {
-	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND state IN ('collecting','reconciling')` + s.elasticCleanupReadyPredicate("payload") + ` ORDER BY next_sequence,id LIMIT 256`)
+	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND state IN `+monitorJobLiveIn+s.elasticCleanupReadyPredicate("payload")+` ORDER BY next_sequence,id LIMIT 256`, monitorJobLiveArgs...)
 	if err != nil {
 		return nil, err
 	}

@@ -376,6 +376,47 @@ describe('LibraryFederationPanel', () => {
     await flushPromises()
     expect(container.querySelectorAll('.settings-release-row')).toHaveLength(0)
   })
+
+  it('disables write and discovery controls when canEdit is false while keeping refresh and remote selection usable', async () => {
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input)
+      const method = init?.method || 'GET'
+      if (url.includes('/api/v1/library/remotes') && method === 'GET') {
+        return jsonResponse({
+          remotes: [
+            remotePayload({ id: 'remote-1', name: 'Team AKS' }),
+            remotePayload({ id: 'remote-2', name: 'Team EKS', base_url: 'https://eks.example.test' }),
+          ],
+          count: 2,
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      root.render(<LibraryFederationPanel canEdit={false} projectId="project-1" applicationId="app-local" releaseId="release-local" />)
+    })
+    await flushPromises()
+    await flushPromises()
+
+    expect(container.textContent).toContain('System administrator permission is required')
+    expect(findButton('New Remote')?.disabled).toBe(true)
+    expect(findButton('Refresh')?.disabled).toBe(false)
+    expect(findButton('Probe Remote')?.disabled).toBe(true)
+    expect(findButton('Delete')?.disabled).toBe(true)
+    expect(findButton('Discover remote workspaces')?.disabled).toBe(true)
+    expect(findButton('Save Remote')?.disabled).toBe(true)
+    expect(findFieldInput('Remote Name')?.disabled).toBe(true)
+    expect(findFieldSelect('Auth Method')?.disabled).toBe(true)
+
+    await act(async () => findRemoteButton('Team EKS')?.click())
+    await flushPromises()
+    expect(findFieldInput('Remote Name')?.value).toBe('Team EKS')
+
+    await act(async () => findButton('Refresh')?.click())
+    await flushPromises()
+    expect(findRemoteButton('Team AKS')).toBeDefined()
+  })
 })
 
 function GuardedFederationHarness() {

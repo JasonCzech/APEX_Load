@@ -13,7 +13,12 @@ type RunMonitorJobPageStore interface {
 	PollRunMonitorJobPage(project, collector, after string, limit int, now time.Time) ([]RunMonitorJob, bool, error)
 }
 
-const pollMonitorJobsScope = ` FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id WHERE j.project_id=? AND j.collector_id=? AND j.state IN ('collecting','reconciling','flushing') AND j.expires_at>? AND (t.status IN ('RUNNING','PAUSED') OR j.state IN ('reconciling','flushing'))`
+// pollMonitorJobsScope binds pollMonitorJobsScopeArgs.
+var pollMonitorJobsScope = ` FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id WHERE j.project_id=? AND j.collector_id=? AND j.state IN ` + monitorJobPollableIn + ` AND j.expires_at>? AND (t.status IN ` + collectingRunStatusIn + ` OR j.state IN ` + monitorJobDrainingIn + `)`
+
+func pollMonitorJobsScopeArgs(project, collector string, now time.Time) []any {
+	return joinArgs([]any{project, collector}, monitorJobPollableArgs, []any{now.UTC()}, collectingRunStatusArgs, monitorJobDrainingArgs)
+}
 
 // A durable job key joins two independently bounded 256-byte identities.
 const MaxRunMonitorJobIDBytes = 513
@@ -22,7 +27,7 @@ func (s *SQLiteStore) PollRunMonitorJobPage(project, collector, after string, li
 	if limit < 1 || limit > MaxRunMonitorSources || len(after) > MaxRunMonitorJobIDBytes || strings.TrimSpace(after) != after || strings.ContainsAny(after, "\r\n\x00") {
 		return nil, false, errors.New("invalid collector job page")
 	}
-	rows, err := s.db.Query(`SELECT j.payload,j.state,j.next_sequence`+pollMonitorJobsScope+s.elasticCleanupReadyPredicate("j.payload")+` AND j.id>? ORDER BY j.id LIMIT ?`, project, collector, now.UTC(), after, limit+1)
+	rows, err := s.db.Query(`SELECT j.payload,j.state,j.next_sequence`+pollMonitorJobsScope+s.elasticCleanupReadyPredicate("j.payload")+` AND j.id>? ORDER BY j.id LIMIT ?`, joinArgs(pollMonitorJobsScopeArgs(project, collector, now), []any{after, limit + 1})...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -42,7 +47,7 @@ func (s *SQLiteStore) PollRunMonitorJobPage(project, collector, after string, li
 // pages. No number of concurrent runs causes the whole collector poll to fail.
 func (s *SQLiteStore) pollLegacyRunMonitorJobs(project, collector string, now time.Time) ([]RunMonitorJob, error) {
 	var count int
-	if err := s.db.QueryRow(`SELECT COUNT(*)`+pollMonitorJobsScope+s.elasticCleanupReadyPredicate("j.payload"), project, collector, now.UTC()).Scan(&count); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*)`+pollMonitorJobsScope+s.elasticCleanupReadyPredicate("j.payload"), pollMonitorJobsScopeArgs(project, collector, now)...).Scan(&count); err != nil {
 		return nil, err
 	}
 	if count == 0 {
@@ -53,7 +58,7 @@ func (s *SQLiteStore) pollLegacyRunMonitorJobs(project, collector string, now ti
 	if page < 0 {
 		page += int64(pages)
 	}
-	rows, err := s.db.Query(`SELECT j.payload,j.state,j.next_sequence`+pollMonitorJobsScope+s.elasticCleanupReadyPredicate("j.payload")+` ORDER BY j.id LIMIT ? OFFSET ?`, project, collector, now.UTC(), MaxRunMonitorSources, page*MaxRunMonitorSources)
+	rows, err := s.db.Query(`SELECT j.payload,j.state,j.next_sequence`+pollMonitorJobsScope+s.elasticCleanupReadyPredicate("j.payload")+` ORDER BY j.id LIMIT ? OFFSET ?`, joinArgs(pollMonitorJobsScopeArgs(project, collector, now), []any{MaxRunMonitorSources, page * MaxRunMonitorSources})...)
 	if err != nil {
 		return nil, err
 	}

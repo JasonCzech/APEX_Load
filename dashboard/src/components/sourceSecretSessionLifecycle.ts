@@ -23,9 +23,13 @@ function sessionKey(session: SourceSecretSession): string {
  * session for any lane, preventing a stale request from destroying a session
  * that a newer response adopted.
  */
-export function useSourceSecretSessionLifecycle(discardRequest: DiscardSourceSecretSession) {
+export function useSourceSecretSessionLifecycle(
+  discardRequest: DiscardSourceSecretSession,
+  options?: { hostRef?: { readonly current: Element | null } },
+) {
   const discardRequestRef = useRef(discardRequest)
   discardRequestRef.current = discardRequest
+  const hostRef = options?.hostRef
   const activeByLaneRef = useRef(new Map<string, SourceSecretSession>())
   const discardedRef = useRef(new Set<string>())
   const discardInFlightRef = useRef(new Map<string, Promise<void>>())
@@ -113,11 +117,20 @@ export function useSourceSecretSessionLifecycle(discardRequest: DiscardSourceSec
     discardedRef.current.add(sessionKey(active))
   }, [])
 
-  useEffect(() => () => {
+  const unmountCleanupRef = useRef<() => void>(() => {})
+  unmountCleanupRef.current = () => {
     const sessions = Array.from(activeByLaneRef.current.values())
     activeByLaneRef.current.clear()
     sessions.forEach(session => { void discard(session) })
-  }, [discard])
+  }
+  useEffect(() => {
+    const hostNode = hostRef?.current ?? null
+    const wasConnected = Boolean(hostNode?.isConnected)
+    return () => {
+      if (wasConnected && hostNode?.isConnected) return
+      unmountCleanupRef.current()
+    }
+  }, [hostRef])
 
   return useMemo(
     () => ({ clear, discardUnaccepted, replace, settle }),

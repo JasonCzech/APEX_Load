@@ -45,7 +45,7 @@ async function chooseUSZArchive(page: Page, name: string) {
   })
   await expect(page.getByText('1 archive queued', { exact: true }).first()).toBeVisible()
   await expect(page.locator('.lr-file-row strong')).toHaveText(name)
-  await expect(page.locator('input[type="file"][accept=".zip,.usz"]')).toHaveValue('')
+  await expect(page.locator('input[type="file"][accept*=".usz"]')).toHaveValue('')
 }
 
 export async function checkUSZPickerAndReselection(page: Page) {

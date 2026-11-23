@@ -1,10 +1,51 @@
 import { test, expect } from './support/fixtures'
+import { type CDPSession } from '@playwright/test'
 import { studio, startRecording, stopRecording, snapshot, preview, verifyOutputs, Toolbar } from './support/journey'
+
+interface CDPNode {
+  nodeId?: number
+  attributes?: string[]
+  children?: CDPNode[]
+  shadowRoots?: CDPNode[]
+}
+
+async function readRecorderShadow(cdp: CDPSession, hostKind: 'toolbar' | 'pick-overlay', selector: string) {
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }) as { root: CDPNode }
+  const matchesKind = (node: CDPNode) => {
+    const attrs = node.attributes ?? []
+    for (let i = 0; i + 1 < attrs.length; i += 2) {
+      if (attrs[i] === 'data-apexload-recorder' && attrs[i + 1] === hostKind) return true
+    }
+    return false
+  }
+  const find = (node: CDPNode): CDPNode | undefined => {
+    if (matchesKind(node)) return node
+    for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) {
+      const found = find(child)
+      if (found) return found
+    }
+    return undefined
+  }
+  const host = find(root)
+  const shadowRootId = host?.shadowRoots?.[0]?.nodeId
+  if (!shadowRootId) return null
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: shadowRootId, selector })
+  if (!nodeId) return null
+  const { object } = await cdp.send('DOM.resolveNode', { nodeId })
+  if (!object.objectId) return null
+  const res = await cdp.send('Runtime.callFunctionOn', {
+    objectId: object.objectId,
+    functionDeclaration: 'function () { return { ariaLabel: this.getAttribute("aria-label"), ariaPressed: this.getAttribute("aria-pressed"), display: getComputedStyle(this).display, text: this.textContent || "" } }',
+    returnByValue: true,
+  })
+  return res.result.value as { ariaLabel: string | null; ariaPressed: string | null; display: string; text: string }
+}
 
 test('dashboard and closed-shadow toolbar control the same live session', async ({ page, harness: h }, info) => {
   await studio(page,h)
   const rec = await startRecording(page,h,false,{ screenshots:true })
   const bar = await Toolbar.for(rec.target)
+  const shadowCDP = await rec.target.context().newCDPSession(rec.target)
   try {
     // No second window: the recorded page has its bar and the studio docks the panel.
     expect(rec.browser.contexts().flatMap(context=>context.pages()).some(tab=>tab.url().includes('#/recorder-panel'))).toBe(false)
@@ -12,6 +53,16 @@ test('dashboard and closed-shadow toolbar control the same live session', async 
     await expect.poll(()=>bar.shown('.bar')).toBe(true)
     expect(await bar.shown('.panel')).toBe(false)
     await bar.click('.expand')
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'toolbar', '.expand'))?.ariaLabel).toBe('Expand recorder controls')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.collapse'))?.ariaLabel).toBe('Collapse recorder controls')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.navUrl'))?.ariaLabel).toBe('Navigate to URL')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.txnName'))?.ariaLabel).toBe('Transaction name')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.noteText'))?.ariaLabel).toBe('Note for next action')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.panel .pause'))?.ariaPressed).toBe('false')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.panel .assert'))?.ariaPressed).toBe('false')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '[data-section="actions"]'))?.ariaPressed).toBe('true')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '[data-section="init"]'))?.ariaPressed).toBe('false')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.panel .stopRec'))?.ariaPressed).toBeNull()
     await page.getByRole('button',{name:'Pause recording',exact:true}).click()
     await page.getByRole('button',{name:'Resume recording',exact:true}).click()
     await page.getByRole('button',{name:'Focus browser',exact:true}).click()
@@ -23,11 +74,15 @@ test('dashboard and closed-shadow toolbar control the same live session', async 
     expect(JSON.stringify(paused.steps)).not.toContain('must-not-be-recorded')
     await bar.click('.panel .pause')
     await expect(page.getByRole('button',{name:'Pause recording',exact:true})).toBeVisible()
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'toolbar', '.panel .pause'))?.ariaPressed).toBe('false')
     await bar.click('.panel .pause')
     await expect(page.getByRole('button',{name:'Resume recording',exact:true})).toBeVisible()
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'toolbar', '.panel .pause'))?.ariaPressed).toBe('true')
     await page.getByRole('button',{name:'Resume recording',exact:true}).click()
     await bar.click('[data-section="init"]')
     await expect.poll(async()=> (await snapshot(h,rec.id)).section).toBe('init')
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'toolbar', '[data-section="init"]'))?.ariaPressed).toBe('true')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '[data-section="actions"]'))?.ariaPressed).toBe('false')
     await rec.target.getByLabel('Customer',{exact:true}).fill('init-value')
     await rec.target.getByRole('button',{name:'Record event',exact:true}).click()
     await expect.poll(async()=> (await snapshot(h,rec.id)).steps.length).toBe(2)
@@ -59,6 +114,9 @@ test('dashboard and closed-shadow toolbar control the same live session', async 
     await page.getByTitle('Mark as secret',{exact:true}).last().click()
     await expect.poll(async()=>(await snapshot(h,rec.id)).steps.some((s:{mark_secret:boolean})=>s.mark_secret)).toBe(true)
     await expect.poll(()=>bar.count('[title="Mark as secret"].on')).toBe(1)
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.stepsList [title="Exclude step"]'))?.ariaLabel).toMatch(/^Exclude step #\d+$/)
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.stepsList [title="Mark as secret"]'))?.ariaLabel).toMatch(/^Mark as secret #\d+$/)
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.stepsList [title="Mark as parameter"]'))?.ariaLabel).toMatch(/^Mark as parameter #\d+$/)
     await bar.click('[title="Mark as secret"].on')
     await expect.poll(async()=>(await snapshot(h,rec.id)).steps.some((s:{mark_secret:boolean})=>s.mark_secret)).toBe(false)
     await expect.poll(()=>bar.count('[title="Mark as secret"].on')).toBe(0)
@@ -104,15 +162,28 @@ test('dashboard and closed-shadow toolbar control the same live session', async 
     await expect.poll(()=>bar.count('.stepsList .step')).toBe(before)
     await bar.click('.panel .assert')
     await expect(page.getByTestId('pick-mode-toggle')).toContainText('Picking')
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'toolbar', '.panel .assert'))?.ariaPressed).toBe('true')
+    const beforeAssertHover = (await snapshot(h, rec.id)).steps.length
+    await rec.target.locator('#result').hover()
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'pick-overlay', '.pick-layer'))?.display).toBe('block')
+    expect((await readRecorderShadow(shadowCDP, 'pick-overlay', '.pick-badge'))?.text).toBe('div#result')
+    expect(await rec.target.locator('#result').evaluate((el) => Array.from(el.attributes).map((a) => a.name))).toEqual(['id'])
+    expect((await snapshot(h, rec.id)).steps.length).toBe(beforeAssertHover)
     await rec.target.locator('#result').click()
     await expect(page.getByTestId('pick-mode-toggle')).toHaveText('Pick verification')
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'toolbar', '.panel .assert'))?.ariaPressed).toBe('false')
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'pick-overlay', '.pick-layer'))?.display).toBe('none')
     await expect.poll(async()=>(await snapshot(h,rec.id)).steps.some((s:{kind:string})=>s.kind==='assert')).toBe(true)
-    // Esc cancels a pick; the page never records it.
+    // Esc cancels a pick; the page never records it and clears the pick overlay.
     const beforeEsc=(await snapshot(h,rec.id)).steps.length
     await bar.click('.panel .assert')
     await expect(page.getByTestId('pick-mode-toggle')).toContainText('Picking')
+    await rec.target.locator('#result').hover()
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'pick-overlay', '.pick-layer'))?.display).toBe('block')
     await rec.target.keyboard.press('Escape')
     await expect(page.getByTestId('pick-mode-toggle')).toHaveText('Pick verification')
+    await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'pick-overlay', '.pick-layer'))?.display).toBe('none')
+    expect((await readRecorderShadow(shadowCDP, 'toolbar', '.panel .assert'))?.ariaPressed).toBe('false')
     expect((await snapshot(h,rec.id)).steps.length).toBe(beforeEsc)
     await bar.click('.collapse')
     await expect.poll(()=>bar.shown('.bar')).toBe(true)
@@ -166,7 +237,7 @@ test('dashboard and closed-shadow toolbar control the same live session', async 
     await info.attach('recording.har', {path:(await harDownload.path())!,contentType:'application/json'})
     await preview(page,info)
     await verifyOutputs(page,1)
-  } finally { await bar.close(); await rec.browser.close().catch(()=>{}) }
+  } finally { await shadowCDP.detach().catch(() => {}); await bar.close(); await rec.browser.close().catch(()=>{}) }
 })
 
 test('capture modern web surfaces and preserve conversion warnings', async ({ page, harness:h },info)=>{

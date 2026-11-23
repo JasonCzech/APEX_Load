@@ -55,6 +55,20 @@ Credential bindings and parameterization chosen while reviewing a recording
 are applied by the agent, which converted the recording; saving then hands the
 reviewed scripts to the controller.
 
+When capturing a phone or tablet, switch **Recording method** directly to **Phone
+or tablet** in Recording Studio. If the agent disconnects or expires mid-setup,
+cancelling or disconnecting returns to local workstation or setup state without
+stranding the session. The **Phone or tablet** panel keeps the generated proxy
+password masked until you toggle **Show password**, stops the workstation proxy on
+**Stop capture** (reset the device's Wi-Fi **Configure Proxy** setting back to
+**Off** when done), and runs **Convert to script** inside a tabbed review
+workspace (**Review**, **Credentials**, **Data & parameters**, **Diagnostics**) that
+retains the pending save operation ID if a final save status is lost so you can
+retry safely without duplicate scripts. (For desktop **HTTP proxy (advanced)**
+captures through the controller proxy, Recording Studio also provides **Copy
+restore proxy command** — with secondary platforms under **Other OS** — to restore
+workstation proxy settings.)
+
 Example:
 
 ```bash

@@ -406,6 +406,14 @@ rules, and the complete selector is limited to 253 characters.
 
 #### Helm upgrades from earlier releases
 
+**This release needs a new, empty database.** It starts from a fresh
+database schema and refuses, at startup and without changing it, a database
+an earlier release created (`database refused (pre_baseline): ...`). Point
+`APEXLOAD_DATABASE_URL` at a new, empty PostgreSQL database or schema (or the
+SQLite volume at a new file) and move every controller replica to this release
+together; an in-place upgrade onto the old database, or a rolling upgrade, is
+not possible. See [Upgrade And Migration Policy](ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy).
+
 `helm upgrade --reuse-values` carries forward the release's stored values and
 does not add new keys from the current `values.yaml`. The chart therefore
 supplies its own fallback for every `restartControls` key. A legacy release

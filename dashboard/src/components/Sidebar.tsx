@@ -247,6 +247,20 @@ export default function Sidebar({
   const { mode: devViewMode, setMode: setDevViewMode } = useDevView()
   const isDevDashboard = authStatus?.mode === 'dev'
   const isDevUserPreview = isDevDashboard && devViewMode === 'user'
+  const groupedProjects = authStatus?.provider === 'entra'
+  const renderProjectOption = (project: Project) => (
+    <button
+      key={project.id}
+      className={`project-menu-item ${activeProject?.id === project.id ? 'active' : ''}`}
+      aria-current={activeProject?.id === project.id ? 'true' : undefined}
+      onClick={() => {
+        onProjectChange?.(project)
+        setProjectOpen(false)
+      }}
+    >
+      {project.name}
+    </button>
+  )
   const visibleNavItems = NAV_ITEMS.filter(item => {
     if (item.requiresAccess && !showAccess) {
       return false
@@ -603,21 +617,16 @@ export default function Sidebar({
             <div className="project-menu-list">
               {projects.length === 0 ? (
                 <p className="project-menu-empty">
-                  {`No projects in ${activeDomain?.name || 'this domain'}`}
+                  {groupedProjects ? 'No projects available.' : `No projects in ${activeDomain?.name || 'this domain'}`}
                 </p>
-              ) : projects.map(project => (
-                <button
-                  key={project.id}
-                  className={`project-menu-item ${activeProject?.id === project.id ? 'active' : ''}`}
-                  aria-current={activeProject?.id === project.id ? 'true' : undefined}
-                  onClick={() => {
-                    onProjectChange?.(project)
-                    setProjectOpen(false)
-                  }}
-                >
-                  {project.name}
-                </button>
-              ))}
+              ) : groupedProjects ? domains.map(domain => {
+                  const matches = projects.filter(project => (project.domain_id || 'default') === domain.id)
+                  if (matches.length === 0) return null
+                  return <div key={domain.id} role="group" aria-label={domain.name}>
+                    <p className="project-menu-empty" aria-hidden="true">{domain.name}</p>
+                    {matches.map(renderProjectOption)}
+                  </div>
+                }) : projects.map(renderProjectOption)}
             </div>
             {canCreateProjects && !isDevUserPreview && onCreateProject && (
               <button

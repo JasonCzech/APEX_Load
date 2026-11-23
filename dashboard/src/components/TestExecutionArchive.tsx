@@ -347,7 +347,7 @@ function formatArchiveAnalysisKind(value?: string): string {
     dependency: 'Dependency',
     group: 'Group',
     region: 'Region',
-    source_transaction: 'Source Transaction',
+    source_transaction: 'Source transaction',
     action_dependency: 'Action to Dependency',
     group_action: 'Group to Action',
     region_action: 'Region to Action',

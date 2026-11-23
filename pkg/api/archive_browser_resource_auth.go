@@ -84,7 +84,23 @@ func (s *Server) browserResourceAuthorizer(r *http.Request, project string) (fun
 		settings = s.authSettingsForRuntime(settings)
 	}
 	view := &browserResourceFinalAuthStore{Store: s.store, localAuthStore: local, ctx: ctx, authority: contextual}
-	return browserResourceSnapshotRevalidator(r, project, settings, view, s.activeLocalAuthGeneration()), nil
+	if user, _ := AuthenticatedUserFromContext(ctx); user != nil && user.EntraIdentity {
+		return func() bool {
+			current, err := s.revalidateEntraRequest(r, settings)
+			return err == nil && current != nil && current.ID == user.ID &&
+				ctx.Err() == nil && browserResourceUserCanViewProject(view, current, project)
+		}, nil
+	}
+
+	validate := browserResourceSnapshotRevalidator(r, project, settings, view, s.activeLocalAuthGeneration())
+	if account, _ := AuthenticatedServiceAccountFromContext(ctx); account != nil {
+		return validate, nil
+	}
+	admittedGeneration, admitted := ctx.Value(entraGenerationContextKey{}).(int64)
+	return func() bool {
+		current, generation, err := resolveEntraAuthority(ctx, settings, s.store)
+		return err == nil && !isEntraAuth(current) && (!admitted || generation == admittedGeneration) && validate()
+	}, nil
 }
 
 // The decision rules intentionally match websocketAuthorizer: current user

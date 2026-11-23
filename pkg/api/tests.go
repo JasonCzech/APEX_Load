@@ -730,6 +730,7 @@ func cloneOperationalTestProjectionLocked(test *ManagedTest) *ManagedTest {
 		ApplicationID:        test.ApplicationID,
 		ReleaseID:            test.ReleaseID,
 		ScenarioID:           test.ScenarioID,
+		ScenarioAutoAssigned: test.ScenarioAutoAssigned,
 		ProjectID:            test.ProjectID,
 		FolderID:             cloneStringPtr(test.FolderID),
 		Groups:               cloneArchiveTestGroups(test.Groups),
@@ -1526,10 +1527,14 @@ func (tr *TestRunner) DeleteTestWithError(id string) (bool, error) {
 
 	tr.mu.RLock()
 	var archiveRecord *storage.RunArchiveRecord
+	autoScenarioID := ""
 	if test := tr.tests[canonicalID]; test != nil {
 		if managedTestDeletionBlocked(test) {
 			tr.mu.RUnlock()
 			return false, nil
+		}
+		if test.ScenarioAutoAssigned {
+			autoScenarioID = test.ScenarioID
 		}
 	}
 	if archive := tr.archives[canonicalID]; archive != nil {
@@ -1557,6 +1562,16 @@ func (tr *TestRunner) DeleteTestWithError(id string) (bool, error) {
 	}
 	if !deleted {
 		return false, nil
+	}
+	// Deleting the last run using an unedited auto scenario deleted that
+	// scenario too (storage deleteUneditedAutoScenarioTx): drop it from the
+	// scenario cache.
+	if autoScenarioID != "" {
+		if _, cached := tr.GetScenario(autoScenarioID); cached {
+			if err := tr.reloadStoredScenarios(); err != nil {
+				slog.Warn("could not reload scenarios after deleting a scripts-only run", "test_id", canonicalID, "scenario_id", autoScenarioID, "error", err)
+			}
+		}
 	}
 
 	if archiveRecord != nil {

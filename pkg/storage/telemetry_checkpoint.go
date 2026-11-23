@@ -68,8 +68,8 @@ func (s *SQLiteStore) SaveTelemetryCheckpoint(w TelemetryCheckpointWrite) (bool,
 	result, err := tx.Exec(`UPDATE tests SET telemetry_checkpoint_json = ?, telemetry_checkpoint_revision = ?
  WHERE id = ? AND COALESCE(ref_key, '') = ? AND COALESCE(project_id, '') = ?
  AND execution_generation = ? AND telemetry_checkpoint_revision < ? AND COALESCE(initial_provenance_json, '') = ?
- AND status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING')`,
-		w.Payload, w.Revision, w.ID, w.RefKey, w.ProjectID, int64(w.Generation), w.Revision, provenance)
+ AND status IN `+executingRunStatusIn,
+		joinArgs([]any{w.Payload, w.Revision, w.ID, w.RefKey, w.ProjectID, int64(w.Generation), w.Revision, provenance}, executingRunStatusArgs)...)
 	if err != nil {
 		return false, err
 	}

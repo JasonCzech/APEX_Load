@@ -196,6 +196,7 @@ func TestDatabaseExportPagesThroughTheTable(t *testing.T) {
 		exec(`INSERT INTO domains (id, name, description, created_at, updated_at) VALUES (?, ?, '', ?, ?)`, fmt.Sprintf("page-%04d", index), "Paged", now, now)
 		exec(`INSERT INTO local_auth_sessions (token_hash, user_id, session_epoch, created_at, expires_at) VALUES (?, 'export-user', 0, ?, ?)`,
 			fmt.Sprintf("session-token-hash-%04d", index), now, now.Add(time.Hour))
+		exec(`INSERT INTO github_app_installations (installation_id, created_at, updated_at) VALUES (?, ?, ?)`, (index+1)*3, now, now)
 	}
 	for _, tc := range []struct{ table, prefix string }{{"domains", "page-"}, {"local_auth_sessions", ""}} {
 		response := exportDatabaseTable(server, "/api/v1/system/database/tables/"+tc.table+"/export.csv")
@@ -226,15 +227,15 @@ func TestDatabaseExportPagesThroughTheTable(t *testing.T) {
 		}
 	}
 	// Descending integer keys arrive once each, in order.
-	response := exportDatabaseTable(server, "/api/v1/system/database/tables/schema_migrations/export.csv?order=desc")
+	response := exportDatabaseTable(server, "/api/v1/system/database/tables/github_app_installations/export.csv?order=desc")
 	var records [][]string
 	records, err = csv.NewReader(strings.NewReader(response.body)).ReadAll()
-	if err != nil || response.code != http.StatusOK || len(records) < 21 {
-		t.Fatalf("schema_migrations export = %d, %d records, %v", response.code, len(records), err)
+	if err != nil || response.code != http.StatusOK || len(records) != seeded+1 {
+		t.Fatalf("github_app_installations export = %d, %d records, %v", response.code, len(records), err)
 	}
 	for index, record := range records[1:] {
-		if want := fmt.Sprint(len(records) - 1 - index); record[0] != want {
-			t.Fatalf("row %d version = %s, want %s", index, record[0], want)
+		if want := fmt.Sprint((seeded - index) * 3); record[0] != want {
+			t.Fatalf("row %d installation_id = %s, want %s", index, record[0], want)
 		}
 	}
 }

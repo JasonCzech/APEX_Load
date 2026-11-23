@@ -45,8 +45,10 @@ export interface AuthoringState {
   editingRetainedCreatedSecretNames?: string[]
   editingScript: ScriptDefinition | null
   editingActivity?: ObjectActivitySummary
-  /** Opens the saved script's editor in Debug rather than Author. */
-  editingWorkspace?: 'debug'
+  /** Opens the saved script's editor in Debug or Author. */
+  editingWorkspace?: 'author' | 'debug'
+  /** Active center tab inside a saved script's editor. */
+  editingTab?: string | null
   draftScript: ScriptDefinition | null
   draftInitiallyDirty: boolean
   draftEditorFocus: DraftEditorFocus | null
@@ -82,6 +84,8 @@ interface UseScriptsAuthoringStateOptions {
   /** The importer to open, as the route named it. */
   initialImport?: ScriptImportLauncherDescriptor | null
   initialEditId?: string
+  initialWorkspace?: 'author' | 'debug'
+  initialEditTab?: string
   projectId?: string
   /**
    * The page step the route names (the library, the builder, Recording
@@ -129,7 +133,17 @@ interface ScriptsAuthoringStateModel {
   openLibrary: () => void
   openCreateOptions: () => void
   openCreateOptionsWithNotice: (notice: string) => void
-  handleEdit: (id: string) => Promise<void>
+  handleEdit: (
+    id: string,
+    notice?: string | null,
+    retainedDraft?: ScriptDefinition,
+    retainedState?: ScriptSaveOptions,
+    returnTarget?: AuthoringReturnTarget | null,
+    workspace?: 'author' | 'debug',
+    tab?: string | null,
+  ) => Promise<void>
+  setEditingWorkspace: (workspace: 'author' | 'debug') => void
+  setEditingTab: (tab: string | null) => void
   handleSavedScript: (script: StoredScript, notice?: string | null, retainedDraft?: ScriptDefinition, retainedState?: ScriptSaveOptions, returnTarget?: AuthoringReturnTarget | null, workspace?: 'debug') => void
   handleDraftEdit: (script: ScriptDefinition, focus?: DraftEditorFocus, returnTarget?: AuthoringReturnTarget | null, options?: { initiallyDirty?: boolean }) => void
   returnToDraftSource: () => void
@@ -157,7 +171,12 @@ function normalizeDraftEditorFocus(focus?: DraftEditorFocus | null): DraftEditor
 /** Where a draft started from the Script builder goes back to when it closes. */
 export const SCRIPT_BUILDER_RETURN_TARGET: AuthoringReturnTarget = { subView: 'create-options', label: 'Back to Script builder' }
 /** Where a recording opened in the editor goes back to when it closes. */
-export const RECORDING_STUDIO_RETURN_TARGET: AuthoringReturnTarget = { subView: 'recorder', label: 'Back to Recording Studio' }
+export const RECORDING_STUDIO_RETURN_TARGET: AuthoringReturnTarget = {
+  subView: 'recorder',
+  label: 'Back to recording review',
+  description: 'Return to the recording review without losing captured items, secrets, or verification.',
+  retainedGuardIds: ['RecordingStudio', 'BrowserRecorderControlPanel', 'DeviceCapturePanel', 'recording-profiles'],
+}
 
 // A script saved from a draft the builder or the recorder opened closes back
 // there, as the draft would have, through every later save of it too. An
@@ -166,7 +185,13 @@ export const RECORDING_STUDIO_RETURN_TARGET: AuthoringReturnTarget = { subView: 
 function savedScriptReturnTarget(previous: AuthoringState, savedScriptId: string): AuthoringReturnTarget | null {
   const sameEditor = previous.subView === 'create' || (previous.subView === 'edit' && previous.editingId === savedScriptId)
   const returnTarget = sameEditor ? previous.draftReturnTarget : null
-  const retainedReview = (returnTarget?.subView === 'import' || returnTarget?.subView === 'protocol-import') && Boolean(returnTarget.retainedGuardIds?.length)
+  const retainedReview = (
+    returnTarget?.subView === 'import' ||
+    returnTarget?.subView === 'protocol-import' ||
+    returnTarget?.subView === 'jmeter-import' ||
+    returnTarget?.subView === 'bruno-import' ||
+    returnTarget?.subView === 'sample'
+  ) && Boolean(returnTarget.retainedGuardIds?.length)
   return returnTarget && (returnTarget.subView === 'create-options' || returnTarget.subView === 'recorder' || retainedReview) ? returnTarget : null
 }
 
@@ -205,13 +230,15 @@ function builderEntryMode(mode: ScriptsAuthoringEntryView | undefined, builderSt
   return builderStep === 'record' ? 'recorder' : builderStep === 'list' ? 'list' : 'create'
 }
 
-function createAuthoringState(mode?: ScriptsAuthoringEntryView, editId?: string, initialImport?: ScriptImportLauncherDescriptor | null): AuthoringState {
+function createAuthoringState(mode?: ScriptsAuthoringEntryView, editId?: string, initialImport?: ScriptImportLauncherDescriptor | null, initialWorkspace?: 'author' | 'debug', initialEditTab?: string): AuthoringState {
   const importState = initialImport?.launcher ? importLauncherState(initialImport.launcher, initialImport.mode) : null
   const subView: ScriptsAuthoringSubView = importState?.subView || (mode === 'create' ? 'create-options' : mode) || 'list'
   return {
     subView,
     editingId: editId || null,
     editingScript: null,
+    ...(subView === 'edit' && initialWorkspace ? { editingWorkspace: initialWorkspace } : {}),
+    ...(subView === 'edit' && initialEditTab ? { editingTab: initialEditTab } : {}),
     draftScript: null,
     draftInitiallyDirty: false,
     draftEditorFocus: null,
@@ -223,11 +250,39 @@ function createAuthoringState(mode?: ScriptsAuthoringEntryView, editId?: string,
   }
 }
 
+const CLEAR_DRAFT_AND_IMPORT_STATE = {
+  draftScript: null,
+  draftInitiallyDirty: false,
+  draftEditorFocus: null,
+  importLauncher: null,
+  importMode: null,
+  importFiles: null,
+} as const
+
+function editTargetLocation(previous: AuthoringState, id: string, workspace?: 'author' | 'debug', tab?: string | null) {
+  const sameTarget = previous.subView === 'edit' && previous.editingId === id
+  return {
+    editingWorkspace: workspace ?? (sameTarget ? previous.editingWorkspace : undefined),
+    editingTab: tab !== undefined ? tab : (sameTarget ? previous.editingTab : null),
+  }
+}
+
+function retainedEditFields(retainedDraft?: ScriptDefinition, retainedState?: ScriptSaveOptions, needsReview = Boolean(retainedDraft)) {
+  return {
+    editingRetainedDraft: retainedDraft,
+    editingRetainedJsonText: retainedState?.retainedJsonText,
+    editingRetainedCreatedSecretNames: retainedState?.retainedCreatedSecretNames,
+    editingRetainedNeedsReview: needsReview,
+  }
+}
+
 export function useScriptsAuthoringState({
   api,
   initialMode,
   initialImport,
   initialEditId,
+  initialWorkspace,
+  initialEditTab,
   projectId,
   builderStep,
 }: UseScriptsAuthoringStateOptions): ScriptsAuthoringStateModel {
@@ -236,19 +291,25 @@ export function useScriptsAuthoringState({
   // cannot be restored, so it opens the builder).
   const builderStepRef = useRef(builderStep)
   builderStepRef.current = builderStep
-  const [authoringState, setAuthoringState] = useState<AuthoringState>(() => createAuthoringState(builderEntryMode(initialMode, builderStep), initialEditId, initialImport))
+  const initialWorkspaceRef = useRef(initialWorkspace)
+  initialWorkspaceRef.current = initialWorkspace
+  const initialEditTabRef = useRef(initialEditTab)
+  initialEditTabRef.current = initialEditTab
+  const [authoringState, setAuthoringState] = useState<AuthoringState>(() => createAuthoringState(builderEntryMode(initialMode, builderStep), initialEditId, initialImport, initialWorkspace, initialEditTab))
   const editRequestGenerationRef = useRef(0)
+  const activeEditIdRef = useRef<string | null>(null)
   const invalidateEditRequest = useCallback(() => {
     editRequestGenerationRef.current += 1
+    activeEditIdRef.current = null
   }, [])
   // The edit request that opens a saved script, while it is the latest.
   const savedScriptReopenRef = useRef(-1)
   // The state a save is made from, for the save callbacks that cannot read it
-  // through a functional update (a reopen by id).
+  // through a functional update (a reopen by id). Synchronized during render
+  // so effects in the same commit read the latest imperative transition.
   const authoringStateRef = useRef(authoringState)
-  useEffect(() => {
-    authoringStateRef.current = authoringState
-  }, [authoringState])
+  authoringStateRef.current = authoringState
+  useEffect(() => invalidateEditRequest, [invalidateEditRequest])
 
   const setSubview = useCallback((subView: ScriptsAuthoringEntryView) => {
     invalidateEditRequest()
@@ -392,68 +453,69 @@ export function useScriptsAuthoringState({
   // active authoring surface through the initial-route effect below.
   const getScript = api.getScript
   const getScriptAuthoring = api.getScriptAuthoring
-  const handleEdit = useCallback(async (id: string, notice?: string | null, retainedDraft?: ScriptDefinition, retainedState?: ScriptSaveOptions, returnTarget?: AuthoringReturnTarget | null, workspace?: 'debug') => {
+  const setEditingWorkspace = useCallback((workspace: 'author' | 'debug') => {
+    setAuthoringState(previous => {
+      if (previous.subView !== 'edit' || previous.editingWorkspace === workspace) return previous
+      return { ...previous, editingWorkspace: workspace }
+    })
+  }, [])
+  const setEditingTab = useCallback((tab: string | null) => {
+    setAuthoringState(previous => {
+      if (previous.subView !== 'edit' || (previous.editingTab ?? null) === (tab ?? null)) return previous
+      return { ...previous, editingTab: tab ?? null }
+    })
+  }, [])
+
+  const handleEdit = useCallback(async (id: string, notice?: string | null, retainedDraft?: ScriptDefinition, retainedState?: ScriptSaveOptions, returnTarget?: AuthoringReturnTarget | null, workspace?: 'author' | 'debug', tab?: string | null) => {
     const requestGeneration = ++editRequestGenerationRef.current
+    activeEditIdRef.current = id
     const editReturnTarget = normalizeAuthoringReturnTarget(returnTarget)
-    setAuthoringState(previous => previous.subView === 'edit'
-      ? {
-          subView: 'edit',
-          editingId: id,
-          editingScript: null,
-          editingWorkspace: workspace,
-          draftScript: null,
-          draftInitiallyDirty: false,
-          draftEditorFocus: null,
-          draftReturnTarget: editReturnTarget,
-          authoringNotice: notice?.trim() || null,
-          importLauncher: null,
-          importMode: null,
-          importFiles: null,
-        }
-      : previous)
+    const editNotice = notice?.trim() || null
+    setAuthoringState(previous => {
+      if (previous.subView !== 'edit') return previous
+      return {
+        subView: 'edit',
+        editingId: id,
+        editingScript: null,
+        ...editTargetLocation(previous, id, workspace, tab),
+        ...CLEAR_DRAFT_AND_IMPORT_STATE,
+        draftReturnTarget: editReturnTarget,
+        authoringNotice: editNotice,
+      }
+    })
     try {
       const [authoring, res] = await Promise.all([getScriptAuthoring(id, projectId), getScript(id)])
       if (editRequestGenerationRef.current !== requestGeneration) return
-      setAuthoringState({
-        subView: 'edit',
-        editingId: id,
-        editingAuthoring: authoring,
-        editingRetainedDraft: retainedDraft,
-        editingRetainedJsonText: retainedState?.retainedJsonText,
-        editingRetainedCreatedSecretNames: retainedState?.retainedCreatedSecretNames,
-        editingRetainedNeedsReview: Boolean(retainedDraft),
-        editingScript: res.script?.archived_at ? { ...authoring.projection.script, archived_at: res.script.archived_at } : authoring.projection.script,
-        editingActivity: res.activity,
-        editingWorkspace: workspace,
-        draftScript: null,
-        draftInitiallyDirty: false,
-        draftEditorFocus: null,
-        draftReturnTarget: editReturnTarget,
-        authoringNotice: notice?.trim() || null,
-        importLauncher: null,
-        importMode: null,
-        importFiles: null,
+      setAuthoringState(previous => {
+        const sameTarget = previous.subView === 'edit' && previous.editingId === id
+        return {
+          subView: 'edit',
+          editingId: id,
+          editingAuthoring: authoring,
+          ...retainedEditFields(retainedDraft, retainedState),
+          editingScript: res.script?.archived_at ? { ...authoring.projection.script, archived_at: res.script.archived_at } : authoring.projection.script,
+          editingActivity: res.activity,
+          editingWorkspace: sameTarget ? (previous.editingWorkspace ?? workspace) : workspace,
+          editingTab: sameTarget ? (previous.editingTab ?? tab ?? null) : (tab ?? null),
+          ...CLEAR_DRAFT_AND_IMPORT_STATE,
+          draftReturnTarget: editReturnTarget,
+          authoringNotice: editNotice,
+        }
       })
     } catch (error) {
       if (editRequestGenerationRef.current !== requestGeneration) return
-      setAuthoringState({
+      if (!retainedDraft) activeEditIdRef.current = null
+      setAuthoringState(previous => ({
         subView: retainedDraft ? 'edit' : 'list',
         editingId: retainedDraft ? id : null,
         editingScript: retainedDraft || null,
         editingAuthoring: null,
-        editingRetainedDraft: retainedDraft,
-        editingRetainedJsonText: retainedState?.retainedJsonText,
-        editingRetainedCreatedSecretNames: retainedState?.retainedCreatedSecretNames,
-        editingRetainedNeedsReview: Boolean(retainedDraft),
-        draftScript: null,
-        draftInitiallyDirty: false,
-        draftEditorFocus: null,
+        ...retainedEditFields(retainedDraft, retainedState),
+        ...(retainedDraft ? editTargetLocation(previous, id, workspace, tab) : { editingWorkspace: undefined, editingTab: null }),
+        ...CLEAR_DRAFT_AND_IMPORT_STATE,
         draftReturnTarget: retainedDraft ? editReturnTarget : null,
         authoringNotice: getErrorMessage(error, 'Unable to load script for editing.'),
-        importLauncher: null,
-        importMode: null,
-        importFiles: null,
-      })
+      }))
     }
   }, [getScript, getScriptAuthoring, projectId])
 
@@ -489,21 +551,13 @@ export function useScriptsAuthoringState({
       subView: 'edit',
       editingId: savedScript.id,
       editingAuthoring: authoring,
-      editingRetainedDraft: retainedDraft,
-      editingRetainedJsonText: retainedState?.retainedJsonText,
-      editingRetainedCreatedSecretNames: retainedState?.retainedCreatedSecretNames,
-      editingRetainedNeedsReview: false,
+      ...retainedEditFields(retainedDraft, retainedState, false),
       editingScript: authoring.projection.script,
       editingActivity: savedScript.activity,
-      editingWorkspace: workspace,
-      draftScript: null,
-      draftInitiallyDirty: false,
-      draftEditorFocus: null,
+      ...editTargetLocation(previous, savedScript.id, workspace, workspace !== undefined ? null : undefined),
+      ...CLEAR_DRAFT_AND_IMPORT_STATE,
       draftReturnTarget: returnTarget !== undefined ? normalizeAuthoringReturnTarget(returnTarget) : savedScriptReturnTarget(previous, savedScript.id),
       authoringNotice: notice?.trim() || null,
-      importLauncher: null,
-      importMode: null,
-      importFiles: null,
     }))
   }, [invalidateEditRequest, reopenSavedScript])
 
@@ -550,7 +604,13 @@ export function useScriptsAuthoringState({
   const initialImportMode = initialImport?.mode || null
   useEffect(() => {
     if (initialMode === 'edit' && initialEditId && !initialImportLauncher) {
-      void handleEdit(initialEditId)
+      const alreadyLoadedOrLoading =
+        authoringStateRef.current.subView === 'edit' &&
+        authoringStateRef.current.editingId === initialEditId &&
+        (authoringStateRef.current.editingScript !== null || activeEditIdRef.current === initialEditId)
+      if (!alreadyLoadedOrLoading) {
+        void handleEdit(initialEditId, undefined, undefined, undefined, undefined, initialWorkspaceRef.current, initialEditTabRef.current)
+      }
     } else if (!builderStepRef.current || builderStepRef.current === 'import') {
       // An importer route (or an entry outside the page steps) opens its
       // surface; one already open stays as it is, with the files it holds.
@@ -559,11 +619,31 @@ export function useScriptsAuthoringState({
         invalidateEditRequest()
         setAuthoringState(previous => sameAuthoringSurface(previous, next) ? previous : next)
       }
+    } else if (activeEditIdRef.current !== null && authoringStateRef.current.subView !== 'edit') {
+      invalidateEditRequest()
     }
     // Other page steps (library, builder, recorder, draft) follow their route
-    // through the step effect below.
-    return invalidateEditRequest
+    // through the step effect below. Unmount cleanup is registered separately so
+    // an echoed initialEditId from an imperative handleEdit does not abort its
+    // own in-flight request.
   }, [handleEdit, initialEditId, initialImportLauncher, initialImportMode, initialMode, invalidateEditRequest])
+
+  const prevSyncedWorkspaceRef = useRef(initialWorkspace)
+  const prevSyncedEditTabRef = useRef(initialEditTab)
+  useEffect(() => {
+    const workspaceChanged = prevSyncedWorkspaceRef.current !== initialWorkspace
+    const tabChanged = prevSyncedEditTabRef.current !== initialEditTab
+    prevSyncedWorkspaceRef.current = initialWorkspace
+    prevSyncedEditTabRef.current = initialEditTab
+    if (initialMode !== 'edit' || !initialEditId || initialImportLauncher) return
+    if (authoringStateRef.current.subView !== 'edit' || authoringStateRef.current.editingId !== initialEditId) return
+    if (workspaceChanged) {
+      setEditingWorkspace(initialWorkspace || 'author')
+    }
+    if (tabChanged) {
+      setEditingTab(initialEditTab ?? null)
+    }
+  }, [initialEditId, initialEditTab, initialImportLauncher, initialMode, initialWorkspace, setEditingTab, setEditingWorkspace])
 
   // The route's builder step, applied when it changes; the page's own moves
   // reach the route already matching, and leave the state as it is.
@@ -586,6 +666,8 @@ export function useScriptsAuthoringState({
     openCreateOptions,
     openCreateOptionsWithNotice,
     handleEdit,
+    setEditingWorkspace,
+    setEditingTab,
     handleSavedScript,
     handleDraftEdit: openDraftEditor,
     returnToDraftSource,

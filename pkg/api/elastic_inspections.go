@@ -54,7 +54,7 @@ func elasticInspectionResponse(op *storage.ElasticInspection) ElasticInspectionR
 }
 func (s *Server) elasticInspectionStore(w http.ResponseWriter) storage.ElasticInspectionStore {
 	store, ok := s.store.(storage.ElasticInspectionStore)
-	if !ok || store.EnsureElasticInspectionSchema() != nil {
+	if !ok {
 		writeError(w, 503, "Elastic inspection storage unavailable")
 		return nil
 	}
@@ -225,7 +225,7 @@ func (s *Server) resumeElasticInspections(parent context.Context) {
 		parent,
 		s.elasticInspectionSlotChan(),
 		func(limit int) ([]*storage.ElasticInspection, error) {
-			return store.ListElasticInspections("", "", limit)
+			return store.ListElasticInspections(storage.AllProjects, "", limit)
 		},
 		func(op *storage.ElasticInspection) bool {
 			return s.hasUnacceptedElasticCleanup(elasticCleanupInspection, op.ID)
@@ -312,7 +312,7 @@ func (s *Server) handlePollElasticInspections(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	ops, err := store.ListElasticInspections(c.ProjectID, c.ID, capacity)
+	ops, err := store.ListElasticInspections(storageListProjectScope(c.ProjectID), c.ID, capacity)
 	if err != nil {
 		writeError(w, 503, "Elastic inspection unavailable")
 		return

@@ -173,6 +173,7 @@ func inferRouteContracts(serverGoPath string, routes []discoveredRoute) (map[str
 		applyProjectLiveTableRequestContract(route, analysis)
 		contract := inferredContractForAnalysis(route, analysis)
 		applySystemSettingsConcurrencyContract(route, &contract)
+		applyDirectoryMappingContract(route, &contract)
 		applyScriptAuthoringContract(route, &contract, typeDefinitions)
 		applyScenarioAuthoringContract(route, &contract, typeDefinitions)
 		applyAuthoringIdempotencyContract(route, &contract)
@@ -395,6 +396,9 @@ var explicitRouteContractTypes = map[string]struct {
 	"POST /api/v1/auth/ci/github/exchange": {
 		requestType: "githubCIExchangeRequest",
 	},
+	"POST /api/v1/auth/directory-mappings":       {responseTypes: map[int]string{http.StatusCreated: "storage.DirectoryRoleMapping"}},
+	"GET /api/v1/auth/directory-mappings/{id}":   {responseTypes: map[int]string{http.StatusOK: "storage.DirectoryRoleMapping"}},
+	"PATCH /api/v1/auth/directory-mappings/{id}": {responseTypes: map[int]string{http.StatusOK: "storage.DirectoryRoleMapping"}},
 	// These handlers use the shared bounded decoder, so the local AST walker
 	// cannot see their request types without an explicit contract.
 	"POST /api/v1/projects/{id}/monitoring/prometheus-connections":                                          {requestType: "PrometheusConnectionRequest", responseTypes: map[int]string{201: "PrometheusConnectionResponse"}},
@@ -818,14 +822,17 @@ func applyDataPoolImportExportContract(route discoveredRoute, contract *inferred
 	}
 }
 
-// redactedSystemSettingsResponse adds has_api_token dynamically after encoding
-// SystemSettings. Keep that response projection in the generated schema.
+// redactedSystemSettingsResponse adds has_api_token and url_redacted
+// dynamically after encoding SystemSettings. Keep those response projections in
+// the generated schema.
 func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
-	addSystemSettingsWebhookTokenProjectionField(
+	addSystemSettingsWebhookProjectionFields(
 		schema,
 		"True when a write-only Dynatrace API token is stored for this webhook.",
+		"True when the webhook destination URL path and query have been redacted for a caller without system-settings management access.",
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, false)
+	addSystemSettingsAdminSupportProjectionFields(schema, false)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -836,15 +843,17 @@ func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
 	schema.Required = mergeOpenAPIRequiredFields(schema.Required, []string{"revision"})
 }
 
-// addSystemSettingsUpdateCompatibilityFields documents the one response
-// projection accepted by the strict PUT decoder. The value is ignored; it is
-// admitted only so clients can safely echo a GET response.
+// addSystemSettingsUpdateCompatibilityFields documents the response
+// projections accepted by the strict PUT decoder. Their values are ignored;
+// they are admitted only so clients can safely echo a GET response.
 func addSystemSettingsUpdateCompatibilityFields(schema *oasSchema) {
-	addSystemSettingsWebhookTokenProjectionField(
+	addSystemSettingsWebhookProjectionFields(
 		schema,
+		"Response projection accepted and ignored when echoing system settings.",
 		"Response projection accepted and ignored when echoing system settings.",
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, true)
+	addSystemSettingsAdminSupportProjectionFields(schema, true)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -894,7 +903,63 @@ func applySystemSettingsConcurrencyContract(route discoveredRoute, contract *inf
 	}
 }
 
-func addSystemSettingsWebhookTokenProjectionField(schema *oasSchema, description string) {
+func applyDirectoryMappingContract(route discoveredRoute, contract *inferredRouteContract) {
+	const collection = "/api/v1/auth/directory-mappings"
+	isMapping := route.Path == collection+"/{id}"
+	if route.Path != collection && !isMapping {
+		return
+	}
+	if contract.Responses == nil {
+		contract.Responses = make(map[string]oasResponse)
+	}
+	responses := contract.Responses
+	responses["401"] = jsonErrorResponse("Authentication required or invalid.")
+	responses["403"] = jsonErrorResponse("Authenticated principal cannot manage the requested grants.")
+	conflict := "The Entra directory is inactive or the authentication configuration changed after admission."
+	if route.Method != http.MethodGet {
+		conflict = "The Entra directory is inactive or the change conflicts with the current directory, access, or settings."
+	}
+	responses["409"] = jsonErrorResponse(conflict)
+	responses["503"] = jsonErrorResponse("The Entra directory authority is unavailable.")
+	if isMapping {
+		responses["404"] = jsonErrorResponse("The mapping does not exist or has no grants visible to the caller.")
+	}
+	if route.Method == http.MethodPatch || route.Method == http.MethodDelete {
+		contract.HeaderParameters = appendOrReplaceHeaderParameter(contract.HeaderParameters, oasParameter{
+			Name:        "If-Match",
+			In:          "header",
+			Description: "The quoted positive mapping revision returned in the ETag header.",
+			Required:    true,
+			Schema:      oasParamSchema{Type: "string"},
+		})
+		responses["400"] = jsonErrorResponse("The mapping revision or request is invalid.")
+		responses["412"] = jsonErrorResponse("The mapping revision no longer matches the current revision.")
+		responses["428"] = jsonErrorResponse("A mapping revision in the If-Match header is required.")
+	}
+	if route.Method == http.MethodDelete {
+		delete(responses, "2XX")
+		responses["204"] = oasResponse{Description: "The directory mapping was deleted."}
+		return
+	}
+	if route.Path == collection && route.Method == http.MethodGet {
+		return
+	}
+	status := "200"
+	if route.Method == http.MethodPost {
+		status = "201"
+	}
+	response := responses[status]
+	if response.Headers == nil {
+		response.Headers = make(map[string]oasHeader)
+	}
+	response.Headers["ETag"] = oasHeader{
+		Description: "The quoted mapping revision. Send it in If-Match when changing this mapping.",
+		Schema:      oasParamSchema{Type: "string"},
+	}
+	responses[status] = response
+}
+
+func addSystemSettingsWebhookProjectionFields(schema *oasSchema, tokenDescription, urlRedactedDescription string) {
 	if schema == nil {
 		return
 	}
@@ -911,7 +976,11 @@ func addSystemSettingsWebhookTokenProjectionField(schema *oasSchema, description
 	}
 	webhooks.Items.Properties[redactedSecretConfiguredField] = oasSchema{
 		Type:        "boolean",
-		Description: description,
+		Description: tokenDescription,
+	}
+	webhooks.Items.Properties[redactedWebhookURLField] = oasSchema{
+		Type:        "boolean",
+		Description: urlRedactedDescription,
 	}
 }
 
@@ -943,6 +1012,60 @@ func addSystemSettingsAIAgentProjectionFields(schema *oasSchema, compatibilityOn
 		Description: "True when controller key wrapping is available to store write-only AI agent API keys." + suffix,
 	}
 	schema.Properties["ai_agent"] = aiAgent
+}
+
+func addSystemSettingsAdminSupportProjectionFields(schema *oasSchema, compatibilityOnly bool) {
+	if schema == nil {
+		return
+	}
+	adminSupport, ok := schema.Properties["admin_support"]
+	if !ok {
+		return
+	}
+	if adminSupport.Properties == nil {
+		adminSupport.Properties = map[string]oasSchema{}
+	}
+	suffix := ""
+	if compatibilityOnly {
+		suffix = " (Response projection accepted and ignored when echoing system settings.)"
+	}
+	adminSupport.Properties["active_source"] = oasSchema{
+		Type:        "string",
+		Description: "Active Teams Workflows webhook URL source ('stored', 'env', or 'none')." + suffix,
+	}
+	adminSupport.Properties["has_stored_webhook_url"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when an encrypted Teams Workflows webhook URL is stored via pkg/keywrap." + suffix,
+	}
+	adminSupport.Properties["has_env_webhook_url"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when webhook_url_env_var resolves to a valid Teams Workflows webhook URL." + suffix,
+	}
+	adminSupport.Properties["webhook_host"] = oasSchema{
+		Type:        "string",
+		Description: "Scheme and host of the active Teams Workflows webhook URL (blanked for non-admin callers)." + suffix,
+	}
+	adminSupport.Properties["client_secret_source"] = oasSchema{
+		Type:        "string",
+		Description: "Active Microsoft Entra credential source ('stored', 'env', 'workload_identity', or 'none')." + suffix,
+	}
+	adminSupport.Properties["has_stored_client_secret"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when an encrypted Microsoft Entra client secret is stored for the active tenant and client ID." + suffix,
+	}
+	adminSupport.Properties["has_env_client_secret"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when client_secret_env_var resolves to a non-empty environment variable value." + suffix,
+	}
+	adminSupport.Properties["workload_identity_available"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when AZURE_FEDERATED_TOKEN_FILE is mounted for AKS workload identity authentication." + suffix,
+	}
+	adminSupport.Properties["key_storage_available"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when controller key wrapping is available to store write-only credentials." + suffix,
+	}
+	schema.Properties["admin_support"] = adminSupport
 }
 
 // closeStructuredOpenAPISchema mirrors json.Decoder.DisallowUnknownFields for
@@ -1087,7 +1210,7 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 		}
 
 		switch callName {
-		case "decodeJSONBody", "decodeJSONBodyRefusingUnknownRuntimeSettings", "decodeStrictJSONBody", "decodeRequestBody", "decodeAnalysisDefinitionJSON", "decodeAnalysisQueryRequest", "decodeClientRenderReport", "decodeProjectTableBody", "decodeProjectTableMutationBody":
+		case "decodeJSONBody", "decodeJSONBodyRefusingUnknownRuntimeSettings", "decodeStrictJSONBody", "decodeEntraMutationJSON", "decodeRequestBody", "decodeAnalysisDefinitionJSON", "decodeAnalysisQueryRequest", "decodeClientRenderReport", "decodeProjectTableBody", "decodeProjectTableMutationBody":
 			analysis.jsonRequest = true
 			setInferredRequestSchema(call, variableTypes, typeDefinitions, analysis)
 		case "decodeOptionalJSONBody", "decodeOptionalJSONBodyAllowingUnknownFields", "decodeReplayStartBody":
@@ -1128,6 +1251,11 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 					analysis.statuses[status] = true
 				}
 			}
+		case "writeScenarioDeletedConflict":
+			// Writes 409 (a scenario deleted while the write waited) without
+			// being passed the request, so the call-graph walk never enters it.
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
 		case "Error":
 			if len(call.Args) > 2 {
 				if status, ok := openAPIHTTPStatus(call.Args[2]); ok {
@@ -2085,6 +2213,9 @@ func inferredResponses(route discoveredRoute, analysis *handlerContractAnalysis)
 }
 
 func inferredSuccessResponseContent(route discoveredRoute, analysis *handlerContractAnalysis, status int) map[string]oasMediaType {
+	if route.Method == http.MethodGet && route.Path == "/api/v1/system/database/tables/{table}/export.csv" && status == http.StatusOK {
+		return map[string]oasMediaType{"text/csv": {Schema: oasSchema{Type: "string"}}}
+	}
 	content := map[string]oasMediaType{}
 	if analysis.jsonResponse {
 		schema, ok := analysis.responseSchemas[status]

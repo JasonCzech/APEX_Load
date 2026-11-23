@@ -430,6 +430,53 @@ describe('useScriptJsonAuthoringController', () => {
     expect(latestState.structuredName).toBe('Edited')
   })
 
+  it('skips eager formatting while dslTabActive is false and materializes on demand', async () => {
+    let latestController: ReturnType<typeof useScriptJsonDraftController> | null = null
+    function LazyDslHarness() {
+      const [structured, setStructured] = useState(() => script('LazyBefore'))
+      const [jsonText, setJsonText] = useState(() => formatScriptJson(structured))
+      const [jsonDirty, setJsonDirty] = useState(false)
+      const [dslTabActive, setDslTabActive] = useState(false)
+      latestController = useScriptJsonDraftController({
+        dslTabActive,
+        formattedForScript: structured,
+        jsonDirty,
+        jsonText,
+        script: structured,
+        setError: noopSetter,
+        setJsonDirty,
+        setJsonText,
+        setScript: setStructured,
+        setSuccess: noopSetter,
+        onInvalidDraft: noopSetter,
+      })
+      return (
+        <div>
+          <textarea aria-label="Lazy JSON" value={jsonText} readOnly />
+          <button type="button" onClick={() => setStructured(current => ({ ...current, name: `${current.name}!` }))}>Edit structured</button>
+          <button type="button" onClick={() => setDslTabActive(true)}>Activate DSL</button>
+        </div>
+      )
+    }
+
+    await act(async () => root.render(<LazyDslHarness />))
+    workCounts.format = 0
+    const buttons = () => Array.from(container.querySelectorAll('button'))
+    await act(async () => (buttons().find(b => b.textContent === 'Edit structured')!).click())
+    await act(async () => (buttons().find(b => b.textContent === 'Edit structured')!).click())
+    expect(workCounts.format).toBe(0)
+    expect(container.querySelector('textarea')?.value).toContain('LazyBefore')
+
+    const materialized = latestController!.getLatestFormattedJson()
+    expect(materialized).toContain('LazyBefore!!')
+    expect(workCounts.format).toBe(1)
+
+    // Already cached for current script reference when DSL activates.
+    await act(async () => (buttons().find(b => b.textContent === 'Activate DSL')!).click())
+    expect(container.querySelector('textarea')?.value).toContain('LazyBefore!!')
+    expect(workCounts.format).toBe(1)
+  })
+
   it('coordinates parameter-reference and line-jump navigation', async () => {
     await act(async () => root.render(<NavigationHarness />))
     const buttons = Array.from(container.querySelectorAll('button'))
@@ -437,5 +484,49 @@ describe('useScriptJsonAuthoringController', () => {
     expect(container.querySelector('[data-testid="references"]')?.textContent).not.toBe('')
     await act(async () => buttons[1].click())
     expect(container.querySelector('[data-testid="jump"]')?.textContent).toBe('42')
+  })
+
+  it('resolves live JSON only when dslTabActive is true and an outline parameter is selected', async () => {
+    let resolvedCalls = 0
+    const updated = {
+      ...script('updated'),
+      actions: [
+        { name: 'Spacer', type: 'GET', method: 'GET', target: '/health' },
+        { name: 'Get user', type: 'GET', method: 'GET', target: '/users/{{param.user_id}}' },
+      ],
+    } as ScriptDefinition
+    function LiveNavHarness() {
+      const [dslTabActive, setDslTabActive] = useState(false)
+      const controller = useScriptJsonNavigationController({
+        dslTabActive,
+        jsonText: '',
+        parameterCandidates: [],
+        resolveLiveJsonText: () => {
+          resolvedCalls += 1
+          return formatScriptJson(updated)
+        },
+        script: updated,
+      })
+      return (
+        <div>
+          <button type="button" onClick={() => controller.setSelectedOutlineParameterName('user_id')}>Select user_id</button>
+          <button type="button" onClick={() => setDslTabActive(true)}>Activate DSL</button>
+          <span data-testid="live-refs">{controller.selectedParameterReferenceLines.join(',')}</span>
+        </div>
+      )
+    }
+
+    await act(async () => root.render(<LiveNavHarness />))
+    expect(resolvedCalls).toBe(0)
+    expect(container.querySelector('[data-testid="live-refs"]')?.textContent).toBe('')
+
+    const buttons = () => Array.from(container.querySelectorAll('button'))
+    await act(async () => buttons().find(b => b.textContent === 'Select user_id')!.click())
+    expect(resolvedCalls).toBe(0)
+    expect(container.querySelector('[data-testid="live-refs"]')?.textContent).toBe('')
+
+    await act(async () => buttons().find(b => b.textContent === 'Activate DSL')!.click())
+    expect(resolvedCalls).toBeGreaterThan(0)
+    expect(container.querySelector('[data-testid="live-refs"]')?.textContent).not.toBe('')
   })
 })

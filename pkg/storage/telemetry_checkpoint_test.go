@@ -275,7 +275,7 @@ func TestTelemetryCheckpointIsDroppedWithADefinitiveArchiveFailure(t *testing.T)
 	}
 }
 
-func TestTelemetryCheckpointMigrationAndRestart(t *testing.T) {
+func TestTelemetryCheckpointRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "checkpoint.db")
 	s, err := NewSQLiteStore(path)
 	if err != nil {
@@ -289,11 +289,6 @@ func TestTelemetryCheckpointMigrationAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{`ALTER TABLE tests DROP COLUMN telemetry_checkpoint_json`, `ALTER TABLE tests DROP COLUMN telemetry_checkpoint_revision`, `DELETE FROM schema_migrations WHERE version >= 67`} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +298,7 @@ func TestTelemetryCheckpointMigrationAndRestart(t *testing.T) {
 	}
 	raw, rev, err := s.LoadTelemetryCheckpoint(row.ID, row.RefKey, row.ProjectID, row.StartTime)
 	if err != nil || raw != "" || rev != 0 {
-		t.Fatalf("legacy acquired evidence %q %d %v", raw, rev, err)
+		t.Fatalf("a run without a checkpoint has evidence %q %d %v", raw, rev, err)
 	}
 	w := TelemetryCheckpointWrite{ID: row.ID, RefKey: row.RefKey, ProjectID: row.ProjectID, StartTime: row.StartTime, RunIncarnation: "legacy-incarnation", Revision: 1, Payload: `{"future_version":99}`}
 	if ok, err := s.SaveTelemetryCheckpoint(w); err != nil || !ok {

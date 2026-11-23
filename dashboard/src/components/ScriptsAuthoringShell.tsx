@@ -31,6 +31,9 @@ function LoadingDraftGuard({ name }: { name: string }) {
 interface Props {
   initialCreateWorkflow?: CreateWorkflow
   authoringState: AuthoringState
+  initialEditTab?: string
+  onEditWorkspaceChange?: (workspace: 'author' | 'debug') => void
+  onEditTabChange?: (tab: string | null) => void
   projectId?: string
   policyRefreshSignal?: number
   activeProject?: Project | null
@@ -43,6 +46,7 @@ interface Props {
   onEditDraft: ScriptsAuthoringSurfaceProps['onEditDraft']
   onReturnToDraftSource: () => void
   onStartExistingScript?: (script: StoredScript, options?: { migrateSecrets?: boolean }) => void
+  onHandoffFilesToImporter?: ScriptsAuthoringSurfaceProps['onHandoffFilesToImporter']
   canManageScripts?: boolean
   canMigrateSecrets?: boolean
   /** The builder's workflow and Start new tab, and the recorder's method, when the page holds them (to route them). */
@@ -52,12 +56,17 @@ interface Props {
   onCreateCategoryChange?: (category: StartNewCategory) => void
   recordMethod?: ScriptsAuthoringSurfaceProps['recordMethod']
   onRecordMethodChange?: ScriptsAuthoringSurfaceProps['onRecordMethodChange']
+  recordSession?: ScriptsAuthoringSurfaceProps['recordSession']
+  onRecordSessionChange?: ScriptsAuthoringSurfaceProps['onRecordSessionChange']
   children: ReactNode
 }
 
 export default function ScriptsAuthoringShell({
   initialCreateWorkflow,
   authoringState,
+  initialEditTab,
+  onEditWorkspaceChange,
+  onEditTabChange,
   projectId,
   policyRefreshSignal,
   activeProject,
@@ -70,6 +79,7 @@ export default function ScriptsAuthoringShell({
   onEditDraft,
   onReturnToDraftSource,
   onStartExistingScript,
+  onHandoffFilesToImporter,
   canManageScripts = true,
   canMigrateSecrets = false,
   createWorkflow,
@@ -78,6 +88,8 @@ export default function ScriptsAuthoringShell({
   onCreateCategoryChange,
   recordMethod,
   onRecordMethodChange,
+  recordSession,
+  onRecordSessionChange,
   children,
 }: Props) {
   const [createOptionsWorkflow, setCreateOptionsWorkflow] = useState<CreateWorkflow>(initialCreateWorkflow || 'start-new')
@@ -162,6 +174,9 @@ export default function ScriptsAuthoringShell({
             editingRetainedCreatedSecretNames={authoringState.editingRetainedCreatedSecretNames}
             editingActivity={authoringState.editingActivity}
             editingWorkspace={authoringState.editingWorkspace}
+            initialEditTab={initialEditTab}
+            onEditWorkspaceChange={onEditWorkspaceChange}
+            onEditTabChange={onEditTabChange}
             projectId={projectId}
             activeProject={activeProject}
             libraryScripts={scripts}
@@ -171,8 +186,11 @@ export default function ScriptsAuthoringShell({
             onImported={onImported}
             onEditDraft={onEditDraft}
             onReturnToDraftSource={onReturnToDraftSource}
+            onHandoffFilesToImporter={onHandoffFilesToImporter}
             recordMethod={recordMethod}
             onRecordMethodChange={onRecordMethodChange}
+            recordSession={recordSession}
+            onRecordSessionChange={onRecordSessionChange}
           />
         </Suspense>
       </LazyLoadBoundary>

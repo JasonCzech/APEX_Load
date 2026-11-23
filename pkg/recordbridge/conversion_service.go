@@ -1175,11 +1175,17 @@ func (s *Service) HandleVerifyBrowserRecording(w http.ResponseWriter, r *http.Re
 	}
 	result := s.ConvertBrowserRecording(artifact, info, req.Conversion)
 	scripts := append([]*dsl.Script(nil), result.Scripts...)
+	var verifyExtraSecrets []string
 	if req.Conversion.AlsoCreateHTTPScript {
 		generated, err := s.CreateHTTPScriptFromHARAtLevel(artifact, info, req.Conversion.Name, req.Conversion.HTTPScriptLevel, req.Conversion.HTTPScriptOptionsForIndex(len(result.Scripts)))
 		if err != nil {
 			s.writeError(w, http.StatusUnprocessableEntity, "HTTP conversion failed: "+err.Error())
 			return
+		}
+		for _, pr := range generated.ProtectedRequirements {
+			if strings.TrimSpace(pr.Value) != "" {
+				verifyExtraSecrets = append(verifyExtraSecrets, pr.Value)
+			}
 		}
 		defer importreview.ClearCredentialRequirementValues(generated.ProtectedRequirements)
 		result.Warnings = append(result.Warnings, generated.Warnings...)
@@ -1244,6 +1250,7 @@ func (s *Service) HandleVerifyBrowserRecording(w http.ResponseWriter, r *http.Re
 		s.writeReplayStartError(w, replayErr)
 		return
 	}
+	s.recordReplayRedaction(replay.ID, verifyExtraSecrets, script, scripts[req.ScriptIndex])
 	s.audit(r, "browser_recording.verify", "success", "browser_recording", id, info.ProjectID,
 		map[string]any{"replay_session_id": replay.ID, "actions": result.Stats.ConvertedActions})
 	response := BrowserRecordingVerifyResponse{

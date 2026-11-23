@@ -185,6 +185,10 @@ type Server struct {
 	// script CRUD and secret create/rotation for the same project.
 	secretReferenceMutations *projectMutationCoordinator
 	oidcMu                   sync.Mutex
+	entraGraphMu             sync.Mutex
+	entraGraphKey            string
+	entraGraph               *entraGraphClient
+	entraGraphRefreshCancel  context.CancelFunc
 	oidcRuntimeKey           string
 	oidcRuntime              *oidcRuntime
 	ciAuthMu                 sync.Mutex
@@ -254,10 +258,25 @@ type Server struct {
 	telemetryNotificationCancel       context.CancelFunc
 	telemetryNotificationSlotsOnce    sync.Once
 	telemetryNotificationSlots        chan struct{}
+	adminSupportDeliverySlotsOnce     sync.Once
+	adminSupportDeliverySlots         chan struct{}
+	adminSupportHTTPClient            func(time.Duration) *http.Client
+	adminSupportCredMu                sync.Mutex
+	adminSupportTokenMu               sync.Mutex
+	adminSupportTokens                map[string]adminSupportCachedToken
+	adminSupportIdempMu               sync.Mutex
+	adminSupportIdempotency           map[string]*adminSupportIdempotencyEntry
+	adminSupportReplayProvMu          sync.Mutex
+	adminSupportReplayProvenance      map[string]supportReplayRedactionEntry
+	adminSupportRateMu                sync.Mutex
+	adminSupportRateWindows           map[string]adminSupportRateWindow
 	accessReviewNotifyCancel          context.CancelFunc
+	entraAuthPruneCancel              context.CancelFunc
 	authAudit                         auditThrottle
 	databaseBrowse                    sync.Mutex
 	databaseBrowseAudit               auditThrottle
+	orphanAudit                       sync.Mutex
+	orphanBootAuditCancel             context.CancelFunc
 	aiAgentRequests                   *aiAgentLimiter
 	fanoutCancel                      context.CancelFunc
 	fanoutSub                         FanoutSubscription
@@ -822,7 +841,7 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.prometheusPrepare = s.verifyPreparedPrometheus
 	runner.dynatracePrepare = s.verifyPreparedDynatrace
 	runner.elasticPrepare = s.verifyPreparedElastic
-	hub.SetOriginAuthProvider(s.authSettingsForRequest)
+	hub.SetOriginAuthProvider(s.authSettingsForOrigin)
 	if leadership != nil {
 		leadership.setOnLoss(func() {
 			s.clearActiveExecutionEndpoint()
@@ -980,7 +999,25 @@ func (s *Server) authSettingsForRequest() AuthSettings {
 	if s == nil || s.runner == nil {
 		return normalizeAuthSettings(AuthSettings{})
 	}
-	return s.authSettingsForRuntime(s.runner.GetSystemSettings().Auth)
+	current := s.authSettingsForRuntime(s.runner.GetSystemSettings().Auth)
+	if productionMode() && isAuthBypassMode(current.Mode) {
+		durable, _, err := resolveEntraAuthority(context.Background(), current, s.store)
+		if err != nil {
+			return normalizeAuthSettings(AuthSettings{Mode: authModeTrustedHeaders})
+		}
+		return durable
+	}
+	return current
+}
+
+// authSettingsForOrigin uses the same provider generation as request admission.
+// Ingress origin checks otherwise run before authentication can observe a cutover.
+func (s *Server) authSettingsForOrigin(ctx context.Context) AuthSettings {
+	settings, _, err := resolveEntraAuthority(ctx, s.authSettingsForRequest(), s.store)
+	if err != nil {
+		return AuthSettings{}
+	}
+	return settings
 }
 
 // authSettingsForRuntime applies the restart-required local-auth rule to an
@@ -1045,7 +1082,10 @@ func (s *Server) specializedProjectScopedAuth(
 }
 
 func (s *Server) routes(allowedOrigins []string) {
-	cors := corsMiddleware(allowedOrigins, s.authSettingsForRequest)
+	baseCORS := corsMiddleware(allowedOrigins, s.authSettingsForOrigin)
+	// Every CORS-wrapped route refuses project_id=* (the internal list
+	// sentinel) before auth, inside CORS so a browser can read the 400.
+	cors := func(next http.Handler) http.Handler { return baseCORS(rejectAllProjectsSentinelQuery(next)) }
 	log := loggingMiddleware
 	baseAuth := authMiddleware(s.authSettingsForRequest, s.store, s.cache, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration), withDebugAuthSettings(s.debugHTTPAuthSettings))
 	auth := s.projectMutationCoordinatedAuth(baseAuth)
@@ -1218,6 +1258,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(archiveRetentionAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(powerBIAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(aiAgentAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(adminSupportAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(confluenceAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(recordingProfileAPIRouteCatalog, standardRouteMiddleware)
 
@@ -1514,6 +1555,15 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.mux.Handle("GET /api/v1/auth/callback", cors(log(http.HandlerFunc(s.handleOIDCCallback))))
 	s.mux.Handle("POST /api/v1/auth/callback", cors(log(http.HandlerFunc(s.handleOIDCCallback))))
 	s.mux.Handle("POST /api/v1/auth/logout", cors(log(http.HandlerFunc(s.handleAuthLogout))))
+	s.mux.Handle("GET /api/v1/auth/directory-mappings", cors(log(auth(http.HandlerFunc(s.handleListEntraDirectoryMappings)))))
+	s.mux.Handle("GET /api/v1/auth/directory-mappings/{id}", cors(log(auth(http.HandlerFunc(s.handleGetEntraDirectoryMapping)))))
+	s.mux.Handle("POST /api/v1/auth/directory-mappings", cors(log(auth(http.HandlerFunc(s.handleCreateEntraDirectoryMapping)))))
+	s.mux.Handle("PATCH /api/v1/auth/directory-mappings/{id}", cors(log(auth(http.HandlerFunc(s.handlePatchEntraDirectoryMapping)))))
+	s.mux.Handle("DELETE /api/v1/auth/directory-mappings/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteEntraDirectoryMapping)))))
+	s.mux.Handle("GET /api/v1/auth/directory/groups", cors(log(auth(http.HandlerFunc(s.handleSearchEntraGroups)))))
+	s.mux.Handle("GET /api/v1/auth/directory/users", cors(log(auth(http.HandlerFunc(s.handleSearchEntraUsers)))))
+	s.mux.Handle("GET /api/v1/auth/directory/status", cors(log(auth(http.HandlerFunc(s.handleGetEntraGraphStatus)))))
+	s.mux.Handle("POST /api/v1/auth/directory/sync", cors(log(auth(http.HandlerFunc(s.handleRequestEntraGraphSync)))))
 	s.mux.Handle("GET /api/v1/auth/me", cors(log(http.HandlerFunc(s.handleGetAuthStatus))))
 	s.mux.Handle("GET /api/v1/auth/diagnostics", cors(log(http.HandlerFunc(s.handleGetAuthDiagnostics))))
 	s.mux.Handle("GET /api/v1/auth/roles", cors(log(http.HandlerFunc(s.handleGetAuthRoleCatalog))))
@@ -1527,6 +1577,8 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.mux.Handle("GET /api/v1/auth/users/{id}", cors(log(auth(http.HandlerFunc(s.handleGetUser)))))
 	s.mux.Handle("PATCH /api/v1/auth/users/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateUser)))))
 	s.mux.Handle("DELETE /api/v1/auth/users/{id}", cors(log(auth(http.HandlerFunc(s.handleDeleteUser)))))
+	s.mux.Handle("POST /api/v1/auth/users/{id}/entra-link", cors(log(auth(http.HandlerFunc(s.handleLinkEntraUser)))))
+	s.mux.Handle("POST /api/v1/auth/users/{id}/bindings/batch", cors(log(auth(http.HandlerFunc(s.handleBatchEntraUserBindings)))))
 	s.mux.Handle("POST /api/v1/auth/users/{id}/bindings", cors(log(auth(http.HandlerFunc(s.handleCreateUserBinding)))))
 	s.mux.Handle("DELETE /api/v1/auth/users/{id}/bindings/{binding_id}", cors(log(auth(http.HandlerFunc(s.handleDeleteUserBinding)))))
 	s.mux.Handle("POST /api/v1/auth/users/{id}/disable", cors(log(auth(http.HandlerFunc(s.handleDisableUser)))))
@@ -1558,6 +1610,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(systemObservabilityAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(systemAdministrationAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(databaseBrowserAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(databaseOrphanAuditAPIRouteCatalog, standardRouteMiddleware)
 	s.mux.Handle("GET /api/v1/desktop/status", cors(log(auth(http.HandlerFunc(s.handleDesktopStatus)))))
 	s.mux.Handle("GET /api/v1/runtime-settings/support-matrix", cors(log(auth(http.HandlerFunc(s.handleRuntimeSettingsSupportMatrix)))))
 	s.mux.Handle("GET /api/v1/protocol-bundles/support-matrix", cors(log(auth(http.HandlerFunc(s.handleProtocolBundleSupportMatrix)))))
@@ -1750,6 +1803,14 @@ func setDashboardStaticHeaders(w http.ResponseWriter) {
 // only warns loudly so operators know the API is unauthenticated.
 func (s *Server) enforceAuthPosture() error {
 	settings := normalizeAuthSettings(s.runner.GetSystemSettings().Auth)
+	if isEntraAuth(settings) {
+		if s.desktopMode {
+			return fmt.Errorf("Microsoft Entra sign-in requires the hosted controller")
+		}
+		if err := validateEntraStartupSecrets(settings); err != nil {
+			return fmt.Errorf("refusing to start: %w", err)
+		}
+	}
 	mode := settings.Mode
 	if mode == authModeLocal && productionMode() {
 		return fmt.Errorf("refusing to start: auth mode %q uses fixed non-production credentials and cannot run with production authentication posture", authModeLocal)
@@ -1812,6 +1873,11 @@ func (s *Server) Start() (startErr error) {
 	// Registered after the rollback defer so it runs first on an error; rollback
 	// Shutdown can then observe that startup has stopped publishing components.
 	defer s.finishServerStartup()
+	if !s.desktopMode && !s.bridgeMode {
+		if err := s.seedEntraSettings(startupCtx); err != nil {
+			return err
+		}
+	}
 	if err := s.refreshReadinessSettingsForStartup(); err != nil {
 		return err
 	}
@@ -1842,6 +1908,30 @@ func (s *Server) Start() (startErr error) {
 	s.startPendingRemoteRunCleanupRetry()
 	// Start websocket broadcast loop before serving HTTP requests.
 	s.launchBackground(s.hub.Run)
+	if store, ok := s.store.(interface {
+		PruneEntraAuth(context.Context, time.Time) error
+		AuditEntraAdminAvailability(context.Context, int64, time.Time) error
+	}); ok {
+		s.entraAuthPruneCancel = s.startLeaderPeriodicTask(time.Minute, func(now time.Time) {
+			ctx, cancel := context.WithTimeout(startupCtx, defaultCacheWriteTimeout)
+			defer cancel()
+			if err := store.PruneEntraAuth(ctx, now); err != nil && ctx.Err() == nil {
+				slog.Warn("prune expired Entra authentication records", "error", err)
+			}
+			settings, generation, err := resolveEntraAuthority(ctx, s.authSettingsForRequest(), s.store)
+			if err == nil && isEntraAuth(settings) {
+				if err := store.AuditEntraAdminAvailability(ctx, generation, now); err != nil && ctx.Err() == nil {
+					slog.Warn("audit Entra administrator availability", "error", err)
+				}
+			}
+		})
+	}
+
+	if _, ok := s.store.(entraGraphStore); ok {
+		s.entraGraphRefreshCancel = s.startLeaderPeriodicTask(time.Minute, func(now time.Time) {
+			s.refreshEntraGraph(startupCtx, now)
+		})
+	}
 	s.startReplayRetentionJanitors()
 	s.startBrowserRecordingRetentionJanitor()
 	s.startBrunoImportSessionJanitor()
@@ -1869,6 +1959,7 @@ func (s *Server) Start() (startErr error) {
 	s.startAccessReviewNotifierCadence()
 	s.startTelemetryNotificationWorker()
 	s.startCIGitHubCheckReconciliation()
+	s.startOrphanBootAudit()
 
 	if err := s.startMetricsListener(); err != nil {
 		return err
@@ -2470,6 +2561,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	// With listeners drained and load stopped, tear down background components.
 	cancelBackgroundSlots(
 		&s.usageCancel,
+		&s.orphanBootAuditCancel,
 		&s.auditRetentionCancel,
 		&s.timeslotRetentionCancel,
 		&s.scheduleOccurrenceRetentionCancel,
@@ -2490,6 +2582,8 @@ func (s *Server) shutdown(ctx context.Context) error {
 	cancelBackgroundSlots(
 		&s.telemetryNotificationCancel,
 		&s.accessReviewNotifyCancel,
+		&s.entraAuthPruneCancel,
+		&s.entraGraphRefreshCancel,
 		&s.ciChecksCancel,
 		&s.fanoutCancel,
 		&s.discoveryCancel,

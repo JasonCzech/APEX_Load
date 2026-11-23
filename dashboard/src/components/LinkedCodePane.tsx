@@ -70,15 +70,6 @@ const filterDecorationsField = StateField.define<DecorationSet>({
 // scroll lands on an estimate.
 const scrollWithinPane = EditorView.scrollHandler.of((view, range, { y, yMargin, xMargin }) => {
   const scroller = view.scrollDOM
-  // Sideways first (an unwrapped long line): bring the position past the
-  // sticky gutters, as CodeMirror's own "nearest" would.
-  const caret = view.coordsAtPos(range.head)
-  if (caret) {
-    const box = scroller.getBoundingClientRect()
-    const textLeft = view.dom.querySelector('.cm-gutters')?.getBoundingClientRect().right ?? box.left
-    if (caret.left < textLeft + xMargin) scroller.scrollLeft -= textLeft + xMargin - caret.left
-    else if (caret.right > box.right - xMargin) scroller.scrollLeft += caret.right - (box.right - xMargin)
-  }
   const block = view.lineBlockAt(range.head)
   const height = scroller.clientHeight
   const offset = view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop
@@ -90,6 +81,29 @@ const scrollWithinPane = EditorView.scrollHandler.of((view, range, { y, yMargin,
   else if (y !== 'nearest' || top < next) next = top - yMargin
   else if (bottom > next + height) next = Math.min(top - yMargin, bottom - height + yMargin)
   scroller.scrollTop = Math.max(0, next)
+  // Horizontal adjustment calls coordsAtPos which reads CodeMirror layout;
+  // defer via requestMeasure because scrollHandler runs inside view updates.
+  if (typeof view.requestMeasure === 'function') {
+    view.requestMeasure({
+      read(measuredView) {
+        if (measuredView.dom?.isConnected === false) return 0
+        try {
+          const caret = measuredView.coordsAtPos(range.head)
+          if (!caret) return 0
+          const box = measuredView.scrollDOM.getBoundingClientRect()
+          const textLeft = measuredView.dom.querySelector('.cm-gutters')?.getBoundingClientRect().right ?? box.left
+          if (caret.left < textLeft + xMargin) return -(textLeft + xMargin - caret.left)
+          if (caret.right > box.right - xMargin) return caret.right - (box.right - xMargin)
+          return 0
+        } catch {
+          return 0
+        }
+      },
+      write(deltaX, measuredView) {
+        if (deltaX !== 0) measuredView.scrollDOM.scrollLeft += deltaX
+      },
+    })
+  }
   return true
 })
 

@@ -47,7 +47,7 @@ function accessResources(operationIDs: string[]) {
 function TopbarContributionHarness() {
   const contribution = useActiveTopbarContribution()
   return (
-    <div data-testid="topbar-contribution">
+    <div data-testid="topbar-contribution" data-document-title={contribution?.documentTitle || ''}>
       {contribution?.titleNode || contribution?.title}
       {contribution?.controls}
     </div>
@@ -91,8 +91,12 @@ describe('SwaggerDocsPage', () => {
     await act(async () => {})
   }
 
+  function topbarEl() {
+    return container.querySelector('[data-testid="topbar-contribution"]')
+  }
+
   function topbarText() {
-    return container.querySelector('[data-testid="topbar-contribution"]')?.textContent || ''
+    return topbarEl()?.textContent || ''
   }
 
 
@@ -227,6 +231,52 @@ paths:
       'Operations & Observability',
     ])
     expect(parsed.operations[1].parameters).toEqual([{ name: 'id', location: 'path', required: true, type: 'string' }])
+  })
+
+  it('maps analytics, LLM performance, CI well-known, and generator-gateway path segments cleanly', () => {
+    const parsed = parseSwaggerDocument(`openapi: 3.0.3
+info:
+  title: Example API
+  version: 1.0.0
+paths:
+  /api/v1/analysis/compare:
+    post:
+      summary: Compare runs
+      responses:
+        "200":
+          description: OK
+  /api/v1/llm/capacity-plan:
+    post:
+      summary: Plan LLM capacity
+      responses:
+        "200":
+          description: OK
+  /.well-known/apexload-ci:
+    get:
+      summary: CI well-known metadata
+      responses:
+        "200":
+          description: OK
+  /api/v1/generator-gateway/connect:
+    get:
+      summary: Generator gateway websocket
+      responses:
+        "101":
+          description: Switching Protocols
+  /api/v1/bridge/status:
+    get:
+      summary: Bridge status
+      responses:
+        "200":
+          description: OK
+`)
+    expect(parsed.operations.map(op => op.category)).toEqual([
+      'Analytics & Root Cause',
+      'LLM Performance',
+      'CI/CD',
+      'Operations & Observability',
+      'Recording & Replay',
+    ])
   })
 
   it('renders a searchable API list with endpoint details', async () => {
@@ -369,4 +419,210 @@ paths:
     expect(container.querySelector('.swagger-docs-results')).toBeNull()
     expect(container.querySelector('.swagger-docs-controls')).toBeNull()
   })
+
+  it('links API workflow examples directly, isolates live status, and sets an API-specific documentTitle', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const duplicateLineSpec = `openapi: 3.0.3
+info:
+  title: APEX Load API
+  version: 1.0.0
+paths:
+  /api/v1/analysis/compare:
+    post:
+      summary: Compare runs
+      description: |-
+        Repeated line
+        Repeated line
+      operationId: compareRuns
+      responses:
+        "200":
+          description: OK
+`
+    loadSwaggerYamlMock.mockResolvedValueOnce(duplicateLineSpec)
+    try {
+      await renderSwaggerDocsPage()
+
+      expect(topbarEl()?.getAttribute('data-document-title')).toBe('API Reference (OpenAPI) — Help & documentation')
+      const workflowLink = Array.from(container.querySelectorAll('a')).find(link => link.textContent === 'API workflow examples')
+      expect(workflowLink?.getAttribute('href')).toBe('#/docs?guide=general&article=api-workflows')
+
+      const results = container.querySelector('.swagger-docs-results')
+      expect(results?.hasAttribute('aria-live')).toBe(false)
+      expect(results?.querySelector('[role="status"]')?.textContent).toBe('1 endpoint shown.')
+
+      const summary = container.querySelector('.swagger-operation-card summary') as HTMLElement
+      await act(async () => summary.click())
+      expect(container.textContent).toContain('Repeated line')
+      expect(Array.from(container.querySelectorAll('.swagger-operation-detail dl > div')).find(div => div.querySelector('dt')?.textContent === 'Category')?.querySelector('dd')?.textContent).toBe('Analytics & Root Cause')
+      expect(consoleError).not.toHaveBeenCalledWith(expect.stringContaining('same key'), expect.anything())
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
+  it('resets active category filter when an incoming #/swagger?search= hash navigates cleanly', async () => {
+    await renderSwaggerDocsPage()
+    const categorySelect = container.querySelector('.swagger-docs-controls select') as HTMLSelectElement
+    await act(async () => {
+      categorySelect.value = 'Test Execution'
+      categorySelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).not.toContain('/api/v1/system/health')
+
+    await act(async () => {
+      window.location.hash = '#/swagger?search=/api/v1/system/health'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    expect(categorySelect.value).toBe('all')
+    expect(container.textContent).toContain('/api/v1/system/health')
+  })
+
+  it('preserves Swagger search, category filter, and scroll position across workspace scope canonicalization', async () => {
+    const mainContent = document.createElement('div')
+    mainContent.className = 'main-content'
+    const scrollToSpy = vi.fn()
+    Object.assign(mainContent, { scrollTo: scrollToSpy })
+    document.body.appendChild(mainContent)
+    try {
+      window.location.hash = '#/swagger?projectId=p1'
+      await renderSwaggerDocsPage()
+      scrollToSpy.mockClear()
+      const searchInput = container.querySelector('input[placeholder^="Search method"]') as HTMLInputElement
+      const categorySelect = container.querySelector('.swagger-docs-controls select') as HTMLSelectElement
+      await act(async () => {
+        setInputValue(searchInput, '/api/v1/tests')
+        categorySelect.value = 'Test Execution'
+        categorySelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(searchInput.value).toBe('/api/v1/tests')
+      expect(categorySelect.value).toBe('Test Execution')
+      expect(window.location.hash).toBe('#/swagger?search=%2Fapi%2Fv1%2Ftests&category=Test+Execution&projectId=p1')
+      expect(scrollToSpy).not.toHaveBeenCalled()
+
+      await act(async () => {
+        window.location.hash = '#/swagger?search=%2Fapi%2Fv1%2Ftests&category=Test+Execution&projectId=p1&applicationId=app1&releaseId=rel1'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      expect(searchInput.value).toBe('/api/v1/tests')
+      expect(categorySelect.value).toBe('Test Execution')
+      expect(scrollToSpy).not.toHaveBeenCalled()
+
+      await act(async () => {
+        window.location.hash = '#/swagger?search=%2Fapi%2Fv1%2Ftests&category=Test+Execution&projectId=p1&applicationId=app2&releaseId=rel2'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      expect(searchInput.value).toBe('/api/v1/tests')
+      expect(categorySelect.value).toBe('Test Execution')
+      expect(scrollToSpy).not.toHaveBeenCalled()
+
+      await act(async () => {
+        window.location.hash = '#/swagger?search=/api/v1/system/health&projectId=p1&applicationId=app2'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      expect(categorySelect.value).toBe('all')
+      expect(searchInput.value).toBe('/api/v1/system/health')
+      expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'instant' })
+    } finally {
+      mainContent.remove()
+    }
+  })
+
+  it('supports method pills, URL filter sync, Clear filters, Expand visible/Collapse all, collapsed Help search, and HelpRightRail category jumps', async () => {
+    window.localStorage.removeItem('apexload.help.rightRailCollapsed')
+    window.localStorage.removeItem('apexload.help.rightRailTab')
+    await import('./HelpRightRail')
+    const onReplaceRoute = vi.fn()
+    await renderSwaggerDocsPage({
+      onReplaceRoute,
+      effectiveAccessResources: accessResources(['view_scripts']),
+    })
+
+    // Global Help search starts collapsed on #/swagger and toggles cleanly
+    expect(container.querySelector('#help-search')).toBeNull()
+    const toggleHelpSearchBtn = container.querySelector<HTMLButtonElement>('.help-search-disclosure button')!
+    expect(toggleHelpSearchBtn.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => { toggleHelpSearchBtn.click() })
+    expect(toggleHelpSearchBtn.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('#help-search')).not.toBeNull()
+    await act(async () => { toggleHelpSearchBtn.click() })
+    expect(container.querySelector('#help-search')).toBeNull()
+
+    // Method pills + expand guard when > 50 routes match
+    const expandBtn = () => container.querySelector<HTMLButtonElement>('.swagger-toolbar-actions button[aria-expanded]')!
+    expect(expandBtn().disabled).toBe(true)
+    expect(container.textContent).toContain('Narrow to 50 or fewer routes to expand all.')
+
+    const postPill = Array.from(container.querySelectorAll<HTMLButtonElement>('.swagger-method-pill')).find(b => b.textContent === 'POST')!
+    await act(async () => { postPill.click() })
+    expect(postPill.getAttribute('aria-pressed')).toBe('true')
+    expect(onReplaceRoute).toHaveBeenLastCalledWith('#/swagger?method=POST')
+
+    // Select category via HelpRightRail and expand visible <= 50
+    const railCategoryBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="help-right-rail"] .help-rail-category-btn'))
+      .find(b => b.textContent?.includes('Analytics & Root Cause'))!
+    await act(async () => { railCategoryBtn.click() })
+    expect(onReplaceRoute).toHaveBeenLastCalledWith('#/swagger?category=Analytics+%26+Root+Cause&method=POST')
+
+    const cards = () => Array.from(container.querySelectorAll<HTMLDetailsElement>('.swagger-operation-card'))
+    expect(cards().length).toBeGreaterThan(0)
+    expect(cards().length).toBeLessThanOrEqual(50)
+    await act(async () => { expandBtn().click() })
+    expect(cards().every(card => card.open)).toBe(true)
+    expect(expandBtn().textContent).toBe('Collapse all')
+    await act(async () => { expandBtn().click() })
+    expect(cards().every(card => !card.open)).toBe(true)
+
+    const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.swagger-toolbar-actions button'))
+      .find(b => b.textContent === 'Clear filters')!
+    await act(async () => { clearBtn.click() })
+    expect(onReplaceRoute).toHaveBeenLastCalledWith('#/swagger')
+  }, 15_000)
+
+  it('truncates oversized search filters consistently and clears stale pending route keys on immediate revert', async () => {
+    const onReplaceRoute = vi.fn()
+    await renderSwaggerDocsPage({
+      onReplaceRoute,
+      effectiveAccessResources: accessResources(['view_scripts']),
+    })
+
+    const searchInput = container.querySelector('input[placeholder^="Search method"]') as HTMLInputElement
+    const oversized = 'x'.repeat(260)
+    await act(async () => {
+      setInputValue(searchInput, oversized)
+    })
+    expect(searchInput.value).toHaveLength(240)
+    expect(onReplaceRoute).toHaveBeenLastCalledWith(`#/swagger?search=${'x'.repeat(240)}`)
+
+    // Reverting to the committed route before the parent updates location.hash must clear queued local keys
+    // so a subsequent external hash navigation to that intermediate route still applies.
+    window.location.hash = '#/swagger'
+    await renderSwaggerDocsPage({
+      onReplaceRoute,
+      effectiveAccessResources: accessResources(['view_scripts']),
+    })
+    const freshInput = container.querySelector('input[placeholder^="Search method"]') as HTMLInputElement
+    await act(async () => {
+      setInputValue(freshInput, 'tests')
+    })
+    const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.swagger-toolbar-actions button'))
+      .find(b => b.textContent === 'Clear filters')!
+    await act(async () => { clearBtn.click() })
+    expect(freshInput.value).toBe('')
+
+    await act(async () => {
+      window.location.hash = '#/swagger?search=tests'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    expect(freshInput.value).toBe('tests')
+
+    // Access heading and checkbox label are decoupled for exact accessible naming, and controls have htmlFor/id links
+    const checkboxLabel = container.querySelector<HTMLLabelElement>('label.swagger-docs-checkbox')!
+    const checkboxInput = checkboxLabel.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    expect(checkboxLabel.textContent?.trim()).toBe('My access only')
+    expect(checkboxInput.id).toBeTruthy()
+    expect(checkboxLabel.htmlFor).toBe(checkboxInput.id)
+    const selectControl = container.querySelector<HTMLSelectElement>('.swagger-docs-controls select')!
+    expect(selectControl.id).toBeTruthy()
+    expect(selectControl.closest('label')?.htmlFor).toBe(selectControl.id)
+  }, 15_000)
 })

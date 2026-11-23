@@ -4,7 +4,7 @@ import type { ApiServices } from '../hooks/ApiProvider'
 import { ApiError } from '../hooks/apiClient'
 import type { StoredScenario } from '../types/storedContent'
 import { scenarioAuthoringFixture, withScenarioAuthoring } from '../test/scenarioAuthoringFixtures'
-import { persistBuilderScenario, persistScenarioProjectDraft, restoreScenarioDraftBaseline } from './scenarioAuthoringWorkflow'
+import { draftScenarioStillGone, persistBuilderScenario, persistScenarioProjectDraft, projectDraftSaveConflict, restoreScenarioDraftBaseline } from './scenarioAuthoringWorkflow'
 import { AuthoringCreateNeedsNewIntent, type AuthoringCreateIntent } from './authoringCreateIntent'
 
 function intentOwner(initial: AuthoringCreateIntent | null = null) {
@@ -72,6 +72,23 @@ describe('scenario authoring persistence workflow', () => {
     if (status === 404) { expect((await operation).id).toBe('new'); expect(api.createScenarioDraft).toHaveBeenCalledOnce() }
     else { await expect(operation).rejects.toMatchObject({ status }); expect(api.createScenarioDraft).not.toHaveBeenCalled() }
     expect(api.updateScenarioDraft.mock.calls[0][2].revision).toBe(3)
+  })
+
+  it('leaves a deleted scenario out of the next draft save only in the same session, project and scenario', () => {
+    const gone = { session: 3, projectId: 'p', scenarioId: 's' }
+    expect(draftScenarioStillGone(gone, { session: 3, projectId: 'p', scenarioId: 's' })).toBe(true)
+    expect(draftScenarioStillGone(gone, { session: 4, projectId: 'p', scenarioId: 's' })).toBe(false)
+    expect(draftScenarioStillGone(gone, { session: 3, projectId: 'other', scenarioId: 's' })).toBe(false)
+    expect(draftScenarioStillGone(gone, { session: 3, projectId: 'p', scenarioId: 'another' })).toBe(false)
+    expect(draftScenarioStillGone(gone, { session: 3, projectId: 'p', scenarioId: null })).toBe(false)
+    expect(draftScenarioStillGone(null, { session: 3, projectId: 'p', scenarioId: 's' })).toBe(false)
+  })
+
+  it('tells a deleted scenario from a revision conflict on a draft save', () => {
+    expect(projectDraftSaveConflict(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'x', code: 'scenario_deleted' }))).toBe('scenario_deleted')
+    expect(projectDraftSaveConflict(new ApiError('draft changed', 409, { error: 'draft changed' }))).toBe('revision')
+    expect(projectDraftSaveConflict(new ApiError('failed', 500))).toBeNull()
+    expect(projectDraftSaveConflict(new Error('offline'))).toBeNull()
   })
 
   it('restores only the checkpoint revision and ignores reads from an earlier scope', async () => {

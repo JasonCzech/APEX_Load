@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -78,51 +77,5 @@ func checkArchiveRestorationScheduleBoundary(t *testing.T, s *SQLiteStore) {
 				t.Fatalf("old incarnation affected new source: %v %v", blocked, err)
 			}
 		}
-	}
-}
-
-func TestArchiveRestorationBoundaryUpgradesExistingMetadata(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "existing.db")
-	s, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	script := &dsl.Script{ID: "existing", Name: "Existing", Protocol: "http", Version: "1", Actions: []dsl.Action{}}
-	if err := s.SaveScript(script); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.SetObjectArchived("script", script.ID, script.UpdatedAt, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", sqliteDSN(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE object_archive_states DROP COLUMN restored_at`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version>=28`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	stored, err := s.GetScript(script.ID)
-	if err != nil || stored.ArchivedAt == nil {
-		t.Fatalf("migration lost archive metadata: %#v %v", stored, err)
-	}
-	if _, err := s.SetObjectArchived("script", script.ID, stored.UpdatedAt, false); err != nil {
-		t.Fatal(err)
-	}
-	if blocked, err := s.ObjectRestoredAfter("script", script.ID, script.CreatedAt); err != nil || !blocked {
-		t.Fatalf("migrated restoration boundary: %v %v", blocked, err)
 	}
 }

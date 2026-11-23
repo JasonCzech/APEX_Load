@@ -21,6 +21,9 @@ func (s *SQLiteStore) SaveScenarioSchedule(schedule *ScenarioSchedule) error {
 	if strings.TrimSpace(schedule.ScenarioID) == "" {
 		return errors.New("schedule scenario_id is required")
 	}
+	if err := rejectAllProjectsProjectID(schedule.ProjectID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(schedule.Name) == "" {
 		return errors.New("schedule name is required")
 	}
@@ -446,6 +449,15 @@ func prepareScenarioSchedule(schedule *ScenarioSchedule) (string, string, string
 // and PostgreSQL; deletion therefore cannot pass validation and orphan the child
 // before the schedule write commits.
 func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSchedule) error {
+	// Noted before the row lock below, which waits for an auto-scenario
+	// delete holding the scenario: a scenario that existed then and is gone
+	// once the lock is granted was deleted meanwhile
+	// (ErrScenarioDeletedConcurrently, a 409), not a request naming a
+	// scenario that never existed.
+	use, err := noteScenarioUsesIn(executor, schedule.ScenarioID)
+	if err != nil {
+		return err
+	}
 	lockedScenario, err := executor.Exec(`UPDATE scenarios SET updated_at = updated_at WHERE id = ?`, schedule.ScenarioID)
 	if err != nil {
 		return err
@@ -455,7 +467,7 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 		return err
 	}
 	if affected != 1 {
-		return fmt.Errorf("scenario %q does not exist", schedule.ScenarioID)
+		return use.deletedOr(fmt.Errorf("scenario %q does not exist", schedule.ScenarioID))
 	}
 	var scenarioCount, distinctProjects int
 	var minProjectID, maxProjectID string
@@ -587,7 +599,7 @@ func deleteScenarioScheduleGuardedIfRevisionWithExecutor(executor scenarioSchedu
 	}
 	var active int
 	if err := executor.QueryRow(`SELECT COUNT(*) FROM scenario_schedule_occurrences
-		WHERE schedule_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('materialized', 'failed', 'blocked', 'skipped')`, id).Scan(&active); err != nil {
+		WHERE schedule_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+scheduleOccurrenceSettledIn, joinArgs([]any{id}, scheduleOccurrenceSettledArgs)...).Scan(&active); err != nil {
 		return "", err
 	}
 	if active > 0 {
@@ -741,6 +753,9 @@ func prepareScenarioScheduleOccurrence(occurrence *ScenarioScheduleOccurrence) e
 	if occurrence.PlannedAt.IsZero() {
 		return errors.New("schedule occurrence planned_at is required")
 	}
+	if err := rejectAllProjectsProjectID(occurrence.ProjectID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(occurrence.Status) == "" {
 		return errors.New("schedule occurrence status is required")
 	}
@@ -765,6 +780,16 @@ func (s *SQLiteStore) CreateScenarioScheduleOccurrenceIfAbsent(occurrence *Scena
 }
 
 func createScenarioScheduleOccurrenceIfAbsentWithExecutor(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
+	var created bool
+	err := inPostgresWriteTx(executor, func(executor testSaveExecutor) error {
+		var err error
+		created, err = createScenarioScheduleOccurrenceIfAbsentLocked(executor, occurrence)
+		return err
+	})
+	return created, err
+}
+
+func createScenarioScheduleOccurrenceIfAbsentLocked(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
 	var originalRevision int64
 	var originalScheduleRevision int
 	if occurrence != nil {
@@ -809,6 +834,16 @@ func (s *SQLiteStore) ClaimScenarioScheduleOccurrenceIfCurrent(occurrence *Scena
 }
 
 func claimScenarioScheduleOccurrenceIfCurrentWithExecutor(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
+	var claimed bool
+	err := inPostgresWriteTx(executor, func(executor testSaveExecutor) error {
+		var err error
+		claimed, err = claimScenarioScheduleOccurrenceIfCurrentLocked(executor, occurrence)
+		return err
+	})
+	return claimed, err
+}
+
+func claimScenarioScheduleOccurrenceIfCurrentLocked(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
 	var originalRevision int64
 	var originalScheduleRevision int
 	if occurrence != nil {
@@ -1161,11 +1196,11 @@ func (s *SQLiteStore) DeleteTerminalScenarioScheduleOccurrencesBefore(cutoff tim
 			FROM scenario_schedule_occurrences occurrence
 			JOIN scenario_schedules schedule ON schedule.id = occurrence.schedule_id
 			WHERE occurrence.planned_at < ?
-			  AND LOWER(TRIM(COALESCE(occurrence.status, ''))) IN ('materialized', 'failed', 'blocked', 'skipped')
+			  AND LOWER(TRIM(COALESCE(occurrence.status, ''))) IN `+scheduleOccurrenceSettledIn+`
 			  AND (schedule.next_run_at IS NULL OR schedule.next_run_at > occurrence.planned_at)
 			ORDER BY occurrence.planned_at ASC, occurrence.id ASC
 			LIMIT ?
-		)`, cutoff.UTC(), limit)
+		)`, joinArgs([]any{cutoff.UTC()}, scheduleOccurrenceSettledArgs, []any{limit})...)
 	if err != nil {
 		return 0, err
 	}
@@ -1206,12 +1241,15 @@ func (s *SQLiteStore) CountScenarioScheduleOccurrencesByStatus() (map[string]int
 }
 
 func (s *SQLiteStore) ListScenarioScheduleOccurrencesByTimeRange(projectID string, from time.Time, to time.Time) ([]*ScenarioScheduleOccurrence, error) {
-	projectID = normalizeProjectID(projectID)
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + scenarioScheduleOccurrenceColumns + ` WHERE planned_at >= ? AND planned_at < ?`
 	args := []any{from.UTC(), to.UTC()}
-	if projectID != "" {
+	if !allProjects {
 		query += ` AND COALESCE(project_id, '') = ?`
-		args = append(args, projectID)
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY planned_at DESC`
 	rows, err := s.db.Query(query, args...)
@@ -1240,12 +1278,12 @@ func (s *SQLiteStore) DeleteScenarioScheduleOccurrenceGuarded(id string) (Schedu
 	}
 	result, err := s.db.Exec(`DELETE FROM scenario_schedule_occurrences
 		WHERE id = ?
-		  AND LOWER(TRIM(COALESCE(status, ''))) IN ('materialized', 'failed', 'blocked', 'skipped')
+		  AND LOWER(TRIM(COALESCE(status, ''))) IN `+scheduleOccurrenceSettledIn+`
 		  AND EXISTS (
 			SELECT 1 FROM scenario_schedules s
 			WHERE s.id = scenario_schedule_occurrences.schedule_id
 			  AND (s.next_run_at IS NULL OR s.next_run_at > scenario_schedule_occurrences.planned_at)
-		  )`, id)
+		  )`, joinArgs([]any{id}, scheduleOccurrenceSettledArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1271,14 +1309,24 @@ func (s *SQLiteStore) SaveScenarioScheduleApproval(approval *ScenarioScheduleApp
 	if approval != nil {
 		originalScheduleRevision = approval.ScheduleRevision
 	}
-	if err := bindScenarioScheduleApprovalParent(s.db, approval); err != nil {
+	err := inPostgresWriteTx(s.db, func(executor testSaveExecutor) error {
+		return saveScenarioScheduleApprovalRow(executor, approval, originalScheduleRevision)
+	})
+	if err != nil && approval != nil {
+		approval.ScheduleRevision = originalScheduleRevision
+	}
+	return err
+}
+
+func saveScenarioScheduleApprovalRow(executor testSaveExecutor, approval *ScenarioScheduleApproval, originalScheduleRevision int) error {
+	if err := bindScenarioScheduleApprovalParent(executor, approval); err != nil {
 		return err
 	}
 	if err := prepareScenarioScheduleApproval(approval); err != nil {
 		approval.ScheduleRevision = originalScheduleRevision
 		return err
 	}
-	result, err := s.db.Exec(`INSERT INTO scenario_schedule_approvals (id, schedule_id, scenario_id, project_id, schedule_revision, policy, status, requested_by, requested_at, resolved_by, resolved_at, decision_reason, required_role, created_at, updated_at)
+	result, err := executor.Exec(`INSERT INTO scenario_schedule_approvals (id, schedule_id, scenario_id, project_id, schedule_revision, policy, status, requested_by, requested_at, resolved_by, resolved_at, decision_reason, required_role, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET schedule_revision=excluded.schedule_revision, policy=excluded.policy, status=excluded.status,
 		requested_by=excluded.requested_by, requested_at=excluded.requested_at, resolved_by=excluded.resolved_by,

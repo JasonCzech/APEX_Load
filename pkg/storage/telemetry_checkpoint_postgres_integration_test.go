@@ -40,11 +40,6 @@ func TestPostgresTelemetryCheckpointFencesAndOrdering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{`ALTER TABLE tests DROP COLUMN telemetry_checkpoint_json`, `ALTER TABLE tests DROP COLUMN telemetry_checkpoint_revision`, `DELETE FROM schema_migrations WHERE version >= 67`} {
-		if _, err := store.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}

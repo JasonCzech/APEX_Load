@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react'
 import { type RecordingProfile, type RecordingProfilesResponse } from '../../types/recordingProfiles'
 import { type RecorderConversionOptions, type RecorderImportResult } from '../../types/scriptImports'
 import { request } from '../apiClient'
+import { canonicalImportURL, restoreImportAliases } from './importResponse'
 
 export type { RecorderConversionOptions }
 
@@ -71,6 +72,7 @@ export type RecorderSession = {
   // transactions still open.
   markers?: RecorderMarker[]
   open_transactions?: string[]
+  warnings?: string[]
   filters: {
     exclude_static: boolean
     exclude_hosts?: string[]
@@ -231,10 +233,10 @@ export function useRecorderApi() {
       parameterize?: boolean,
       options?: Omit<RecorderConversionOptions, 'name' | 'parameterize'>,
     ) =>
-      request<RecorderImportResult>(`/recorder/${id}/convert`, {
+      request<RecorderImportResult>(canonicalImportURL(`/recorder/${id}/convert`), {
         method: 'POST',
         body: JSON.stringify(buildRecorderConversionPayload(nameOrOptions, parameterize, options)),
-      }),
+      }).then(restoreImportAliases),
     [],
   )
 
@@ -245,10 +247,10 @@ export function useRecorderApi() {
       parameterize?: boolean,
       options?: Omit<RecorderConversionOptions, 'name' | 'parameterize'>,
     ) =>
-      request<RecorderImportResult>(`/recorder/${id}/convert/preview`, {
+      request<RecorderImportResult>(canonicalImportURL(`/recorder/${id}/convert/preview`), {
         method: 'POST',
         body: JSON.stringify(buildRecorderConversionPayload(nameOrOptions, parameterize, options)),
-      }),
+      }).then(restoreImportAliases),
     [],
   )
 

@@ -12,7 +12,7 @@ import (
 //
 // fleet_pool_members is authoritative; generator_metadata.fleet_pool_id is the
 // legacy pointer, retained here so a generator bound only through the older
-// path is still counted until consolidateFleetPoolMembership has run.
+// path (SaveGeneratorMetadata) is still counted.
 // Deduplication is by target (host:port), because two records naming the same
 // address are one generator no matter how they were bound.
 

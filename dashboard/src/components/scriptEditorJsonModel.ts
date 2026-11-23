@@ -116,6 +116,76 @@ export function formatScriptJson(script: ScriptDefinition): string {
 }
 
 const formattedScriptJsonByObject = new WeakMap<ScriptDefinition, string>()
+const indent4ScriptFieldCache = new WeakMap<object, string>()
+const indent6ScriptItemCache = new WeakMap<object, string>()
+
+function stringifyScriptValueAtIndent(
+  value: unknown,
+  baseSpaces: number,
+  cache: WeakMap<object, string>,
+): string | undefined {
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    return undefined
+  }
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value)
+  }
+  const cached = cache.get(value)
+  if (cached !== undefined) return cached
+  const raw = JSON.stringify(value, null, 2)
+  if (raw === undefined) return undefined
+  // JSON.stringify escapes literal newlines inside string values as `\\n`, so
+  // every raw `\n` is a structural pretty-print break that shifts cleanly.
+  const indented = raw === '{}' || raw === '[]'
+    ? raw
+    : raw.replace(/\n/g, `\n${' '.repeat(baseSpaces)}`)
+  cache.set(value, indented)
+  return indented
+}
+
+function serializeScriptArrayAtIndent4(items: readonly unknown[]): string {
+  if (items.length === 0) return '[]'
+  const lines: string[] = []
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const serialized = item !== null && typeof item === 'object'
+      ? stringifyScriptValueAtIndent(item, 6, indent6ScriptItemCache)
+      : (item === undefined || typeof item === 'function' || typeof item === 'symbol' ? 'null' : JSON.stringify(item))
+    lines.push(`      ${serialized ?? 'null'}`)
+  }
+  return `[\n${lines.join(',\n')}\n    ]`
+}
+
+/**
+ * Byte-for-byte identical to `formatScriptJson(script)`, reusing `WeakMap`-cached
+ * subtrees (`metadata`, `config`, and unchanged action entries) so structured
+ * edits on multi-thousand-step scripts avoid re-stringifying unchanged blocks.
+ */
+export function formatScriptJsonCached(script: ScriptDefinition): string {
+  const cached = formattedScriptJsonByObject.get(script)
+  if (cached !== undefined) return cached
+  if (typeof (script as { toJSON?: unknown }).toJSON === 'function') {
+    const fallback = formatScriptJson(script)
+    formattedScriptJsonByObject.set(script, fallback)
+    return fallback
+  }
+  const record = script as unknown as Record<string, unknown>
+  const entries: string[] = []
+  for (const key of Object.keys(record)) {
+    const value = record[key]
+    if (value === undefined || typeof value === 'function' || typeof value === 'symbol') continue
+    const formattedValue = Array.isArray(value) && typeof (value as { toJSON?: unknown }).toJSON !== 'function'
+      ? serializeScriptArrayAtIndent4(value)
+      : stringifyScriptValueAtIndent(value, 4, indent4ScriptFieldCache)
+    if (formattedValue === undefined) continue
+    entries.push(`    ${JSON.stringify(key)}: ${formattedValue}`)
+  }
+  const text = entries.length === 0
+    ? '{\n  "script": {}\n}'
+    : `{\n  "script": {\n${entries.join(',\n')}\n  }\n}`
+  formattedScriptJsonByObject.set(script, text)
+  return text
+}
 
 /**
  * formatScriptJson(script), worked out once per script object: a caller that
@@ -829,25 +899,59 @@ export function resolveAuthorJsonScopeByKey(script: ScriptDefinition, key: strin
   return resolveAuthorJsonScope(script, authorFocusFromKey(key))
 }
 
-function extractParameterReferences(action: ScriptActionDefinition): string[] {
-  const refs = new Set<string>()
-  const serialized = JSON.stringify({
-    target: action.target,
-    selector: action.selector,
-    value: action.value,
-    headers: action.headers,
-    header_list: action.header_list,
-    body: action.body,
-    params: action.params,
-    metadata: action.metadata,
-  })
-  const tokenPattern = /\{\{\s*(?:param|data|var)\.([a-zA-Z0-9_.-]+)/g
-  let match = tokenPattern.exec(serialized)
-  while (match) {
-    refs.add(match[1])
-    match = tokenPattern.exec(serialized)
+const parameterRefsByAction = new WeakMap<object, string[]>()
+const combinedParameterRefsByAction = new WeakMap<object, string[]>()
+
+function collectParameterRefsFromValue(value: unknown, refs: Set<string>): void {
+  if (typeof value === 'string') {
+    if (!value.includes('{{')) return
+    const tokenPattern = /\{\{\s*(?:param|data|var)\.([a-zA-Z0-9_.-]+)/g
+    let match = tokenPattern.exec(value)
+    while (match) {
+      refs.add(match[1])
+      match = tokenPattern.exec(value)
+    }
+    return
   }
-  return Array.from(refs)
+  if (!value || typeof value !== 'object') return
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) collectParameterRefsFromValue(value[i], refs)
+    return
+  }
+  const record = value as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    if (key.includes('{{')) collectParameterRefsFromValue(key, refs)
+    collectParameterRefsFromValue(record[key], refs)
+  }
+}
+
+function extractParameterReferences(action: ScriptActionDefinition): string[] {
+  const cached = parameterRefsByAction.get(action)
+  if (cached) return cached
+  const refs = new Set<string>()
+  collectParameterRefsFromValue(action.target, refs)
+  collectParameterRefsFromValue(action.selector, refs)
+  collectParameterRefsFromValue(action.value, refs)
+  collectParameterRefsFromValue(action.headers, refs)
+  collectParameterRefsFromValue(action.header_list, refs)
+  collectParameterRefsFromValue(action.body, refs)
+  collectParameterRefsFromValue(action.params, refs)
+  collectParameterRefsFromValue(action.metadata, refs)
+  const result = Array.from(refs)
+  parameterRefsByAction.set(action, result)
+  return result
+}
+
+function extractAllActionParameterReferences(action: ScriptActionDefinition): string[] {
+  const cached = combinedParameterRefsByAction.get(action)
+  if (cached) return cached
+  const directRefs = extractParameterReferences(action)
+  const sequenceActions = httpSequenceRequests(action)
+  const result = sequenceActions.length > 0
+    ? [...new Set([...directRefs, ...sequenceActions.flatMap(extractParameterReferences)])]
+    : directRefs
+  combinedParameterRefsByAction.set(action, result)
+  return result
 }
 
 function actionHasWait(action: ScriptActionDefinition): boolean {
@@ -865,8 +969,7 @@ export function buildScriptOutlineSummary(script: ScriptDefinition): ScriptOutli
   ;(['init', 'action', 'teardown'] as ScriptActionPhase[]).forEach(phase => {
     phaseActionsForScript(script, phase).forEach((action, actionIndex) => {
       const isBrowserAction = (action.type || '').startsWith('browser_')
-      const sequenceRefs = httpSequenceRequests(action).flatMap(extractParameterReferences)
-      const parameterRefs = [...new Set([...extractParameterReferences(action), ...sequenceRefs])]
+      const parameterRefs = extractAllActionParameterReferences(action)
       actions.push({
         index: actions.length,
         actionIndex,

@@ -644,7 +644,7 @@ export default function AuditTrailWorkspace({
         selectedId={highlightSelection ? selectedEventId : undefined}
         onSelect={onSelectEvent ? event => onSelectEvent(event, { userInitiated: true }) : undefined}
         scopeLabel={event => eventScopeLabel(event, projects, domains)}
-        emptyMessage={permissionsLoading ? 'Checking permissions…' : emptyMessage}
+        emptyMessage={permissionsLoading ? 'Checking permissions…' : loading ? 'Loading activity…' : emptyMessage}
         footer={(
           <LoadOlderEvents
             loaded={events.length}

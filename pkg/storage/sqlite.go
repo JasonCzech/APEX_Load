@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jasonczech/apexload/pkg/protocol"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
@@ -24,9 +26,25 @@ type sqlStore struct {
 	db          *storeDB
 	backend     StoreBackendInfo
 	timescaleDB bool
+	// historyTrims paces the interval-history trim; see SaveHistory.
+	historyTrims historyTrimCounters
+	// historyFinishers runs the end-of-run trims; Close waits for them.
+	historyFinishers historyFinishers
+	// onlineSchema builds, after a PostgreSQL start, the index changes init()
+	// left to it; Close stops it (schema_online_indexes.go).
+	onlineSchema onlineSchemaBuilder
+	// connectionOptions are the PostgreSQL options the store was opened
+	// with; the online builder opens its own session with them.
+	connectionOptions StoreConnectionOptions
 	// browse caches the table structure the admin database browser reads
 	// (table_browser.go).
 	browse browseCatalogCache
+	// boot is what init() knows about the live schema while it runs, nil
+	// otherwise (schema_boot.go).
+	boot *schemaBootState
+	// initDeadline bounds PostgreSQL initialization: waiting for the
+	// initialization lock and retrying DDL that hit lock_timeout.
+	initDeadline time.Time
 }
 
 type SQLiteStore = sqlStore
@@ -84,17 +102,26 @@ type storeDB struct {
 	// Used only before a PostgreSQL store is published to callers. Every
 	// initialization query/transaction stays on the advisory-lock session.
 	initializationConn *sql.Conn
+	// schemaBuild is set only while init() builds the baseline in an empty
+	// database (schema_baseline.go): every statement then runs in its one
+	// transaction, and BeginTx opens a savepoint inside it.
+	schemaBuild *schemaBuildTx
+}
+
+// storeTxHandle is what a storeTx runs on: a *sql.Tx, or a savepoint inside
+// the baseline build transaction (schemaSavepoint).
+type storeTxHandle interface {
+	statementRunner
+	Commit() error
+	Rollback() error
 }
 
 type storeTx struct {
-	tx      *sql.Tx
+	tx      storeTxHandle
 	dialect storeDialect
-}
-
-type optionalSchemaMigration struct {
-	name          string
-	query         string
-	postgresQuery string
+	// ended is set by the first Commit or Rollback, so only that one is
+	// reported to the query observer (observedTxEnd).
+	ended atomic.Bool
 }
 
 const (
@@ -281,8 +308,60 @@ func nullableStringPointer(value *string) any {
 	return nullableString(*value)
 }
 
+// sqliteStartBusyRetries bounds how often NewSQLiteStore starts again after
+// SQLITE_BUSY. A new file's first connection switches it to WAL under an
+// exclusive lock, and a concurrent start's first read can be refused with
+// SQLITE_BUSY without busy_timeout applying; every step before the build is
+// read-only and the build is one transaction, so starting again is safe.
+// Only such a fast refusal is retried: an attempt that already waited out
+// busy_timeout (another process keeps the database locked) is reported, and
+// all attempts together stop at sqliteStartBusyDeadline.
+const (
+	sqliteStartBusyRetries  = 20
+	sqliteStartFastBusy     = time.Second
+	sqliteStartBusyDeadline = 10 * time.Second
+)
+
 func NewSQLiteStore(path string) (*SQLiteStore, error) {
-	db, err := sql.Open("sqlite", sqliteDSN(path))
+	started := time.Now()
+	var lastErr error
+	for attempt := 0; attempt <= sqliteStartBusyRetries; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 25 * time.Millisecond)
+		}
+		attemptStarted := time.Now()
+		store, err := openSQLiteStore(path)
+		if err == nil || !isSQLiteBusy(err) || time.Since(attemptStarted) >= sqliteStartFastBusy || time.Since(started) >= sqliteStartBusyDeadline {
+			return store, err
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+// isSQLiteBusy reports SQLITE_BUSY (primary result code 5).
+func isSQLiteBusy(err error) bool {
+	var coded interface{ Code() int }
+	return errors.As(err, &coded) && coded.Code()&0xff == 5
+}
+
+func openSQLiteStore(path string) (*SQLiteStore, error) {
+	// A refused file is refused before the store's pragmas touch it
+	// (sqlite_preflight.go).
+	preflight, err := inspectSQLiteFileBeforeOpening(path)
+	if err != nil {
+		return nil, err
+	}
+	dsn := sqliteDSN(path)
+	if preflight.exists && (preflight.immutable || preflight.readOnly && (!preflight.wal || preflight.location.readOnly)) {
+		// journal_mode(WAL) would have to rewrite a read-only rollback-journal
+		// file (a VACUUM INTO backup kept read-only, say): open it read-only;
+		// a clean WAL file in a read-only directory also immutable=1.
+		if dsn, err = sqliteReadOnlyDSN(preflight.location, preflight.immutable); err != nil {
+			return nil, fmt.Errorf("failed to open sqlite db: %w", err)
+		}
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open sqlite db: %w", err)
 	}
@@ -319,7 +398,10 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 	if databaseURL == "" {
 		return nil, errors.New("postgres database url is required")
 	}
-	db, err := sql.Open("pgx", databaseURL)
+	if err := options.validatePostgres(); err != nil {
+		return nil, err
+	}
+	db, err := openPostgresDB(databaseURL, options)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open postgres db: %w", err)
 	}
@@ -336,29 +418,61 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 		TimescaleDBEnabled: timescaleDB,
 		DSN:                databaseURL,
 	})
-	if err := s.initializePostgres(); err != nil {
+	s.connectionOptions = options
+	if err := s.initializePostgres(options.InitializationTimeout); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
+	// After initializePostgres returned: its session and lock are released.
+	s.startOnlineSchemaBuilder()
 	return &PostgresStore{SQLiteStore: s}, nil
 }
 
+// StoreConnectionOptions tunes the PostgreSQL pool and session. A zero field
+// means "not configured": the pool fields then take the defaults in
+// withPostgresPoolDefaults, and the two timeouts stay off.
 type StoreConnectionOptions struct {
 	MaxOpenConns    int
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
+	ConnMaxIdleTime time.Duration
+	// StatementTimeout and LockTimeout set PostgreSQL's statement_timeout and
+	// lock_timeout on every session when positive and the DSN does not set
+	// them. They are opt-in: long deletes and project locks legitimately wait.
+	// Schema initialization clears both on its own session
+	// (withPostgresInitializationLock).
+	StatementTimeout time.Duration
+	LockTimeout      time.Duration
+	// DisableSessionDefaults stops the store adding application_name and
+	// idle_in_transaction_session_timeout to the session, for poolers such as
+	// PgBouncer or RDS Proxy that reject unknown startup parameters. The
+	// opt-in timeouts above still apply when set.
+	DisableSessionDefaults bool
+	// InitializationTimeout bounds schema initialization at startup: waiting
+	// for another controller that holds the initialization lock, and retrying
+	// schema changes that time out waiting for a table lock. Zero means 10
+	// minutes (APEXLOAD_DATABASE_INIT_TIMEOUT).
+	InitializationTimeout time.Duration
+
+	// envErr records variables StoreConfigFromEnv could not parse.
+	// NewPostgresStore reports it, so a typo fails startup instead of
+	// silently dropping the setting; SQLite ignores these options.
+	envErr error
 }
 
+// applyConnectionOptions bounds the PostgreSQL pool. Before this default an
+// unset APEXLOAD_DATABASE_MAX_OPEN_CONNS left the pool unbounded, so a burst
+// of requests could exhaust the server's max_connections.
 func applyConnectionOptions(db *sql.DB, options StoreConnectionOptions) {
 	if db == nil {
 		return
 	}
-	if options.MaxOpenConns > 0 {
-		db.SetMaxOpenConns(options.MaxOpenConns)
-	}
-	if options.MaxIdleConns > 0 {
-		db.SetMaxIdleConns(options.MaxIdleConns)
-	}
+	options = options.withPostgresPoolDefaults()
+	// Open before idle: database/sql caps max idle at max open, so an explicit
+	// MaxOpenConns below the idle default (say 4) still yields 4 idle, not 5.
+	db.SetMaxOpenConns(options.MaxOpenConns)
+	db.SetMaxIdleConns(options.MaxIdleConns)
+	db.SetConnMaxIdleTime(options.ConnMaxIdleTime)
 	if options.ConnMaxLifetime > 0 {
 		db.SetConnMaxLifetime(options.ConnMaxLifetime)
 	}
@@ -411,16 +525,27 @@ func (db *storeDB) QueryRow(query string, args ...any) *sql.Row {
 // forgotten rewrite silently ships SQLite-only SQL (`?` placeholders, DATETIME,
 // integer booleans) to PostgreSQL. TestStorageQueriesGoThroughTheDialectWrapper
 // keeps that bypass from reappearing.
+//
+// Every method also times the statement, logs it when slow and reports it to
+// the query observer, as do BeginTx and storeTx.Commit/Rollback
+// (query_observability.go).
 func (db *storeDB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return db.executor().ExecContext(ctx, rewriteSQL(query, db.dialect), args...)
+	return observedExecContext(ctx, db.executor(), db.dialect, rewriteSQL(query, db.dialect), args...)
 }
 
 func (db *storeDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return db.executor().QueryContext(ctx, rewriteSQL(query, db.dialect), args...)
+	return observedQueryContext(ctx, db.executor(), db.dialect, rewriteSQL(query, db.dialect), args...)
 }
 
 func (db *storeDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return db.executor().QueryRowContext(ctx, rewriteSQL(query, db.dialect), args...)
+	return observedQueryRowContext(ctx, db.executor(), db.dialect, rewriteSQL(query, db.dialect), args...)
+}
+
+// execNativeContext runs a statement that is already written for the store's
+// dialect and must skip rewriteSQL (the PostgreSQL foreign-key DDL), while
+// still timing and observing it like every other statement.
+func (db *storeDB) execNativeContext(ctx context.Context, statement string, args ...any) (sql.Result, error) {
+	return observedExecContext(ctx, db.executor(), db.dialect, statement, args...)
 }
 
 func (db *storeDB) Begin() (*storeTx, error) {
@@ -428,7 +553,16 @@ func (db *storeDB) Begin() (*storeTx, error) {
 }
 
 func (db *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*storeTx, error) {
-	tx, err := db.executor().BeginTx(ctx, opts)
+	if db.schemaBuild != nil {
+		return db.schemaBuild.savepoint(ctx, db.dialect)
+	}
+	var beginner interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	} = db.db
+	if db.initializationConn != nil {
+		beginner = db.initializationConn
+	}
+	tx, err := observedBeginTx(ctx, beginner, db.dialect, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -443,36 +577,38 @@ func (db *storeDB) Ping() error {
 	return db.db.Ping()
 }
 
+// The context-free storeTx methods use context.Background(), exactly as
+// (*sql.Tx).Exec/Query/QueryRow do.
 func (tx *storeTx) Exec(query string, args ...any) (sql.Result, error) {
-	return tx.tx.Exec(rewriteSQL(query, tx.dialect), args...)
+	return tx.ExecContext(context.Background(), query, args...)
 }
 
 func (tx *storeTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return tx.tx.ExecContext(ctx, rewriteSQL(query, tx.dialect), args...)
+	return observedExecContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
 func (tx *storeTx) Query(query string, args ...any) (*sql.Rows, error) {
-	return tx.tx.Query(rewriteSQL(query, tx.dialect), args...)
+	return tx.QueryContext(context.Background(), query, args...)
 }
 
 func (tx *storeTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return tx.tx.QueryContext(ctx, rewriteSQL(query, tx.dialect), args...)
+	return observedQueryContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
 func (tx *storeTx) QueryRow(query string, args ...any) *sql.Row {
-	return tx.tx.QueryRow(rewriteSQL(query, tx.dialect), args...)
+	return tx.QueryRowContext(context.Background(), query, args...)
 }
 
 func (tx *storeTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return tx.tx.QueryRowContext(ctx, rewriteSQL(query, tx.dialect), args...)
+	return observedQueryRowContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
 func (tx *storeTx) Commit() error {
-	return tx.tx.Commit()
+	return observedTxEnd(tx, tx.tx.Commit, QueryOperationCommit, "COMMIT")
 }
 
 func (tx *storeTx) Rollback() error {
-	return tx.tx.Rollback()
+	return observedTxEnd(tx, tx.tx.Rollback, QueryOperationRollback, "ROLLBACK")
 }
 
 var (
@@ -525,7 +661,6 @@ var (
 	// 2^31-1, which made every test longer than ~2.1s unsavable. It runs after
 	// postgresSQLRewrites so the BOOLEAN entries above claim their columns first,
 	// and only on DDL: DML casts such as CAST(value AS INTEGER) are unchanged.
-	// Existing databases are widened by ensurePostgresIntegerColumnsBigint.
 	postgresDDLIntegerType = regexp.MustCompile(`(?i)\bINTEGER\b`)
 )
 
@@ -533,6 +668,13 @@ func rewriteSQL(query string, dialect storeDialect) string {
 	if dialect != storeDialectPostgres {
 		return query
 	}
+	return postgresRewriteCache.rewrite(query, rewritePostgresSQL)
+}
+
+// rewritePostgresSQL is the uncached SQLite-to-PostgreSQL translation. Call
+// rewriteSQL instead; it memoises this function's output
+// (sql_rewrite_cache.go).
+func rewritePostgresSQL(query string) string {
 	rewritten := query
 	insertOrIgnore := insertOrIgnorePrefix.MatchString(rewritten)
 	if insertOrIgnore {
@@ -809,5 +951,7 @@ func sqlBool(value any) bool {
 }
 
 func (s *SQLiteStore) Close() error {
+	s.onlineSchema.close()
+	s.historyFinishers.close()
 	return s.db.Close()
 }

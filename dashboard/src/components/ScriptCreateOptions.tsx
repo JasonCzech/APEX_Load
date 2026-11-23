@@ -1,5 +1,4 @@
 import TabList from './ux/TabList'
-import { handleTabKey } from './tabKeyboard'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { type AuthoringComponent, type AuthoringTemplate, type StoredScript } from '../types'
 import { type AuthoringImportSurface } from '../types/scriptImports'
@@ -142,7 +141,7 @@ export const defaultImportSurfaces: AuthoringImportSurface[] = [
   {
     id: 'raml',
     title: 'RAML / Anypoint',
-    description: 'Convert RAML resources, methods, examples, and OAuth2 security schemes into reviewable HTTP actions.',
+    description: 'Convert RAML files or .zip API bundles with resources, methods, examples, and OAuth2 security schemes into reviewable HTTP actions.',
     badge: 'RAML',
     category: 'Contracts & collections',
     order: 50,
@@ -200,7 +199,7 @@ export const defaultImportSurfaces: AuthoringImportSurface[] = [
   {
     id: 'jmeter',
     title: 'JMeter Test Plan',
-    description: 'Convert a JMeter .jmx plan into HTTP scripts with warnings, unsupported elements, and scenario draft context.',
+    description: 'Convert JMeter .jmx, <jmeterTestPlan> .xml, or .zip/.usz archives into APEX Load scripts (HTTP, Kafka, gRPC, database) with warnings, unsupported elements, and scenario draft context.',
     badge: 'JMX',
     category: 'Legacy & tool exports',
     order: 210,
@@ -749,31 +748,42 @@ export default function ScriptCreateOptions({
 
       <div className="script-workflow-picker">
         {/* The three ways to start here are tabs of this page; Record opens Recording Studio. */}
-        {workflowTabs.length > 0 && <TabList className="script-workflow-tabs" aria-label="Script creation workflows">
-          {workflowTabs.map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              id={`${idPrefix}-tab-${tab.id}`}
-              aria-selected={activeWorkflow === tab.id}
-              aria-controls={`${idPrefix}-panel-${tab.id}`}
-              aria-labelledby={`${idPrefix}-tab-${tab.id}-label`}
-              aria-describedby={`${idPrefix}-tab-${tab.id}-detail`}
-              tabIndex={activeWorkflow === tab.id ? 0 : -1}
-              className={`script-workflow-card ${activeWorkflow === tab.id ? 'active' : ''}`}
-              onClick={() => setActiveWorkflow(tab.id)}
-            >
-              <strong id={`${idPrefix}-tab-${tab.id}-label`}>{tab.label}</strong>
-              <small id={`${idPrefix}-tab-${tab.id}-detail`}>{tab.detail}</small>
+        {workflowTabs.length > 0 && (
+          <div className="script-workflow-tabs-panel">
+            <TabList className="script-workflow-tabs" aria-label="Script creation workflows">
+              {workflowTabs.map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  id={`${idPrefix}-tab-${tab.id}`}
+                  aria-selected={activeWorkflow === tab.id}
+                  aria-controls={activeWorkflow === tab.id ? `${idPrefix}-panel-${tab.id}` : undefined}
+                  aria-describedby={`${idPrefix}-tab-${tab.id}-detail`}
+                  tabIndex={activeWorkflow === tab.id ? 0 : -1}
+                  className={`script-workflow-card ${activeWorkflow === tab.id ? 'active' : ''}`}
+                  onClick={() => setActiveWorkflow(tab.id)}
+                >
+                  <strong id={`${idPrefix}-tab-${tab.id}-label`}>{tab.label}</strong>
+                </button>
+              ))}
+            </TabList>
+            <div className="script-workflow-details">
+              {workflowTabs.map(tab => (
+                <small key={tab.id} id={`${idPrefix}-tab-${tab.id}-detail`} className={`script-workflow-card-detail ${activeWorkflow === tab.id ? 'active' : ''}`}>{tab.detail}</small>
+              ))}
+            </div>
+          </div>
+        )}
+        {featureEnabled('script_builder.browser_recording') && (
+          <div className="script-workflow-card-wrap script-workflow-link-wrap">
+            <button type="button" className="script-workflow-card script-workflow-link" aria-describedby={`${idPrefix}-record-detail`} onClick={onOpenRecorder}>
+              <strong id={`${idPrefix}-record-label`}>Record</strong>
+              <span className="script-workflow-link-arrow" aria-hidden="true">→</span>
             </button>
-          ))}
-        </TabList>}
-        {featureEnabled('script_builder.browser_recording') && <button type="button" className="script-workflow-card script-workflow-link" aria-labelledby={`${idPrefix}-record-label`} aria-describedby={`${idPrefix}-record-detail`} onClick={onOpenRecorder}>
-          <strong id={`${idPrefix}-record-label`}>Record</strong>
-          <small id={`${idPrefix}-record-detail`}>Opens Recording Studio to capture a user journey and review it before save.</small>
-          <span className="script-workflow-link-arrow" aria-hidden="true">→</span>
-        </button>}
+            <small id={`${idPrefix}-record-detail`} className="script-workflow-card-detail">Opens Recording Studio to capture a user journey and review it before save.</small>
+          </div>
+        )}
       </div>
 
       <div className="script-create-lanes compact">
@@ -781,7 +791,7 @@ export default function ScriptCreateOptions({
           <section className="script-create-lane api full" role="tabpanel" id={`${idPrefix}-panel-existing`} aria-labelledby={`${idPrefix}-tab-existing-label`}>
             <div className="script-create-lane-header">
               <span className="script-create-kicker">Script library</span>
-              <h3>Copy a script</h3>
+              <h2>Copy a script</h2>
               <p>Choose a saved script to open a new editable copy. Saving creates a separate script; the original remains unchanged.</p>
             </div>
             <div className="script-create-existing-toolbar">
@@ -789,7 +799,6 @@ export default function ScriptCreateOptions({
                 <span>Search scripts</span>
                 <input
                   type="search" autoComplete="off"
-                  aria-label="Search existing scripts"
                   value={existingScriptQuery}
                   onChange={event => setExistingScriptQuery(event.target.value)}
                   placeholder="Find by script, protocol, release, health, or version…"
@@ -797,7 +806,7 @@ export default function ScriptCreateOptions({
               </label>
               <label>
                 <span>Protocol</span>
-                <select aria-label="Filter existing scripts by protocol" value={existingScriptProtocol} onChange={event => setExistingScriptProtocol(event.target.value)}>
+                <select value={existingScriptProtocol} onChange={event => setExistingScriptProtocol(event.target.value)}>
                   <option value="all">All protocols</option>
                   {existingScriptProtocols.map(protocol => (
                     <option key={protocol} value={protocol}>{protocol.toUpperCase()}</option>
@@ -806,7 +815,7 @@ export default function ScriptCreateOptions({
               </label>
               <label>
                 <span>Health</span>
-                <select aria-label="Filter existing scripts by health" value={existingScriptHealth} onChange={event => setExistingScriptHealth(event.target.value)}>
+                <select value={existingScriptHealth} onChange={event => setExistingScriptHealth(event.target.value)}>
                   <option value="all">All health</option>
                   {existingScriptHealthStatuses.map(status => (
                     <option key={status} value={status}>{formatScriptStatus(status)}</option>
@@ -902,28 +911,35 @@ export default function ScriptCreateOptions({
           <section className="script-create-lane api full" role="tabpanel" id={`${idPrefix}-panel-start-new`} aria-labelledby={`${idPrefix}-tab-start-new-label`}>
             <div className="script-create-lane-header">
               <span className="script-create-kicker">New draft authoring</span>
-              <h3>Create a script</h3>
+              <h2>Create a script</h2>
               <p>Choose a starter template, compose a reusable block, or open a blank protocol editor for a new draft.</p>
             </div>
-            <TabList className="script-create-category-tabs" role="tablist" aria-label="Start new script categories" onKeyDown={handleTabKey}>
+            <TabList className="script-create-category-tabs" role="tablist" aria-label="Start new script categories">
               {startNewCategoryTabs.map(tab => (
                 <button
                   key={tab.id}
+                  id={`${idPrefix}-start-cat-tab-${tab.id}`}
                   type="button"
                   role="tab"
                   aria-selected={startNewCategory === tab.id}
+                  aria-controls={startNewCategory === tab.id ? `${idPrefix}-start-cat-panel-${tab.id}` : undefined}
                   className={startNewCategory === tab.id ? 'active' : ''}
                   onClick={() => setStartNewCategory(tab.id)} tabIndex={(startNewCategory === tab.id) ? 0 : -1}
                 >
-                  <span>{tab.label}</span>
+                  <span id={`${idPrefix}-start-cat-tab-${tab.id}-label`}>{tab.label}</span>
                   {tab.count !== null && <strong>{tab.count}</strong>}
                 </button>
               ))}
             </TabList>
             <div className="script-create-choice-groups">
               {startNewCategory === 'templates' && (
-              <div className="script-create-choice-group" role="tabpanel" aria-label="Starter templates">
-                <h4>Starter templates</h4>
+              <div
+                id={`${idPrefix}-start-cat-panel-templates`}
+                className="script-create-choice-group"
+                role="tabpanel"
+                aria-labelledby={`${idPrefix}-start-cat-tab-templates-label`}
+              >
+                <h3>Starter templates</h3>
                 {authoringCatalog.status !== 'ready' ? authoringCatalogState : templates.length > 0 ? (
                   <div className="script-create-table-list">
                     <table>
@@ -996,8 +1012,13 @@ export default function ScriptCreateOptions({
               )}
 
               {startNewCategory === 'editors' && (
-              <div className="script-create-choice-group" role="tabpanel" aria-label="Blank & assisted editors">
-                <h4>Blank & assisted editors</h4>
+              <div
+                id={`${idPrefix}-start-cat-panel-editors`}
+                className="script-create-choice-group"
+                role="tabpanel"
+                aria-labelledby={`${idPrefix}-start-cat-tab-editors-label`}
+              >
+                <h3>Blank & assisted editors</h3>
                 <div className="script-create-table-list">
                   <table>
                     <thead>
@@ -1037,8 +1058,13 @@ export default function ScriptCreateOptions({
               )}
 
               {startNewCategory === 'blocks' && (
-              <div className="script-create-choice-group" role="tabpanel" aria-label="Reusable blocks">
-                <h4>Reusable blocks</h4>
+              <div
+                id={`${idPrefix}-start-cat-panel-blocks`}
+                className="script-create-choice-group"
+                role="tabpanel"
+                aria-labelledby={`${idPrefix}-start-cat-tab-blocks-label`}
+              >
+                <h3>Reusable blocks</h3>
                 {authoringCatalog.status !== 'ready' ? authoringCatalogState : components.length > 0 ? (
                   <div className="script-create-table-list">
                     <table>
@@ -1096,7 +1122,7 @@ export default function ScriptCreateOptions({
           <section className="script-create-lane import full" role="tabpanel" id={`${idPrefix}-panel-source`} aria-labelledby={`${idPrefix}-tab-source-label`}>
             <div className="script-create-lane-header">
               <span className="script-create-kicker">Source-driven authoring</span>
-              <h3>Import from source</h3>
+              <h2>Import from source</h2>
               <p>Choose a source asset, then review generated actions, source comparisons, data fit, validation notes, and approval evidence in one draft workflow.</p>
             </div>
             <div className="import-source-search">
@@ -1120,7 +1146,7 @@ export default function ScriptCreateOptions({
               )}
               {importSurfaceGroups.map(group => (
                 <div className="script-create-import-group" key={group.category}>
-                  <h4>{group.category}</h4>
+                  <h3>{group.category}</h3>
                   {group.category === REVIEW_SOURCE_CATEGORY && (
                     <p className="script-create-group-note">These review source assets for execution readiness and report what they find; they do not create a script.</p>
                   )}
@@ -1133,7 +1159,7 @@ export default function ScriptCreateOptions({
                         onClick={() => onOpenImportSurface(surface.launcher, defaultImportMode(surface))}
                       >
                         <span className="script-create-type-badge import">{surface.badge}</span>
-                        <h3>{surface.title}</h3>
+                        <h4>{surface.title}</h4>
                         <p>{surface.description}</p>
                         {surface.protocols?.length ? (
                           <span className="script-create-template-tags compact" aria-label={`${surface.title} protocols`}>

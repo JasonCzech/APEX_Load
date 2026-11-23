@@ -37,6 +37,14 @@ Registered remote clusters still require their own RBAC; see
 | `restartControls.generatorStatefulSet` | `apexload-generator` | Generator StatefulSet restart target. |
 | `restartControls.generatorSelector` | `app.kubernetes.io/name=apexload-generator` | Generator pod selector. The chart accepts one validated existence, equality, or canonical set requirement; see the linked runbook for the exact subset. |
 
+**This release needs a new, empty database.** It starts from a fresh
+database schema and refuses, at startup and without changing it, a database
+an earlier release created (`database refused (pre_baseline): ...`). Point
+`APEXLOAD_DATABASE_URL` at a new, empty PostgreSQL database or schema (or the
+SQLite volume at a new file) and move every controller replica to this release
+together; an in-place upgrade onto the old database, or a rolling upgrade, is
+not possible. See [Upgrade And Migration Policy](../../../docs/ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy).
+
 On an upgrade with `--reuse-values`, a legacy release whose stored values do
 not contain `restartControls` receives the chart's current default: restart
 controls become enabled and the controller receives the scoped RBAC and token.
@@ -220,6 +228,19 @@ Bruno native HTTP import remains available with `bruno.importEnabled=true`, a pr
 
 Bruno Runner is retired. The chart rejects `bruno.enabled=true` and no longer deploys a generator sidecar or its egress configuration. When upgrading a runner-enabled release with `--reuse-values`, pass `--set bruno.enabled=false`; retain the existing artifact PVC and wrapping key. The older `bruno.keyVaultKeyId` and `bruno.artifactMasterKey` aliases remain accepted. Canonical scripts remain stored but cannot execute. See [retired integrations](../../../docs/RETIRED_INTEGRATIONS.md).
 
+The first start against an empty PostgreSQL schema builds the whole baseline
+in one transaction (about 930 statements, one round trip each). On a database
+with a high round-trip time that can take minutes, longer than the
+controller's liveness window; a pod killed part way rolls the build back and
+starts it again, so it can crash-loop without ever finishing. The controller
+therefore has a startup probe on the liveness endpoint
+(`/api/v1/system/health`): until it succeeds Kubernetes runs neither the
+liveness nor the readiness probe. `controller.startupProbe.periodSeconds` ×
+`controller.startupProbe.failureThreshold` is the time a start may take, 10 s
+× 180 = 30 minutes by default (`timeoutSeconds` 3); raise `failureThreshold`
+for a slower database, or set `controller.startupProbe.enabled=false` to drop
+the probe. Later starts only inspect the schema and answer in seconds.
+
 Set `certManager.enabled=true` when the cluster uses cert-manager to issue the
 controller/generator mTLS secrets. If the platform syncs those secrets from Key
 Vault CSI, leave `certManager.enabled=false` and create the Kubernetes Secrets
@@ -246,4 +267,21 @@ out of band.
 | `dataPlatform.azureMessagingAllowedNamespaces` | `""` | Exact comma-separated Event Hubs / Service Bus namespace FQDNs allowed to receive workload-identity bearer tokens (`auth_type: aad`). Empty disables AAD messaging auth. |
 | `networkPolicy.egress.enabled` | `false` | Restricts controller and generator egress to `dns`, `targets` (TCP 80/443 and UDP 443 by default), control-plane gRPC, and explicit `controllerExtraRules` / `generatorExtraRules` (must list PostgreSQL, Redis, telemetry, and any non-443 Kubernetes API endpoint before enabling). |
 | `http3.enabled`, `http3.preflight`, `http3.quic.*` | `false`, `report`, `0`/`false` | Enables HTTP/3 (`auto+h3` and exact `3`), controls pre-run QUIC handshake preflight (`off`, `report`, or `block`), and tunes `APEXLOAD_QUIC_*` window/packet limits (`0` keeps built-in defaults). |
+| `controller.startupProbe.enabled`, `.periodSeconds`, `.timeoutSeconds`, `.failureThreshold` | `true`, `10`, `3`, `180` | Startup probe on `/api/v1/system/health`; liveness and readiness wait for it. The default 30 minutes (period × threshold) covers a first start that builds the PostgreSQL baseline on a high-latency database, which a liveness kill would roll back. |
 | `tracing.enabled`, `tracing.endpoint`, `tracing.headersSecretName` | `false`, `""`, `""` | Enables opt-in OTLP trace export across controller and generators; collector auth headers are projected from `tracing.headersSecretName` (`tracing.headersSecretKey`, default `OTEL_EXPORTER_OTLP_HEADERS`) and never stored in values or the ConfigMap. |
+
+### Microsoft Entra sign-in
+
+Set `auth.entra.enabled` and provide the tenant ID, client ID, registered callback
+and sign-out return URLs, and the name of an existing Kubernetes Secret. Use
+`https://<dashboard-host>/api/v1/auth/callback` and
+`https://<dashboard-host>/?signed_out=1`. Populate the Secret with
+`APEXLOAD_ENTRA_CLIENT_SECRET` and a strong shared
+`APEXLOAD_AUTH_SESSION_SECRET`. For Graph with a client secret, also set
+`APEXLOAD_ENTRA_GRAPH_CLIENT_SECRET`.
+
+Set `auth.entra.adminGroupId` to seed the first administrator mapping. All HA
+replicas use the same Secret. Existing databases keep their configured provider
+until an explicit settings change. Follow the
+[authentication runbook](../../../docs/AUTH_RBAC_OPERATIONS_RUNBOOK.md) for
+migration and recovery.

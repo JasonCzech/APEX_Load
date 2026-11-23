@@ -246,3 +246,71 @@ func ScriptSourcedRedactionDroppedWarnings(groups []string) []string {
 	}
 	return out
 }
+
+// BuildForcedSupportBundleRedaction constructs a fail-closed RedactionConfig for
+// administrator support diagnostic bundles. Regardless of whether any script
+// leaves config.log.redact_run_evidence unset or false, it registers all
+// platform-managed secrets, derived protocol auth composite values, and every
+// script-sourced literal, imported, recorded-state, and protected-import-source
+// credential across scripts. Unlike live run execution, any nil script,
+// corrupted credential locator, malformed protected envelope, or matcher bound
+// overflow returns a non-nil error so the caller withholds diagnostics rather
+// than emitting partially scrubbed output.
+func BuildForcedSupportBundleRedaction(
+	base *RedactionConfig,
+	scripts []*dsl.Script,
+	resolver SecretResolver,
+	platformSecrets []string,
+) (*RedactionConfig, error) {
+	if base.publicationUnavailable() {
+		return nil, errors.New("support bundle redaction base configuration is unavailable")
+	}
+
+	platformManaged := append([]string(nil), platformSecrets...)
+	var scriptSourced []string
+
+	for index, script := range scripts {
+		if script == nil {
+			return nil, fmt.Errorf("support bundle redaction script[%d] is nil", index)
+		}
+		platformManaged = append(platformManaged, runtimeProtocolAuthCompositeValues(script, resolver)...)
+
+		runtimeValues, _, err := inspectImportedCredentialsWithOptions(script, false, false)
+		if err != nil {
+			return nil, fmt.Errorf("support bundle inspect script[%d] credentials: %w", index, err)
+		}
+		strictValues, _, err := inspectImportedCredentialsWithOptions(script, false, true)
+		if err != nil {
+			return nil, fmt.Errorf("support bundle verify script[%d] credential locators: %w", index, err)
+		}
+		protectedCollector := importedCredentialCollector{
+			resolved:       true,
+			strictLocators: true,
+			seen:           make(map[string]struct{}),
+		}
+		if err := protectedCollector.collectProtectedImportSourceCredentials(script); err != nil {
+			return nil, fmt.Errorf("support bundle inspect script[%d] protected import credentials: %w", index, err)
+		}
+
+		scriptSourced = append(scriptSourced, runtimeValues...)
+		scriptSourced = append(scriptSourced, strictValues...)
+		scriptSourced = append(scriptSourced, protectedCollector.values...)
+	}
+
+	mergedPlatform, mergedScript := mergedRuntimeSecretValuesByOrigin(base, platformManaged, scriptSourced, true)
+	cleanBase := cloneRedactionPolicy(base)
+	cleanBase.authoredEvidenceVisible = false
+	cleanBase.consoleShapesVisible = false
+
+	config, err := WithSecretValueRedactionChecked(cleanBase, mergedPlatform)
+	if err != nil {
+		return nil, fmt.Errorf("support bundle platform secret redaction: %w", err)
+	}
+	if len(mergedScript) > 0 {
+		config, err = WithScriptSourcedSecretValueRedaction(config, mergedScript)
+		if err != nil {
+			return nil, fmt.Errorf("support bundle script-sourced credential redaction: %w", err)
+		}
+	}
+	return config, nil
+}

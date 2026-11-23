@@ -304,6 +304,9 @@ func convertZip(zipData []byte, opts ConvertOptions, projectFile *string) (*Conv
 	if err != nil {
 		return nil, err
 	}
+	if archiveHasOnlyReplayLogs(files) {
+		return nil, fmt.Errorf("archive contains only replay log output (.txt/.log) and no script source files; import the script project archive (.usr + Action.c, .jmx, or .har) instead")
+	}
 
 	// Find and parse .usr file for project config
 	var projectConfig *ProjectConfig

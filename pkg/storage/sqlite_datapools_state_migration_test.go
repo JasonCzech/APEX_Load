@@ -1,97 +1,9 @@
 package storage
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
-	"time"
 )
-
-func TestDataPoolRowPagingStateMigratesPopulatedLegacyDatabase(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy-data-pool-paging.db")
-	legacy, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("open legacy database: %v", err)
-	}
-	for _, statement := range []string{
-		`CREATE TABLE shared_data_pools (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			description TEXT,
-			schema_json TEXT,
-			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL,
-			archived_at DATETIME
-		)`,
-		`CREATE TABLE shared_data_pool_rows (
-			id TEXT PRIMARY KEY,
-			pool_id TEXT NOT NULL,
-			data_json TEXT NOT NULL,
-			status TEXT,
-			version INTEGER DEFAULT 1,
-			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
-		)`,
-	} {
-		if _, err := legacy.Exec(statement); err != nil {
-			_ = legacy.Close()
-			t.Fatalf("create legacy schema: %v", err)
-		}
-	}
-	now := time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC)
-	for _, id := range []string{"legacy-populated", "legacy-empty"} {
-		if _, err := legacy.Exec(`INSERT INTO shared_data_pools
-			(id, name, description, schema_json, created_at, updated_at)
-			VALUES (?, ?, '', '{}', ?, ?)`, id, id, now, now); err != nil {
-			_ = legacy.Close()
-			t.Fatalf("insert legacy pool %q: %v", id, err)
-		}
-	}
-	for index := 0; index < 3; index++ {
-		if _, err := legacy.Exec(`INSERT INTO shared_data_pool_rows
-			(id, pool_id, data_json, status, version, created_at, updated_at)
-			VALUES (?, 'legacy-populated', ?, 'active', 1, ?, ?)`,
-			"legacy-row-"+string(rune('a'+index)),
-			`{"value":"legacy"}`,
-			now.Add(time.Duration(index)*time.Second),
-			now.Add(time.Duration(index)*time.Second),
-		); err != nil {
-			_ = legacy.Close()
-			t.Fatalf("insert legacy row %d: %v", index, err)
-		}
-	}
-	if err := legacy.Close(); err != nil {
-		t.Fatalf("close legacy database: %v", err)
-	}
-
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("migrate legacy database: %v", err)
-	}
-	assertDataPoolPagingState(t, store, "legacy-populated", "1", 3)
-	assertDataPoolPagingState(t, store, "legacy-empty", "0", 0)
-	var indexCount int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master
-		WHERE type = 'index' AND name = 'idx_shared_data_pool_rows_pool_created_id'`).Scan(&indexCount); err != nil {
-		t.Fatalf("inspect paging index: %v", err)
-	}
-	if indexCount != 1 {
-		t.Fatalf("paging index count = %d, want 1", indexCount)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("close migrated database: %v", err)
-	}
-
-	// Opening the database again must not reinterpret already-migrated state as
-	// legacy state or advance the revision without a row mutation.
-	reopened, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("reopen migrated database: %v", err)
-	}
-	defer reopened.Close()
-	assertDataPoolPagingState(t, reopened, "legacy-populated", "1", 3)
-	assertDataPoolPagingState(t, reopened, "legacy-empty", "0", 0)
-}
 
 func TestDataPoolRowPagingStateTracksEveryMutationPath(t *testing.T) {
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "data-pool-paging-mutations.db"))

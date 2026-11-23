@@ -128,7 +128,7 @@ func (s *SQLiteStore) SweepManagementPollRetention(ctx context.Context, before t
 		return 0, 0, err
 	}
 	query := `SELECT p.id,p.project_id,p.created_at FROM monitor_management_polls p
- WHERE p.state IN ('accepted','abandoned') AND p.created_at<?`
+ WHERE p.state IN ` + managementPollRetainableLiteralIn + ` AND p.created_at<?`
 	args := []any{before.UTC()}
 	if cursor.ID != "" {
 		query += ` AND (p.created_at,p.id)>(?,?)`
@@ -187,7 +187,7 @@ func (s *SQLiteStore) SweepManagementPollRetention(ctx context.Context, before t
 	}
 	for _, candidate := range candidates[:prefix] {
 		result, err := tx.ExecContext(ctx, `DELETE FROM monitor_management_polls WHERE id IN (
- SELECT p.id FROM monitor_management_polls p WHERE p.id=? AND p.project_id=? AND `+managementPollRetentionEligible+`)`, candidate.ID, candidate.ProjectID, before.UTC(), now)
+ SELECT p.id FROM monitor_management_polls p WHERE p.id=? AND p.project_id=? AND `+managementPollRetentionEligible+`)`, joinArgs([]any{candidate.ID, candidate.ProjectID, before.UTC(), now}, collectingRunStatusArgs)...)
 		if err != nil {
 			return scanned, 0, err
 		}
@@ -218,12 +218,14 @@ func (s *SQLiteStore) SweepManagementPollRetention(ctx context.Context, before t
 // Retain the newest fairness cursor only for configurations with live jobs.
 // Superseded cursors and obsolete revisions do not persist forever merely
 // because another configuration on that source is still collecting.
-const managementPollRetentionEligible = `p.created_at<? AND p.state IN ('accepted','abandoned')
+// managementPollRetentionEligible binds, in order: the cutoff, the job
+// expiry instant, then collectingRunStatusArgs.
+var managementPollRetentionEligible = `p.created_at<? AND p.state IN ` + managementPollRetainableLiteralIn + `
  AND NOT EXISTS(SELECT 1 FROM run_monitor_batches b WHERE b.management_poll_id=p.id)
  AND NOT EXISTS(SELECT 1 FROM monitor_collection_leases l WHERE l.project_id=p.project_id AND l.source_id=p.source_id AND l.poll_id=p.id AND l.state!='released')
  AND (NOT EXISTS(SELECT 1 FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id
      WHERE j.project_id=p.project_id AND j.source_id=p.source_id AND j.state='collecting'
-     AND j.expires_at>? AND t.status IN ('RUNNING','PAUSED')
+     AND j.expires_at>? AND t.status IN ` + collectingRunStatusIn + `
      AND j.management_config_key=p.collector_id || '/' || CAST(p.source_revision AS TEXT) || '/' || p.scope_hash || '/' || p.identity_hash)
    OR EXISTS(SELECT 1 FROM monitor_management_polls newer WHERE newer.project_id=p.project_id
      AND newer.source_id=p.source_id AND newer.collector_id=p.collector_id AND newer.source_revision=p.source_revision
@@ -241,7 +243,7 @@ func (s *SQLiteStore) PruneManagementPolls(project string, before time.Time, lim
 	if _, e = lockProjectForOwnedMutation(tx, project); e != nil {
 		return 0, e
 	}
-	r, e := tx.Exec(`DELETE FROM monitor_management_polls WHERE id IN (SELECT p.id FROM monitor_management_polls p WHERE p.project_id=? AND `+managementPollRetentionEligible+` ORDER BY p.created_at,p.id LIMIT ?)`, project, before.UTC(), time.Now().UTC(), limit)
+	r, e := tx.Exec(`DELETE FROM monitor_management_polls WHERE id IN (SELECT p.id FROM monitor_management_polls p WHERE p.project_id=? AND `+managementPollRetentionEligible+` ORDER BY p.created_at,p.id LIMIT ?)`, joinArgs([]any{project, before.UTC(), time.Now().UTC()}, collectingRunStatusArgs, []any{limit})...)
 	if e != nil {
 		return 0, e
 	}

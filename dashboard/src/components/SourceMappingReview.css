@@ -302,15 +302,6 @@
   overflow: visible;
 }
 
-.source-map-approve-button {
-  min-height: 0;
-  height: auto;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
 .source-map-panels {
   display: flex;
   flex: 1 1 auto;
@@ -388,29 +379,6 @@
 .source-map-dsl {
   padding: 12px;
   white-space: pre-wrap;
-}
-
-.source-map-code-line {
-  display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
-  gap: 10px;
-  padding: 0 12px;
-}
-
-.source-map-code-line.highlighted {
-  background: var(--accent-soft);
-  color: var(--text-primary);
-}
-
-.source-map-line-number {
-  color: var(--text-muted);
-  text-align: right;
-  user-select: none;
-}
-
-.source-map-code-line code {
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .source-map-empty {
@@ -491,6 +459,9 @@
 
 .linked-code-pane .cm-editor {
   flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   background: var(--bg-primary);
   height: 100%;
   min-height: 0;
@@ -499,7 +470,8 @@
 }
 
 .linked-code-pane .cm-editor.cm-focused {
-  outline: none;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .linked-code-pane .cm-scroller {
@@ -535,8 +507,11 @@
 .mapping-review-details fieldset { display: grid; gap: 10px; border: 0; padding: 12px 0; }
 .mapping-review-details textarea { min-height: 72px; }
 .source-map-origin-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 180px; overflow: auto; }
-.source-map-source-cell button { color: inherit; background: transparent; border: 0; text-align: left; cursor: pointer; font: inherit; }
+.source-map-source-cell button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: inherit; background: transparent; border: 0; border-radius: 4px; text-align: left; cursor: pointer; font: inherit; }
+.with-navigator .source-map-table .source-map-source-cell button { white-space: normal; overflow-wrap: anywhere; }
 .source-map-review button:focus-visible, .source-map-review summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.source-map-source-cell button:focus-visible { outline-offset: -2px; }
+.source-map-table tbody tr:has([data-mapping-select]:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .source-map-panel-header > div { flex-wrap: wrap; }
 .source-map-review-controls, .source-map-selected-details { flex-shrink: 0; font-size: 12px; }
 .source-map-review-controls select { font-size: 12px; padding: 5px 8px; min-height: 30px; }
@@ -588,7 +563,7 @@
   .source-map-panel { flex: none; height: 360px; }
   .source-map-status-help { margin-left: 0; }
 }
-.source-map-filter-summary { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--text-secondary); flex-wrap: wrap; justify-content: space-between; }
+
 .with-navigator .source-map-table tbody tr.source-map-virtual-spacer { padding: 0; border: 0; gap: 0; }
 .source-map-review .lr-mapping-navigation button:disabled { display: none; }
 .mapping-review-details-dialog .source-map-selected-details {
@@ -606,7 +581,7 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(15, 23, 42, 0.55);
+  background: var(--modal-backdrop);
 }
 
 .source-map-modal-dialog {

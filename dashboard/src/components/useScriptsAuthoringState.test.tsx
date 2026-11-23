@@ -19,8 +19,8 @@ type HarnessProps = {
   initialEditId?: string
 }
 
-function AuthoringStateHarness({ api, initialMode, initialImport, initialEditId, builderStep }: HarnessProps & { builderStep?: 'list' | 'create' | 'record' | 'draft' | null }) {
-  const model = useScriptsAuthoringState({ api: { ...api, ...pairedAuthoringTestApi(api.getScript) } as never, initialMode, initialImport, initialEditId, builderStep })
+function AuthoringStateHarness({ api, initialMode, initialImport, initialEditId, initialWorkspace, initialEditTab, builderStep }: HarnessProps & { initialWorkspace?: 'author' | 'debug'; initialEditTab?: string; builderStep?: 'list' | 'create' | 'record' | 'draft' | null }) {
+  const model = useScriptsAuthoringState({ api: { ...api, ...pairedAuthoringTestApi(api.getScript) } as never, initialMode, initialImport, initialEditId, initialWorkspace, initialEditTab, builderStep })
 
   return (
     <div>
@@ -29,6 +29,8 @@ function AuthoringStateHarness({ api, initialMode, initialImport, initialEditId,
       <span data-testid="import-launcher">{model.authoringState.importLauncher || 'none'}</span>
       <span data-testid="import-mode">{model.authoringState.importMode || 'none'}</span>
       <span data-testid="editing-id">{model.authoringState.editingId || 'none'}</span>
+      <span data-testid="editing-workspace">{model.authoringState.editingWorkspace || 'none'}</span>
+      <span data-testid="editing-tab">{model.authoringState.editingTab ?? 'none'}</span>
       <span data-testid="editing-creator">{model.authoringState.editingActivity?.creator?.actor_display_name || 'Unknown'}</span>
       <span data-testid="retained-name">{model.authoringState.editingRetainedDraft?.name || 'none'}</span>
       <span data-testid="retained-json">{model.authoringState.editingRetainedJsonText || 'none'}</span>
@@ -58,12 +60,16 @@ function AuthoringStateHarness({ api, initialMode, initialImport, initialEditId,
       <button data-testid="draft-edit-data-source-focused" onClick={() => model.handleDraftEdit({ name: 'Data Source Draft', protocol: 'http', config: {}, actions: [] } as never, { targetSection: 'parameter-data', targetDataSource: 'login_users' })}>draft-edit-data-source-focused</button>
       <button data-testid="draft-edit-with-return" onClick={() => model.handleDraftEdit({ name: 'Review Draft', protocol: 'http', config: {}, actions: [] } as never, undefined, { subView: 'import', label: 'Back to Converted Script', importLauncher: 'enterprise_archive' })}>draft-edit-with-return</button>
       <button data-testid="draft-edit-protocol-review" onClick={() => model.handleDraftEdit({ name: 'HAR Draft', protocol: 'http', config: {}, actions: [] } as never, undefined, { subView: 'protocol-import', label: 'Back to import review', importLauncher: 'traffic_har', importMode: 'auto_detect', retainedGuardIds: ['ProtocolAssetImport'] })}>draft-edit-protocol-review</button>
+      <button data-testid="draft-edit-bruno-review" onClick={() => model.handleDraftEdit({ name: 'Bruno Draft', protocol: 'http', config: {}, actions: [] } as never, undefined, { subView: 'bruno-import', label: 'Back to Bruno import', importLauncher: 'bruno', importMode: 'native_requests', retainedGuardIds: ['bruno-import'] })}>draft-edit-bruno-review</button>
       <button data-testid="return-draft-source" onClick={model.returnToDraftSource}>return-draft-source</button>
       <button data-testid="load-edit" onClick={() => void model.handleEdit('script-1')}>load-edit</button>
+      <button data-testid="imperative-edit-s2" onClick={() => void model.handleEdit('script-2', 'Opened from repair', undefined, undefined, undefined, 'debug', 'source')}>imperative-edit-s2</button>
       <button data-testid="save-script" onClick={() => model.handleSavedScript({ id: 'saved-script-1', name: 'Saved Draft', protocol: 'http', version: '1.0.0', created_at: '2026-05-17T00:00:00Z' })}>save-script</button>
       <button data-testid="save-script-with-notice" onClick={() => model.handleSavedScript({ id: 'saved-script-3', name: 'Saved Notice Draft', protocol: 'http', version: '1.0.0', created_at: '2026-05-17T00:00:00Z' }, 'Saved 2 scripts. Reviewing the first saved script.')}>save-script-with-notice</button>
       <button data-testid="save-script-retained-summary" onClick={() => model.handleSavedScript({ id: 'saved-retained', name: 'Saved summary', protocol: 'http', version: '1', created_at: '' }, null, { name: 'Retained late draft', version: '1', protocol: 'http', config: { base_url: '' }, actions: [] }, { retainedJsonText: '{"name":"Incomplete late draft",', retainedCreatedSecretNames: ['CREATED_BEFORE_ACK'] })}>save-script-retained-summary</button>
       <button data-testid="save-script-with-payload" onClick={() => model.handleSavedScript(savedAuthoringFixture({ name: 'Persisted Checkout' }, 'saved-script-2'))}>save-script-with-payload</button>
+      <button data-testid="save-current-script-in-place" onClick={() => model.handleSavedScript(savedAuthoringFixture({ name: 'Script One Updated' }, 'script-1'))}>save-current-script-in-place</button>
+      <button data-testid="reopen-current-script-in-place" onClick={() => model.handleSavedScript({ id: 'script-1', name: 'Script One Reopened', protocol: 'http', version: '1.0.0', created_at: '2026-05-17T00:00:00Z' })}>reopen-current-script-in-place</button>
       <button data-testid="open-sample" onClick={model.createOptionActions.openSampleImport}>open-sample</button>
       <button data-testid="open-java-import" onClick={model.createOptionActions.openJavaHttpImport}>open-java-import</button>
       <button data-testid="open-salesforce" onClick={model.createOptionActions.openSalesforceImport}>open-salesforce</button>
@@ -579,6 +585,127 @@ describe('useScriptsAuthoringState', () => {
     expect(readTestId('editing-id')).toBe('none')
     expect(readTestId('editing-name')).toBe('none')
     expect(readTestId('authoring-notice')).toBe('network down')
+  })
+
+  it('preserves RECORDING_STUDIO_RETURN_TARGET metadata across draft save and edit until returning or opening library', async () => {
+    const { RECORDING_STUDIO_RETURN_TARGET } = await import('./useScriptsAuthoringState')
+    expect(RECORDING_STUDIO_RETURN_TARGET).toEqual({
+      subView: 'recorder',
+      label: 'Back to recording review',
+      description: 'Return to the recording review without losing captured items, secrets, or verification.',
+      retainedGuardIds: ['RecordingStudio', 'BrowserRecorderControlPanel', 'DeviceCapturePanel', 'recording-profiles'],
+    })
+  })
+
+  it('preserves an imperative handleEdit transition across echoed initialEditId updates without duplicate fetches', async () => {
+    const script2 = deferred<{ script: { id: string; name: string; protocol: string } }>()
+    const api = {
+      getScript: vi.fn((id: string) => {
+        if (id === 'script-1') {
+          return Promise.resolve({ script: { id: 'script-1', name: 'Script One', protocol: 'http' } })
+        }
+        return script2.promise
+      }),
+    }
+
+    await act(async () => {
+      root.render(<AuthoringStateHarness api={api} initialMode="edit" initialEditId="script-1" />)
+    })
+    await flushPromises()
+    expect(readTestId('editing-name')).toBe('Script One')
+
+    await click('imperative-edit-s2')
+    expect(api.getScript).toHaveBeenCalledTimes(2)
+    expect(api.getScript).toHaveBeenLastCalledWith('script-2')
+    expect(readTestId('editing-id')).toBe('script-2')
+    expect(readTestId('authoring-notice')).toBe('Opened from repair')
+    expect(readTestId('editing-workspace')).toBe('debug')
+    expect(readTestId('editing-tab')).toBe('source')
+
+    // Simulate App echoing initialEditId="script-2" back while the imperative fetch is still in flight.
+    await act(async () => {
+      root.render(
+        <AuthoringStateHarness
+          api={api}
+          initialMode="edit"
+          initialEditId="script-2"
+          initialWorkspace="debug"
+          initialEditTab="source"
+        />,
+      )
+    })
+    await flushPromises()
+
+    expect(api.getScript).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      script2.resolve({ script: { id: 'script-2', name: 'Script Two', protocol: 'http' } })
+    })
+    await flushPromises()
+
+    expect(readTestId('editing-name')).toBe('Script Two')
+    expect(readTestId('authoring-notice')).toBe('Opened from repair')
+    expect(readTestId('editing-workspace')).toBe('debug')
+    expect(readTestId('editing-tab')).toBe('source')
+  })
+
+  it('preserves editingWorkspace and editingTab when saving or reopening the same script in Debug', async () => {
+    const api = {
+      getScript: vi.fn().mockResolvedValue({ script: { id: 'script-1', name: 'Script One', protocol: 'http' } }),
+    }
+
+    await act(async () => {
+      root.render(
+        <AuthoringStateHarness
+          api={api}
+          initialMode="edit"
+          initialEditId="script-1"
+          initialWorkspace="debug"
+          initialEditTab="runtime-settings"
+        />,
+      )
+    })
+    await flushPromises()
+    expect(readTestId('editing-workspace')).toBe('debug')
+    expect(readTestId('editing-tab')).toBe('runtime-settings')
+
+    // In-place save (e.g. Save or Guided Repair from Debug) must keep workspace=debug and tab=runtime-settings.
+    await click('save-current-script-in-place')
+    expect(readTestId('editing-name')).toBe('Script One Updated')
+    expect(readTestId('editing-workspace')).toBe('debug')
+    expect(readTestId('editing-tab')).toBe('runtime-settings')
+
+    // Save response without embedded script falls back to reopenSavedScript and still keeps workspace=debug and tab=runtime-settings.
+    await click('reopen-current-script-in-place')
+    await flushPromises()
+    expect(readTestId('editing-name')).toBe('Script One')
+    expect(readTestId('editing-workspace')).toBe('debug')
+    expect(readTestId('editing-tab')).toBe('runtime-settings')
+  })
+
+  it('preserves bruno-import draftReturnTarget across saving the reviewed draft into edit mode', async () => {
+    const api = {
+      getScript: vi.fn().mockResolvedValue({ script: { id: 'saved-script-1', name: 'Saved Bruno', protocol: 'http' } }),
+    }
+    await act(async () => {
+      root.render(<AuthoringStateHarness api={api} />)
+    })
+    await click('draft-edit-bruno-review')
+    expect(readTestId('subview')).toBe('create')
+    expect(readTestId('draft-return-label')).toBe('Back to Bruno import')
+    expect(readTestId('draft-return-subview')).toBe('bruno-import')
+
+    await click('save-script')
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(readTestId('subview')).toBe('edit')
+    expect(readTestId('editing-id')).toBe('saved-script-1')
+    expect(readTestId('draft-return-label')).toBe('Back to Bruno import')
+    expect(readTestId('draft-return-subview')).toBe('bruno-import')
+
+    await click('return-draft-source')
+    expect(readTestId('subview')).toBe('bruno-import')
+    expect(readTestId('import-launcher')).toBe('bruno')
   })
 
   async function click(testId: string) {

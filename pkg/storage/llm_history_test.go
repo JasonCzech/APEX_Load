@@ -66,7 +66,7 @@ func assertLLMHistoryAndProjectSettings(t *testing.T, store *SQLiteStore, now ti
 	}
 }
 
-func TestLLMHistorySQLiteMigrationRestartAndRoundtrip(t *testing.T) {
+func TestLLMHistorySQLiteRestartAndRoundtrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "llm_history.db")
 	store, err := NewSQLiteStore(path)
 	if err != nil {
@@ -77,12 +77,6 @@ func TestLLMHistorySQLiteMigrationRestartAndRoundtrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = store.SaveHistory("run", now.Add(-time.Second), map[string]any{"timestamp": now.Add(-time.Second)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.db.Exec("ALTER TABLE test_interval_summaries DROP COLUMN llm_json"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, currentSchemaRelease().Version); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.Close(); err != nil {

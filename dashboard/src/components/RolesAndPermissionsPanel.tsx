@@ -21,6 +21,8 @@ import {
   formatRoleScope,
 } from './settingsPageFormatters'
 import { destinationTitle } from './settingsNavigation'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
 import RolePermissionsSimulator from './RolePermissionsSimulator'
 
 export interface RolesAndPermissionsPanelProps {
@@ -212,21 +214,18 @@ export default function RolesAndPermissionsPanel({
             </table>
           </div>
         ) : policyLoading ? (
-          <p className="setting-desc" role="status">Loading RBAC policy matrix…</p>
+          <LoadingState inline what="RBAC policy matrix" />
         ) : policyError ? (
-          <div className="settings-inline-note" role="alert">
-            <span>{policyError}</span>
+          <div className="settings-inline-actions" role="alert">
+            <span className="settings-error-inline">{policyError}</span>
             {onRetryPolicy && (
-              <>
-                {' '}
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onRetryPolicy}>
-                  Retry policy matrix
-                </button>
-              </>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={onRetryPolicy}>
+                Retry policy matrix
+              </button>
             )}
           </div>
         ) : (
-          <p className="setting-desc">No RBAC policy resources available.</p>
+          <EmptyState compact title="No RBAC policy resources available." />
         )}
       </div>
 
@@ -312,7 +311,7 @@ export default function RolesAndPermissionsPanel({
                           {operation.allowed ? 'Allowed' : 'Denied'}
                         </span>
                       </td>
-                      <td>{formatGrantSource(operation.grant_source)}</td>
+                      <td>{formatGrantSource(operation.grant_source)}{operation.grant_source_details?.length ? <p>{operation.grant_source_details.join(' · ')}</p> : null}</td>
                     </tr>
                   )),
                 )}
