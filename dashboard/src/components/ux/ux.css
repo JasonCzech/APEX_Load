@@ -354,3 +354,15 @@
   background: var(--changed-surface);
   color: var(--warning-text);
 }
+
+.scenario-label-with-help {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scenario-data-table-help {
+  margin-bottom: 4px;
+  font-size: 12px;
+}

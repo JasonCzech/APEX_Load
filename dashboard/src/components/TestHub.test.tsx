@@ -9,6 +9,7 @@ import { TopbarActiveContributionContext } from '../hooks/TopbarContributionProv
 import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import { ApplicationContext, type ApplicationContextValue } from '../hooks/applicationContext'
 import { type LoadModelTemplate, type StoredScript, type StoredScenario } from '../types'
 import TestHub from './TestHub'
 import { runtimePanelButton, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
@@ -1093,7 +1094,7 @@ describe('TestHub', () => {
       vi.useRealTimers()
     }
     expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('Draft · Unsaved changes')
-    expect(JSON.parse(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1') || '{}').projectDraft).toEqual({ id: 'scenario-draft-1', revision: 1 })
+    expect(JSON.parse(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1.draft%3Ascenario-draft-1') || '{}').projectDraft).toEqual({ id: 'scenario-draft-1', revision: 1 })
 
     // A reload offers the unsaved work back; resumed, it still continues the draft.
     await act(async () => root.unmount())
@@ -1177,10 +1178,10 @@ describe('TestHub', () => {
     } finally {
       vi.useRealTimers()
     }
-    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1')).toContain('Explicit draft with later edits')
+    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1.draft%3Ascenario-draft-1')).toContain('Explicit draft with later edits')
     await clickButton('Start over')
     await flushPromises()
-    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1')).toBeNull()
+    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1.draft%3Ascenario-draft-1')).toBeNull()
     expect(apiMock.deleteScenarioDraft).not.toHaveBeenCalled()
   })
 
@@ -1840,7 +1841,8 @@ describe('TestHub', () => {
     const searchInput = document.body.querySelector('.scenario-existing-script-library input[type="search"]') as HTMLInputElement | null
     expect(searchInput).toBeTruthy()
     expect(document.activeElement).toBe(searchInput)
-    expect(document.body.textContent).toContain('Choosing for Group 1')
+    expect(document.body.textContent).toContain('Select a script for Group 1.')
+    expect(document.body.textContent).not.toContain('Choosing for Group 1')
     expect(document.body.textContent).toContain('grpc')
     // Usage and history sit behind the row's info badge.
     expect(document.body.textContent).not.toContain('Payments Peak')
@@ -5655,7 +5657,7 @@ describe('TestHub', () => {
     await chooseLibraryScriptForGroup()
     await selectManualShapeByName('Closed VUser')
     await clickModelFamily('Traffic Profile')
-    if (source === 'csv_driven') await clickButton('Exact CSV schedule')
+    await clickButton(source === 'csv_driven' ? 'Exact CSV schedule' : 'Production data')
     expect(container.querySelector('.scenario-builder-preview')).toBeNull()
     expect(wizardStepComplete('Model')).toBe(false)
     expect(wizardStepComplete('Run settings')).toBe(false)
@@ -7488,6 +7490,807 @@ describe('TestHub', () => {
     await clickWizardStep('Review')
     await flushPromises()
     assertStepHeadingsValid()
+  })
+
+  it('provides a collapsible ScenarioRightRail with Contextual help and Configured jump links persisted in localStorage', async () => {
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+    await flushPromises()
+    await chooseLibraryScriptForGroup()
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Rail test'))
+    await selectManualShapeByName('Closed VUser')
+
+    const rail = container.querySelector('[data-testid="scenario-right-rail"]')!
+    expect(rail).not.toBeNull()
+    const tabs = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    expect(tabs.map(tab => tab.textContent)).toEqual(['Preview', 'Contextual help', expect.stringMatching(/^Configured/)])
+
+    await act(async () => tabs[1].click())
+    expect(window.localStorage.getItem('apexload.scenarioBuilder.railTab')).toBe('help')
+    expect(rail.querySelector<HTMLAnchorElement>('.scenario-rail-doc-link')?.getAttribute('href')).toContain('article=scenarios')
+
+    await act(async () => tabs[2].click())
+    const jumpData = Array.from(rail.querySelectorAll<HTMLButtonElement>('.scenario-rail-jump')).find(btn => btn.textContent === 'Open Data')!
+    await act(async () => jumpData.click())
+    expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+
+    const collapse = rail.querySelector<HTMLButtonElement>('button[aria-controls]')!
+    await act(async () => collapse.click())
+    expect(window.localStorage.getItem('apexload.scenarioBuilder.railOpen')).toBe('false')
+    expect(container.querySelector('.settings-right-rail-restore')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('keeps the active workload model and preview when merely browsing Traffic Profile on Step 2', async () => {
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+    await flushPromises()
+    await chooseLibraryScriptForGroup()
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Browse model test'))
+    await selectManualShapeByName('Closed VUser')
+
+    await clickWizardStep('Model & shape')
+    await clickModelFamily('Traffic Profile')
+    expect(container.querySelector('.scenario-builder-preview .scenario-model-preview-panel')).not.toBeNull()
+    expect(container.textContent).toContain('Still using Closed VUser.')
+    const nextButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Next')!
+    expect(nextButton.disabled).toBe(false)
+    expect(container.querySelector('#scenario-next-reason')?.textContent).toBe('')
+  })
+
+  it('explains Next blockers on Start and Run settings steps via nextStepBlockedReason', async () => {
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+    await flushPromises()
+
+    const reason = () => container.querySelector('#scenario-next-reason')?.textContent ?? ''
+    const next = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Next')!
+    expect(next().disabled).toBe(true)
+    expect(next().getAttribute('aria-describedby')).toBe('scenario-next-reason')
+    expect(reason()).toBe('Choose a script for every group to continue.')
+
+    await chooseLibraryScriptForGroup()
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, ''))
+    expect(next().disabled).toBe(true)
+    expect(reason()).toBe('Enter a scenario name above to continue.')
+
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Run blocker test'))
+    await clickWizardStep('Model & shape')
+    await clickModelFamily('Goal-Driven')
+    await act(async () => next().click())
+    await flushPromises()
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    expect(next().disabled).toBe(true)
+    expect(reason()).toBe('Set a positive Average response time (ART) for every group to continue.')
+  })
+
+  it('mirrors name, duplicate warning, release selector, blockers, honest hint, and Save draft on Review', async () => {
+    const existing = scenarioFixture('existing-1', 'Taken Name')
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [existing], count: 1 })
+    const appValue: ApplicationContextValue = {
+      applications: [{ id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' }],
+      applicationsLoading: false,
+      applicationsError: '',
+      releases: [{ id: 'rel-1', application_id: 'app-1', name: 'Sprint 24', created_at: '', updated_at: '' }],
+      releasesLoading: false,
+      releasesError: '',
+      activeApplication: { id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' },
+      activeRelease: null,
+      setActiveApplication: vi.fn(),
+      setActiveRelease: vi.fn(),
+      removeApplication: vi.fn(),
+      removeRelease: vi.fn(),
+      refreshApplications: vi.fn().mockResolvedValue(undefined),
+      refreshReleases: vi.fn().mockResolvedValue(undefined),
+      createAndSelectApplication: vi.fn(),
+      createAndSelectRelease: vi.fn(),
+    }
+    await act(async () => root.render(
+      <ApplicationContext.Provider value={appValue}>
+        <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" onCreateTestFromScenario={vi.fn()} />
+      </ApplicationContext.Provider>,
+    ))
+    await flushPromises()
+    await chooseLibraryScriptForGroup()
+    await selectManualShapeByName('Closed VUser')
+    await clickWizardStep('Review')
+    await flushPromises()
+
+    const nameInput = container.querySelector<HTMLInputElement>('#scenario-review-name')!
+    expect(nameInput).not.toBeNull()
+    expect(container.querySelector('label[for="scenario-review-name"]')).not.toBeNull()
+    expect(container.textContent).toContain('Validate load model is optional before saving')
+
+    await act(async () => setInputValue(nameInput, ''))
+    const blockers = container.querySelector('#scenario-review-blockers')
+    expect(blockers?.textContent).toContain('Enter a Scenario name.')
+    const launchBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Save and configure run')!
+    expect(launchBtn.disabled).toBe(true)
+    expect(launchBtn.getAttribute('aria-describedby')).toBe('scenario-review-blockers')
+
+    await act(async () => setInputValue(nameInput, 'Taken Name'))
+    expect(container.textContent).toContain('Another scenario here is already named Taken Name')
+    expect(nameInput.getAttribute('aria-invalid')).not.toBe('true')
+    const releaseSelect = container.querySelector<HTMLSelectElement>('.scenario-review-release select')!
+    expect(releaseSelect).not.toBeNull()
+    await act(async () => setSelectValue(releaseSelect, 'rel-1'))
+    expect(releaseSelect.value).toBe('rel-1')
+
+    const draftBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Save draft')!
+    expect(draftBtn.disabled).toBe(false)
+    await act(async () => draftBtn.click())
+    await flushPromises()
+    expect(apiMock.createScenarioDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps Fixed VUsers -> Traffic Profile clean of sourcePending and aligns Next/reason across Step 2 and Step 4', async () => {
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+    await flushPromises()
+    await chooseLibraryScriptForGroup()
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Symmetric blocker'))
+
+    await clickWizardStep('Model & shape')
+    await clickModelFamily('Fixed VUsers')
+    await clickModelFamily('Traffic Profile')
+    const reason = () => container.querySelector('#scenario-next-reason')?.textContent ?? ''
+    const next = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Next')!
+    expect(container.textContent).not.toContain('Previous settings are retained until you apply a replacement.')
+    expect(next().disabled).toBe(true)
+    expect(reason()).toContain('Apply a')
+
+    await clickModelFamily('Fixed VUsers')
+    await clickModelFamily('Goal-Driven')
+    await clickModelFamily('Traffic Profile')
+    expect(container.textContent).not.toContain('Previous settings are retained until you apply a replacement.')
+    expect(reason()).toContain('Apply a')
+
+    await clickModelFamily('Fixed VUsers')
+    await clickWizardStep('Data')
+    await flushPromises()
+    await clickButton('Add data binding')
+    expect(next().disabled).toBe(true)
+    expect(reason()).toContain('Binding 1:')
+  })
+
+  it('discards the checkpoint owning the recovery banner and preserves draft:<id> target across resume and saveProjectDraft', async () => {
+    const newKey = 'apexload.scenario.authoring.v1.project-1'
+    const scenarioKey = 'apexload.scenario.authoring.v1.project-1.scenario%3Ascn-1'
+    window.localStorage.setItem(newKey, JSON.stringify({
+      version: 3, projectId: 'project-1', savedAt: '2026-09-12T12:00:00Z', editingId: null, editingUpdatedAt: '',
+      form: { name: 'Kept new draft', duration: '5m', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'G1', script_id: 'script-1', stages: [], vusers: 1, ramp_up: '', ramp_down: '', initialization: 'at_runtime' }] },
+      source: 'shape', startChoice: 'shape', shapeId: '', templateId: '', cloneId: '', step: 'scripts', visited: 0,
+    }))
+    window.localStorage.setItem(scenarioKey, JSON.stringify({
+      version: 3, projectId: 'project-1', savedAt: '2026-09-12T13:00:00Z', editingId: 'scn-1', editingUpdatedAt: '',
+      form: { name: 'Stale scenario banner', duration: '5m', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'G1', script_id: 'script-1', stages: [], vusers: 1, ramp_up: '', ramp_down: '', initialization: 'at_runtime' }] },
+      source: 'shape', startChoice: 'shape', shapeId: '', templateId: '', cloneId: '', step: 'scripts', visited: 0,
+    }))
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+    await flushPromises()
+    expect(container.querySelector('.scenario-draft-recovery')?.textContent).toContain('Stale scenario banner')
+
+    // Discarding deletes scenario:scn-1 (banner owner), NOT 'new', and surfaces Kept new draft.
+    const discardBtn = container.querySelector<HTMLButtonElement>('.scenario-draft-recovery button.btn-ghost')!
+    await act(async () => discardBtn.click())
+    expect(window.localStorage.getItem(scenarioKey)).toBeNull()
+    expect(window.localStorage.getItem(newKey)).toContain('Kept new draft')
+    expect(container.querySelector('.scenario-draft-recovery')?.textContent).toContain('Kept new draft')
+
+    // Remount fresh to load 'draft:pd-9' into authoringDraft; resuming keeps 'draft:pd-9' target (never clobbering 'new').
+    window.localStorage.setItem('apexload.scenario.authoring.v1.project-1.draft%3Apd-9', JSON.stringify({
+      version: 3, projectId: 'project-1', savedAt: '2026-09-12T14:00:00Z', editingId: null, editingUpdatedAt: '',
+      projectDraft: { id: 'pd-9', revision: 2 },
+      form: { name: 'Resumed project draft', duration: '5m', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'G1', script_id: 'script-1', stages: [], vusers: 1, ramp_up: '', ramp_down: '', initialization: 'at_runtime' }] },
+      source: 'shape', startChoice: '', shapeId: '', templateId: '', cloneId: '', step: 'scripts', visited: 0,
+    }))
+    await act(async () => {
+      root.unmount()
+      root = createRoot(container)
+      root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />)
+    })
+    await flushPromises()
+    const resumeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-draft-recovery button')).find(btn => btn.textContent === 'Resume draft')!
+    await act(async () => resumeBtn.click())
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Updated draft edit'))
+      await act(async () => { vi.advanceTimersByTime(2000) })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(window.localStorage.getItem(newKey)).toContain('Kept new draft')
+    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1.draft%3Apd-9')).toContain('Updated draft edit')
+    expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('Draft · Unsaved changes')
+  })
+
+  it('tracks release changes, unsaved monitor note, scenario-scoped autosave, and InfoPopovers cleanly', async () => {
+    const stored: StoredScenario = {
+      id: 'edit-1',
+      name: 'Editable scenario',
+      duration: '5m',
+      scripts: [{ order: 0, script_id: 'script-1', vusers: 5 }],
+      library_assignment: { application: { id: 'app-1', name: 'Storefront' }, releases: [{ id: 'rel-1', name: 'Sprint 24' }], revision: 1 },
+      created_at: '',
+      updated_at: '2026-05-12T00:00:00Z',
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring({ ...stored }, 'a') as never)
+    const appValue: ApplicationContextValue = {
+      applications: [{ id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' }],
+      applicationsLoading: false,
+      applicationsError: '',
+      releases: [
+        { id: 'rel-1', application_id: 'app-1', name: 'Sprint 24', created_at: '', updated_at: '' },
+        { id: 'rel-2', application_id: 'app-1', name: 'Sprint 25', created_at: '', updated_at: '' },
+      ],
+      releasesLoading: false,
+      releasesError: '',
+      activeApplication: { id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' },
+      activeRelease: null,
+      setActiveApplication: vi.fn(),
+      setActiveRelease: vi.fn(),
+      removeApplication: vi.fn(),
+      removeRelease: vi.fn(),
+      refreshApplications: vi.fn().mockResolvedValue(undefined),
+      refreshReleases: vi.fn().mockResolvedValue(undefined),
+      createAndSelectApplication: vi.fn(),
+      createAndSelectRelease: vi.fn(),
+    }
+
+    // Seed an unrelated browser draft on 'new' first.
+    window.localStorage.setItem('apexload.scenario.authoring.v1.project-1', JSON.stringify({
+      version: 3, projectId: 'project-1', savedAt: '2026-09-12T12:00:00Z', editingId: null, editingUpdatedAt: '',
+      form: { name: 'Unrelated new draft', duration: '5m', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: '', script_id: '', stages: [], vusers: 1, ramp_up: '', ramp_down: '', initialization: 'at_runtime' }] },
+      source: 'shape', startChoice: 'shape', shapeId: '', templateId: '', cloneId: '', step: 'scripts', visited: 0,
+    }))
+
+    await act(async () => root.render(
+      <ApplicationContext.Provider value={appValue}>
+        <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />
+      </ApplicationContext.Provider>,
+    ))
+    await flushPromises()
+    await clickWizardStep('Data')
+    expect(container.textContent).toContain('Run-bound monitor selections are saved directly against saved scenarios')
+
+    // InfoPopovers on Start (Initialization & Role) are accessible and outside <label>.
+    await clickWizardStep('Start')
+    expect(container.querySelector('label button')).toBeNull()
+    const initHelp = container.querySelector<HTMLButtonElement>('button[aria-label="About initialization"]')!
+    expect(initHelp).not.toBeNull()
+    await act(async () => initHelp.click())
+    expect(document.getElementById(initHelp.getAttribute('aria-controls') || '')?.textContent).toContain('Init/teardown per VUser')
+
+    // Open saved scenario 'edit-1': Release changes mark dirty, and scenario:<id> autosaves alongside 'new'.
+    await clickButton('Cancel')
+    await flushPromises()
+    await clickButton('Edit')
+    await flushPromises()
+    expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('Editing · Saved')
+
+    const releaseSelect = container.querySelector<HTMLSelectElement>('.scenario-core-grid select')!
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => setSelectValue(releaseSelect, 'rel-2'))
+      expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('Editing · Unsaved changes')
+      await act(async () => { vi.advanceTimersByTime(2000) })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1.scenario%3Aedit-1')).toContain('Editable scenario')
+    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1')).toContain('Unrelated new draft')
+  })
+
+  it('reports per-group runtime overrides on the Configured rail tab and preserves other-target banners across Start over', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const withGroupOverrides: StoredScenario = {
+      id: 'grp-override-1',
+      name: 'Group override scenario',
+      duration: '5m',
+      scripts: [{
+        order: 0,
+        script_id: 'script-1',
+        vusers: 5,
+        runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 }, override_fields: ['pacing'] },
+      }],
+      created_at: '',
+      updated_at: '2026-05-12T00:00:00Z',
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [withGroupOverrides], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring({ ...withGroupOverrides }, 'a') as never)
+    window.localStorage.setItem('apexload.scenario.authoring.v1.project-1.scenario%3Aother', JSON.stringify({
+      version: 3, projectId: 'project-1', savedAt: '2026-09-12T10:00:00Z', editingId: 'other', editingUpdatedAt: '',
+      form: { name: 'Other scenario draft', duration: '5m', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'G1', script_id: 'script-1', stages: [], vusers: 1, ramp_up: '', ramp_down: '', initialization: 'at_runtime' }] },
+      source: 'shape', startChoice: 'shape', shapeId: '', templateId: '', cloneId: '', step: 'scripts', visited: 0,
+    }))
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+    await flushPromises()
+    expect(container.querySelector('.scenario-draft-recovery')?.textContent).toContain('Other scenario draft')
+
+    // Edit 'new' and Start over: 'scenario:other' recovery banner remains immediately visible.
+    await chooseLibraryScriptForGroup()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Temp new draft'))
+      await act(async () => { vi.advanceTimersByTime(2000) })
+    } finally {
+      vi.useRealTimers()
+    }
+    await clickButton('Start over')
+    await flushPromises()
+    expect(container.querySelector('.scenario-draft-recovery')?.textContent).toContain('Other scenario draft')
+
+    // Group-only runtime overrides mark Configured -> Runtime overrides as Set / Group overrides applied.
+    await clickButton('Cancel')
+    await flushPromises()
+    await clickButton('Edit')
+    await flushPromises()
+    const rail = container.querySelector('.scenario-right-rail')!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Configured'))!
+    await act(async () => configuredTab.click())
+    expect(rail.textContent).toContain('Group overrides applied')
+  })
+
+  it('clears Traffic Profile start choice when switching to Goal-Driven without applying a source', async () => {
+    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />) })
+    await flushPromises()
+    await chooseLibraryScriptForGroup('Checkout Flow')
+    await clickWizardStep('Model & shape')
+
+    const next = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Next')!
+    for (const sourceButton of ['Production data', 'Exact CSV schedule']) {
+      await clickModelFamily('Traffic Profile')
+      await clickButton(sourceButton)
+      await clickModelFamily('Goal-Driven')
+      expect(container.querySelector('.scenario-source-pending')).toBeNull()
+      expect(next().disabled).toBe(false)
+      await clickWizardStep('Start')
+      await clickWizardStep('Model & shape')
+    }
+
+    await clickModelFamily('Traffic Profile')
+    await clickButton('Production data')
+    await clickModelFamily('Goal-Driven')
+    await act(async () => { next().click() })
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    expect(container.textContent).toContain('Goal-Driven scenario setup')
+  })
+
+  it('rejects Save draft on Review when SLA or monitor editors have validation errors', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        ...scenarioFixture('scenario-monitor-rule', 'Monitor Draft Source'),
+        scenario_mode: 'goal_oriented',
+        goal_config: {
+          target_average_tps: 25,
+          min_vusers: 1,
+          max_vusers: 10,
+          monitor_rules: [{ source_id: 'src-1', metric: 'cpu', unit: '%', statistic: 'avg', comparator: 'lte', threshold: 80, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0 }],
+        },
+        script_count: 1,
+        scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }],
+      }],
+      count: 1,
+    })
+    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />) })
+    await flushPromises()
+    await clickButton('Copy existing scenario')
+    await clickButton('Copy scenario')
+    await flushPromises()
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Draft Guard Check'))
+
+    // Case 1: Invalid SLA draft blocks Save draft and opens Run settings -> Advanced.
+    await clickWizardStep('Run settings')
+    await clickRunSettingsTab('Advanced')
+    const defaultSlaInput = container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!
+    await act(async () => setInputValue(defaultSlaInput, '-5'))
+    await clickWizardStep('Review')
+    await clickButton('Save draft')
+    expect(apiMock.createScenarioDraft).not.toHaveBeenCalled()
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    expect(container.querySelector('input[aria-label="Default transaction SLA in seconds"]')).toBeTruthy()
+    expect(container.textContent).toContain('Default transaction response-time SLA must be a finite duration greater than 0 seconds.')
+
+    // Fix SLA draft so Save draft can now check monitorEditorError.
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!, '1'))
+
+    // Case 2: Invalid monitor criterion dimensions blocks Save draft and opens Data step.
+    await clickWizardStep('Data')
+    const dimInput = container.querySelector<HTMLInputElement>('input[aria-label="Criterion 1 entity dimensions"]')!
+    await act(async () => setInputValue(dimInput, '{bad-json'))
+    await clickWizardStep('Review')
+    await clickButton('Save draft')
+    expect(apiMock.createScenarioDraft).not.toHaveBeenCalled()
+    expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+    expect(container.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
+  })
+
+  it('disables guard Save changes for unapplied traffic source and preserves ScenarioMonitorBindings across Data <-> Review', async () => {
+    function GuardTrigger({ onProceed }: { onProceed: () => void }) {
+      const runner = useNavigationGuardRunner()
+      return <button type="button" onClick={() => runner.runGuarded(onProceed)}>Leave builder via guard</button>
+    }
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
+      if (url.includes('/monitor-sources')) return Response.json([{ id: 'src-linux', name: 'Linux host', pack: 'linux-hosts', enabled: true, revision: 1 }])
+      if (url.includes('/monitor-bindings')) return Response.json({ revision: 2, sources: [] })
+      return Response.json({})
+    })
+    try {
+      apiMock.listScenarios.mockResolvedValue({
+        scenarios: [{
+          ...scenarioFixture('scenario-mon-1', 'Monitor Editable Scenario'),
+          script_count: 1,
+          scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }],
+        }],
+        count: 1,
+      })
+      apiMock.getTrafficProfileSources.mockResolvedValue({
+        sources: [{ kind: 'prometheus', enabled: true, configured: true, name: 'Prometheus' }],
+      })
+
+      await act(async () => {
+        root.render(
+          <NavigationGuardProvider>
+            <GuardTrigger onProceed={vi.fn()} />
+            <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />
+          </NavigationGuardProvider>,
+        )
+      })
+      await flushPromises()
+      await chooseLibraryScriptForGroup('Checkout Flow')
+      await clickWizardStep('Model & shape')
+      await clickModelFamily('Traffic Profile')
+      await clickButton('Production data')
+      await clickButton('Prometheus')
+      const promql = container.querySelector<HTMLTextAreaElement>('textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(promql, 'rate(http_requests_total[5m])')
+        promql.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+
+      await clickButton('Leave builder via guard')
+      let dialog = document.body.querySelector('[role="dialog"]')!
+      expect(dialog).toBeTruthy()
+      expect(dialog.textContent).not.toContain('Save changes')
+      expect(dialog.textContent).toContain('workload source changes have not been applied')
+      await act(async () => { Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Keep editing')?.click() })
+
+      // Now edit a saved scenario, toggle a monitor binding on Step 4, visit Review, return to Data, and verify selection & guard canSave=false.
+      await act(async () => {
+        root.render(
+          <NavigationGuardProvider>
+            <GuardTrigger onProceed={vi.fn()} />
+            <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-1" initialScenarioStep="data" />
+          </NavigationGuardProvider>,
+        )
+      })
+      await flushPromises()
+      const checkbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('fieldset[aria-label="Scenario monitor bindings"] input[type="checkbox"]')).find(input => input.parentElement?.textContent?.includes('Linux host'))
+      expect(checkbox()?.checked).toBe(false)
+      await act(async () => { checkbox()?.click() })
+      expect(checkbox()?.checked).toBe(true)
+
+      await clickWizardStep('Review')
+      await clickWizardStep('Data')
+      expect(checkbox()?.checked).toBe(true)
+
+      await clickButton('Leave builder via guard')
+      dialog = document.body.querySelector('[role="dialog"]')!
+      expect(dialog).toBeTruthy()
+      expect(dialog.textContent).not.toContain('Save changes')
+      expect(dialog.textContent).toContain('Monitor bindings')
+      await act(async () => { Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')?.click() })
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('retains customized Closed VUser shape and settings across browsing Traffic Profile and returning', async () => {
+    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />) })
+    await flushPromises()
+    await chooseLibraryScriptForGroup('Checkout Flow')
+    await clickWizardStep('Model & shape')
+    await clickModelFamily('Fixed VUsers')
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+
+    const peakInput = () => findControlByLabel<HTMLInputElement>(container, 'Peak VUsers', 'input')!
+    expect(peakInput().value).toBe('5')
+    await act(async () => setInputValue(peakInput(), '27'))
+    expect(peakInput().value).toBe('27')
+
+    await clickWizardStep('Model & shape')
+    await clickModelFamily('Traffic Profile')
+    await clickButton('Production data')
+    expect(container.textContent).toContain('Still using Closed VUser.')
+
+    await clickModelFamily('Goal-Driven')
+    expect(container.querySelector('.scenario-source-pending')).toBeNull()
+    expect(container.textContent).toContain('Still using Closed VUser. Pick a variant below to switch to Goal-Driven.')
+
+    await clickModelFamily('Fixed VUsers')
+    expect(container.querySelector('.scenario-source-pending')).toBeNull()
+    expect(container.textContent).toContain('Closed VUser')
+
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    expect(peakInput().value).toBe('27')
+  })
+
+  it('routes Configured rail Tune run jump to SLA Advanced and marks Data & monitors Set with monitor rules or parameter overrides', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        ...scenarioFixture('scenario-rail-check', 'Rail Sync Source'),
+        scenario_mode: 'goal_oriented',
+        goal_config: {
+          target_average_tps: 25,
+          min_vusers: 1,
+          max_vusers: 10,
+          monitor_rules: [{ source_id: 'src-1', metric: 'cpu', unit: '%', statistic: 'avg', comparator: 'lte', threshold: 80, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0 }],
+        },
+        script_count: 1,
+        scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }],
+      }],
+      count: 1,
+    })
+    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-rail-check" initialScenarioStep="run" />) })
+    await flushPromises()
+
+    await clickRunSettingsTab('Advanced')
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!, '-5'))
+    await clickWizardStep('Data')
+
+    const rail = container.querySelector('.scenario-right-rail')!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Configured'))!
+    await act(async () => configuredTab.click())
+    const runItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Run timing & protection'))!
+    expect(runItem.textContent).toContain('Needs attention')
+    const tuneBtn = Array.from(runItem.querySelectorAll('button')).find(b => b.textContent === 'Tune run')!
+    await act(async () => tuneBtn.click())
+    expect(container.querySelector('input[aria-label="Default transaction SLA in seconds"]')).toBeTruthy()
+
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!, '2'))
+    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & monitors'))!
+    expect(dataItem.textContent).toContain('Set')
+
+    // Incomplete draft with monitorEditorError shows Fix button on Review and Save scenario jumps to Data.
+    await clickWizardStep('Data')
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Criterion 1 entity dimensions"]')!, '{bad-json'))
+    await clickWizardStep('Start')
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, ''))
+    await clickWizardStep('Review')
+    const errorSummary = container.querySelector('section.ux-form-errors')
+    expect(errorSummary?.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
+    await clickButton('Save scenario')
+    expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+    expect(container.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
+  })
+
+  it('remounts ScenarioMonitorBindings on same-scenario conflict reload while staying on Data', async () => {
+    let bindingsFetches = 0
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
+      if (url.includes('/monitor-sources')) return Response.json([{ id: 'src-linux', name: 'Linux host', pack: 'linux-hosts', enabled: true, revision: 1 }])
+      if (url.includes('/monitor-bindings') && init?.method === 'PUT') {
+        return new Response(JSON.stringify({ error: 'scenario authored content changed' }), { status: 412, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.includes('/monitor-bindings')) {
+        bindingsFetches += 1
+        return Response.json({ revision: 2, sources: [] })
+      }
+      return Response.json({})
+    })
+    try {
+      const scenario = {
+        ...scenarioFixture('scenario-mon-reload', 'Monitor Reload Scenario'),
+        script_count: 1,
+        scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }],
+      } as StoredScenario
+      apiMock.listScenarios.mockResolvedValue({ scenarios: [scenario], count: 1 })
+      apiMock.getScenario
+        .mockResolvedValueOnce(withScenarioAuthoring(scenario, 'a'))
+        .mockResolvedValueOnce(withScenarioAuthoring({ ...scenario, name: 'Monitor Reload Updated' }, 'b'))
+
+      await act(async () => {
+        root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-reload" initialScenarioStep="data" />)
+      })
+      await flushTimeouts()
+      await flushPromises()
+      const initialFetches = bindingsFetches
+      expect(initialFetches).toBe(1)
+      const checkbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('fieldset[aria-label="Scenario monitor bindings"] input[type="checkbox"]')).find(input => input.parentElement?.textContent?.includes('Linux host'))!
+      expect(checkbox().checked).toBe(false)
+      await act(async () => { checkbox().click() })
+      expect(checkbox().checked).toBe(true)
+
+      await clickButton('Save monitor bindings')
+      await flushTimeouts()
+      await flushPromises()
+      expect(container.textContent).toContain('The scenario changed after this builder loaded it.')
+
+      await clickButton('Load current baseline')
+      await flushPromises()
+      const reloadBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Reload scenario and discard draft')!
+      expect(reloadBtn.disabled).toBe(false)
+      await act(async () => { reloadBtn.click() })
+      await flushTimeouts()
+      await flushPromises()
+
+      expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+      expect(bindingsFetches).toBeGreaterThan(initialFetches)
+      expect(checkbox().checked).toBe(false)
+      expect(container.textContent).not.toContain('The scenario changed after this builder loaded it.')
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('preserves copied legacy scenario load settings when browsing Traffic Profile without applying', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        ...scenarioFixture('scenario-legacy-copy', 'Legacy Stage Copy'),
+        duration: '12m',
+        script_count: 1,
+        scripts: [{ order: 0, script_id: 'script-1', name: 'Checkout Flow', script_name: 'Checkout Flow', protocol: 'http', vusers: 33, stages: [{ type: 'hold', duration: '12m', target_vusers: 33 }] }],
+      }],
+      count: 1,
+    })
+    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />) })
+    await flushPromises()
+    await clickButton('Copy existing scenario')
+    await clickButton('Copy scenario')
+    await flushPromises()
+
+    await clickWizardStep('Model & shape')
+    await clickModelFamily('Traffic Profile')
+    await clickButton('Production data')
+
+    await clickModelFamily('Fixed VUsers')
+    expect(container.textContent).toContain('Copied model')
+    await clickModelFamily('Traffic Profile')
+    await clickButton('Exact CSV schedule')
+    await clickModelFamily('Goal-Driven')
+
+    const next = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Next')!
+    expect(next.disabled).toBe(false)
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('33')
+  })
+
+  it('routes Stepped Ramp divisibility errors to Run phases, shows parameter overrides on Data rail, and surfaces Joint evidence blockers on Review', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        ...scenarioFixture('scenario-rail-rt', 'Rail Parity Source'),
+        workload_shape_id: 'stepped-ramp',
+        duration: '10s',
+        scenario_mode: 'vuser_driven',
+        goal_config: {
+          workload_shape_config: {
+            version: 1,
+            shape_id: 'stepped-ramp',
+            stepped_ramp: { scope: 'scenario', scenario: { starting_vusers: 5, target_vusers: 20, step_count: 3, increment_by: 'steps' } },
+          },
+        },
+        joint_evidence: { population: 'action', dimensions: ['name', 'property:operation'] },
+        script_count: 1,
+        scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 20, parameter_overrides: { env: 'staging' } }],
+      }],
+      count: 1,
+    })
+    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} initialView="builder" initialScenarioId="scenario-rail-rt" initialScenarioStep="review" />) })
+    await flushPromises()
+
+    // Joint evidence issue + Stepped Ramp divisibility issue appear in Review blockers and FormErrorSummary.
+    expect(container.querySelector('#scenario-review-blockers')?.textContent).toContain('Duration must divide evenly')
+    expect(container.querySelector('#scenario-review-blockers')?.textContent).toContain('not promoted by any of the scenario')
+    const errorSummary = container.querySelector('section.ux-form-errors')!
+    const stepFix = Array.from(errorSummary.querySelectorAll('li')).find(li => li.textContent?.includes('Duration must divide evenly'))!.querySelector('button')!
+    await act(async () => { stepFix.click() })
+    expect(getDurationFieldByLabel(container, 'Duration')?.input.value).toBe('10')
+
+    // Configured rail Tune run also lands on Run phases for divisibility, and Data & monitors reflects parameter overrides without "No data pool".
+    const rail = container.querySelector('.scenario-right-rail')!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Configured'))!
+    await act(async () => configuredTab.click())
+    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & monitors'))!
+    expect(dataItem.textContent).toContain('Set')
+    expect(dataItem.textContent).toContain('1 parameter override(s)')
+    expect(dataItem.textContent).not.toContain('No data pool')
+
+    const runItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Run timing & protection'))!
+    expect(runItem.textContent).toContain('Needs attention')
+    await clickRunSettingsTab('Advanced')
+    await act(async () => { Array.from(runItem.querySelectorAll('button')).find(b => b.textContent === 'Tune run')!.click() })
+    expect(getDurationFieldByLabel(container, 'Duration')?.input.value).toBe('10')
+  })
+
+  it('preserves existing Past scenario runs on shaped edit, drops cloneId when stripping a copied profile, suppresses phantom autosave for external dirty, and adds Fix for bindingErrors', async () => {
+    localStorage.clear()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
+      if (url.includes('/monitor-sources')) return Response.json([{ id: 'src-linux', name: 'Linux host', pack: 'linux-hosts', enabled: true, revision: 1 }])
+      if (url.includes('/monitor-bindings')) return Response.json({ revision: 2, sources: [] })
+      return Response.json({})
+    })
+    try {
+      // 1) Shaped edit -> browse Traffic Profile -> return to Fixed VUsers keeps 'existing' & Past scenario runs, and toggling monitor binding with unchanged form writes no phantom checkpoint.
+      const shapedStored = {
+        ...scenarioFixture('scenario-shaped-edit', 'Shaped Edit Source'),
+        workload_shape_id: 'closed-vuser',
+        script_count: 1,
+        scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }],
+      } as StoredScenario
+      apiMock.listScenarios.mockResolvedValue({ scenarios: [shapedStored], count: 1 })
+      apiMock.listScenarioResults.mockResolvedValue({ tests: [{ id: 'test-hist-1', name: 'Prior Historical Run', status: 'completed', total_vusers: 10, created_at: '2026-05-12T00:00:00Z' }], count: 1 })
+      await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-shaped-edit" initialScenarioStep="source" />) })
+      await flushTimeouts()
+      await flushPromises()
+      expect(container.textContent).toContain('Prior Historical Run')
+
+      await clickModelFamily('Traffic Profile')
+      await clickButton('Production data')
+      await clickModelFamily('Fixed VUsers')
+      await flushPromises()
+      expect(container.textContent).toContain('Prior Historical Run')
+
+      await clickWizardStep('Data')
+      await flushTimeouts()
+      await flushPromises()
+      vi.useFakeTimers()
+      const checkbox = Array.from(container.querySelectorAll<HTMLInputElement>('fieldset[aria-label="Scenario monitor bindings"] input[type="checkbox"]')).find(input => input.parentElement?.textContent?.includes('Linux host'))!
+      await act(async () => { checkbox.click() })
+      await act(async () => { vi.advanceTimersByTime(2500) })
+      expect(localStorage.length).toBe(0)
+      vi.useRealTimers()
+
+      // 2) Dropping a copied Traffic Profile clears selectedCloneScenarioId so Goal-Driven does not fake 'existing' completion, and FormErrorSummary shows Fix for binding errors.
+      const profileStored = {
+        ...scenarioFixture('scenario-profile-copy', 'Profile Copy Source'),
+        workload_shape_id: 'production-replay',
+        scenario_mode: 'goal_oriented',
+        goal_config: { min_vusers: 1, max_vusers: 20 },
+        data_pools: [{ pool_id: '', alias: 'customers', access_mode: 'read_only', selection_strategy: 'sequential' }],
+        traffic_profile: { version: 1, runtime_target: 'tps', interpolation: 'step', value_semantics: 'tps', source_duration: '10m0s', target_duration: '10m0s', source: { kind: 'file', file: { filename: 'traffic.csv', timestamp_column: 'timestamp', value_columns: ['checkout'] } }, mappings: [{ series_key: 'checkout', series_name: 'checkout', group_name: 'Checkout Flow', points: [{ offset_ms: 0, target: 12 }], peak_target: 12 }], refreshed_at: '2026-08-27T00:00:00Z' },
+        script_count: 1,
+        scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 5 }],
+      } as unknown as StoredScenario
+      apiMock.listScenarios.mockResolvedValue({ scenarios: [profileStored], count: 1 })
+      await act(async () => {
+        root.unmount()
+        root = createRoot(container)
+        root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />)
+      })
+      await flushPromises()
+      await clickButton('Copy existing scenario')
+      await clickButton('Copy scenario')
+      await flushPromises()
+      await clickWizardStep('Model & shape')
+      await clickButton('Exact CSV schedule')
+      const next = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Next')!
+      expect(wizardStepComplete('Model & shape')).toBe(false)
+      expect(next().disabled).toBe(true)
+      await clickModelFamily('Goal-Driven')
+      expect(wizardStepComplete('Model & shape')).toBe(false)
+      expect(container.textContent).not.toContain('Copied model')
+      await act(async () => { next().click() })
+      expect(container.textContent).toContain('Goal-Driven scenario setup')
+
+      await clickWizardStep('Review')
+      const errorSummary = container.querySelector('section.ux-form-errors')!
+      const bindingFix = Array.from(errorSummary.querySelectorAll('li')).find(li => li.textContent?.toLowerCase().includes('data pool'))?.querySelector('button')
+      expect(bindingFix).toBeTruthy()
+      await act(async () => { bindingFix?.click() })
+      expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+    } finally {
+      vi.useRealTimers()
+      fetchSpy.mockRestore()
+      localStorage.clear()
+    }
   })
 })
 

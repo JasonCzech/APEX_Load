@@ -4,6 +4,8 @@ import { generatorDisplayName } from './generatorNames'
 import { normalizeRequiredLabels } from './assignmentLabels'
 import { isPositiveSafeInteger } from './generatorAssignmentValidation'
 import './GroupPlacementEditor.css'
+import InfoPopover from './ux/InfoPopover'
+import BadgeIcon from './ux/BadgeIcon'
 import PodCapacityMeter from './PodCapacityMeter'
 import JavaHostPlacementEditor from './JavaHostPlacementEditor'
 
@@ -199,6 +201,7 @@ export default function GroupPlacementEditor({
   scope = 'group',
 }: Props) {
   const placementId = useId()
+  const spareBudgetId = useId()
   const rawMode = assignmentMode(assignment)
   const derivedMode: PlacementMode = !allowInherit && rawMode === 'inherit' ? 'auto' : rawMode
   const unsupportedGroupWeighted = scope === 'group' && (rawMode === 'region_weighted' || rawMode === 'load_zone_weighted')
@@ -537,13 +540,18 @@ export default function GroupPlacementEditor({
         </label>
       )}
       {scope === 'scenario' && mode !== 'inherit' && assignment?.tolerate_generator_loss && (
-        <label className="recovery-spare-budget">
-          <span>Recovery spare VUser budget</span>
-          <input type="number" aria-label="Recovery spare VUser budget" min={0} max={1000000} step={1}
+        <div className="recovery-spare-budget">
+          <div className="scenario-label-with-help">
+            <label htmlFor={spareBudgetId}>Recovery spare VUser budget</label>
+            <InfoPopover label="About recovery spare VUser budget" title="Recovery spare VUser budget" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
+              <p>Zero disables automatic spare generator capacity. Positive budgets reserve idle workers for stateless HTTP Kubernetes runs without bypassing quota ceilings.</p>
+            </InfoPopover>
+          </div>
+          <input id={spareBudgetId} type="number" aria-label="Recovery spare VUser budget" min={0} max={1000000} step={1}
             value={assignment.recovery_spare_vusers ?? 0}
             onChange={event => onChange({ ...assignment, recovery_spare_vusers: Number(event.target.value) })} />
           <small>Zero disables spare reservations. A positive budget reserves idle generators on other workers and counts toward project and pool quotas. Admission requires stateless HTTP and observed Kubernetes capacity. A generator lost during a controller failover still fails the run.</small>
-        </label>
+        </div>
       )}
       {scope === 'scenario' && mode !== 'inherit' && (
         <label className={`scenario-option-card ${assignment?.failover_policy === 'continue' ? 'selected' : ''}`}>

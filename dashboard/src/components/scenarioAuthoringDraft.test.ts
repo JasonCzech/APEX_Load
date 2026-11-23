@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ScenarioFormState } from '../types/scenarioAuthoring'
-import { assertDraftHasNoInlineCredentials, clearScenarioAuthoringDraft, migrateScenarioDraftCheckpoint, parseScenarioDraftCheckpoint, readScenarioDraftCheckpoint, saveScenarioAuthoringDraft, scenarioAuthoringDraftFromScripts, type ScenarioAuthoringDraft } from './scenarioAuthoringDraft'
+import { assertDraftHasNoInlineCredentials, clearScenarioAuthoringDraft, migrateScenarioDraftCheckpoint, parseScenarioDraftCheckpoint, readScenarioDraftCheckpoint, saveScenarioAuthoringDraft, scenarioAuthoringDraftFromScripts, scenarioDraftTargetForDraft, type ScenarioAuthoringDraft } from './scenarioAuthoringDraft'
 import { nextAuthoringCreateIntent } from './authoringCreateIntent'
 import { emptyScenarioForm } from './scenarioFormModel'
 const draft = (): ScenarioAuthoringDraft => ({ version: 3, projectId: 'project-a', savedAt: '2026-09-12T12:00:00Z', editingId: null, editingUpdatedAt: '', form: { name: '', duration: '', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: '', script_id: '', stages: [], vusers: 0, ramp_up: '', ramp_down: '', initialization: 'at_runtime' }] } as ScenarioFormState, source: 'existing', startChoice: 'existing', shapeId: '', templateId: '', cloneId: '', step: 'source', visited: 1 })
@@ -14,6 +14,58 @@ describe('explicit scenario authoring checkpoints', () => {
     expect(readScenarioDraftCheckpoint('project-b')).toBeNull()
     clearScenarioAuthoringDraft('project-a')
     expect(readScenarioDraftCheckpoint('project-a')).toBeNull()
+  })
+  it('isolates checkpoints across new, scenario:<id>, and draft:<id> targets in the same project', () => {
+    const fresh = draft()
+    const edited = { ...draft(), editingId: 'scn-1', savedAt: '2026-09-12T12:05:00Z' }
+    const linked = { ...draft(), savedAt: '2026-09-12T12:10:00Z', projectDraft: { id: 'draft-7', revision: 3 } }
+    saveScenarioAuthoringDraft(fresh, 'new')
+    saveScenarioAuthoringDraft(edited, 'scenario:scn-1')
+    saveScenarioAuthoringDraft(linked, 'draft:draft-7')
+    expect(readScenarioDraftCheckpoint('project-a', 'new')).toEqual(fresh)
+    expect(readScenarioDraftCheckpoint('project-a', 'scenario:scn-1')).toEqual(edited)
+    expect(readScenarioDraftCheckpoint('project-a', 'draft:draft-7')).toEqual(linked)
+    clearScenarioAuthoringDraft('project-a', 'scenario:scn-1')
+    expect(readScenarioDraftCheckpoint('project-a', 'scenario:scn-1')).toBeNull()
+    expect(readScenarioDraftCheckpoint('project-a', 'new')).toEqual(fresh)
+    expect(readScenarioDraftCheckpoint('project-a', 'draft:draft-7')).toEqual(linked)
+    expect(scenarioDraftTargetForDraft(fresh)).toBe('new')
+    expect(scenarioDraftTargetForDraft(edited)).toBe('scenario:scn-1')
+    expect(scenarioDraftTargetForDraft(linked)).toBe('draft:draft-7')
+    expect(readScenarioDraftCheckpoint('project-a')).toEqual(linked)
+  })
+  it('does not collide across dot-prefixed project IDs when clearing or reading target checkpoints', () => {
+    const parentDraft = { ...draft(), projectId: 'proj', editingId: 'scn-1', savedAt: '2026-09-12T12:00:00Z' }
+    const childDraft = { ...draft(), projectId: 'proj.sub', editingId: 'scn-2', savedAt: '2026-09-12T12:15:00Z' }
+    const dottedTargetProject = { ...draft(), projectId: 'proj.scenario:1', savedAt: '2026-09-12T12:20:00Z' }
+    saveScenarioAuthoringDraft(parentDraft, 'scenario:scn-1')
+    saveScenarioAuthoringDraft(childDraft, 'scenario:scn-2')
+    saveScenarioAuthoringDraft(dottedTargetProject, 'new')
+    expect(readScenarioDraftCheckpoint('proj')).toEqual(parentDraft)
+    expect(readScenarioDraftCheckpoint('proj.sub')).toEqual(childDraft)
+    expect(readScenarioDraftCheckpoint('proj.scenario:1')).toEqual(dottedTargetProject)
+    clearScenarioAuthoringDraft('proj')
+    expect(readScenarioDraftCheckpoint('proj')).toBeNull()
+    expect(readScenarioDraftCheckpoint('proj.sub')).toEqual(childDraft)
+    expect(readScenarioDraftCheckpoint('proj.scenario:1')).toEqual(dottedTargetProject)
+  })
+  it('resolves, migrates, and clears legacy un-suffixed scenario and draft checkpoints by target', () => {
+    const legacyKey = 'apexload.scenario.authoring.v1.project-a'
+    const legacyEdited = { ...draft(), editingId: 'scn-legacy', savedAt: '2026-09-12T12:00:00Z' }
+    localStorage.setItem(legacyKey, JSON.stringify(legacyEdited))
+    expect(readScenarioDraftCheckpoint('project-a', 'scenario:scn-legacy')).toEqual(legacyEdited)
+    // Clearing target 'new' must not destroy an un-migrated scenario checkpoint in legacyKey.
+    clearScenarioAuthoringDraft('project-a', 'new')
+    expect(localStorage.getItem(legacyKey)).not.toBeNull()
+    // Saving under the scoped key migrates and removes the stale legacy key.
+    saveScenarioAuthoringDraft({ ...legacyEdited, savedAt: '2026-09-12T12:05:00Z' }, 'scenario:scn-legacy')
+    expect(localStorage.getItem(legacyKey)).toBeNull()
+    expect(readScenarioDraftCheckpoint('project-a', 'scenario:scn-legacy')?.savedAt).toBe('2026-09-12T12:05:00Z')
+    // Clearing a matching legacy checkpoint directly removes legacyKey too.
+    localStorage.setItem(legacyKey, JSON.stringify(legacyEdited))
+    clearScenarioAuthoringDraft('project-a', 'scenario:scn-legacy')
+    expect(localStorage.getItem(legacyKey)).toBeNull()
+    expect(readScenarioDraftCheckpoint('project-a', 'scenario:scn-legacy')).toBeNull()
   })
   it('keeps a new scenario\'s create intent through a reload and drops one that does not belong to it (AUTH-1)', () => {
     const intent = nextAuthoringCreateIntent(null, 'scenario_create', 'project-a', 'digest')
@@ -367,5 +419,19 @@ describe('draft credential guard on builder runtime rows', () => {
     // The notice is never written back into a checkpoint.
     saveScenarioAuthoringDraft(parsed!)
     expect(localStorage.getItem(localStorage.key(0)!)).not.toContain('withheldCredentials')
+  })
+
+  it('ignores non-new legacy checkpoints when reading new target and migrates them before overwriting legacy key', () => {
+    const legacyKey = 'apexload.scenario.authoring.v1.project-a'
+    const legacyEdited = { ...draft(), editingId: 'scn-legacy', savedAt: '2026-09-12T12:00:00Z' }
+    localStorage.setItem(legacyKey, JSON.stringify(legacyEdited))
+
+    expect(readScenarioDraftCheckpoint('project-a', 'new')).toBeNull()
+    expect(readScenarioDraftCheckpoint('project-a', 'scenario:scn-legacy')?.editingId).toBe('scn-legacy')
+
+    const freshNew = { ...draft(), editingId: null, savedAt: '2026-09-12T12:05:00Z' }
+    saveScenarioAuthoringDraft(freshNew, 'new')
+    expect(readScenarioDraftCheckpoint('project-a', 'scenario:scn-legacy')?.editingId).toBe('scn-legacy')
+    expect(readScenarioDraftCheckpoint('project-a', 'new')?.editingId).toBeNull()
   })
 })

@@ -10,6 +10,8 @@ import { useProjectLiveTables } from './useProjectLiveTables'
 import DataRowGrid from './ux/DataRowGrid'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import InfoPopover from './ux/InfoPopover'
+import BadgeIcon from './ux/BadgeIcon'
 import { orderedGridColumns } from './ux/dataRowGridModel'
 import SharedAssetsDialog from './SharedAssetsDialog'
 import LiveTableBindingOptions from './LiveTableBindingOptions'
@@ -152,6 +154,12 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
       {binding.access_mode !== 'live' && <label><span>Selection strategy</span><select value={binding.selection_strategy} onChange={event => update(index, { selection_strategy: event.target.value as ScenarioDataPoolBinding['selection_strategy'] })}>{SNAPSHOT_STRATEGY_CHOICES.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>}
       </div>
       <fieldset className="scenario-data-table-choice"><legend>Table</legend>
+        <div className="scenario-label-with-help scenario-data-table-help">
+          <span className="cell-muted">Choose snapshot vs shared lifetime</span>
+          <InfoPopover label="About data table lifetimes" title="Table lifetime" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
+            <p><strong>Snapshot</strong> copies rows at launch per run. <strong>Run</strong> creates an ephemeral live queue discarded after completion. <strong>Project</strong> attaches a persistent project-wide live table.</p>
+          </InfoPopover>
+        </div>
         {DATA_TABLE_CHOICES.filter(choice => tableChoices.includes(choice.value)).map(choice => <label key={choice.value}><input type="radio" name={`${choiceName}-${index}`} value={choice.value} checked={dataTableChoice(binding) === choice.value} onChange={() => update(index, tableChoicePatch(binding, choice.value, columns, need))} /><span><strong>{choice.label}</strong> <small>{choice.lifetime}</small></span></label>)}
       </fieldset>
       {mismatches.map(problem => <p key={problem} className="scenario-data-mismatch" role="status">{problem}</p>)}

@@ -51,6 +51,30 @@ export interface ScenarioAuthoringDraft {
   withheldCredentials?: string[]
 }
 const key = (project: string) => `apexload.scenario.authoring.v1.${encodeURIComponent(project)}`
+export type ScenarioDraftTarget = 'new' | `scenario:${string}` | `draft:${string}`
+const targetPrefix = (project: string) => `${key(project)}.`
+const isEncodedTargetSuffix = (suffix: string) => suffix.startsWith('scenario%3A') || suffix.startsWith('draft%3A')
+const keyForTarget = (project: string, target?: ScenarioDraftTarget) => (
+  !target || target === 'new' ? key(project) : `${targetPrefix(project)}${encodeURIComponent(target)}`
+)
+
+export function scenarioDraftTargetForDraft(
+  draft: Pick<ScenarioAuthoringDraft, 'editingId' | 'projectDraft'>,
+): ScenarioDraftTarget {
+  if (draft.projectDraft?.id) return `draft:${draft.projectDraft.id}`
+  if (draft.editingId) return `scenario:${draft.editingId}`
+  return 'new'
+}
+
+function parseStoredCheckpoint(project: string, storageKey: string): ScenarioAuthoringDraft | null {
+  try {
+    const raw = window.localStorage.getItem(storageKey)
+    if (!raw || raw.length > 2_000_000) return null
+    return parseScenarioDraftCheckpoint(JSON.parse(raw), project)
+  } catch {
+    return null
+  }
+}
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
 const WIZARD_STEPS: ScenarioWizardStep[] = ['scripts', 'source', 'run', 'data', 'review']
@@ -253,7 +277,7 @@ function assertNoNamedInlineCredentials(value: unknown): void {
 
 const SCENARIO_DRAFT_MAX_CHARS = 2_000_000
 
-export function saveScenarioAuthoringDraft(draft: ScenarioAuthoringDraft): void {
+export function saveScenarioAuthoringDraft(draft: ScenarioAuthoringDraft, target?: ScenarioDraftTarget): void {
   if (!draft.projectId) throw new Error('Select a project before saving draft progress.')
   assertDraftHasNoInlineCredentials(draft.form, { allowMasks: Boolean(draft.editingId) })
   // What a read withheld is a notice, never part of the checkpoint.
@@ -270,8 +294,31 @@ export function saveScenarioAuthoringDraft(draft: ScenarioAuthoringDraft): void 
     json = JSON.stringify(stored)
   }
   if (json.length > SCENARIO_DRAFT_MAX_CHARS) throw new Error('The authoring draft exceeds the browser draft limit of 2 MB.')
+  const resolvedTarget = target ?? scenarioDraftTargetForDraft(draft)
+  if (resolvedTarget === 'new') {
+    const legacy = parseStoredCheckpoint(draft.projectId, key(draft.projectId))
+    if (legacy) {
+      const legacyTarget = scenarioDraftTargetForDraft(legacy)
+      if (legacyTarget !== 'new') {
+        const scopedKey = keyForTarget(draft.projectId, legacyTarget)
+        const existingScoped = parseStoredCheckpoint(draft.projectId, scopedKey)
+        if (!existingScoped || Date.parse(legacy.savedAt) > Date.parse(existingScoped.savedAt)) {
+          try {
+            window.localStorage.setItem(scopedKey, JSON.stringify(legacy))
+          } catch { /* Quota prevented migrating an older target; preserve legacy failure semantics below. */ }
+        }
+      }
+    }
+  }
   // Let storage errors reach the UI. Never announce a checkpoint that was not written.
-  window.localStorage.setItem(key(draft.projectId), json)
+  window.localStorage.setItem(keyForTarget(draft.projectId, resolvedTarget), json)
+  // Once a pre-migration legacy checkpoint is written under its scoped key, drop the stale un-suffixed copy.
+  if (resolvedTarget !== 'new') {
+    const legacy = parseStoredCheckpoint(draft.projectId, key(draft.projectId))
+    if (legacy && scenarioDraftTargetForDraft(legacy) === resolvedTarget) {
+      window.localStorage.removeItem(key(draft.projectId))
+    }
+  }
 }
 
 // The checkpoint readers are named "…ScenarioDraftCheckpoint": in a name like
@@ -279,15 +326,31 @@ export function saveScenarioAuthoringDraft(draft: ScenarioAuthoringDraft): void 
 // ("scenari-oAuth-oring") and reports every write of the result to storage as
 // clear-text credentials. The checkpoint holds none: saving refuses inline
 // credential values.
-export function readScenarioDraftCheckpoint(project: string): ScenarioAuthoringDraft | null {
+export function readScenarioDraftCheckpoint(project: string, target?: ScenarioDraftTarget): ScenarioAuthoringDraft | null {
   if (!project) return null
-  try {
-    const raw = window.localStorage.getItem(key(project))
-    if (!raw || raw.length > 2_000_000) return null
-    return parseScenarioDraftCheckpoint(JSON.parse(raw), project)
-  } catch {
-    return null
+  if (target !== undefined) {
+    const scoped = parseStoredCheckpoint(project, keyForTarget(project, target))
+    if (target === 'new') return scoped && scenarioDraftTargetForDraft(scoped) === 'new' ? scoped : null
+    const legacy = parseStoredCheckpoint(project, key(project))
+    if (legacy && scenarioDraftTargetForDraft(legacy) === target) {
+      return !scoped || Date.parse(legacy.savedAt) > Date.parse(scoped.savedAt) ? legacy : scoped
+    }
+    return scoped
   }
+  const candidates: ScenarioAuthoringDraft[] = []
+  const primary = parseStoredCheckpoint(project, key(project))
+  if (primary) candidates.push(primary)
+  const prefix = targetPrefix(project)
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const storageKey = window.localStorage.key(i)
+    if (!storageKey || !storageKey.startsWith(prefix)) continue
+    if (!isEncodedTargetSuffix(storageKey.slice(prefix.length))) continue
+    const parsed = parseStoredCheckpoint(project, storageKey)
+    if (parsed) candidates.push(parsed)
+  }
+  if (candidates.length === 0) return null
+  candidates.sort((left, right) => Date.parse(right.savedAt) - Date.parse(left.savedAt))
+  return candidates[0]
 }
 
 /**
@@ -360,6 +423,34 @@ export function parseScenarioDraftCheckpoint(parsed: unknown, project: string): 
   } catch { return null }
 }
 
-export function clearScenarioAuthoringDraft(project: string): void {
+export function clearScenarioAuthoringDraft(project: string, target?: ScenarioDraftTarget): void {
+  if (!project) return
+  if (target !== undefined) {
+    const legacy = parseStoredCheckpoint(project, key(project))
+    if (target === 'new') {
+      if (!legacy || scenarioDraftTargetForDraft(legacy) === 'new') {
+        window.localStorage.removeItem(key(project))
+      }
+      return
+    }
+    window.localStorage.removeItem(keyForTarget(project, target))
+    if (legacy && scenarioDraftTargetForDraft(legacy) === target) {
+      window.localStorage.removeItem(key(project))
+    }
+    return
+  }
   window.localStorage.removeItem(key(project))
+  const prefix = targetPrefix(project)
+  const keysToRemove: string[] = []
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const storageKey = window.localStorage.key(i)
+    if (!storageKey || !storageKey.startsWith(prefix)) continue
+    if (!isEncodedTargetSuffix(storageKey.slice(prefix.length))) continue
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(storageKey) || 'null') as { projectId?: unknown } | null
+      if (parsed && typeof parsed.projectId === 'string' && parsed.projectId !== project) continue
+    } catch { /* Non-JSON under this project's own target suffix may still be cleaned up. */ }
+    keysToRemove.push(storageKey)
+  }
+  keysToRemove.forEach(storageKey => window.localStorage.removeItem(storageKey))
 }

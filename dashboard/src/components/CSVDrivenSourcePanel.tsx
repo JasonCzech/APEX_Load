@@ -23,6 +23,7 @@ interface Props {
   scenarioDraft: ScenarioUpsertPayload
   existingProfile?: TrafficProfile
   onApply: (result: TrafficProfileDeriveResponse) => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 type LayoutMode = 'wide' | 'long'
@@ -44,11 +45,15 @@ function durationMilliseconds(value?: string): number {
   return consumed === value ? total : 0
 }
 
-export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDraft, existingProfile, onApply }: Props) {
+export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDraft, existingProfile, onApply, onDirtyChange }: Props) {
   const api = useApi()
+  const onDirtyChangeRef = useRef(onDirtyChange)
+  onDirtyChangeRef.current = onDirtyChange
+  useEffect(() => () => { onDirtyChangeRef.current?.(false) }, [])
   const [mode, setMode] = useState<ScenarioMode>(existingProfile?.runtime_target === 'tps' ? 'goal_oriented' : scenarioDraft.scenario_mode || 'vuser_driven')
   const [layout, setLayout] = useState<LayoutMode>(existingProfile?.source.file?.series_column ? 'long' : 'wide')
   const [file, setFile] = useState<File | null>(null)
+  const [fileRevision, setFileRevision] = useState(0)
   const [analysis, setAnalysis] = useState<TrafficProfileAnalyzeResponse | null>(null)
   const [timestampColumn, setTimestampColumn] = useState(existingProfile?.source.file?.timestamp_column || '')
   const [timestampMode, setTimestampMode] = useState<'absolute' | 'relative'>(existingProfile?.source.file?.timestamp_mode === 'relative' ? 'relative' : 'absolute')
@@ -68,11 +73,82 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
   const [maxVusers, setMaxVusers] = useState(scenarioDraft.goal_config?.max_vusers || 100)
   const [derived, setDerived] = useState<TrafficProfileDeriveResponse | null>(null)
   const [derivedFingerprint, setDerivedFingerprint] = useState('')
-  const inputFingerprint = JSON.stringify([projectId, scenarioDraft, groupNames, mode, layout, timestampColumn, timestampMode, relativeStartTime, valueColumns, seriesColumn, artColumns, timezone, mappings, art, minVusers, maxVusers])
+  const appliedStateRef = useRef({
+    mode,
+    layout,
+    timestampColumn,
+    timestampMode,
+    relativeStartTime,
+    valueColumns,
+    seriesColumn,
+    artColumns,
+    timezone,
+    mappings,
+    art,
+    minVusers,
+    maxVusers,
+  })
+  const makeLocalFingerprint = (state: typeof appliedStateRef.current) => JSON.stringify([
+    projectId,
+    groupNames,
+    state.mode,
+    state.layout,
+    state.timestampColumn,
+    state.timestampMode,
+    state.relativeStartTime,
+    state.valueColumns,
+    state.seriesColumn,
+    state.artColumns,
+    state.timezone,
+    state.mappings,
+    state.art,
+    state.minVusers,
+    state.maxVusers,
+  ])
+  const currentState = {
+    mode,
+    layout,
+    timestampColumn,
+    timestampMode,
+    relativeStartTime,
+    valueColumns,
+    seriesColumn,
+    artColumns,
+    timezone,
+    mappings,
+    art,
+    minVusers,
+    maxVusers,
+  }
+  const localFingerprint = makeLocalFingerprint(currentState)
+  const inputFingerprint = JSON.stringify([localFingerprint, scenarioDraft])
   const currentFingerprint = useRef(inputFingerprint)
   currentFingerprint.current = inputFingerprint
   const requestGeneration = useRef(0)
   useEffect(() => () => { requestGeneration.current++ }, [])
+  const panelSnapshot = JSON.stringify([
+    localFingerprint,
+    file ? { name: file.name, size: file.size, lastModified: file.lastModified, revision: fileRevision } : null,
+    Boolean(analysis),
+  ])
+  const [appliedSnapshot, setAppliedSnapshot] = useState(() => panelSnapshot)
+  const [appliedRestSnapshot, setAppliedRestSnapshot] = useState(() => JSON.stringify([
+    makeLocalFingerprint(appliedStateRef.current),
+    null,
+    false,
+  ]))
+  const [appliedProfileJson, setAppliedProfileJson] = useState('')
+  const appliedCandidateMatch = Boolean(
+    derived
+    && derivedFingerprint === inputFingerprint
+    && ((Boolean(existingProfile) && JSON.stringify(derived.traffic_profile) === JSON.stringify(existingProfile))
+      || (Boolean(appliedProfileJson) && JSON.stringify(derived.traffic_profile) === appliedProfileJson)),
+  )
+  const unappliedDerived = Boolean(derived && derivedFingerprint === inputFingerprint && !appliedCandidateMatch)
+  const panelDirty = (panelSnapshot !== appliedSnapshot && panelSnapshot !== appliedRestSnapshot) || unappliedDerived
+  useEffect(() => {
+    onDirtyChangeRef.current?.(panelDirty)
+  }, [panelDirty])
   const [busy, setBusy] = useState(false)
   // What the dropzone says while the file is read. Only analysis uploads it;
   // building the schedule works from that analysis, so busy alone is not it.
@@ -253,7 +329,32 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
             ['elapsed', ...(groupNames.length ? groupNames : ['Group 1'])].map(value => '"' + value.replace(/"/g, '""') + '"').join(','),
             ...['0s', '60s', '120s'].map((time, index) => [time, ...(groupNames.length ? groupNames : ['Group 1']).map(() => index === 1 ? '10' : '0')].join(',')),
           ].join('\r\n'))}`}>Download sample for these groups</a>
-          <ImportDropzone accept=".csv" file={file} onFile={next => { setFile(next); resetCandidate(); setTimestampColumn(''); setValueColumns([]); setSeriesColumn(''); setARTColumns([]) }} dropHint="Drop an exact workload schedule CSV" onError={setError} disabled={busy} workingLabel={fileWorkingLabel} />
+          <ImportDropzone accept=".csv" file={file} onFile={next => {
+            if (next) setFileRevision(v => v + 1)
+            setFile(next)
+            resetCandidate()
+            if (!next) {
+              const restored = appliedStateRef.current
+              setMode(restored.mode)
+              setLayout(restored.layout)
+              setTimestampColumn(restored.timestampColumn)
+              setTimestampMode(restored.timestampMode)
+              setRelativeStartTime(restored.relativeStartTime)
+              setValueColumns(restored.valueColumns)
+              setSeriesColumn(restored.seriesColumn)
+              setARTColumns(restored.artColumns)
+              setTimezone(restored.timezone)
+              setMappings(restored.mappings)
+              setART(restored.art)
+              setMinVusers(restored.minVusers)
+              setMaxVusers(restored.maxVusers)
+              return
+            }
+            setTimestampColumn('')
+            setValueColumns([])
+            setSeriesColumn('')
+            setARTColumns([])
+          }} dropHint="Drop an exact workload schedule CSV" onError={setError} disabled={busy} workingLabel={fileWorkingLabel} />
           {file && !selectedSheet && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void analyze()}>{busy ? 'Inspecting…' : 'Inspect columns'}</button>}
           {selectedSheet && <>
             <div className="stepped-ramp-choice" role="radiogroup" tabIndex={-1} aria-label="CSV layout" onKeyDown={handleRadioKey}>
@@ -286,9 +387,9 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
           {mode === 'goal_oriented' && <>
             <div className="data-table" role="region" aria-label="CSV ART configuration" tabIndex={0}><table><thead><tr><th>Group</th><th>ART basis</th><th>ART value or series</th><th>Unit</th></tr></thead><tbody>{groupNames.map(group => {
               const selection = art[group] || { basis: 'operator_peak', unit: 'milliseconds' as const }
-              return <tr key={group}><td>{group}</td><td><select aria-label={`ART basis for ${group}`} value={selection.basis} onChange={event => setART(current => ({ ...current, [group]: { basis: event.target.value as ARTSelection['basis'], unit: selection.unit } }))}><option value="operator_peak">Estimated peak ART</option>{analysis?.art_series?.length ? <option value="source_series">CSV ART series</option> : null}</select></td><td>{selection.basis === 'source_series' ? <select aria-label={`ART series for ${group}`} value={selection.seriesKey || ''} onChange={event => setART(current => ({ ...current, [group]: { ...selection, seriesKey: event.target.value } }))}><option value="">Select…</option>{analysis?.art_series?.map(item => <option key={item.series.key} value={item.series.key}>{item.series.name}</option>)}</select> : <input aria-label={`Estimated peak ART for ${group}`} type="number" min={0.001} step="any" value={selection.value ?? ''} onChange={event => setART(current => ({ ...current, [group]: { ...selection, value: Number(event.target.value) } }))} />}</td><td><select aria-label={`ART unit for ${group}`} value={selection.unit} onChange={event => setART(current => ({ ...current, [group]: { ...selection, unit: event.target.value as ARTUnit } }))}><option value="milliseconds">Milliseconds</option><option value="seconds">Seconds</option></select></td></tr>
+              return <tr key={group}><td>{group}</td><td><select aria-label={`ART basis for ${group}`} value={selection.basis} onChange={event => { setART(current => ({ ...current, [group]: { basis: event.target.value as ARTSelection['basis'], unit: selection.unit } })); setDerived(null) }}><option value="operator_peak">Estimated peak ART</option>{analysis?.art_series?.length ? <option value="source_series">CSV ART series</option> : null}</select></td><td>{selection.basis === 'source_series' ? <select aria-label={`ART series for ${group}`} value={selection.seriesKey || ''} onChange={event => { setART(current => ({ ...current, [group]: { ...selection, seriesKey: event.target.value } })); setDerived(null) }}><option value="">Select…</option>{analysis?.art_series?.map(item => <option key={item.series.key} value={item.series.key}>{item.series.name}</option>)}</select> : <input aria-label={`Estimated peak ART for ${group}`} type="number" min={0.001} step="any" value={selection.value ?? ''} onChange={event => { setART(current => ({ ...current, [group]: { ...selection, value: Number(event.target.value) } })); setDerived(null) }} />}</td><td><select aria-label={`ART unit for ${group}`} value={selection.unit} onChange={event => { setART(current => ({ ...current, [group]: { ...selection, unit: event.target.value as ARTUnit } })); setDerived(null) }}><option value="milliseconds">Milliseconds</option><option value="seconds">Seconds</option></select></td></tr>
             })}</tbody></table></div>
-            <div className="stepped-ramp-fields two"><label className="scenario-field"><span>Minimum VUsers</span><input className="settings-input" type="number" min={1} value={minVusers} onChange={event => setMinVusers(Number(event.target.value))} /></label><label className="scenario-field"><span>Maximum VUsers</span><input className="settings-input" type="number" min={minVusers} value={maxVusers} onChange={event => setMaxVusers(Number(event.target.value))} /></label></div>
+            <div className="stepped-ramp-fields two"><label className="scenario-field"><span>Minimum VUsers</span><input className="settings-input" type="number" min={1} value={minVusers} onChange={event => { setMinVusers(Number(event.target.value)); setDerived(null) }} /></label><label className="scenario-field"><span>Maximum VUsers</span><input className="settings-input" type="number" min={minVusers} value={maxVusers} onChange={event => { setMaxVusers(Number(event.target.value)); setDerived(null) }} /></label></div>
           </>}
           {!mappingsReady && <p className="settings-error-inline">Map one CSV series to every scenario group.</p>}
           {mode === 'goal_oriented' && !artReady && <p className="settings-error-inline">Provide CSV-backed or estimated peak ART for every group.</p>}
@@ -304,7 +405,7 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
         <div style={{ height: 280 }} role="img" aria-label={`CSV-driven ${derived.traffic_profile.runtime_target === 'tps' ? 'TPS' : 'VUser'} schedule chart over ${derived.traffic_profile.target_duration}`}><ResponsiveContainer width="100%" height="100%"><LineChart data={chart.rows} accessibilityLayer={false}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="offset" type="number" domain={[0, chart.duration]} tickFormatter={value => formatTrafficProfileAxisTime(Number(value) / 1000)} /><YAxis /><Tooltip labelFormatter={value => `Elapsed ${formatTrafficProfileAxisTime(Number(value) / 1000)}`} /><Legend />{chart.keys.map((key, index) => <Line key={key} type="stepAfter" dataKey={key} name={derived.traffic_profile.mappings[index].group_name} stroke={colors[index % colors.length]} dot={false} isAnimationActive={false} />)}</LineChart></ResponsiveContainer></div>
         {derived.traffic_profile.sizing?.complete && <p><strong>Estimated peak capacity: {(derived.traffic_profile.sizing.estimated_peak_vusers ?? 0).toLocaleString()} VUsers.</strong> Suggested guardrails: {derived.traffic_profile.sizing.suggested_min_vusers}-{derived.traffic_profile.sizing.suggested_max_vusers} VUsers.</p>}
         {derived.warnings?.map(warning => <p key={warning} className="secondary">{warning}</p>)}
-        <button type="button" className="btn btn-primary" disabled={busy || !scriptsReady || !mappingsReady || !artReady || !guardrailsReady} onClick={() => { if (derivedFingerprint === currentFingerprint.current) onApply(derived) }}>Apply CSV schedule</button>
+        <button type="button" className="btn btn-primary" disabled={busy || !scriptsReady || !mappingsReady || !artReady || !guardrailsReady} onClick={() => { if (derivedFingerprint === currentFingerprint.current && derived) { appliedStateRef.current = { ...currentState }; setAppliedSnapshot(panelSnapshot); setAppliedRestSnapshot(JSON.stringify([makeLocalFingerprint(currentState), null, false])); setAppliedProfileJson(JSON.stringify(derived.traffic_profile)); onApply(derived) } }}>Apply CSV schedule</button>
       </section>}
       {error && <div className="form-error" role="alert">{error}</div>}
     </fieldset>

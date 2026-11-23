@@ -726,4 +726,341 @@ describe('TrafficProfileSourcePanel', () => {
     await act(async () => root.unmount())
     container.remove()
   })
+
+  it('tracks Prometheus query/range edits, Apply, post-Apply edits, and per-group file picks via onDirtyChange', async () => {
+    const profile: TrafficProfileDeriveResponse = {
+      traffic_profile: {
+        version: 1,
+        source: { kind: 'prometheus', prometheus: { query: 'sum(rate(requests_total[1m]))', range: { mode: 'relative', lookback: '24h', step_seconds: 15 } } },
+        value_semantics: 'tps', runtime_target: 'tps', interpolation: 'step', source_duration: '15s', target_duration: '30s', gap_policy: 'hold',
+        mappings: [{ series_key: 'requests', series_name: 'requests', group_name: 'Checkout', peak_target: 30, points: [{ offset_ms: 0, target: 15 }, { offset_ms: 15_000, target: 30 }] }],
+        refreshed_at: '2026-08-27T00:00:00Z',
+      },
+      preview: [{ series_key: 'requests', series_name: 'requests', group_name: 'Checkout', peak_target: 30, points: [{ offset_ms: 0, target: 15 }, { offset_ms: 15_000, target: 30 }] }],
+      scenario_draft: { name: 'Replay', duration: '30s', scenario_mode: 'goal_oriented', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'script-1', vusers: 10, stages: [], initialization: 'at_runtime' }] },
+    }
+    apiMock.deriveTrafficProfile.mockResolvedValue(profile)
+    const onDirtyChange = vi.fn()
+    const onApply = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const draft = { name: 'Replay', duration: '1h', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'script-1', vusers: 10, initialization: 'at_runtime' }] } as ScenarioUpsertPayload
+
+    await act(async () => { root.render(<TrafficProfileSourcePanel groupNames={['Checkout', 'Search']} scenarioDraft={draft} onApply={onApply} onDirtyChange={onDirtyChange} />) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    // per_group file pick marks dirty immediately before Analyze.
+    const perGroupBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Separate file per group')!
+    await act(async () => perGroupBtn.click())
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    const checkoutDrop = container.querySelector<HTMLInputElement>('.traffic-profile-group-upload input[type="file"]')!
+    Object.defineProperty(checkoutDrop, 'files', { configurable: true, value: [new File(['t,v\n0,1'], 'g1.csv')] })
+    await act(async () => checkoutDrop.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    const sharedBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'One source for all groups')!
+    await act(async () => sharedBtn.click())
+    const prometheus = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Prometheus')
+    await act(async () => { prometheus?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const query = container.querySelector('textarea') as HTMLTextAreaElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(query, 'sum(rate(requests_total[1m]))')
+      query.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    const analyze = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Analyze source')
+    await act(async () => { analyze?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const preview = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Build profile preview')
+    await act(async () => { preview?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const apply = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Apply production profile')
+    await act(async () => { apply?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(onApply).toHaveBeenCalledWith(profile)
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    // Post-Apply PromQL edit invalidates candidate and flips dirty back to true.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(query, 'sum(rate(errors_total[1m]))')
+      query.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    await act(async () => root.unmount())
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    container.remove()
+  })
+
+  it('tracks post-Apply per_group workload series and ART changes via onDirtyChange', async () => {
+    apiMock.analyzeTrafficProfile.mockImplementation(async () => ({
+      source: { kind: 'file' as const, file: { filename: 'group.csv', sheet: 'CSV', timestamp_column: 'timestamp', value_columns: ['s1', 's2'], timezone: 'UTC' } },
+      sheets: [{ name: 'CSV', columns: ['timestamp', 's1', 's2'], samples: [] }],
+      series: [
+        { series: { ...analyzedSeries, key: 's1', name: 'Series 1' }, stats: { count: 2, start: point.timestamp, end: '2026-08-26T00:00:15Z', min: 15, max: 30, mean: 22.5, detected_bucket: 15_000_000_000, gaps: 0 } },
+        { series: { ...analyzedSeries, key: 's2', name: 'Series 2' }, stats: { count: 2, start: point.timestamp, end: '2026-08-26T00:00:15Z', min: 5, max: 10, mean: 7.5, detected_bucket: 15_000_000_000, gaps: 0 } },
+      ],
+    }))
+    const compositeMappings: TrafficProfile['mappings'] = [
+      { series_key: 'group-1:s1', series_name: 'Series 1', group_name: 'Checkout', peak_target: 30, points: [{ offset_ms: 0, target: 15 }, { offset_ms: 15_000, target: 30 }] },
+      { series_key: 'group-2:s1', series_name: 'Series 1', group_name: 'Search', peak_target: 30, points: [{ offset_ms: 0, target: 15 }, { offset_ms: 15_000, target: 30 }] },
+    ]
+    const compositeDerive: TrafficProfileDeriveResponse = {
+      traffic_profile: { version: 1, source: { kind: 'multiple', sources: [] }, value_semantics: 'tps', runtime_target: 'tps', interpolation: 'step', source_duration: '15s', target_duration: '30s', mappings: compositeMappings, refreshed_at: '2026-08-27T00:00:00Z' },
+      preview: compositeMappings,
+      scenario_draft: { name: 'Replay', duration: '30s', scenario_mode: 'goal_oriented', script_shakeout: false, resource_baseline: false, groups: [] },
+    }
+    apiMock.deriveTrafficProfile.mockResolvedValue(compositeDerive)
+    const onDirtyChange = vi.fn()
+    const onApply = vi.fn()
+    const draft = { name: 'Replay', duration: '1h', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'checkout', vusers: 10 }, { name: 'Search', script_id: 'search', vusers: 10 }] } as ScenarioUpsertPayload
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => { root.render(<TrafficProfileSourcePanel groupNames={['Checkout', 'Search']} scenarioDraft={draft} onApply={onApply} onDirtyChange={onDirtyChange} />) })
+
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Separate file per group')?.click() })
+    const inputs = Array.from(container.querySelectorAll('input[type="file"]')) as HTMLInputElement[]
+    Object.defineProperty(inputs[0], 'files', { configurable: true, value: [new File(['t,s1,s2\n0,1,2'], 'c.csv')] })
+    Object.defineProperty(inputs[1], 'files', { configurable: true, value: [new File(['t,s1,s2\n0,1,2'], 's.csv')] })
+    await act(async () => {
+      inputs[0].dispatchEvent(new Event('change', { bubbles: true }))
+      inputs[1].dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Analyze Checkout')?.click() })
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Analyze Search')?.click() })
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Build profile preview')?.click() })
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Apply production profile')?.click() })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    // Changing a group's workload series post-Apply flips panelDirty back to true.
+    const checkoutSeries = container.querySelector<HTMLSelectElement>('select[aria-label="Workload series for Checkout"]')!
+    await act(async () => {
+      checkoutSeries.value = 's2'
+      checkoutSeries.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Build profile preview')?.click() })
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Apply production profile')?.click() })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    // Changing a group's ART basis post-Apply flips panelDirty back to true.
+    const checkoutArtBasis = container.querySelector<HTMLSelectElement>('select[aria-label="ART basis for Checkout"]')!
+    await act(async () => {
+      checkoutArtBasis.value = 'operator_peak'
+      checkoutArtBasis.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    await act(async () => root.unmount())
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    container.remove()
+  })
+
+  it('keeps onDirtyChange true when shared mode re-uploads and analyzes a CSV with identical columns', async () => {
+    const file1Analysis = {
+      source: { kind: 'file' as const, file: { filename: 'traffic.csv', sheet: 'CSV', timestamp_column: 'timestamp', timestamp_mode: 'absolute' as const, value_columns: ['requests'], timezone: 'UTC' } },
+      sheets: [{ name: 'CSV', columns: ['timestamp', 'requests'], samples: [['2026-08-26T00:00:00Z', '15']] }],
+      series: defaultAnalysis.series,
+    }
+    const derivedResponse: TrafficProfileDeriveResponse = {
+      traffic_profile: {
+        version: 1,
+        source: file1Analysis.source,
+        value_semantics: 'tps',
+        runtime_target: 'tps',
+        interpolation: 'step',
+        source_duration: '30s',
+        target_duration: '30s',
+        gap_policy: 'hold',
+        mappings: [{ series_key: 'requests', series_name: 'requests', group_name: 'Checkout', peak_target: 30, points: [{ offset_ms: 0, target: 15 }, { offset_ms: 15_000, target: 30 }] }],
+        refreshed_at: '2026-08-27T00:00:00Z',
+      },
+      preview: [],
+      scenario_draft: { name: 'Replay', duration: '30s', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'script-1', vusers: 10, initialization: 'at_runtime' }] },
+      load_model_validation: {} as TrafficProfileDeriveResponse['load_model_validation'],
+    }
+    apiMock.analyzeTrafficProfile.mockReset().mockResolvedValue(file1Analysis)
+    apiMock.deriveTrafficProfile.mockReset().mockResolvedValue(derivedResponse)
+    const onApply = vi.fn()
+    const onDirtyChange = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const draft = { name: 'Replay', duration: '30s', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'script-1', vusers: 10, initialization: 'at_runtime' }] } as ScenarioUpsertPayload
+    await act(async () => { root.render(<TrafficProfileSourcePanel groupNames={['Checkout']} scenarioDraft={draft} onApply={onApply} onDirtyChange={onDirtyChange} />) })
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    const click = (label: string) => act(async () => {
+      Array.from(container.querySelectorAll('button')).find(item => item.textContent === label)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['timestamp,requests\n0,10'], 'traffic.csv', { type: 'text/csv', lastModified: 1000 })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    await click('Analyze source')
+    await click('Build profile preview')
+    await click('Apply production profile')
+    expect(onApply).toHaveBeenCalledTimes(1)
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['timestamp,requests\n0,99\n5,120'], 'traffic.csv', { type: 'text/csv', lastModified: 2000 })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    await click('Analyze source')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    await click('Build profile preview')
+    await click('Apply production profile')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await act(async () => root.unmount())
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    container.remove()
+  })
+
+  it('returns onDirtyChange to false when shared-mode file is cleared via Dropzone Remove', async () => {
+    const onDirtyChange = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const draft = { name: 'Replay', duration: '30s', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'script-1', vusers: 10 }] } as ScenarioUpsertPayload
+    await act(async () => { root.render(<TrafficProfileSourcePanel groupNames={['Checkout']} scenarioDraft={draft} onApply={vi.fn()} onDirtyChange={onDirtyChange} />) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['timestamp,requests\n0,10'], 'traffic.csv', { type: 'text/csv' })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    const remove = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Remove')!
+    await act(async () => { remove.click() })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  it('clears per_group uploads on unmount when switching to shared mode and back to per_group', async () => {
+    apiMock.analyzeTrafficProfile.mockReset().mockResolvedValue(defaultAnalysis)
+    const onDirtyChange = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const draft = { name: 'Replay', duration: '1h', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'checkout', vusers: 10 }, { name: 'Search', script_id: 'search', vusers: 10 }] } as ScenarioUpsertPayload
+    await act(async () => { root.render(<TrafficProfileSourcePanel groupNames={['Checkout', 'Search']} scenarioDraft={draft} onApply={vi.fn()} onDirtyChange={onDirtyChange} />) })
+
+    const click = (label: string) => act(async () => {
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent === label)?.click()
+    })
+    await click('Separate file per group')
+    const inputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="file"]'))
+    Object.defineProperty(inputs[0], 'files', { configurable: true, value: [new File(['t,s\n0,1'], 'c.csv')] })
+    Object.defineProperty(inputs[1], 'files', { configurable: true, value: [new File(['t,s\n0,2'], 's.csv')] })
+    await act(async () => {
+      inputs[0].dispatchEvent(new Event('change', { bubbles: true }))
+      inputs[1].dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click('Analyze Checkout')
+    await click('Analyze Search')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Build profile preview')).toBe(true)
+
+    await click('One source for all groups')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await click('Separate file per group')
+    expect(container.textContent).toContain('File required')
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Build profile preview')).toBe(false)
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  it('returns onDirtyChange to false when Dropzone Remove restores an existing file-backed profile', async () => {
+    const existingProfile: TrafficProfile = {
+      version: 1,
+      source: { kind: 'file', file: { filename: 'traffic.csv', sheet: 'CSV', timestamp_column: 'timestamp', timestamp_mode: 'absolute', value_columns: ['requests'], timezone: 'UTC' } },
+      value_semantics: 'tps',
+      runtime_target: 'tps',
+      interpolation: 'step',
+      source_duration: '30s',
+      target_duration: '30s',
+      gap_policy: 'hold',
+      mappings: [{ series_key: 'requests', series_name: 'requests', group_name: 'Checkout', peak_target: 30, points: [{ offset_ms: 0, target: 15 }] }],
+      refreshed_at: '2026-08-27T00:00:00Z',
+    }
+    const onDirtyChange = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const draft = { name: 'Replay', duration: '30s', scenario_mode: 'goal_oriented', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'script-1', vusers: 10 }] } as ScenarioUpsertPayload
+    await act(async () => { root.render(<TrafficProfileSourcePanel groupNames={['Checkout']} scenarioDraft={draft} existingProfile={existingProfile} onApply={vi.fn()} onDirtyChange={onDirtyChange} />) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['timestamp,other\n0,10'], 'replacement.csv', { type: 'text/csv' })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    const remove = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Remove')!
+    await act(async () => { remove.click() })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  it('keeps onDirtyChange false on Post-Apply Dropzone Remove until another panel field changes', async () => {
+    const fileAnalysis = {
+      source: { kind: 'file' as const, file: { filename: 'traffic.csv', sheet: 'CSV', timestamp_column: 'timestamp', timestamp_mode: 'absolute' as const, value_columns: ['requests'], timezone: 'UTC' } },
+      sheets: [{ name: 'CSV', columns: ['timestamp', 'requests'], samples: [['2026-08-26T00:00:00Z', '15']] }],
+      series: defaultAnalysis.series,
+    }
+    const derivedResponse: TrafficProfileDeriveResponse = {
+      traffic_profile: {
+        version: 1,
+        source: fileAnalysis.source,
+        value_semantics: 'tps',
+        runtime_target: 'tps',
+        interpolation: 'step',
+        source_duration: '30s',
+        target_duration: '30s',
+        gap_policy: 'hold',
+        mappings: [{ series_key: 'requests', series_name: 'requests', group_name: 'Checkout', peak_target: 30, points: [{ offset_ms: 0, target: 15 }] }],
+        refreshed_at: '2026-08-27T00:00:00Z',
+      },
+      preview: [],
+      scenario_draft: { name: 'Replay', duration: '30s', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'script-1', vusers: 10, initialization: 'at_runtime' }] },
+      load_model_validation: {} as TrafficProfileDeriveResponse['load_model_validation'],
+    }
+    apiMock.analyzeTrafficProfile.mockReset().mockResolvedValue(fileAnalysis)
+    apiMock.deriveTrafficProfile.mockReset().mockResolvedValue(derivedResponse)
+    const onApply = vi.fn()
+    const onDirtyChange = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const draft = { name: 'Replay', duration: '30s', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: 'Checkout', script_id: 'script-1', vusers: 10, initialization: 'at_runtime' }] } as ScenarioUpsertPayload
+    await act(async () => { root.render(<TrafficProfileSourcePanel groupNames={['Checkout']} scenarioDraft={draft} onApply={onApply} onDirtyChange={onDirtyChange} />) })
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    const click = (label: string) => act(async () => {
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent === label)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['timestamp,requests\n0,10'], 'traffic.csv', { type: 'text/csv', lastModified: 1000 })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    await click('Analyze source')
+    await click('Build profile preview')
+    await click('Apply production profile')
+    expect(onApply).toHaveBeenCalledTimes(1)
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await click('Remove')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await click('Prometheus')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
 })
