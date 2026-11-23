@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { StoredScenario } from '../types'
-import { useApi } from '../hooks/useApi'
 import { pageTimingCoverage, type BrowserSettingsSource } from './browserCaptureSettings'
 import { hasParameterPatch } from './parameterPatch'
 import { targetOrigin } from './newTestPresentation'
+import { useScenarioScriptDetails } from './useScenarioScriptDetails'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 
@@ -11,7 +11,9 @@ import LoadingState from './ux/LoadingState'
 // documentCapture is the script's own page-timing setting, which a group's or
 // the scenario's browser runtime section replaces.
 type ScriptReview = { id: string; name: string; target: string; assertions: string; assertionCount?: number; protocol?: string; documentCapture?: boolean }
-type ReviewedScenario = Pick<StoredScenario, 'id' | 'updated_at' | 'scripts' | 'data_pools' | 'runtime_settings'>
+type ReviewedScenario = Omit<Pick<StoredScenario, 'id' | 'updated_at' | 'scripts' | 'data_pools' | 'runtime_settings'>, 'scripts'> & {
+  scripts: Array<StoredScenario['scripts'][number] & { script_version?: string }>
+}
 type ReviewedGroup = ReviewedScenario['scripts'][number]
 
 const groupLabel = (group: ReviewedGroup) => group.name || group.script_name || group.script_id || `Group ${group.order + 1}`
@@ -39,60 +41,59 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
 }) {
   const TitleHeading = headingLevel
   const SubHeading = summary ? headingLevel : headingLevel === 'h4' ? 'h5' : 'h4'
-  const api = useApi()
-  const [review, setReview] = useState<{ scope: string; scripts: ScriptReview[] } | null>(null)
   const [refresh, setRefresh] = useState(0)
-  const scope = JSON.stringify([projectId, scenario.id, scenario.updated_at, scenario.scripts.map(group => group.script_id), refresh])
-  useEffect(() => {
-    let cancelled = false
-    const groups = [...new Map(scenario.scripts.filter(group => group.script_id).map(group => [group.script_id, group])).values()]
-    // Bounded sequential requests avoid a request burst for large scenarios.
-    void (async () => {
-      const scripts: ScriptReview[] = []
-      for (const group of groups) {
-        if (cancelled) return
-        try {
-          const stored = await api.getScript(group.script_id)
-          if (!stored.script) throw new Error('Script detail unavailable')
-          const definition = stored.script
-          const targets = new Set<string>()
-          const base = targetOrigin(definition.config?.base_url)
-          if (base) targets.add(base)
-          // Nested action structures vary by protocol; walk the action document
-          // iteratively and only expose safe target origins and assertion counts.
-          let assertions = 0
-          const stack: unknown[] = [definition.init, definition.actions, definition.teardown]
-          let visited = 0
-          while (stack.length && visited++ < 10000) {
-            const value = stack.pop()
-            if (Array.isArray(value)) { stack.push(...value); continue }
-            if (!value || typeof value !== 'object') continue
-            for (const [name, child] of Object.entries(value)) {
-              if ((name === 'url' || name === 'target') && typeof child === 'string') {
-                const origin = targetOrigin(child)
-                if (origin) targets.add(origin)
-              } else if (name === 'assertions' && Array.isArray(child)) assertions += child.length
-              else if (child && typeof child === 'object') stack.push(child)
-            }
-          }
-          scripts.push({ id: group.script_id, name: group.script_name || group.name || group.script_id,
-            target: targets.size ? [...targets].join(', ') : 'Target not exposed by this script — review configuration',
-            assertions: stack.length ? 'Assertion inventory incomplete — review script' : assertions ? `${assertions} script assertions configured` : 'No script assertions configured',
-            assertionCount: stack.length ? undefined : assertions,
-            protocol: definition.protocol, documentCapture: definition.config?.browser?.capture_document_metrics === true,
-          })
-        } catch {
-          scripts.push({ id: group.script_id, name: group.script_name || group.name || group.script_id,
-            target: 'Target unavailable — review script access/configuration', assertions: 'Script assertions not verified' })
+  const uniqueGroups = useMemo(
+    () => [...new Map(scenario.scripts.filter(group => group.script_id).map(group => [group.script_id, group])).values()],
+    [scenario.scripts],
+  )
+  const scriptDetails = useScenarioScriptDetails(
+    uniqueGroups.map(group => ({ id: group.script_id, version: group.script_version })),
+    { projectId, refresh },
+  )
+  const scripts = useMemo<ScriptReview[] | null>(() => {
+    if (scriptDetails.loading) return null
+    return uniqueGroups.map(group => {
+      const stored = scriptDetails.scriptsById.get(group.script_id)
+      const definition = stored?.script
+      if (!definition) {
+        return {
+          id: group.script_id,
+          name: group.script_name || group.name || group.script_id,
+          target: 'Target unavailable — review script access/configuration',
+          assertions: 'Script assertions not verified',
         }
       }
-      if (!cancelled) setReview({ scope, scripts })
-    })()
-    return () => { cancelled = true }
-  // scope includes the script identifiers; equivalent parent renders must not refetch.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, scope])
-  const scripts = review?.scope === scope ? review.scripts : null
+      const targets = new Set<string>()
+      const base = targetOrigin(definition.config?.base_url)
+      if (base) targets.add(base)
+      // Nested action structures vary by protocol; walk the action document
+      // iteratively and only expose safe target origins and assertion counts.
+      let assertions = 0
+      const stack: unknown[] = [definition.init, definition.actions, definition.teardown]
+      let visited = 0
+      while (stack.length && visited++ < 10000) {
+        const value = stack.pop()
+        if (Array.isArray(value)) { stack.push(...value); continue }
+        if (!value || typeof value !== 'object') continue
+        for (const [name, child] of Object.entries(value)) {
+          if ((name === 'url' || name === 'target') && typeof child === 'string') {
+            const origin = targetOrigin(child)
+            if (origin) targets.add(origin)
+          } else if (name === 'assertions' && Array.isArray(child)) assertions += child.length
+          else if (child && typeof child === 'object') stack.push(child)
+        }
+      }
+      return {
+        id: group.script_id,
+        name: group.script_name || group.name || group.script_id,
+        target: targets.size ? [...targets].join(', ') : 'Target not exposed by this script — review configuration',
+        assertions: stack.length ? 'Assertion inventory incomplete — review script' : assertions ? `${assertions} script assertions configured` : 'No script assertions configured',
+        assertionCount: stack.length ? undefined : assertions,
+        protocol: definition.protocol,
+        documentCapture: definition.config?.browser?.capture_document_metrics === true,
+      }
+    })
+  }, [scriptDetails.loading, scriptDetails.scriptsById, uniqueGroups])
   const pageTimings = scripts ? pageTimingCoverage(scenario, scripts) : { browserGroups: [], without: [] }
   const withoutPageTimings = pageTimings.without
   const parameterOverridesCount = scenario.scripts.reduce(

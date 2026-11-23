@@ -95,7 +95,7 @@
   cursor: ew-resize;
 }
 
-.composition-track-lane:focus-within {
+.composition-track-lane:has(.composition-track-slider:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -103,9 +103,66 @@
 .composition-group-editor {
   display: grid;
   gap: .7rem;
-  margin-top: .45rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border-subtle);
+  margin-bottom: .35rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.composition-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem .85rem;
+}
+
+.composition-filter-input {
+  flex: 1 1 15rem;
+  min-width: 0;
+  max-width: 24rem;
+  min-height: 2.2rem;
+  padding: .4rem .65rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.composition-filter-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.composition-filter-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.composition-filter-clear {
+  padding: 0;
+  min-height: 0;
+  font-size: 12px;
+}
+
+.composition-tracks {
+  display: grid;
+  gap: .65rem;
+}
+
+.composition-filter-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .85rem 1rem;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 8px;
+  color: var(--text-secondary);
 }
 
 .composition-group-editor .scenario-assignment-header h4 { margin: 0; }

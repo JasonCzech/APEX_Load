@@ -2731,7 +2731,7 @@ function AppShell({
       const expectedNextHash = viewToLocationHash(expectedNext);
       const baseHash = viewToLocationHash(baseView);
       const nextScenarioId =
-        route.view === "builder" ? route.scenarioId?.trim() : undefined;
+        route.view === "builder" || route.view === "inspect" ? route.scenarioId?.trim() : undefined;
       if (nextScenarioId && effectiveProjectId) {
         const key = `scenario:${nextScenarioId}:${effectiveProjectId}`;
         verifiedInPageScopedAssetKeyRef.current = key;
@@ -4109,6 +4109,10 @@ function AppShell({
                   initialScenarioId={view.scenarioId}
                   initialScenarioStep={view.scenarioStep}
                   initialScenarioDraftId={view.scenarioDraftId}
+                  effectiveAccessResources={visibleEffectiveAccessResources}
+                  effectiveAccessLoaded={!effectiveAccessChecking}
+                  effectiveAccessError={effectiveAccessError}
+                  canCreateReleases={canCreateReleases}
                   testStatuses={testStatuses}
                   onSelectTest={openRun}
                   onOpenCommandCenter={navigateToCommandCenter}

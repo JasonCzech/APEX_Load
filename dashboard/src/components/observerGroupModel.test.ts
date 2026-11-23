@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  clampGroupIntoObserverRoleSnapshot,
   clampVUsersForRole,
   LOAD_GROUP_MAX_VUSERS,
   maxSharedVUsersForRoles,
   maxVUsersForRole,
   OBSERVER_MAX_VUSERS,
+  remapIndexMapOnRemove,
+  restoreObserverRoleSnapshot,
   validateAggregateVUserDemand,
   validateGroupExecutionEnvelope,
 } from './observerGroupModel'
@@ -60,5 +63,20 @@ describe('observerGroupModel', () => {
     expect(clampVUsersForRole(Number.NaN, 'load')).toBe(0)
     expect(clampVUsersForRole(Number.NaN, 'load', 1)).toBe(1)
     expect(clampVUsersForRole(Number.POSITIVE_INFINITY, 'observer')).toBe(0)
+  })
+
+  it('snapshots and restores observer clamps unless edited while observer, and remaps index maps', () => {
+    const stages = [{ target_vusers: 50 }, { target_vusers: 100 }, { target_vusers: undefined }]
+    const { patch, snapshot } = clampGroupIntoObserverRoleSnapshot({ vusers: 100, stages })
+    expect(patch.vusers).toBe(10)
+    expect(patch.stages?.map(stage => stage.target_vusers)).toEqual([10, 10, undefined])
+    expect(restoreObserverRoleSnapshot({ vusers: patch.vusers!, stages: patch.stages }, snapshot)).toEqual({
+      vusers: 100,
+      stages,
+    })
+    expect(restoreObserverRoleSnapshot({ vusers: 4, stages: [{ target_vusers: 4 }] }, snapshot)).toEqual({})
+
+    const map = new Map([[0, 'a'], [1, 'b'], [2, 'c']])
+    expect([...remapIndexMapOnRemove(map, 1).entries()]).toEqual([[0, 'a'], [1, 'c']])
   })
 })

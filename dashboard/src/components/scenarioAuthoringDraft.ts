@@ -29,6 +29,7 @@ export interface ScenarioAuthoringDraft {
   shapeId: string
   templateId: string
   cloneId: string
+  releaseId?: string
   step: ScenarioWizardStep
   visited: number
   /**
@@ -419,6 +420,7 @@ export function parseScenarioDraftCheckpoint(parsed: unknown, project: string): 
     if (d.baselineTag !== undefined && (typeof d.baselineTag !== 'string' || !d.baselineTag || !record(b) || typeof b.name !== 'string' || !Array.isArray(b.groups) || typeof d.baselineShapeId !== 'string')) {
       delete d.baselineTag; delete d.baselineForm; delete d.baselineShapeId
     }
+    if (d.releaseId !== undefined && typeof d.releaseId !== 'string') delete d.releaseId
     return d as unknown as ScenarioAuthoringDraft
   } catch { return null }
 }

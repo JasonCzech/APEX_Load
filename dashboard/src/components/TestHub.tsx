@@ -62,6 +62,7 @@ import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import GroupPlacementEditor from './GroupPlacementEditor'
+import { isGroupPlacementInherited } from './assignmentLabels'
 import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatReviewErrorHandling, formatReviewTiming, resolveRuntimeOverrideFields, runtimeBrowserSettings, runtimeOverrideRowFromDraft, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { applyEffectiveRuntimeSettingsToGroupsWithReport, type RuntimeApplyReport } from './runtimeSettingsApply'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
@@ -105,7 +106,19 @@ import { ApiError } from '../hooks/apiClient'
 import { NavigationGuardRunnerContext, useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { dialogBackdropProps } from './dialogBackdropProps'
-import { clampVUsersForRole, maxSharedVUsersForRoles, maxVUsersForRole, OBSERVER_MAX_VUSERS, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
+import {
+  clampGroupIntoObserverRoleSnapshot,
+  clampVUsersForRole,
+  maxSharedVUsersForRoles,
+  maxVUsersForRole,
+  OBSERVER_MAX_VUSERS,
+  remapIndexMapOnRemove,
+  restoreObserverRoleSnapshot,
+  validateAggregateVUserDemand,
+  validateGroupExecutionEnvelope,
+  type ObserverRoleClampSnapshot,
+} from './observerGroupModel'
+import { ScenarioScriptDetailsProvider } from './useScenarioScriptDetails'
 import { validateGeneratorAssignment } from './generatorAssignmentValidation'
 import {
   scenarioScriptConflict,
@@ -175,9 +188,9 @@ interface Props {
   onOpenCommandCenter?: (id: string) => void
   onCreateTestFromScenario?: (scenarioId: string) => void
   onNavigate?: (page: NavPage) => void
-  onScenarioViewChange?: (view: 'library' | 'builder' | 'plans') => void
+  onScenarioViewChange?: (view: 'library' | 'builder' | 'inspect' | 'plans') => void
   onScenarioRouteChange?: (route: ScenarioAuthoringRouteState, options?: { replace?: boolean }) => void
-  initialView?: 'library' | 'builder' | 'plans'
+  initialView?: 'library' | 'builder' | 'inspect' | 'plans'
   /** A scenario a link names, opened in the builder (at initialScenarioStep). */
   initialScenarioId?: string
   initialScenarioStep?: ScenarioWizardStep
@@ -185,6 +198,10 @@ interface Props {
   initialScenarioDraftId?: string
   featurePolicySignal?: number
   onScriptWorkflowChange?: (active: boolean) => void
+  effectiveAccessResources?: DashboardAuthEffectiveAccessResource[]
+  effectiveAccessLoaded?: boolean
+  effectiveAccessError?: boolean
+  canCreateReleases?: boolean
 }
 
 const SCENARIO_SORT_FIELDS = ['updated_at', 'name', 'scripts', 'data_pools', 'created_at', 'associated_releases', 'last_run_test_id', 'last_run_at', 'last_run_ended_at', 'result_count'] as const
@@ -263,6 +280,7 @@ const scenarioWizardSteps: Array<{ id: ScenarioWizardStep, label: string }> = [
   { id: 'review', label: 'Review' },
 ]
 
+const FORM_JSON_DEBOUNCE_MS = 250
 const SCENARIO_AUTOSAVE_DELAY_MS = 1500
 
 const RUN_SETTINGS_STEP_INDEX = scenarioWizardSteps.findIndex(step => step.id === 'run')
@@ -447,9 +465,9 @@ const ERROR_HANDLING_ASSURANCE_CARDS = [
   { flag: 'snapshot_on_error', title: runtimeConfigFieldLabel('error_handling.snapshot_on_error') ?? 'Capture exchange snapshot on error', description: 'Preserve request/response context for failed actions.', inheritLabel: INHERIT_SCRIPT_VALUE },
 ] as const
 
-function findScriptById(scripts: StoredScript[], scriptId?: string) {
+function findScriptById(scripts: Map<string, StoredScript> | StoredScript[], scriptId?: string) {
   if (!scriptId) return undefined
-  return scripts.find(script => script.id === scriptId)
+  return scripts instanceof Map ? scripts.get(scriptId) : scripts.find(script => script.id === scriptId)
 }
 
 function createDefaultStages(vusers: number, rampUp = '2m', totalDuration = '5m', rampDown = '1m'): LoadStageDraft[] {
@@ -848,7 +866,7 @@ function ScenarioModelPreviewPanel({
   )
 }
 
-function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, onOpenCommandCenter, onCreateTestFromScenario, onNavigate, onScenarioViewChange, onScenarioRouteChange, initialView = 'library', initialScenarioId, initialScenarioStep, initialScenarioDraftId, featurePolicySignal = 0 }: Props) {
+function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, onOpenCommandCenter, onCreateTestFromScenario, onNavigate, onScenarioViewChange, onScenarioRouteChange, initialView = 'library', initialScenarioId, initialScenarioStep, initialScenarioDraftId, featurePolicySignal = 0, effectiveAccessResources: effectiveAccessResourcesProp, effectiveAccessLoaded: effectiveAccessLoadedProp, effectiveAccessError: effectiveAccessErrorProp, canCreateReleases: canCreateReleasesProp }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectId = activeProject?.id
@@ -864,6 +882,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     [allScenarios, archiveState],
   )
   const [scripts, setScripts] = useState<StoredScript[]>([])
+  const scriptsById = useMemo(() => new Map(scripts.map(script => [script.id, script])), [scripts])
   const dataPoolsState = useDataPools(activeProjectId)
   const [loadModelTemplates, setLoadModelTemplates] = useState<LoadModelTemplate[]>([])
   const [loadModelSupportMatrix, setLoadModelSupportMatrix] = useState<LoadModelSupportEntry[]>([])
@@ -879,6 +898,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const scenarioLastProbeAtRef = useRef(0)
   const scenarioProbeFailuresRef = useRef(0)
   const [showForm, setShowForm] = useState(initialView === 'builder')
+  const [inspectingScenario, setInspectingScenario] = useState(initialView === 'inspect' && Boolean(initialScenarioId))
   const [showPlans, setShowPlans] = useState(initialView === 'plans')
   const resetBuilderToBlankRef = useRef<() => void>(() => undefined)
   const clearLocalBuilderStateRef = useRef<() => void>(() => undefined)
@@ -935,6 +955,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [csvSourceDirty, setCsvSourceDirty] = useState(false)
   const [monitorBindingsDirty, setMonitorBindingsDirty] = useState(false)
   const [visitedDataKey, setVisitedDataKey] = useState('')
+  const [visitedMonitorRulesKey, setVisitedMonitorRulesKey] = useState('')
+  const [expandedPlacementGroups, setExpandedPlacementGroups] = useState<Set<number>>(() => new Set())
+  const [frozenVUserSliderMax, setFrozenVUserSliderMax] = useState<number | null>(null)
+  const observerRoleSnapshotsRef = useRef(new Map<number, ObserverRoleClampSnapshot<LoadStageDraft>>())
   // Set when the current browser checkpoint was written by autosave rather
   // than by an explicit Save draft, so Discard can undo only autosaves.
   const autosaveSavedAtRef = useRef('')
@@ -968,8 +992,42 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // offered with that error only.
   const [createNeedsNewIntent, setCreateNeedsNewIntent] = useState('')
   const [form, setForm] = useState<ScenarioFormState>(() => emptyScenarioForm())
-  // The form serialized once per change, shared by the fingerprints and the dirty check.
-  const formJson = useMemo(() => JSON.stringify(form), [form])
+  const cleanFormRef = useRef<ScenarioFormState>(form)
+  const [settledFormSnapshot, setSettledFormSnapshot] = useState<{ form: ScenarioFormState; json: string }>(() => ({
+    form,
+    json: JSON.stringify(form),
+  }))
+  const formJsonPending = settledFormSnapshot.form !== form
+  const formJson = settledFormSnapshot.json
+  const settledFormSnapshotRef = useRef(settledFormSnapshot)
+  settledFormSnapshotRef.current = settledFormSnapshot
+  useEffect(() => {
+    if (!formJsonPending) return undefined
+    const timer = window.setTimeout(() => {
+      const next = { form, json: JSON.stringify(form) }
+      settledFormSnapshotRef.current = next
+      setSettledFormSnapshot(next)
+    }, FORM_JSON_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [form, formJsonPending])
+  const flushFormJson = useCallback(() => {
+    const currentForm = currentDraftRef.current.form
+    if (settledFormSnapshotRef.current.form === currentForm) {
+      return settledFormSnapshotRef.current.json
+    }
+    const json = JSON.stringify(currentForm)
+    const next = { form: currentForm, json }
+    settledFormSnapshotRef.current = next
+    setSettledFormSnapshot(next)
+    return json
+  }, [])
+  const applyLoadedForm = useCallback((nextForm: ScenarioFormState, serialized?: string) => {
+    cleanFormRef.current = nextForm
+    setForm(nextForm)
+    const nextSnapshot = { form: nextForm, json: serialized ?? JSON.stringify(nextForm) }
+    settledFormSnapshotRef.current = nextSnapshot
+    setSettledFormSnapshot(nextSnapshot)
+  }, [])
   // Reloads a telemetry policy select after a save check found its list stale.
   const [telemetryPolicyRefresh, setTelemetryPolicyRefresh] = useState(0)
   const [telemetryBudgetPolicyRefresh, setTelemetryBudgetPolicyRefresh] = useState(0)
@@ -1014,6 +1072,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ))
     if (prev === 'builder' && initialView !== 'builder') {
       resetBuilderToBlankRef.current()
+    } else if (prev === 'inspect' && initialView !== 'inspect') {
+      resetBuilderToBlankRef.current()
     } else if (initialView === 'builder' && stillBoundToDepartingTarget) {
       if (!initialScenarioId && !initialScenarioDraftId) {
         resetBuilderToBlankRef.current()
@@ -1031,6 +1091,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       }
     }
     setShowForm(initialView === 'builder')
+    setInspectingScenario(initialView === 'inspect' && Boolean(initialScenarioId))
     setShowPlans(initialView === 'plans')
   }, [initialScenarioDraftId, initialScenarioId, initialView])
   const emitScenarioRoute = useCallback((route: ScenarioAuthoringRouteState, options?: { replace?: boolean; notifyViewChange?: boolean }) => {
@@ -1100,6 +1161,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [scriptReleaseFilter, setScriptReleaseFilter] = useState('all')
   const applicationContext = useContext(ApplicationContext)
   const [scenarioReleaseId, setScenarioReleaseId] = useState('')
+  const [loadedScenarioReleaseLabel, setLoadedScenarioReleaseLabel] = useState('')
   // The release the picker showed when the builder loaded this scenario. A save
   // changes the scenario's release assignment only when the picker differs from it.
   const scenarioReleaseLoadedRef = useRef('')
@@ -1136,8 +1198,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [goalSizingError, setGoalSizingError] = useState('')
   const [goalArtModes, setGoalArtModes] = useState<Record<string, 'manual' | 'baseline'>>({})
   const [goalArtUnits, setGoalArtUnits] = useState<Record<string, 'ms' | 's'>>({})
-  const [effectiveAuthAccessResources, setEffectiveAuthAccessResources] = useState<DashboardAuthEffectiveAccessResource[]>([])
-  const [effectiveAccessLoaded, setEffectiveAccessLoaded] = useState(false)
+  const [fetchedAuthAccessResources, setFetchedAuthAccessResources] = useState<DashboardAuthEffectiveAccessResource[]>([])
+  const [fetchedEffectiveAccessLoaded, setFetchedEffectiveAccessLoaded] = useState(false)
+  const hasParentEffectiveAccess = effectiveAccessResourcesProp !== undefined || effectiveAccessLoadedProp !== undefined || Boolean(effectiveAccessErrorProp)
+  const effectiveAuthAccessResources = effectiveAccessResourcesProp ?? fetchedAuthAccessResources
+  const effectiveAccessLoaded = hasParentEffectiveAccess
+    ? (effectiveAccessLoadedProp ?? Boolean(effectiveAccessErrorProp))
+    : fetchedEffectiveAccessLoaded
   const [stageGroupIndex, setStageGroupIndex] = useState(0)
   const [runtimeGroupIndex, setRuntimeGroupIndex] = useState(0)
   const [runSettingsTab, setRunSettingsTab] = useState<RunSettingsTab>('scenario')
@@ -1207,8 +1274,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setGoalBaselineReports({})
     setGoalBaselineLoadingId('')
     setGoalSizingError('')
-    setEffectiveAuthAccessResources([])
-    setEffectiveAccessLoaded(false)
+    setFetchedAuthAccessResources([])
+    setFetchedEffectiveAccessLoaded(false)
     setError('')
     // The builder's identity and every authored value belong to the project in
     // which the draft was opened. An unchanged edit is intentionally not dirty,
@@ -1221,7 +1288,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     editingBaselineUpdatedAtRef.current = ''
     setScenarioBaseline(null)
     setScenarioConflict(null)
-    setForm(emptyScenarioForm())
+    setLoadedScenarioReleaseLabel('')
+    applyLoadedForm(emptyScenarioForm())
+    setExpandedPlacementGroups(new Set())
+    observerRoleSnapshotsRef.current.clear()
+    setVisitedMonitorRulesKey('')
+    setFrozenVUserSliderMax(null)
     setSlaGroupKeys(allocateTransactionSlaGroupKeys(1))
     setSelectedLoadModelTemplateId('')
     setSelectedShapeId('')
@@ -1239,6 +1311,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const initialBareStepIndex = initialBareBuilderStep
       ? scenarioWizardSteps.findIndex(step => step.id === initialBareBuilderStep)
       : -1
+    setInspectingScenario(route.initialView === 'inspect' && Boolean(route.initialScenarioId))
     setWizardStep(initialBareStepIndex >= 0 && initialBareBuilderStep ? initialBareBuilderStep : 'scripts')
     setMaxVisitedWizardIndex(initialBareStepIndex >= 0 ? initialBareStepIndex : 0)
     setStageGroupIndex(0)
@@ -1251,7 +1324,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setReviewScriptId(null)
     setPrerequisiteScript(null)
     setSlaDraftState(emptyTransactionSLADraftState())
-  }, [activeProjectId])
+  }, [activeProjectId, applyLoadedForm])
   const formGroups = useMemo(
     () => form.groups.length > 0 ? form.groups : [emptyScenarioGroup()],
     [form.groups],
@@ -1264,10 +1337,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     () => formGroups.map((group, index) => ({
       id: slaGroupKeys[index],
       name: group.name || `Group ${index + 1}`,
-      scriptName: findScriptById(scripts, group.script_id)?.name,
+      scriptName: findScriptById(scriptsById, group.script_id)?.name,
       overrideMs: group.transactionResponseTimeSlaMs,
     })),
-    [formGroups, scripts, slaGroupKeys],
+    [formGroups, scriptsById, slaGroupKeys],
   )
   const prevSlaGroupMetaRef = useRef({
     length: slaGroupOptions.length,
@@ -1289,8 +1362,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // A group a traffic profile drives shows the profile's peak, not its seed VUsers.
   const compositionTimelineGroups = useMemo(() => scenarioTimelineGroups(formGroups.map(scenarioDraftGroupFromForm)).map((group, index) => {
     const mapping = trafficProfileMappingForGroup(form.traffic_profile, formGroups[index]?.name || `Group ${index + 1}`)
-    return mapping ? { ...group, loadLabel: `peak ${formatProfileLoad(mapping.peak_target, form.traffic_profile?.runtime_target)}` } : group
-  }), [form.traffic_profile, formGroups])
+    const scriptName = scriptsById.get(formGroups[index]?.script_id || '')?.name
+    return {
+      ...group,
+      ...(scriptName ? { scriptName } : {}),
+      ...(mapping ? { loadLabel: `peak ${formatProfileLoad(mapping.peak_target, form.traffic_profile?.runtime_target)}` } : {}),
+    }
+  }), [form.traffic_profile, formGroups, scriptsById])
   const allScenarioGroupsHaveScripts = formGroups.every(group => Boolean(group.script_id.trim()))
   const duplicateGroupNameIndexes = useMemo(
     () => duplicateScenarioGroupNameIndexes(formGroups.map(group => group.name)),
@@ -1315,7 +1393,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 	// produce. Until a group has a script they are not known, and all are offered.
 	const groupProtocols = useMemo(() => {
 		const protocols = [...new Set(formGroups.flatMap(group => {
-			const script = findScriptById(scripts, group.script_id)
+			const script = findScriptById(scriptsById, group.script_id)
 			if (!script) return []
 			const base = scriptProtocols(script)
 			const isLLM = Boolean(
@@ -1324,7 +1402,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 			return isLLM ? [...base, 'llm'] : base
 		}))]
 		return protocols.length > 0 ? protocols : undefined
-	}, [formGroups, scripts])
+	}, [formGroups, scriptsById])
 	const goalDrivenStoredConfig = form.goal_config?.workload_shape_config?.goal_driven
 	const goalDrivenConfig: GoalDrivenConfig = useMemo(() => {
 		if (goalDrivenStoredConfig) return goalDrivenStoredConfig
@@ -1458,7 +1536,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const observerEnvelopeError = useMemo(() => {
     for (let index = 0; index < formGroups.length; index += 1) {
       const group = formGroups[index]
-      const script = findScriptById(scripts, group.script_id)
+      const script = findScriptById(scriptsById, group.script_id)
       const peakVUsers = Math.max(Number(group.vusers) || 0, maxStageVUsers(group.stages))
       const groupError = validateGroupExecutionEnvelope({
         role: group.role,
@@ -1469,7 +1547,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       if (groupError) return groupError
     }
     return ''
-  }, [formGroups, scripts])
+  }, [formGroups, scriptsById])
   const aggregateEnvelopeError = useMemo(
     () => validateAggregateVUserDemand(formGroups, 'Scenario') || '',
     [formGroups],
@@ -1484,11 +1562,20 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
     return ''
   }, [form, formGroups])
-  const showBrowserRuntimeSettings = formGroups.some(group => findScriptById(scripts, group.script_id)?.protocol === 'browser')
   const canManageTests = useMemo(
     () => isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_tests'),
     [effectiveAuthAccessResources],
   )
+  const canCreateReleasesAllowed = useMemo(() => {
+    if (canCreateReleasesProp !== undefined) return canCreateReleasesProp
+    const mentionsReleaseOps = effectiveAuthAccessResources.some(resource =>
+      resource.operations.some(op => op.id === 'manage_applications' || op.id === 'manage_application_repository' || op.id === 'manage_repository_releases'),
+    )
+    if (!mentionsReleaseOps) return canManageTests
+    return isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_applications')
+      || isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_application_repository')
+      || isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_repository_releases')
+  }, [canCreateReleasesProp, canManageTests, effectiveAuthAccessResources])
   const canManageScripts = isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_scripts')
   const canManageDataPools = isEffectiveOperationAllowed(effectiveAuthAccessResources, 'manage_data_pools')
   const canManageProjects = useMemo(
@@ -1521,7 +1608,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       duration: form.duration,
       scenarioMode: form.scenario_mode,
       groups: formGroups.map((group, index) => ({
-        name: group.name || findScriptById(scripts, group.script_id)?.name || undefined,
+        name: group.name || findScriptById(scriptsById, group.script_id)?.name || undefined,
         vusers: Number(group.vusers) || 0,
         ramp_up: group.ramp_up,
         ramp_down: group.ramp_down,
@@ -1532,7 +1619,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       goalTargetTps: form.goal_config?.target_average_tps,
       trafficProfile: form.traffic_profile,
     }),
-	[form.duration, form.goal_config?.target_average_tps, form.scenario_mode, form.traffic_profile, formGroups, goalDrivenConfig.groups, isGoalDriven, isGuidedClosedVUser, scripts],
+	[form.duration, form.goal_config?.target_average_tps, form.scenario_mode, form.traffic_profile, formGroups, goalDrivenConfig.groups, isGoalDriven, isGuidedClosedVUser, scriptsById],
   )
   // The draft as New Test will run it: the VUser picture the builder draws.
   const scenarioRunPlan = useMemo(() => scenarioLoadPreview(scenarioDraftFromForm({ ...form, groups: formGroups })), [form, formGroups])
@@ -1562,7 +1649,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       return String(leftValue).localeCompare(String(rightValue), undefined, { numeric: true, sensitivity: 'base' }) * direction
     })
   }, [scriptLibraryQuery, scriptLibrarySortDirection, scriptLibrarySortField, scripts, scriptReadinessFilter, scriptProtocolFilter, scriptReleaseFilter])
-  const showScenarioLibrary = !showForm && !showPlans
+  const showScenarioLibrary = !showForm && !showPlans && !inspectingScenario
   const sourcePending = scenarioSourceMode === 'csv_driven'
     ? selectedShapeId !== CSV_DRIVEN_SHAPE_ID || !form.traffic_profile
     : scenarioSourceMode === 'traffic_profile'
@@ -1579,6 +1666,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       setVisitedDataKey(currentDataTargetKey)
     }
   }, [currentDataTargetKey, showForm, wizardStep])
+  const currentMonitorRulesKey = showForm ? `${activeProjectId || ''}:${editingId || 'new'}:${scenarioDraftGenerationRef.current}` : ''
+  useEffect(() => {
+    if (showForm && wizardStep === 'data' && currentMonitorRulesKey) {
+      setVisitedMonitorRulesKey(currentMonitorRulesKey)
+    }
+  }, [currentMonitorRulesKey, showForm, wizardStep])
   useEffect(() => {
     if (!showForm) return
     const panel = wizardPanelRef.current
@@ -1760,8 +1853,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       setScripts(nextScripts)
       setLoadModelTemplates(templateRes.templates || [])
       setLoadModelSupportMatrix(supportRes.support_matrix || [])
+      const nextScriptIds = new Set(nextScripts.map(script => script.id))
       const droppedOnRefresh = currentDraftRef.current.form.groups.reduce<string[]>((acc, group, index) => {
-        if (!group.script_id || nextScripts.some(script => script.id === group.script_id)) return acc
+        if (!group.script_id || nextScriptIds.has(group.script_id)) return acc
         if (group.parameterOverrides && Object.keys(group.parameterOverrides).length > 0) {
           acc.push(group.name || `Group ${index + 1}`)
         }
@@ -1770,19 +1864,24 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       if (droppedOnRefresh.length > 0) {
         setInputsNotice(`Parameter overrides for ${droppedOnRefresh.join(', ')} were cleared because the script was removed.`)
       }
-      setForm(prev => ({
-        ...prev,
-        groups: ensureScenarioGroups(prev.groups.map(group => {
-          const keptScript = group.script_id && nextScripts.some(script => script.id === group.script_id) ? group.script_id : ''
-          if (!group.script_id || keptScript) {
-            return { ...group, script_id: keptScript }
-          }
-          const updatedGroup = { ...group, script_id: '' }
-          delete updatedGroup.parameterOverrides
-          delete updatedGroup.parameterOverridesScriptId
-          return updatedGroup
-        })),
-      }))
+      setForm(prev => {
+        if (prev.groups.length > 0 && !prev.groups.some(group => group.script_id && !nextScriptIds.has(group.script_id))) {
+          return prev
+        }
+        return {
+          ...prev,
+          groups: ensureScenarioGroups(prev.groups.map(group => {
+            const keptScript = group.script_id && nextScriptIds.has(group.script_id) ? group.script_id : ''
+            if (!group.script_id || keptScript) {
+              return { ...group, script_id: keptScript }
+            }
+            const updatedGroup = { ...group, script_id: '' }
+            delete updatedGroup.parameterOverrides
+            delete updatedGroup.parameterOverridesScriptId
+            return updatedGroup
+          })),
+        }
+      })
     } catch (err: unknown) {
       if (requestGeneration === refreshGenerationRef.current && currentProjectIdRef.current === projectId) {
         setError(getErrorMessage(err, 'Unable to load scenarios'))
@@ -1837,12 +1936,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     return () => { cancelled = true }
   }, [api])
   useEffect(() => {
+    if (hasParentEffectiveAccess) return undefined
     let cancelled = false
     const projectId = activeProjectId
     const requestScopeKey = effectiveAccessScopeKey
     const isCurrentRequest = () => !cancelled && effectiveAccessScopeKeyRef.current === requestScopeKey
-    setEffectiveAuthAccessResources([])
-    setEffectiveAccessLoaded(false)
+    setFetchedAuthAccessResources([])
+    setFetchedEffectiveAccessLoaded(false)
     if (!projectId) return () => { cancelled = true }
     const loadEffectiveAccess = async () => {
       try {
@@ -1851,15 +1951,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           application_repository_id: applicationRepository?.id,
         })
         if (isCurrentRequest()) {
-          setEffectiveAuthAccessResources(response.resources || [])
+          setFetchedAuthAccessResources(response.resources || [])
         }
       } catch {
         if (isCurrentRequest()) {
-          setEffectiveAuthAccessResources([])
+          setFetchedAuthAccessResources([])
         }
       } finally {
         if (isCurrentRequest()) {
-          setEffectiveAccessLoaded(true)
+          setFetchedEffectiveAccessLoaded(true)
         }
       }
     }
@@ -1867,7 +1967,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     return () => {
       cancelled = true
     }
-  }, [activeProjectId, activeProject?.domain_id, api, applicationRepository?.id, effectiveAccessScopeKey])
+  }, [activeProjectId, activeProject?.domain_id, api, applicationRepository?.id, effectiveAccessScopeKey, hasParentEffectiveAccess])
   useEffect(() => {
     // Only tear down manage-only views once access has loaded; the brief
     // default-DENY window before the access fetch resolves must not reset a
@@ -1878,14 +1978,28 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         emitScenarioRoute({ view: 'library' }, { replace: true, notifyViewChange: true })
       }
       setShowForm(false)
-      setEditingId(null)
+      if (!inspectingScenario) setEditingId(null)
     }
-  }, [canManageTests, effectiveAccessLoaded, emitScenarioRoute])
+  }, [canManageTests, effectiveAccessLoaded, emitScenarioRoute, inspectingScenario])
 
   useEffect(() => {
     setStageGroupIndex(current => Math.min(current, Math.max(0, form.groups.length - 1)))
     setRuntimeGroupIndex(current => Math.min(current, Math.max(0, form.groups.length - 1)))
   }, [form.groups.length])
+
+  useEffect(() => {
+    setFrozenVUserSliderMax(null)
+  }, [activeGroupIndex, activeStageGroup.role])
+  useEffect(() => {
+    if (frozenVUserSliderMax === null) return undefined
+    const release = () => setFrozenVUserSliderMax(null)
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+    return () => {
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+    }
+  }, [frozenVUserSliderMax])
 
   useEffect(() => {
     scriptGroupRefs.current = scriptGroupRefs.current.slice(0, form.groups.length)
@@ -1894,20 +2008,62 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     ))
   }, [form.groups.length])
 
+  const estimateRequestPayload = useMemo(
+    () => (
+      showForm && form.groups.length > 0 && !form.groups.some(group => !group.script_id)
+        ? scenarioEstimateRequest(
+          scenarioDraftFromForm({
+            ...form,
+            name: '',
+            data_pools: [],
+          }),
+          { projectId: activeProjectId },
+        )
+        : null
+    ),
+    // Omit form.name and form.data_pools so non-capacity keystrokes never re-trigger estimateTest.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      activeProjectId,
+      form.assignment,
+      form.duration,
+      form.goal_config,
+      form.groups,
+      form.joint_evidence,
+      form.resource_baseline,
+      form.runtime_settings,
+      form.scenario_mode,
+      form.script_shakeout,
+      form.start_delay,
+      form.telemetry_acceptance_policy_id,
+      form.telemetry_budget_policy_id,
+      form.termination_mode,
+      form.traffic_profile,
+      showForm,
+    ],
+  )
+  const estimateRequestKey = useMemo(
+    () => (estimateRequestPayload ? JSON.stringify(estimateRequestPayload) : ''),
+    [estimateRequestPayload],
+  )
+  const estimateRequestPayloadRef = useRef(estimateRequestPayload)
+  estimateRequestPayloadRef.current = estimateRequestPayload
+
   useEffect(() => {
-    if (!showForm || form.groups.length === 0 || form.groups.some(group => !group.script_id)) {
+    if (!showForm || !estimateRequestKey || !estimateRequestPayloadRef.current) {
       setDraftEstimate(null)
       setEstimateLoading(false)
       setEstimateError('')
-      return
+      return undefined
     }
 
     let cancelled = false
     setEstimateError('')
+    const requestPayload = estimateRequestPayloadRef.current
     const timer = window.setTimeout(() => {
       if (cancelled) return
       setEstimateLoading(true)
-      api.estimateTest(scenarioEstimateRequest(scenarioDraftFromForm(form), { projectId: activeProjectId }))
+      api.estimateTest(requestPayload)
       .then((estimate) => {
         if (cancelled) return
         setDraftEstimate(estimate)
@@ -1927,7 +2083,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [activeProjectId, api, form, showBrowserRuntimeSettings, showForm])
+  }, [api, estimateRequestKey, showForm])
 
   const scenarioReleaseOptions = useMemo(() => {
     const names = new Set<string>()
@@ -1990,6 +2146,16 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // Nothing saved yet and nothing narrowing the list.
   const scenarioLibraryEmpty = scenariosLoadedFor === activeProjectId && scenarios.length === 0 && federationRemoteScenarioRows.length === 0 && scenarioFilterCount === 0 && !scenarioQuery.trim()
   const scenarioPagination = useLibraryPagination(visibleScenarioIds.length + federationRemoteScenarioRows.length, JSON.stringify([activeProjectId, visibleScenarioIds, federationRemoteScenarioRows.map(item => item.id)]), filterScope)
+  const scriptPickerPagination = useLibraryPagination(
+    visibleScriptLibrary.length,
+    JSON.stringify([activeProjectId, scriptLibraryQuery, scriptReleaseFilter, scriptProtocolFilter, scriptReadinessFilter, scriptLibrarySortField, scriptLibrarySortDirection, visibleScriptLibrary.map(script => script.id)]),
+  )
+  const pageScriptLibrary = visibleScriptLibrary.slice(scriptPickerPagination.start, scriptPickerPagination.end)
+  const cloneScenarioPagination = useLibraryPagination(
+    filteredCloneScenarios.length,
+    JSON.stringify([activeProjectId, scenarioCloneQuery, filteredCloneScenarios.map(scenario => scenario.id)]),
+  )
+  const pageCloneScenarios = filteredCloneScenarios.slice(cloneScenarioPagination.start, cloneScenarioPagination.end)
   const pageScenarios = showLocalScenarios ? sorted.slice(scenarioPagination.start, scenarioPagination.end) : []
   // Every library row is local unless a remote workspace contributes rows, so the Source column only appears then.
   const showScenarioSource = federationRemoteScenarioRows.length > 0
@@ -2070,6 +2236,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const resetBuilderToBlank = useCallback(() => {
     setAutosaveSkipped('')
     setScenarioReleaseId('')
+    setLoadedScenarioReleaseLabel('')
     scenarioReleaseLoadedRef.current = ''
     setNewScenarioReleaseName('')
     setScriptReleaseFilter('all')
@@ -2077,7 +2244,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setCsvSourceDirty(false)
     setMonitorBindingsDirty(false)
     setVisitedDataKey('')
+    setVisitedMonitorRulesKey('')
+    setExpandedPlacementGroups(new Set())
+    observerRoleSnapshotsRef.current.clear()
+    setFrozenVUserSliderMax(null)
     checkpointTargetRef.current = 'new'
+    checkpointBaselineRef.current = ''
     // Leaving the builder's work leaves its project draft in the library.
     projectDraftRef.current = null
     builderSessionRef.current += 1
@@ -2107,7 +2279,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setOpeningDraftId('')
     setScenarioBaseline(null)
     setScenarioConflict(null)
-    setForm(emptyScenarioForm())
+    applyLoadedForm(emptyScenarioForm())
     setSlaGroupKeys(allocateTransactionSlaGroupKeys(1))
     setSelectedLoadModelTemplateId('')
     setSelectedShapeId('')
@@ -2135,7 +2307,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setReviewScriptId(null)
     setPrerequisiteScript(null)
     setSlaDraftState(emptyTransactionSLADraftState())
-  }, [])
+  }, [applyLoadedForm])
 
   const openCreate = useCallback(() => {
     if (!canManageTests) {
@@ -2146,6 +2318,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     resetBuilderToBlank()
     setAuthoringDraft(readScenarioDraftCheckpoint(activeProjectId || ''))
     setSavedNotice('')
+    setInspectingScenario(false)
     setShowForm(true)
     setShowPlans(false)
     emitScenarioRoute({ view: 'builder', scenarioStep: 'scripts' }, { notifyViewChange: true })
@@ -2183,6 +2356,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const openScenarioLibrary = useCallback(() => {
     resetBuilderToBlank()
     setAuthoringDraft(readScenarioDraftCheckpoint(activeProjectId || ''))
+    setInspectingScenario(false)
     setShowForm(false)
     setShowPlans(false)
     emitScenarioRoute({ view: 'library' }, { notifyViewChange: true })
@@ -2190,6 +2364,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
   const openExecutionPlans = useCallback(() => {
     resetBuilderToBlank()
+    setInspectingScenario(false)
     setShowForm(false)
     setShowPlans(true)
     emitScenarioRoute({ view: 'plans' }, { notifyViewChange: true })
@@ -2213,14 +2388,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }, [openExecutionPlans])
 
   const scenarioPageControls = useMemo(() => (
-    <PageViewToggle
-      value={showPlans ? 'plans' : showForm ? 'builder' : 'library'}
+    <PageViewToggle<'library' | 'builder' | 'plans' | 'inspect'>
+      value={showPlans ? 'plans' : inspectingScenario ? 'inspect' : showForm ? 'builder' : 'library'}
       ariaLabel="Scenario page view"
       className="scenario-page-toggle topbar-page-section-toggle"
       onChange={view => {
         if (view === 'library') guardedOpenScenarioLibrary()
         else if (view === 'plans') guardedOpenExecutionPlans()
-        else guardedOpenCreate()
+        else if (view === 'builder') guardedOpenCreate()
       }}
       options={[
         { value: 'library', label: 'Scenario library' },
@@ -2228,32 +2403,33 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         { value: 'plans', label: 'Execution plans' },
       ]}
     />
-  ), [canManageTests, guardedOpenCreate, guardedOpenExecutionPlans, guardedOpenScenarioLibrary, showForm, showPlans])
+  ), [canManageTests, guardedOpenCreate, guardedOpenExecutionPlans, guardedOpenScenarioLibrary, inspectingScenario, showForm, showPlans])
 
   const scenarioTopbarContribution = useMemo(() => ({
     id: 'scenario-page',
-    title: showPlans ? 'Execution plans' : showForm ? 'Scenario builder' : 'Scenario library',
+    title: showPlans ? 'Execution plans' : inspectingScenario ? 'Inspect scenario' : showForm ? 'Scenario builder' : 'Scenario library',
     controls: scenarioPageControls,
     priority: 10,
-  }), [scenarioPageControls, showForm, showPlans])
+  }), [inspectingScenario, scenarioPageControls, showForm, showPlans])
 
   // openEditFrom binds the builder to scenario as loaded with baseline, the
   // durable revision that scenario body describes.
   const openEditFrom = (
     scenario: StoredScenario,
     baseline: ScenarioAuthoringBaseline | null,
-    options?: { step?: ScenarioWizardStep; duplicate?: boolean; syncRoute?: boolean },
+    options?: { step?: ScenarioWizardStep; duplicate?: boolean; inspect?: boolean; syncRoute?: boolean },
   ) => {
     resetBuilderToBlank()
-    if (!options?.duplicate && scenario.id) {
+    if (!options?.duplicate && !options?.inspect && scenario.id) {
       checkpointTargetRef.current = `scenario:${scenario.id}`
       const targetDraft = readScenarioDraftCheckpoint(activeProjectId || '', checkpointTargetRef.current)
       setAuthoringDraft(targetDraft || readScenarioDraftCheckpoint(activeProjectId || ''))
-    } else {
+    } else if (!options?.inspect) {
       setAuthoringDraft(readScenarioDraftCheckpoint(activeProjectId || ''))
     }
     const loadedRelease = scenario.library_assignment?.releases[0]?.id || ''
     setScenarioReleaseId(loadedRelease)
+    setLoadedScenarioReleaseLabel((scenario.library_assignment?.releases || []).map(release => release.name).filter(Boolean).join(', '))
     scenarioReleaseLoadedRef.current = loadedRelease
     const fallbackScriptId = scripts[0]?.id || ''
     const nextForm = scenarioFormStateFromStoredScenario(scenario, fallbackScriptId)
@@ -2270,11 +2446,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ? storedClosed.scope === 'group' ? Object.keys(storedClosed.groups || {}) : ['scenario']
       : [])
     setEditingId(options?.duplicate ? null : scenario.id)
-    editingBaselineFormRef.current = JSON.stringify(nextForm)
+    const serializedNextForm = JSON.stringify(nextForm)
+    editingBaselineFormRef.current = serializedNextForm
     resumedBaselineTagRef.current = ''
     editingBaselineUpdatedAtRef.current = scenario.updated_at || ''
     setScenarioBaseline(baseline)
-    setForm(nextForm)
+    applyLoadedForm(nextForm, serializedNextForm)
     setSlaGroupKeys(allocateTransactionSlaGroupKeys(Math.max(1, nextForm.groups.length)))
     setStageGroupIndex(0)
     setSelectedLoadModelTemplateId('')
@@ -2290,20 +2467,26 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setScriptSelectionTargetIndex(null)
     setRuntimeScope('defaults')
     setRunSettingsTab('scenario')
-    const nextStep = options?.step ?? 'scripts'
+    const nextStep = options?.inspect ? 'review' : (options?.step ?? 'scripts')
     setWizardStep(nextStep)
     // A saved scenario has been through every step: each shows as done (when
     // valid) and Save is offered on each, so a rename needs no Next clicks.
     setMaxVisitedWizardIndex(scenarioWizardSteps.length - 1)
     setLoadModelValidation(null)
     setLoadModelValidationError('')
-    setShowForm(true)
+    setInspectingScenario(Boolean(options?.inspect))
+    setShowForm(!options?.inspect)
+    setShowPlans(false)
     if (options?.syncRoute !== false) {
-      emitScenarioRoute({
-        view: 'builder',
-        ...(options?.duplicate ? {} : { scenarioId: scenario.id }),
-        scenarioStep: nextStep,
-      }, { notifyViewChange: true })
+      if (options?.inspect) {
+        emitScenarioRoute({ view: 'inspect', scenarioId: scenario.id }, { notifyViewChange: true })
+      } else {
+        emitScenarioRoute({
+          view: 'builder',
+          ...(options?.duplicate ? {} : { scenarioId: scenario.id }),
+          scenarioStep: nextStep,
+        }, { notifyViewChange: true })
+      }
     }
   }
 
@@ -2353,13 +2536,46 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       }
     }
   }
+  const openInspect = async (scenario: StoredScenario, options?: { supersede?: boolean; routeScenarioId?: string }): Promise<'opened' | 'failed' | 'skipped'> => {
+    if (!options?.supersede && openingScenarioIdRef.current === scenario.id) return 'skipped'
+    const generation = ++scenarioOpenGenerationRef.current
+    const scopeProjectId = activeProjectId
+    openingScenarioIdRef.current = scenario.id
+    setOpeningScenarioId(scenario.id)
+    try {
+      const fresh = await api.getScenario(scenario.id)
+      if (
+        generation !== scenarioOpenGenerationRef.current ||
+        currentProjectIdRef.current !== scopeProjectId ||
+        (options?.routeScenarioId !== undefined && currentRouteTargetRef.current.initialScenarioId !== options.routeScenarioId)
+      ) return 'skipped'
+      if (!fresh?.id || fresh.id !== scenario.id) throw new Error('The controller returned an incomplete scenario. Refresh the library and try again.')
+      openEditFrom(fresh, null, { inspect: true })
+      return 'opened'
+    } catch (err: unknown) {
+      if (
+        generation !== scenarioOpenGenerationRef.current ||
+        currentProjectIdRef.current !== scopeProjectId ||
+        (options?.routeScenarioId !== undefined && currentRouteTargetRef.current.initialScenarioId !== options.routeScenarioId)
+      ) return 'skipped'
+      setError(getErrorMessage(err, 'Unable to load the scenario for inspection'))
+      return 'failed'
+    } finally {
+      if (generation === scenarioOpenGenerationRef.current) {
+        openingScenarioIdRef.current = ''
+        setOpeningScenarioId('')
+      }
+    }
+  }
   // A link that names a scenario (Shared assets' Used by) opens it once access
   // is known; a role that cannot edit gets the library and the reason.
   const openEditRef = useRef(openEdit)
   openEditRef.current = openEdit
+  const openInspectRef = useRef(openInspect)
+  openInspectRef.current = openInspect
   const openedScenarioLinkRef = useRef('')
   useEffect(() => {
-    if (!initialScenarioId) {
+    if (!initialScenarioId || initialView === 'inspect') {
       openedScenarioLinkRef.current = ''
       return
     }
@@ -2400,7 +2616,49 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         openedScenarioLinkRef.current = ''
       }
     })
-  }, [activeProjectId, assigningScenarioIds, effectiveAccessLoaded, emitScenarioRoute, initialScenarioId, initialScenarioStep, markWizardStepVisited])
+  }, [activeProjectId, assigningScenarioIds, effectiveAccessLoaded, emitScenarioRoute, initialScenarioId, initialScenarioStep, initialView, markWizardStepVisited])
+
+  const openedInspectLinkRef = useRef('')
+  useEffect(() => {
+    if (initialView !== 'inspect') {
+      openedInspectLinkRef.current = ''
+      return
+    }
+    if (!initialScenarioId) {
+      setInspectingScenario(false)
+      emitScenarioRoute({ view: 'library' }, { replace: true, notifyViewChange: true })
+      return
+    }
+    if (!effectiveAccessLoaded || !activeProjectId) return
+    const key = `${activeProjectId}:${initialScenarioId}`
+    if (inspectingScenario && editingId === initialScenarioId) {
+      openedInspectLinkRef.current = key
+      return
+    }
+    if (openedInspectLinkRef.current === key) return
+    openedInspectLinkRef.current = key
+    const requestedScenarioId = initialScenarioId
+    const requestedProjectId = activeProjectId
+    void openInspectRef.current({ id: initialScenarioId } as StoredScenario, { supersede: true, routeScenarioId: requestedScenarioId }).then(outcome => {
+      if (
+        outcome === 'failed' &&
+        currentRouteTargetRef.current.initialScenarioId === requestedScenarioId &&
+        currentRouteTargetRef.current.activeProjectId === requestedProjectId
+      ) {
+        setInspectingScenario(false)
+        emitScenarioRoute({ view: 'library' }, { replace: true, notifyViewChange: true })
+      } else if (
+        outcome === 'skipped' &&
+        currentRouteTargetRef.current.initialScenarioId === requestedScenarioId &&
+        currentRouteTargetRef.current.activeProjectId === requestedProjectId &&
+        !openingScenarioIdRef.current &&
+        currentBuilderStateRef.current.editingId !== requestedScenarioId &&
+        openedInspectLinkRef.current === key
+      ) {
+        openedInspectLinkRef.current = ''
+      }
+    })
+  }, [activeProjectId, editingId, effectiveAccessLoaded, emitScenarioRoute, initialScenarioId, initialView, inspectingScenario])
 
   // A link that names a project draft (an import's "Create a scenario") opens
   // it once access is known, as a scenario link does, and leaves the library
@@ -2597,6 +2855,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     editingBaselineFormRef.current = ''
     resumedBaselineTagRef.current = ''
     editingBaselineUpdatedAtRef.current = ''
+    observerRoleSnapshotsRef.current.clear()
+    setExpandedPlacementGroups(new Set())
+    setVisitedMonitorRulesKey('')
     let keptScripts: ReturnType<typeof mergeCloneWithScriptSelections> | null = null
     if (scriptChoice === 'keep') {
       const merged = mergeCloneWithScriptSelections(currentDraftRef.current.form, clonedForm)
@@ -3110,20 +3371,37 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // Protocols represented in the scenario, so the scenario-defaults editor keeps
   // every section editable that at least one group can use. Before any group is
   // added, every section stays available, SOAP and native protocols included.
-  const scenarioDefaultProtocols = (() => {
+  const scenarioDefaultProtocols = useMemo(() => {
     const protocols = formGroups
-      .map(group => findScriptById(scripts, group.script_id)?.protocol)
+      .map(group => findScriptById(scriptsById, group.script_id)?.protocol)
       .filter((protocol): protocol is string => Boolean(protocol && protocol.trim()))
     return protocols.length > 0 ? protocols : ALL_RUNTIME_SECTION_PROTOCOLS
-  })()
+  }, [formGroups, scriptsById])
   // Whether any group's script runs ws_* steps, so the scenario-defaults editor
   // offers the WebSocket section to HTTP groups; unknown while a group's script
   // body is not loaded (the editor then offers it).
-  const scenarioUsesWebSocketSteps = (() => {
-    const bodies = formGroups.map(group => findScriptById(scripts, group.script_id)?.script)
+  const scenarioUsesWebSocketSteps = useMemo(() => {
+    const bodies = formGroups.map(group => findScriptById(scriptsById, group.script_id)?.script)
     if (bodies.length === 0 || bodies.some(body => !body)) return undefined
     return bodies.some(body => scriptUsesWebSocketSteps(body))
-  })()
+  }, [formGroups, scriptsById])
+  const runtimeEditorGroups = useMemo(() => formGroups.map(group => {
+    const script = findScriptById(scriptsById, group.script_id)
+    return {
+      name: group.name,
+      scriptId: group.script_id,
+      protocol: script?.protocol,
+      scriptConfig: script?.script?.config,
+      scriptActions: script?.script
+        ? [
+            ...(script.script.init || []),
+            ...(script.script.actions || []),
+            ...(script.script.teardown || []),
+          ]
+        : undefined,
+      importedJavaVMParameters: readImportedJavaVMParameters(script?.script?.metadata?.import),
+    }
+  }), [formGroups, scriptsById])
 
   // The scenario-defaults editor owns the canonical runtime_settings object.
   const applyScenarioDefaultRuntime = (next: ScenarioRuntimeSettingsDraft | undefined) => {
@@ -3198,7 +3476,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     if (scriptSelectionTargetIndex !== null && formGroups[scriptSelectionTargetIndex]) {
       const targetIndex = scriptSelectionTargetIndex
       const targetGroup = formGroups[targetIndex]
-      const previousScript = findScriptById(scripts, targetGroup.script_id)
+      const previousScript = findScriptById(scriptsById, targetGroup.script_id)
       const previousScriptName = previousScript?.name || ''
       const name = scenarioGroupNameAfterScriptSelection(
         targetGroup.name,
@@ -3212,6 +3490,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       // author is told to re-enter them.
       const credentials = script.id !== targetGroup.script_id ? scenarioGroupWithoutMaskedCredentials(targetGroup) : { group: targetGroup, cleared: false }
       const scriptChanged = Boolean(targetGroup.script_id && targetGroup.script_id !== script.id)
+      if (scriptChanged) {
+        observerRoleSnapshotsRef.current.delete(targetIndex)
+      }
       if (scriptChanged && targetGroup.parameterOverrides && Object.keys(targetGroup.parameterOverrides).length > 0) {
         setSavedInputWarnings([])
         setInputsNotice(`Parameter overrides for ${targetGroup.name || `Group ${targetIndex + 1}`} were cleared because the script changed.`)
@@ -3241,6 +3522,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const removeScenarioGroup = (index: number) => {
     // Keep focus on the same surviving group, rather than its former position.
     setSlaGroupKeys(prev => prev.length <= 1 ? allocateTransactionSlaGroupKeys(1) : prev.filter((_, groupIndex) => groupIndex !== index))
+    observerRoleSnapshotsRef.current = remapIndexMapOnRemove(observerRoleSnapshotsRef.current, index)
+    setExpandedPlacementGroups(prev => {
+      const next = new Set<number>()
+      prev.forEach(groupIndex => {
+        if (groupIndex < index) next.add(groupIndex)
+        else if (groupIndex > index) next.add(groupIndex - 1)
+      })
+      return next
+    })
     if (runtimeScope !== 'defaults' && runtimeGroupIndex === index) setRuntimeScope('defaults')
     setRuntimeGroupIndex(current => current > index ? current - 1 : current)
 		closedRampDownEnabledOnceRef.current = remapClosedRampDownHistory(closedRampDownEnabledOnceRef.current, index)
@@ -3414,10 +3704,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidation(null)
   }
 
-  // Semantic revisions survive a library refresh but invalidate changed inputs or scripts. The
-  // form is serialized once per change and the script bodies only when the groups' scripts or
-  // the script list change, not on every keystroke.
-  const formValidationFingerprint = useMemo(() => jsonArrayAfter(formJson, [selectedShapeId, scenarioSourceMode]), [formJson, scenarioSourceMode, selectedShapeId])
+  // Semantic revisions survive a library refresh but invalidate changed inputs or scripts.
+  // Refreshing scripts preserves the form reference when every group script remains present.
   const groupScriptIdsKey = useMemo(() => JSON.stringify(form.groups.map(group => group.script_id ?? null)), [form.groups])
   const constituentScriptsFingerprint = useMemo(
     () => scenarioConstituentScriptsFingerprint(JSON.parse(groupScriptIdsKey) as Array<string | null>, scripts),
@@ -3433,7 +3721,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setConstituentScriptsChangedSinceValidation(false)
     setLoadModelValidationError('')
     setLoadModelValidationLoading(false)
-  }, [formValidationFingerprint])
+  }, [form, scenarioSourceMode, selectedShapeId])
 
   useEffect(() => {
     if (validatedScriptsFingerprintRef.current === null || validatedScriptsFingerprintRef.current === constituentScriptsFingerprint) return
@@ -3804,6 +4092,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     ...recordedScenarioBaseline(),
     form, source: scenarioSourceMode, startChoice: scenarioStartChoice,
     shapeId: selectedShapeId, templateId: selectedLoadModelTemplateId, cloneId: selectedCloneScenarioId,
+    ...(effectiveScenarioReleaseId || scenarioReleaseLoadedRef.current ? { releaseId: effectiveScenarioReleaseId } : {}),
     step: wizardStep, visited: maxVisitedWizardIndex,
     ...(!editingId && createIntentRef.current ? { createIntent: createIntentRef.current } : {}),
   })
@@ -3825,7 +4114,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
     const body = { name: form.name.trim(), ...(editingId ? { scenario_id: editingId } : {}), document }
     const session = builderSessionRef.current
-    const savedFingerprint = checkpointFingerprint
+    const currentFormJson = flushFormJson()
+    const savedFingerprint = jsonArrayAfter(currentFormJson, [scenarioSourceMode, scenarioStartChoice, selectedShapeId, selectedLoadModelTemplateId, selectedCloneScenarioId, effectiveScenarioReleaseId])
     savingRef.current = true
     setSavePending(true)
     try {
@@ -3947,10 +4237,20 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
     setEditingId(saved.id)
     if (scenarioReleaseId === '__new__') setScenarioReleaseId(scenarioReleaseLoadedRef.current)
-    editingBaselineFormRef.current = JSON.stringify(form)
+    const savedForm = currentDraftRef.current.form
+    const savedFormJson = flushFormJson()
+    cleanFormRef.current = savedForm
+    editingBaselineFormRef.current = savedFormJson
     resumedBaselineTagRef.current = ''
     editingBaselineUpdatedAtRef.current = saved.updated_at || ''
-    checkpointBaselineRef.current = checkpointFingerprint
+    checkpointBaselineRef.current = jsonArrayAfter(savedFormJson, [
+      scenarioSourceMode,
+      scenarioStartChoice,
+      selectedShapeId,
+      selectedLoadModelTemplateId,
+      selectedCloneScenarioId,
+      effectiveScenarioReleaseId,
+    ])
     if (options?.syncRoute !== false) {
       emitScenarioRoute({ view: 'builder', scenarioId: saved.id, scenarioStep: wizardStep })
     }
@@ -4019,6 +4319,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     editingBaselineFormRef.current = JSON.stringify(current.form)
     resumedBaselineTagRef.current = ''
     editingBaselineUpdatedAtRef.current = current.scenario.updated_at || ''
+    cleanFormRef.current = current.form
+    const nextSnapshot = { form: merged, json: JSON.stringify(merged) }
+    settledFormSnapshotRef.current = nextSnapshot
+    setSettledFormSnapshot(nextSnapshot)
     setForm(merged)
     setScenarioBaseline(current.baseline)
     setScenarioConflict(null)
@@ -4113,14 +4417,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         detachedSavedAt = ''
       }
     }
-    const resumedRelease = canResumeEdit ? existing?.library_assignment?.releases[0]?.id || '' : ''
+    const loadedScenarioRelease = canResumeEdit ? existing?.library_assignment?.releases[0]?.id || '' : ''
+    const resumedRelease = draft.releaseId !== undefined ? draft.releaseId : loadedScenarioRelease
     const resumedFingerprint = JSON.stringify([draft.form, draft.source, draft.startChoice, draft.shapeId, draft.templateId, draft.cloneId, resumedRelease])
     // Work from this browser may differ from what the project holds.
     projectDraftRef.current = projectDraft && { id: projectDraft.id, revision: projectDraft.revision, savedFingerprint: openedName === undefined ? '' : resumedFingerprint }
     // Only this browser's own checkpoint carries its create intent.
     createIntentRef.current = openedName === undefined && !draft.editingId ? draft.createIntent ?? null : null
     activeCheckpointSavedAtRef.current = detachedSavedAt
-    setForm(draft.form)
+    applyLoadedForm(draft.form)
     setSlaGroupKeys(allocateTransactionSlaGroupKeys(Math.max(1, draft.form.groups.length)))
     const storedGoal = draft.form.goal_config?.workload_shape_config?.goal_driven
     setGoalArtModes(Object.fromEntries(Object.entries(storedGoal?.groups || {}).map(([key, group]) => [key, group.art?.basis || 'manual'])))
@@ -4128,9 +4433,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const storedClosed = draft.form.goal_config?.workload_shape_config?.closed_vuser
     closedRampDownEnabledOnceRef.current = new Set(storedClosed ? storedClosed.scope === 'group' ? Object.keys(storedClosed.groups || {}) : ['scenario'] : [])
     setEditingId(canResumeEdit ? draft.editingId : null)
-    // A resumed edit shows the scenario's release again, so a save keeps it.
+    // A resumed edit shows the scenario's release again (or the draft's edited release), so a save keeps it.
     setScenarioReleaseId(resumedRelease)
-    scenarioReleaseLoadedRef.current = resumedRelease
+    scenarioReleaseLoadedRef.current = loadedScenarioRelease
     editingBaselineFormRef.current = !canResumeEdit || !existing ? '' : JSON.stringify(recorded ? draft.baselineForm : scenarioFormStateFromStoredScenario(existing, '', false))
     originalShapeIdRef.current = !canResumeEdit || !existing ? '' : recorded ? draft.baselineShapeId || '' : scenarioShapeId(existing)
     resumedBaselineTagRef.current = recorded ? draft.baselineTag || '' : ''
@@ -4143,6 +4448,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const stepIndex = scenarioWizardSteps.findIndex(item => item.id === nextStep)
     setWizardStep(nextStep)
     setMaxVisitedWizardIndex(stepIndex >= 0 ? Math.max(draft.visited, stepIndex) : draft.visited)
+    setInspectingScenario(false)
+    setShowPlans(false)
     setShowForm(true)
     emitScenarioRoute({
       view: 'builder',
@@ -4344,13 +4651,20 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
   const currentWizardIndex = scenarioWizardSteps.findIndex(step => step.id === wizardStep)
   const scenarioReleaseChanged = effectiveScenarioReleaseId !== scenarioReleaseLoadedRef.current
+  const hasPendingFormDiff = formJsonPending && form !== cleanFormRef.current
+  const hasNewScenarioProgress = hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex }) || Boolean(effectiveScenarioReleaseId)
+  const hasUnsavedFormEdits = editingId
+    ? Boolean(editingBaselineFormRef.current) && (
+      hasPendingFormDiff
+      || (!formJsonPending && formJson !== editingBaselineFormRef.current)
+      || sourcePending
+      || scenarioReleaseChanged
+    )
+    : hasNewScenarioProgress
   const scenarioHasCheckpointChanges = showForm && (
-    scenarioReleaseChanged
-    || (checkpointBaselineRef.current !== checkpointFingerprint && (
-      editingId
-        ? Boolean(editingBaselineFormRef.current) && (formJson !== editingBaselineFormRef.current || sourcePending || scenarioReleaseChanged)
-        : hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex }) || Boolean(effectiveScenarioReleaseId)
-    ))
+    hasPendingFormDiff
+      ? (editingId ? Boolean(editingBaselineFormRef.current) : hasNewScenarioProgress)
+      : checkpointBaselineRef.current !== checkpointFingerprint && hasUnsavedFormEdits
   )
   const scenarioBuilderDirty = showForm && (
     Boolean(monitorEditorError)
@@ -4358,6 +4672,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     || monitorBindingsDirty
     || trafficSourceDirty
     || csvSourceDirty
+    || (scenarioReleaseChanged && !(projectDraftRef.current && !formJsonPending && projectDraftRef.current.savedFingerprint === checkpointFingerprint))
     || scenarioHasCheckpointChanges
   )
   resetBuilderToBlankRef.current = resetBuilderToBlank
@@ -4459,11 +4774,49 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
   }
   writeOwnCheckpointRef.current = writeOwnCheckpoint
+  const shouldFlushCheckpointOnLeaveRef = useRef(false)
+  shouldFlushCheckpointOnLeaveRef.current = Boolean(
+    showForm && canManageTests && activeProjectId && scenarioHasCheckpointChanges && !monitorEditorError && !slaEditorError,
+  )
+  useEffect(() => {
+    flushFormJson()
+  }, [flushFormJson, wizardStep])
   useEffect(() => {
     if (!showForm || !canManageTests || !activeProjectId || !scenarioHasCheckpointChanges || monitorEditorError || slaEditorError) return undefined
-    const timer = window.setTimeout(() => writeOwnCheckpointRef.current(), SCENARIO_AUTOSAVE_DELAY_MS)
+    const timer = window.setTimeout(() => {
+      flushFormJson()
+      writeOwnCheckpointRef.current()
+    }, SCENARIO_AUTOSAVE_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [activeProjectId, canManageTests, checkpointFingerprint, maxVisitedWizardIndex, monitorEditorError, scenarioHasCheckpointChanges, showForm, slaEditorError, wizardStep])
+  }, [
+    activeProjectId,
+    canManageTests,
+    effectiveScenarioReleaseId,
+    flushFormJson,
+    form,
+    maxVisitedWizardIndex,
+    monitorEditorError,
+    scenarioHasCheckpointChanges,
+    scenarioSourceMode,
+    scenarioStartChoice,
+    selectedCloneScenarioId,
+    selectedLoadModelTemplateId,
+    selectedShapeId,
+    showForm,
+    slaEditorError,
+    wizardStep,
+  ])
+  useEffect(() => {
+    const flushCheckpoint = () => {
+      if (!shouldFlushCheckpointOnLeaveRef.current) return
+      flushFormJson()
+      writeOwnCheckpointRef.current()
+    }
+    window.addEventListener('beforeunload', flushCheckpoint)
+    return () => {
+      window.removeEventListener('beforeunload', flushCheckpoint)
+    }
+  }, [flushFormJson])
   // Script-local navigation retains the scenario mounted underneath it. Global
   // navigation outside this provider must still resolve both dirty editors.
   const prerequisiteNavigationRunner = useMemo(() => ({
@@ -4773,7 +5126,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // Someone's unfinished changes to the scenario being edited here (not the draft this builder continues).
   const pendingScenarioDraft = showForm && editingId && !projectDraftRef.current ? projectDrafts.find(draft => draft.scenario_id === editingId) : undefined
   // Only offer "Start over" for a new build (not an edit) once there's progress to discard.
-  const builderHasProgress = !editingId && hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex })
+  const builderHasProgress = !editingId && (
+    hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex })
+    || Boolean(effectiveScenarioReleaseId)
+  )
 
   const renderScenarioRunsContent = (scenario: StoredScenario) => {
     const history = scenarioRunHistory.entries[scenario.id]
@@ -5073,7 +5429,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <label className="scenario-field"><span>Readiness</span><select className="settings-input" value={scriptReadinessFilter} onChange={event => setScriptReadinessFilter(event.target.value)}><option value="all">All readiness states</option><option value="unblocked">No known authoring blockers</option><option value="blocked">Blocked</option></select></label>
                 <label className="scenario-field"><span>Protocol</span><select className="settings-input" value={scriptProtocolFilter} onChange={event => setScriptProtocolFilter(event.target.value)}><option value="all">All protocols</option>{[...new Set(scripts.flatMap(scriptProtocols))].sort().map(protocol => <option key={protocol}>{protocol}</option>)}</select></label>
                 <button type="button" className="btn btn-secondary scenario-picker-bulk-add" disabled={!pickedScriptIds.length} onClick={() => {
-                  const selected = pickedScriptIds.map(id => scripts.find(script => script.id === id)).filter((script): script is StoredScript => !!script)
+                  const selected = pickedScriptIds.map(id => scriptsById.get(id)).filter((script): script is StoredScript => !!script)
                   const emptySlots = form.groups.filter(group => !group.script_id).length
                   setSlaGroupKeys(prev => resizeTransactionSlaGroupKeys(prev, Math.max(1, form.groups.length + Math.max(0, selected.length - emptySlots))))
                   setForm(current => {
@@ -5082,7 +5438,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       const emptyIndex = groups.findIndex(group => !group.script_id)
                       const index = emptyIndex >= 0 ? emptyIndex : groups.length
                       const group = emptyIndex >= 0 ? groups[index] : emptyScenarioGroup('', index)
-                      const nextGroup = { ...group, script_id: script.id, vusers: vusersForScriptGroup(group, script, findScriptById(scripts, group.script_id)), name: scenarioGroupNameAfterScriptSelection(group.name, index, script.name, '', groups.map(item => item.name)) }
+                      const nextGroup = { ...group, script_id: script.id, vusers: vusersForScriptGroup(group, script, findScriptById(scriptsById, group.script_id)), name: scenarioGroupNameAfterScriptSelection(group.name, index, script.name, '', groups.map(item => item.name)) }
                       if (group.script_id !== script.id) {
                         delete nextGroup.parameterOverrides
                         delete nextGroup.parameterOverridesScriptId
@@ -5105,7 +5461,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleScriptLibrary.map(script => {
+                    {pageScriptLibrary.map(script => {
                       const targetScriptId = formGroups[scriptSelectionTargetIndex]?.script_id || ''
                       const selectedForTarget = Boolean(targetScriptId) && targetScriptId === script.id
                       const readiness = scriptReadiness.get(script.id)
@@ -5154,6 +5510,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   </tbody>
                 </table>
               </div>
+              {scriptPickerPagination.total > 10 && <LibraryPagination label="Script picker" pagination={scriptPickerPagination} />}
             </div>
           </div>
         </div>
@@ -5219,7 +5576,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <Suspense fallback={<LoadingState what="CSV schedule importer" inline />}>
                   <CSVDrivenSourcePanel
                     projectId={activeProjectId}
-                    groupNames={form.groups.map((group, index) => group.name.trim() || findScriptById(scripts, group.script_id)?.name || `Group ${index + 1}`)}
+                    groupNames={form.groups.map((group, index) => group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`)}
                     scenarioDraft={buildScenarioDraftPayload()}
                     existingProfile={selectedShapeId === CSV_DRIVEN_SHAPE_ID ? form.traffic_profile : undefined}
                     onDirtyChange={setCsvSourceDirty}
@@ -5240,7 +5597,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         traffic_profile: result.traffic_profile,
                         goal_config: goal ? structuredClone(goal) : undefined,
                         groups: previous.groups.map((group, index) => {
-                          const name = group.name.trim() || findScriptById(scripts, group.script_id)?.name || `Group ${index + 1}`
+                          const name = group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`
                           const mapping = managed.get(name)
                           return mapping ? { ...group, name, stages: [], ramp_up: '', ramp_down: '', start_offset: '', vusers: result.traffic_profile.runtime_target === 'vusers' ? mapping.peak_target : group.vusers } : group
                         }),
@@ -5256,7 +5613,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <Suspense fallback={<LoadingState what="traffic profile panel" inline />}>
                   <TrafficProfileSourcePanel
                     projectId={activeProjectId}
-                    groupNames={form.groups.map((group, index) => group.name.trim() || findScriptById(scripts, group.script_id)?.name || `Group ${index + 1}`)}
+                    groupNames={form.groups.map((group, index) => group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`)}
                     scenarioDraft={buildScenarioDraftPayload()}
                     existingProfile={selectedShapeId === PRODUCTION_REPLAY_SHAPE_ID ? form.traffic_profile : undefined}
                     onDirtyChange={setTrafficSourceDirty}
@@ -5277,7 +5634,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         traffic_profile: result.traffic_profile,
                         goal_config: goal ? structuredClone(goal) : undefined,
                         groups: previous.groups.map((group, index) => {
-                          const name = group.name.trim() || findScriptById(scripts, group.script_id)?.name || `Group ${index + 1}`
+                          const name = group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`
                           const mapping = managed.get(name)
                           return mapping ? { ...group, name, stages: [], ramp_up: '', ramp_down: '', start_offset: '', vusers: result.traffic_profile.runtime_target === 'vusers' ? mapping.peak_target : group.vusers } : group
                         }),
@@ -5302,7 +5659,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const addScenarioRelease = async () => {
     const name = newScenarioReleaseName.trim()
     const applicationId = applicationContext?.activeApplication?.id
-    if (!name || !applicationContext || !applicationId || !activeProjectId || scenarioReleaseCreating) return
+    if (!canCreateReleasesAllowed || !name || !applicationContext || !applicationId || !activeProjectId || scenarioReleaseCreating) return
     const session = builderSessionRef.current
     setScenarioReleaseCreating(true)
     try {
@@ -5333,13 +5690,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         <div className="scenario-field">
           <label className="scenario-field">
             <span>Release</span>
-            <select className="settings-input" value={scenarioReleaseId} onChange={event => setScenarioReleaseId(event.target.value)}>
+            <select className="settings-input" value={!canCreateReleasesAllowed && scenarioReleaseId === '__new__' ? scenarioReleaseLoadedRef.current : scenarioReleaseId} onChange={event => setScenarioReleaseId(event.target.value)}>
               <option value="">No release</option>
               {applicationContext.releases.filter(release => !release.archived_at || release.id === scenarioReleaseId).map(release => <option key={release.id} value={release.id}>{release.name}</option>)}
-              <option value="__new__">+ Add new release…</option>
+              {canCreateReleasesAllowed && <option value="__new__">+ Add new release…</option>}
             </select>
           </label>
-          {scenarioReleaseId === '__new__' && (
+          {canCreateReleasesAllowed && scenarioReleaseId === '__new__' && (
             <div className="scenario-release-add">
               <input className="settings-input" aria-label="New release name" value={newScenarioReleaseName} onChange={event => setNewScenarioReleaseName(event.target.value)} placeholder="New release name" />
               <button type="button" className="btn btn-sm btn-secondary" disabled={scenarioReleaseCreating || !newScenarioReleaseName.trim()} onClick={() => void addScenarioRelease()}>Add</button>
@@ -5391,7 +5748,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredCloneScenarios.map(scenario => {
+                    {pageCloneScenarios.map(scenario => {
                       const selected = selectedCloneScenarioId === scenario.id
                       return (
                         <tr
@@ -5440,6 +5797,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   </tbody>
                 </table>
               </div>
+              {cloneScenarioPagination.total > 10 && <LibraryPagination label="Saved scenarios to copy" pagination={cloneScenarioPagination} />}
         </>
       )}
     </div>
@@ -5506,7 +5864,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
     if (wizardStep === 'scripts') {
       const selectedScriptProtocols = [...new Set(formGroups.flatMap(group => {
-        const script = findScriptById(scripts, group.script_id)
+        const script = findScriptById(scriptsById, group.script_id)
         return script ? scriptProtocols(script) : []
       }))]
       // The New/Copy choice is for an empty draft; once scripts are chosen (or
@@ -5563,7 +5921,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               <span role="columnheader"><span className="sr-only">Actions</span></span>
             </div>
             {formGroups.map((group, index) => {
-              const selectedScript = findScriptById(scripts, group.script_id)
+              const selectedScript = findScriptById(scriptsById, group.script_id)
               const isSelectionTarget = scriptSelectionTargetIndex === index
               const groupLabel = group.name || `Group ${index + 1}`
               const readiness = selectedScript ? scriptReadiness.get(selectedScript.id) : undefined
@@ -5634,17 +5992,18 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         value={group.role || 'load'}
                         onChange={event => {
                           const role = event.target.value as ScenarioFormGroup['role']
+                          if (role === 'observer') {
+                            const { patch, snapshot } = clampGroupIntoObserverRoleSnapshot(group)
+                            if (snapshot) observerRoleSnapshotsRef.current.set(index, snapshot)
+                            else observerRoleSnapshotsRef.current.delete(index)
+                            updateScenarioGroup(index, { role, ...patch })
+                            return
+                          }
+                          const snapshot = observerRoleSnapshotsRef.current.get(index)
+                          observerRoleSnapshotsRef.current.delete(index)
                           updateScenarioGroup(index, {
                             role,
-                            ...(role === 'observer' ? {
-                              vusers: clampVUsersForRole(group.vusers, role, 1),
-                              stages: group.stages.map(stage => ({
-                                ...stage,
-                                ...(stage.target_vusers !== undefined
-                                  ? { target_vusers: clampVUsersForRole(stage.target_vusers, role) }
-                                  : {}),
-                              })),
-                            } : {}),
+                            ...restoreObserverRoleSnapshot(group, snapshot),
                           })
                         }}
                         title="Observer canaries are small browser groups that continuously report Web Vitals and stay pinned during goal-based scaling."
@@ -5690,8 +6049,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
 
 	    if (wizardStep === 'run') {
-	      const activeGroupScript = findScriptById(scripts, activeStageGroup.script_id)
+	      const activeGroupScript = findScriptById(scriptsById, activeStageGroup.script_id)
 	      const activeGroupVUserMax = maxVUsersForRole(activeStageGroup.role)
+	      const naturalVUserSliderMax = activeStageGroup.role === 'observer'
+	        ? activeGroupVUserMax
+	        : Math.min(activeGroupVUserMax, Math.max(100, Number(activeStageGroup.vusers) * 2 || 100))
+	      const releaseVUserSliderMax = () => setFrozenVUserSliderMax(null)
 	      const closedVUserPeakMax = closedVUserConfig.scope === 'scenario'
 	        ? maxSharedVUsersForRoles(formGroups.map(group => group.role))
 	        : activeGroupVUserMax
@@ -5832,11 +6195,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 				) : isGuidedClosedVUser ? (
 					<>
 						<div className="stepped-ramp-worksheet closed-vuser-worksheet" data-settings-tab={scenarioSettingsSection}>
+							{(scenarioSettingsSection === 'composition' || scenarioSettingsSection === 'phases') && (
 							<div className="stepped-ramp-heading">
 								<span>Guided worksheet</span>
 								<h4>Closed VUser setup</h4>
 								<p>Ramp continuously to a fixed load, measure steady-state performance, and optionally ramp down before the run ends.</p>
 							</div>
+							)}
 							<section className="stepped-ramp-section" data-tab="composition" aria-labelledby="closed-target-title">
 								<div className="stepped-ramp-number">1</div>
 								<div className="stepped-ramp-section-body">
@@ -5874,7 +6239,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 								</div>
 							</section>
 							{renderGuidedScenarioExtras()}
+							{(scenarioSettingsSection === 'composition' || scenarioSettingsSection === 'phases') && (
 							<p className="scenario-assignment-copy secondary">Changes apply immediately. Review the total demand and duration in the preview, then continue.</p>
+							)}
 						</div>
 					</>
 				) : isSteppedRamp ? (
@@ -5970,10 +6337,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                           aria-label={`${activeGroupLabel} VUsers slider`}
                           type="range"
                           min={1}
-                          max={activeStageGroup.role === 'observer'
-                            ? activeGroupVUserMax
-                            : Math.min(activeGroupVUserMax, Math.max(100, Number(activeStageGroup.vusers) * 2 || 100))}
+                          max={frozenVUserSliderMax ?? naturalVUserSliderMax}
                           value={activeStageGroup.vusers}
+                          onPointerDown={() => setFrozenVUserSliderMax(naturalVUserSliderMax)}
+                          onPointerUp={releaseVUserSliderMax}
+                          onPointerCancel={releaseVUserSliderMax}
+                          onBlur={releaseVUserSliderMax}
                           onChange={event => updateScenarioGroup(activeGroupIndex, {
                             vusers: clampVUsersForRole(Number(event.target.value), activeStageGroup.role, 1),
                           })}
@@ -6067,7 +6436,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               <div className="scenario-stage-actions">
                 {activeStageGroup.stages.length > 0 && (
                   <button type="button" className="btn btn-secondary" onClick={disableStages}>
-                    Use Simple Ramp
+                    Use simple ramp
                   </button>
                 )}
                 <button type="button" className="btn btn-secondary" onClick={activeStageGroup.stages.length > 0 ? addStage : enableDefaultStages}>
@@ -6163,23 +6532,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     hideGroupSelector
                     title={`Runtime overrides · ${formGroups[runtimeGroupIndex]?.name || `Group ${runtimeGroupIndex + 1}`}`}
                     draftScope={`${activeProjectId}:${editingId || 'new-scenario'}`}
-                    groups={formGroups.map(group => {
-                      const script = findScriptById(scripts, group.script_id)
-                      return {
-                        name: group.name,
-                        scriptId: group.script_id,
-                        protocol: script?.protocol,
-                        scriptConfig: script?.script?.config,
-                        scriptActions: script?.script
-                          ? [
-                              ...(script.script.init || []),
-                              ...(script.script.actions || []),
-                              ...(script.script.teardown || []),
-                            ]
-                          : undefined,
-                        importedJavaVMParameters: readImportedJavaVMParameters(script?.script?.metadata?.import),
-                      }
-                    })}
+                    groups={runtimeEditorGroups}
                     focusedIndex={runtimeGroupIndex}
                     onFocusChange={setRuntimeGroupIndex}
                     scenarioDefault={runtimeOverrideRowFromDraft(runtimeSettingsFromForm(form)) as RuntimeSettingsOverride | undefined}
@@ -6250,23 +6603,63 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               </div>
               <div className="scenario-group-placement-list">
                 {formGroups.map((group, index) => {
-                  const script = findScriptById(scripts, group.script_id)
+                  const script = findScriptById(scriptsById, group.script_id)
+                  const inheritsPlacement = isGroupPlacementInherited(group.assignment)
+                  const collapsible = formGroups.length > 1 && inheritsPlacement
+                  const isExpanded = !collapsible || expandedPlacementGroups.has(index)
+                  const panelId = `scenario-group-placement-editor-${index}`
+                  const togglePlacementExpanded = () => setExpandedPlacementGroups(previous => {
+                    const next = new Set(previous)
+                    if (next.has(index)) next.delete(index)
+                    else next.add(index)
+                    return next
+                  })
                   return (
                     <div key={`${group.script_id}-${index}`} className="scenario-group-placement-item">
                       <div className="scenario-group-placement-title">
                         <strong>{group.name || script?.name || `Group ${index + 1}`}</strong>
                         <span>{script?.protocol || 'script'} · {group.vusers} VUsers</span>
                       </div>
-                      <GroupPlacementEditor
-                        assignment={group.assignment}
-                        onChange={assignment => updateScenarioGroup(index, { assignment })}
-                        availableTargets={availableTargets}
-                        generatorInventory={generatorInventory}
-                        availableLabels={availableLabels}
-                        protocol={script?.protocol}
-                        compact
-                        scope="group"
-                      />
+                      <div className="scenario-group-placement-body">
+                        {collapsible && (
+                          <div className={isExpanded ? 'scenario-group-placement-actions' : 'scenario-group-placement-collapsed'}>
+                            {!isExpanded && <span>Inherits scenario placement</span>}
+                            <button
+                              type="button"
+                              className={isExpanded ? 'btn btn-sm btn-ghost' : 'btn btn-sm btn-secondary'}
+                              aria-expanded={isExpanded}
+                              aria-controls={panelId}
+                              onClick={togglePlacementExpanded}
+                            >
+                              {isExpanded ? 'Collapse default' : 'Customize'}
+                            </button>
+                          </div>
+                        )}
+                        {isExpanded && (
+                          <div className="scenario-group-placement-editor-wrap" id={panelId}>
+                            <GroupPlacementEditor
+                              assignment={group.assignment}
+                              onChange={assignment => {
+                                if (formGroups.length > 1 && isGroupPlacementInherited(assignment)) {
+                                  setExpandedPlacementGroups(previous => {
+                                    if (previous.has(index)) return previous
+                                    const next = new Set(previous)
+                                    next.add(index)
+                                    return next
+                                  })
+                                }
+                                updateScenarioGroup(index, { assignment })
+                              }}
+                              availableTargets={availableTargets}
+                              generatorInventory={generatorInventory}
+                              availableLabels={availableLabels}
+                              protocol={script?.protocol}
+                              compact
+                              scope="group"
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )
                 })}
@@ -6369,13 +6762,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           <div className="scenario-field scenario-review-release">
             <label className="scenario-field">
               <span>Release</span>
-              <select className="settings-input" value={scenarioReleaseId} onChange={event => setScenarioReleaseId(event.target.value)}>
+              <select className="settings-input" value={!canCreateReleasesAllowed && scenarioReleaseId === '__new__' ? scenarioReleaseLoadedRef.current : scenarioReleaseId} onChange={event => setScenarioReleaseId(event.target.value)}>
                 <option value="">No release</option>
                 {applicationContext.releases.filter(release => !release.archived_at || release.id === scenarioReleaseId).map(release => <option key={release.id} value={release.id}>{release.name}</option>)}
-                <option value="__new__">+ Add new release…</option>
+                {canCreateReleasesAllowed && <option value="__new__">+ Add new release…</option>}
               </select>
             </label>
-            {scenarioReleaseId === '__new__' && (
+            {canCreateReleasesAllowed && scenarioReleaseId === '__new__' && (
               <div className="scenario-release-add">
                 <input className="settings-input" aria-label="New release name" value={newScenarioReleaseName} onChange={event => setNewScenarioReleaseName(event.target.value)} placeholder="New release name" />
                 <button type="button" className="btn btn-sm btn-secondary" disabled={scenarioReleaseCreating || !newScenarioReleaseName.trim()} onClick={() => void addScenarioRelease()}>Add</button>
@@ -6384,73 +6777,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           </div>
         )}
         {blockedScriptGroups.length > 0 && <div className="scenario-source-pending" role="status"><strong>Script review required</strong>{blockedScriptGroups.map((group, index) => <p key={index}>{group.name}: {scriptReadiness.get(group.script_id)?.summary} <button className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => setReviewScriptId(group.script_id)}>Review script</button></p>)}</div>}
-        <div className="scenario-review-grid">
-
-          <div className="scenario-review-card"><span>Shape</span><strong>{shapeLabel}</strong></div>
-          <div className="scenario-review-card"><span>Scripts</span><strong>{formGroups.length} group{formGroups.length === 1 ? '' : 's'}</strong></div>
-          <div className="scenario-review-card"><span>{form.termination_mode === 'iterations' ? 'Completion' : 'Duration'}</span><strong>{form.termination_mode === 'iterations' ? 'All per-user iterations' : form.duration}</strong></div>
-          <div className="scenario-review-card"><span>Mode</span><strong>{form.scenario_mode === 'goal_oriented' ? 'Goal oriented' : 'VUser driven'}</strong></div>
-          <div className="scenario-review-card"><span>Data</span><strong>{dataPoolLabel}</strong></div>
-          <div className="scenario-review-card"><span>Parameter overrides</span><strong>{overrideCount(scenarioParameterOverrides) || 'None'}</strong></div>
-          <div className="scenario-review-card"><span>Shakeout</span><strong>{form.script_shakeout ? 'Enabled' : 'Disabled'}</strong></div>
-        </div>
-        <section className="scenario-review-details" aria-label="Runtime and placement review">
-          <h4>Runtime and placement</h4>
-          <p>Load window: {form.duration}, including ramp-up. Start delay: {form.start_delay || 'none'}. Resource baseline: {form.resource_baseline ? 'enabled' : 'disabled'}.</p>
-          {/* A Goal-Driven run is paced to its groups' targets, not to a default pacing. */}
-          <p>{isGoalDriven
-            ? `Throughput targets: ${formGroups.map((group, index) => `${group.name.trim() || `Group ${index + 1}`} ${(goalDrivenConfig.groups[goalDrivenGroupKey(index)]?.target_tps || 0).toLocaleString()} TPS`).join(', ')}; the goal controller adjusts VUsers to hold them.`
-            : `Default pacing: ${formatReviewTiming('pacing', [runtimeSettingsFromForm(form)], 'inherits script')}.`} Think time: {formatReviewTiming('think_time', [runtimeSettingsFromForm(form)], 'inherits script')}. Error handling: {formatReviewErrorHandling([runtimeSettingsFromForm(form)])}.</p>
-          <p>Scenario placement: {rootAssignment.mode || 'automatic'}{rootAssignment.selected_targets?.length ? ` · Targets: ${rootAssignment.selected_targets.join(', ')}` : ''}.</p>
-          <ul>{formGroups.map((group, index) => <li key={index}><strong>{group.name || `Group ${index + 1}`}</strong>: {group.iterations ? `${group.iterations} iterations` : 'duration limited'}; placement {group.assignment?.mode || 'inherits scenario'}; runtime {group.runtimeSettings ? 'group overrides configured' : 'inherits scenario defaults'}.
-            <p>Pacing: {formatReviewTiming('pacing', [group.runtimeSettings, runtimeSettingsFromForm(form)], 'inherits defaults')}. Think time: {formatReviewTiming('think_time', [group.runtimeSettings, runtimeSettingsFromForm(form)], 'inherits defaults')}. {group.assignment?.selected_targets?.length ? `Selected targets: ${group.assignment.selected_targets.join(', ')}` : ''}</p>
-            {group.stages.length > 0 && <p>{group.stages.map(stage => `${stage.name || stage.type}: ${stage.duration} → ${stage.target_vusers} VUsers`).join(' · ')}</p>}
-          </li>)}</ul>
-          <button type="button" className="btn btn-secondary" onClick={() => setWizardStepAndRoute('run')}>Edit runtime and placement</button>
-          <button type="button" className="btn btn-secondary" onClick={() => setWizardStepAndRoute('data')}>Edit data bindings</button>
-          <button type="button" className="btn btn-secondary" onClick={openScriptComposition}>Edit scripts and acceptance</button>
-        </section>
+        {renderReviewSummaryGrid()}
+        {renderRuntimePlacementSummary(true, 'h4')}
         <LazyLoadBoundary title="Readiness checks could not be loaded.">
           <Suspense fallback={<LoadingState what="readiness checks" inline />}>
-            <NewTestReadiness headingLevel="h4" projectId={activeProjectId || ''} scenario={{ id: editingId || 'authoring-draft', updated_at: '',
-              scripts: formGroups.map((group, order) => ({ order, name: group.name, script_id: group.script_id, vusers: group.vusers, transaction_response_time_sla_ms: group.transactionResponseTimeSlaMs,
-                ...(group.parameterOverrides ? { parameter_overrides: group.parameterOverrides } : {}),
-                runtime_settings: group.runtimeSettings ? buildRuntimeSettingsPayload(group.runtimeSettings) as StoredScenario['scripts'][number]['runtime_settings'] : undefined })),
-              data_pools: scenarioBindings, runtime_settings: form.runtime_settings,
-            }} inputsStepLabel="Test data and parameters" compact />
+            <NewTestReadiness headingLevel="h4" projectId={activeProjectId || ''} scenario={reviewReadinessScenario} inputsStepLabel="Test data and parameters" compact />
           </Suspense>
         </LazyLoadBoundary>
-        <div className="data-table scenario-review-groups" role="region" aria-label="Scenario review groups" tabIndex={0}>
-          <table aria-label="Scenario review groups">
-            <thead>
-              <tr>
-                <th>Group</th>
-                <th>Script</th>
-                <th>Role</th>
-                <th>VUsers</th>
-                <th>Ramp up</th>
-                <th>Ramp down</th>
-                <th>Initialization</th>
-              </tr>
-            </thead>
-            <tbody>
-              {formGroups.map((group, index) => {
-                const script = findScriptById(scripts, group.script_id)
-                return (
-                  <tr key={`${group.script_id || 'group'}-review-${index}`}>
-                    <td>{group.name || `Group ${index + 1}`}</td>
-                    <td>{script?.name || 'Unassigned script'}</td>
-                    <td>{group.role === 'observer' ? 'Observer canary' : 'Load'}</td>
-                    <td>{group.vusers}</td>
-                    <td>{group.ramp_up || 'None'}</td>
-                    <td>{group.ramp_down || 'None'}</td>
-                    <td>{group.initialization === 'at_once' ? 'Once per group' : 'Per VUser'}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+        {renderReviewGroupsTable()}
         {loadModelValidationError && <div className="settings-error-inline" role="alert"><strong>Validation failed. </strong>{loadModelValidationError}</div>}
         {!loadModelValidation && scenarioValidationStaleMessage && (
           <div className="scenario-source-pending scenario-validation-stale-notice" role="status">
@@ -6483,6 +6817,163 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         ) : (
           <p className="scenario-assignment-copy secondary">{loadModelValidationError ? 'Resolve the reported issues, then validate again.' : 'Run validation to check demand, capacity, data fit, and generator placement.'}</p>
         )}
+      </section>
+    )
+  }
+
+  const reviewReadinessScenario = useMemo(() => ({
+    id: editingId || 'authoring-draft',
+    updated_at: editingBaselineUpdatedAtRef.current || '',
+    scripts: formGroups.map((group, order) => ({
+      order,
+      name: group.name,
+      script_id: group.script_id,
+      script_version: findScriptById(scriptsById, group.script_id)?.version,
+      vusers: group.vusers,
+      transaction_response_time_sla_ms: group.transactionResponseTimeSlaMs,
+      ...(group.parameterOverrides ? { parameter_overrides: group.parameterOverrides } : {}),
+      runtime_settings: group.runtimeSettings ? buildRuntimeSettingsPayload(group.runtimeSettings) as StoredScenario['scripts'][number]['runtime_settings'] : undefined,
+    })),
+    data_pools: scenarioBindings,
+    runtime_settings: form.runtime_settings,
+  }), [editingId, form.runtime_settings, formGroups, scenarioBindings, scriptsById])
+
+  const renderReviewSummaryGrid = () => (
+    <div className="scenario-review-grid">
+      <div className="scenario-review-card"><span>Shape</span><strong>{shapeLabel}</strong></div>
+      <div className="scenario-review-card"><span>Scripts</span><strong>{formGroups.length} group{formGroups.length === 1 ? '' : 's'}</strong></div>
+      <div className="scenario-review-card"><span>{form.termination_mode === 'iterations' ? 'Completion' : 'Duration'}</span><strong>{form.termination_mode === 'iterations' ? 'All per-user iterations' : form.duration}</strong></div>
+      <div className="scenario-review-card"><span>Mode</span><strong>{form.scenario_mode === 'goal_oriented' ? 'Goal oriented' : 'VUser driven'}</strong></div>
+      <div className="scenario-review-card"><span>Data</span><strong>{dataPoolLabel}</strong></div>
+      <div className="scenario-review-card"><span>Parameter overrides</span><strong>{overrideCount(scenarioParameterOverrides) || 'None'}</strong></div>
+      <div className="scenario-review-card"><span>Shakeout</span><strong>{form.script_shakeout ? 'Enabled' : 'Disabled'}</strong></div>
+    </div>
+  )
+
+  const renderRuntimePlacementSummary = (showEditButtons: boolean, HeadingTag: 'h3' | 'h4') => (
+    <section className="scenario-review-details" aria-label="Runtime and placement review">
+      <HeadingTag>Runtime and placement</HeadingTag>
+      <p>Load window: {form.duration}, including ramp-up. Start delay: {form.start_delay || 'none'}. Resource baseline: {form.resource_baseline ? 'enabled' : 'disabled'}.</p>
+      {/* A Goal-Driven run is paced to its groups' targets, not to a default pacing. */}
+      <p>{isGoalDriven
+        ? `Throughput targets: ${formGroups.map((group, index) => `${group.name.trim() || `Group ${index + 1}`} ${(goalDrivenConfig.groups[goalDrivenGroupKey(index)]?.target_tps || 0).toLocaleString()} TPS`).join(', ')}; the goal controller adjusts VUsers to hold them.`
+        : `Default pacing: ${formatReviewTiming('pacing', [runtimeSettingsFromForm(form)], 'inherits script')}.`} Think time: {formatReviewTiming('think_time', [runtimeSettingsFromForm(form)], 'inherits script')}. Error handling: {formatReviewErrorHandling([runtimeSettingsFromForm(form)])}.</p>
+      <p>Scenario placement: {rootAssignment.mode || 'automatic'}{rootAssignment.selected_targets?.length ? ` · Targets: ${rootAssignment.selected_targets.join(', ')}` : ''}.</p>
+      <ul>{formGroups.map((group, index) => <li key={index}><strong>{group.name || `Group ${index + 1}`}</strong>: {group.iterations ? `${group.iterations} iterations` : 'duration limited'}; placement {group.assignment?.mode || 'inherits scenario'}; runtime {group.runtimeSettings ? 'group overrides configured' : 'inherits scenario defaults'}.
+        <p>Pacing: {formatReviewTiming('pacing', [group.runtimeSettings, runtimeSettingsFromForm(form)], 'inherits defaults')}. Think time: {formatReviewTiming('think_time', [group.runtimeSettings, runtimeSettingsFromForm(form)], 'inherits defaults')}. {group.assignment?.selected_targets?.length ? `Selected targets: ${group.assignment.selected_targets.join(', ')}` : ''}</p>
+        {group.stages.length > 0 && <p>{group.stages.map(stage => `${stage.name || stage.type}: ${stage.duration} → ${stage.target_vusers} VUsers`).join(' · ')}</p>}
+      </li>)}</ul>
+      {showEditButtons && (
+        <>
+          <button type="button" className="btn btn-secondary" onClick={() => setWizardStepAndRoute('run')}>Edit runtime and placement</button>
+          <button type="button" className="btn btn-secondary" onClick={() => setWizardStepAndRoute('data')}>Edit data bindings</button>
+          <button type="button" className="btn btn-secondary" onClick={openScriptComposition}>Edit scripts and acceptance</button>
+        </>
+      )}
+    </section>
+  )
+
+  const renderReviewGroupsTable = () => (
+    <div className="data-table scenario-review-groups" role="region" aria-label="Scenario review groups" tabIndex={0}>
+      <table aria-label="Scenario review groups">
+        <thead>
+          <tr>
+            <th>Group</th>
+            <th>Script</th>
+            <th>Role</th>
+            <th>VUsers</th>
+            <th>Ramp up</th>
+            <th>Ramp down</th>
+            <th>Initialization</th>
+          </tr>
+        </thead>
+        <tbody>
+          {formGroups.map((group, index) => {
+            const script = findScriptById(scriptsById, group.script_id)
+            return (
+              <tr key={`${group.script_id || 'group'}-review-${index}`}>
+                <td>{group.name || `Group ${index + 1}`}</td>
+                <td>{script?.name || 'Unassigned script'}</td>
+                <td>{group.role === 'observer' ? 'Observer canary' : 'Load'}</td>
+                <td>{group.vusers}</td>
+                <td>{group.ramp_up || 'None'}</td>
+                <td>{group.ramp_down || 'None'}</td>
+                <td>{group.initialization === 'at_once' ? 'Once per group' : 'Per VUser'}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+
+  const renderInspectScenarioView = () => {
+    const inspectReleaseName = loadedScenarioReleaseLabel || (
+      scenarioReleaseId
+        ? applicationContext?.releases.find(release => release.id === scenarioReleaseId)?.name || scenarioReleaseId
+        : ''
+    )
+    const dataPoolNameById = new Map(dataPoolsState.pools.map(pool => [pool.id, pool.name]))
+    return (
+      <section className="page-section scenario-inspect-view" aria-label="Inspect scenario">
+        <div className="scenario-builder-header">
+          <div>
+            <span className="scenario-builder-mode">Read-only inspection</span>
+            <h2 className="scenario-builder-name">{form.name.trim() || 'Untitled scenario'}</h2>
+            {inspectReleaseName && <p className="scenario-inspect-release">Release: {inspectReleaseName}</p>}
+          </div>
+          <div className="scenario-builder-progress">
+            <button type="button" className="btn btn-secondary" onClick={openScenarioLibrary}>
+              Back to library
+            </button>
+          </div>
+        </div>
+        <div className="scenario-inspect-layout">
+          <div className="scenario-inspect-main">
+            {renderReviewSummaryGrid()}
+            {renderRuntimePlacementSummary(false, 'h3')}
+            {scenarioBindings.length > 0 && (
+              <section className="scenario-review-details" aria-label="Data bindings summary">
+                <h3>Data bindings</h3>
+                <ul>
+                  {scenarioBindings.map((binding, index) => {
+                    const bindingSource = binding.pool_name
+                      || dataPoolNameById.get(binding.pool_id)
+                      || (binding.scope === 'project'
+                        ? binding.project_table_id || 'Project table'
+                        : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'empty'
+                          ? 'Empty live table'
+                          : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'original_seed'
+                            ? 'Prior run seed'
+                            : binding.pool_id || 'Unbound')
+                    return (
+                      <li key={`${binding.alias || 'binding'}-${index}`}>
+                        <strong>{binding.alias || `Binding ${index + 1}`}</strong>: {bindingSource} · {binding.access_mode === 'live' ? `${binding.scope === 'project' ? 'Project' : 'Run'} live table` : `Snapshot (${binding.selection_strategy})`}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            )}
+            <LazyLoadBoundary title="Readiness checks could not be loaded.">
+              <Suspense fallback={<LoadingState what="readiness checks" inline />}>
+                <NewTestReadiness headingLevel="h3" projectId={activeProjectId || ''} scenario={reviewReadinessScenario} inputsStepLabel="Test data and parameters" compact />
+              </Suspense>
+            </LazyLoadBoundary>
+            {renderReviewGroupsTable()}
+          </div>
+          <aside className="scenario-inspect-preview" aria-label="Scenario load model preview">
+            <h3 className="sr-only">Model preview</h3>
+            <ScenarioModelPreviewPanel
+              model={scenarioModel}
+              runPlan={scenarioRunPlan}
+              shapeLabel={shapeLabel}
+              dataPoolLabel={dataPoolLabel}
+              validationStatus={validationLabel}
+              openEnded={form.termination_mode === 'iterations'}
+            />
+          </aside>
+        </div>
       </section>
     )
   }
@@ -6521,11 +7012,16 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     projectDraftRef.current?.id !== initialScenarioDraftId &&
     (!effectiveAccessLoaded || !activeProjectId || openedDraftLinkRef.current !== expectedDraftLinkKey),
   )
+  const awaitingInspectDeepLink = Boolean(
+    inspectingScenario &&
+    (!effectiveAccessLoaded || !activeProjectId || Boolean(openingScenarioId) || (Boolean(initialScenarioId) && editingId !== initialScenarioId)),
+  )
   const deepLinkBusy = awaitingBuilderScopeOrAccess || Boolean(openingScenarioId) || Boolean(openingDraftId) || awaitingScenarioDeepLink || awaitingDraftDeepLink
   const builderBusy = savePending || deepLinkBusy
   deepLinkBlockedRef.current = deepLinkBusy
 
   return (
+    <ScenarioScriptDetailsProvider>
     <div className="page">
       {assignmentNotice && <p role="status">{assignmentNotice}</p>}
       {assignmentScenarios && activeProjectId && canManageTests && <LibraryAssignmentDialog key={activeProjectId} projectId={activeProjectId} kind="scenarios" items={assignmentScenarios} onClose={() => setAssignmentScenarios(null)} onBusy={ids => setAssigningScenarioIds(new Set(ids))} onResult={(values, notice) => {
@@ -6535,16 +7031,22 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         setAssignmentNotice(notice)
         void refresh()
       }} />}
-      {(!showForm || !hasTopbarContributionProvider) && (
+      {((!showForm && !inspectingScenario) || !hasTopbarContributionProvider) && (
         <div className="page-header">
-          <div>
-            <h2>{showPlans ? 'Execution plans' : showForm ? 'Scenario builder' : 'Scenario library'}</h2>
-            <p className="page-subtitle">
-              {showPlans
-                ? 'Run several scenarios as one plan, in parallel or one after another.'
-                : 'Reusable scenario definitions linked to scripts, releases, and results.'}
-            </p>
-          </div>
+          {(!showForm && !inspectingScenario) ? (
+            <div>
+              <h2>{showPlans ? 'Execution plans' : 'Scenario library'}</h2>
+              <p className="page-subtitle">
+                {showPlans
+                  ? 'Run several scenarios as one plan, in parallel or one after another.'
+                  : 'Reusable scenario definitions linked to scripts, releases, and results.'}
+              </p>
+            </div>
+          ) : (
+            <div>
+              {!inspectingScenario && <h2>Scenario builder</h2>}
+            </div>
+          )}
           {!hasTopbarContributionProvider && scenarioPageControls}
         </div>
       )}
@@ -6600,6 +7102,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         </div>
       )}
 
+      {inspectingScenario && (
+        awaitingInspectDeepLink
+          ? <div className="page-section"><LoadingState what="scenario inspection" /></div>
+          : editingId ? renderInspectScenarioView() : null
+      )}
+
       {showForm && (
         <fieldset disabled={builderBusy} className="page-section scenario-builder">
           <div className="scenario-builder-header">
@@ -6614,8 +7122,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             </div>
             <div className="scenario-builder-progress">
               <span>{projectDraftRef.current
-                ? (projectDraftRef.current.savedFingerprint === checkpointFingerprint ? 'Draft · Saved in the project' : 'Draft · Unsaved changes')
-                : editingId ? (scenarioBuilderDirty ? 'Editing · Unsaved changes' : 'Editing · Saved') : (checkpointBaselineRef.current === checkpointFingerprint ? 'Browser draft · Saved locally' : 'New scenario · Unsaved')}</span>
+                ? (!formJsonPending && projectDraftRef.current.savedFingerprint === checkpointFingerprint ? 'Draft · Saved in the project' : 'Draft · Unsaved changes')
+                : editingId ? (scenarioBuilderDirty ? 'Editing · Unsaved changes' : 'Editing · Saved') : (!formJsonPending && checkpointBaselineRef.current === checkpointFingerprint ? 'Browser draft · Saved locally' : 'New scenario · Unsaved')}</span>
               <details className="ux-builder-readiness"><summary>Readiness</summary><p>{sourceStepComplete ? 'Model configured' : 'Model incomplete'} · {validationLabel}</p></details>
             </div>
           </div>
@@ -6658,7 +7166,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     </Suspense>
                   </LazyLoadBoundary>
                 )}
-                <MonitorRuleEditor key={`${activeProjectId}:${scenarioDraftGenerationRef.current}`} projectId={activeProjectId} value={form.goal_config?.monitor_rules || []} canEdit={canManageTests} onChange={rules => setForm(previous => scenarioFormWithGoalField(previous, 'monitor_rules', rules))} onValidationChange={setMonitorEditorError} />
+                {(wizardStep === 'data' || (Boolean(currentMonitorRulesKey) && visitedMonitorRulesKey === currentMonitorRulesKey) || (form.goal_config?.monitor_rules?.length ?? 0) > 0) && (
+                  <MonitorRuleEditor key={`${activeProjectId}:${scenarioDraftGenerationRef.current}`} projectId={activeProjectId} value={form.goal_config?.monitor_rules || []} canEdit={canManageTests} onChange={rules => setForm(previous => scenarioFormWithGoalField(previous, 'monitor_rules', rules))} onValidationChange={setMonitorEditorError} />
+                )}
               </div>
             </div>
 
@@ -7055,7 +7565,21 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                             <button className="btn btn-sm btn-ghost" onClick={(event) => { event.stopPropagation(); void scenarioFederation.compareItems(scenario.id, hostItem) }}>Compare</button>
                           )}</RowActions>
                         </>
-                      ) : <>{viewRunsButton}<span className="cell-muted">Read-only</span></>}
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            disabled={openingScenarioId === scenario.id}
+                            aria-label={openingScenarioId === scenario.id ? `Opening… (${scenario.name})` : `Inspect ${scenario.name}`}
+                            onClick={event => { event.stopPropagation(); void openInspect(scenario) }}
+                          >
+                            {openingScenarioId === scenario.id ? 'Opening…' : 'Inspect'}
+                          </button>
+                          {viewRunsButton}
+                          <span className="cell-muted">Read-only</span>
+                        </>
+                      )}
                     </td>
                   </tr>
                   {expandedScenarioId === scenario.id && (
@@ -7130,6 +7654,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       )}
 
     </div>
+    </ScenarioScriptDetailsProvider>
   )
 }
 

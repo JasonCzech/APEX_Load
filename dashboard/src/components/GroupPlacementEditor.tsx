@@ -1,15 +1,13 @@
 import { useEffect, useId, useState } from 'react'
 import { GeneratorAssignmentSettings, SystemInventoryGenerator } from '../types'
 import { generatorDisplayName } from './generatorNames'
-import { normalizeRequiredLabels } from './assignmentLabels'
+import { assignmentMode, normalizeRequiredLabels, type PlacementMode } from './assignmentLabels'
 import { isPositiveSafeInteger } from './generatorAssignmentValidation'
 import './GroupPlacementEditor.css'
 import InfoPopover from './ux/InfoPopover'
 import BadgeIcon from './ux/BadgeIcon'
 import PodCapacityMeter from './PodCapacityMeter'
 import JavaHostPlacementEditor from './JavaHostPlacementEditor'
-
-type PlacementMode = 'inherit' | 'auto' | 'specific_hosts' | 'required_labels' | 'region_weighted' | 'load_zone_weighted'
 
 interface Props {
   assignment?: GeneratorAssignmentSettings
@@ -21,16 +19,6 @@ interface Props {
   compact?: boolean
   allowInherit?: boolean
   scope?: 'group' | 'scenario'
-}
-
-function assignmentMode(assignment?: GeneratorAssignmentSettings): PlacementMode {
-  if (assignment?.mode === 'specific_hosts') return 'specific_hosts'
-  if (assignment?.mode === 'region_weighted') return 'region_weighted'
-  if (assignment?.mode === 'load_zone_weighted') return 'load_zone_weighted'
-  if (normalizeRequiredLabels(assignment?.required_labels)) return 'required_labels'
-  if (assignment?.mode === 'auto') return 'auto'
-  if (assignment?.java_host && !assignment.mode) return 'auto' // Legacy profile-only drafts used automatic placement.
-  return 'inherit'
 }
 
 function weightSummary(weights?: Record<string, number>) {

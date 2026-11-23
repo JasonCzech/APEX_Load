@@ -434,4 +434,19 @@ describe('draft credential guard on builder runtime rows', () => {
     expect(readScenarioDraftCheckpoint('project-a', 'scenario:scn-legacy')?.editingId).toBe('scn-legacy')
     expect(readScenarioDraftCheckpoint('project-a', 'new')?.editingId).toBeNull()
   })
+
+  it('round-trips optional releaseId and strips non-string releaseId values', () => {
+    const withRelease: ScenarioAuthoringDraft = { ...draft(), releaseId: 'rel-2' }
+    saveScenarioAuthoringDraft(withRelease)
+    expect(readScenarioDraftCheckpoint('project-a', 'new')?.releaseId).toBe('rel-2')
+
+    localStorage.clear()
+    const clearedRelease: ScenarioAuthoringDraft = { ...draft(), editingId: 'scn-1', releaseId: '' }
+    saveScenarioAuthoringDraft(clearedRelease)
+    expect(readScenarioDraftCheckpoint('project-a', 'scenario:scn-1')?.releaseId).toBe('')
+
+    const badRelease = parseScenarioDraftCheckpoint({ ...JSON.parse(JSON.stringify(draft())), releaseId: 123 }, 'project-a')
+    expect(badRelease).not.toBeNull()
+    expect(badRelease?.releaseId).toBeUndefined()
+  })
 })

@@ -7,6 +7,7 @@ import ImportDropzone from './ImportDropzone'
 import { describeWorking } from './dropIngestFeedback'
 import { DATA_TABLE_CHOICES, SNAPSHOT_STRATEGY_CHOICES, aliasForPool, bindingColumns, dataBindingMismatches, dataPoolColumnNames, dataTableChoice, isUntouchedDataBinding, liveBindingSummary, scenarioDataNeeds, scenarioDataRequirements, snapshotStrategyChoice, tableChoicePatch, touchedDataBindingErrors, type DataTableChoice } from './scenarioDataBindingModel'
 import { useProjectLiveTables } from './useProjectLiveTables'
+import { useScenarioScriptDetails } from './useScenarioScriptDetails'
 import DataRowGrid from './ux/DataRowGrid'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
@@ -99,27 +100,13 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
   emptyHint?: string
   addLabel?: string
 }) {
-  const api = useApi()
   const choiceName = useId()
-  const scriptScope = JSON.stringify(scripts.map(script => [script.id, script.version]))
-  const scriptRefs = useRef(scripts)
-  scriptRefs.current = scripts
-  const [scriptDetails, setScriptDetails] = useState<{ scope: string; scripts: StoredScript[]; unavailable: number } | null>(null)
-  useEffect(() => {
-    let cancelled = false
-    void (async () => {
-      const details: StoredScript[] = []; let unavailable = 0
-      for (const script of scriptRefs.current) {
-        if (cancelled) return
-        try { const detail = script.script ? script : await api.getScript(script.id); if (detail.script) details.push(detail); else unavailable++ } catch { unavailable++ }
-      }
-      if (!cancelled) setScriptDetails({ scope: scriptScope, scripts: details, unavailable })
-    })()
-    return () => { cancelled = true }
-  }, [api, scriptScope])
-  const currentDetails = scriptDetails?.scope === scriptScope ? scriptDetails : null
-  const requirements = useMemo(() => scenarioDataRequirements(currentDetails?.scripts || []), [currentDetails])
-  const needs = useMemo(() => scenarioDataNeeds(currentDetails?.scripts || []), [currentDetails])
+  const scriptDetails = useScenarioScriptDetails(
+    scripts.map(script => ({ id: script.id, version: script.version, stored: script })),
+    { projectId },
+  )
+  const requirements = useMemo(() => scenarioDataRequirements(scriptDetails.scripts), [scriptDetails.scripts])
+  const needs = useMemo(() => scenarioDataNeeds(scriptDetails.scripts), [scriptDetails.scripts])
   const projectTables = useProjectLiveTables(projectId, bindings.some(binding => binding.scope === 'project'))
   const update = (index: number, patch: Partial<ScenarioDataPoolBinding>) => onChange(bindings.map((binding, i) => i === index ? { ...binding, ...patch } : binding))
   const poolColumns = (binding: ScenarioDataPoolBinding) => dataPoolColumnNames(pools.find(pool => pool.id === binding.pool_id))
@@ -134,7 +121,7 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
   }
   return <div className="scenario-data-editor">
     <fieldset className="scenario-data-editor-fields" disabled={disabled}>
-    {!currentDetails ? <LoadingState what="script data references" inline /> : currentDetails.unavailable > 0 && <p role="status">Data requirements could not be inspected for {currentDetails.unavailable} scripts. Review them in Scripts before running.</p>}
+    {scriptDetails.loading ? <LoadingState what="script data references" inline /> : scriptDetails.unavailable > 0 && <p role="status">Data requirements could not be inspected for {scriptDetails.unavailable} scripts. Review them in Scripts before running.</p>}
     <p>Bindings are shared across scenario groups. Reference a column with <code>{'{{data.customers.email}}'}</code>. Each alias identifies one data binding.</p>
     {touchedDataBindingErrors(bindings).map(error => <p key={error} role="alert" className="settings-error-inline">{error}</p>)}
     {bindings.length === 0 && <EmptyState compact title={emptyText} hint={emptyHint} />}

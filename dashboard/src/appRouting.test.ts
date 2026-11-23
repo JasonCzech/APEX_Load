@@ -804,5 +804,31 @@ describe('scripts recording routes', () => {
       scenarioView: 'plans',
       projectId: 'p1',
     })
+    expect(scenarioRouteForAuthoringState(
+      { view: 'inspect', scenarioId: 's1' },
+      { projectId: 'p1' },
+    )).toEqual({
+      page: 'tests',
+      scenarioView: 'inspect',
+      scenarioId: 's1',
+      projectId: 'p1',
+    })
+    const inspectHash = viewToLocationHash({
+      page: 'tests',
+      scenarioView: 'inspect',
+      scenarioId: 's1',
+      projectId: 'p1',
+    })
+    expect(inspectHash).toBe('#/tests?view=inspect&scenarioId=s1&projectId=p1')
+    expect(parseAppViewFromHash(inspectHash)).toEqual({
+      page: 'tests',
+      scenarioView: 'inspect',
+      scenarioId: 's1',
+      projectId: 'p1',
+    })
+    expect(parseAppViewFromHash('#/tests?view=inspect')).toEqual({
+      page: 'tests',
+      scenarioView: 'library',
+    })
   })
 })

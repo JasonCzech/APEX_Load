@@ -174,6 +174,17 @@ function groupReactKey(group: EffectiveInputsGroup, index: number): string {
   return `${index}:${group.group_index}:${group.name}`
 }
 
+function sharedIssueSignature(issue: EffectiveInputsIssue): string {
+  return [
+    issue.severity,
+    issue.code || '',
+    normalizeKey(issue.alias || ''),
+    normalizeKey(issue.parameter || ''),
+    issue.field || '',
+    issue.message.trim(),
+  ].join('|')
+}
+
 export default function InputsPanel({
   projectId,
   layer,
@@ -297,6 +308,13 @@ export default function InputsPanel({
 
   const computed = useMemo(() => {
     const handledKeys = new Set<string>()
+    const handledSharedSignatures = new Set<string>()
+    const markHandled = (issue: EffectiveInputsIssue) => {
+      handledKeys.add(issueKey(issue))
+      if (issue.alias || issue.code === 'unknown_parameter') {
+        handledSharedSignatures.add(sharedIssueSignature(issue))
+      }
+    }
     const knownNormalizedGroups = new Set(rawGroups.map(group => normalizeGroupName(group.name)))
     const unknownGroupKeys = inherited
       ? Object.keys(parameterOverrides).filter(key => {
@@ -310,7 +328,7 @@ export default function InputsPanel({
       const normalized = normalizeGroupName(key)
       for (const issue of dedupedIssues) {
         if (issue.code === 'unknown_group' && issue.group && normalizeGroupName(issue.group) === normalized) {
-          handledKeys.add(issueKey(issue))
+          markHandled(issue)
         }
       }
     }
@@ -355,7 +373,7 @@ export default function InputsPanel({
         const configuredBinding = configuredBindings.find(candidate => normalizeKey(candidate.alias) === aliasKey)
         const rowIssues = issuesFor(dedupedIssues, { group: group.name, alias: need.alias })
         for (const issue of rowIssues) {
-          handledKeys.add(issueKey(issue))
+          markHandled(issue)
         }
 
         const matchedScriptNeed = parsedScenarioNeeds.find(candidate => normalizeKey(candidate.alias) === aliasKey)
@@ -406,7 +424,7 @@ export default function InputsPanel({
           .join('; ') || undefined
         const rowIssues = issuesFor(dedupedIssues, { group: group.name, parameter: parameter.name })
         for (const issue of rowIssues) {
-          handledKeys.add(issueKey(issue))
+          markHandled(issue)
         }
         return {
           inheritedParameter,
@@ -426,7 +444,7 @@ export default function InputsPanel({
       for (const staleName of stale) {
         for (const issue of issuesFor(dedupedIssues, { group: group.name, parameter: staleName })) {
           if (issue.code === 'unknown_parameter') {
-            handledKeys.add(issueKey(issue))
+            markHandled(issue)
           }
         }
       }
@@ -449,7 +467,15 @@ export default function InputsPanel({
       }
     })
 
-    const panelIssues = dedupedIssues.filter(issue => !handledKeys.has(issueKey(issue)))
+    const seenPanelSignatures = new Set<string>()
+    const panelIssues = dedupedIssues.filter(issue => {
+      if (handledKeys.has(issueKey(issue))) return false
+      const signature = sharedIssueSignature(issue)
+      if ((issue.alias || issue.code === 'unknown_parameter') && handledSharedSignatures.has(signature)) return false
+      if (seenPanelSignatures.has(signature)) return false
+      seenPanelSignatures.add(signature)
+      return true
+    })
     return { unknownGroupKeys, groupViews, panelIssues }
   }, [
     bindings,

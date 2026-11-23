@@ -313,8 +313,8 @@ export default function CSVDrivenSourcePanel({ projectId, groupNames, scenarioDr
           <h5 id="csv-mode-title">Choose the runtime target</h5>
           <p>This choice controls how CSV values are validated and which capacity inputs are required.</p>
           <div className="stepped-ramp-scope" role="radiogroup" tabIndex={-1} aria-label="CSV runtime target" onKeyDown={handleRadioKey}>
-            <button type="button" role="radio" aria-checked={mode === 'vuser_driven'} tabIndex={mode === 'vuser_driven' ? 0 : -1} className={mode === 'vuser_driven' ? 'active' : ''} onClick={() => { setMode('vuser_driven'); setDerived(null) }}><strong>VUser Driven</strong><span>Rows contain whole VUser targets</span></button>
-            <button type="button" role="radio" aria-checked={mode === 'goal_oriented'} tabIndex={mode === 'goal_oriented' ? 0 : -1} className={mode === 'goal_oriented' ? 'active' : ''} onClick={() => { setMode('goal_oriented'); setDerived(null) }}><strong>Goal Driven</strong><span>Rows contain TPS targets</span></button>
+            <button type="button" role="radio" aria-checked={mode === 'vuser_driven'} tabIndex={mode === 'vuser_driven' ? 0 : -1} className={mode === 'vuser_driven' ? 'active' : ''} onClick={() => { setMode('vuser_driven'); setDerived(null) }}><strong>VUser driven</strong><span>Rows contain whole VUser targets</span></button>
+            <button type="button" role="radio" aria-checked={mode === 'goal_oriented'} tabIndex={mode === 'goal_oriented' ? 0 : -1} className={mode === 'goal_oriented' ? 'active' : ''} onClick={() => { setMode('goal_oriented'); setDerived(null) }}><strong>Goal driven</strong><span>Rows contain TPS targets</span></button>
           </div>
         </div>
       </section>

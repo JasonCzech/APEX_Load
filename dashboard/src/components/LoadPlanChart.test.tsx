@@ -102,4 +102,38 @@ describe('LoadPlanChart', () => {
     expect(chartProps.tpsTicks).toEqual([0, 10, 20, 30])
     expect(Array.from(container.querySelectorAll('.load-plan-legend span')).map(item => item.textContent)).toEqual(['Browse TPS', 'Cart TPS', 'Target TPS'])
   })
+
+  it('caps the group legend at 8 entries and toggles to show all groups', async () => {
+    const manyGroups = Array.from({ length: 12 }, (_, idx) => ({
+      key: `group${idx}`,
+      label: `Group ${idx + 1}`,
+      color: `var(--chart-${(idx % 4) + 1})`,
+    }))
+    const manyPoints = [
+      { second: 0, total: 12, ...Object.fromEntries(manyGroups.map(g => [g.key, 1])) },
+      { second: 60, total: 0, ...Object.fromEntries(manyGroups.map(g => [g.key, 0])) },
+    ]
+    await act(async () => root.render(<LoadPlanChart label="Scale model" points={manyPoints} totalSeconds={60} groups={manyGroups} />))
+
+    expect(Array.from(container.querySelectorAll('.load-plan-legend span')).map(item => item.textContent)).toEqual(
+      manyGroups.slice(0, 8).map(g => g.label),
+    )
+    const toggle = container.querySelector('.load-plan-legend-toggle') as HTMLButtonElement
+    expect(toggle).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.textContent).toBe('Show all 12 groups')
+
+    await act(async () => { toggle.click() })
+
+    expect(Array.from(container.querySelectorAll('.load-plan-legend span')).map(item => item.textContent)).toEqual(
+      manyGroups.map(g => g.label),
+    )
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.textContent).toBe('Show fewer')
+
+    await act(async () => { toggle.click() })
+
+    expect(container.querySelectorAll('.load-plan-legend span')).toHaveLength(8)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  })
 })
