@@ -16,6 +16,7 @@ import { notifyHelpHashSync, useHelpHash } from '../hooks/useHelpHash'
 import { useApiGuideTopbarContribution } from './useApiGuideTopbarContribution'
 import dslSchemaURL from '../../../docs/dsl.schema.json?url'
 import { copyTextToClipboard } from '../utils/clipboardUtils'
+import { settingsHref } from './settingsNavigation'
 
 const CloudTestParityDashboard = lazy(() => import('./CloudTestParityDashboard'))
 const HelpRightRail = lazy(() => import('./HelpRightRail'))
@@ -147,6 +148,12 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
   const source = currentSource && article.id === 'api-overview' && validURL
     ? currentSource.split('http://localhost:8080/api/v1').join(controllerURL.replace(/\/$/, ''))
     : currentSource || ''
+  const canLinkTables = canManageSystem && displayArticle.id === DATA_MODEL_ARTICLE
+  const browsableTables = useDatabaseBrowserTables(canLinkTables)
+  const tableHref = useCallback(
+    (name: string) => (browsableTables?.has(name) ? settingsHref('database', hash, name) : undefined),
+    [browsableTables, hash],
+  )
   const blocks = useMemo(() => articleBlocks(displayArticle, source), [displayArticle, source])
   const articleOutline = useMemo(() => buildArticleOutline(blocks), [blocks])
   const hasDesktopRightOutline = isDesktopWide && !railCollapsed && articleOutline.headings.length > 1
@@ -244,6 +251,7 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
             section={resolvedSection}
             sectionHref={id => helpArticleHash(displayArticle, id)}
             resolveLink={href => resolveHelpLink(href, displayArticle, currentSource)}
+            codeHref={canLinkTables && browsableTables ? tableHref : undefined}
             hideInlineToc={hasDesktopRightOutline}
           />
         )}
@@ -264,4 +272,33 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
       {article.id === 'authentication' && isAdmin && onNavigate && <button type="button" className="btn btn-secondary" onClick={() => onNavigate('access')}>Open Access</button>}
     </HelpWorkspace>
   </div>
+}
+
+// The data model article links each table to the database browser for people
+// who can open it: system administrators, while the controller has the browser
+// on. The browser's API module loads only then, outside the shell bundle.
+const DATA_MODEL_ARTICLE = 'data-model'
+
+function useDatabaseBrowserTables(enabled: boolean): ReadonlySet<string> | null {
+  const [tables, setTables] = useState<ReadonlySet<string> | null>(null)
+  useEffect(() => {
+    if (!enabled) {
+      setTables(null)
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      try {
+        const { databaseBrowserApi } = await import('./databaseBrowserModel')
+        const caps = await databaseBrowserApi.capabilities()
+        if (cancelled || !caps.enabled) return
+        const catalog = await databaseBrowserApi.tables()
+        if (!cancelled) setTables(new Set(catalog.tables.map(table => table.name)))
+      } catch {
+        // Without the browser the names stay plain text.
+      }
+    })()
+    return () => { cancelled = true }
+  }, [enabled])
+  return tables
 }

@@ -166,6 +166,9 @@ func (s *Server) handleCreateCapacityReservation(w http.ResponseWriter, r *http.
 	_, req.ConflictSummary = s.summarizeReservationConflicts(req.ProjectID, req.ID, req.StartAt, req.EndAt)
 
 	if err := s.store.SaveCapacityReservation(&req); err != nil {
+		if writeScenarioDeletedConflict(w, err) {
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -299,6 +302,16 @@ func (s *Server) handleUpdateCapacityReservation(w http.ResponseWriter, r *http.
 	if err := s.store.UpdateCapacityReservationDetails(existing, resetApproval); err != nil {
 		if errors.Is(err, storage.ErrCapacityReservationBoundActiveTest) {
 			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		if errors.Is(err, storage.ErrCapacityReservationProjectNotFound) {
+			// An edit keeps the reservation's project: a project gone by
+			// the write was deleted after the load, and the reservation
+			// with it.
+			writeError(w, http.StatusNotFound, "timeslot not found")
+			return
+		}
+		if writeScenarioDeletedConflict(w, err) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())

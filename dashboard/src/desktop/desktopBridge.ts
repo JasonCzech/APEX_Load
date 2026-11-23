@@ -31,6 +31,11 @@ export type WailsDesktopBridge = {
   GetLastRoute?: () => Promise<string>;
   SetLastRoute?: (route: string) => Promise<void>;
   GetStartupError?: () => Promise<string>;
+  // A refused local database (JSON DesktopStartupRefusal, "" for any other
+  // startup failure) and Start fresh, which moves that database aside under
+  // a new name and starts on a new, empty one (JSON DesktopStartFreshResult).
+  GetStartupRefusal?: () => Promise<string>;
+  StartFresh?: () => Promise<string>;
   // Native file dialogs + file IO (filters/recents passed as JSON strings to
   // keep the Wails binding free of generated model types).
   OpenFileDialogNative?: (

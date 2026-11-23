@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +14,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
-func TestPostgresScriptGoalConfigMigrationWritersAndReopen(t *testing.T) {
+func TestPostgresScriptGoalConfigWritersAndReopen(t *testing.T) {
 	databaseURL := strings.TrimSpace(os.Getenv("APEXLOAD_TEST_POSTGRES_URL"))
 	if databaseURL == "" {
 		t.Skip("APEXLOAD_TEST_POSTGRES_URL is not set")
@@ -49,20 +48,6 @@ func TestPostgresScriptGoalConfigMigrationWritersAndReopen(t *testing.T) {
 		store.Close()
 		t.Fatal(err)
 	}
-	before, err := store.SchemaStatus()
-	if err != nil {
-		store.Close()
-		t.Fatal(err)
-	}
-	if err := removeScriptRevisionTrackingForTest(store.SQLiteStore); err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range []string{`ALTER TABLE scripts DROP COLUMN content_revision`, `ALTER TABLE scripts DROP COLUMN goal_config_json`, `DELETE FROM schema_migrations WHERE version>=36`} {
-		if _, err := store.db.Exec(query); err != nil {
-			store.Close()
-			t.Fatal(err)
-		}
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -70,17 +55,7 @@ func TestPostgresScriptGoalConfigMigrationWritersAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := store.SchemaStatus()
-	if err != nil || after.AppliedVersion != currentSchemaRelease().Version || !reflect.DeepEqual(before.Applied[:35], after.Applied[:35]) {
-		store.Close()
-		t.Fatalf("published ledger changed: %#v, %v", after, err)
-	}
 	requireScriptGoals(t, store.SQLiteStore, legacy.ID, nil)
-	var raw *string
-	if err := store.db.QueryRow(`SELECT goal_config_json FROM scripts WHERE id=?`, legacy.ID).Scan(&raw); err != nil || raw != nil {
-		store.Close()
-		t.Fatalf("legacy goals = %#v, %v; want SQL NULL", raw, err)
-	}
 	exerciseScriptGoalConfigWriters(t, store.SQLiteStore)
 	exerciseScriptGoalConfigGitHub(t, store.SQLiteStore)
 	now := time.Now().UTC()

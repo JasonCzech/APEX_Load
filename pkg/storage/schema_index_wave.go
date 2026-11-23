@@ -128,34 +128,6 @@ var schemaOnlineIndexTables = stringSetOf(
 	"shared_data_pool_rows", "run_monitor_jobs", "run_monitor_batches", "scripts",
 )
 
-// schemaDroppedIndex is an index an earlier release created that this one
-// removes. init() drops it only when the catalog shows it: on SQLite in
-// init(), on PostgreSQL through the online builder with DROP INDEX
-// CONCURRENTLY. coveredBy names what serves every query the index served.
-type schemaDroppedIndex struct {
-	name      string
-	table     string
-	coveredBy string
-}
-
-// schemaDroppedIndexes (WP2.2) are dead or duplicate indexes.
-var schemaDroppedIndexes = []schemaDroppedIndex{
-	// Keyed on COALESCE(NULLIF(project_id, ''), 'default'), but the default
-	// project is 'unassigned': no query can match it. The browser baseline
-	// query reads idx_tests_browser_baseline_inventory_v2.
-	{name: "idx_tests_browser_baseline_inventory", table: "tests", coveredBy: "idx_tests_browser_baseline_inventory_v2"},
-	// Identical to the table's UNIQUE(project_id, artifact_kind, sha256).
-	{name: "idx_bruno_artifacts_project_hash", table: "bruno_source_artifacts", coveredBy: "UNIQUE(project_id, artifact_kind, sha256)"},
-	// Identical to the table's UNIQUE(schedule_id, planned_at).
-	{name: "idx_scenario_schedule_occurrences_schedule_time", table: "scenario_schedule_occurrences", coveredBy: "UNIQUE(schedule_id, planned_at)"},
-	{name: "idx_execution_plan_schedule_occurrences_schedule_time", table: "execution_plan_schedule_occurrences", coveredBy: "UNIQUE(schedule_id, planned_at)"},
-	// Leading prefix of the table's UNIQUE(pool_id, generator_id).
-	{name: "idx_fleet_pool_members_pool", table: "fleet_pool_members", coveredBy: "UNIQUE(pool_id, generator_id)"},
-	// Leading prefix of the table's UNIQUE(project_id, name).
-	{name: "idx_dynatrace_connections_project", table: "dynatrace_connections", coveredBy: "UNIQUE(project_id, name)"},
-	{name: "idx_elk_connections_project", table: "elk_connections", coveredBy: "UNIQUE(project_id, name)"},
-}
-
 func stringSetOf(values ...string) map[string]bool {
 	set := make(map[string]bool, len(values))
 	for _, value := range values {

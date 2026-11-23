@@ -143,6 +143,26 @@ func (tr *TestRunner) adoptDurableManagedTest(candidate *ManagedTest, record *st
 	return nil
 }
 
+// learnCreatedRunScenario copies into a newly created run the scenario
+// storage gave it in the create transaction (a scripts-only run's project
+// scenario, pkg/storage scripts_only_run_scenario.go), and loads that
+// scenario into the scenario cache when it is not there yet, so the run and
+// the scenario that now groups its scripts read as storage holds them on
+// this controller too, not only after a reload. The caller has not
+// published the run yet and holds no runner lock.
+func (tr *TestRunner) learnCreatedRunScenario(test *ManagedTest, record *storage.TestRecord) {
+	if test == nil || record == nil || record.ScenarioID == "" || (test.ScenarioID == record.ScenarioID && test.ScenarioAutoAssigned == record.ScenarioAutoAssigned) {
+		return
+	}
+	test.ScenarioID, test.ScenarioAutoAssigned = record.ScenarioID, record.ScenarioAutoAssigned
+	if _, cached := tr.GetScenario(record.ScenarioID); cached {
+		return
+	}
+	if err := tr.reloadStoredScenarios(); err != nil {
+		slog.Warn("could not load the scenario a scripts-only run was given", "test_id", test.ID, "scenario_id", record.ScenarioID, "error", err)
+	}
+}
+
 func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseTerm executionLeaseTerm) error {
 	if test == nil {
 		return fmt.Errorf("test is required")
@@ -169,6 +189,7 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 					created, lastErr = store.CreateTestIfAbsent(record)
 				}
 				if lastErr == nil && created {
+					tr.learnCreatedRunScenario(test, record)
 					return nil
 				}
 				stored, lookupErr := tr.testStore.GetTest(test.ID)
@@ -217,6 +238,7 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 		}
 		saveErr := tr.testStore.SaveTest(record)
 		if saveErr == nil {
+			tr.learnCreatedRunScenario(test, record)
 			return nil
 		}
 		// A compatibility store may commit and lose its response. Resolve that
@@ -265,7 +287,9 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 					if err := tr.adoptDurableManagedTest(test, stored); err != nil {
 						return err
 					}
+					return nil
 				}
+				tr.learnCreatedRunScenario(test, record)
 				return nil
 			}
 			if errors.Is(verifyErr, errTestIdentityCollision) {

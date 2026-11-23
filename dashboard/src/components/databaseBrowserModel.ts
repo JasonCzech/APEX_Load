@@ -1,4 +1,5 @@
-import { request } from '../hooks/apiClient'
+import { ApiError, apiFetch, REQUEST_ID_HEADER, request } from '../hooks/apiClient'
+import { downloadBlob, downloadFilenameFromDisposition, type DownloadOutcome } from '../utils/fileUtils'
 import type { DataGridRow } from './ux/DataRowGrid'
 
 // The read-only admin database browser (Settings › Platform › Database
@@ -86,7 +87,27 @@ export interface DatabaseRowsQuery {
   descending?: boolean
 }
 
+export interface DatabaseExportQuery {
+  filterColumn?: string
+  filterValue?: string
+  descending?: boolean
+}
+
 const base = '/system/database'
+
+// The controller builds an export for up to 45 s, then allows the send 30 s
+// plus 1 s per 256 KiB (60 s for its 15 MiB cap); this bounds the request and
+// the transfer together, with a little to spare.
+const EXPORT_TIMEOUT_MS = 150_000
+
+function viewParams(query: DatabaseExportQuery, params = new URLSearchParams()): URLSearchParams {
+  if (query.filterColumn) {
+    params.set('filter_column', query.filterColumn)
+    params.set('filter_value', query.filterValue ?? '')
+  }
+  if (query.descending) params.set('order', 'desc')
+  return params
+}
 
 export const databaseBrowserApi = {
   capabilities: () => request<DatabaseBrowserCapabilities>(`${base}/capabilities`),
@@ -95,16 +116,66 @@ export const databaseBrowserApi = {
     const params = new URLSearchParams()
     if (query.cursor) params.set('cursor', query.cursor)
     if (query.limit) params.set('limit', String(query.limit))
-    if (query.filterColumn) {
-      params.set('filter_column', query.filterColumn)
-      params.set('filter_value', query.filterValue ?? '')
-    }
-    if (query.descending) params.set('order', 'desc')
-    const search = params.toString()
+    const search = viewParams(query, params).toString()
     return request<DatabaseRowsPage>(`${base}/tables/${encodeURIComponent(table)}/rows${search ? `?${search}` : ''}`)
   },
   row: (table: string, key: string) =>
     request<DatabaseRowDetail>(`${base}/tables/${encodeURIComponent(table)}/rows/${encodeURIComponent(key)}`),
+  /** Saves the view as the controller's redacted CSV; the file is built in full before it is sent. */
+  exportCsv: async (table: string, query: DatabaseExportQuery = {}): Promise<DownloadOutcome> => {
+    const search = viewParams(query).toString()
+    // apiFetch's own timeout ends when the headers arrive; this one also
+    // covers reading the file, and rejects even if the transport ignores it.
+    const abort = new AbortController()
+    let timer = 0
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = window.setTimeout(() => {
+        abort.abort()
+        reject(new Error('The export took too long to arrive and was stopped. Try again, or filter the table to narrow it.'))
+      }, EXPORT_TIMEOUT_MS)
+    })
+    try {
+      const response = await Promise.race([
+        apiFetch(`${base}/tables/${encodeURIComponent(table)}/export.csv${search ? `?${search}` : ''}`, { signal: abort.signal, cache: 'no-store' }),
+        deadline,
+      ])
+      if (!response.ok) {
+        const body = await Promise.race([response.json().catch(() => ({})), deadline]) as { error?: string }
+        throw new ApiError(databaseExportErrorMessage(response.status, body.error), response.status, body, response.headers.get(REQUEST_ID_HEADER))
+      }
+      const blob = await Promise.race([
+        response.blob().catch(() => {
+          throw new Error('The export was cut off while it downloaded. Try again.')
+        }),
+        deadline,
+      ])
+      // The file is here; the save (a dialog on the desktop) is not timed.
+      window.clearTimeout(timer)
+      return await downloadBlob(blob, downloadFilenameFromDisposition(response.headers.get('Content-Disposition'), databaseExportFilename(table)))
+    } finally {
+      window.clearTimeout(timer)
+    }
+  },
+}
+
+/** The controller's file name, for when its Content-Disposition is not readable. */
+export function databaseExportFilename(table: string, now = new Date()): string {
+  const name = table.replace(/[^A-Za-z0-9_-]/g, '') || 'table'
+  return `apexload-${name}-${now.toISOString().slice(0, 10)}.csv`
+}
+
+/** One sentence for a failed export, from its status and the controller's message. */
+export function databaseExportErrorMessage(status: number, serverMessage?: string): string {
+  const detail = serverMessage?.trim()
+  switch (status) {
+    case 413:
+      return `Too large to export: ${detail || 'filter the table to narrow it'}.`
+    case 429:
+      return 'Another database browser query is running. Try the export again in a moment.'
+    case 503:
+      return detail ? `The export was stopped: ${detail}.` : 'The controller could not complete the export. Try again in a moment.'
+  }
+  return detail ? `The export failed: ${detail}.` : `The export failed (HTTP ${status}).`
 }
 
 export interface DatabaseDomainGroup {

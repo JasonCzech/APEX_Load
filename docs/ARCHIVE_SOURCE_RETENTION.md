@@ -125,8 +125,7 @@ runs before reading their payloads.
 A failed-over run is the one case where the end times legitimately differ: the
 executing controller finalizes its archive at its own time, and the successor
 reconciles the run row as `FAILED` at a later time. The run row records the HA
-execution lease generation of the term that executes the run (`tests.execution_generation`,
-schema release 63). The fenced Start commit stamps it, run adoption advances it,
+execution lease generation of the term that executes the run (`tests.execution_generation`). The fenced Start commit stamps it, run adoption advances it,
 and ordinary row saves and reconciliation never change it. Archive provenance
 records the same generation as `execution_generation`. When the start time, project
 and terminal status match but the end time does not, recovery accepts the archive

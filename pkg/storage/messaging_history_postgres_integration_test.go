@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func TestPostgresMessagingHistoryMigrationAndRoundTrip(t *testing.T) {
+func TestPostgresMessagingHistoryRestartAndRoundTrip(t *testing.T) {
 	url := strings.TrimSpace(os.Getenv("APEXLOAD_TEST_POSTGRES_URL"))
 	if url == "" {
 		t.Skip("APEXLOAD_TEST_POSTGRES_URL is not set")
@@ -46,14 +46,6 @@ func TestPostgresMessagingHistoryMigrationAndRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.SaveHistory("run", now.Add(-time.Second), map[string]any{"timestamp": now.Add(-time.Second)}); err != nil {
-		t.Fatal(err)
-	}
-	for _, column := range []string{"messaging_json", "messaging_progress_json"} {
-		if _, err := store.db.Exec("ALTER TABLE test_interval_summaries DROP COLUMN " + column); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := store.db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, currentSchemaRelease().Version); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {

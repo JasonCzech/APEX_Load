@@ -166,7 +166,7 @@ import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 import { retargetRecent } from '../desktop/desktopRecents'
 import { savedScenarioBuilderHash } from './importScenario'
 import ScenarioRuntimeRepairNotice from './ScenarioRuntimeRepairNotice'
-import { persistBuilderScenario, persistScenarioProjectDraft, restoreScenarioDraftBaseline } from './scenarioAuthoringWorkflow'
+import { draftScenarioStillGone, persistBuilderScenario, persistScenarioProjectDraft, projectDraftSaveConflict, restoreScenarioDraftBaseline, type GoneDraftScenario } from './scenarioAuthoringWorkflow'
 import { AuthoringCreateNeedsNewIntent, forgetAuthoringCreateIntent, type AuthoringCreateIntent } from './authoringCreateIntent'
 import type { ScenarioFormState, ScenarioFormGroup, ScenarioStartChoice } from '../types/scenarioAuthoring'
 
@@ -974,6 +974,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const projectDrafts = loadedProjectDrafts.projectId === activeProjectId ? loadedProjectDrafts.drafts : []
   // savedFingerprint is the builder state the project holds ('' when unknown).
   const projectDraftRef = useRef<{ id: string; revision: number; savedFingerprint: string } | null>(null)
+  // The scenario a draft save found deleted: the next save of that draft, in
+  // the same builder session and project, keeps it without the scenario. A
+  // new session, project or scenario starts clean.
+  const draftScenarioGoneRef = useRef<GoneDraftScenario | null>(null)
   const projectDraftsGenerationRef = useRef(0)
   const [openingDraftId, setOpeningDraftId] = useState('')
   const openProjectDraftGenerationRef = useRef(0)
@@ -4112,8 +4116,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       setError(getErrorMessage(cause, 'Unable to save the draft. Your edits remain here.'))
       return false
     }
-    const body = { name: form.name.trim(), ...(editingId ? { scenario_id: editingId } : {}), document }
     const session = builderSessionRef.current
+    const scenarioGone = draftScenarioStillGone(draftScenarioGoneRef.current, { session, projectId, scenarioId: editingId })
+    if (!scenarioGone) draftScenarioGoneRef.current = null
+    const body = { name: form.name.trim(), ...(editingId && !scenarioGone ? { scenario_id: editingId } : {}), document }
     const currentFormJson = flushFormJson()
     const savedFingerprint = jsonArrayAfter(currentFormJson, [scenarioSourceMode, scenarioStartChoice, selectedShapeId, selectedLoadModelTemplateId, selectedCloneScenarioId, effectiveScenarioReleaseId])
     savingRef.current = true
@@ -4138,7 +4144,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       return true
     } catch (cause) {
       if (currentProjectIdRef.current !== projectId) return false
-      const conflict = cause instanceof ApiError && cause.status === 409
+      const conflict = projectDraftSaveConflict(cause)
+      if (conflict === 'scenario_deleted') {
+        // The same draft is saved again, without the deleted scenario.
+        if (builderSessionRef.current === session && editingId) draftScenarioGoneRef.current = { session, projectId, scenarioId: editingId }
+        setError('The scenario was deleted while saving. Save again to keep this draft without it.')
+        return false
+      }
       // Their version stays as it is; the next Save keeps these edits as a draft of their own.
       if (conflict && builderSessionRef.current === session) {
         const previousTarget = checkpointTargetRef.current

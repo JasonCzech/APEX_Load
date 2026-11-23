@@ -178,8 +178,11 @@ services:
       retries: 30
       start_period: 5s
 
-  # One-shot: seeds trusted-header auth before any controller starts, because a
-  # production controller refuses to boot in the default bypass auth mode.
+  # One-shot: seeds trusted-header auth into the schema the first controller
+  # built (stack.py runs it after the controllers and retries it until the
+  # baseline exists), because a production controller refuses to serve in the
+  # default bypass auth mode. It creates no table: a controller refuses a
+  # database that holds APEX Load tables without its schema ledger.
   db-bootstrap:
     image: ${MP_POSTGRES_IMAGE:?}
     profiles: ["setup"]

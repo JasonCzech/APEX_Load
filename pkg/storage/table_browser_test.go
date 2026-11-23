@@ -204,6 +204,47 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 		t.Errorf("detail description = truncated %v, %d chars", full.Truncated, len(*full.Value))
 	}
 
+	// A page may ask for longer values, up to the detail length; redacted
+	// columns are still only sized.
+	long, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "domains", FilterColumn: "id", FilterValue: "browse-d5", CellChars: BrowseDetailCellChars})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full := long.Rows[0].Cells[indexOf(long.Columns, "description")]; full.Truncated || len(*full.Value) != 15000 {
+		t.Errorf("CellChars page description = truncated %v, %d chars", full.Truncated, len(*full.Value))
+	}
+	short, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "domains", FilterColumn: "id", FilterValue: "browse-d5", CellChars: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cut := short.Rows[0].Cells[indexOf(short.Columns, "description")]; !cut.Truncated || len(*cut.Value) != 100 || cut.Bytes != 15000 {
+		t.Errorf("CellChars 100 description = truncated %v, %d chars, %d bytes", cut.Truncated, len(*cut.Value), cut.Bytes)
+	}
+	longSecrets, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "project_secrets", CellChars: BrowseDetailCellChars, Limit: BrowseMaxPageSize})
+	if err != nil {
+		t.Fatal(err)
+	}
+	returned = append(returned, longSecrets)
+	for _, row := range longSecrets.Rows {
+		if cipher := row.Cells[indexOf(longSecrets.Columns, "ciphertext")]; !cipher.Redacted || cipher.Value != nil {
+			t.Errorf("CellChars ciphertext cell = %+v", cipher)
+		}
+	}
+	secretsShape, err := s.browseShape(ctx, "project_secrets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statement, _ := (browsePlan{shape: secretsShape, dialect: s.db.dialect, cellChars: BrowseDetailCellChars, limit: 1}).sql(); strings.Contains(statement, `CAST("ciphertext" AS TEXT), 1`) || strings.Contains(statement, `left("ciphertext"`) {
+		t.Errorf("project_secrets statement reads its ciphertext: %s", statement)
+	}
+	// A page whose values pass MaxBytes stops instead of holding them.
+	if _, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "domains", CellChars: BrowseDetailCellChars, MaxBytes: 20000}); !errors.Is(err, ErrBrowseTooLarge) {
+		t.Errorf("MaxBytes 20000 over 45000 description bytes: err = %v, want ErrBrowseTooLarge", err)
+	}
+	if page, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "domains", CellChars: BrowseDetailCellChars, MaxBytes: 1 << 20}); err != nil || len(page.Rows) < 5 {
+		t.Errorf("MaxBytes 1 MiB: %d rows, err %v", len(page.Rows), err)
+	}
+
 	// A token-hash primary key pages by offset and never reaches the client.
 	sessions, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "local_auth_sessions", Limit: 2})
 	if err != nil {
@@ -267,6 +308,7 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 		"filter on a missing column":     {Table: "domains", FilterColumn: "nope", FilterValue: "x"},
 		"text into an integer column":    {Table: "schema_migrations", FilterColumn: "version", FilterValue: "1 OR 1=1"},
 		"oversized page":                 {Table: "domains", Limit: BrowseMaxPageSize + 1},
+		"values longer than the detail":  {Table: "domains", CellChars: BrowseDetailCellChars + 1},
 		"garbage cursor":                 {Table: "domains", Cursor: "%%%"},
 		"offset cursor on a keyed table": {Table: "domains", Cursor: browsePosition{Offset: intPointer(3)}.encode()},
 		"key cursor on an offset table":  {Table: "local_auth_sessions", Cursor: browsePosition{Key: browseKey("x")}.encode()},
@@ -284,19 +326,29 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 	if _, err := browser.BrowseTableRow(ctx, "domains", browsePosition{Key: browseKey("no-such-domain")}.encode()); !errors.Is(err, ErrBrowseRowNotFound) {
 		t.Errorf("missing row: err = %v", err)
 	}
+	// The ledger of a baseline database holds one row; add rows below it so
+	// its integer key has pages to walk (the store is not reopened).
+	expectedVersions := []string{}
+	for version := 1; version <= 24; version++ {
+		if _, err := s.db.Exec(`INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (?, ?, ?, ?)`,
+			version, fmt.Sprintf("browse-fixture-%d", version), "fixture", time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		expectedVersions = append(expectedVersions, fmt.Sprint(version))
+	}
+	expectedVersions = append(expectedVersions, fmt.Sprint(baselineSchemaVersion))
 	if rows, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "schema_migrations", FilterColumn: "version", FilterValue: "1"}); err != nil || len(rows.Rows) != 1 {
 		t.Errorf("integer filter: %d rows, err %v", len(rows.Rows), err)
 	}
 
-	// Integer keys page in numeric order, both ways. Every migration release
-	// has a schema_migrations row, so the table holds more than a few pages.
+	// Integer keys page in numeric order, both ways.
 	versions := collectBrowseColumn(t, browser, BrowseRowsQuery{Table: "schema_migrations", Limit: 7}, "version")
 	reversed := collectBrowseColumn(t, browser, BrowseRowsQuery{Table: "schema_migrations", Limit: 7, Descending: true}, "version")
-	if len(versions) < 20 || len(reversed) != len(versions) {
+	if len(versions) != len(expectedVersions) || len(reversed) != len(versions) {
 		t.Fatalf("schema_migrations paged %d rows ascending, %d descending", len(versions), len(reversed))
 	}
 	for index := range versions {
-		if versions[index] != fmt.Sprint(index+1) || reversed[index] != fmt.Sprint(len(versions)-index) {
+		if versions[index] != expectedVersions[index] || reversed[index] != expectedVersions[len(versions)-1-index] {
 			t.Fatalf("integer key order broken at %d: ascending %v, descending %v", index, versions, reversed)
 		}
 	}

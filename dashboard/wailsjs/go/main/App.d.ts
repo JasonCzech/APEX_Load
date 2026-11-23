@@ -25,6 +25,8 @@ export function GetRecentItems():Promise<string>;
 
 export function GetStartupError():Promise<string>;
 
+export function GetStartupRefusal():Promise<string>;
+
 export function NotificationsAvailable():Promise<boolean>;
 
 export function Notify(arg1:string,arg2:string):Promise<void>;
@@ -68,6 +70,8 @@ export function SetDockBadge(arg1:string):Promise<void>;
 export function SetKeepAwake(arg1:boolean):Promise<void>;
 
 export function SetLastRoute(arg1:string):Promise<void>;
+
+export function StartFresh():Promise<string>;
 
 export function ToggleRecentPin(arg1:string,arg2:string):Promise<void>;
 

@@ -31,6 +31,8 @@ func (s *SQLiteStore) SaveTestWithRunMonitors(test *TestRecord, leaseName, lease
 	if test == nil {
 		return false, errors.New("test required")
 	}
+	committed := false
+	defer keepScenarioIDUnlessCommitted(test, &committed)()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
@@ -66,6 +68,7 @@ func (s *SQLiteStore) SaveTestWithRunMonitors(test *TestRecord, leaseName, lease
 	if err = tx.Commit(); err != nil {
 		return false, err
 	}
+	committed = true
 	return true, nil
 }
 

@@ -52,17 +52,11 @@ func TestPostgresObjectActivitySummaryIndex(t *testing.T) {
 	if v := want["index-resource"]; v.Creator == nil || v.LastModifier == nil || v.LastArchive == nil {
 		t.Fatalf("seeded activity summary is incomplete: %#v", v)
 	}
-	if _, err := store.db.Exec(`DROP INDEX idx_object_activity_summary`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`DELETE FROM schema_migrations WHERE version>=64`); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// The first reopen upgrades an existing database; the second must preserve
-	// the index and retained summaries without changing its migration record.
+	// Reopening preserves the index and retained summaries without changing
+	// the ledger record.
 	var appliedAt time.Time
 	for i := 0; i < 2; i++ {
 		reopened, err := NewPostgresStore(dsn, StoreConnectionOptions{MaxOpenConns: 4}, false)
@@ -76,7 +70,7 @@ func TestPostgresObjectActivitySummaryIndex(t *testing.T) {
 			t.Fatalf("reopen %d changed activity summary: got %#v, want %#v, err %v", i, got, want, err)
 		}
 		status, err := reopened.SchemaStatus()
-		if err != nil || status.AppliedVersion != currentSchemaRelease().Version || len(status.Pending) != 0 {
+		if err != nil || status.AppliedVersion != baselineSchemaVersion || len(status.Pending) != 0 {
 			t.Fatalf("reopen %d schema status = %#v, err %v", i, status, err)
 		}
 		latest := status.Applied[len(status.Applied)-1]

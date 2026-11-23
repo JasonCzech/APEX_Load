@@ -5554,6 +5554,26 @@ describe('TestHub', () => {
       expect(nameInput().value).toBe('Edited after create')
     })
 
+    it('a draft save that finds its scenario deleted keeps the same draft and drops the scenario next time', async () => {
+      await checkpointBlockedEdit()
+      const [, firstBody] = apiMock.createScenarioDraft.mock.calls[apiMock.createScenarioDraft.mock.calls.length - 1]
+      expect(firstBody.scenario_id).toBe(conflictScenario.id)
+      const created = await apiMock.createScenarioDraft.mock.results[apiMock.createScenarioDraft.mock.results.length - 1].value
+      apiMock.updateScenarioDraft.mockRejectedValueOnce(new ApiError('the scenario was deleted while saving; reload and retry', 409, { error: 'the scenario was deleted while saving; reload and retry', code: 'scenario_deleted' }))
+      await act(async () => setInputValue(nameInput(), 'Second name'))
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(container.textContent).toContain('The scenario was deleted while saving.')
+      const createsBefore = apiMock.createScenarioDraft.mock.calls.length
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(apiMock.createScenarioDraft.mock.calls.length).toBe(createsBefore)
+      const last = apiMock.updateScenarioDraft.mock.calls[apiMock.updateScenarioDraft.mock.calls.length - 1]
+      expect(last[1]).toBe(created.id)
+      expect((last[2] as { scenario_id?: string }).scenario_id).toBeUndefined()
+      expect(last[2].revision).toBe(created.revision)
+    })
+
     it('deletes a listed scenario against the row the user confirmed', async () => {
       apiMock.listScenarios.mockResolvedValue({ scenarios: [conflictScenario], count: 1 })
       await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))

@@ -42,8 +42,8 @@ type contentRevisionSQLiteTrigger struct{ name, sql string }
 // VOLATILE PL/pgSQL trigger function with exactly the expected source, and an
 // enabled, non-deferred row trigger bound to it with the expected events.
 const (
-	contentRevisionFunctionProbeSQL = `EXISTS (SELECT 1 FROM pg_proc WHERE oid=to_regprocedure(?) AND prosrc=? AND prorettype='trigger'::regtype AND prolang=(SELECT oid FROM pg_language WHERE lanname='plpgsql') AND pronargs=0 AND prokind='f' AND NOT proretset AND NOT prosecdef AND NOT proisstrict AND provolatile='v' AND proparallel='u' AND proconfig IS NULL)`
-	contentRevisionTriggerProbeSQL  = `EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=?::regclass AND tgname=? AND NOT tgisinternal AND tgparentid=0 AND tgconstraint=0 AND tgfoid=to_regprocedure(?) AND tgtype=? AND tgenabled='O' AND NOT tgdeferrable AND NOT tginitdeferred AND tgnargs=0 AND tgattr=''::int2vector AND tgqual IS NULL AND tgoldtable IS NULL AND tgnewtable IS NULL)`
+	contentRevisionFunctionProbeSQL = `EXISTS (SELECT 1 FROM pg_proc WHERE oid=to_regprocedure(quote_ident(current_schema()) || '.' || ?) AND prosrc=? AND prorettype='trigger'::regtype AND prolang=(SELECT oid FROM pg_language WHERE lanname='plpgsql') AND pronargs=0 AND prokind='f' AND NOT proretset AND NOT prosecdef AND NOT proisstrict AND provolatile='v' AND proparallel='u' AND proconfig = ARRAY['search_path=' || quote_ident(current_schema()) || ', pg_temp'])`
+	contentRevisionTriggerProbeSQL  = `EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=?::regclass AND tgname=? AND NOT tgisinternal AND tgparentid=0 AND tgconstraint=0 AND tgfoid=to_regprocedure(quote_ident(current_schema()) || '.' || ?) AND tgtype=? AND tgenabled='O' AND NOT tgdeferrable AND NOT tginitdeferred AND tgnargs=0 AND tgattr=''::int2vector AND tgqual IS NULL AND tgoldtable IS NULL AND tgnewtable IS NULL)`
 )
 
 // ensureContentRevisionTracking installs the tracking in one transaction and
@@ -109,6 +109,9 @@ func (s *SQLiteStore) repairPostgresContentRevisionTracking(tx *storeTx, trackin
 			continue
 		}
 		if _, err := tx.Exec(function.sql); err != nil {
+			return fmt.Errorf("install %s content function: %w", tracking.label, err)
+		}
+		if err := pinPostgresFunctionSearchPath(tx, function.name); err != nil {
 			return fmt.Errorf("install %s content function: %w", tracking.label, err)
 		}
 		if installed, err = postgresContentRevisionFunctionInstalled(tx, function); err != nil {

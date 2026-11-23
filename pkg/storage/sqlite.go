@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jasonczech/apexload/pkg/protocol"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
@@ -101,20 +102,26 @@ type storeDB struct {
 	// Used only before a PostgreSQL store is published to callers. Every
 	// initialization query/transaction stays on the advisory-lock session.
 	initializationConn *sql.Conn
+	// schemaBuild is set only while init() builds the baseline in an empty
+	// database (schema_baseline.go): every statement then runs in its one
+	// transaction, and BeginTx opens a savepoint inside it.
+	schemaBuild *schemaBuildTx
+}
+
+// storeTxHandle is what a storeTx runs on: a *sql.Tx, or a savepoint inside
+// the baseline build transaction (schemaSavepoint).
+type storeTxHandle interface {
+	statementRunner
+	Commit() error
+	Rollback() error
 }
 
 type storeTx struct {
-	tx      *sql.Tx
+	tx      storeTxHandle
 	dialect storeDialect
 	// ended is set by the first Commit or Rollback, so only that one is
 	// reported to the query observer (observedTxEnd).
 	ended atomic.Bool
-}
-
-type optionalSchemaMigration struct {
-	name          string
-	query         string
-	postgresQuery string
 }
 
 const (
@@ -301,8 +308,60 @@ func nullableStringPointer(value *string) any {
 	return nullableString(*value)
 }
 
+// sqliteStartBusyRetries bounds how often NewSQLiteStore starts again after
+// SQLITE_BUSY. A new file's first connection switches it to WAL under an
+// exclusive lock, and a concurrent start's first read can be refused with
+// SQLITE_BUSY without busy_timeout applying; every step before the build is
+// read-only and the build is one transaction, so starting again is safe.
+// Only such a fast refusal is retried: an attempt that already waited out
+// busy_timeout (another process keeps the database locked) is reported, and
+// all attempts together stop at sqliteStartBusyDeadline.
+const (
+	sqliteStartBusyRetries  = 20
+	sqliteStartFastBusy     = time.Second
+	sqliteStartBusyDeadline = 10 * time.Second
+)
+
 func NewSQLiteStore(path string) (*SQLiteStore, error) {
-	db, err := sql.Open("sqlite", sqliteDSN(path))
+	started := time.Now()
+	var lastErr error
+	for attempt := 0; attempt <= sqliteStartBusyRetries; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 25 * time.Millisecond)
+		}
+		attemptStarted := time.Now()
+		store, err := openSQLiteStore(path)
+		if err == nil || !isSQLiteBusy(err) || time.Since(attemptStarted) >= sqliteStartFastBusy || time.Since(started) >= sqliteStartBusyDeadline {
+			return store, err
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+// isSQLiteBusy reports SQLITE_BUSY (primary result code 5).
+func isSQLiteBusy(err error) bool {
+	var coded interface{ Code() int }
+	return errors.As(err, &coded) && coded.Code()&0xff == 5
+}
+
+func openSQLiteStore(path string) (*SQLiteStore, error) {
+	// A refused file is refused before the store's pragmas touch it
+	// (sqlite_preflight.go).
+	preflight, err := inspectSQLiteFileBeforeOpening(path)
+	if err != nil {
+		return nil, err
+	}
+	dsn := sqliteDSN(path)
+	if preflight.exists && (preflight.immutable || preflight.readOnly && (!preflight.wal || preflight.location.readOnly)) {
+		// journal_mode(WAL) would have to rewrite a read-only rollback-journal
+		// file (a VACUUM INTO backup kept read-only, say): open it read-only;
+		// a clean WAL file in a read-only directory also immutable=1.
+		if dsn, err = sqliteReadOnlyDSN(preflight.location, preflight.immutable); err != nil {
+			return nil, fmt.Errorf("failed to open sqlite db: %w", err)
+		}
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open sqlite db: %w", err)
 	}
@@ -494,7 +553,16 @@ func (db *storeDB) Begin() (*storeTx, error) {
 }
 
 func (db *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*storeTx, error) {
-	tx, err := observedBeginTx(ctx, db.executor(), db.dialect, opts)
+	if db.schemaBuild != nil {
+		return db.schemaBuild.savepoint(ctx, db.dialect)
+	}
+	var beginner interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	} = db.db
+	if db.initializationConn != nil {
+		beginner = db.initializationConn
+	}
+	tx, err := observedBeginTx(ctx, beginner, db.dialect, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -593,7 +661,6 @@ var (
 	// 2^31-1, which made every test longer than ~2.1s unsavable. It runs after
 	// postgresSQLRewrites so the BOOLEAN entries above claim their columns first,
 	// and only on DDL: DML casts such as CAST(value AS INTEGER) are unchanged.
-	// Existing databases are widened by ensurePostgresIntegerColumnsBigint.
 	postgresDDLIntegerType = regexp.MustCompile(`(?i)\bINTEGER\b`)
 )
 

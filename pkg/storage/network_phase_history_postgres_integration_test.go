@@ -48,14 +48,7 @@ func TestPostgresNetworkPhaseHistoryRoundTrip(t *testing.T) {
 	if err := store.SaveHistory("old", now, networkPhaseHistorySample(now, 1)); err != nil {
 		t.Fatal(err)
 	}
-	// Reopen a database from before the column existed: it must gain the
-	// column, and its rows read back as unknown.
-	if _, err := store.db.Exec("ALTER TABLE test_interval_summaries DROP COLUMN network_phases_json"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, currentSchemaRelease().Version); err != nil {
-		t.Fatal(err)
-	}
+	// The row and its network phases survive a restart.
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -64,9 +57,9 @@ func TestPostgresNetworkPhaseHistoryRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	legacy, err := store.GetHistory("old")
-	if err != nil || len(legacy) != 1 || legacy[0].(IntervalSummaryRecord).NetworkPhases != nil {
-		t.Fatalf("migrated postgres legacy row: %+v, err=%v", legacy, err)
+	stored, err := store.GetHistory("old")
+	if err != nil || len(stored) != 1 || stored[0].(IntervalSummaryRecord).NetworkPhases == nil {
+		t.Fatalf("postgres row after restart: %+v, err=%v", stored, err)
 	}
 	exerciseNetworkPhaseHistory(t, store.SQLiteStore, now)
 }

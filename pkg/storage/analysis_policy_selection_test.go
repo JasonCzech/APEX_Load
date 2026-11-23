@@ -49,7 +49,7 @@ func checkAnalysisPolicySelectionSnapshot(t *testing.T, store *SQLiteStore) {
 	}
 }
 
-func TestRunAnalysisPolicySelectionsPersistAndUpgradeLegacyRows(t *testing.T) {
+func TestRunAnalysisPolicySelectionsPersistAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "policies.db")
 	store, err := NewSQLiteStore(path)
 	if err != nil {
@@ -65,11 +65,6 @@ func TestRunAnalysisPolicySelectionsPersistAndUpgradeLegacyRows(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(loaded.AnalysisPolicySelections, chosen) {
 		t.Fatal(loaded, err)
 	}
-	for _, statement := range []string{`ALTER TABLE tests DROP COLUMN analysis_policy_selections_json`, `DELETE FROM schema_migrations WHERE version>=73`} {
-		if _, err := store.db.Exec(statement); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -78,8 +73,8 @@ func TestRunAnalysisPolicySelectionsPersistAndUpgradeLegacyRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err = store.GetTest("selected")
-	if err != nil || loaded.AnalysisPolicySelections != nil {
-		t.Fatal("legacy row invented selection", loaded, err)
+	if err != nil || !reflect.DeepEqual(loaded.AnalysisPolicySelections, chosen) {
+		t.Fatal("restart lost the run selection", loaded, err)
 	}
 	loaded.AnalysisPolicySelections = chosen
 	if err := store.SaveTest(loaded); err != nil {
@@ -126,11 +121,6 @@ func TestRunAnalysisPolicySelectionsPersistAndUpgradeLegacyRows(t *testing.T) {
 	if err != nil || !approved {
 		t.Fatal(approved, err)
 	}
-	for _, statement := range []string{`ALTER TABLE scenario_schedules DROP COLUMN analysis_policy_selections_json`, `DELETE FROM schema_migrations WHERE version>=85`} {
-		if _, err := store.db.Exec(statement); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +129,8 @@ func TestRunAnalysisPolicySelectionsPersistAndUpgradeLegacyRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	loadedSchedule, err = store.GetScenarioSchedule("selected-schedule")
-	if err != nil || loadedSchedule.AnalysisPolicySelections != nil {
-		t.Fatal("legacy schedule row invented selection", loadedSchedule, err)
+	if err != nil || !reflect.DeepEqual(loadedSchedule.AnalysisPolicySelections, approvalSelection) {
+		t.Fatal("restart lost the schedule selection", loadedSchedule, err)
 	}
 	loadedSchedule.AnalysisPolicySelections = approvalSelection
 	if err := store.SaveScenarioSchedule(loadedSchedule); err != nil {

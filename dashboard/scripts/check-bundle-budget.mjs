@@ -393,13 +393,24 @@ const mib = (value) => value * 1024 * 1024
 // Test execution route (488.09 KiB <= 520.00 KiB), per-asset JS/CSS, and
 // aggregate CSS ceilings strict. Recalibrate only aggregate JS totals to
 // 11.72 MiB raw / 3.43 MiB gzip (~1.1-1.2% headroom).
+//
+// 2026-11-23 Scenario Builder UX consolidated (stacked PRs 1-4 merged with
+// origin/main b7d424f4b, PRs #410 Database Browser, #411 Help links, #438 WP3.1
+// baseline): combined chunks measure 11.72 MiB (12,289,775 B) raw / 3.44 MiB
+// (3,608,421 B) gzip JS (389 .js files; largest gzip asset 186.11 KiB <=
+// 261 KiB) and 1.13 MiB raw / 220.45 KiB gzip CSS (100 .css files; largest
+// gzip asset 35.77 KiB <= 38 KiB) while keeping Initial shell (210.64 KiB <=
+// 212.00 KiB), Scripts library route (204.37 KiB <= 238.00 KiB), Test execution
+// route (489.78 KiB <= 520.00 KiB), per-asset JS/CSS, and aggregate CSS limits
+// unchanged. Recalibrate only aggregate JS totals to 11.86 MiB raw / 3.48 MiB
+// gzip (~1.1-1.2% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.72),
-    maxTotalGzipBytes: mib(3.43),
+    maxTotalBytes: mib(11.86),
+    maxTotalGzipBytes: mib(3.48),
   }),
   '.css': Object.freeze({
     label: 'CSS',

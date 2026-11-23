@@ -50,6 +50,10 @@ export function GetStartupError() {
   return window['go']['main']['App']['GetStartupError']();
 }
 
+export function GetStartupRefusal() {
+  return window['go']['main']['App']['GetStartupRefusal']();
+}
+
 export function NotificationsAvailable() {
   return window['go']['main']['App']['NotificationsAvailable']();
 }
@@ -136,6 +140,10 @@ export function SetKeepAwake(arg1) {
 
 export function SetLastRoute(arg1) {
   return window['go']['main']['App']['SetLastRoute'](arg1);
+}
+
+export function StartFresh() {
+  return window['go']['main']['App']['StartFresh']();
 }
 
 export function ToggleRecentPin(arg1, arg2) {

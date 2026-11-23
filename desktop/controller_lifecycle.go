@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -37,23 +38,31 @@ type desktopControllerLifecycle struct {
 	instanceLock desktopProcessLock
 	// lifecycleMu protects server startup state because Wails bridge calls can
 	// race the goroutine running Server.Start and the shutdown callback.
-	lifecycleMu    sync.RWMutex
-	initialised    chan struct{}
-	initialiseOnce sync.Once
-	startupDone    chan struct{}
-	startupOnce    sync.Once
-	startupStarted bool
-	serverDone     chan struct{}
-	serverExitErr  error
-	serverWG       sync.WaitGroup
-	shuttingDown   bool
-	apiReadyWait   time.Duration
-	shutdownWait   time.Duration
+	lifecycleMu sync.RWMutex
+	// initialised is closed once the start that made it ends (published);
+	// Start fresh replaces it for its own start. Both are read and written
+	// under lifecycleMu only.
+	initialised       chan struct{}
+	initialisedClosed bool
+	startupDone       chan struct{}
+	startupOnce       sync.Once
+	startupStarted    bool
+	serverDone        chan struct{}
+	serverExitErr     error
+	serverWG          sync.WaitGroup
+	shuttingDown      bool
+	apiReadyWait      time.Duration
+	shutdownWait      time.Duration
 	// startupErr records a fatal startup failure (storage/server init). It is
 	// surfaced to the dashboard via GetStartupError so the embedded controller's
 	// failure can be shown in-app — the HTTP /desktop/status endpoint can't carry
 	// it because a failed server isn't listening.
 	startupErr string
+	// startupRefusal explains a refused local database; retrySetup is the
+	// setup Start fresh starts the engine with again (database_refusal.go).
+	startupRefusal *DesktopStartupRefusal
+	retrySetup     desktopControllerSetup
+	startFreshMu   sync.Mutex
 }
 
 type desktopControllerSetup struct {
@@ -190,6 +199,12 @@ func (a *desktopControllerLifecycle) startAPIServer(server desktopAPIServer) boo
 // the dashboard can show via GetStartupError.
 func (a *desktopControllerLifecycle) failStartup(msg string, err error) {
 	slog.Error(msg, "err", err)
+	a.recordStartupFailure(msg, err)
+}
+
+// recordStartupFailure is failStartup without the log line, for a failure
+// the caller logs itself (a refused database, with structured fields).
+func (a *desktopControllerLifecycle) recordStartupFailure(msg string, err error) {
 	a.lifecycleMu.Lock()
 	// Preserve the earliest fatal error; later rollback errors are useful in the
 	// log but should not replace the actionable root cause shown in the UI.
@@ -205,11 +220,12 @@ func (a *desktopControllerLifecycle) failStartup(msg string, err error) {
 }
 
 func (a *desktopControllerLifecycle) publishInitialisation() {
-	a.initialiseOnce.Do(func() {
-		if a.initialised != nil {
-			close(a.initialised)
-		}
-	})
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.initialised != nil && !a.initialisedClosed {
+		close(a.initialised)
+		a.initialisedClosed = true
+	}
 }
 
 // GetStartupError returns a non-empty message when the embedded controller
@@ -377,24 +393,32 @@ func (a *desktopControllerLifecycle) initializeController(ctx context.Context, s
 		return false
 	}
 	a.publishAppDataPath(appDataPath)
-	instanceLock, err := acquireDesktopProcessLockWithRetry(
-		appDataPath,
-		desktopProcessLockStartupWait(),
-		desktopProcessLockRetryInterval,
-		acquireDesktopProcessLock,
-	)
-	if err != nil {
-		a.failStartup("another APEX Load desktop process owns the local controller state", err)
-		return false
-	}
 	a.lifecycleMu.Lock()
-	if a.shuttingDown {
-		a.lifecycleMu.Unlock()
-		_ = instanceLock.Close()
-		return false
-	}
-	a.instanceLock = instanceLock
+	a.retrySetup = setup
+	held := a.instanceLock != nil
 	a.lifecycleMu.Unlock()
+	// Start fresh starts the engine again in this process, which already
+	// holds the lock.
+	if !held {
+		instanceLock, err := acquireDesktopProcessLockWithRetry(
+			appDataPath,
+			desktopProcessLockStartupWait(),
+			desktopProcessLockRetryInterval,
+			acquireDesktopProcessLock,
+		)
+		if err != nil {
+			a.failStartup("another APEX Load desktop process owns the local controller state", err)
+			return false
+		}
+		a.lifecycleMu.Lock()
+		if a.shuttingDown {
+			a.lifecycleMu.Unlock()
+			_ = instanceLock.Close()
+			return false
+		}
+		a.instanceLock = instanceLock
+		a.lifecycleMu.Unlock()
+	}
 	logPath := filepath.Join(appDataPath, "logs")
 	if err := ensurePrivateDirectory(logPath); err != nil {
 		a.failStartup("failed to create log folder", err)
@@ -416,8 +440,31 @@ func (a *desktopControllerLifecycle) initializeController(ctx context.Context, s
 			return false
 		}
 	}
+	// Files an earlier Start fresh left under their new names (a -wal among
+	// them, say) would make the database read as an older or emptier one
+	// than it is: while the marker lists one, the database is not opened.
+	if privateSQLite {
+		if marker := readStartFreshMarker(storeConfig.SQLitePath); marker.blocks() {
+			a.recordStartFreshMarkerBlock(storeConfig.SQLitePath, marker)
+			a.recordStartupFailure(a.GetStartupRefusal().Message, nil)
+			slog.Error("the local database was not opened: an earlier Start fresh left files under their new names",
+				"marker", marker.path, "files", movePairs(marker.stuck), "unreadable", fmt.Sprint(marker.unreadable))
+			return false
+		}
+	}
 	store, err := storage.NewConfiguredStore(storeConfig)
 	if err != nil {
+		var refusal *storage.SchemaRefusalError
+		if errors.As(err, &refusal) {
+			privatePath := ""
+			if privateSQLite {
+				privatePath = storeConfig.SQLitePath
+			}
+			a.recordStartupRefusal(refusal, privatePath)
+			a.recordStartupFailure(a.GetStartupRefusal().Message, nil)
+			slog.Error("database refused", append(refusal.LogAttrs(), "err", err)...)
+			return false
+		}
 		a.failStartup("failed to initialize local storage", err)
 		return false
 	}
@@ -509,6 +556,19 @@ func (a *desktopControllerLifecycle) shutdownController(ctx context.Context, hoo
 		hooks.Begin()
 	}
 	a.publishInitialisation()
+	// A running Start fresh opens a store and may publish a server: wait for
+	// it (it sees shuttingDown and stops early), up to the deadline.
+	startFreshDone := make(chan struct{})
+	go func() {
+		a.startFreshMu.Lock()
+		defer a.startFreshMu.Unlock()
+		close(startFreshDone)
+	}()
+	select {
+	case <-startFreshDone:
+	case <-shutdownCtx.Done():
+		slog.Warn("Start fresh did not finish before the shutdown deadline")
+	}
 
 	startupJoined := !startupStarted
 	if startupStarted && startupDone != nil {

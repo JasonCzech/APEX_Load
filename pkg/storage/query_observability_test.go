@@ -812,10 +812,6 @@ func rewriteCacheCorpus(t *testing.T) []string {
 	for _, statement := range schemaCreateTableStatementsFor(storeDialectPostgres) {
 		add(statement)
 	}
-	for _, migration := range schemaColumnMigrations() {
-		add(migration.query)
-		add(migration.postgresQuery)
-	}
 
 	// A SQLite store passes its statements to the driver unrewritten, so what
 	// the observer sees while one initializes is exactly the input rewriteSQL

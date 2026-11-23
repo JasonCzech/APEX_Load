@@ -58,7 +58,6 @@ var (
 	errInvalidDataPoolRowCursor     = errors.New("invalid data pool row cursor")
 	errStaleDataPoolRowCursor       = errors.New("data pool rows changed during pagination")
 	errUnsupportedDataPoolRowCursor = errors.New("cursor data pool row pagination is unsupported")
-	errDataPoolCSVByteLimit         = errors.New("data pool CSV byte limit exceeded")
 )
 
 type dataPoolRowsPager interface {
@@ -1786,7 +1785,7 @@ func validateDataPoolRuntimeShape(existing []*storage.SharedDataPoolRow, incomin
 	if err := validateDataPoolRuntimeDimensions(rowCount, len(columns)); err != nil {
 		return err
 	}
-	counter := &dataPoolCSVLimitWriter{max: maxBytes}
+	counter := &csvByteLimitWriter{max: maxBytes}
 	writer := csv.NewWriter(counter)
 	if err := writer.Write(columns); err != nil {
 		return fmt.Errorf("produce an executable CSV larger than %d bytes", maxBytes)
@@ -1838,19 +1837,6 @@ func validateDataPoolRuntimeDimensions(rowCount, columnCount int) error {
 		return fmt.Errorf("produce %d cells including the generated header; the engine cap is %d cells", cells, maxDataPoolImportCells)
 	}
 	return nil
-}
-
-type dataPoolCSVLimitWriter struct {
-	written int64
-	max     int64
-}
-
-func (w *dataPoolCSVLimitWriter) Write(data []byte) (int, error) {
-	if w.max <= 0 || int64(len(data)) > w.max-w.written {
-		return 0, errDataPoolCSVByteLimit
-	}
-	w.written += int64(len(data))
-	return len(data), nil
 }
 
 // unescapeSpreadsheetGuardedCell reverses spreadsheetSafeCSVCell for files
@@ -2114,7 +2100,7 @@ func (s *Server) handleExportDataPoolRows(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusRequestEntityTooLarge, "data pool cannot be exported as a restorable APEX backup: "+dimensionErr.Error())
 		return
 	}
-	counter := &dataPoolCSVLimitWriter{max: dataPoolMaxMarkedCSVBytes}
+	counter := &csvByteLimitWriter{max: dataPoolMaxMarkedCSVBytes}
 	preflightErr := writeDataPoolExportCSV(counter, columns, statusColumn, forEachRow)
 	if preflightErr == nil {
 		preflightErr = verifyRevision()
@@ -2124,7 +2110,7 @@ func (s *Server) handleExportDataPoolRows(w http.ResponseWriter, r *http.Request
 			_ = completeExportAudit("failed", "client_canceled", "client canceled export", poolRowCount)
 			return
 		}
-		if errors.Is(preflightErr, errDataPoolCSVByteLimit) {
+		if errors.Is(preflightErr, errCSVByteLimit) {
 			if auditErr := completeExportAudit("failed", "format_limit", "APEX backup exceeds the marked import byte limit", poolRowCount); auditErr != nil {
 				writeError(w, http.StatusServiceUnavailable, "data pool export failed and its audit outcome could not be persisted")
 				return

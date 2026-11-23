@@ -193,6 +193,7 @@ func TestCreateQueuedRevisionAuthorizesImplicitLegacyContextInSourceProject(t *t
 	if source.ApplicationID != storage.LegacyApplicationID || source.ReleaseID != storage.LegacyReleaseID {
 		t.Fatalf("source fallback context = application %q release %q, want public legacy IDs", source.ApplicationID, source.ReleaseID)
 	}
+	mustUnpinScriptsOnlyRunScenario(t, server.runner.testStore, source.ID)
 	if deleted, deleteErr := server.runner.DeleteScriptDurableInProject("script-project-a", "project-a"); deleteErr != nil || !deleted {
 		t.Fatalf("DeleteScriptDurableInProject(source) = %t, %v", deleted, deleteErr)
 	}
@@ -263,6 +264,7 @@ func deletedRevisionSourceFixture(t *testing.T) (*storage.SQLiteStore, *Server, 
 	}); err != nil {
 		t.Fatalf("SaveTest(source): %v", err)
 	}
+	mustUnpinScriptsOnlyRunScenario(t, store, sourceID)
 	if err := store.DeleteScript("script-project-b"); err != nil {
 		t.Fatalf("DeleteScript(source): %v", err)
 	}

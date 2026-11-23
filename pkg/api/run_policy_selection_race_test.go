@@ -212,7 +212,9 @@ func TestRunAnalysisPolicySelectionDoesNotAdmitReplacedRun(t *testing.T) {
 	release()
 	select {
 	case err := <-done:
-		if !errors.Is(err, storage.ErrTestStartIdentityChanged) && !errors.Is(err, errStartAdmissionEvidenceStale) {
+		// A scenario run's replacement can also be fenced by the identity
+		// refresh of the start's retry (see TestStartIdentityFenceReloadsDurableReplacement).
+		if !errors.Is(err, storage.ErrTestStartIdentityChanged) && !errors.Is(err, errStartAdmissionEvidenceStale) && !errors.Is(err, errStoredTestTransitionFenced) {
 			t.Fatal("replacement was not fenced", err)
 		}
 	case <-time.After(5 * time.Second):

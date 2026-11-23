@@ -47,28 +47,6 @@ func managementPostgresFixture(t *testing.T) (*PostgresStore, string) {
 	})
 	return pg, scoped
 }
-func TestPostgresManagementRelease28LegacyUpgrade(t *testing.T) {
-	pg, dsn := managementPostgresFixture(t)
-	m := seedLegacyMonitorReceipt(t, pg.SQLiteStore)
-	removeManagementFoundationSchema(t, pg.db)
-	if e := pg.Close(); e != nil {
-		t.Fatal(e)
-	}
-	for i := 0; i < 2; i++ {
-		reopened, e := NewPostgresStore(dsn, StoreConnectionOptions{MaxOpenConns: 4}, false)
-		if e != nil {
-			t.Fatal(e)
-		}
-		assertManagementLegacyUpgrade(t, reopened.SQLiteStore, m)
-		for _, column := range []string{"evidence_version", "management_snapshot_count", "management_row_count", "collection_generation"} {
-			var typ string
-			if e = reopened.db.QueryRow(`SELECT data_type FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='run_monitor_batches' AND column_name=?`, column).Scan(&typ); e != nil || typ != "bigint" {
-				t.Fatalf("exact count %s = %q %v", column, typ, e)
-			}
-		}
-		reopened.Close()
-	}
-}
 func TestPostgresManagementCohortConcurrentFences(t *testing.T) {
 	pg, dsn := managementPostgresFixture(t)
 	s := pg.SQLiteStore

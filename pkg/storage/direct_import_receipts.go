@@ -229,12 +229,17 @@ func (s *SQLiteStore) CompleteDirectImportReceipt(
 	if trimmed := strings.TrimSpace(scenarioID); trimmed != "" {
 		scenario = trimmed
 	}
-	result, err := s.db.Exec(`UPDATE direct_import_receipts
+	var result sql.Result
+	err = withScenarioUseLocks(s.db, []string{scenarioID}, func(executor testSaveExecutor) error {
+		var err error
+		result, err = executor.Exec(`UPDATE direct_import_receipts
 		SET state = ?, owner_token = '', lease_expires_at = NULL,
 			script_ids_json = ?, scenario_id = ?, updated_at = ?
 		WHERE id = ? AND state = ? AND owner_token = ?`,
-		DirectImportReceiptComplete, string(idsJSON), scenario, now,
-		id, DirectImportReceiptPending, ownerToken)
+			DirectImportReceiptComplete, string(idsJSON), scenario, now,
+			id, DirectImportReceiptPending, ownerToken)
+		return err
+	})
 	if err != nil {
 		return false, fmt.Errorf("complete direct import receipt: %w", err)
 	}
@@ -287,6 +292,9 @@ func (s *SQLiteStore) RecoverDirectImportReceipt(
 			_ = tx.Rollback()
 		}
 	}()
+	if err := lockScenarioUsesTx(tx, []string{scenarioID}); err != nil {
+		return false, err
+	}
 	result, err := tx.Exec(`UPDATE direct_import_receipts
 		SET state = ?, owner_token = '', lease_expires_at = NULL,
 			script_ids_json = ?, scenario_id = ?, updated_at = ?

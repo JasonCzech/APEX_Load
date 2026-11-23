@@ -6,7 +6,7 @@ import (
 	"crypto/sha1"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -25,7 +25,6 @@ func schemaCreateTableStatements() []string {
 func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 	return append([]string{
 		schemaMigrationLedgerDDL,
-		schemaBackfillsDDL,
 		`CREATE TABLE IF NOT EXISTS telemetry_notification_publications (
             test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -105,13 +104,17 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
  content_digest TEXT NOT NULL,
  series_key TEXT NOT NULL DEFAULT '',
  diagnostic_kind TEXT NOT NULL DEFAULT '',
+ evidence_service TEXT NOT NULL DEFAULT '',
+ evidence_severity TEXT NOT NULL DEFAULT '',
+ evidence_trace_id TEXT NOT NULL DEFAULT '',
+ evidence_time TEXT NOT NULL DEFAULT '',
+ record_bytes BIGINT NOT NULL DEFAULT 0,
  PRIMARY KEY(job_id,record_key))`,
 		`CREATE TABLE IF NOT EXISTS run_annotations (
             test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
             revision BIGINT NOT NULL, payload TEXT NOT NULL
         )`,
-		`CREATE TABLE IF NOT EXISTS object_activity_migrations (id TEXT PRIMARY KEY)`,
 		`CREATE TABLE IF NOT EXISTS object_activity_events (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT NOT NULL, resource_name TEXT NOT NULL, action TEXT NOT NULL, actor_subject TEXT NOT NULL, created_at DATETIME NOT NULL, status TEXT NOT NULL DEFAULT 'success', payload TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS object_archive_states (resource_type TEXT NOT NULL, resource_id TEXT NOT NULL, incarnation TEXT NOT NULL, archived_at DATETIME, restored_at DATETIME, PRIMARY KEY(resource_type, resource_id))`,
 		`CREATE TABLE IF NOT EXISTS analysis_cleanup_jobs (
@@ -137,7 +140,10 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
             seen_at DATETIME NOT NULL,
             packs TEXT NOT NULL,
-            destinations TEXT NOT NULL
+            destinations TEXT NOT NULL,
+            instance_id TEXT,
+            capabilities_json TEXT,
+            management_scopes_json TEXT
         )`,
 		`CREATE TABLE IF NOT EXISTS preparations (
             id TEXT PRIMARY KEY,
@@ -189,12 +195,19 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
             test_id TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
             collector_id TEXT NOT NULL, state TEXT NOT NULL, next_sequence BIGINT NOT NULL DEFAULT 0,
-            expires_at DATETIME NOT NULL, payload TEXT NOT NULL
+            expires_at DATETIME NOT NULL, payload TEXT NOT NULL,
+            source_id TEXT,
+            management_config_key TEXT
         )`,
 		`CREATE TABLE IF NOT EXISTS run_monitor_batches (
             job_id TEXT NOT NULL REFERENCES run_monitor_jobs(id) ON DELETE CASCADE,
             sequence BIGINT NOT NULL, digest TEXT NOT NULL, artifact_key TEXT NOT NULL,
             sample_count INTEGER NOT NULL, received_at DATETIME NOT NULL,
+            evidence_version BIGINT,
+            management_snapshot_count BIGINT,
+            management_row_count BIGINT,
+            collection_generation BIGINT,
+            management_poll_id TEXT,
             PRIMARY KEY(job_id, sequence)
         )`,
 		`CREATE TABLE IF NOT EXISTS baseline_comparison_snapshots (
@@ -509,6 +522,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			selection_strategy TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
+			scope TEXT,
+			project_table_id TEXT,
+			live_options_json TEXT,
 			UNIQUE(scenario_id, alias),
 			FOREIGN KEY(scenario_id) REFERENCES scenarios(id),
 			FOREIGN KEY(pool_id) REFERENCES shared_data_pools(id)
@@ -759,6 +775,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			analysis_policy_selections_json TEXT,
 			telemetry_acceptance_policy_id TEXT,
 			telemetry_budget_policy_id TEXT,
+			scenario_auto_assigned INTEGER NOT NULL DEFAULT 0,
 			start_authorization_json TEXT,
 			execution_plan_approval_json TEXT,
 			execution_plan_json TEXT,
@@ -767,7 +784,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			telemetry_checkpoint_json TEXT,
 			telemetry_checkpoint_revision BIGINT NOT NULL DEFAULT 0,
 			continuity_checkpoint_json TEXT,
-			execution_generation BIGINT NOT NULL DEFAULT 0
+			execution_generation BIGINT NOT NULL DEFAULT 0,
+			runtime_settings_json TEXT,
+			materialization_key TEXT
 		)`,
 		`CREATE TABLE IF NOT EXISTS test_history (
 			test_id TEXT,
@@ -1188,7 +1207,13 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			updated_at DATETIME NOT NULL,
 			last_seen_at DATETIME,
 			disabled_at DATETIME,
-			session_epoch INTEGER NOT NULL DEFAULT 0
+			session_epoch INTEGER NOT NULL DEFAULT 0,
+			identity_provider TEXT NOT NULL DEFAULT '',
+			entra_cloud TEXT NOT NULL DEFAULT '',
+			entra_tenant_id TEXT NOT NULL DEFAULT '',
+			entra_object_id TEXT NOT NULL DEFAULT '',
+			user_principal_name TEXT NOT NULL DEFAULT '',
+			provisioned_by TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE TABLE IF NOT EXISTS user_role_bindings (
 			id TEXT PRIMARY KEY,
@@ -1791,6 +1816,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			last_capability_health_json TEXT NOT NULL DEFAULT '{}',
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
+			revision BIGINT NOT NULL DEFAULT 1,
+			verified_revision BIGINT NOT NULL DEFAULT 0,
+			native_config_json TEXT NOT NULL DEFAULT '{}',
 			UNIQUE(project_id, name)
 		)`,
 		`CREATE TABLE IF NOT EXISTS reusable_blocks (
@@ -1962,7 +1990,11 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
 			completed_at DATETIME,
-			subject_id TEXT NOT NULL DEFAULT ''
+			subject_id TEXT NOT NULL DEFAULT '',
+			request_digest TEXT NOT NULL DEFAULT '',
+			attempts INTEGER NOT NULL DEFAULT 0,
+			failure_code TEXT NOT NULL DEFAULT '',
+			result_bytes INTEGER NOT NULL DEFAULT 0
 		)`,
 		// Append-only qualification evidence behind support claims.
 		`CREATE TABLE IF NOT EXISTS feature_acceptance_records (
@@ -1979,7 +2011,10 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			artifacts TEXT NOT NULL DEFAULT '[]',
 			notes TEXT NOT NULL DEFAULT '',
 			recorded_at DATETIME NOT NULL,
-			recorded_by TEXT NOT NULL
+			recorded_by TEXT NOT NULL,
+			cohort_sha256 TEXT NOT NULL DEFAULT '',
+			qualification TEXT NOT NULL DEFAULT 'null',
+			seq BIGINT NOT NULL DEFAULT 0
 		)`,
 		// Durable receipts of optional evidence artifacts a generator produced
 		// (native HARs): accepted once the controller durably holds one,
@@ -2032,342 +2067,6 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			updated_at DATETIME NOT NULL
 		)`,
 	}, append(append(append(liveTableSchemaStatements(), projectLiveTableSchemaStatements()...), rendezvousSchemaStatements()...), entraSchemaStatements()...)...)
-}
-
-// schemaColumnMigrations returns the additive ALTER TABLE ... ADD COLUMN statements
-// applied on every init (idempotent via isDuplicateColumnErr). Extracted alongside
-// schemaCreateTableStatements so the Postgres rewrite guard test can also cover the
-// columns added here (e.g. boolean flags added to existing tables).
-func schemaColumnMigrations() []optionalSchemaMigration {
-	return []optionalSchemaMigration{
-		{name: "users.identity_provider", query: `ALTER TABLE users ADD COLUMN identity_provider TEXT NOT NULL DEFAULT ''`},
-		{name: "users.entra_cloud", query: `ALTER TABLE users ADD COLUMN entra_cloud TEXT NOT NULL DEFAULT ''`},
-		{name: "users.entra_tenant_id", query: `ALTER TABLE users ADD COLUMN entra_tenant_id TEXT NOT NULL DEFAULT ''`},
-		{name: "users.entra_object_id", query: `ALTER TABLE users ADD COLUMN entra_object_id TEXT NOT NULL DEFAULT ''`},
-		{name: "users.user_principal_name", query: `ALTER TABLE users ADD COLUMN user_principal_name TEXT NOT NULL DEFAULT ''`},
-		{name: "users.provisioned_by", query: `ALTER TABLE users ADD COLUMN provisioned_by TEXT NOT NULL DEFAULT ''`},
-		{name: "scenario_data_pool_bindings.scope", query: `ALTER TABLE scenario_data_pool_bindings ADD COLUMN scope TEXT`},
-		{name: "scenario_data_pool_bindings.project_table_id", query: `ALTER TABLE scenario_data_pool_bindings ADD COLUMN project_table_id TEXT`},
-		{name: "scenario_data_pool_bindings.live_options_json", query: `ALTER TABLE scenario_data_pool_bindings ADD COLUMN live_options_json TEXT`},
-		{name: "scripts.content_revision", query: `ALTER TABLE scripts ADD COLUMN content_revision TEXT`},
-		{name: "scenarios.content_revision", query: `ALTER TABLE scenarios ADD COLUMN content_revision TEXT`},
-		{name: "scenarios.materialization_key", query: `ALTER TABLE scenarios ADD COLUMN materialization_key TEXT`},
-		{name: "scripts.goal_config_json", query: `ALTER TABLE scripts ADD COLUMN goal_config_json TEXT`},
-		{name: "run_monitor_collector_readiness.instance_id", query: `ALTER TABLE run_monitor_collector_readiness ADD COLUMN instance_id TEXT`},
-		{name: "run_monitor_collector_readiness.capabilities_json", query: `ALTER TABLE run_monitor_collector_readiness ADD COLUMN capabilities_json TEXT`},
-		{name: "run_monitor_collector_readiness.management_scopes_json", query: `ALTER TABLE run_monitor_collector_readiness ADD COLUMN management_scopes_json TEXT`},
-		{name: "run_monitor_jobs.source_id", query: `ALTER TABLE run_monitor_jobs ADD COLUMN source_id TEXT`},
-		{name: "run_monitor_jobs.management_config_key", query: `ALTER TABLE run_monitor_jobs ADD COLUMN management_config_key TEXT`},
-		{name: "run_monitor_batches.evidence_version", query: `ALTER TABLE run_monitor_batches ADD COLUMN evidence_version BIGINT`},
-		{name: "run_monitor_batches.management_snapshot_count", query: `ALTER TABLE run_monitor_batches ADD COLUMN management_snapshot_count BIGINT`},
-		{name: "run_monitor_batches.management_row_count", query: `ALTER TABLE run_monitor_batches ADD COLUMN management_row_count BIGINT`},
-		{name: "run_monitor_batches.collection_generation", query: `ALTER TABLE run_monitor_batches ADD COLUMN collection_generation BIGINT`},
-		{name: "run_monitor_batches.management_poll_id", query: `ALTER TABLE run_monitor_batches ADD COLUMN management_poll_id TEXT`},
-
-		{name: "appdynamics_inspections.provider", query: `ALTER TABLE appdynamics_inspections ADD COLUMN provider TEXT NOT NULL DEFAULT 'appdynamics'`},
-		{name: "dynatrace_connections.revision", query: `ALTER TABLE dynatrace_connections ADD COLUMN revision BIGINT NOT NULL DEFAULT 1`},
-		{name: "dynatrace_connections.verified_revision", query: `ALTER TABLE dynatrace_connections ADD COLUMN verified_revision BIGINT NOT NULL DEFAULT 0`},
-		{name: "dynatrace_connections.native_config_json", query: `ALTER TABLE dynatrace_connections ADD COLUMN native_config_json TEXT NOT NULL DEFAULT '{}'`},
-		{name: "object_activity_events.status", query: `ALTER TABLE object_activity_events ADD COLUMN status TEXT NOT NULL DEFAULT 'success'`},
-		{name: "object_archive_states.restored_at", query: `ALTER TABLE object_archive_states ADD COLUMN restored_at DATETIME`},
-		{name: "run_archive_collection_intents.cache_limit_bytes", query: `ALTER TABLE run_archive_collection_intents ADD COLUMN cache_limit_bytes BIGINT NOT NULL DEFAULT 0`},
-		{name: "run_archive_collection_intents.cached_sources_json", query: `ALTER TABLE run_archive_collection_intents ADD COLUMN cached_sources_json TEXT NOT NULL DEFAULT '{}'`},
-		{name: "scenarios.termination_mode", query: `ALTER TABLE scenarios ADD COLUMN termination_mode TEXT NOT NULL DEFAULT 'duration'`},
-		{name: "tests.termination_mode", query: `ALTER TABLE tests ADD COLUMN termination_mode TEXT NOT NULL DEFAULT 'duration'`},
-		// Defaults to 0 (no sanitized document). Existing rows are all Bruno
-		// imports that do have one, and are backfilled to 1 immediately after
-		// this runs -- see backfillSanitizedSourceAvailability. Doing it in that
-		// order means a database interrupted between the two steps withholds a
-		// download it could have served, rather than serving one it should not.
-		{name: "bruno_source_revisions.sanitized_available", query: `ALTER TABLE bruno_source_revisions ADD COLUMN sanitized_available INTEGER NOT NULL DEFAULT 0`},
-		{name: "scheduler_leases.generation", query: `ALTER TABLE scheduler_leases ADD COLUMN generation BIGINT NOT NULL DEFAULT 1`},
-		{name: "scenario_schedule_occurrences.revision", query: `ALTER TABLE scenario_schedule_occurrences ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`},
-		{name: "scenario_schedule_occurrences.transition_token", query: `ALTER TABLE scenario_schedule_occurrences ADD COLUMN transition_token TEXT`},
-		{name: "users.session_epoch", query: `ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0`},
-		{name: "tests.runtime_settings_json", query: `ALTER TABLE tests ADD COLUMN runtime_settings_json TEXT`},
-		{name: "tests.data_pools_json", query: `ALTER TABLE tests ADD COLUMN data_pools_json TEXT`},
-		{name: "tests.materialization_key", query: `ALTER TABLE tests ADD COLUMN materialization_key TEXT`},
-		{name: "tests.paused_at", query: `ALTER TABLE tests ADD COLUMN paused_at DATETIME`},
-		{name: "tests.cumulative_pause_ns", query: `ALTER TABLE tests ADD COLUMN cumulative_pause_ns INTEGER NOT NULL DEFAULT 0`},
-		{name: "tests.capacity_window_start_at", query: `ALTER TABLE tests ADD COLUMN capacity_window_start_at DATETIME`},
-		{name: "tests.capacity_window_end_at", query: `ALTER TABLE tests ADD COLUMN capacity_window_end_at DATETIME`},
-		{name: "tests.scenario_mode", query: `ALTER TABLE tests ADD COLUMN scenario_mode TEXT`},
-		{name: "tests.goal_config_json", query: `ALTER TABLE tests ADD COLUMN goal_config_json TEXT`},
-		{name: "tests.traffic_profile_json", query: `ALTER TABLE tests ADD COLUMN traffic_profile_json TEXT`},
-		{name: "run_monitor_observation_heads.evidence_service", query: `ALTER TABLE run_monitor_observation_heads ADD COLUMN evidence_service TEXT NOT NULL DEFAULT ''`},
-		{name: "run_monitor_observation_heads.evidence_severity", query: `ALTER TABLE run_monitor_observation_heads ADD COLUMN evidence_severity TEXT NOT NULL DEFAULT ''`},
-		{name: "run_monitor_observation_heads.evidence_trace_id", query: `ALTER TABLE run_monitor_observation_heads ADD COLUMN evidence_trace_id TEXT NOT NULL DEFAULT ''`},
-		{name: "run_monitor_observation_heads.evidence_time", query: `ALTER TABLE run_monitor_observation_heads ADD COLUMN evidence_time TEXT NOT NULL DEFAULT ''`},
-		{name: "run_monitor_observation_heads.record_bytes", query: `ALTER TABLE run_monitor_observation_heads ADD COLUMN record_bytes BIGINT NOT NULL DEFAULT 0`},
-		{name: "elk_connections.elastic_profile_json", query: `ALTER TABLE elk_connections ADD COLUMN elastic_profile_json TEXT NOT NULL DEFAULT ''`},
-		{name: "elastic_inspections.cleanup_json", query: `ALTER TABLE elastic_inspections ADD COLUMN cleanup_json TEXT NOT NULL DEFAULT ''`},
-		{name: "tests.elk_capture_json", query: `ALTER TABLE tests ADD COLUMN elk_capture_json TEXT`},
-		{name: "tests.dynatrace_capture_json", query: `ALTER TABLE tests ADD COLUMN dynatrace_capture_json TEXT`},
-		{name: "tests.monitor_bindings_json", query: `ALTER TABLE tests ADD COLUMN monitor_bindings_json TEXT`},
-		{name: "tests.trace_context_json", query: `ALTER TABLE tests ADD COLUMN trace_context_json TEXT`},
-		{name: "tests.joint_evidence_json", query: `ALTER TABLE tests ADD COLUMN joint_evidence_json TEXT`},
-		{name: "tests.analysis_policy_selections_json", query: `ALTER TABLE tests ADD COLUMN analysis_policy_selections_json TEXT`},
-		{name: "tests.telemetry_acceptance_policy_id", query: `ALTER TABLE tests ADD COLUMN telemetry_acceptance_policy_id TEXT`},
-		{name: "tests.telemetry_budget_policy_id", query: `ALTER TABLE tests ADD COLUMN telemetry_budget_policy_id TEXT`},
-		{name: "tests.start_authorization_json", query: `ALTER TABLE tests ADD COLUMN start_authorization_json TEXT`},
-		{name: "tests.timeslot_id", query: `ALTER TABLE tests ADD COLUMN timeslot_id TEXT`},
-		booleanColumnMigration("tests", "shakeout_enabled", false, false),
-		booleanColumnMigration("tests", "resource_baseline_enabled", false, false),
-		{name: "tests.start_delay", query: `ALTER TABLE tests ADD COLUMN start_delay TEXT`},
-		{name: "tests.initial_provenance_json", query: `ALTER TABLE tests ADD COLUMN initial_provenance_json TEXT`},
-		{name: "tests.telemetry_checkpoint_json", query: `ALTER TABLE tests ADD COLUMN telemetry_checkpoint_json TEXT`},
-		{name: "tests.telemetry_checkpoint_revision", query: `ALTER TABLE tests ADD COLUMN telemetry_checkpoint_revision BIGINT NOT NULL DEFAULT 0`},
-		{name: "tests.continuity_checkpoint_json", query: `ALTER TABLE tests ADD COLUMN continuity_checkpoint_json TEXT`},
-		{name: "tests.execution_generation", query: `ALTER TABLE tests ADD COLUMN execution_generation BIGINT NOT NULL DEFAULT 0`},
-		{name: "scenarios.assignment_json", query: `ALTER TABLE scenarios ADD COLUMN assignment_json TEXT`},
-		{name: "scenarios.start_delay", query: `ALTER TABLE scenarios ADD COLUMN start_delay TEXT`},
-		{name: "scenarios.traffic_profile_json", query: `ALTER TABLE scenarios ADD COLUMN traffic_profile_json TEXT`},
-		{name: "tests.assignment_json", query: `ALTER TABLE tests ADD COLUMN assignment_json TEXT`},
-		{name: "scripts.metadata_json", query: `ALTER TABLE scripts ADD COLUMN metadata_json TEXT`},
-		booleanColumnMigration("object_repositories", "auto_promote_on_heal", false, false),
-		{name: "projects.settings_json", query: `ALTER TABLE projects ADD COLUMN settings_json TEXT`},
-		{name: "projects.domain_id", query: `ALTER TABLE projects ADD COLUMN domain_id TEXT REFERENCES domains(id)`},
-		{name: "projects.category_id", query: `ALTER TABLE projects ADD COLUMN category_id TEXT REFERENCES repository_categories(id)`},
-		{name: "applications.project_id", query: `ALTER TABLE applications ADD COLUMN project_id TEXT REFERENCES projects(id)`},
-		{name: "releases.project_id", query: `ALTER TABLE releases ADD COLUMN project_id TEXT REFERENCES projects(id)`},
-		{name: "releases.group_id", query: `ALTER TABLE releases ADD COLUMN group_id TEXT`},
-		{name: "scripts.project_id", query: `ALTER TABLE scripts ADD COLUMN project_id TEXT REFERENCES projects(id)`},
-		{name: "scripts.folder_id", query: `ALTER TABLE scripts ADD COLUMN folder_id TEXT REFERENCES folders(id)`},
-		{name: "scripts.parameters", query: `ALTER TABLE scripts ADD COLUMN parameters TEXT`},
-		{name: "script_recordings.correlation_observations_json", query: `ALTER TABLE script_recordings ADD COLUMN correlation_observations_json TEXT`},
-		{name: "script_recordings.action_graph_digest", query: `ALTER TABLE script_recordings ADD COLUMN action_graph_digest TEXT`},
-		{name: "script_recordings.project_id", query: `ALTER TABLE script_recordings ADD COLUMN project_id TEXT`},
-		{name: "script_recordings.script_incarnation", query: `ALTER TABLE script_recordings ADD COLUMN script_incarnation TEXT`},
-		{name: "script_recordings.observations_projection_version", query: `ALTER TABLE script_recordings ADD COLUMN observations_projection_version INTEGER NOT NULL DEFAULT 0`},
-		{name: "script_recordings.observations_projected_at", query: `ALTER TABLE script_recordings ADD COLUMN observations_projected_at DATETIME`},
-		{name: "script_recordings.correlation_status_version", query: `ALTER TABLE script_recordings ADD COLUMN correlation_status_version INTEGER NOT NULL DEFAULT 0`},
-		{name: "script_recordings.correlation_observation_count", query: `ALTER TABLE script_recordings ADD COLUMN correlation_observation_count INTEGER NOT NULL DEFAULT 0`},
-		{name: "script_recordings.correlation_sidecar_version", query: `ALTER TABLE script_recordings ADD COLUMN correlation_sidecar_version INTEGER NOT NULL DEFAULT 0`},
-		{name: "script_recordings.correlation_status_projected_at", query: `ALTER TABLE script_recordings ADD COLUMN correlation_status_projected_at DATETIME`},
-		{name: "correlation_rulesets.rules_projection_version", query: `ALTER TABLE correlation_rulesets ADD COLUMN rules_projection_version INTEGER NOT NULL DEFAULT 0`},
-		{name: "correlation_rulesets.rules_projected_at", query: `ALTER TABLE correlation_rulesets ADD COLUMN rules_projected_at DATETIME`},
-		{name: "tests.project_id", query: `ALTER TABLE tests ADD COLUMN project_id TEXT REFERENCES projects(id)`},
-		{name: "tests.folder_id", query: `ALTER TABLE tests ADD COLUMN folder_id TEXT REFERENCES folders(id)`},
-		{name: "tests.application_id", query: `ALTER TABLE tests ADD COLUMN application_id TEXT REFERENCES applications(id)`},
-		{name: "tests.release_id", query: `ALTER TABLE tests ADD COLUMN release_id TEXT REFERENCES releases(id)`},
-		{name: "external_result_imports.application_id", query: `ALTER TABLE external_result_imports ADD COLUMN application_id TEXT REFERENCES applications(id)`},
-		{name: "external_result_imports.archive_record_json", query: `ALTER TABLE external_result_imports ADD COLUMN archive_record_json TEXT`},
-		{name: "tests.scenario_id", query: `ALTER TABLE tests ADD COLUMN scenario_id TEXT REFERENCES scenarios(id)`},
-		{name: "tests.scheduled_start_at", query: `ALTER TABLE tests ADD COLUMN scheduled_start_at DATETIME`},
-		{name: "tests.started_at", query: `ALTER TABLE tests ADD COLUMN started_at DATETIME`},
-		{name: "tests.pending_since", query: `ALTER TABLE tests ADD COLUMN pending_since DATETIME`},
-		booleanColumnMigration("tests", "baseline_pinned", false, false),
-		{name: "tests.baseline_pinned_at", query: `ALTER TABLE tests ADD COLUMN baseline_pinned_at DATETIME`},
-		{name: "shared_data_pools.project_id", query: `ALTER TABLE shared_data_pools ADD COLUMN project_id TEXT REFERENCES projects(id)`},
-		{name: "shared_data_pools.rows_revision", query: `ALTER TABLE shared_data_pools ADD COLUMN rows_revision BIGINT NOT NULL DEFAULT 0`},
-		{name: "shared_data_pools.row_count", query: `ALTER TABLE shared_data_pools ADD COLUMN row_count BIGINT NOT NULL DEFAULT 0`},
-		{name: "shared_data_pools.columns_json", query: `ALTER TABLE shared_data_pools ADD COLUMN columns_json TEXT`},
-		{name: "releases.archived_at", query: `ALTER TABLE releases ADD COLUMN archived_at DATETIME`},
-		{name: "test_interval_summaries.schema_version", query: `ALTER TABLE test_interval_summaries ADD COLUMN schema_version TEXT`},
-		{name: "run_archives.schema_version", query: `ALTER TABLE run_archives ADD COLUMN schema_version TEXT`},
-		{name: "run_archives.archive_backend", query: `ALTER TABLE run_archives ADD COLUMN archive_backend TEXT`},
-		{name: "run_archives.archive_uri", query: `ALTER TABLE run_archives ADD COLUMN archive_uri TEXT`},
-		{name: "run_archives.manifest_uri", query: `ALTER TABLE run_archives ADD COLUMN manifest_uri TEXT`},
-		{name: "run_archives.manifest_sha256", query: `ALTER TABLE run_archives ADD COLUMN manifest_sha256 TEXT`},
-		{name: "run_archives.trend_point_json", query: `ALTER TABLE run_archives ADD COLUMN trend_point_json TEXT`},
-		{name: "archive_finalization_jobs.generation", query: `ALTER TABLE archive_finalization_jobs ADD COLUMN generation INTEGER NOT NULL DEFAULT 1`},
-		{name: "archive_finalization_jobs.intent_token", query: `ALTER TABLE archive_finalization_jobs ADD COLUMN intent_token TEXT NOT NULL DEFAULT ''`},
-		{name: "archive_finalization_jobs.refresh_token", query: `ALTER TABLE archive_finalization_jobs ADD COLUMN refresh_token TEXT NOT NULL DEFAULT ''`},
-		{name: "archive_finalization_jobs.prepared_manifest_json", query: `ALTER TABLE archive_finalization_jobs ADD COLUMN prepared_manifest_json TEXT NOT NULL DEFAULT ''`},
-		{name: "test_interval_summaries.dropped_results_available", query: `ALTER TABLE test_interval_summaries ADD COLUMN dropped_results_available BOOLEAN`},
-		{name: "test_interval_summaries.generator_published_at", query: `ALTER TABLE test_interval_summaries ADD COLUMN generator_published_at DATETIME`},
-		{name: "test_interval_summaries.controller_received_at", query: `ALTER TABLE test_interval_summaries ADD COLUMN controller_received_at DATETIME`},
-		{name: "test_interval_summaries.generator_processing_lag_ms", query: `ALTER TABLE test_interval_summaries ADD COLUMN generator_processing_lag_ms REAL`},
-		{name: "test_interval_summaries.transport_lag_ms", query: `ALTER TABLE test_interval_summaries ADD COLUMN transport_lag_ms REAL`},
-		{name: "test_interval_summaries.controller_fanout_lag_ms", query: `ALTER TABLE test_interval_summaries ADD COLUMN controller_fanout_lag_ms REAL`},
-		{name: "test_interval_summaries.llm_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN llm_json TEXT`},
-		{name: "test_interval_summaries.java_http_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN java_http_json TEXT`},
-		{name: "test_interval_summaries.messaging_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN messaging_json TEXT`},
-		{name: "test_interval_summaries.messaging_progress_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN messaging_progress_json TEXT`},
-		{name: "test_interval_summaries.native_evidence_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN native_evidence_json TEXT`},
-		{name: "test_interval_summaries.transactions_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN transactions_json TEXT`},
-		{name: "test_interval_summaries.by_region_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN by_region_json TEXT`},
-		{name: "test_interval_summaries.browser_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN browser_json TEXT`},
-		{name: "test_interval_summaries.browser_by_device_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN browser_by_device_json TEXT`},
-		{name: "test_interval_summaries.latency_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN latency_json TEXT`},
-		{name: "test_interval_summaries.network_phases_json", query: `ALTER TABLE test_interval_summaries ADD COLUMN network_phases_json TEXT`},
-		booleanColumnMigration("service_accounts", "active", true, true),
-		{name: "service_accounts.expires_at", query: `ALTER TABLE service_accounts ADD COLUMN expires_at DATETIME`},
-		{name: "service_accounts.key_rotated_at", query: `ALTER TABLE service_accounts ADD COLUMN key_rotated_at DATETIME`},
-		{name: "service_accounts.rotation_interval_days", query: `ALTER TABLE service_accounts ADD COLUMN rotation_interval_days INTEGER`},
-		{name: "service_accounts.scopes_json", query: `ALTER TABLE service_accounts ADD COLUMN scopes_json TEXT`},
-		{name: "service_accounts.domain_roles_json", query: `ALTER TABLE service_accounts ADD COLUMN domain_roles_json TEXT`},
-		{name: "service_accounts.repository_roles_json", query: `ALTER TABLE service_accounts ADD COLUMN repository_roles_json TEXT`},
-		{name: "service_accounts.owner_id", query: `ALTER TABLE service_accounts ADD COLUMN owner_id TEXT`},
-		{name: "service_accounts.contact_email", query: `ALTER TABLE service_accounts ADD COLUMN contact_email TEXT`},
-		{name: "audit_events.domain_id", query: `ALTER TABLE audit_events ADD COLUMN domain_id TEXT`},
-		{name: "tests.created_by_subject", query: `ALTER TABLE tests ADD COLUMN created_by_subject TEXT`},
-		{name: "tests.created_by_display_name", query: `ALTER TABLE tests ADD COLUMN created_by_display_name TEXT`},
-		{name: "tests.started_by_subject", query: `ALTER TABLE tests ADD COLUMN started_by_subject TEXT`},
-		{name: "tests.started_by_display_name", query: `ALTER TABLE tests ADD COLUMN started_by_display_name TEXT`},
-		{name: "tests.stopped_by_subject", query: `ALTER TABLE tests ADD COLUMN stopped_by_subject TEXT`},
-		{name: "tests.stopped_by_display_name", query: `ALTER TABLE tests ADD COLUMN stopped_by_display_name TEXT`},
-		{name: "tests.execution_plan_approval_json", query: `ALTER TABLE tests ADD COLUMN execution_plan_approval_json TEXT`},
-		{name: "scenario_scripts.stages_json", query: `ALTER TABLE scenario_scripts ADD COLUMN stages_json TEXT`},
-		{name: "scenario_scripts.iterations", query: `ALTER TABLE scenario_scripts ADD COLUMN iterations INTEGER`},
-		{name: "scenario_scripts.role", query: `ALTER TABLE scenario_scripts ADD COLUMN role TEXT`},
-		{name: "scenario_scripts.runtime_settings_json", query: `ALTER TABLE scenario_scripts ADD COLUMN runtime_settings_json TEXT`},
-		{name: "scenario_scripts.assignment_json", query: `ALTER TABLE scenario_scripts ADD COLUMN assignment_json TEXT`},
-		{name: "scenario_scripts.start_offset", query: `ALTER TABLE scenario_scripts ADD COLUMN start_offset TEXT`},
-		{name: "scenario_scripts.transaction_response_time_sla_ms", query: `ALTER TABLE scenario_scripts ADD COLUMN transaction_response_time_sla_ms REAL`},
-		{name: "scenario_scripts.parameter_overrides_json", query: `ALTER TABLE scenario_scripts ADD COLUMN parameter_overrides_json TEXT`},
-		{name: "scenario_schedules.project_id", query: `ALTER TABLE scenario_schedules ADD COLUMN project_id TEXT`},
-		{name: "scenario_schedules.timeslot_id", query: `ALTER TABLE scenario_schedules ADD COLUMN timeslot_id TEXT`},
-		{name: "scenario_schedules.owner_subject", query: `ALTER TABLE scenario_schedules ADD COLUMN owner_subject TEXT`},
-		{name: "scenario_schedules.owner_display_name", query: `ALTER TABLE scenario_schedules ADD COLUMN owner_display_name TEXT`},
-		{name: "scenario_schedules.governance_json", query: `ALTER TABLE scenario_schedules ADD COLUMN governance_json TEXT`},
-		{name: "scenario_schedules.blackout_windows_json", query: `ALTER TABLE scenario_schedules ADD COLUMN blackout_windows_json TEXT`},
-		{name: "scenario_schedules.maintenance_windows_json", query: `ALTER TABLE scenario_schedules ADD COLUMN maintenance_windows_json TEXT`},
-		{name: "scenario_schedules.availability_windows_json", query: `ALTER TABLE scenario_schedules ADD COLUMN availability_windows_json TEXT`},
-		{name: "scenario_schedules.revision", query: `ALTER TABLE scenario_schedules ADD COLUMN revision INTEGER DEFAULT 1`},
-		{name: "scenario_schedules.approval_policy", query: `ALTER TABLE scenario_schedules ADD COLUMN approval_policy TEXT`},
-		{name: "scenario_schedules.missed_run_policy", query: `ALTER TABLE scenario_schedules ADD COLUMN missed_run_policy TEXT`},
-		{name: "scenario_schedules.conflict_summary", query: `ALTER TABLE scenario_schedules ADD COLUMN conflict_summary TEXT`},
-		{name: "scenario_schedules.next_required_action", query: `ALTER TABLE scenario_schedules ADD COLUMN next_required_action TEXT`},
-		{name: "scenario_schedules.pending_approval_id", query: `ALTER TABLE scenario_schedules ADD COLUMN pending_approval_id TEXT`},
-		{name: "scenario_schedules.disabled_from", query: `ALTER TABLE scenario_schedules ADD COLUMN disabled_from DATETIME`},
-		{name: "scenario_schedules.disabled_until", query: `ALTER TABLE scenario_schedules ADD COLUMN disabled_until DATETIME`},
-		{name: "scenario_schedules.analysis_policy_selections_json", query: `ALTER TABLE scenario_schedules ADD COLUMN analysis_policy_selections_json TEXT`},
-		{name: "scripts.ref_key", query: `ALTER TABLE scripts ADD COLUMN ref_key TEXT`},
-		{name: "scenarios.ref_key", query: `ALTER TABLE scenarios ADD COLUMN ref_key TEXT`},
-		{name: "scenarios.workload_shape_id", query: `ALTER TABLE scenarios ADD COLUMN workload_shape_id TEXT`},
-		{name: "tests.ref_key", query: `ALTER TABLE tests ADD COLUMN ref_key TEXT`},
-		{name: "run_archives.ref_key", query: `ALTER TABLE run_archives ADD COLUMN ref_key TEXT`},
-		{name: "grafana_import_sessions.source_sha256", query: `ALTER TABLE grafana_import_sessions ADD COLUMN source_sha256 TEXT NOT NULL DEFAULT ''`},
-		{name: "github_script_links.remote_blob_sha", query: `ALTER TABLE github_script_links ADD COLUMN remote_blob_sha TEXT`},
-		{name: "github_script_links.remote_commit_sha", query: `ALTER TABLE github_script_links ADD COLUMN remote_commit_sha TEXT`},
-		{name: "github_script_links.base_branch", query: `ALTER TABLE github_script_links ADD COLUMN base_branch TEXT`},
-		{name: "github_script_links.base_blob_sha", query: `ALTER TABLE github_script_links ADD COLUMN base_blob_sha TEXT`},
-		booleanColumnMigration("github_script_links", "base_missing", true, false),
-		{name: "github_check_links.pending_conclusion", query: `ALTER TABLE github_check_links ADD COLUMN pending_conclusion TEXT`},
-		{name: "github_check_links.kind", query: `ALTER TABLE github_check_links ADD COLUMN kind TEXT`},
-		{name: "github_check_intents.creation_claim", query: `ALTER TABLE github_check_intents ADD COLUMN creation_claim TEXT`},
-		{name: "github_check_intents.creation_claim_expires_at", query: `ALTER TABLE github_check_intents ADD COLUMN creation_claim_expires_at DATETIME`},
-		{name: "execution_plan_approvals.plan_content_hash", query: `ALTER TABLE execution_plan_approvals ADD COLUMN plan_content_hash TEXT`},
-		{name: "execution_plans.revision", query: `ALTER TABLE execution_plans ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`},
-		{name: "execution_plan_runs.revision", query: `ALTER TABLE execution_plan_runs ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`},
-		{name: "execution_plan_runs.transition_token", query: `ALTER TABLE execution_plan_runs ADD COLUMN transition_token TEXT NOT NULL DEFAULT ''`},
-		{name: "execution_plan_schedule_occurrences.revision", query: `ALTER TABLE execution_plan_schedule_occurrences ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`},
-		{name: "execution_plan_schedule_occurrences.transition_token", query: `ALTER TABLE execution_plan_schedule_occurrences ADD COLUMN transition_token TEXT NOT NULL DEFAULT ''`},
-		{name: "execution_plan_schedule_occurrences.approval_id", query: `ALTER TABLE execution_plan_schedule_occurrences ADD COLUMN approval_id TEXT`},
-		{name: "execution_plan_schedule_occurrences.actor_type", query: `ALTER TABLE execution_plan_schedule_occurrences ADD COLUMN actor_type TEXT NOT NULL DEFAULT 'legacy'`},
-		{name: "execution_plan_schedule_occurrences.actor_subject", query: `ALTER TABLE execution_plan_schedule_occurrences ADD COLUMN actor_subject TEXT NOT NULL DEFAULT 'controller:execution-plan-schedule-occurrence-legacy'`},
-		{name: "execution_plan_schedule_occurrences.actor_display_name", query: `ALTER TABLE execution_plan_schedule_occurrences ADD COLUMN actor_display_name TEXT NOT NULL DEFAULT ''`},
-		{name: "execution_plan_schedules.actor_type", query: `ALTER TABLE execution_plan_schedules ADD COLUMN actor_type TEXT NOT NULL DEFAULT 'legacy'`},
-		{name: "execution_plan_schedules.actor_subject", query: `ALTER TABLE execution_plan_schedules ADD COLUMN actor_subject TEXT NOT NULL DEFAULT 'controller:execution-plan-schedule-legacy'`},
-		{name: "execution_plan_schedules.actor_display_name", query: `ALTER TABLE execution_plan_schedules ADD COLUMN actor_display_name TEXT NOT NULL DEFAULT ''`},
-		{name: "execution_plans.application_id", query: `ALTER TABLE execution_plans ADD COLUMN application_id TEXT`},
-		{name: "execution_plans.release_id", query: `ALTER TABLE execution_plans ADD COLUMN release_id TEXT`},
-		{name: "execution_plans.overlap_policy", query: `ALTER TABLE execution_plans ADD COLUMN overlap_policy TEXT`},
-		{name: "execution_plan_schedules.release_id", query: `ALTER TABLE execution_plan_schedules ADD COLUMN release_id TEXT`},
-		{name: "tests.execution_plan_json", query: `ALTER TABLE tests ADD COLUMN execution_plan_json TEXT`},
-		{name: "provisioning_requests.revision", query: `ALTER TABLE provisioning_requests ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`},
-		{name: "provisioning_requests.attempt_token", query: `ALTER TABLE provisioning_requests ADD COLUMN attempt_token TEXT`},
-		{name: "provisioning_requests.execution_target_id", query: `ALTER TABLE provisioning_requests ADD COLUMN execution_target_id TEXT`},
-		{name: "provisioning_requests.provider_operation_id", query: `ALTER TABLE provisioning_requests ADD COLUMN provider_operation_id TEXT`},
-		{name: "provisioning_requests.idempotency_key", query: `ALTER TABLE provisioning_requests ADD COLUMN idempotency_key TEXT`},
-		{name: "provisioning_requests.observed_count", query: `ALTER TABLE provisioning_requests ADD COLUMN observed_count INTEGER NOT NULL DEFAULT 0`},
-		{name: "provisioning_requests.ready_count", query: `ALTER TABLE provisioning_requests ADD COLUMN ready_count INTEGER NOT NULL DEFAULT 0`},
-		{name: "provisioning_requests.pending_count", query: `ALTER TABLE provisioning_requests ADD COLUMN pending_count INTEGER NOT NULL DEFAULT 0`},
-		{name: "provisioning_requests.draining_count", query: `ALTER TABLE provisioning_requests ADD COLUMN draining_count INTEGER NOT NULL DEFAULT 0`},
-		{name: "provisioning_requests.failed_count", query: `ALTER TABLE provisioning_requests ADD COLUMN failed_count INTEGER NOT NULL DEFAULT 0`},
-		{name: "provisioning_requests.deadline_at", query: `ALTER TABLE provisioning_requests ADD COLUMN deadline_at DATETIME`},
-		{name: "provisioning_requests.last_error", query: `ALTER TABLE provisioning_requests ADD COLUMN last_error TEXT`},
-		{name: "capacity_instance_intents.generator_id", query: `ALTER TABLE capacity_instance_intents ADD COLUMN generator_id TEXT NOT NULL DEFAULT ''`},
-		{name: "protected_source_secret_sessions.claim_token", query: `ALTER TABLE protected_source_secret_sessions ADD COLUMN claim_token TEXT`},
-		{name: "protected_source_secret_sessions.claim_expires_at", query: `ALTER TABLE protected_source_secret_sessions ADD COLUMN claim_expires_at DATETIME`},
-		{name: "runtime_secret_provisioning_attempts.materialization_key", query: `ALTER TABLE runtime_secret_provisioning_attempts ADD COLUMN materialization_key TEXT NOT NULL DEFAULT ''`},
-		{name: "runtime_secret_provisioning_attempts.ref_key", query: `ALTER TABLE runtime_secret_provisioning_attempts ADD COLUMN ref_key TEXT NOT NULL DEFAULT ''`},
-		{name: "runtime_secret_provisioning_attempts.resource_type", query: `ALTER TABLE runtime_secret_provisioning_attempts ADD COLUMN resource_type TEXT NOT NULL DEFAULT 'test'`},
-		{name: "runtime_secret_provisioning_attempts.commit_fingerprint", query: `ALTER TABLE runtime_secret_provisioning_attempts ADD COLUMN commit_fingerprint TEXT NOT NULL DEFAULT ''`},
-		{name: "runtime_secret_provisioning_attempts.audit_actor_type", query: `ALTER TABLE runtime_secret_provisioning_attempts ADD COLUMN audit_actor_type TEXT NOT NULL DEFAULT 'system'`},
-		{name: "runtime_secret_provisioning_attempts.audit_actor_subject", query: `ALTER TABLE runtime_secret_provisioning_attempts ADD COLUMN audit_actor_subject TEXT NOT NULL DEFAULT 'controller:test-creation'`},
-		{name: "runtime_secret_provisioning_attempts.audit_actor_display_name", query: `ALTER TABLE runtime_secret_provisioning_attempts ADD COLUMN audit_actor_display_name TEXT NOT NULL DEFAULT ''`},
-		{name: "bruno_native_import_batches.source_profile", query: `ALTER TABLE bruno_native_import_batches ADD COLUMN source_profile TEXT NOT NULL DEFAULT 'bruno_native'`},
-		{name: "bruno_native_import_batches.receipt_version", query: `ALTER TABLE bruno_native_import_batches ADD COLUMN receipt_version INTEGER NOT NULL DEFAULT 1`},
-		{name: "bruno_native_import_batches.request_digest_profile", query: `ALTER TABLE bruno_native_import_batches ADD COLUMN request_digest_profile TEXT NOT NULL DEFAULT 'bruno-native-commit-v1'`},
-		{name: "bruno_native_import_batches.scripts_json", query: `ALTER TABLE bruno_native_import_batches ADD COLUMN scripts_json TEXT NOT NULL DEFAULT '[]'`},
-		// An empty cluster_id means "use the controller's env-configured
-		// provisioner", which is exactly the behavior every pre-existing pool
-		// had. That default is what keeps the existing deployment path intact.
-		{name: "fleet_pools.cluster_id", query: `ALTER TABLE fleet_pools ADD COLUMN cluster_id TEXT NOT NULL DEFAULT ''`},
-		{name: "fleet_pools.execution_target_id", query: `ALTER TABLE fleet_pools ADD COLUMN execution_target_id TEXT NOT NULL DEFAULT ''`},
-		{name: "fleet_pools.allocation_json", query: `ALTER TABLE fleet_pools ADD COLUMN allocation_json TEXT NOT NULL DEFAULT ''`},
-		{name: "fleet_pools.lifecycle_mode", query: `ALTER TABLE fleet_pools ADD COLUMN lifecycle_mode TEXT NOT NULL DEFAULT 'standing'`},
-		{name: "fleet_pools.warm_floor", query: `ALTER TABLE fleet_pools ADD COLUMN warm_floor INTEGER NOT NULL DEFAULT 0`},
-		{name: "fleet_pools.readiness_timeout_seconds", query: `ALTER TABLE fleet_pools ADD COLUMN readiness_timeout_seconds INTEGER NOT NULL DEFAULT 300`},
-		{name: "fleet_pools.idle_grace_seconds", query: `ALTER TABLE fleet_pools ADD COLUMN idle_grace_seconds INTEGER NOT NULL DEFAULT 300`},
-		{name: "fleet_pools.runtime_profile_id", query: `ALTER TABLE fleet_pools ADD COLUMN runtime_profile_id TEXT NOT NULL DEFAULT ''`},
-		{name: "fleet_pools.capacity_admission", query: `ALTER TABLE fleet_pools ADD COLUMN capacity_admission TEXT NOT NULL DEFAULT 'strict'`},
-		// An empty domain_id means the pool is NOT domain-scoped: the per-domain
-		// deployment-target constraint simply does not apply to it. That is
-		// deliberately the value every pre-existing row gets, so a superuser
-		// setting a target can never break a pool created before domain scoping
-		// existed. It mirrors cluster_id, which carries the same "empty means
-		// the old behavior" contract.
-		//
-		// Backfilling to DefaultDomainID (as projects.domain_id does) would be
-		// wrong here: project domain scoping is an org-chart concern, but pool
-		// domain scoping is a deploy blast-radius concern, and a backfill would
-		// silently subject every legacy pool to a constraint nobody chose.
-		//
-		// NO FOREIGN KEY is declared: SQLite runs with foreign_keys=ON and ''
-		// satisfies no reference. Integrity for a non-empty value is enforced
-		// on the write path instead.
-		{name: "fleet_pools.domain_id", query: `ALTER TABLE fleet_pools ADD COLUMN domain_id TEXT NOT NULL DEFAULT ''`},
-		{name: "domain_deployment_targets.default_execution_target_id", query: `ALTER TABLE domain_deployment_targets ADD COLUMN default_execution_target_id TEXT`},
-		{name: "execution_targets.reverse_token_hash", query: `ALTER TABLE execution_targets ADD COLUMN reverse_token_hash TEXT NOT NULL DEFAULT ''`},
-		{name: "execution_targets.reverse_token_expires_at", query: `ALTER TABLE execution_targets ADD COLUMN reverse_token_expires_at TEXT`},
-		{name: "execution_targets.reverse_previous_token_hash", query: `ALTER TABLE execution_targets ADD COLUMN reverse_previous_token_hash TEXT NOT NULL DEFAULT ''`},
-		{name: "execution_targets.reverse_previous_token_valid_until", query: `ALTER TABLE execution_targets ADD COLUMN reverse_previous_token_valid_until TEXT`},
-		// EKS support. Every column is TEXT so none of them needs a coordinated
-		// entry in rewriteSQL's boolean replacement list.
-		{name: "cluster_connections.aws_region", query: `ALTER TABLE cluster_connections ADD COLUMN aws_region TEXT`},
-		{name: "cluster_connections.aws_cluster_name", query: `ALTER TABLE cluster_connections ADD COLUMN aws_cluster_name TEXT`},
-		{name: "cluster_connections.aws_credential_mode", query: `ALTER TABLE cluster_connections ADD COLUMN aws_credential_mode TEXT`},
-		{name: "cluster_connections.aws_access_key_id", query: `ALTER TABLE cluster_connections ADD COLUMN aws_access_key_id TEXT`},
-		{name: "cluster_connections.aws_role_arn", query: `ALTER TABLE cluster_connections ADD COLUMN aws_role_arn TEXT`},
-		{name: "cluster_connections.aws_sts_endpoint", query: `ALTER TABLE cluster_connections ADD COLUMN aws_sts_endpoint TEXT`},
-		{name: "cluster_connections.aws_secret_key_ciphertext", query: `ALTER TABLE cluster_connections ADD COLUMN aws_secret_key_ciphertext TEXT`},
-		{name: "cluster_connections.aws_secret_key_wrapped_key", query: `ALTER TABLE cluster_connections ADD COLUMN aws_secret_key_wrapped_key TEXT`},
-		{name: "cluster_connections.aws_external_id_ciphertext", query: `ALTER TABLE cluster_connections ADD COLUMN aws_external_id_ciphertext TEXT`},
-		{name: "cluster_connections.aws_external_id_wrapped_key", query: `ALTER TABLE cluster_connections ADD COLUMN aws_external_id_wrapped_key TEXT`},
-		{name: "feature_evaluation_jobs.request_digest", query: `ALTER TABLE feature_evaluation_jobs ADD COLUMN request_digest TEXT NOT NULL DEFAULT ''`},
-		{name: "feature_evaluation_jobs.attempts", query: `ALTER TABLE feature_evaluation_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`},
-		{name: "feature_evaluation_jobs.failure_code", query: `ALTER TABLE feature_evaluation_jobs ADD COLUMN failure_code TEXT NOT NULL DEFAULT ''`},
-		{name: "feature_evaluation_jobs.result_bytes", query: `ALTER TABLE feature_evaluation_jobs ADD COLUMN result_bytes INTEGER NOT NULL DEFAULT 0`},
-		{name: "feature_evaluation_jobs.subject_id", query: `ALTER TABLE feature_evaluation_jobs ADD COLUMN subject_id TEXT NOT NULL DEFAULT ''`},
-		{name: "rca_analyses.origin", query: `ALTER TABLE rca_analyses ADD COLUMN origin TEXT NOT NULL DEFAULT 'requested'`},
-		{name: "feature_acceptance_records.cohort_sha256", query: `ALTER TABLE feature_acceptance_records ADD COLUMN cohort_sha256 TEXT NOT NULL DEFAULT ''`},
-		{name: "feature_acceptance_records.qualification", query: `ALTER TABLE feature_acceptance_records ADD COLUMN qualification TEXT NOT NULL DEFAULT 'null'`},
-		{name: "feature_acceptance_records.seq", query: `ALTER TABLE feature_acceptance_records ADD COLUMN seq BIGINT NOT NULL DEFAULT 0`},
-		// Original-outcome (v2) authoring receipts. Existing receipts read as
-		// legacy (version 1) and keep replaying the current resource.
-		{name: "authoring_mutation_receipts.outcome_version", query: `ALTER TABLE authoring_mutation_receipts ADD COLUMN outcome_version INTEGER NOT NULL DEFAULT 1`},
-		{name: "authoring_mutation_receipts.original_outcome", query: `ALTER TABLE authoring_mutation_receipts ADD COLUMN original_outcome TEXT NOT NULL DEFAULT ''`},
-		// A scenario's joint evidence projection, carried to every run created
-		// from it. Existing scenarios have none.
-		{name: "scenarios.joint_evidence_json", query: `ALTER TABLE scenarios ADD COLUMN joint_evidence_json TEXT`},
-		// The telemetry acceptance policy every run created from a scenario
-		// inherits (TEL-B). Existing scenarios use their project's default.
-		{name: "scenarios.telemetry_acceptance_policy_id", query: `ALTER TABLE scenarios ADD COLUMN telemetry_acceptance_policy_id TEXT`},
-		// The telemetry budget policy every run created from a scenario
-		// inherits (TEL-B). Existing scenarios' runs use the system threshold
-		// settings.
-		{name: "scenarios.telemetry_budget_policy_id", query: `ALTER TABLE scenarios ADD COLUMN telemetry_budget_policy_id TEXT`},
-		// Named, non-secret values stored with a secret (a user name, a
-		// domain), read by scripts as {{secret.NAME:field}}. A canonical JSON
-		// array of {name, value} sorted by name; NULL means none.
-		{name: "project_secrets.bound_values_json", query: `ALTER TABLE project_secrets ADD COLUMN bound_values_json TEXT`},
-		{name: "project_secret_provider_metadata.bound_values_json", query: `ALTER TABLE project_secret_provider_metadata ADD COLUMN bound_values_json TEXT`},
-		{name: "application_secrets.bound_values_json", query: `ALTER TABLE application_secrets ADD COLUMN bound_values_json TEXT`},
-		{name: "application_secret_provider_metadata.bound_values_json", query: `ALTER TABLE application_secret_provider_metadata ADD COLUMN bound_values_json TEXT`},
-	}
 }
 
 // schemaIndex is a CREATE INDEX statement plus the index name used in error
@@ -2485,7 +2184,6 @@ var schemaIndexesBeforeIndexWave = []schemaIndex{
 	// One generator, one pool. The table's own UNIQUE(pool_id, generator_id) only
 	// stops a duplicate row within a pool; this is what stops the same generator
 	// being claimed by two pools — and therefore by two domains.
-	// consolidateFleetPoolMembership deduplicates before this runs.
 	//
 	// PARTIAL on a non-empty generator_id: a member may legitimately be
 	// identified by target alone (see "target or generator_id is required"), and
@@ -2556,313 +2254,65 @@ var schemaIndexesBeforeIndexWave = []schemaIndex{
 	{query: `CREATE INDEX IF NOT EXISTS idx_feature_acceptance_records_subject ON feature_acceptance_records(requirement_id, feature, recorded_at)`, name: "idx_feature_acceptance_records_subject"},
 }
 
-// init converges the database to this build's schema. The numbered steps
-// match the step table in docs/plans/data-model-remediation/reference.md
-// section 9.1.
+// init opens the database for this build (data-model remediation WP3.1,
+// schema_baseline.go). It reads the catalog and the schema_migrations ledger
+// before any statement that changes anything, then:
 //
-// On a database this build already converged it issues no DDL (Phase 1, quiet
-// boot): DDL runs only for objects the live catalog lacks, and one-way legacy
-// repairs run once per database behind a schema_backfills marker. A step is
-// gated only when no current write path can re-create the state it repairs;
-// each gated call site names that write path. APEXLOAD_SCHEMA_REPAIR=1
-// ignores the markers for one start.
+//   - an empty database (no APEX Load table, in the configured schema on
+//     PostgreSQL) gets the baseline, built in one transaction;
+//   - a database at the baseline gets no DDL, only the checks and row repairs
+//     of startAtBaseline;
+//   - anything else is refused (ErrSchemaStartRefused) and left unchanged.
 //
-// No write path of this build re-creates a repaired state, but a bulk copy of
-// rows into an initialized database does: the markers were written before the
-// rows arrived, so legacy rows copied from a source an older build last opened
-// (the SQLite-to-PostgreSQL migration in
-// docs/ENTERPRISE_PLATFORM_RUNBOOK.md) are repaired only by a start in repair
-// mode.
+// On PostgreSQL it runs on the session that holds the initialization lock
+// (initializePostgres), so concurrent controllers build one baseline.
 func (s *SQLiteStore) init() error {
 	s.beginSchemaBoot()
 	defer s.endSchemaBoot()
 	// On PostgreSQL every step can wait on a lock a running controller holds;
 	// run retries a step that hit the initialization session's lock_timeout.
 	run := s.retrySchemaLockTimeout
-	// The catalog is read before any transaction opens: SQLite has one
-	// connection, and on PostgreSQL this runs on the pinned initialization
-	// session.
-	if err := run("schema catalog", func() error {
-		_, err := s.bootCatalog()
+	var start schemaStart
+	if err := run("schema_migrations", func() error {
+		var err error
+		start, err = s.inspectSchemaStart()
 		return err
 	}); err != nil {
-		return fmt.Errorf("read schema catalog: %w", err)
-	}
-	// Step 1.
-	if err := run("schema_migrations", s.ensureSchemaMigrationLedger); err != nil {
 		return err
 	}
-	// Step 2. Import tables retain their original Bruno-era physical names.
-	// Restore a database opened by the short-lived format-neutral release
-	// before CREATE TABLE can silently create empty legacy tables beside its
-	// populated ones.
-	if err := run("bruno_source_artifacts", s.ensureCompatibleImportPhysicalTableLayout); err != nil {
-		return err
-	}
-	// Step 3.
-	for _, q := range schemaCreateTableStatementsFor(s.db.dialect) {
-		if err := s.execSchemaObjectIfMissing(q); err != nil {
-			return fmt.Errorf("failed to run migration query: %w", err)
+	switch start {
+	case schemaStartEmpty:
+		// A lock timeout rolls the whole build back, so it is retried whole.
+		// A concurrent start that built the baseline first leaves this one
+		// a database at the baseline.
+		err := run("baseline", s.buildBaseline)
+		if errors.Is(err, errBaselineBuiltConcurrently) {
+			err = s.startAtBaseline()
 		}
-	}
-	if err := run("schema_backfills", s.loadSchemaBackfills); err != nil {
-		return err
-	}
-	// Step 4.
-	if err := s.ensurePostgresImportArtifactSizeBigint(); err != nil {
-		return err
-	}
-	// Step 5.
-	if err := s.applyOptionalSchemaMigrations(schemaColumnMigrations()); err != nil {
-		return err
-	}
-	// Step 6.
-	if err := run("scenario_data_pool_bindings", s.ensureLiveTableOptionalSeedBindings); err != nil {
-		return err
-	}
-	// Steps 7 and 8 stay unconditional (content-revision validation scans).
-	if err := run("scripts", s.validateScriptRevisionInitialization); err != nil {
-		return fmt.Errorf("validate persisted script content revisions: %w", err)
-	}
-	if err := run("scenarios", s.validateScenarioRevisionInitialization); err != nil {
-		return fmt.Errorf("validate persisted scenario content revisions: %w", err)
-	}
-	// Step 9.
-	if err := run("owned tables", s.ensurePostgresIntegerColumnsBigint); err != nil {
-		return err
-	}
-	// Step 10 stays unconditional: creating a cluster connection, binding a
-	// pool to a cluster or setting a domain's default cluster at runtime does
-	// not project the execution target; this step is the only thing that does
-	// (CreateClusterConnection in sqlite_cluster_connections.go; the pool and
-	// domain-target handlers in pkg/api).
-	if err := run("execution_targets", s.backfillKubernetesExecutionTargets); err != nil {
-		return err
-	}
-	// Step 11, gated: setExecutionTargetEnrollmentToken (execution_targets.go)
-	// refuses a zero expiry and writes hash and expiry together; the hash is
-	// never client-supplied.
-	if err := run("execution_targets", func() error {
-		return s.runSchemaBackfillOnce(backfillExecutionTargetEnrollmentExpiry, s.backfillExecutionTargetEnrollmentExpiry)
-	}); err != nil {
-		return err
-	}
-	// Steps 12 and 13.
-	if err := run("scheduler_leases", s.ensurePostgresSchedulerLeaseGenerationBigint); err != nil {
-		return err
-	}
-	if err := run("monitor connections and quotas", s.ensurePostgresMonitorTimestamptz); err != nil {
-		return err
-	}
-	// On PostgreSQL backfillObjectActivity reads audit history ordered by
-	// audit_events.insert_seq, and its copies take
-	// object_activity_events.insert_seq in the order they are written, so add
-	// both columns before it runs.
-	for _, table := range []insertSeqTable{auditEventsTable, objectActivityTable} {
-		if err := run(string(table), func() error { return s.ensurePostgresInsertSeq(table) }); err != nil {
+		if err != nil {
 			return err
 		}
-	}
-	// Step 14 stays unconditional: ensureLegacyProjectHierarchyTx inserts the
-	// legacy release of every new project (and, on a fresh database, of the
-	// default project in step 34, after this step) without a group_id.
-	if err := run("releases", func() error {
-		if _, err := s.db.Exec(`UPDATE releases SET group_id = id WHERE group_id IS NULL OR TRIM(group_id) = ''`); err != nil {
-			return fmt.Errorf("backfill release groups: %w", err)
+	case schemaStartAtBaseline:
+		if err := s.startAtBaseline(); err != nil {
+			return err
 		}
-		return nil
-	}); err != nil {
-		return err
+	default:
+		return fmt.Errorf("schema start state %d is not handled", start)
 	}
-	// Canonical run status (WP4.8). Every write path stores tests.status in
-	// canonical form (canonicalTestStatus), so the rewrite runs once; a bulk
-	// copy of rows into an initialized database needs APEXLOAD_SCHEMA_REPAIR=1.
-	if err := run("canonical test status", func() error {
-		return s.runSchemaBackfillOnce(backfillCanonicalTestStatus, s.canonicalizeTestStatuses)
-	}); err != nil {
-		return err
-	}
-	// Steps 15 and 16.
-	if err := run("scheduler content triggers", s.ensureSchedulerContentRevisionTracking); err != nil {
-		return err
-	}
-	if err := run("start admission triggers", s.ensureStartAdmissionRevisionTracking); err != nil {
-		return err
-	}
-	// Step 17. The legacy paging-state backfill counts and probes rows by
-	// pool. Create its covering index first so opening an existing
-	// installation remains linear in the row count rather than pools × rows.
-	// It stays outside the step 18 gate: runtime paging reads it too.
-	// An invalid leftover of it is rebuilt by the online builder, like any
-	// schemaIndexes entry (step 29).
-	if deferred, err := s.deferIndexToOnlineBuilder(dataPoolRowsPageIndex); err != nil {
-		return fmt.Errorf("failed to create %s: %w", dataPoolRowsPageIndex.name, err)
-	} else if !deferred {
-		if err := s.execSchemaObjectIfMissing(dataPoolRowsPageIndex.query); err != nil {
-			return fmt.Errorf("failed to create %s: %w", dataPoolRowsPageIndex.name, err)
-		}
-	}
-	// Step 18, gated: every row insert (sqlite_datapools.go, live_table_seed.go)
-	// calls advanceDataPoolRowsPageState in the same transaction, which only
-	// ever increments rows_revision.
-	if err := run("shared_data_pools", func() error {
-		return s.runSchemaBackfillOnce(backfillDataPoolPagingState, s.backfillDataPoolRowPagingState)
-	}); err != nil {
-		return err
-	}
-	// Step 19 (SQLite only) reads the catalog's foreign keys.
-	if err := run("bruno_source_revisions", s.repairLegacyImportForeignKeyTargets); err != nil {
-		return err
-	}
-	// Step 20, gated: CommitBrunoImport always writes sanitized_available = 1
-	// and RetainImportSource writes 0 only with sanitized_artifact_id equal to
-	// raw_artifact_id (sqlite_bruno_imports.go, sqlite_import_source_retention.go).
-	if err := run("bruno_source_revisions", func() error {
-		return s.runSchemaBackfillOnce(backfillSanitizedSourceAvailability, s.backfillSanitizedSourceAvailability)
-	}); err != nil {
-		return err
-	}
-	// Step 21, gated: saveGitHubCheckLink (sqlite_github.go), the only writer,
-	// defaults a blank kind to manual and rejects any other value.
-	if err := run("github_check_links", func() error {
-		return s.runSchemaBackfillOnce(backfillGitHubCheckLinkKind, s.backfillGitHubCheckLinkKinds)
-	}); err != nil {
-		return err
-	}
-	// Step 22, gated inside its transaction: every script insert rejects
-	// a blank id first (SaveScript, createScriptAuthoringIfAbsent,
-	// CommitBrunoImport, CommitGitHubScriptImport) and no UPDATE changes id.
-	if err := run("scripts", s.backfillBlankScriptIDs); err != nil {
-		return err
-	}
-	// Step 23 stays unconditional: it is also re-run on every HA leadership
-	// acquisition for rows an older controller writes during a rolling
-	// upgrade, and EnsureScriptRefKey can change a script's incarnation under
-	// its recordings at runtime.
-	if err := run("script_recordings", s.RepairLegacyScriptRecordings); err != nil {
-		return err
-	}
-	// Step 24 stays unconditional: its contract (sqlite_correlation_rulesets.go)
-	// is to repair again the rows an older controller rewrites during a
-	// rolling upgrade, which current readers refuse.
-	if err := run("correlation_rulesets", s.repairLegacyCorrelationRulesets); err != nil {
-		return err
-	}
-	// Step 25, gated: every insert and upsert of archive_finalization_jobs
-	// (sqlite_archive_finalization.go, sqlite_archive_refresh.go) writes a
-	// fresh intent_token.
-	if err := run("archive_finalization_jobs", func() error {
-		return s.runSchemaBackfillOnce(backfillArchiveFinalizationIntentToken, s.backfillArchiveFinalizationIntentTokens)
-	}); err != nil {
-		return err
-	}
-	// Step 26, gated: prepareGitHubScriptLink (sqlite_github.go) copies
-	// last_commit_sha into a blank remote_blob_sha before every link upsert.
-	if err := run("github_script_links", func() error {
-		return s.runSchemaBackfillOnce(backfillGitHubRemoteBlobSHA, func() error {
-			if _, err := s.db.Exec(`UPDATE github_script_links SET remote_blob_sha = last_commit_sha WHERE (remote_blob_sha IS NULL OR remote_blob_sha = '') AND last_commit_sha IS NOT NULL AND last_commit_sha != ''`); err != nil {
-				return fmt.Errorf("failed to backfill github_script_links.remote_blob_sha: %w", err)
-			}
-			return nil
-		})
-	}); err != nil {
-		return err
-	}
-	// Step 27, gated inside its transaction, and only when it deferred
-	// nothing: every link write persists its target owners in the same
-	// transaction (persistGitHubSyncTargetOwnersTx), but a collision whose
-	// loser holds an active claim is left for a later start.
-	if err := run("github_script_links", s.backfillGitHubScriptSyncTargetOwners); err != nil {
-		return err
-	}
-	// Step 28. Must run before schemaIndexes: it deduplicates
-	// fleet_pool_members so the unique index on generator_id can be created
-	// on an existing installation. Its pointer realignment stays
-	// unconditional (see consolidateFleetPoolMembership).
-	if err := run("fleet_pool_members", s.consolidateFleetPoolMembership); err != nil {
-		return err
-	}
-	// Step 29. On PostgreSQL an online index missing from an existing table,
-	// and any index the catalog shows invalid, is left to the online builder,
-	// which runs after init() returns (schema_online_indexes.go).
-	for _, idx := range schemaIndexes {
-		deferred, err := s.deferIndexToOnlineBuilder(idx)
-		if err != nil {
-			return fmt.Errorf("failed to create %s: %w", idx.name, err)
-		}
-		if deferred {
-			continue
-		}
-		if err := s.execSchemaObjectIfMissing(idx.query); err != nil {
-			return fmt.Errorf("failed to create %s: %w", idx.name, err)
-		}
-	}
-	// Retired indexes (WP2.2), dropped only when the catalog shows them.
-	if err := s.dropRetiredSchemaIndexes(); err != nil {
-		return err
-	}
-	// Steps 30 and 31, gated: SaveHistory writes intervalSummarySchemaVersion
-	// (sqlite_tests.go) and both run_archives upserts normalize a blank
-	// schema_version (normalizeTelemetrySchemaVersion).
-	if err := run("test_interval_summaries", func() error {
-		return s.runSchemaBackfillOnce(backfillIntervalAndArchiveSchemaVersion, func() error {
-			if _, err := s.db.Exec(`UPDATE test_interval_summaries SET schema_version = ? WHERE schema_version IS NULL OR TRIM(schema_version) = ''`, intervalSummarySchemaVersionV1); err != nil {
-				return fmt.Errorf("failed to backfill test_interval_summaries.schema_version: %w", err)
-			}
-			if _, err := s.db.Exec(`UPDATE run_archives SET schema_version = ? WHERE schema_version IS NULL OR TRIM(schema_version) = ''`, archiveRecordSchemaVersion); err != nil {
-				return fmt.Errorf("failed to backfill run_archives.schema_version: %w", err)
-			}
-			return nil
-		})
-	}); err != nil {
-		return err
-	}
-	// Steps 32 to 34.
-	if err := run("domains", s.ensureDefaultDomainHierarchy); err != nil {
-		return err
-	}
-	if err := run("projects", s.ensureDefaultProject); err != nil {
-		return err
-	}
-	if err := run("applications", s.ensureLegacyApplication); err != nil {
-		return err
-	}
-	// Step 35.
-	if err := s.ensurePostgresForeignKeys(); err != nil {
-		return err
-	}
-	// Steps 36 and 37.
-	if err := run("timescaledb", s.applyTimescaleDB); err != nil {
-		return err
-	}
-	if err := run("object_activity_events", s.backfillObjectActivity); err != nil {
-		return err
-	}
-	// Steps 38 and 39: the trigger and function installers compare before
-	// replacing; the validation scans stay unconditional.
-	if err := run("scripts", s.ensureScriptContentRevisionTracking); err != nil {
-		return fmt.Errorf("initialize script content revision tracking: %w", err)
-	}
-	if err := run("scenarios", s.ensureScenarioContentRevisionTracking); err != nil {
-		return fmt.Errorf("initialize scenario content revision tracking: %w", err)
-	}
-	// Step 40.
-	return run("schema_migrations", s.recordSchemaReleases)
-}
-
-func (s *SQLiteStore) backfillExecutionTargetEnrollmentExpiry() error {
-	expiresAt := time.Now().UTC().Add(DefaultExecutionTargetEnrollmentTTL).Format(time.RFC3339Nano)
-	if _, err := s.db.Exec(`UPDATE execution_targets SET reverse_token_expires_at = ?
-		WHERE TRIM(COALESCE(reverse_token_hash, '')) != '' AND TRIM(COALESCE(reverse_token_expires_at, '')) = ''`, expiresAt); err != nil {
-		return fmt.Errorf("backfill execution-target enrollment expiry: %w", err)
-	}
-	return nil
+	// TimescaleDB is optional configuration, not part of the baseline: it is
+	// set up on the first start with it enabled and is a catalog read after.
+	return run("timescaledb", s.applyTimescaleDB)
 }
 
 // backfillKubernetesExecutionTargets transactionally projects every legacy
 // cluster connection into the provider-neutral placement model, then binds
 // existing pools and domain defaults to that projection. Deterministic IDs and
 // ON CONFLICT make reopening a database after an interrupted migration safe.
+// It runs on every start (startAtBaseline): creating a cluster connection,
+// binding a pool to a cluster or setting a domain's default cluster at runtime
+// does not project the execution target, and this is the only thing that does
+// (CreateClusterConnection in sqlite_cluster_connections.go; the pool and
+// domain-target handlers in pkg/api).
 func (s *SQLiteStore) backfillKubernetesExecutionTargets() error {
 	type legacyCluster struct {
 		id, name, description, kind, region string
@@ -2972,106 +2422,19 @@ func (s *SQLiteStore) kubernetesExecutionTargetBackfillPending(targetIDs []strin
 	return pending, nil
 }
 
-// backfillDataPoolRowPagingState initializes the O(1) cursor fence for
-// databases created before rows_revision/row_count existed. Once initialized,
-// every supported row mutation updates both values in its own transaction.
-func (s *SQLiteStore) backfillDataPoolRowPagingState() error {
-	if _, err := s.db.Exec(`UPDATE shared_data_pools
-		SET row_count = (
-				SELECT COUNT(*) FROM shared_data_pool_rows
-				WHERE shared_data_pool_rows.pool_id = shared_data_pools.id
-			),
-			rows_revision = CASE WHEN EXISTS (
-				SELECT 1 FROM shared_data_pool_rows
-				WHERE shared_data_pool_rows.pool_id = shared_data_pools.id
-			) THEN 1 ELSE 0 END
-		WHERE rows_revision = 0 AND row_count = 0`); err != nil {
-		return fmt.Errorf("backfill data pool row paging state: %w", err)
-	}
-	return nil
-}
-
-func (s *SQLiteStore) backfillArchiveFinalizationIntentTokens() error {
-	rows, err := s.db.Query(`SELECT test_id FROM archive_finalization_jobs WHERE intent_token IS NULL OR TRIM(intent_token) = ''`)
-	if err != nil {
-		return fmt.Errorf("list legacy archive finalization intents: %w", err)
-	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer rows.Close()
-	ids := make([]string, 0)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, id := range ids {
-		if _, err := s.db.Exec(`UPDATE archive_finalization_jobs SET intent_token = ?, updated_at = ?
-			WHERE test_id = ? AND (intent_token IS NULL OR TRIM(intent_token) = '')`, uuid.NewString(), time.Now().UTC(), id); err != nil {
-			return fmt.Errorf("upgrade legacy archive finalization intent %s: %w", id, err)
-		}
-	}
-	return nil
-}
-
-func (s *SQLiteStore) backfillGitHubCheckLinkKinds() error {
-	rows, err := s.db.Query(`SELECT l.id, COALESCE(l.test_id, '')
-		FROM github_check_links l
-		JOIN tests t ON t.id = l.test_id
-		WHERE (l.kind IS NULL OR TRIM(l.kind) = '')
-			AND t.materialization_key LIKE 'ci:v1:%'`)
-	if err != nil {
-		return fmt.Errorf("list legacy github check link kinds: %w", err)
-	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer rows.Close()
-	ciLinkIDs := make([]string, 0)
-	for rows.Next() {
-		var id, testID string
-		if err := rows.Scan(&id, &testID); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan legacy github check link kind: %w", err)
-		}
-		expectedID := uuid.NewSHA1(uuid.NameSpaceURL, []byte("apexload-ci-check:"+testID)).String()
-		if id == expectedID {
-			ciLinkIDs = append(ciLinkIDs, id)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("list legacy github check link kinds: %w", err)
-	}
-	rows.Close()
-	if _, err := s.db.Exec(`UPDATE github_check_links SET kind = 'manual' WHERE kind IS NULL OR TRIM(kind) = ''`); err != nil {
-		return fmt.Errorf("backfill manual github check link kinds: %w", err)
-	}
-	for _, id := range ciLinkIDs {
-		if _, err := s.db.Exec(`UPDATE github_check_links SET kind = 'ci' WHERE id = ? AND kind = 'manual'`, id); err != nil {
-			return fmt.Errorf("backfill CI github check link kind %s: %w", id, err)
-		}
-	}
-	return nil
-}
+// timescaleExtensionSchemaPlaceholder stands, in timescaleSetupStatements,
+// for the schema the timescaledb extension lives in. The extension is
+// database-wide and may live in another tenant's schema, where an
+// unqualified create_hypertable would not resolve through this schema's
+// search_path; applyTimescaleDB reads it from pg_extension.
+const timescaleExtensionSchemaPlaceholder = "{timescaledb_schema}"
 
 func timescaleSetupStatements(tables []timescaleHypertable) []string {
 	statements := []string{`CREATE EXTENSION IF NOT EXISTS timescaledb`}
 	for _, ht := range tables {
 		statements = append(statements, fmt.Sprintf(
-			`SELECT create_hypertable('%s', '%s', if_not_exists => TRUE, migrate_data => TRUE)`,
-			ht.table, ht.timeColumn,
+			`SELECT %s.create_hypertable('%s', '%s', if_not_exists => TRUE, migrate_data => TRUE)`,
+			timescaleExtensionSchemaPlaceholder, ht.table, ht.timeColumn,
 		))
 	}
 	return statements
@@ -3138,181 +2501,19 @@ func (s *SQLiteStore) applyTimescaleDB() error {
 	if current {
 		return nil
 	}
-	for _, stmt := range timescaleSetupStatements(timescaleHypertables) {
+	extensionSchema := ""
+	for i, stmt := range timescaleSetupStatements(timescaleHypertables) {
+		if i > 0 && extensionSchema == "" {
+			if err := s.db.QueryRow(`SELECT quote_ident(n.nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'timescaledb'`).Scan(&extensionSchema); err != nil {
+				return fmt.Errorf("find the timescaledb extension's schema: %w", err)
+			}
+		}
+		stmt = strings.ReplaceAll(stmt, timescaleExtensionSchemaPlaceholder, extensionSchema)
 		if _, err := s.db.Exec(stmt); err != nil {
 			return fmt.Errorf("failed to apply TimescaleDB setup (%q): %w", stmt, err)
 		}
 	}
 	return nil
-}
-
-// ensurePostgresImportArtifactSizeBigint widens bruno_source_artifacts.size_bytes,
-// which releases before the BIGINT rewrite created as int4. The catalog guard
-// keeps a restart from taking an ACCESS EXCLUSIVE lock once it is BIGINT.
-func (s *SQLiteStore) ensurePostgresImportArtifactSizeBigint() error {
-	if s.db.dialect != storeDialectPostgres {
-		return nil
-	}
-	column, err := s.bootColumn("bruno_source_artifacts", "size_bytes")
-	if err != nil {
-		return fmt.Errorf("migrate import artifact size to BIGINT: %w", err)
-	}
-	if column != nil && column.Type == "bigint" {
-		return nil
-	}
-	if err := s.execSchemaDDL("bruno_source_artifacts", `ALTER TABLE bruno_source_artifacts ALTER COLUMN size_bytes TYPE BIGINT`); err != nil {
-		return fmt.Errorf("migrate import artifact size to BIGINT: %w", err)
-	}
-	s.schemaChanged()
-	return nil
-}
-
-// applyOptionalSchemaMigrations adds every column the catalog lacks. Each
-// migration's name is table.column (TestColumnMigrationNamesMatchTheirStatements).
-// The duplicate-column error is still tolerated, for a column another
-// replica added between the catalog read and the ALTER.
-func (s *SQLiteStore) applyOptionalSchemaMigrations(migrations []optionalSchemaMigration) error {
-	for _, migration := range migrations {
-		table, column, ok := strings.Cut(migration.name, ".")
-		if ok {
-			exists, err := s.bootHasColumn(table, column)
-			if err != nil {
-				return fmt.Errorf("failed to apply schema migration %s: %w", migration.name, err)
-			}
-			if exists {
-				continue
-			}
-		}
-		if err := s.execSchemaDDL(table, migration.statement(s.db.dialect)); err != nil && !isDuplicateColumnErr(err) {
-			return fmt.Errorf("failed to apply schema migration %s: %w", migration.name, err)
-		}
-		if ok {
-			s.noteColumnAdded(table, column)
-		} else {
-			s.schemaChanged()
-		}
-	}
-	return nil
-}
-
-// postgresSchedulerLeaseGenerationBigintMigration widens the fencing generation
-// created by releases that declared it as PostgreSQL INTEGER. The conditional
-// avoids taking an ACCESS EXCLUSIVE table lock on every controller restart once
-// the column is already BIGINT. INTEGER -> BIGINT is lossless, so existing lease
-// generations and their CHECK/default constraints remain intact.
-const postgresSchedulerLeaseGenerationBigintMigration = `DO $apexload$
-BEGIN
-	IF EXISTS (
-		SELECT 1
-		FROM pg_attribute
-		WHERE attrelid = 'scheduler_leases'::regclass
-			AND attname = 'generation'
-			AND atttypid <> 'int8'::regtype
-			AND NOT attisdropped
-	) THEN
-		ALTER TABLE scheduler_leases ALTER COLUMN generation TYPE BIGINT;
-	END IF;
-END
-$apexload$;`
-
-func (s *SQLiteStore) ensurePostgresSchedulerLeaseGenerationBigint() error {
-	if s == nil || s.db == nil || s.db.dialect != storeDialectPostgres {
-		return nil
-	}
-	if s.boot != nil {
-		column, err := s.bootColumn("scheduler_leases", "generation")
-		if err != nil {
-			return fmt.Errorf("migrate scheduler lease generation to BIGINT: %w", err)
-		}
-		if column != nil && column.Type == "bigint" {
-			return nil
-		}
-	}
-	if _, err := s.db.Exec(postgresSchedulerLeaseGenerationBigintMigration); err != nil {
-		return fmt.Errorf("migrate scheduler lease generation to BIGINT: %w", err)
-	}
-	s.schemaChanged()
-	return nil
-}
-
-// postgresMonitorTimestamptzMigration repairs the time columns of tables that
-// the removed request-path DDL (EnsurePrometheusSchema and the AppDynamics
-// quota schema) could create before the main DDL declared them. That DDL said
-// TIMESTAMP, which PostgreSQL stores as timestamp without time zone; the main
-// DDL says DATETIME, which rewriteSQL turns into TIMESTAMPTZ.
-//
-// The existing values are read as UTC (AT TIME ZONE 'UTC'). Every writer of
-// these columns passes a UTC time.Time (time.Now().UTC() or now.UTC()), and
-// pgx stores a time.Time in a timestamp without time zone column as its wall
-// clock with the zone dropped, so the stored wall clock is the UTC instant. A
-// conversion without USING would read the values in the session TimeZone and
-// shift them on any server not set to UTC.
-//
-// The catalog guard keeps a restart from taking an ACCESS EXCLUSIVE lock once
-// no column needs the repair, and to_regclass skips a table that is absent.
-const postgresMonitorTimestamptzMigration = `DO $apexload$
-DECLARE
-	target record;
-BEGIN
-	FOR target IN
-		SELECT a.attrelid::regclass AS relation,
-			string_agg(format('ALTER COLUMN %I TYPE TIMESTAMPTZ USING %I AT TIME ZONE ''UTC''', a.attname, a.attname), ', ' ORDER BY a.attnum) AS changes
-		FROM pg_attribute a
-		WHERE a.attrelid IN (
-				to_regclass('prometheus_connections'),
-				to_regclass('appdynamics_quota_pools'),
-				to_regclass('appdynamics_quota_leases'))
-			AND a.attnum > 0
-			AND NOT a.attisdropped
-			AND a.atttypid = 'timestamp'::regtype
-		GROUP BY a.attrelid
-	LOOP
-		EXECUTE format('ALTER TABLE %s %s', target.relation, target.changes);
-	END LOOP;
-END
-$apexload$;`
-
-func (s *SQLiteStore) ensurePostgresMonitorTimestamptz() error {
-	if s == nil || s.db == nil || s.db.dialect != storeDialectPostgres {
-		return nil
-	}
-	if s.boot != nil {
-		catalog, err := s.bootCatalogWithAttributes()
-		if err != nil {
-			return fmt.Errorf("migrate monitor connection and quota times to TIMESTAMPTZ: %w", err)
-		}
-		if !catalogHasColumnOfType(catalog, "timestamp without time zone",
-			"prometheus_connections", "appdynamics_quota_pools", "appdynamics_quota_leases") {
-			return nil
-		}
-	}
-	if _, err := s.db.Exec(postgresMonitorTimestamptzMigration); err != nil {
-		return fmt.Errorf("migrate monitor connection and quota times to TIMESTAMPTZ: %w", err)
-	}
-	s.schemaChanged()
-	return nil
-}
-
-// catalogHasColumnOfType reports whether any named table has a column whose
-// information_schema data_type is dataType.
-func catalogHasColumnOfType(catalog *SchemaCatalog, dataType string, tables ...string) bool {
-	for _, name := range tables {
-		table := catalog.Table(name)
-		if table == nil {
-			continue
-		}
-		for _, column := range table.Columns {
-			if column.Type == dataType {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func isDuplicateColumnErr(err error) bool {
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "duplicate column name") || strings.Contains(message, "already exists")
 }
 
 func (s *SQLiteStore) ensureDefaultDomainHierarchy() error {
@@ -3354,56 +2555,7 @@ func (s *SQLiteStore) ensureDefaultProject() error {
 			return fmt.Errorf("failed to create default project: %w", err)
 		}
 	}
-	// The six scope backfills run once per database (init's step 33): every
-	// writer normalizes these columns before it stores them. saveProject and
-	// UpdateProjectIfUnchanged (sqlite_projects.go) normalize the domain and
-	// category; every scripts, applications, tests and shared_data_pools
-	// insert passes its project through normalizeProjectID (or rejects an
-	// empty one), and no UPDATE sets those project_id columns.
-	return s.runSchemaBackfillOnce(backfillDefaultProjectScopes, s.backfillDefaultProjectScopes)
-}
-
-func (s *SQLiteStore) backfillDefaultProjectScopes() error {
-	if _, err := s.db.Exec(`UPDATE projects SET domain_id = ? WHERE domain_id IS NULL OR domain_id = ''`, DefaultDomainID); err != nil {
-		return fmt.Errorf("failed to backfill project domain ids: %w", err)
-	}
-	if _, err := s.db.Exec(`UPDATE projects SET category_id = ? WHERE category_id IS NULL OR category_id = ''`, DefaultRepositoryCategoryID); err != nil {
-		return fmt.Errorf("failed to backfill project category ids: %w", err)
-	}
-	if _, err := s.db.Exec(`UPDATE scripts SET project_id = ? WHERE project_id IS NULL OR project_id = ''`, DefaultProjectID); err != nil {
-		return fmt.Errorf("failed to backfill script project ids: %w", err)
-	}
-	if _, err := s.db.Exec(`UPDATE applications SET project_id = ? WHERE project_id IS NULL OR project_id = ''`, DefaultProjectID); err != nil {
-		return fmt.Errorf("failed to backfill application project ids: %w", err)
-	}
-	if _, err := s.db.Exec(`UPDATE tests SET project_id = ? WHERE project_id IS NULL OR project_id = ''`, DefaultProjectID); err != nil {
-		return fmt.Errorf("failed to backfill test project ids: %w", err)
-	}
-	if _, err := s.db.Exec(`UPDATE shared_data_pools SET project_id = ? WHERE project_id IS NULL OR project_id = ''`, DefaultProjectID); err != nil {
-		return fmt.Errorf("failed to backfill data pool project ids: %w", err)
-	}
 	return nil
-}
-
-func legacyScenarioID(projectID, name string) string {
-	projectID = normalizeProjectID(projectID)
-	if strings.TrimSpace(name) == "" {
-		name = "Unnamed Scenario"
-	}
-	sum := sha1.Sum([]byte(projectID + "\x00" + name))
-	return "legacy-" + hex.EncodeToString(sum[:])[:12]
-}
-
-// legacyGlobalScenarioID reproduces the identifier generated by releases that
-// predated project-scoped legacy scenarios. It is intentionally retained as a
-// migration-only helper so databases initialized by those releases can be
-// repaired without guessing from a legacy- prefix alone.
-func legacyGlobalScenarioID(name string) string {
-	if strings.TrimSpace(name) == "" {
-		name = "Unnamed Scenario"
-	}
-	sum := sha1.Sum([]byte(name))
-	return "legacy-" + hex.EncodeToString(sum[:])[:12]
 }
 
 // LegacyApplicationIDForProject is the project's own legacy application: the
@@ -3469,534 +2621,17 @@ func ensureLegacyProjectHierarchyTx(tx *storeTx, projectID string, now time.Time
 	return nil
 }
 
+// ensureLegacyApplication seeds the default project's legacy application and
+// release when the baseline is built; CreateProjectWithLegacyHierarchy
+// provisions every later project's own in its transaction.
 func (s *SQLiteStore) ensureLegacyApplication() error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	// Reserve SQLite's database writer before reading projects so concurrent
-	// initialization waits on busy_timeout rather than failing a deferred
-	// read-to-write upgrade immediately with SQLITE_BUSY.
-	if tx.dialect == storeDialectSQLite {
-		if _, err := tx.Exec(`UPDATE applications SET updated_at=updated_at WHERE 1=0`); err != nil {
-			return err
-		}
-	}
-
-	// The per-project hierarchy, the test application/release repoint and
-	// the release project backfill run once per database (init's step 34):
-	// CreateProjectWithLegacyHierarchy provisions a new project's hierarchy
-	// in its own transaction, every test write ensures it and normalizes the
-	// application and release (prepareTestSaveArgs), the legacy application
-	// and release cannot be deleted or archived, and every release insert
-	// sets project_id. The legacy-scenario repair below stays unconditional:
-	// a scripts-only run is stored without a scenario, and renaming a
-	// legacy- scenario changes the identifier its runs must be re-keyed to.
-	hierarchyPending := s.schemaBackfillPending(backfillLegacyProjectHierarchy)
-	if hierarchyPending {
-		if err := s.ensureLegacyProjectHierarchiesTx(tx); err != nil {
-			return err
-		}
-	}
-	if err := s.ensureLegacyScenariosTx(tx); err != nil {
+	if err := ensureLegacyProjectHierarchyTx(tx, DefaultProjectID, time.Now()); err != nil {
 		return err
-	}
-	if hierarchyPending {
-		if err := s.recordSchemaBackfill(tx, backfillLegacyProjectHierarchy); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
-}
-
-func (s *SQLiteStore) ensureLegacyProjectHierarchiesTx(tx *storeTx) error {
-	now := time.Now()
-	projectRows, err := tx.Query(`SELECT id FROM projects ORDER BY id`)
-	if err != nil {
-		return fmt.Errorf("list projects for legacy hierarchy: %w", err)
-	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer projectRows.Close()
-	var projectIDs []string
-	for projectRows.Next() {
-		var projectID string
-		if err := projectRows.Scan(&projectID); err != nil {
-			projectRows.Close()
-			return fmt.Errorf("scan project for legacy hierarchy: %w", err)
-		}
-		projectIDs = append(projectIDs, normalizeProjectID(projectID))
-	}
-	if err := projectRows.Err(); err != nil {
-		projectRows.Close()
-		return fmt.Errorf("list projects for legacy hierarchy: %w", err)
-	}
-	projectRows.Close()
-
-	for _, projectID := range projectIDs {
-		applicationID := legacyApplicationID(projectID)
-		releaseID := legacyReleaseID(projectID)
-		if err := ensureLegacyProjectHierarchyTx(tx, projectID, now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE tests SET application_id = ?
-			WHERE project_id = ? AND (application_id IS NULL OR application_id = '' OR (application_id = ? AND ? <> ?))`,
-			applicationID, projectID, LegacyApplicationID, projectID, DefaultProjectID); err != nil {
-			return fmt.Errorf("backfill test application ids for project %s: %w", projectID, err)
-		}
-		if _, err := tx.Exec(`UPDATE tests SET release_id = ?
-			WHERE project_id = ? AND (release_id IS NULL OR release_id = '' OR (release_id = ? AND ? <> ?))`,
-			releaseID, projectID, LegacyReleaseID, projectID, DefaultProjectID); err != nil {
-			return fmt.Errorf("backfill test release ids for project %s: %w", projectID, err)
-		}
-	}
-	if _, err := tx.Exec(`UPDATE releases SET project_id = COALESCE((SELECT project_id FROM applications WHERE applications.id = releases.application_id), ?) WHERE project_id IS NULL OR project_id = ''`, DefaultProjectID); err != nil {
-		return fmt.Errorf("failed to backfill release project ids: %w", err)
-	}
-	return nil
-}
-
-type legacyScenarioCandidate struct {
-	testID             string
-	projectID          string
-	name               string
-	scenarioMode       string
-	scriptShakeout     bool
-	resourceBaseline   bool
-	duration           int64
-	groupsJSON         string
-	runtimeJSON        string
-	goalJSON           string
-	startTime          time.Time
-	existingScenarioID string
-}
-
-func (s *SQLiteStore) ensureLegacyScenariosTx(tx *storeTx) error {
-	rows, err := tx.Query(`SELECT test_row.id, COALESCE(test_row.project_id, ?),
-			COALESCE(NULLIF(scenario_row.name, ''), test_row.name, ''),
-			COALESCE(test_row.scenario_mode, ''), COALESCE(test_row.shakeout_enabled, 0),
-			COALESCE(test_row.resource_baseline_enabled, 0), test_row.duration_ns,
-			COALESCE(test_row.groups_json, '[]'), COALESCE(test_row.runtime_settings_json, ''),
-			COALESCE(test_row.goal_config_json, ''), test_row.start_time,
-			COALESCE(test_row.scenario_id, '')
-		FROM tests AS test_row
-		LEFT JOIN scenarios AS scenario_row ON scenario_row.id = test_row.scenario_id
-		WHERE test_row.scenario_id IS NULL OR test_row.scenario_id = '' OR test_row.scenario_id LIKE 'legacy-%'
-		ORDER BY CASE WHEN test_row.status = 'QUEUED' THEN 0 ELSE 1 END, test_row.start_time DESC`, DefaultProjectID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-
-	var candidates []legacyScenarioCandidate
-	for rows.Next() {
-		var candidate legacyScenarioCandidate
-		if err := rows.Scan(&candidate.testID, &candidate.projectID, &candidate.name, &candidate.scenarioMode, &candidate.scriptShakeout, &candidate.resourceBaseline, &candidate.duration, &candidate.groupsJSON, &candidate.runtimeJSON, &candidate.goalJSON, &candidate.startTime, &candidate.existingScenarioID); err != nil {
-			return err
-		}
-		candidate.projectID = normalizeProjectID(candidate.projectID)
-		if candidate.name == "" {
-			candidate.name = "Unnamed Scenario"
-		}
-		targetScenarioID := legacyScenarioID(candidate.projectID, candidate.name)
-		if candidate.existingScenarioID != "" {
-			// A matching project-scoped identifier is already repaired. A reserved
-			// legacy identifier that no longer matches can be either the released
-			// global form or a scoped scenario renamed after migration; both need
-			// one deterministic re-key to the current project/name tuple.
-			if candidate.existingScenarioID == targetScenarioID {
-				continue
-			}
-			if !strings.HasPrefix(candidate.existingScenarioID, "legacy-") {
-				continue
-			}
-		}
-		if err := validateLegacyScenarioJSON(candidate); err != nil {
-			return err
-		}
-		candidates = append(candidates, candidate)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	migratedScenarios := make(map[string]struct{}, len(candidates))
-	migratedReferences := make(map[string]struct{}, len(candidates))
-	oldScenarioIDs := make(map[string]struct{}, len(candidates))
-	legacyRefKeys := make(map[string]string, len(candidates))
-	legacyRefKeysTransferred := make(map[string]bool, len(candidates))
-	for _, candidate := range candidates {
-		scenarioID := legacyScenarioID(candidate.projectID, candidate.name)
-		if candidate.existingScenarioID != "" {
-			if _, loaded := legacyRefKeys[candidate.existingScenarioID]; !loaded {
-				var legacyRefKey string
-				if err := tx.QueryRow(`SELECT COALESCE(ref_key, '') FROM scenarios WHERE id = ?`, candidate.existingScenarioID).Scan(&legacyRefKey); err != nil {
-					return fmt.Errorf("read legacy scenario %s reference key: %w", candidate.existingScenarioID, err)
-				}
-				legacyRefKeys[candidate.existingScenarioID] = legacyRefKey
-			}
-		}
-		if _, migrated := migratedScenarios[scenarioID]; !migrated {
-			now := candidate.startTime
-			if now.IsZero() {
-				now = time.Now()
-			}
-			duration := time.Duration(candidate.duration).String()
-			if candidate.duration <= 0 {
-				duration = "1m"
-			}
-			if candidate.existingScenarioID != "" {
-				// Preserve edits made to the globally migrated scenario after its
-				// original import. The test snapshot remains the source for scripts,
-				// because the old global migration selected scripts from only one
-				// project when same-named tests existed in several projects.
-				if _, err := tx.Exec(`INSERT OR IGNORE INTO scenarios
-					(id, ref_key, name, duration, start_delay, scenario_mode, shakeout_enabled,
-					 resource_baseline_enabled, assignment_json, goal_config_json,
-					 runtime_settings_json, created_at, updated_at)
-					SELECT ?, NULL, name, duration, start_delay, scenario_mode, shakeout_enabled,
-						resource_baseline_enabled, assignment_json, goal_config_json,
-						runtime_settings_json, created_at, updated_at
-					FROM scenarios WHERE id = ?`, scenarioID, candidate.existingScenarioID); err != nil {
-					return fmt.Errorf("clone legacy scenario %s for project %s: %w", candidate.existingScenarioID, candidate.projectID, err)
-				}
-			}
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO scenarios (id, name, duration, scenario_mode, shakeout_enabled, resource_baseline_enabled, goal_config_json, runtime_settings_json, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, scenarioID, candidate.name, duration, candidate.scenarioMode, candidate.scriptShakeout, candidate.resourceBaseline, candidate.goalJSON, candidate.runtimeJSON, now, now); err != nil {
-				return err
-			}
-			if err := insertLegacyScenarioScriptsTx(tx, scenarioID, candidate.testID, candidate.groupsJSON); err != nil {
-				return err
-			}
-			migratedScenarios[scenarioID] = struct{}{}
-		}
-		if candidate.existingScenarioID != "" && !legacyRefKeysTransferred[candidate.existingScenarioID] {
-			legacyRefKey := legacyRefKeys[candidate.existingScenarioID]
-			if legacyRefKey != "" {
-				var targetRefKey string
-				if err := tx.QueryRow(`SELECT COALESCE(ref_key, '') FROM scenarios WHERE id = ?`, scenarioID).Scan(&targetRefKey); err != nil {
-					return fmt.Errorf("read migrated scenario %s reference key: %w", scenarioID, err)
-				}
-				if targetRefKey == legacyRefKey {
-					legacyRefKeysTransferred[candidate.existingScenarioID] = true
-				} else if targetRefKey == "" {
-					if _, err := tx.Exec(`UPDATE scenarios SET ref_key = NULL WHERE id = ?`, candidate.existingScenarioID); err != nil {
-						return fmt.Errorf("release legacy scenario %s reference key: %w", candidate.existingScenarioID, err)
-					}
-					if _, err := tx.Exec(`UPDATE scenarios SET ref_key = ? WHERE id = ? AND (ref_key IS NULL OR ref_key = '')`, legacyRefKey, scenarioID); err != nil {
-						return fmt.Errorf("transfer legacy scenario %s reference key: %w", scenarioID, err)
-					}
-					legacyRefKeysTransferred[candidate.existingScenarioID] = true
-				}
-			}
-		}
-		if _, err := tx.Exec(`UPDATE tests SET scenario_id = ?
-			WHERE id = ? AND project_id = ?
-				AND (scenario_id IS NULL OR scenario_id = '' OR scenario_id = ?)`,
-			scenarioID, candidate.testID, candidate.projectID, candidate.existingScenarioID); err != nil {
-			return err
-		}
-		if candidate.existingScenarioID == "" {
-			continue
-		}
-		// Keep the old row as the stable ref-key owner when the scoped target
-		// already has a different key; deleting it would make the public key
-		// unreachable.
-		keepLegacyRefOwner := legacyRefKeys[candidate.existingScenarioID] != "" && !legacyRefKeysTransferred[candidate.existingScenarioID]
-		if !keepLegacyRefOwner {
-			oldScenarioIDs[candidate.existingScenarioID] = struct{}{}
-		}
-		referenceKey := candidate.existingScenarioID + "\x00" + scenarioID + "\x00" + candidate.projectID
-		if _, migrated := migratedReferences[referenceKey]; migrated {
-			continue
-		}
-		if err := migrateLegacyScenarioReferencesTx(tx, candidate.existingScenarioID, scenarioID, candidate.projectID); err != nil {
-			return err
-		}
-		migratedReferences[referenceKey] = struct{}{}
-	}
-	for oldScenarioID := range oldScenarioIDs {
-		if err := deleteLegacyScenarioIfUnreferencedTx(tx, oldScenarioID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateLegacyScenarioJSON(candidate legacyScenarioCandidate) error {
-	for field, payload := range map[string]string{
-		"groups_json":           candidate.groupsJSON,
-		"runtime_settings_json": candidate.runtimeJSON,
-		"goal_config_json":      candidate.goalJSON,
-	} {
-		if strings.TrimSpace(payload) == "" {
-			continue
-		}
-		var decoded any
-		if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
-			return fmt.Errorf("decode legacy test %s %s: %w", candidate.testID, field, err)
-		}
-	}
-	return nil
-}
-
-func migrateLegacyScenarioReferencesTx(tx *storeTx, oldScenarioID, scenarioID, projectID string) error {
-	projectID = normalizeProjectID(projectID)
-	updates := []struct {
-		name  string
-		query string
-		args  []any
-	}{
-		{
-			name:  "scenario schedules",
-			query: `UPDATE scenario_schedules SET scenario_id = ? WHERE scenario_id = ? AND COALESCE(NULLIF(project_id, ''), ?) = ?`,
-			args:  []any{scenarioID, oldScenarioID, DefaultProjectID, projectID},
-		},
-		{
-			name: "scenario schedule occurrences",
-			query: `UPDATE scenario_schedule_occurrences SET scenario_id = ?
-				WHERE scenario_id = ? AND (
-					COALESCE(NULLIF(project_id, ''), ?) = ? OR
-					schedule_id IN (
-						SELECT id FROM scenario_schedules
-						WHERE scenario_id = ? AND COALESCE(NULLIF(project_id, ''), ?) = ?
-					)
-				)`,
-			args: []any{scenarioID, oldScenarioID, DefaultProjectID, projectID, scenarioID, DefaultProjectID, projectID},
-		},
-		{
-			name: "scenario schedule approvals",
-			query: `UPDATE scenario_schedule_approvals SET scenario_id = ?
-				WHERE scenario_id = ? AND (
-					COALESCE(NULLIF(project_id, ''), ?) = ? OR
-					schedule_id IN (
-						SELECT id FROM scenario_schedules
-						WHERE scenario_id = ? AND COALESCE(NULLIF(project_id, ''), ?) = ?
-					)
-				)`,
-			args: []any{scenarioID, oldScenarioID, DefaultProjectID, projectID, scenarioID, DefaultProjectID, projectID},
-		},
-		{
-			name:  "capacity reservations",
-			query: `UPDATE capacity_reservations SET scenario_id = ? WHERE scenario_id = ? AND COALESCE(NULLIF(project_id, ''), ?) = ?`,
-			args:  []any{scenarioID, oldScenarioID, DefaultProjectID, projectID},
-		},
-		{
-			name:  "external result imports",
-			query: `UPDATE external_result_imports SET scenario_id = ? WHERE scenario_id = ? AND COALESCE(NULLIF(project_id, ''), ?) = ?`,
-			args:  []any{scenarioID, oldScenarioID, DefaultProjectID, projectID},
-		},
-	}
-	for _, update := range updates {
-		if _, err := tx.Exec(update.query, update.args...); err != nil {
-			return fmt.Errorf("migrate legacy %s from scenario %s for project %s: %w", update.name, oldScenarioID, projectID, err)
-		}
-	}
-
-	// Bindings do not carry project_id, so ownership is derived from the bound
-	// pool. Remove a duplicate alias first when an earlier interrupted repair
-	// already created the target binding, then move the remaining rows intact.
-	if _, err := tx.Exec(`DELETE FROM scenario_data_pool_bindings AS old_binding
-		WHERE old_binding.scenario_id = ?
-			AND old_binding.pool_id IN (
-				SELECT id FROM shared_data_pools WHERE COALESCE(NULLIF(project_id, ''), ?) = ?
-			)
-			AND EXISTS (
-				SELECT 1 FROM scenario_data_pool_bindings AS target_binding
-				WHERE target_binding.scenario_id = ? AND target_binding.alias = old_binding.alias
-			)`, oldScenarioID, DefaultProjectID, projectID, scenarioID); err != nil {
-		return fmt.Errorf("deduplicate legacy scenario data bindings for project %s: %w", projectID, err)
-	}
-	if _, err := tx.Exec(`UPDATE scenario_data_pool_bindings SET scenario_id = ?
-		WHERE scenario_id = ? AND pool_id IN (
-			SELECT id FROM shared_data_pools WHERE COALESCE(NULLIF(project_id, ''), ?) = ?
-		)`, scenarioID, oldScenarioID, DefaultProjectID, projectID); err != nil {
-		return fmt.Errorf("migrate legacy scenario data bindings for project %s: %w", projectID, err)
-	}
-
-	if err := migrateLegacyScenarioJSONReferencesTx(tx, oldScenarioID, scenarioID, projectID); err != nil {
-		return err
-	}
-	return nil
-}
-
-func migrateLegacyScenarioJSONReferencesTx(tx *storeTx, oldScenarioID, scenarioID, projectID string) error {
-	sources := []struct {
-		name        string
-		selectQuery string
-		updateQuery string
-	}{
-		{
-			name:        "execution plan",
-			selectQuery: `SELECT id, COALESCE(entries_json, '') FROM execution_plans WHERE COALESCE(NULLIF(project_id, ''), ?) = ?`,
-			updateQuery: `UPDATE execution_plans SET entries_json = ? WHERE id = ?`,
-		},
-		{
-			name:        "execution plan run",
-			selectQuery: `SELECT id, COALESCE(entries_json, '') FROM execution_plan_runs WHERE COALESCE(NULLIF(project_id, ''), ?) = ?`,
-			updateQuery: `UPDATE execution_plan_runs SET entries_json = ? WHERE id = ?`,
-		},
-	}
-	for _, source := range sources {
-		rows, err := tx.Query(source.selectQuery, DefaultProjectID, projectID)
-		if err != nil {
-			return fmt.Errorf("list %s references for legacy scenario migration: %w", source.name, err)
-		}
-		type entryDocument struct {
-			id      string
-			payload string
-		}
-		var documents []entryDocument
-		for rows.Next() {
-			var document entryDocument
-			if err := rows.Scan(&document.id, &document.payload); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan %s references for legacy scenario migration: %w", source.name, err)
-			}
-			documents = append(documents, document)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("list %s references for legacy scenario migration: %w", source.name, err)
-		}
-		rows.Close()
-
-		for _, document := range documents {
-			payload, changed, err := rewriteLegacyScenarioEntries(document.payload, oldScenarioID, scenarioID)
-			if err != nil {
-				return fmt.Errorf("rewrite %s %s entries for legacy scenario migration: %w", source.name, document.id, err)
-			}
-			if !changed {
-				continue
-			}
-			if _, err := tx.Exec(source.updateQuery, payload, document.id); err != nil {
-				return fmt.Errorf("save %s %s after legacy scenario migration: %w", source.name, document.id, err)
-			}
-		}
-	}
-	return nil
-}
-
-func rewriteLegacyScenarioEntries(payload, oldScenarioID, scenarioID string) (string, bool, error) {
-	trimmed := strings.TrimSpace(payload)
-	if trimmed == "" || trimmed == "null" {
-		return payload, false, nil
-	}
-	var entries []map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(payload), &entries); err != nil {
-		return "", false, err
-	}
-	changed := false
-	for _, entry := range entries {
-		rawScenarioID, ok := entry["scenario_id"]
-		if !ok {
-			continue
-		}
-		var entryScenarioID string
-		if err := json.Unmarshal(rawScenarioID, &entryScenarioID); err != nil {
-			return "", false, fmt.Errorf("decode scenario_id: %w", err)
-		}
-		if entryScenarioID != oldScenarioID {
-			continue
-		}
-		replacement, err := json.Marshal(scenarioID)
-		if err != nil {
-			return "", false, err
-		}
-		entry["scenario_id"] = replacement
-		changed = true
-	}
-	if !changed {
-		return payload, false, nil
-	}
-	encoded, err := json.Marshal(entries)
-	if err != nil {
-		return "", false, err
-	}
-	return string(encoded), true, nil
-}
-
-func deleteLegacyScenarioIfUnreferencedTx(tx *storeTx, scenarioID string) error {
-	var referenceCount int
-	if err := tx.QueryRow(`SELECT
-		(SELECT COUNT(*) FROM tests WHERE scenario_id = ?) +
-		(SELECT COUNT(*) FROM scenario_schedules WHERE scenario_id = ?) +
-		(SELECT COUNT(*) FROM scenario_schedule_occurrences WHERE scenario_id = ?) +
-		(SELECT COUNT(*) FROM scenario_schedule_approvals WHERE scenario_id = ?) +
-		(SELECT COUNT(*) FROM scenario_data_pool_bindings WHERE scenario_id = ?) +
-		(SELECT COUNT(*) FROM capacity_reservations WHERE scenario_id = ?) +
-		(SELECT COUNT(*) FROM external_result_imports WHERE scenario_id = ?)`,
-		scenarioID, scenarioID, scenarioID, scenarioID, scenarioID, scenarioID, scenarioID).Scan(&referenceCount); err != nil {
-		return fmt.Errorf("count remaining references to legacy scenario %s: %w", scenarioID, err)
-	}
-	if referenceCount != 0 {
-		return nil
-	}
-	for _, query := range []string{
-		`SELECT COALESCE(entries_json, '') FROM execution_plans WHERE entries_json LIKE ?`,
-		`SELECT COALESCE(entries_json, '') FROM execution_plan_runs WHERE entries_json LIKE ?`,
-	} {
-		rows, err := tx.Query(query, "%"+scenarioID+"%")
-		if err != nil {
-			return fmt.Errorf("check JSON references to legacy scenario %s: %w", scenarioID, err)
-		}
-		for rows.Next() {
-			var payload string
-			if err := rows.Scan(&payload); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan JSON references to legacy scenario %s: %w", scenarioID, err)
-			}
-			_, changed, err := rewriteLegacyScenarioEntries(payload, scenarioID, "")
-			if err != nil || changed {
-				rows.Close()
-				return nil //nolint:nilerr // a payload that cannot be parsed may still reference the scenario, so it is kept
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("check JSON references to legacy scenario %s: %w", scenarioID, err)
-		}
-		rows.Close()
-	}
-	if _, err := tx.Exec(`DELETE FROM scenario_scripts WHERE scenario_id = ?`, scenarioID); err != nil {
-		return fmt.Errorf("delete scripts for retired legacy scenario %s: %w", scenarioID, err)
-	}
-	if _, err := tx.Exec(`DELETE FROM scenarios WHERE id = ?`, scenarioID); err != nil {
-		return fmt.Errorf("delete retired legacy scenario %s: %w", scenarioID, err)
-	}
-	return nil
-}
-
-func insertLegacyScenarioScriptsTx(tx *storeTx, scenarioID, testID, groupsJSON string) error {
-	var groups []struct {
-		Name           string      `json:"name"`
-		ScriptID       string      `json:"script_id"`
-		VUsers         int         `json:"vusers"`
-		RampUp         string      `json:"ramp_up"`
-		RampDown       string      `json:"ramp_down"`
-		Stages         []LoadStage `json:"stages"`
-		Iterations     *int        `json:"iterations"`
-		Initialization string      `json:"initialization"`
-		Role           string      `json:"role"`
-	}
-	if err := json.Unmarshal([]byte(groupsJSON), &groups); err != nil {
-		return fmt.Errorf("decode legacy test %s groups_json: %w", testID, err)
-	}
-	for i, group := range groups {
-		if group.ScriptID == "" {
-			continue
-		}
-		stagesJSON, err := json.Marshal(group.Stages)
-		if err != nil {
-			return fmt.Errorf("marshal legacy test %s group %d stages: %w", testID, i, err)
-		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO scenario_scripts (scenario_id, sort_order, name, script_id, vusers, ramp_up, ramp_down, stages_json, iterations, initialization, role)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, scenarioID, i, group.Name, group.ScriptID, group.VUsers, group.RampUp, group.RampDown, string(stagesJSON), group.Iterations, group.Initialization, group.Role); err != nil {
-			return err
-		}
-	}
-	return nil
 }

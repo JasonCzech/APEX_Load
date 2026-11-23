@@ -50,6 +50,12 @@ func (s *SQLiteStore) CreateScenarioDraft(draft *ScenarioDraft) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Noted before the project lock, which the auto-scenario delete also
+	// takes first (scenario_use_locks.go).
+	use, err := noteScenarioUsesTx(tx, []string{draft.ScenarioID})
+	if err != nil {
+		return err
+	}
 	locked, err := tx.Exec(`UPDATE projects SET updated_at = updated_at WHERE id = ?`, draft.ProjectID)
 	if err != nil {
 		return err
@@ -58,6 +64,16 @@ func (s *SQLiteStore) CreateScenarioDraft(draft *ScenarioDraft) error {
 		return err
 	} else if affected != 1 {
 		return ErrScenarioDraftProjectNotFound
+	}
+	// The project row lock above already orders this create against the
+	// auto-scenario delete (which takes the project first). The scenario
+	// lock is kept anyway, so the create does not rely on that: a writer of
+	// a use always holds the scenario it names (scenario_use_locks.go).
+	if err := use.lock(); err != nil {
+		return err
+	}
+	if err := requireDraftScenarioTx(tx, draft.ScenarioID); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO scenario_drafts (id, project_id, scenario_id, name, document_json, revision, created_by, updated_by, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -78,9 +94,40 @@ func (s *SQLiteStore) UpdateScenarioDraftIfRevision(draft *ScenarioDraft, expect
 	}
 	draft.ProjectID = normalizeProjectID(draft.ProjectID)
 	now := time.Now().UTC()
-	stored, err := scanScenarioDraft(s.db.QueryRow(`UPDATE scenario_drafts SET scenario_id = ?, name = ?, document_json = ?, revision = revision + 1, updated_by = ?, updated_at = ?
-		WHERE id = ? AND project_id = ? AND revision = ? RETURNING `+fmt.Sprintf(scenarioDraftColumns, `document_json`),
-		nullableString(draft.ScenarioID), draft.Name, draft.Document, draft.UpdatedBy, now, draft.ID, draft.ProjectID, expectedRevision))
+	var stored *ScenarioDraft
+	// One statement: the UPDATE matches only while the scenario it names
+	// exists, so the check and the write are atomic on SQLite too (where it
+	// runs on its own, and the save returns its own committed snapshot). On
+	// PostgreSQL it runs in a transaction that first holds the scenario (no
+	// note: no lock comes before this one, so whether the scenario is gone
+	// is decided from the UPDATE's own result).
+	scenarioID := strings.TrimSpace(draft.ScenarioID)
+	err := inPostgresWriteTx(s.db, func(executor testSaveExecutor) error {
+		if tx, ok := executor.(*storeTx); ok {
+			if err := keyShareScenariosTx(tx, scenarioID); err != nil {
+				return err
+			}
+		}
+		var err error
+		stored, err = scanScenarioDraft(executor.QueryRow(`UPDATE scenario_drafts SET scenario_id = ?, name = ?, document_json = ?, revision = revision + 1, updated_by = ?, updated_at = ?
+		WHERE id = ? AND project_id = ? AND revision = ? AND (? = '' OR EXISTS (SELECT 1 FROM scenarios WHERE id = ?)) RETURNING `+fmt.Sprintf(scenarioDraftColumns, `document_json`),
+			nullableString(draft.ScenarioID), draft.Name, draft.Document, draft.UpdatedBy, now, draft.ID, draft.ProjectID, expectedRevision, scenarioID, scenarioID))
+		if errors.Is(err, sql.ErrNoRows) && scenarioID != "" {
+			// No row: the draft is gone, its revision moved on, or the
+			// scenario is gone. One read decides, revision first: only a
+			// draft still at the expected revision failed for its scenario.
+			var revision sql.NullInt64
+			var scenarioExists bool
+			if readErr := executor.QueryRow(`SELECT (SELECT revision FROM scenario_drafts WHERE id = ? AND project_id = ?), EXISTS (SELECT 1 FROM scenarios WHERE id = ?)`,
+				draft.ID, draft.ProjectID, scenarioID).Scan(&revision, &scenarioExists); readErr != nil {
+				return readErr
+			}
+			if revision.Valid && revision.Int64 == expectedRevision && !scenarioExists {
+				return fmt.Errorf("%w: %s", ErrScenarioDeletedConcurrently, scenarioID)
+			}
+		}
+		return err
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -89,6 +136,27 @@ func (s *SQLiteStore) UpdateScenarioDraftIfRevision(draft *ScenarioDraft, expect
 	}
 	*draft = *stored
 	return true, nil
+}
+
+// requireDraftScenarioTx: a draft that names a scenario needs it to exist
+// (the API checks it against its scenario cache, which can lag a delete by
+// up to its refresh interval on another replica). A named scenario absent in
+// the write's own transaction was deleted meanwhile: the save is refused
+// with ErrScenarioDeletedConcurrently (409), not stored naming a deleted
+// scenario.
+func requireDraftScenarioTx(tx testSaveExecutor, scenarioID string) error {
+	scenarioID = strings.TrimSpace(scenarioID)
+	if scenarioID == "" {
+		return nil
+	}
+	var exists bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM scenarios WHERE id = ?)`, scenarioID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("%w: %s", ErrScenarioDeletedConcurrently, scenarioID)
+	}
+	return nil
 }
 
 const scenarioDraftColumns = `id, project_id, COALESCE(scenario_id, ''), name, %s, revision, COALESCE(created_by, ''), COALESCE(updated_by, ''), created_at, updated_at`

@@ -16,15 +16,6 @@ func TestObjectActivityTiesListInInsertionOrder(t *testing.T) {
 	checkObjectActivityTiesListInInsertionOrder(t, store)
 }
 
-func TestObjectActivityLegacyBackfillKeepsAuditTieOrder(t *testing.T) {
-	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
-	if err != nil {
-		t.Fatalf("NewSQLiteStore returned error: %v", err)
-	}
-	defer store.Close()
-	checkObjectActivityBackfillKeepsAuditTieOrder(t, store)
-}
-
 // checkObjectActivityTiesListInInsertionOrder saves activity that shares
 // created_at, with IDs whose order disagrees with the order it was written in,
 // plus events written later but stamped earlier. It checks that the list,
@@ -164,48 +155,6 @@ func checkObjectActivityTiesListInInsertionOrder(t *testing.T, store *SQLiteStor
 				}
 			}
 		})
-	}
-}
-
-// checkObjectActivityBackfillKeepsAuditTieOrder copies tied legacy audit events
-// into object activity and checks the copies list as the audit events do, in
-// the order they were written: not reversed, and not in either ID order.
-func checkObjectActivityBackfillKeepsAuditTieOrder(t *testing.T, store *SQLiteStore) {
-	t.Helper()
-	const project = "project-activity-backfill"
-	tied := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
-	for _, event := range []struct{ id, action string }{
-		{id: "c-legacy-create", action: "script.create"},
-		{id: "z-legacy-update", action: "script.update"},
-		{id: "a-legacy-update", action: "script.update"},
-		{id: "m-legacy-update", action: "script.update"},
-	} {
-		if err := store.SaveAuditEvent(&AuditEvent{
-			ID: event.id, Action: event.action, ActorType: "user", ActorSubject: "alice", ProjectID: project,
-			ResourceType: "script", ResourceID: "legacy-script", Status: "success", Details: map[string]any{"name": "Checkout"}, CreatedAt: tied,
-		}); err != nil {
-			t.Fatalf("SaveAuditEvent(%s): %v", event.id, err)
-		}
-	}
-	if _, err := store.db.Exec(`DELETE FROM object_activity_migrations`); err != nil {
-		t.Fatalf("forget the legacy backfill: %v", err)
-	}
-	if err := store.backfillObjectActivity(); err != nil {
-		t.Fatalf("backfillObjectActivity returned error: %v", err)
-	}
-	events, err := store.ListObjectActivity(ObjectActivityFilter{ProjectID: project})
-	if err != nil {
-		t.Fatalf("ListObjectActivity returned error: %v", err)
-	}
-	if got, want := strings.Join(objectActivityIDs(events), ","), "legacy:m-legacy-update,legacy:a-legacy-update,legacy:z-legacy-update,legacy:c-legacy-create"; got != want {
-		t.Fatalf("backfilled activity order = %s, want %s", got, want)
-	}
-	summaries, err := store.ObjectActivitySummaries(project, "script", []string{"legacy-script"})
-	if err != nil {
-		t.Fatalf("ObjectActivitySummaries returned error: %v", err)
-	}
-	if modifier := summaries["legacy-script"].LastModifier; modifier == nil || modifier.ID != "legacy:m-legacy-update" {
-		t.Fatalf("backfilled last modifier = %+v, want legacy:m-legacy-update", modifier)
 	}
 }
 

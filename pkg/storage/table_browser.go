@@ -65,6 +65,8 @@ var (
 	ErrBrowseRowNotFound = errors.New("row not found")
 	// ErrBrowseTimeout means the query ran past its deadline and was stopped.
 	ErrBrowseTimeout = errors.New("browse query timed out")
+	// ErrBrowseTooLarge means a page's values passed the query's MaxBytes.
+	ErrBrowseTooLarge = errors.New("browse page is too large")
 )
 
 // BrowseCatalog lists the browsable tables.
@@ -116,6 +118,13 @@ type BrowseRowsQuery struct {
 	FilterColumn string
 	FilterValue  string
 	Descending   bool
+	// CellChars cuts each value to this many characters. Zero means
+	// BrowseListCellChars; more than BrowseDetailCellChars is rejected.
+	CellChars int
+	// MaxBytes, when positive, stops the read with ErrBrowseTooLarge once the
+	// values read for the page pass this many bytes, so a page of long values
+	// cannot hold more in memory than the caller can use.
+	MaxBytes int64
 }
 
 // BrowseCell is one value. Value is nil for NULL and for withheld values.
@@ -208,6 +217,13 @@ func (s *sqlStore) BrowseTableRows(ctx context.Context, query BrowseRowsQuery) (
 	if limit > BrowseMaxPageSize {
 		return BrowseRowsPage{}, fmt.Errorf("%w: limit may be at most %d", ErrBrowseInvalidQuery, BrowseMaxPageSize)
 	}
+	cellChars := query.CellChars
+	if cellChars <= 0 {
+		cellChars = BrowseListCellChars
+	}
+	if cellChars > BrowseDetailCellChars {
+		return BrowseRowsPage{}, fmt.Errorf("%w: values may be read up to %d characters", ErrBrowseInvalidQuery, BrowseDetailCellChars)
+	}
 	filter, err := shape.browseFilter(query.FilterColumn, query.FilterValue)
 	if err != nil {
 		return BrowseRowsPage{}, err
@@ -218,7 +234,7 @@ func (s *sqlStore) BrowseTableRows(ctx context.Context, query BrowseRowsQuery) (
 	}
 	plan := browsePlan{
 		shape: shape, dialect: s.db.dialect, filter: filter, descending: query.Descending,
-		cellChars: BrowseListCellChars, limit: limit + 1,
+		cellChars: cellChars, limit: limit + 1, maxBytes: query.MaxBytes,
 	}
 	switch shape.Paging {
 	case browsePagingKey:
@@ -828,6 +844,8 @@ type browsePlan struct {
 	descending bool
 	cellChars  int
 	limit      int
+	// maxBytes, when positive, bounds the value bytes the read may hold.
+	maxBytes int64
 }
 
 type browseResultRow struct {
@@ -1001,6 +1019,7 @@ func (s *sqlStore) browseRun(ctx context.Context, plan browsePlan) ([]browseResu
 		keys = len(shape.PrimaryKey)
 	}
 	var out []browseResultRow
+	var held int64
 	err := s.browseScan(ctx, query, args, func(rows *sql.Rows) error {
 		keyValues := make([]sql.NullString, keys)
 		values := make([]sql.NullString, len(shape.Columns))
@@ -1027,10 +1046,19 @@ func (s *sqlStore) browseRun(ctx context.Context, plan browsePlan) ([]browseResu
 		}
 		for index, column := range shape.Columns {
 			row.cells[index] = browseCell(column, values[index], sizes[index])
+			if row.cells[index].Value != nil {
+				held += int64(len(*row.cells[index].Value))
+			}
+		}
+		if plan.maxBytes > 0 && held > plan.maxBytes {
+			return ErrBrowseTooLarge
 		}
 		out = append(out, row)
 		return nil
 	})
+	if errors.Is(err, ErrBrowseTooLarge) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, browseError(ctx, err)
 	}

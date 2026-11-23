@@ -1,9 +1,7 @@
 package storage
 
 import (
-	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -49,9 +47,6 @@ func TestRewriteSQLWidensDDLIntegerToBigint(t *testing.T) {
 // int64 values the SQLite-first schema stores in INTEGER columns.
 func TestPostgresSchemaDeclaresNoInt4Columns(t *testing.T) {
 	stmts := append([]string{schemaMigrationLedgerDDL}, schemaCreateTableStatements()...)
-	for _, migration := range schemaColumnMigrations() {
-		stmts = append(stmts, migration.query)
-	}
 	int4 := regexp.MustCompile(`(?i)\b(?:INTEGER|INT|INT4|SERIAL)\b`)
 	for _, stmt := range stmts {
 		rewritten := rewriteSQL(stmt, storeDialectPostgres)
@@ -64,47 +59,5 @@ func TestPostgresSchemaDeclaresNoInt4Columns(t *testing.T) {
 		if match := int4.FindString(code.String()); match != "" {
 			t.Errorf("rewritten Postgres DDL still declares %q:\n%s", match, strings.TrimSpace(rewritten))
 		}
-	}
-}
-
-func TestPostgresOwnedTableNamesCoverSchema(t *testing.T) {
-	names := postgresOwnedTableNames()
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		if seen[name] {
-			t.Fatalf("duplicate owned table %q", name)
-		}
-		seen[name] = true
-	}
-	for _, required := range []string{"tests", "test_history", "scheduler_leases", "schema_migrations", "live_tables", "live_table_journal", "live_table_finalizations", "project_live_tables", "project_live_table_instances", "project_live_table_journal", "project_live_table_attachments", "project_live_table_operator_receipts", "run_rendezvous"} {
-		if !seen[required] {
-			t.Fatalf("owned tables missing %q: %v", required, names)
-		}
-	}
-	// The schema registry also carries indexes. Compare the owned-name parser
-	// against the independently materialized schema, not the statement count.
-	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "owned-tables.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	rows, err := store.db.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var actual []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatal(err)
-		}
-		actual = append(actual, name)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(names, actual) {
-		t.Fatalf("PostgreSQL owned tables %v do not match materialized schema %v", names, actual)
 	}
 }

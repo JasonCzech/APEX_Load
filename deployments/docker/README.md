@@ -56,6 +56,32 @@ The compose stack stores controller state in the `controller-data` Docker volume
 - Encrypted Project Secrets: SQLite records wrapped by
   `APEXLOAD_WRAPPING_MASTER_KEY`
 
+### A database from an earlier build
+
+This release starts from a fresh database schema and does not upgrade a
+database an earlier build created. If `controller-data` holds such an
+`apexload.db`, the controller refuses it at startup without changing it
+(`database refused (pre_baseline): this SQLite database cannot be opened by this build: ...`;
+see [Upgrade And Migration Policy](../../docs/ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy)).
+To start fresh and keep the old file, point `APEXLOAD_DB` at a new file in
+the same volume with an override file, for example
+`compose.override.yaml` next to `compose.yaml`:
+
+```yaml
+services:
+  controller:
+    environment:
+      APEXLOAD_DB: /data/apexload-baseline.db
+```
+
+Then run `docker compose up -d` (or `make docker-local-up`) again; Compose
+reads `compose.override.yaml` only when no `-f` file is named. The old `/data/apexload.db` stays in
+the volume untouched; an earlier build can still open it. Do not run
+`docker compose down -v` for this: it deletes the volume, archives included.
+With the opt-in PostgreSQL stack below, the same refusal applies to a
+`postgres-data` volume an earlier build initialized; reset only that volume
+as described there, after a `pg_dump` if you need to keep its data.
+
 Generator fencing state and terminal evidence are retained in the
 `generator-data` volume. The local stack uses the same mandatory 60-second
 run-supervision TTL, 10-second renewal, and 5-second abandonment drain as the

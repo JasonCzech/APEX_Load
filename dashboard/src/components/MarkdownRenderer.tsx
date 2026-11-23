@@ -40,10 +40,16 @@ interface MarkdownRendererProps {
   copyExamples?: boolean
   /** Extra content rendered directly below a heading, such as a section index. */
   renderAfterHeading?: (heading: MarkdownHeadingBlock) => ReactNode
+  /**
+   * Turns an inline code span, and an ER diagram's table name, into a link
+   * when it returns an address for the span's exact text. Opt-in: Help's data
+   * model uses it to open tables in the database browser.
+   */
+  codeHref?: (code: string) => string | undefined
 }
 
-type InlineOptions = Pick<MarkdownRendererProps, 'resolveLink'> & { identifierBreaks?: boolean }
-type BlockOptions = Pick<MarkdownRendererProps, 'resolveLink' | 'copyExamples'> & { sectionTitle?: string; exampleIndex?: number }
+type InlineOptions = Pick<MarkdownRendererProps, 'resolveLink' | 'codeHref'> & { identifierBreaks?: boolean }
+type BlockOptions = Pick<MarkdownRendererProps, 'resolveLink' | 'copyExamples' | 'codeHref'> & { sectionTitle?: string; exampleIndex?: number }
 
 // Table cells let runs without spaces wrap at their separators rather than
 // mid-word, so a column of them can stay narrow: after each `/` and `|`
@@ -138,7 +144,11 @@ function renderMarkdownInline(text: string, keyPrefix: string, options: InlineOp
     counter += 1
 
     if (token.startsWith('`')) {
-      nodes.push(<code key={key}>{plain(token.slice(1, -1), key)}</code>)
+      const code = token.slice(1, -1)
+      const codeLink = options.codeHref ? safeMarkdownHref(options.codeHref(code) ?? '') : ''
+      nodes.push(codeLink
+        ? <a key={key} href={codeLink}><code>{plain(code, key)}</code></a>
+        : <code key={key}>{plain(code, key)}</code>)
     } else if (token.startsWith('**')) {
       nodes.push(<strong key={key}>{renderLabel(token.slice(2, -2), key, plain)}</strong>)
     } else if (token.startsWith('*')) {
@@ -186,7 +196,8 @@ function renderMarkdownBlock(block: MarkdownBlock, key: string, options: BlockOp
   switch (block.kind) {
     case 'heading': {
       const Tag = `h${Math.min(block.level + 1, 6)}` as 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
-      return <Tag key={key} id={block.id} tabIndex={options.copyExamples ? -1 : undefined}>{renderMarkdownInline(block.text, key, options)}</Tag>
+      // A heading is its section's anchor, not a link to elsewhere.
+      return <Tag key={key} id={block.id} tabIndex={options.copyExamples ? -1 : undefined}>{renderMarkdownInline(block.text, key, { ...options, codeHref: undefined })}</Tag>
     }
     case 'paragraph':
       return <p key={key}>{renderMarkdownInline(block.text, key, options)}</p>
@@ -206,7 +217,7 @@ function renderMarkdownBlock(block: MarkdownBlock, key: string, options: BlockOp
       if (block.language === 'mermaid' && declaresErDiagram(block.code)) {
         return (
           <Suspense key={key} fallback={source}>
-            <MermaidErDiagram code={block.code} label={options.sectionTitle} fallback={source} />
+            <MermaidErDiagram code={block.code} label={options.sectionTitle} fallback={source} nameHref={options.codeHref} />
           </Suspense>
         )
       }
@@ -255,6 +266,7 @@ export default function MarkdownRenderer({
   resolveLink,
   copyExamples,
   renderAfterHeading,
+  codeHref,
 }: MarkdownRendererProps) {
   const parsedBlocks = useMemo(() => blocks ?? parseMarkdown(source), [blocks, source])
   let sectionTitle: string | undefined
@@ -265,7 +277,7 @@ export default function MarkdownRenderer({
       exampleIndex += 1
     }
     return <Fragment key={`${blockKeyPrefix}-${blockIndex}`}>
-      {renderMarkdownBlock(block, `${blockKeyPrefix}-${blockIndex}`, { resolveLink, copyExamples, sectionTitle, exampleIndex })}
+      {renderMarkdownBlock(block, `${blockKeyPrefix}-${blockIndex}`, { resolveLink, copyExamples, sectionTitle, exampleIndex, codeHref })}
       {block.kind === 'heading' && renderAfterHeading?.(block)}
     </Fragment>
   })

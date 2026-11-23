@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/jasonczech/apexload/pkg/dsl"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -171,44 +170,6 @@ func TestScenarioAuthoringMonitorCorruptionRefusesSnapshot(t *testing.T) {
 	exerciseScenarioAuthoringMonitorCorruption(t, newScenarioRevisionTestStore(t))
 }
 
-func exerciseScenarioRevisionBlankIDRepair(t *testing.T, store *SQLiteStore) {
-	old := seedScenarioRevision(t, store)
-	// Build a historical blank source through the serializer, then deliberately
-	// repair its persisted ID through the same startup helper production uses.
-	source, err := store.GetScript("scn-script")
-	if err != nil {
-		t.Fatal(err)
-	}
-	source.ID = " "
-	encoded, err := marshalScriptForStorage(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`INSERT INTO scripts(id,name,protocol,version,project_id,config,data_sources,parameters,init,actions,teardown,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, source.ID, source.Name, source.Protocol, source.Version, source.ProjectID, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown, source.CreatedAt, source.UpdatedAt); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`UPDATE scenario_scripts SET script_id=? WHERE scenario_id=?`, source.ID, old.Scenario.ID); err != nil {
-		t.Fatal(err)
-	}
-	before := rawScenarioRevision(t, store, old.Scenario.ID)
-	if err := store.backfillBlankScriptIDs(); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := requireScenarioAuthoring(t, store, old.Scenario.ID)
-	if snapshot.ContentRevision == before || snapshot.Scripts[0].ScriptID == source.ID || snapshot.Scripts[0].ScriptID == "" {
-		t.Fatal("blank reference repair invisible")
-	}
-	if err := store.backfillBlankScriptIDs(); err != nil {
-		t.Fatal(err)
-	}
-	if requireScenarioAuthoring(t, store, old.Scenario.ID).ContentRevision != snapshot.ContentRevision {
-		t.Fatal("idempotent repair changed nonce")
-	}
-}
-func TestScenarioContentRevisionBlankScriptRepair(t *testing.T) {
-	exerciseScenarioRevisionBlankIDRepair(t, newScenarioRevisionTestStore(t))
-}
-
 func TestScenarioAuthoringMissingSourceCorruptionFailsClosed(t *testing.T) {
 	store := newScenarioRevisionTestStore(t)
 	old := seedScenarioRevision(t, store)
@@ -301,37 +262,5 @@ func TestScenarioAuthoringCommitFailurePublishesNoReceipt(t *testing.T) {
 	}
 	if !reflect.DeepEqual(old, requireScenarioAuthoring(t, store, old.Scenario.ID)) {
 		t.Fatal("failed final commit leaked root/groups/pool/nonce")
-	}
-}
-func TestScenarioRevisionMissingOnlyBackfillReopen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "missing-only.db")
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { store.Close() }()
-	old := seedScenarioRevision(t, store)
-	if _, err := store.db.Exec(`UPDATE scenarios SET content_revision=NULL WHERE id=?`, old.Scenario.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.GetScenarioAuthoringSnapshot(old.Scenario.ID); !errors.Is(err, ErrScenarioAuthoringUnavailable) {
-		t.Fatal("missing nonce granted authority before controlled initialization")
-	}
-	store.Close()
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	once := requireScenarioAuthoring(t, store, old.Scenario.ID)
-	if once.ContentRevision == old.ContentRevision {
-		t.Fatal("missing nonce not freshly minted")
-	}
-	store.Close()
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if requireScenarioAuthoring(t, store, old.Scenario.ID).ContentRevision != once.ContentRevision {
-		t.Fatal("valid backfill repeated on reopen")
 	}
 }

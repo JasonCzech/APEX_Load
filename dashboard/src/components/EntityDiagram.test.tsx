@@ -142,4 +142,63 @@ describe('EntityDiagram in Markdown', () => {
     await render('```mermaid\nflowchart TD\n  a --> b\n```', false)
     expect(container.querySelector('pre.markdown-code-block code')?.getAttribute('data-language')).toBe('mermaid')
   })
+
+  it('links table names, in diagrams and code spans, only where codeHref gives an address', async () => {
+    const codeHref = (name: string) => (name === 'tests' || name === 'releases' ? `#/settings?setting=database&resourceId=${name}` : undefined)
+    await act(async () => root.render(<MarkdownRenderer source={`### About \`tests\`\n\n${DIAGRAM_SOURCE}\n\nSee \`tests\` and \`tests.id\`.`} copyExamples codeHref={codeHref} />))
+    await act(async () => {
+      await import('./MermaidErDiagram')
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const svg = container.querySelector('figure.entity-diagram svg')!
+    // A diagram with links is a labelled group, so assistive technology reaches them.
+    expect(svg.getAttribute('role')).toBe('group')
+    const links = Array.from(svg.querySelectorAll('a.entity-diagram-link'))
+    expect(links.map(link => link.getAttribute('aria-label')).sort()).toEqual(['Open releases in the database browser', 'Open tests in the database browser'])
+    expect(links.every(link => link.querySelector('.entity-diagram-name'))).toBe(true)
+    expect(Array.from(svg.querySelectorAll('.entity-diagram-name')).map(node => node.textContent).sort()).toEqual(['releases', 'run_archives', 'tests'])
+    // Only the summary and the links reach assistive technology.
+    expect(svg.querySelector('.entity-diagram-edges')!.getAttribute('aria-hidden')).toBe('true')
+    expect(svg.querySelector('.entity-diagram-column')!.closest('[aria-hidden="true"]')).not.toBeNull()
+    expect(svg.querySelector('.entity-diagram-node:not(:has(a)) .entity-diagram-name')!.closest('[aria-hidden="true"]')).not.toBeNull()
+    // A focused link keeps its table highlighted while the pointer passes another.
+    const testsLink = links.find(link => link.getAttribute('aria-label')!.includes(' tests '))!
+    const node = (name: string) => Array.from(svg.querySelectorAll('.entity-diagram-node')).find(item => item.querySelector('.entity-diagram-name')!.textContent === name)!
+    await act(async () => testsLink.dispatchEvent(new FocusEvent('focusin', { bubbles: true })))
+    expect(node('tests').classList.contains('is-active')).toBe(true)
+    await act(async () => {
+      node('run_archives').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      node('run_archives').dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+    })
+    expect(node('tests').classList.contains('is-active')).toBe(true)
+    const prose = Array.from(container.querySelectorAll('p a'))
+    expect(prose.map(link => [link.textContent, link.getAttribute('href')])).toEqual([['tests', '#/settings?setting=database&resourceId=tests']])
+    expect(Array.from(container.querySelectorAll('p code')).map(code => code.textContent)).toEqual(['tests', 'tests.id'])
+    // A heading's code stays its anchor text.
+    expect(container.querySelector('h4 a')).toBeNull()
+  })
+
+  it('restores the selected relationship highlight when a focused link disappears', async () => {
+    const codeHref = (name: string) => name === 'tests' ? '#/settings?setting=database&resourceId=tests' : undefined
+    await act(async () => root.render(<MarkdownRenderer source={DIAGRAM_SOURCE} codeHref={codeHref} />))
+    await act(async () => { await import('./MermaidErDiagram') })
+    const archivePill = Array.from(container.querySelectorAll<HTMLButtonElement>('.entity-diagram-pill'))
+      .find(button => button.textContent === 'run_archives')!
+    await act(async () => { archivePill.click() })
+    const link = container.querySelector('a.entity-diagram-link')!
+    await act(async () => link.dispatchEvent(new FocusEvent('focusin', { bubbles: true })))
+    const activeName = () => container.querySelector('.entity-diagram-node.is-active .entity-diagram-name')?.textContent
+    expect(activeName()).toBe('tests')
+
+    await act(async () => root.render(<MarkdownRenderer source={DIAGRAM_SOURCE} />))
+    expect(activeName()).toBe('run_archives')
+    await act(async () => root.render(<MarkdownRenderer source={DIAGRAM_SOURCE} codeHref={codeHref} />))
+    expect(activeName()).toBe('run_archives')
+  })
+
+  it('draws no links without codeHref', async () => {
+    await render(`${DIAGRAM_SOURCE}\n\nSee \`tests\`.`)
+    expect(container.querySelector('figure.entity-diagram svg')!.getAttribute('role')).toBe('img')
+    expect(container.querySelectorAll('a').length).toBe(0)
+  })
 })

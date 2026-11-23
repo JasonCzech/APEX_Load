@@ -107,6 +107,9 @@ func (s *Server) handleImportExternalResults(w http.ResponseWriter, r *http.Requ
 		CreatedAt:     time.Now().UTC().Truncate(time.Microsecond),
 	}
 	if err := s.saveExternalResultImport(result); err != nil {
+		if writeScenarioDeletedConflict(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to save external result import: "+err.Error())
 		return
 	}

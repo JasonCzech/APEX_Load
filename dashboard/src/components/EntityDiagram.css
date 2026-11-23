@@ -26,3 +26,9 @@ rect.entity-diagram-header { stroke: var(--border); stroke-width: 1; }
 .entity-diagram-pill[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--text-primary); }
 .entity-diagram-pill:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .entity-diagram-edges path { transition: none; } }
+/* An underline would hide the underscores in table names; links show by color. */
+.entity-diagram a.entity-diagram-link { cursor: pointer; text-decoration: none; }
+/* Specific enough to beat the stub name color and Help's link focus ring. */
+.entity-diagram a.entity-diagram-link .entity-diagram-name { fill: var(--accent-text, var(--accent)); text-decoration: none; }
+.entity-diagram a.entity-diagram-link:hover .entity-diagram-name, .entity-diagram a.entity-diagram-link:focus-visible .entity-diagram-name { fill: var(--accent); }
+.entity-diagram a.entity-diagram-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

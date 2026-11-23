@@ -142,6 +142,12 @@ func (s *SQLiteStore) ensurePostgresInsertSeq(table insertSeqTable) error {
 		return fmt.Errorf("add %s insertion sequence: %w", table, err)
 	}
 	if !present {
+		// Only the baseline build adds the column. At the baseline a start
+		// issues no DDL: a column dropped by hand is reported as drift
+		// (schemaTrackingDrift), not rebuilt.
+		if s.db.schemaBuild == nil {
+			return nil
+		}
 		if _, err := s.db.Exec(table.postgresMigration()); err != nil {
 			return fmt.Errorf("add %s insertion sequence: %w", table, err)
 		}

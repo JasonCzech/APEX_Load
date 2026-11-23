@@ -62,9 +62,6 @@ func rewriteTableBooleanColumnNames() map[string]bool {
 func schemaBooleanColumnNames(t *testing.T) map[string]bool {
 	t.Helper()
 	statements := append([]string{}, schemaCreateTableStatements()...)
-	for _, migration := range schemaColumnMigrations() {
-		statements = append(statements, migration.query)
-	}
 	intColumn := regexp.MustCompile(`(?i)\b([a-z_][a-z0-9_]*)\s+INTEGER\b`)
 	columns := map[string]bool{}
 	for _, statement := range statements {

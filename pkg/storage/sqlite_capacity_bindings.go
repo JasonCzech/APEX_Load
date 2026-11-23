@@ -63,6 +63,8 @@ func (s *SQLiteStore) CreateTestAndBindCapacityReservationIfLeaseTermHeld(test *
 }
 
 func (s *SQLiteStore) createTestAndBindCapacityReservationWithTerm(test *TestRecord, reservationID string, boundAt time.Time, leaseName, leaseOwnerID string, leaseGeneration uint64) (CapacityBindingResult, error) {
+	committed := false
+	defer keepScenarioIDUnlessCommitted(test, &committed)()
 	reservationID = strings.TrimSpace(reservationID)
 	if test == nil || strings.TrimSpace(test.ID) == "" {
 		return CapacityBindingTestMissing, fmt.Errorf("test and test id are required")
@@ -114,10 +116,13 @@ func (s *SQLiteStore) createTestAndBindCapacityReservationWithTerm(test *TestRec
 	if err := tx.Commit(); err != nil {
 		return CapacityBindingFenced, err
 	}
+	committed = true
 	return CapacityBindingBound, nil
 }
 
 func (s *SQLiteStore) createTestAndBindCapacityReservation(test *TestRecord, reservationID string, boundAt time.Time, leaseName, leaseOwnerID string, requireLease bool) (CapacityBindingResult, error) {
+	committed := false
+	defer keepScenarioIDUnlessCommitted(test, &committed)()
 	reservationID = strings.TrimSpace(reservationID)
 	if test == nil {
 		return CapacityBindingTestMissing, fmt.Errorf("test is required")
@@ -200,6 +205,7 @@ func (s *SQLiteStore) createTestAndBindCapacityReservation(test *TestRecord, res
 	if err := tx.Commit(); err != nil {
 		return CapacityBindingFenced, err
 	}
+	committed = true
 	return CapacityBindingBound, nil
 }
 

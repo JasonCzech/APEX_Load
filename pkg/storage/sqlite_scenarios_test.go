@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -59,64 +58,6 @@ func TestScenarioScriptIterationsRoundTripAcrossRestart(t *testing.T) {
 	}
 	if groups[1].Iterations != nil {
 		t.Fatalf("group 1 iterations = %#v, want nil", groups[1].Iterations)
-	}
-}
-
-func TestSQLiteStoreMigratesScenarioScriptIterationsColumn(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "legacy.db")
-	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatalf("sql.Open: %v", err)
-	}
-	_, err = db.Exec(`CREATE TABLE scenario_scripts (
-		scenario_id TEXT NOT NULL,
-		sort_order INTEGER NOT NULL,
-		name TEXT,
-		script_id TEXT NOT NULL,
-		vusers INTEGER,
-		ramp_up TEXT,
-		ramp_down TEXT,
-		stages_json TEXT,
-		initialization TEXT,
-		role TEXT,
-		runtime_settings_json TEXT,
-		assignment_json TEXT,
-		PRIMARY KEY (scenario_id, sort_order)
-	)`)
-	if err != nil {
-		t.Fatalf("create legacy scenario_scripts: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close legacy DB: %v", err)
-	}
-
-	store, err := NewSQLiteStore(dbPath)
-	if err != nil {
-		t.Fatalf("NewSQLiteStore migration: %v", err)
-	}
-	defer store.Close()
-	rows, err := store.db.Query(`PRAGMA table_info(scenario_scripts)`)
-	if err != nil {
-		t.Fatalf("table_info: %v", err)
-	}
-	defer rows.Close()
-	found := false
-	for rows.Next() {
-		var cid, notNull, primaryKey int
-		var name, columnType string
-		var defaultValue any
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			t.Fatalf("scan table_info: %v", err)
-		}
-		if name == "iterations" {
-			found = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("table_info rows: %v", err)
-	}
-	if !found {
-		t.Fatal("scenario_scripts.iterations was not added")
 	}
 }
 

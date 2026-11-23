@@ -41,7 +41,7 @@ data and uses the installed schema. [Offline recovery runbook](AUTH_RBAC_OPERATI
 
 ### Durable storage
 
-Add the following to the next available schema release. Schema 88 is already allocated, and the reviewed baseline was 96. Use the existing store and dialect conventions, with explicit transactional cleanup on both engines where PostgreSQL’s compatibility schema does not retain foreign keys. [Schema ledger](https://github.com/JasonCzech/APEX_Load/blob/7d167351a/pkg/storage/schema_migrations.go#L119-L133) · [Existing storage integrity conventions](https://github.com/JasonCzech/APEX_Load/blob/7d167351a/pkg/storage/sqlite_auth.go#L24-L34)
+These records shipped as pre-baseline schema release 97 (`entra-directory-auth`) and are part of the fresh baseline schema. Use the existing store and dialect conventions, with explicit transactional cleanup on both engines where PostgreSQL’s compatibility schema does not retain foreign keys. [Schema ledger](https://github.com/JasonCzech/APEX_Load/blob/7d167351a/pkg/storage/schema_migrations.go#L119-L133) · [Existing storage integrity conventions](https://github.com/JasonCzech/APEX_Load/blob/7d167351a/pkg/storage/sqlite_auth.go#L24-L34)
 
 | Record | Required contents and constraints |
 |---|---|

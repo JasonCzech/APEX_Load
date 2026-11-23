@@ -577,21 +577,3 @@ func TestFreshSchemaHasMonitorPollIndexes(t *testing.T) {
 		}
 	}
 }
-
-func TestPostgresMonitorTimestamptzMigrationIsGuardedAndNative(t *testing.T) {
-	for _, fragment := range []string{
-		"to_regclass('prometheus_connections')",
-		"to_regclass('appdynamics_quota_pools')",
-		"to_regclass('appdynamics_quota_leases')",
-		"a.atttypid = 'timestamp'::regtype",
-		"NOT a.attisdropped",
-		"TYPE TIMESTAMPTZ USING %I AT TIME ZONE ''UTC''",
-	} {
-		if !strings.Contains(postgresMonitorTimestamptzMigration, fragment) {
-			t.Errorf("monitor TIMESTAMPTZ migration is missing %q", fragment)
-		}
-	}
-	if got := rewriteSQL(postgresMonitorTimestamptzMigration, storeDialectPostgres); got != postgresMonitorTimestamptzMigration {
-		t.Fatalf("dialect rewrite changed the native PostgreSQL migration:\ngot:  %s\nwant: %s", got, postgresMonitorTimestamptzMigration)
-	}
-}

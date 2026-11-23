@@ -51,8 +51,9 @@ func (s *SQLiteStore) ensurePostgresDeferredRevisionTracking(tracking postgresDe
 	}
 	// The full function shape (contentRevisionFunctionProbeSQL), not just its
 	// source: CREATE OR REPLACE also resets SECURITY DEFINER, STRICT,
-	// volatility, parallel safety and SET clauses, which these functions
-	// declare at their defaults.
+	// volatility, parallel safety and SET clauses. These functions declare
+	// the first at their defaults and one setting, search_path = '<schema>,
+	// pg_temp' (pinPostgresFunctionSearchPath).
 	probes := []string{contentRevisionFunctionProbeSQL}
 	args := []any{tracking.function, body}
 	for _, table := range tracking.tables {
@@ -88,6 +89,9 @@ func (s *SQLiteStore) ensurePostgresDeferredRevisionTracking(tracking postgresDe
 		if _, err := tx.Exec(tracking.functionSQL); err != nil {
 			return fmt.Errorf("create %s function: %w", tracking.label, err)
 		}
+		if err := pinPostgresFunctionSearchPath(tx, strings.TrimSuffix(tracking.function, "()")); err != nil {
+			return fmt.Errorf("create %s function: %w", tracking.label, err)
+		}
 	}
 	for _, table := range tracking.tables {
 		trigger := tracking.triggerName(table)
@@ -110,6 +114,22 @@ func (s *SQLiteStore) ensurePostgresDeferredRevisionTracking(tracking postgresDe
 	}
 	s.schemaChanged()
 	return nil
+}
+
+// pinPostgresFunctionSearchPath sets a trigger function's search_path to
+// exactly its own schema, then pg_temp: its unqualified table names resolve
+// in the schema it was built in, whatever the writing session's path, and
+// never in another tenant's or the session's temporary schema. The schema is
+// named in the setting, not the function's text (or the fingerprint); a
+// schema renamed after its build keeps the old name there, which the start
+// at the baseline refuses (postgresTriggerFunctionProblems).
+func pinPostgresFunctionSearchPath(tx *storeTx, function string) error {
+	var schema string
+	if err := tx.QueryRow(`SELECT current_schema()`).Scan(&schema); err != nil {
+		return err
+	}
+	_, err := tx.Exec("ALTER FUNCTION " + function + "() SET search_path = " + quotePostgresIdentifier(schema) + ", pg_temp")
+	return err
 }
 
 // ensureSQLiteRevisionTriggers runs CREATE TRIGGER IF NOT EXISTS for each

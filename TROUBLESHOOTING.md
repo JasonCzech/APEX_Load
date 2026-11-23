@@ -97,6 +97,80 @@ response header carries the same request ID, and an ingress-supplied `X-Request-
 
 ### Backend / Controller Issues
 
+#### The controller does not start: "database refused"
+**Symptom:** The controller (or the desktop app) stops at startup with an error such as:
+`initialize storage: database refused (pre_baseline): this SQLite database cannot be opened by this build: it was created by a build before the fresh baseline: ... Nothing in it was changed: the database file and its -wal are left unchanged; a -shm index file may be created. ...`
+and logs `database refused` with a `cause` field.
+
+**Why this happens:**
+- This release starts from a fresh database schema and does not upgrade a database an earlier
+  release created. It also refuses a database it cannot use for another reason; the cause in
+  parentheses says which, and the message ends with what to do.
+- Nothing in the database was changed (on SQLite in WAL mode, the database file and its -wal
+  are left unchanged; a -shm index file may be created; in a rollback journal mode, the
+  database file and its -journal are left unchanged).
+
+**Solutions:**
+1. `pre_baseline`, `fingerprint_mismatch`, `tables_without_ledger`, `foreign_objects`,
+   `foreign_ledger`: point the controller at a new, empty database (`APEXLOAD_DB` for SQLite,
+   `APEXLOAD_DATABASE_URL` or its `search_path` for PostgreSQL). Keep the old database and the
+   old build if you need its data. In the desktop app, choose **Start fresh** where it is offered.
+2. `newer_build`: run the build that created the database, or a newer one.
+3. `incomplete_baseline`: restore the database from a backup, or start on a new one.
+4. `hot_journal`, or `cannot_inspect` other than `unparsable_schema` (see item 8): the SQLite
+   database was not closed cleanly. Open it once
+   with the program that last wrote it (or the `sqlite3` shell, as a user who may write it),
+   keeping its `-journal`, `-wal` and `-shm` files next to it; then start again. A
+   `hot_journal` refusal that says there is not enough free space beside the database clears
+   once that much space is free, one that says a copy to check it could not be made clears
+   once its folder is writable, one that says the file is read-only clears once the file is
+   writable, and one that says it is opened read-only clears when `mode=ro` is removed from
+   `APEXLOAD_DB` for one start; a `cannot_inspect` refusal in a read-only directory clears once
+   the directory is writable, and one that says SQLite could not read it read-only names
+   SQLite's error.
+5. `missing_schema`, `schema_not_usable`: fix `search_path` in `APEXLOAD_DATABASE_URL` so that it
+   names the controller's schema first, create that schema, or grant the login `USAGE` on it.
+6. `trigger_functions_changed`: a PostgreSQL schema renamed after its build; run the
+   `ALTER FUNCTION ... SET search_path` statements the message prints, exactly as printed.
+7. `may not read N tables`, or `has no USAGE on the sequence ...` (`the sequences ...` when both
+   are missing; not a refusal): grant the
+   login USAGE on the schema, SELECT, INSERT, UPDATE and DELETE on every table (SELECT alone
+   for a read-only controller), and USAGE (or UPDATE) on `audit_events_insert_seq` and
+   `object_activity_events_insert_seq`.
+8. `newer_build` (a newer ledger, perhaps with schema syntax this build cannot parse), or
+   `cannot_inspect` with `unparsable_schema` (a schema this build cannot parse and a ledger it
+   cannot read): a newer build most likely wrote the file; open it with that build, or restore
+   a backup. These never offer Start fresh.
+9. The desktop app says an earlier Start fresh could not move every file back: for each file it
+   lists, move it back to the name shown; where it says the same file also has its original
+   name, remove the extra name; where a different file now has the original name, compare the
+   two first and never move one over the other, then keep the one you need: move the listed file
+   out of the folder (or delete it), or rename the file at the original name aside and move the
+   listed file back. Once the listed name is gone from the folder, that entry no longer blocks.
+   Then quit and reopen APEX Load. The list is
+   kept in the database's own record beside it, `.apexload-start-fresh-<key>.json` (the screen
+   names it). If it says that record, or an older one (`.apexload-start-fresh-stuck.json`, or
+   one named after the database file), cannot be read or belongs to another database, inspect
+   that file, and delete it once the files are back. Once every move of a Start fresh has
+   happened (its record says so, or the old database is still under its new name), the record
+   never lists those files again, even if it could not be removed: the old `-wal` and `-shm`
+   never belong beside the new database. If it cannot prove where the old database went (it
+   was renamed again, or a copy of it was restored at the original name), it lists nothing to
+   move and says not to move any of the files beside the database: find the old database,
+   keep its `-wal` and `-shm` with it, then delete the record. A database file, or its folder, that cannot be moved or written is refused before
+   anything moves, saying which flag is set: on Windows a read-only file (clear its read-only
+   attribute); on macOS a locked one (in the Finder, Get Info and clear Locked, or
+   `chflags nouchg`), an append-only one (`chflags nouappnd`), or a system flag (`schg`,
+   `sappnd`: only an administrator can clear it, and on macOS only from Recovery); on Linux an
+   immutable or append-only one (`chattr -i` or `chattr -a`, as an administrator). Then try Start
+   fresh again.
+10. `corrupt`: the SQLite database file is damaged. Restore it from a backup, or keep the file
+   for SQLite's `.recover` command (`sqlite3 <file> .recover`), and start on a new database; in
+   the desktop app, **Start fresh** moves the damaged file aside.
+
+See [Upgrade And Migration Policy](docs/ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy)
+for every cause.
+
 #### TLS handshake fails with x509 negative serial number
 **Symptom:** Requests to enterprise targets fail with an error similar to:
 `tls: failed to parse certificate from server: x509: negative serial number`

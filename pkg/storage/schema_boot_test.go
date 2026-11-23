@@ -2,11 +2,10 @@ package storage
 
 import (
 	"path/filepath"
-	"reflect"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // bootStatementCapture records every statement the store reports to the query
@@ -72,17 +71,17 @@ func summarizeBootStatements(events []QueryEvent) bootStatementSummary {
 
 // upToDateRestartStatementBudget bounds the statements (exec, query and
 // query_row; transaction control is counted separately) that reopening a
-// current, empty database may issue. The phase card asked for fewer than 40.
-// Steps 23 and 24 (the legacy recording and correlation-ruleset repairs) do
-// not qualify for a marker (see init()) and cost 17 statements between them;
-// without them a restart issues 25 statements on SQLite and 30 on PostgreSQL.
-// Each budget is the measured count plus three:
-//
-//	step:       catalog ledger markers 7-8 10 14 15-16 23 24 28 32-33 34 37 38-39
-//	SQLite 42:     5      1      1     2   2  1    2   14  3  1    1   2  1    6
-//	PostgreSQL 47: the same steps (34: 1, 38-39: 4, 15-16: 4), plus the
-//	  initialization session's timeout reset, lock and lock_timeout 3, the
-//	  two insert_seq checks 2 and the foreign-key read (step 35) 1.
+// database at the fresh baseline may issue: no DDL, only the checks a start
+// at the baseline makes (the ledger and fingerprint, the table and object
+// inventory, drift, and on PostgreSQL the schema selection, the trigger
+// functions and the login's privileges). Measured on the fresh baseline
+// (2026-11-22): 29 statements on SQLite and 46 on PostgreSQL (the
+// initialization session's timeout reset, advisory lock and lock_timeout,
+// the search_path and schema checks, the trigger-function and privilege
+// checks, and the one-statement insert_seq drift check). The budgets leave
+// room above those counts; a test log line prints the measured count. The
+// PostgreSQL headroom is small (46 of 50): a new check at the baseline start
+// should fold into an existing statement, or raise the budget on purpose.
 var upToDateRestartStatementBudget = map[string]int{"SQLite": 45, "PostgreSQL": 50}
 
 func assertQuietRestart(t *testing.T, dialect string, events []QueryEvent) {
@@ -135,104 +134,56 @@ func TestUpToDateRestartIssuesNoDDL(t *testing.T) {
 	assertQuietRestart(t, "SQLite", reopenSQLiteStoreObserved(t, path))
 }
 
-// TestFreshSchemaMatchesFixture builds a fresh SQLite database and compares
-// its schema objects and seed rows with the snapshot captured from the
-// pre-Phase-1 init().
-func TestFreshSchemaMatchesFixture(t *testing.T) {
-	store := openSchemaLintSQLiteStore(t)
-	assertFreshSchemaMatchesFixture(t, store)
+func TestTimescaleSetupNeeded(t *testing.T) {
+	configured := []timescaleHypertable{{table: "a", timeColumn: "t"}, {table: "b", timeColumn: "t"}}
+	for _, tc := range []struct {
+		name        string
+		installed   bool
+		hypertables map[string]bool
+		want        bool
+	}{
+		{name: "extension missing", installed: false, hypertables: map[string]bool{"a": true, "b": true}, want: true},
+		{name: "nothing converted", installed: true, hypertables: map[string]bool{}, want: true},
+		{name: "one table missing", installed: true, hypertables: map[string]bool{"a": true}, want: true},
+		{name: "all converted", installed: true, hypertables: map[string]bool{"a": true, "b": true}, want: false},
+		{name: "extra hypertables", installed: true, hypertables: map[string]bool{"a": true, "b": true, "c": true}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := timescaleSetupNeeded(tc.installed, tc.hypertables, configured); got != tc.want {
+				t.Fatalf("timescaleSetupNeeded = %t, want %t", got, tc.want)
+			}
+		})
+	}
+	if !timescaleSetupNeeded(true, map[string]bool{}, timescaleHypertables) {
+		t.Fatal("the configured hypertables need setup on a database with none")
+	}
 }
 
-// quietBootNewObjects are the schema objects Phase 1 adds, keyed as
-// captureFreshSchemaSnapshot keys them.
-var quietBootNewObjects = map[storeDialect][]string{
-	storeDialectSQLite: {
-		"index:sqlite_autoindex_schema_backfills_1",
-		"table:schema_backfills",
-		"index:sqlite_autoindex_admin_support_requests_1",
-		"table:admin_support_requests",
-	},
-	storeDialectPostgres: {
-		"constraint:schema_backfills.schema_backfills_pkey",
-		"index:schema_backfills_pkey",
-		"table:schema_backfills",
-		"constraint:admin_support_requests.admin_support_requests_pkey",
-		"constraint:admin_support_requests.admin_support_requests_category_check",
-		"constraint:admin_support_requests.admin_support_requests_severity_check",
-		"constraint:admin_support_requests.admin_support_requests_source_check",
-		"constraint:admin_support_requests.admin_support_requests_status_check",
-		"constraint:admin_support_requests.admin_support_requests_delivery_status_check",
-		"constraint:admin_support_requests.admin_support_requests_reporter_type_check",
-		"constraint:admin_support_requests.apexload_fk_admin_support_requests_project_id",
-		"constraint:admin_support_requests.apexload_fk_admin_support_requests_test_id",
-		"constraint:admin_support_requests.apexload_fk_admin_support_requests_script_id",
-		"index:admin_support_requests_pkey",
-		"table:admin_support_requests",
-	},
-}
-
-func assertFreshSchemaMatchesFixture(t *testing.T, store *SQLiteStore) {
-	t.Helper()
-	snapshot := captureFreshSchemaSnapshot(t, store)
-	if *updateFreshSchemaFixture {
-		writeFreshSchemaFixture(t, snapshot)
-		t.Logf("wrote %s", freshSchemaFixturePath(store.db.dialect))
-		return
-	}
-	fixture := readFreshSchemaFixture(t, store.db.dialect)
-	added := map[string]bool{}
-	for _, key := range quietBootNewObjects[store.db.dialect] {
-		added[key] = true
-	}
-	// The index wave (Phase 2) and post-wave releases add their indexes and
-	// retire the dead and duplicate ones; everything else must still match the
-	// pre-Phase-1 build.
-	for _, index := range schemaIndexWave {
-		added["index:"+index.name] = true
-	}
-	for _, index := range schemaIndexesAfterIndexWave {
-		added["index:"+index.name] = true
-	}
-	retired := map[string]bool{}
-	for _, index := range schemaDroppedIndexes {
-		retired["index:"+index.name] = true
-	}
-	var differences []string
-	for key, want := range fixture.Objects {
-		if retired[key] {
-			if _, ok := snapshot.Objects[key]; ok {
-				differences = append(differences, "retired object still present "+key)
+func TestDatabaseInitTimeoutFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    time.Duration
+		wantErr bool
+	}{
+		{raw: "", want: 0},
+		{raw: "  ", want: 0},
+		{raw: "90s", want: 90 * time.Second},
+		{raw: "15m", want: 15 * time.Minute},
+		{raw: "600", wantErr: true},
+		{raw: "0s", wantErr: true},
+		{raw: "-1m", wantErr: true},
+		{raw: "soon", wantErr: true},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Setenv(databaseInitTimeoutEnv, tc.raw)
+			got, err := databaseInitTimeoutFromEnv()
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("databaseInitTimeoutFromEnv(%q) = %v, %v", tc.raw, got, err)
 			}
-			continue
-		}
-		if got, ok := snapshot.Objects[key]; !ok {
-			differences = append(differences, "missing "+key)
-		} else if got != want {
-			differences = append(differences, "changed "+key)
-		}
-	}
-	for key := range snapshot.Objects {
-		if _, ok := fixture.Objects[key]; !ok && !added[key] {
-			differences = append(differences, "unexpected "+key)
-		}
-	}
-	for key := range added {
-		if _, inFixture := fixture.Objects[key]; inFixture {
-			continue
-		}
-		if _, ok := snapshot.Objects[key]; !ok {
-			differences = append(differences, "missing new object "+key)
-		}
-	}
-	sort.Strings(differences)
-	if len(differences) != 0 {
-		t.Errorf("fresh %s schema differs from the pre-Phase-1 fixture:\n%s", store.db.dialect, strings.Join(differences, "\n"))
-	}
-	if !reflect.DeepEqual(snapshot.Rows, fixture.Rows) {
-		for table, want := range fixture.Rows {
-			if got := snapshot.Rows[table]; !reflect.DeepEqual(got, want) {
-				t.Errorf("fresh %s seed rows of %s differ:\n got %q\nwant %q", store.db.dialect, table, got, want)
+			config := StoreConfigFromEnv()
+			if (config.Connections.envErr != nil) != tc.wantErr || config.Connections.InitializationTimeout != tc.want {
+				t.Fatalf("StoreConfigFromEnv with %q: timeout %v, env error %v", tc.raw, config.Connections.InitializationTimeout, config.Connections.envErr)
 			}
-		}
+		})
 	}
 }

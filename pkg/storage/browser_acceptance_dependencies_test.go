@@ -216,37 +216,6 @@ func exerciseBrowserAcceptanceConcurrentWithdrawal(t *testing.T, first, second *
 	}
 }
 
-func TestBrowserAcceptanceLegacySchemaUpgradeKeepsHistory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
-	s, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := acceptanceRecord("legacy", "linux", AcceptancePassed, time.Now().UTC())
-	if err := s.AppendFeatureAcceptanceRecord(old); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`ALTER TABLE feature_acceptance_records DROP COLUMN cohort_sha256`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`ALTER TABLE feature_acceptance_records DROP COLUMN qualification`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DELETE FROM schema_migrations WHERE version = 72`); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	rows, err := s.ListFeatureAcceptanceRecords("BE-4", "", 10, 0)
-	if err != nil || len(rows) != 1 || rows[0].Qualification != nil || rows[0].Seq != old.Seq {
-		t.Fatal("legacy history changed", rows, err)
-	}
-}
-
 func TestBrowserAcceptanceMetricCohortsDoNotSupersedeEachOther(t *testing.T) {
 	s := newAuthoringReceiptTestStore(t)
 	lcp := browserAcceptanceBE("lcp")

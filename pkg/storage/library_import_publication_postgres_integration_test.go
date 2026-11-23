@@ -49,7 +49,7 @@ func TestPostgresLibraryImportPublicationPrimitive(t *testing.T) {
 
 func TestPostgresLibraryImportPublicationLockOrder(t *testing.T) {
 	for _, existing := range []bool{false, true} {
-		for _, operation := range []string{"read", "claims_cas", "blank_id_repair"} {
+		for _, operation := range []string{"read", "claims_cas"} {
 			t.Run(fmt.Sprintf("existing_%v_%s", existing, operation), func(t *testing.T) {
 				first, url := newPostgresScenarioRevisionFixture(t)
 				first.db.db.SetMaxOpenConns(4)
@@ -101,8 +101,6 @@ func TestPostgresLibraryImportPublicationLockOrder(t *testing.T) {
 						if err == nil && !applied {
 							err = fmt.Errorf("waiting claims CAS did not apply")
 						}
-					case "blank_id_repair":
-						err = second.backfillBlankScriptIDs()
 					}
 					done <- err
 				}()

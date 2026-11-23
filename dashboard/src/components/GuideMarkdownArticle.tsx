@@ -17,6 +17,8 @@ type Props = {
   sectionHref?: (section: string) => string
   resolveLink?: (href: string) => string
   hideInlineToc?: boolean
+  /** See MarkdownRenderer's codeHref. */
+  codeHref?: (code: string) => string | undefined
 }
 
 // Input that shows the reader has taken over the page from a deep link.
@@ -80,7 +82,7 @@ function followDestination(article: HTMLElement, scroller: HTMLElement | null, t
   return { stop, realign }
 }
 
-export default function GuideMarkdownArticle({ source, blocks: providedBlocks, className, section, sectionHref, resolveLink, hideInlineToc = false }: Props) {
+export default function GuideMarkdownArticle({ source, blocks: providedBlocks, className, section, sectionHref, resolveLink, hideInlineToc = false, codeHref }: Props) {
   const blocks = useMemo(() => providedBlocks ?? parseMarkdown(source), [providedBlocks, source])
   const { bodyBlocks, headings, outline, sectioned } = useMemo(() => buildArticleOutline(blocks), [blocks])
   const sectionIndexes = new Map<string, GuideHeading[]>(sectioned ? outline.filter(entry => entry.children.length >= HELP_OUTLINE_SECTION_INDEX_MIN).map(entry => [entry.heading.id, entry.children]) : [])
@@ -163,7 +165,7 @@ export default function GuideMarkdownArticle({ source, blocks: providedBlocks, c
       </ul>
     </nav>}
     <article className="repository-guide-content markdown-body">
-      <MarkdownRenderer blocks={bodyBlocks} blockKeyPrefix="block" resolveLink={resolveLink} copyExamples renderAfterHeading={heading => {
+      <MarkdownRenderer blocks={bodyBlocks} blockKeyPrefix="block" resolveLink={resolveLink} codeHref={codeHref} copyExamples renderAfterHeading={heading => {
         const children = sectionIndexes.get(heading.id)
         return children && <nav className="help-section-index" aria-label={`In this section: ${markdownPlainText(heading.text)}`}>
           <ul>{children.map(child => <li key={child.id}>{link(child)}</li>)}</ul>

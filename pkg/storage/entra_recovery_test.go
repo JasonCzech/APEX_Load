@@ -45,6 +45,21 @@ func TestEntraOfflineRecoveryDoesNotInitializeSQLite(t *testing.T) {
 	}
 }
 
+// The SQLite recovery open makes the start's own read-only decision first:
+// a pre-baseline database (a rollback-journal file here) is refused and
+// left unchanged, never opened read-write.
+func TestEntraOfflineRecoveryRefusesADatabaseTheStartRefuses(t *testing.T) {
+	path := rollbackPreBaselineDatabase(t)
+	before := sqliteFileState(t, path)
+	if store, err := OpenEntraRecoveryStore(t.Context(), StoreConfig{Backend: StoreBackendSQLite, SQLitePath: path}); err == nil {
+		_ = store.Close()
+		t.Fatal("recovery opened a pre-baseline database")
+	}
+	if !sqliteStatesEqual(before, sqliteFileState(t, path)) {
+		t.Fatal("the refused database changed")
+	}
+}
+
 func testEntraOfflineRecovery(t *testing.T, config StoreConfig) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

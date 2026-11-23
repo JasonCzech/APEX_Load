@@ -131,6 +131,10 @@ func runController() (runErr error) {
 	}
 	store, err := storage.NewConfiguredStore(storeConfig)
 	if err != nil {
+		var refusal *storage.SchemaRefusalError
+		if errors.As(err, &refusal) {
+			slog.Error("database refused", refusal.LogAttrs()...)
+		}
 		return fmt.Errorf("initialize storage: %w", err)
 	}
 	defer store.Close()
