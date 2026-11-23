@@ -63,7 +63,12 @@ func entraGraphEligibleQuery(d EntraDirectory, now time.Time) (string, []any) {
 
 func (s *SQLiteStore) ListEntraGraphWork(ctx context.Context, d EntraDirectory, now time.Time, interval time.Duration, limit int) ([]EntraGraphUser, error) {
 	base, args := entraGraphEligibleQuery(d, now)
-	query := `SELECT u.id, u.entra_object_id` + base + ` AND (r.next_attempt_at IS NULL OR r.next_attempt_at <= ?)
+	// A permanent error backs a user off for longer, but an operator's manual
+	// sync requested after that attempt (e.g. after granting admin consent)
+	// retries it immediately instead of waiting out the backoff.
+	query := `SELECT u.id, u.entra_object_id` + base + ` AND (r.next_attempt_at IS NULL OR r.next_attempt_at <= ?
+			OR (q.requested_at IS NOT NULL AND q.completed_at IS NULL AND r.attempted_at < q.requested_at
+				AND r.error_code IN ('permission_denied', 'credential_unavailable', 'invalid_object_id')))
 		AND (` + entraGraphPendingUser + `
 		OR (? = 1 AND (o.observed_at IS NULL OR o.observed_at <= ?)))
 		ORDER BY COALESCE(r.attempted_at, u.created_at), u.id LIMIT ?`

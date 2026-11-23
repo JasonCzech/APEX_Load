@@ -880,17 +880,23 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
     if (settings.auth.provider === 'entra') {
       if (!canonicalEntraGUID(settings.auth.entra_tenant_id)) push('general', 'authentication', 'auth.entra_tenant_id', 'Enter the Microsoft Entra tenant GUID.')
       if (!canonicalEntraGUID(settings.auth.client_id)) push('general', 'authentication', 'auth.client_id', 'Enter the Microsoft Entra application client GUID.')
-      try {
-        const callback = new URL(settings.auth.redirect_url || '')
-        const logout = new URL(settings.auth.logout_url || '')
-        if (callback.protocol !== 'https:' || callback.pathname !== '/api/v1/auth/callback' || callback.search || callback.hash) {
-          push('general', 'authentication', 'auth.redirect_url', 'Use the absolute HTTPS controller callback URL.')
+      // Parse each URL on its own so an unparsable value is flagged on its own field.
+      const parseURL = (value: string | undefined): URL | null => {
+        try {
+          return new URL(value || '')
+        } catch {
+          return null
         }
-        if (logout.origin !== callback.origin || logout.pathname !== '/' || logout.search !== '?signed_out=1' || logout.hash) {
-          push('general', 'authentication', 'auth.logout_url', 'Use the dashboard HTTPS origin with ?signed_out=1.')
-        }
-      } catch {
-        push('general', 'authentication', 'auth.logout_url', 'Register the absolute HTTPS callback and sign-out URLs.')
+      }
+      const callback = parseURL(settings.auth.redirect_url)
+      const logout = parseURL(settings.auth.logout_url)
+      if (!callback || callback.protocol !== 'https:' || callback.pathname !== '/api/v1/auth/callback' || callback.search || callback.hash) {
+        push('general', 'authentication', 'auth.redirect_url', 'Use the absolute HTTPS controller callback URL.')
+      }
+      if (!logout) {
+        push('general', 'authentication', 'auth.logout_url', 'Register the absolute HTTPS sign-out URL with ?signed_out=1.')
+      } else if ((callback && logout.origin !== callback.origin) || logout.pathname !== '/' || logout.search !== '?signed_out=1' || logout.hash) {
+        push('general', 'authentication', 'auth.logout_url', 'Use the dashboard HTTPS origin with ?signed_out=1.')
       }
       const lifetime = settings.auth.session_max_age_seconds ?? 28800
       if (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > 43200) {

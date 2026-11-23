@@ -5,17 +5,21 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 )
 
 var (
-	ErrDirectoryForbidden      = errors.New("directory grant is outside the actor's administrative scope")
-	ErrDirectoryRevision       = errors.New("directory mapping changed")
-	ErrDirectoryConflict       = errors.New("directory mapping or grant conflicts with existing data")
-	ErrDirectoryLastAdmin      = errors.New("change would remove the last interactive system administrator")
-	ErrDirectorySelfAdmin      = errors.New("change would remove your system administrator access")
+	ErrDirectoryForbidden = errors.New("directory grant is outside the actor's administrative scope")
+	ErrDirectoryRevision  = errors.New("directory mapping changed")
+	ErrDirectoryConflict  = errors.New("directory mapping or grant conflicts with existing data")
+	ErrDirectoryLastAdmin = errors.New("change would remove the last interactive system administrator")
+	ErrDirectorySelfAdmin = errors.New("change would remove your system administrator access")
+	// ErrEntraIdentityOffboarded is a conflict (errors.Is ErrDirectoryConflict) with
+	// its own message, so clients can offer an explicit system-admin restore.
+	ErrEntraIdentityOffboarded = fmt.Errorf("%w: this Entra identity was offboarded; a system administrator must restore it explicitly", ErrDirectoryConflict)
 	errDirectoryAnchorsChanged = errors.New("directory mapping scope anchors changed")
 )
 

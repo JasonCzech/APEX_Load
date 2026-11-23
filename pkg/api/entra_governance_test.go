@@ -98,7 +98,7 @@ func TestEntraGovernanceRejectsRequestsAdmittedBeforeProviderChange(t *testing.T
 	}
 	const mappingsPath = "/api/v1/auth/directory-mappings"
 	initial := httptest.NewRequest(http.MethodGet, mappingsPath, nil)
-	initial.AddCookie(findResponseCookie(t, cookieResponse.Result().Cookies(), entraSessionCookie))
+	initial.AddCookie(findResponseCookie(t, cookieResponse.Result().Cookies(), entraCookie(settings.Auth, entraSessionCookie)))
 	admitted := admit(initial)
 	if got, _ := admitted.Value(entraGenerationContextKey{}).(int64); got != generation {
 		t.Fatalf("admission context generation = %d, want %d", got, generation)

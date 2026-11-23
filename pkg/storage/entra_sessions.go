@@ -160,6 +160,9 @@ func (s *SQLiteStore) CompleteEntraLogin(ctx context.Context, in EntraLogin) (st
 	if err := replaceEntraObservations(ctx, tx, d, userID, in.Observations, in.Now); err != nil {
 		return "", err
 	}
+	if err := markEntraGraphRefreshedAtLogin(ctx, tx, d, userID, in.Observations, in.Now); err != nil {
+		return "", err
+	}
 	if !created && !sqlBool(active) {
 		return finishEntraLogin(ctx, tx, in, "disabled", userID, false)
 	}
@@ -182,8 +185,13 @@ func (s *SQLiteStore) CompleteEntraLogin(ctx context.Context, in EntraLogin) (st
 		return denyEntraLoginAfterObservations(ctx, tx, in, entraNoGrantStatus(in, reason), userID, created)
 	}
 	if !created {
-		_, err = tx.ExecContext(ctx, `UPDATE users SET display_name = COALESCE(NULLIF(?, ''), display_name),
-			email = COALESCE(NULLIF(?, ''), email), user_principal_name = ?, last_seen_at = ?, updated_at = ? WHERE id = ?`,
+		// An absent optional claim keeps the stored value. A stored "<nil>" is the
+		// placeholder an earlier release wrote for absent claims; treat it as empty.
+		_, err = tx.ExecContext(ctx, `UPDATE users SET
+			display_name = COALESCE(NULLIF(?, ''), NULLIF(display_name, '`+entraProfilePlaceholder+`'), ''),
+			email = COALESCE(NULLIF(?, ''), NULLIF(email, '`+entraProfilePlaceholder+`'), ''),
+			user_principal_name = COALESCE(NULLIF(?, ''), NULLIF(user_principal_name, '`+entraProfilePlaceholder+`'), ''),
+			last_seen_at = ?, updated_at = ? WHERE id = ?`,
 			in.Name, in.Email, in.UPN, in.Now, in.Now, userID)
 		if err != nil {
 			return "", err
@@ -394,7 +402,39 @@ func (s *SQLiteStore) PruneEntraAuth(ctx context.Context, now time.Time) error {
 		(SELECT state_hash FROM entra_login_attempts WHERE expires_at <= ? LIMIT ?)`, now, batch); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM entra_sessions WHERE token_hash IN
-		(SELECT token_hash FROM entra_sessions WHERE expires_at <= ? LIMIT ?)`, now, batch)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM entra_sessions WHERE token_hash IN
+		(SELECT token_hash FROM entra_sessions WHERE expires_at <= ? LIMIT ?)`, now, batch); err != nil {
+		return err
+	}
+	// Graph refresh bookkeeping is keyed by auth generation, and every generation
+	// bump strands the previous generation's rows. Prune them so the table stays
+	// bounded by the current generation's signed-in users; offboarding deletes
+	// from it by user_id while holding the auth fence.
+	const currentGeneration = `(SELECT generation FROM entra_auth_runtime WHERE id = '` + entraRuntimeID + `')`
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM entra_graph_refreshes WHERE (generation, user_id) IN
+		(SELECT generation, user_id FROM entra_graph_refreshes WHERE generation < `+currentGeneration+` LIMIT ?)`, batch); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM entra_graph_sync_requests WHERE generation < `+currentGeneration)
 	return err
+}
+
+// markEntraGraphRefreshedAtLogin records a successful login-time Graph refresh
+// in entra_graph_refreshes, so a user whose last scheduled attempt failed stops
+// counting as failed in diagnostics once a sign-in refreshed them. The sequence
+// guard keeps a newer scheduled result from being overwritten.
+func markEntraGraphRefreshedAtLogin(ctx context.Context, tx *storeTx, d EntraDirectory, userID string, observations []EntraObservation, now time.Time) error {
+	for _, observation := range observations {
+		if observation.Kind != "graph_group" || !observation.Available || observation.Sequence == 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO entra_graph_refreshes (generation, user_id, observation_sequence, attempted_at, next_attempt_at, error_code)
+			VALUES (?, ?, ?, ?, ?, '') ON CONFLICT(generation, user_id) DO UPDATE SET observation_sequence = excluded.observation_sequence,
+			attempted_at = excluded.attempted_at, next_attempt_at = excluded.next_attempt_at, error_code = excluded.error_code
+			WHERE entra_graph_refreshes.observation_sequence < excluded.observation_sequence`,
+			d.Generation, userID, observation.Sequence, observation.IssuedAt, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }

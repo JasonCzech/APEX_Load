@@ -224,9 +224,19 @@ func testEntraDelegatedGrants(t *testing.T, store *SQLiteStore, d EntraDirectory
 	if err := store.DeleteProject("checkout"); err != nil {
 		t.Fatal(err)
 	}
+	// The mapping's only grant was on the deleted project, so scope deletion
+	// removes the now-empty mapping rather than leaving one no scoped admin can
+	// see (404) or re-create (409).
 	mapping, err := store.GetDirectoryRoleMapping(ctx, d, mutation.Mapping.ID)
-	if err != nil || len(mapping.Grants) != 0 || mapping.Revision != 2 {
-		t.Fatalf("scope deletion failed to prune mapping: %+v, %v", mapping, err)
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("scope deletion left an empty mapping: %+v, %v", mapping, err)
+	}
+	if err := store.SaveProject(&Project{ID: "checkout", DomainID: "retail", CategoryID: "retail-category", Name: "Checkout", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	mutation.Mapping.ID, mutation.Event = "dept-map-again", &AuditEvent{ID: "dept-recreate", CreatedAt: now}
+	if _, err := store.MutateDirectoryRoleMapping(ctx, mutation); err != nil {
+		t.Fatalf("delegated admin could not map the source again after scope deletion: %v", err)
 	}
 }
 

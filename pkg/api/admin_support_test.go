@@ -2985,7 +2985,7 @@ func TestEntraAdminSupportScopedProjectAccessAndBundle(t *testing.T) {
 	if err := s.setEntraCookie(cookieRec, settings.Auth, secret, entraSessionCookie, sessionHandle, "/", expires); err != nil {
 		t.Fatalf("setEntraCookie: %v", err)
 	}
-	sessionCookie := findResponseCookie(t, cookieRec.Result().Cookies(), entraSessionCookie)
+	sessionCookie := findResponseCookie(t, cookieRec.Result().Cookies(), entraCookie(settings.Auth, entraSessionCookie))
 
 	// 1) Status check succeeds for an authenticated Entra operator without global roles.
 	statusReq := httptest.NewRequest(http.MethodGet, "/api/v1/support/status", nil)

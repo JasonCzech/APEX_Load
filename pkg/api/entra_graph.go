@@ -12,6 +12,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -83,6 +85,9 @@ type entraGraphClient struct {
 type entraGraphError struct {
 	code  string
 	retry time.Duration
+	// throttling marks a service-wide back-pressure signal (429, or 503/504 with
+	// Retry-After) that should pause scheduled refresh for every user.
+	throttling bool
 }
 
 func (e *entraGraphError) Error() string { return e.code }
@@ -156,7 +161,13 @@ func (g *entraGraphClient) request(ctx context.Context, method, path string, que
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return &entraGraphError{code: "permission_denied"}
 		case http.StatusTooManyRequests:
-			return &entraGraphError{code: "throttled", retry: graphRetryAfter(resp.Header.Get("Retry-After"))}
+			return &entraGraphError{code: "throttled", retry: graphRetryAfter(resp.Header.Get("Retry-After")), throttling: true}
+		case http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			// Graph also signals service-wide throttling with 503/504 + Retry-After.
+			if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
+				return &entraGraphError{code: "unavailable", retry: graphRetryAfter(retryAfter), throttling: true}
+			}
+			return &entraGraphError{code: "unavailable"}
 		default:
 			return &entraGraphError{code: "unavailable"}
 		}
@@ -313,38 +324,138 @@ func (s *Server) refreshEntraGraph(parent context.Context, now time.Time) {
 		}
 		lease, owner, term = executionLeaseName, holder, sequence
 	}
+	if until := s.entraGraphBackoff(); time.Now().Before(until) {
+		return // Graph asked every caller to back off; skip this tick entirely.
+	}
 	directory := entraDirectory(settings, generation)
-	users, err := store.ListEntraGraphWork(ctx, directory, now, entraGraphInterval(settings), 100)
-	if err != nil {
+	interval := entraGraphInterval(settings)
+	seen := make(map[string]struct{})
+	for ctx.Err() == nil {
+		users, err := store.ListEntraGraphWork(ctx, directory, time.Now().UTC(), interval, entraGraphRefreshBatch)
+		if err != nil {
+			return
+		}
+		fresh := users[:0:0]
+		for _, user := range users {
+			if _, done := seen[user.ID]; !done {
+				seen[user.ID] = struct{}{}
+				fresh = append(fresh, user)
+			}
+		}
+		if len(fresh) == 0 {
+			break
+		}
+		if stop := s.refreshEntraGraphBatch(ctx, store, settings, directory, fresh, lease, owner, term); stop {
+			return
+		}
+		if len(users) < entraGraphRefreshBatch {
+			break
+		}
+	}
+	if ctx.Err() != nil {
 		return
 	}
-	for _, user := range users {
-		if ctx.Err() != nil {
-			return
-		}
-		snapshot, err := s.observeEntraGraphGroups(ctx, store, settings, generation, user.ObjectID)
-		if snapshot.Sequence == 0 {
-			continue
-		}
-		refresh := storage.EntraGraphRefresh{Directory: directory, User: user, Observation: snapshot, Now: time.Now().UTC(),
-			LeaseName: lease, LeaseOwnerID: owner, LeaseGeneration: term}
-		if err != nil {
-			refresh.ErrorCode = "unavailable"
-			delay := time.Minute
-			var graphErr *entraGraphError
-			if errors.As(err, &graphErr) {
-				refresh.ErrorCode = graphErr.code
-				delay = max(delay, graphErr.retry)
-			}
-			refresh.RetryAt = refresh.Now.Add(delay)
-		} else {
-			refresh.RetryAt = refresh.Now
-		}
-		if err := store.PublishEntraGraphRefresh(ctx, refresh); errors.Is(err, storage.ErrEntraGenerationChanged) {
-			return
-		}
-	}
 	_ = store.FinishEntraGraphSync(ctx, directory, time.Now().UTC(), lease, owner, term)
+}
+
+const (
+	// One tick drains as many due users as fit in its budget, in batches, with a
+	// bounded number of concurrent Graph calls. A single sequential batch of 100
+	// capped refresh at ~100 users/minute, so group evidence expired mid-session
+	// for large signed-in populations even while Graph was healthy.
+	entraGraphRefreshBatch       = 100
+	entraGraphRefreshConcurrency = 8
+	// Errors that retrying soon cannot fix (missing consent or credential, a
+	// malformed object ID) back off longer so the leader does not call Graph
+	// for every affected user every minute. A manual sync still retries them.
+	entraGraphPermanentRetry = 15 * time.Minute
+)
+
+func entraGraphPermanentError(code string) bool {
+	switch code {
+	case "permission_denied", "credential_unavailable", "invalid_object_id":
+		return true
+	}
+	return false
+}
+
+func (s *Server) entraGraphBackoff() time.Time {
+	s.entraGraphMu.Lock()
+	defer s.entraGraphMu.Unlock()
+	return s.entraGraphBackoffUntil
+}
+
+func (s *Server) extendEntraGraphBackoff(until time.Time) {
+	s.entraGraphMu.Lock()
+	defer s.entraGraphMu.Unlock()
+	if until.After(s.entraGraphBackoffUntil) {
+		s.entraGraphBackoffUntil = until
+	}
+}
+
+// refreshEntraGraphBatch refreshes users with at most entraGraphRefreshConcurrency
+// Graph calls in flight. It reports stop=true when the tick must end: the auth
+// generation or leadership changed, or Graph signalled application-wide
+// throttling (which also starts the shared backoff).
+func (s *Server) refreshEntraGraphBatch(ctx context.Context, store entraGraphStore, settings AuthSettings, directory storage.EntraDirectory,
+	users []storage.EntraGraphUser, lease, owner string, term uint64) bool {
+	var (
+		wg      sync.WaitGroup
+		stopped atomic.Bool
+		slots   = make(chan struct{}, entraGraphRefreshConcurrency)
+	)
+	for _, user := range users {
+		if ctx.Err() != nil || stopped.Load() {
+			break
+		}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(user storage.EntraGraphUser) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			if stopped.Load() {
+				return
+			}
+			snapshot, err := s.observeEntraGraphGroups(ctx, store, settings, directory.Generation, user.ObjectID)
+			if snapshot.Sequence == 0 {
+				return
+			}
+			// Record the attempt at the time the Graph read started, so a manual
+			// sync requested while this read was in flight is not marked complete
+			// with data fetched before the request.
+			refresh := storage.EntraGraphRefresh{Directory: directory, User: user, Observation: snapshot, Now: snapshot.IssuedAt,
+				LeaseName: lease, LeaseOwnerID: owner, LeaseGeneration: term}
+			refresh.RetryAt = refresh.Now
+			if err != nil {
+				refresh.ErrorCode = "unavailable"
+				delay := time.Minute
+				var graphErr *entraGraphError
+				if errors.As(err, &graphErr) {
+					refresh.ErrorCode = graphErr.code
+					delay = max(delay, graphErr.retry)
+					if entraGraphPermanentError(graphErr.code) {
+						delay = max(delay, entraGraphPermanentRetry)
+					}
+					if graphErr.throttling {
+						s.extendEntraGraphBackoff(time.Now().UTC().Add(delay))
+						stopped.Store(true)
+					}
+				}
+				refresh.RetryAt = refresh.Now.Add(delay)
+			}
+			if err := store.PublishEntraGraphRefresh(ctx, refresh); errors.Is(err, storage.ErrEntraGenerationChanged) {
+				stopped.Store(true)
+			}
+		}(user)
+	}
+	wg.Wait()
+	return stopped.Load()
 }
 
 func (s *Server) handleSearchEntraGroups(w http.ResponseWriter, r *http.Request) {

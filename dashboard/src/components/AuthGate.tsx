@@ -31,6 +31,35 @@ import Logo from "./Logo";
 import "./AuthGate.css";
 
 // Server sign-in errors are terse machine strings; the card speaks in plain copy.
+// Auto-redirect to Microsoft runs at most once per short window per tab. The
+// in-memory guard alone resets on every landing, so when the browser drops the
+// server's status/binding cookies (cookies blocked) each failed callback would
+// land as "missing" and redirect again, bouncing until rate-limited. Storage
+// failures (private mode, blocked storage) fall back to allowing the redirect.
+const ENTRA_AUTO_REDIRECT_KEY = "apexload.entra.autoRedirectAt";
+const ENTRA_AUTO_REDIRECT_WINDOW_MS = 2 * 60 * 1000;
+
+function claimEntraAutoRedirect(now = Date.now()): boolean {
+  try {
+    const previous = Number(window.sessionStorage.getItem(ENTRA_AUTO_REDIRECT_KEY));
+    if (Number.isFinite(previous) && previous > 0 && now - previous < ENTRA_AUTO_REDIRECT_WINDOW_MS) {
+      return false;
+    }
+    window.sessionStorage.setItem(ENTRA_AUTO_REDIRECT_KEY, String(now));
+  } catch {
+    // Storage unavailable: keep the original single-landing behavior.
+  }
+  return true;
+}
+
+function clearEntraAutoRedirectMarker(): void {
+  try {
+    window.sessionStorage.removeItem(ENTRA_AUTO_REDIRECT_KEY);
+  } catch {
+    // Ignore unavailable storage.
+  }
+}
+
 function localLoginErrorMessage(cause: unknown): string {
   if (cause instanceof ApiError) {
     if (cause.status === 401) return "Incorrect username or password.";
@@ -179,6 +208,18 @@ export default function AuthGate({
         ? "Your Microsoft account has no APEX Load access. Contact an administrator."
         : ""
     : "";
+  // Landing-card wording for Entra callback outcomes, which the server reports
+  // through session_status. A failed callback (cancelled at Microsoft, wrong
+  // tenant or account, or an expired sign-in attempt) arrives as "invalid".
+  const entraSignInMessage = microsoft && state.status === "ready"
+    ? state.auth.session_status === "invalid"
+      ? "Microsoft sign-in did not complete. Sign in with Microsoft again, using your work account for this organization."
+      : state.auth.session_status === "unavailable"
+        ? "Microsoft sign-in is temporarily unavailable. Try again in a few minutes."
+        : state.auth.session_status === "expired"
+          ? "Your APEX Load session has expired. Sign in with Microsoft again to continue."
+          : ""
+    : "";
 
   const blockedMessage =
     state.status === "ready" && state.auth.mode === "oidc"
@@ -211,6 +252,9 @@ export default function AuthGate({
     const localLogin = state.auth.mode === "local";
     setLoginError("");
     setLogoutPending(true);
+    // Set once the browser is navigating away; Sign out then stays disabled so
+    // a second click cannot POST logout against the already-cleared session.
+    let navigating = false;
     try {
       const response = await apiFetch(
         resolveApiResourceUrl(state.auth.logout_url),
@@ -236,7 +280,10 @@ export default function AuthGate({
       clearRecentClientErrors();
       clearRecentApiFailures();
       if (localLogin) reloadAuthentication();
-      else window.location.assign(payload?.redirect_url ? resolveApiResourceUrl(payload.redirect_url) : microsoft ? "/?signed_out=1" : loginUrl);
+      else {
+        navigating = true;
+        window.location.assign(payload?.redirect_url ? resolveApiResourceUrl(payload.redirect_url) : microsoft ? "/?signed_out=1" : loginUrl);
+      }
     } catch (cause: unknown) {
       if (localLogin || microsoft) {
         const detail = cause instanceof Error && cause.message
@@ -252,7 +299,7 @@ export default function AuthGate({
         window.location.assign(loginUrl);
       }
     } finally {
-      if (localLogin || microsoft) {
+      if ((localLogin || microsoft) && !navigating) {
         setLogoutPending(false);
       }
     }
@@ -358,7 +405,12 @@ export default function AuthGate({
   useEffect(() => {
     if (!microsoft || state.status !== "ready" || entraLandingChecked.current) return;
     entraLandingChecked.current = true;
-    if (!desktopSurface && !appWasSignedIn && state.auth.auto_redirect && state.auth.session_status === "missing" && !signedOut) {
+    if (state.auth.authenticated) {
+      clearEntraAutoRedirectMarker();
+      return;
+    }
+    if (!desktopSurface && !appWasSignedIn && state.auth.auto_redirect && state.auth.session_status === "missing" && !signedOut
+      && claimEntraAutoRedirect()) {
       void beginOIDCLogin();
     }
   }, [microsoft, state, desktopSurface, appWasSignedIn, signedOut, beginOIDCLogin]);
@@ -604,7 +656,7 @@ export default function AuthGate({
           <h1>Sign-in required</h1>
           <p>{microsoft && signedOut
             ? "You signed out of APEX Load."
-            : entraAccessMessage || (microsoft && state.auth.session_status === "missing"
+            : entraAccessMessage || entraSignInMessage || (microsoft && state.auth.session_status === "missing"
               ? "Use your Microsoft account to access APEX Load."
               : blockedMessage)}</p>
           {state.auth.login_url && state.auth.mode === "oidc" && (

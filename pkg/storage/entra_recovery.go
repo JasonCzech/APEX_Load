@@ -13,6 +13,10 @@ import (
 
 var ErrEntraRecoveryCommitUncertain = errors.New("could not confirm the offline recovery commit")
 
+// ErrEntraRecoveryControllersRunning means a controller still holds an
+// unexpired scheduler or execution lease, so --controllers-stopped is false.
+var ErrEntraRecoveryControllersRunning = errors.New("a controller replica still holds an active lease")
+
 // OpenEntraRecoveryStore opens an existing database without running migrations
 // or starting the online schema builder. Recovery uses the deployed schema.
 func OpenEntraRecoveryStore(ctx context.Context, config StoreConfig) (*SQLiteStore, error) {
@@ -99,6 +103,27 @@ func (s *SQLiteStore) RecoverEntraAuth(ctx context.Context, expected, next strin
 		return err
 	}
 	defer tx.Rollback()
+	// Take the same fence as every governed auth write, so recovery cannot
+	// interleave with a live replica's last-admin check if one is still running.
+	if tx.dialect == storeDialectPostgres {
+		if err := lockAuthMutationTablesContext(ctx, tx); err != nil {
+			return err
+		}
+	}
+	// --controllers-stopped is the operator's attestation; verify it. Every
+	// running controller renews scheduler/execution leases (30 s TTL) and a
+	// clean shutdown expires them, so any unexpired lease means a live replica.
+	now, err := preciseDatabaseTimeContext(ctx, tx, tx.dialect)
+	if err != nil {
+		return err
+	}
+	var liveLeases int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM scheduler_leases WHERE expires_at > ?`, now).Scan(&liveLeases); err != nil {
+		return err
+	}
+	if liveLeases > 0 {
+		return ErrEntraRecoveryControllersRunning
+	}
 	bound := contextAuthMutationTx{ctx: ctx, storeTransaction: tx}
 	changed, err := casSystemSettingsTx(bound, expected, next, event.CreatedAt)
 	if err != nil {

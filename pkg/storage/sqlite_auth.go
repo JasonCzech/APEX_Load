@@ -815,6 +815,9 @@ func (s *SQLiteStore) UpdateUserIdentitySeen(id string, displayName string, emai
 }
 
 func (s *SQLiteStore) UpdateLegacyUserIdentitySeen(ctx context.Context, generation int64, id, subject, displayName, email string, lastSeenAt, updatedAt time.Time) error {
+	if s.db.dialect == storeDialectPostgres {
+		return s.updateLegacyUserIdentitySeenPostgres(ctx, generation, id, subject, displayName, email, lastSeenAt, updatedAt)
+	}
 	_, err := s.withGovernedAuthMutation(ctx, &generation, func(tx authMutationTx) (bool, error) {
 		result, err := tx.Exec(`UPDATE users SET display_name = ?, email = ?, last_seen_at = ?, updated_at = ?
 			WHERE id = ? AND subject = ? AND identity_provider <> 'entra'`, displayName, email, lastSeenAt, updatedAt, id, subject)
@@ -828,6 +831,49 @@ func (s *SQLiteStore) UpdateLegacyUserIdentitySeen(ctx context.Context, generati
 		return count == 1, err
 	})
 	return err
+}
+
+// updateLegacyUserIdentitySeenPostgres is the request-admission profile/last-seen
+// write for legacy (non-Entra) providers. It must stay generation-fenced, but
+// it does not take the platform-wide auth table lock: that serialized every
+// signed-in legacy user's once-a-minute update against all other auth writes.
+// Instead it row-locks the user and takes a SHARE lock on the auth runtime row,
+// which conflicts only with a generation change. Lock order matches governed
+// writers (users before the runtime row), so it cannot deadlock with them; the
+// users UPDATE still waits for any governed writer holding the table lock.
+func (s *SQLiteStore) updateLegacyUserIdentitySeenPostgres(ctx context.Context, generation int64, id, subject, displayName, email string, lastSeenAt, updatedAt time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE users SET display_name = ?, email = ?, last_seen_at = ?, updated_at = ?
+		WHERE id = ? AND subject = ? AND identity_provider <> 'entra'`, displayName, email, lastSeenAt, updatedAt, id, subject)
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil {
+		return err
+	} else if count != 1 {
+		return ErrUserConcurrentChange
+	}
+	// A database that has never activated Entra may have no runtime row yet;
+	// that is generation 0 (the governed path would create the row).
+	var current int64
+	var security string
+	err = tx.QueryRowContext(ctx, `SELECT generation, security_config FROM entra_auth_runtime WHERE id = ? FOR SHARE`,
+		entraRuntimeID).Scan(&current, &security)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if generation != 0 {
+			return ErrEntraGenerationChanged
+		}
+	case err != nil:
+		return err
+	case current != generation || security != "":
+		return ErrEntraGenerationChanged
+	}
+	return tx.Commit()
 }
 
 func (s *SQLiteStore) SaveUserWithRoleBindings(user *User, bindings []*UserRoleBinding) error {

@@ -151,7 +151,7 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	if !s.allowOIDCLoginAttempt(w, r) {
+	if !s.allowOIDCLoginAttempt(w, r, settings) {
 		return
 	}
 	runtime, err := s.cachedOIDCRuntime(r.Context(), settings)
@@ -707,7 +707,7 @@ func oidcRuntimeConfigurationKey(settings AuthSettings) string {
 	return fmt.Sprintf("%x", sum[:])
 }
 
-func (s *Server) allowOIDCLoginAttempt(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) allowOIDCLoginAttempt(w http.ResponseWriter, r *http.Request, settings AuthSettings) bool {
 	if s == nil || s.cache == nil {
 		return true
 	}
@@ -721,7 +721,7 @@ func (s *Server) allowOIDCLoginAttempt(w http.ResponseWriter, r *http.Request) b
 		limit = parsed
 	}
 	peer := "unknown"
-	if ip := requestSourceIP(r); ip != nil {
+	if ip := loginRateLimitClientIP(r, settings); ip != nil {
 		peer = ip.String()
 	}
 	allowed, remaining, err := s.cache.AllowRateLimit(r.Context(), "oidc-login:"+peer, limit, time.Minute)
@@ -919,7 +919,16 @@ func authCookieSecure(settings AuthSettings) bool {
 	return parsed.Scheme == "https"
 }
 
+// maxReturnToLength bounds the post-login return path. Entra stores it in a
+// login-attempt row created by an unauthenticated request, so an unbounded
+// value let anonymous callers write ~1 MB rows; real dashboard routes
+// (path + query + hash) are far shorter.
+const maxReturnToLength = 2048
+
 func sanitizeReturnTo(raw string) string {
+	if len(raw) > maxReturnToLength {
+		return defaultOIDCReturnTo
+	}
 	for _, character := range raw {
 		if character < 0x20 || character == 0x7f || character == '\\' {
 			return defaultOIDCReturnTo
@@ -1070,14 +1079,22 @@ func anyToStringSlice(value any) []string {
 	}
 }
 
+// stringClaim renders a scalar claim as a string. A missing claim (nil) and
+// structured values (objects, arrays, booleans) render as "" so callers'
+// non-empty checks treat them as absent; fmt.Sprint(nil) would otherwise yield
+// the literal "<nil>", which was persisted as a user's email/UPN.
 func stringClaim(value any) string {
 	switch typed := value.(type) {
+	case nil:
+		return ""
 	case string:
 		return typed
 	case json.Number:
 		return typed.String()
-	default:
+	case float64, float32, int, int64, int32, uint, uint64, uint32:
 		return fmt.Sprint(typed)
+	default:
+		return ""
 	}
 }
 

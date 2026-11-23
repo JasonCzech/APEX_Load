@@ -1113,7 +1113,7 @@ function AppShell({
   );
   const scopedProjectContextValue = useMemo<ProjectContextValue>(
     () => ({
-      projects: domainProjects,
+      projects: projectsAuthorized ? domainProjects : NO_VISIBLE_PROJECTS,
       projectsLoading,
       projectsError,
       activeProject,
@@ -1130,6 +1130,7 @@ function AppShell({
 			deleteProject,
       domainProjects,
       projectsError,
+      projectsAuthorized,
       projectsLoading,
       refreshProjects,
 			removeProject,
@@ -4254,7 +4255,7 @@ function AppShell({
                   authorityRefreshPending={settingsAuthorityPending}
                   authorityKey={entraAccessKey}
                   onNavigate={handleNavigate}
-                  allProjects={projects}
+                  allProjects={visibleProjects}
                   domains={domains}
                   activeDomain={activeDomain}
                   applicationRepository={applicationRepository}

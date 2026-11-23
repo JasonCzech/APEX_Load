@@ -63,7 +63,7 @@ func TestEntraMappingWriteUsesCurrentActorToProjectResponse(t *testing.T) {
 		strings.NewReader(`{"add":[{"scope_type":"project","scope_id":"managed","role":"editor"}]}`))
 	request.SetPathValue("id", mapping.ID)
 	request.Header.Set("If-Match", `"1"`)
-	request.AddCookie(findResponseCookie(t, cookie.Result().Cookies(), entraSessionCookie))
+	request.AddCookie(findResponseCookie(t, cookie.Result().Cookies(), entraCookie(settings, entraSessionCookie)))
 	resolution, err := resolveRequestAuth(request, settings, store)
 	if err != nil || resolution.User == nil || !resolution.User.hasProjectRole("losing-access", RoleProjectAdmin) {
 		t.Fatalf("actor was not authorized for both projects at admission: %+v %v", resolution, err)

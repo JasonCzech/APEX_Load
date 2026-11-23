@@ -220,6 +220,52 @@ func trustedProxyRequestAllowed(r *http.Request, settings AuthSettings) bool {
 // TLS-terminating proxy this is the proxy's address — exactly what the allowlist
 // should match. X-Forwarded-For is intentionally NOT trusted here (it is client-
 // controlled and would defeat the gate).
+// ipInTrustedProxyCIDRs reports whether ip falls in auth.trusted_proxy_cidrs
+// (CIDRs or bare IPs).
+func ipInTrustedProxyCIDRs(ip net.IP, settings AuthSettings) bool {
+	if ip == nil {
+		return false
+	}
+	for _, raw := range settings.TrustedProxyCIDRs {
+		cidr := strings.TrimSpace(raw)
+		if cidr == "" {
+			continue
+		}
+		if _, network, err := net.ParseCIDR(cidr); err == nil && network.Contains(ip) {
+			return true
+		}
+		if bare := net.ParseIP(cidr); bare != nil && bare.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// loginRateLimitClientIP is the key for the per-client sign-in rate limit.
+// Behind an ingress every request's RemoteAddr is the proxy, which made the
+// limit one shared bucket for all users. When the immediate peer is a
+// configured trusted proxy (auth.trusted_proxy_cidrs), the client is the
+// right-most X-Forwarded-For hop that is not itself a trusted proxy; hops to
+// the left of it are client-controlled and ignored. Otherwise the peer is used,
+// so an untrusted client cannot pick its own bucket by forging the header.
+func loginRateLimitClientIP(r *http.Request, settings AuthSettings) net.IP {
+	peer := requestSourceIP(r)
+	if !ipInTrustedProxyCIDRs(peer, settings) {
+		return peer
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop := net.ParseIP(strings.TrimSpace(hops[i]))
+		if hop == nil {
+			break
+		}
+		if !ipInTrustedProxyCIDRs(hop, settings) {
+			return hop
+		}
+	}
+	return peer
+}
+
 func requestSourceIP(r *http.Request) net.IP {
 	host := strings.TrimSpace(r.RemoteAddr)
 	if host == "" {

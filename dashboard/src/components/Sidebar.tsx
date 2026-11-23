@@ -619,14 +619,27 @@ export default function Sidebar({
                 <p className="project-menu-empty">
                   {groupedProjects ? 'No projects available.' : `No projects in ${activeDomain?.name || 'this domain'}`}
                 </p>
-              ) : groupedProjects ? domains.map(domain => {
-                  const matches = projects.filter(project => (project.domain_id || 'default') === domain.id)
-                  if (matches.length === 0) return null
-                  return <div key={domain.id} role="group" aria-label={domain.name}>
-                    <p className="project-menu-empty" aria-hidden="true">{domain.name}</p>
-                    {matches.map(renderProjectOption)}
-                  </div>
-                }) : projects.map(renderProjectOption)}
+              ) : groupedProjects ? (() => {
+                  // Projects whose domain is not (yet) in the domain list — while
+                  // domains load, or when the domain list could not be refreshed —
+                  // are still listed, under a neutral heading, instead of vanishing.
+                  const knownDomainIDs = new Set(domains.map(domain => domain.id))
+                  const ungrouped = projects.filter(project => !knownDomainIDs.has(project.domain_id || 'default'))
+                  return <>
+                    {domains.map(domain => {
+                      const matches = projects.filter(project => (project.domain_id || 'default') === domain.id)
+                      if (matches.length === 0) return null
+                      return <div key={domain.id} role="group" aria-label={domain.name}>
+                        <p className="project-menu-empty" aria-hidden="true">{domain.name}</p>
+                        {matches.map(renderProjectOption)}
+                      </div>
+                    })}
+                    {ungrouped.length > 0 && <div key="__ungrouped" role="group" aria-label="Other projects">
+                      <p className="project-menu-empty" aria-hidden="true">Other projects</p>
+                      {ungrouped.map(renderProjectOption)}
+                    </div>}
+                  </>
+                })() : projects.map(renderProjectOption)}
             </div>
             {canCreateProjects && !isDevUserPreview && onCreateProject && (
               <button

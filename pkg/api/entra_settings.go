@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -232,6 +233,28 @@ func (s *Server) seedEntraSettings(ctx context.Context) error {
 	}
 	_, err = store.SeedEntraSettings(ctx, raw, string(encoded), mapping, audit)
 	return err
+}
+
+type entraProfileRepairStore interface {
+	RepairEntraProfilePlaceholders(context.Context) (int64, error)
+}
+
+// repairEntraProfilePlaceholders clears "<nil>" profile values an earlier
+// release stored for absent optional claims. Best-effort: a failure is logged
+// and never blocks startup, and sign-in self-heals the same columns.
+func (s *Server) repairEntraProfilePlaceholders(ctx context.Context) {
+	store, ok := s.store.(entraProfileRepairStore)
+	if !ok {
+		return
+	}
+	repaired, err := store.RepairEntraProfilePlaceholders(ctx)
+	if err != nil {
+		slog.Warn("failed to repair Entra user profile placeholders", "error", err)
+		return
+	}
+	if repaired > 0 {
+		slog.Info("repaired Entra user profile placeholders", "columns_cleared", repaired)
+	}
 }
 
 func validateEntraStartupSecrets(settings AuthSettings) error {
