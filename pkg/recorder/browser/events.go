@@ -272,10 +272,10 @@ type Session struct {
 	InitialSection  string             `json:"initial_section,omitempty"`
 	SectionTimeline []SectionSwitch    `json:"section_timeline,omitempty"`
 	Steps           []Step             `json:"steps"`
-	NavEvents     []NavEvent         `json:"nav_events,omitempty"`
-	NetworkEvents []time.Time        `json:"network_events,omitempty"`
-	WebSockets    []WebSocketSummary `json:"websockets,omitempty"`
-	Markers       []Marker           `json:"markers,omitempty"`
+	NavEvents       []NavEvent         `json:"nav_events,omitempty"`
+	NetworkEvents   []time.Time        `json:"network_events,omitempty"`
+	WebSockets      []WebSocketSummary `json:"websockets,omitempty"`
+	Markers         []Marker           `json:"markers,omitempty"`
 	// OpenTransactions tracks started-but-not-ended transaction names in
 	// start order (nesting allowed; ends must match an open name).
 	OpenTransactions []string `json:"open_transactions,omitempty"`
