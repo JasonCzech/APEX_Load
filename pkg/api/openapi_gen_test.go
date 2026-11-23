@@ -316,6 +316,27 @@ func TestDataPoolCursorPaginationIsDocumented(t *testing.T) {
 	}
 }
 
+func TestDatabaseExportOpenAPIContractIsCSV(t *testing.T) {
+	data, err := GenerateOpenAPIYAML("server.go")
+	if err != nil {
+		t.Fatalf("GenerateOpenAPIYAML: %v", err)
+	}
+	var spec struct {
+		Paths map[string]map[string]oasOperation `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatalf("decode generated OpenAPI: %v", err)
+	}
+	responses := spec.Paths["/api/v1/system/database/tables/{table}/export.csv"]["get"].Responses
+	success := responses["200"]
+	if len(success.Content) != 1 || success.Content["text/csv"].Schema.Type != "string" {
+		t.Errorf("database export 200 content = %#v, want text/csv only", success.Content)
+	}
+	if errorResponse := responses["403"].Content["application/json"]; errorResponse.Schema.Ref != "#/components/schemas/ErrorResponse" {
+		t.Errorf("database export 403 content = %#v, want JSON ErrorResponse", responses["403"].Content)
+	}
+}
+
 func TestDataPoolImportExportOpenAPIContractIsExact(t *testing.T) {
 	data, err := GenerateOpenAPIYAML("server.go")
 	if err != nil {

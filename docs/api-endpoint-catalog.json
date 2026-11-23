@@ -6727,6 +6727,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/system/database/tables/{table}/export.csv",
+      "operationId": "handleExportDatabaseTableCSV",
+      "summary": "Export Database Table CSV",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/system/database/tables/{table}/rows",
       "operationId": "handleListDatabaseTableRows",
       "summary": "List Database Table Rows",

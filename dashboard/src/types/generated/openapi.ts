@@ -76376,6 +76376,44 @@ export interface operations {
       };
     };
   };
+  "handleExportDatabaseTableCSV": {
+    parameters: {
+      "path": {
+        "table": string;
+      };
+      "query"?: {
+        "filter_column"?: string;
+        "filter_value"?: string;
+        "order"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "text/csv": string;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleExportK6": {
     parameters?: never;
     requestBody: {
@@ -249854,6 +249892,9 @@ export interface paths {
   };
   "/api/v1/system/database/tables": {
     "get": operations["handleListDatabaseTables"];
+  };
+  "/api/v1/system/database/tables/{table}/export.csv": {
+    "get": operations["handleExportDatabaseTableCSV"];
   };
   "/api/v1/system/database/tables/{table}/rows": {
     "get": operations["handleListDatabaseTableRows"];
