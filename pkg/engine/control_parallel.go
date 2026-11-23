@@ -26,6 +26,7 @@ type parallelBranchResult struct {
 	extracted                  map[string]int
 	err                        error
 	failed                     bool
+	nonCutoffFailure           bool
 	publicationRedactionFailed bool
 	// phases sums the branch's request phases for the parent's open
 	// authored transactions (a branch VUser has none of its own).
@@ -109,6 +110,20 @@ func (s *parallelResultSink) RecordTransaction(result *protocol.Result) error {
 	return s.RecordResult(result)
 }
 
+type parallelBranchDebugSink struct {
+	downstream   DebugEvidenceSink
+	emittedError atomic.Bool
+}
+
+func (p *parallelBranchDebugSink) RecordDebugActionEvent(event ReplayActionEvent) {
+	if !event.Success {
+		p.emittedError.Store(true)
+	}
+	if p.downstream != nil {
+		p.downstream.RecordDebugActionEvent(event)
+	}
+}
+
 func (vu *VUser) executeParallelBlock(ctx context.Context, action dsl.Action, phase string) bool {
 	started := time.Now()
 	// Branch VUsers carry no transaction state, so the block resolves its
@@ -116,7 +131,7 @@ func (vu *VUser) executeParallelBlock(ctx context.Context, action dsl.Action, ph
 	// that transaction's trace, and otherwise the branches share the block's.
 	ctx, endTransactionRoot := vu.correlationContext(ctx, &protocol.Action{Name: action.Name})
 	defer endTransactionRoot()
-	success, idleWindows := vu.runParallelBranchesTimed(ctx, action.Control, phase)
+	success, idleWindows, cutOffOnly := vu.runParallelBranchesWithOutcome(ctx, action.Control, phase)
 	// The block's sample leaves out the time its branches only queued for
 	// quota; the enclosing transactions and iteration do too, and so does an
 	// enclosing parallel block when this one runs in a branch.
@@ -145,7 +160,15 @@ func (vu *VUser) executeParallelBlock(ctx context.Context, action dsl.Action, ph
 	if !success {
 		result.ErrorMessage = "one or more parallel branches failed"
 	}
-	vu.recordResult(result, vu.Script.Config.ErrorHandling, vu.Script.Config.Log)
+	var debugMeta *debugActionMeta
+	if vu.debugSink != nil {
+		if cutOffOnly {
+			debugMeta = &debugActionMeta{SuppressDebugEvent: true}
+		} else {
+			debugMeta = vu.newDebugSequenceActionMeta(action, nil, "", false, 0, 0)
+		}
+	}
+	vu.recordResultWithDebugMeta(result, vu.Script.Config.ErrorHandling, vu.Script.Config.Log, debugMeta)
 	return success
 }
 
@@ -157,17 +180,22 @@ func (vu *VUser) runParallelBranches(ctx context.Context, control *dsl.ControlFl
 // runParallelBranchesTimed runs the branches and also returns the windows
 // when some branch queued for quota and none was busy.
 func (vu *VUser) runParallelBranchesTimed(ctx context.Context, control *dsl.ControlFlow, phase string) (bool, []timeInterval) {
+	success, idleWindows, _ := vu.runParallelBranchesWithOutcome(ctx, control, phase)
+	return success, idleWindows
+}
+
+func (vu *VUser) runParallelBranchesWithOutcome(ctx context.Context, control *dsl.ControlFlow, phase string) (bool, []timeInterval, bool) {
 	if vu == nil || vu.Script == nil || control == nil || len(control.Branches) < 2 {
-		return false, nil
+		return false, nil, false
 	}
 	if vu.runtimeCredentialRedactionError() != nil {
-		return false, nil
+		return false, nil, false
 	}
 	if !parallelActionsRuntimeSafe(control.Branches) {
-		return false, nil
+		return false, nil, false
 	}
 	if safety, ok := vu.Proto.(protocol.ParallelSafetyProvider); !ok || !safety.ParallelSafe() {
-		return false, nil
+		return false, nil, false
 	}
 	concurrency := control.Concurrency
 	if concurrency <= 0 {
@@ -191,7 +219,8 @@ func (vu *VUser) runParallelBranchesTimed(ctx context.Context, control *dsl.Cont
 			case semaphore <- struct{}{}:
 				defer func() { <-semaphore }()
 			case <-branchCtx.Done():
-				results[index] = parallelBranchResult{index: index, name: branch.Name, err: branchCtx.Err(), failed: true}
+				nonCutoff := ctx.Err() == nil || !vu.cutOffByStop(ctx.Err().Error())
+				results[index] = parallelBranchResult{index: index, name: branch.Name, err: branchCtx.Err(), failed: true, nonCutoffFailure: nonCutoff}
 				return
 			}
 			result := vu.runParallelBranch(branchCtx, index, branch, phase)
@@ -218,40 +247,52 @@ func (vu *VUser) runParallelBranchesTimed(ctx context.Context, control *dsl.Cont
 	for _, result := range results {
 		if result.publicationRedactionFailed {
 			vu.failRuntimeCredentialRedaction(fmt.Errorf("runtime credential redaction capacity exceeded"))
-			return false, idleWindows
+			return false, idleWindows, false
 		}
 	}
 	success := true
+	nonCutoffFailure := false
 	for _, result := range results {
 		if result.err != nil || result.failed {
 			success = false
+			if result.nonCutoffFailure || (result.err != nil && !vu.cutOffByStop(result.err.Error())) {
+				nonCutoffFailure = true
+			}
 		}
 		branchName := strings.TrimSpace(result.name)
 		for key := range result.extracted {
 			if value, ok := result.variables[key]; ok {
 				if err := vu.mergeExtractions(&protocol.Result{Extractions: map[string]string{"parallel." + branchName + "." + key: value}}); err != nil {
 					success = false
+					nonCutoffFailure = true
 				}
 			}
 		}
 	}
-	return success, idleWindows
+	cutOffOnly := !success && !nonCutoffFailure && vu.interruptedByStop()
+	return success, idleWindows, cutOffOnly
 }
 
 func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.ParallelBranch, phase string) (result parallelBranchResult) {
 	result = parallelBranchResult{index: index, name: strings.TrimSpace(branch.Name), started: time.Now()}
 	defer func() { result.completed = time.Now() }()
 	if err := vu.runtimeCredentialRedactionError(); err != nil {
-		result.err, result.failed = err, true
+		result.err, result.failed, result.nonCutoffFailure = err, true, true
 		return
 	}
 	instance, err := protocol.Get(vu.Script.Protocol)
 	if err != nil {
-		result.err, result.failed = err, true
+		result.err, result.failed, result.nonCutoffFailure = err, true, true
 		return
 	}
 	dispatchBranch := vu.asyncDispatchActive()
 	sink := &parallelResultSink{downstream: vu.ResultSink, dispatchBranch: dispatchBranch}
+	var branchDebugSink *parallelBranchDebugSink
+	var branchDebug DebugEvidenceSink
+	if vu.debugSink != nil {
+		branchDebugSink = &parallelBranchDebugSink{downstream: vu.debugSink}
+		branchDebug = branchDebugSink
+	}
 	variables := cloneStringMap(vu.Variables)
 	if variables == nil {
 		variables = make(map[string]string)
@@ -295,6 +336,11 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		ExecutionGoals:               vu.ExecutionGoals,
 		HardStopCtx:                  vu.HardStopCtx,
 		ActionBoundaryCtx:            vu.ActionBoundaryCtx,
+		debugSink:                    branchDebug,
+		debugSampled:                 vu.debugSampled,
+		debugHARCapture:              vu.debugHARCapture,
+		debugActionIndex:             vu.debugActionIndex,
+		logHandler:                   vu.logHandler,
 		extractedVariables:           make(map[string]int),
 		sourceTransactions:           make(map[string]*sourceTransactionRuntimeState),
 		asyncDispatchBranch:          dispatchBranch,
@@ -323,10 +369,13 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 	branchVU.ensureImportedCredentialInspection()
 	branchVU.bindRuntimeTextRedactor()
 	if err := branchVU.prepareNativeServices(); err != nil {
-		result.err, result.failed = err, true
+		result.err, result.failed, result.nonCutoffFailure = err, true, true
 		return
 	}
 	config := vuserProtoConfig(buildProtoConfigForRunModeWithSecretResolver(vu.Script, "load", branchVU.secretResolver()), vu.ID)
+	if branchVU.debugSampled {
+		config = injectDebugEvidenceProtoConfig(config, branchVU.debugHARCapture)
+	}
 	if vu.browserDocumentProofVersion != 0 {
 		config["browser_document_proof_version"] = vu.browserDocumentProofVersion
 	}
@@ -343,6 +392,9 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 	}
 	if err := callProtocolInit(ctx, instance, config, vu.RedactionConfig); err != nil {
 		result.err, result.failed = err, true
+		if !vu.cutOffByStop(err.Error()) {
+			result.nonCutoffFailure = true
+		}
 		return
 	}
 	defer func() {
@@ -350,13 +402,16 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		defer cancel()
 		if teardownErr := callProtocolTeardown(teardownCtx, instance, branchVU.resultPublicationRedactionConfig()); teardownErr != nil && result.err == nil {
 			result.err, result.failed = teardownErr, true
+			if !vu.cutOffByStop(teardownErr.Error()) {
+				result.nonCutoffFailure = true
+			}
 		}
 	}()
 	if source, ok := vu.Proto.(protocol.VerificationSnapshotter); ok {
 		if destination, ok := instance.(protocol.VerificationController); ok {
 			for _, check := range source.VerificationSnapshot() {
 				if err := destination.ConfigureVerification(check); err != nil {
-					result.err, result.failed = err, true
+					result.err, result.failed, result.nonCutoffFailure = err, true, true
 					return
 				}
 			}
@@ -383,10 +438,18 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 	_ = branchVU.refreshImportedCredentialRuntimeValues()
 	cfg := &vu.Script.Config
 	ignoreErrors := strings.EqualFold(strings.TrimSpace(phase), "teardown")
-	if !branchVU.runLifecycleActionsWithContexts(ctx, ctx, branch.Steps, phase, ignoreErrors, branchVU.makeLogger(cfg.Log), cfg.Log, cfg.ErrorHandling) {
+	if !branchVU.runNestedLifecycleActions(ctx, branch.Steps, phase, ignoreErrors, branchVU.makeLogger(cfg.Log), cfg.Log, cfg.ErrorHandling) {
 		result.failed = true
+		if !vu.interruptedByStop() {
+			result.nonCutoffFailure = true
+		}
 	}
-	result.failed = result.failed || sink.failed.Load()
+	if sink.failed.Load() {
+		result.failed = true
+		result.nonCutoffFailure = true
+	} else if result.failed && branchDebugSink != nil && branchDebugSink.emittedError.Load() {
+		result.nonCutoffFailure = true
+	}
 	result.variables = branchVU.Variables
 	result.extracted = branchVU.extractedVariables
 	result.quotaWaits = branchVU.llmQuotaWaitIntervals

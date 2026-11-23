@@ -80,6 +80,10 @@ type GroupConfig struct {
 	ResultSink          ResultSink
 	RedactionConfig     *RedactionConfig
 	SecretResolver      SecretResolver
+	DebugEvidence       *DebugEvidenceOptions `json:"-"`
+	IterationSink       IterationSink         `json:"-"`
+	LogHandler          slog.Handler          `json:"-"`
+	debugHARCapture     *protocol.ReplayHARCapture
 
 	// ThroughputCapTPS, when ThroughputCapEnabled, holds the group's passed
 	// transactions to this rate from the first iteration on. Goal-driven
@@ -529,6 +533,23 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 		}
 		cfg.Groups[i].ParameterAllocation = g.ParameterAllocation
 		cfg.Groups[i].dataProvider = dataProvider
+		if g.DebugEvidence != nil {
+			harOpts := g.DebugEvidence.HAROptions
+			if harOpts == (protocol.ReplayHAROptions{}) {
+				harOpts = DefaultDebugReplayHAROptions()
+			} else {
+				var harErr error
+				harOpts, harErr = harOpts.Normalize()
+				if harErr != nil {
+					return nil, fmt.Errorf("group[%d] %q: invalid debug HAR options: %w", i, cfg.Groups[i].Name, harErr)
+				}
+			}
+			capture, harErr := protocol.NewReplayHARCapture(harOpts)
+			if harErr != nil {
+				return nil, fmt.Errorf("group[%d] %q: init debug HAR capture: %w", i, cfg.Groups[i].Name, harErr)
+			}
+			cfg.Groups[i].debugHARCapture = capture
+		}
 	}
 	if persistentJavaConfigured && legacyJavaConfigured {
 		return nil, fmt.Errorf("persistent and legacy full_lifecycle java_vuser groups cannot share generator process slots")
@@ -2043,7 +2064,7 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 	}
 	vuProto, err := protocol.Get(group.Script.Protocol)
 	if err != nil {
-		slog.Error("failed to create lifecycle protocol", "group", group.Name, "phase", phase, "err", scrubSensitiveError(err, group.RedactionConfig))
+		groupLogger(group).Error("failed to create lifecycle protocol", "group", group.Name, "phase", phase, "err", scrubSensitiveError(err, group.RedactionConfig))
 		return groupLifecycleBlockOutcome{err: err}
 	}
 	bindProtocolRuntimeRedaction(vuProto, func() *RedactionConfig { return group.RedactionConfig })
@@ -2056,7 +2077,8 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 		actionCtx,
 		boundaryCtx,
 	)
-	initErr := callProtocolInit(initCtx, vuProto, protoConfig, group.RedactionConfig)
+	lifecycleConfig := withDebugEvidenceProtoConfig(protoConfig, group, 0)
+	initErr := callProtocolInit(initCtx, vuProto, lifecycleConfig, group.RedactionConfig)
 	progress := mge.metrics.registerMessagingProgressWithRedaction(vuProto, group.Name, mge.runtimeResources, func() *RedactionConfig { return group.RedactionConfig }, phase)
 	progress.publishBrowser(group.ResultSink, group.Region, func() *RedactionConfig { return group.RedactionConfig })
 	if err := initErr; err != nil {
@@ -2067,7 +2089,7 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			return groupLifecycleBlockOutcome{}
 		}
-		slog.Error("failed to init lifecycle protocol", "group", group.Name, "phase", phase, "err", err)
+		groupLogger(group).Error("failed to init lifecycle protocol", "group", group.Name, "phase", phase, "err", err)
 		return groupLifecycleBlockOutcome{err: err}
 	}
 	detachInitAdmission()
@@ -2119,6 +2141,12 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 		LiveTableClient:              group.LiveTableClient,
 		LiveTableClientID:            group.LiveTableClientID,
 		LiveTableBindings:            group.LiveTableBindings,
+		logHandler:                   group.LogHandler,
+	}
+	if group.DebugEvidence != nil {
+		vu.debugSink = group.DebugEvidence.Sink
+		vu.debugSampled = group.DebugEvidence.SampledVUsers > 0
+		vu.debugHARCapture = group.debugHARCapture
 	}
 	if phase != "teardown" {
 		vu.PauseControl = mge
@@ -2298,7 +2326,10 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 	}
 	if err != nil {
 		safeErr := scrubSensitiveError(err, group.RedactionConfig)
-		slog.Error("failed to create protocol", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
+		groupLogger(group).Error("failed to create protocol", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
+		if group.IterationSink != nil && vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
+			group.IterationSink.OnVUserInitFailed(prepared.runtimeID, safeErr)
+		}
 		mge.abortPreparedVUser(prepared)
 		return nil, safeErr
 	}
@@ -2315,10 +2346,14 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 	}
 	if err != nil {
 		safeErr := scrubSensitiveError(err, group.RedactionConfig)
-		slog.Error("failed to bind observer identity", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
+		groupLogger(group).Error("failed to bind observer identity", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
+		if group.IterationSink != nil && vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
+			group.IterationSink.OnVUserInitFailed(prepared.runtimeID, safeErr)
+		}
 		mge.abortPreparedVUser(prepared)
 		return nil, safeErr
 	}
+	vuserConfig = withDebugEvidenceProtoConfig(vuserConfig, group, identity.local)
 	bindProtocolRuntimeRedaction(vuProto, func() *RedactionConfig { return group.RedactionConfig })
 	initCtx, cancelProtocol, detachInitAdmission := newProtocolLifecycleContext(
 		shedCtx,
@@ -2336,7 +2371,10 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 		launchCancellation := (vuCtx.Err() != nil || (mge.launchCtx != nil && mge.launchCtx.Err() != nil)) &&
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 		if !launchCancellation {
-			slog.Error("failed to init protocol", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
+			groupLogger(group).Error("failed to init protocol", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
+			if group.IterationSink != nil {
+				group.IterationSink.OnVUserInitFailed(prepared.runtimeID, safeErr)
+			}
 		}
 		mge.abortPreparedVUser(prepared)
 		if launchCancellation {
@@ -2435,6 +2473,10 @@ func (mge *MultiGroupEngine) spawnPreparedVUser(prepared *preparedVUser) {
 		defer mge.finishPreparedVUser(prepared, redaction)
 
 		vu = mge.newPreparedVUser(prepared)
+		if vu.iterationSink != nil {
+			vu.iterationSink.OnVUserStarted(vu.ID)
+			defer vu.iterationSink.OnVUserFinished(vu.ID)
+		}
 		vu.Run(prepared.vuCtx)
 	}()
 }
@@ -2445,7 +2487,7 @@ func (mge *MultiGroupEngine) spawnPreparedVUser(prepared *preparedVUser) {
 //
 //go:noinline
 func (mge *MultiGroupEngine) newPreparedVUser(prepared *preparedVUser) *VUser {
-	return &VUser{
+	vu := &VUser{
 		correlation:                  groupVUserCorrelation(prepared.group),
 		browserInteractionVersion:    prepared.group.BrowserInteractionEvidenceVersion,
 		browserDocumentProofVersion:  prepared.group.BrowserDocumentProofVersion,
@@ -2484,7 +2526,15 @@ func (mge *MultiGroupEngine) newPreparedVUser(prepared *preparedVUser) *VUser {
 		LiveTableBindings:            prepared.group.LiveTableBindings,
 		SkipInit:                     groupLifecycleAtOnce(prepared.group),
 		SkipTeardown:                 groupLifecycleAtOnce(prepared.group),
+		iterationSink:                prepared.group.IterationSink,
+		logHandler:                   prepared.group.LogHandler,
 	}
+	if prepared.group.DebugEvidence != nil {
+		vu.debugSink = prepared.group.DebugEvidence.Sink
+		vu.debugSampled = prepared.identity.local < prepared.group.DebugEvidence.SampledVUsers
+		vu.debugHARCapture = prepared.group.debugHARCapture
+	}
+	return vu
 }
 
 func (mge *MultiGroupEngine) finishPreparedVUser(prepared *preparedVUser, redaction func() *RedactionConfig) {
@@ -2922,7 +2972,10 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 	vuProto, err := protocol.Get(group.Script.Protocol)
 	if err != nil {
 		safeErr := scrubSensitiveError(err, group.RedactionConfig)
-		slog.Error("failed to create protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", safeErr)
+		groupLogger(group).Error("failed to create protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", safeErr)
+		if group.IterationSink != nil && vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
+			group.IterationSink.OnVUserInitFailed(runtimeVUserID, safeErr)
+		}
 		cancelVUser()
 		mge.mu.Lock()
 		mge.unregisterVUserLocked(identity.handle)
@@ -2943,7 +2996,8 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 		runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return group.RedactionConfig })
 		cancelProtocol()
 	}
-	err = callProtocolInit(initCtx, vuProto, vuserProtoConfig(protoConfig, runtimeVUserID), group.RedactionConfig)
+	openConfig := withDebugEvidenceProtoConfig(vuserProtoConfig(protoConfig, runtimeVUserID), group, identity.local)
+	err = callProtocolInit(initCtx, vuProto, openConfig, group.RedactionConfig)
 	progress = mge.metrics.registerMessagingProgressWithRedaction(vuProto, group.Name, mge.runtimeResources, func() *RedactionConfig { return group.RedactionConfig })
 	progress.publishBrowser(group.ResultSink, group.Region, func() *RedactionConfig { return group.RedactionConfig })
 	detachInitAdmission()
@@ -2952,7 +3006,10 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 		launchCancellation := (vuCtx.Err() != nil || (mge.launchCtx != nil && mge.launchCtx.Err() != nil)) &&
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 		if !launchCancellation {
-			slog.Error("failed to init protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", safeErr)
+			groupLogger(group).Error("failed to init protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", safeErr)
+			if group.IterationSink != nil {
+				group.IterationSink.OnVUserInitFailed(runtimeVUserID, safeErr)
+			}
 		}
 		cancelVUser()
 		cleanupProtocol()
@@ -3058,6 +3115,17 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 			LiveTableBindings:            group.LiveTableBindings,
 			SkipInit:                     groupLifecycleAtOnce(group),
 			SkipTeardown:                 groupLifecycleAtOnce(group),
+			iterationSink:                group.IterationSink,
+			logHandler:                   group.LogHandler,
+		}
+		if group.DebugEvidence != nil {
+			vu.debugSink = group.DebugEvidence.Sink
+			vu.debugSampled = identity.local < group.DebugEvidence.SampledVUsers
+			vu.debugHARCapture = group.debugHARCapture
+		}
+		if vu.iterationSink != nil {
+			vu.iterationSink.OnVUserStarted(vu.ID)
+			defer vu.iterationSink.OnVUserFinished(vu.ID)
 		}
 		vu.Run(vuCtx)
 	}()
