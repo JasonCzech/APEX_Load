@@ -211,6 +211,10 @@ describe('Help catalogue and content contracts', () => {
     }
   })
   it('keeps task links synchronized with the current Settings, Access and Shared assets owners', async () => {
+    // A database browser link opens a table, which must exist in the data model.
+    const dataModel = await loadHelpSource(helpArticles.find(a => a.id === 'data-model')!)
+    const tables = new Set(Array.from(dataModel.matchAll(/^\| `([a-z0-9_]+)` \|/gm), match => match[1]))
+    expect(tables.has('tests')).toBe(true)
     const paths = new Set<string>()
     for (const article of helpArticles.filter(a => a.path.includes('/HELP_') || ['docs/APPLICATION_USER_GUIDE.md', 'docs/ADMIN_USER_GUIDE.md', 'docs/API_USER_GUIDE.md'].includes(a.path))) {
       if (paths.has(article.path)) continue
@@ -219,6 +223,8 @@ describe('Help catalogue and content contracts', () => {
       for (const match of source.matchAll(/\]\(#\/(settings|access|repository)\?setting=([^&)]+)[^)]*\)/g)) {
         expect(settingsDestination(match[2]), match[0]).toBeDefined()
         expect(settingsOwner(match[2]), match[0]).toBe(match[1])
+        const table = new URLSearchParams(match[0].slice(match[0].indexOf('?') + 1, -1)).get('resourceId')
+        if (match[2] === 'database' && table) expect(tables.has(table), match[0]).toBe(true)
       }
       // What scripts share links to its Shared assets section.
       for (const match of source.matchAll(/\]\(#\/shared-assets(?:\?section=([^&)]+))?[^)]*\)/g)) {

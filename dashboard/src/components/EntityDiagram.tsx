@@ -7,20 +7,30 @@ const DEFAULT_WIDTH = 880
 // Below this the text would shrink past legibility, so the figure scrolls.
 const MIN_DRAWN_WIDTH = 300
 
-/** Draws a parsed Mermaid erDiagram with the dashboard theme. */
-export default function EntityDiagram({ spec, label }: { spec: EntityDiagramSpec; label?: string }) {
+/**
+ * Draws a parsed Mermaid erDiagram with the dashboard theme. With nameHref, a
+ * table's name links to the address it returns for that table.
+ */
+export default function EntityDiagram({ spec, label, nameHref }: {
+  spec: EntityDiagramSpec
+  label?: string
+  nameHref?: (name: string) => string | undefined
+}) {
   const ref = useRef<HTMLElement>(null)
   const [width, setWidth] = useState(DEFAULT_WIDTH)
   const [hovered, setHovered] = useState<string | null>(null)
+  // A focused table link keeps its highlight while the pointer passes over
+  // other tables; the pointer's table wins while it is there.
+  const [focused, setFocused] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   useEffect(() => {
     setHovered(null)
     setSelected(null)
+    setFocused(null)
   }, [spec])
   const entityNames = useMemo(() => new Set(spec.entities.map(entity => entity.name)), [spec.entities])
   const validHovered = hovered && entityNames.has(hovered) ? hovered : null
   const validSelected = spec.relationships.length > 0 && selected && entityNames.has(selected) ? selected : null
-  const active = validHovered ?? validSelected
   const markerID = `entity-diagram-arrow-${useId().replace(/[^\w-]/g, '')}`
 
   useEffect(() => {
@@ -46,13 +56,33 @@ export default function EntityDiagram({ spec, label }: { spec: EntityDiagramSpec
   const minWidth = Math.min(layout.width, MIN_DRAWN_WIDTH)
   // Like Markdown tables, the figure is a focusable region only while it scrolls.
   const scrollable = width < minWidth
+  const hrefs = useMemo(() => {
+    const byName = new Map<string, string>()
+    if (!nameHref) return byName
+    for (const entity of spec.entities) {
+      const href = nameHref(entity.name)
+      if (href) byName.set(entity.name, href)
+    }
+    return byName
+  }, [nameHref, spec])
+  const validFocused = focused && hrefs.has(focused) ? focused : null
+  useEffect(() => {
+    if (focused && !hrefs.has(focused)) setFocused(null)
+  }, [focused, hrefs])
+  const active = validHovered ?? validFocused ?? validSelected
+  // A linked diagram is a group, so assistive technology reaches its links;
+  // everything else in it is hidden there, leaving the summary and the links.
+  const linked = hrefs.size > 0
 
   return (
     <figure ref={ref} className="entity-diagram" {...(scrollable ? { tabIndex: 0, role: 'region', 'aria-label': summary } : {})}>
       <figcaption className="sr-only">{summary}</figcaption>
       <svg
-        role="img"
-        aria-label={summary}
+        // An image hides its content from assistive technology, links included;
+        // a diagram with links is a labelled group instead.
+        role={linked ? 'group' : 'img'}
+        // A scrolling figure already carries the label as its region's name.
+        aria-label={linked && scrollable ? undefined : summary}
         viewBox={`0 0 ${layout.width} ${layout.height}`}
         style={{ maxWidth: layout.width, minWidth }}
         className={active ? 'has-active' : undefined}
@@ -65,7 +95,7 @@ export default function EntityDiagram({ spec, label }: { spec: EntityDiagramSpec
             </marker>
           ))}
         </defs>
-        <g className="entity-diagram-edges">
+        <g className="entity-diagram-edges" aria-hidden={linked || undefined}>
           {layout.edges.map(({ relationship, path }, index) => {
             const highlighted = touches(relationship.parent, relationship.child)
             return (
@@ -92,12 +122,19 @@ export default function EntityDiagram({ spec, label }: { spec: EntityDiagramSpec
             {!entity.stub && (height > DIAGRAM.headerHeight
               ? <path className="entity-diagram-header" d={`M0,5 a5,5 0 0 1 5,-5 h${boxWidth - 10} a5,5 0 0 1 5,5 v${DIAGRAM.headerHeight - 5} h${-boxWidth} z`} />
               : <rect className="entity-diagram-header" width={boxWidth} height={height} rx="5" />)}
-            <text className="entity-diagram-name" x={boxWidth / 2} y={entity.stub ? DIAGRAM.stubHeight / 2 + 4 : 17} textAnchor="middle">{entity.name}</text>
+            {(() => {
+              const name = <text className="entity-diagram-name" x={boxWidth / 2} y={entity.stub ? DIAGRAM.stubHeight / 2 + 4 : 17} textAnchor="middle">{entity.name}</text>
+              const href = hrefs.get(entity.name)
+              return href
+                ? <a className="entity-diagram-link" href={href} aria-label={`Open ${entity.name} in the database browser`}
+                  onFocus={() => setFocused(entity.name)} onBlur={() => setFocused(current => current === entity.name ? null : current)}>{name}</a>
+                : <g aria-hidden={linked || undefined}>{name}</g>
+            })()}
             {entity.attributes.map((attribute, index) => {
               const rowY = DIAGRAM.headerHeight + index * DIAGRAM.rowHeight + 13
               const target = references.get(`${entity.name}.${attribute.name}`)
               return (
-                <g key={attribute.name}>
+                <g key={attribute.name} aria-hidden={linked || undefined}>
                   <text className="entity-diagram-column" x={DIAGRAM.paddingX} y={rowY}>
                     {attribute.name}
                     <title>{`${attribute.name} (${attribute.type})${target ? ` → ${target}` : ''}`}</title>
@@ -109,7 +146,7 @@ export default function EntityDiagram({ spec, label }: { spec: EntityDiagramSpec
               )
             })}
             {entity.hiddenColumns !== undefined && (
-              <text className="entity-diagram-note" x={DIAGRAM.paddingX} y={DIAGRAM.headerHeight + entity.attributes.length * DIAGRAM.rowHeight + 13}>
+              <text aria-hidden={linked || undefined} className="entity-diagram-note" x={DIAGRAM.paddingX} y={DIAGRAM.headerHeight + entity.attributes.length * DIAGRAM.rowHeight + 13}>
                 {`+${entity.hiddenColumns} more ${entity.hiddenColumns === 1 ? 'column' : 'columns'}`}
               </text>
             )}

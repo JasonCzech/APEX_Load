@@ -16,7 +16,13 @@ function erDiagramFor(code: string): EntityDiagramSpec | null {
 }
 
 /** Draws a Mermaid erDiagram natively, or renders `fallback` (its source) when it does not parse. */
-export default function MermaidErDiagram({ code, label, fallback }: { code: string; label?: string; fallback: ReactNode }) {
+export default function MermaidErDiagram({ code, label, fallback, nameHref }: {
+  code: string
+  label?: string
+  fallback: ReactNode
+  /** Links a table's name when it returns an address for it. */
+  nameHref?: (name: string) => string | undefined
+}) {
   const diagram = erDiagramFor(code)
-  return diagram ? <EntityDiagram spec={diagram} label={label} /> : <>{fallback}</>
+  return diagram ? <EntityDiagram spec={diagram} label={label} nameHref={nameHref} /> : <>{fallback}</>
 }
