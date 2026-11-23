@@ -35,6 +35,7 @@ const editorSuspenseMock = vi.hoisted(() => ({
 vi.mock('./ScriptEditor', () => ({
   default: (props: {
     returnTarget?: { label?: string; onReturn?: () => void }
+    onReturnToScenario?: () => void
     onClose?: () => void
     onSave?: (saved: {
       id: string
@@ -50,7 +51,8 @@ vi.mock('./ScriptEditor', () => ({
       <div data-testid="mock-script-editor" data-return-label={props.returnTarget?.label || ''}>
         <div data-testid="script-editor" data-return-label={props.returnTarget?.label || ''}>mock-script-editor</div>
         <button type="button" onClick={() => props.returnTarget?.onReturn?.()}>mock-return-to-source</button>
-        <button type="button" onClick={() => props.onClose?.()}>mock-close-editor</button>
+        {props.onReturnToScenario && <button type="button" onClick={() => props.onReturnToScenario?.()}>mock-return-to-scenario</button>}
+        {props.onClose && <button type="button" onClick={() => props.onClose?.()}>mock-close-editor</button>}
         {props.returnTarget && (
           <button
             type="button"
@@ -1246,5 +1248,87 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
     expect(container.querySelector('[data-testid="bruno-import"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="bruno-initial-files"]')?.textContent).toBe('ambiguous.yml')
     expect(container.querySelector('[data-testid="script-editor"]')?.getAttribute('data-return-label')).toBe('Back to Bruno import')
+  })
+
+  it('wires Close to draft source when a create-options detour exists and omits redundant Close on direct scenario review', async () => {
+    const onOpenLibrary = vi.fn()
+    const onReturnToScenario = vi.fn()
+    const onReturnToDraftSource = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={<div>Loading editor</div>}>
+          <ScriptsAuthoringSurface
+            subView="edit"
+            importLauncher={null}
+            draftScript={null}
+            draftInitiallyDirty={false}
+            draftEditorFocus={null}
+            draftReturnTarget={null}
+            authoringNotice={null}
+            editingId="script-1"
+            editingScript={{ id: 'script-1', name: 'Checkout', version: '1.0.0', protocol: 'http', config: {}, actions: [] } as unknown as Parameters<typeof ScriptsAuthoringSurface>[0]['editingScript']}
+            projectId="project-1"
+            activeProject={null}
+            onSaved={vi.fn()}
+            onOpenLibrary={onOpenLibrary}
+            onOpenCreateOptions={vi.fn()}
+            onReturnToScenario={onReturnToScenario}
+            onImported={vi.fn()}
+            onEditDraft={vi.fn()}
+            onReturnToDraftSource={onReturnToDraftSource}
+          />
+        </Suspense>,
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const returnScenarioBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'mock-return-to-scenario')
+    const missingCloseBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'mock-close-editor')
+    expect(returnScenarioBtn).toBeTruthy()
+    expect(missingCloseBtn).toBeUndefined()
+    await act(async () => { returnScenarioBtn?.click() })
+    expect(onReturnToScenario).toHaveBeenCalledTimes(1)
+    expect(onOpenLibrary).not.toHaveBeenCalled()
+
+    // Inside Create prerequisite script -> protocol editor, draftReturnTarget is Script builder: Close returns to ScriptCreateOptions.
+    await act(async () => {
+      root.render(
+        <Suspense fallback={<div>Loading editor</div>}>
+          <ScriptsAuthoringSurface
+            subView="create"
+            importLauncher={null}
+            draftScript={{ name: 'Draft API', version: '1.0.0', protocol: 'http', config: { base_url: 'https://api.example.test' }, actions: [] }}
+            draftInitiallyDirty={false}
+            draftEditorFocus={null}
+            draftReturnTarget={{ subView: 'create-options', label: 'Back to Script builder', description: 'Pick another template or editor.' }}
+            authoringNotice={null}
+            editingId={null}
+            editingScript={null}
+            projectId="project-1"
+            activeProject={null}
+            onSaved={vi.fn()}
+            onOpenLibrary={onOpenLibrary}
+            onOpenCreateOptions={vi.fn()}
+            onReturnToScenario={onReturnToScenario}
+            onImported={vi.fn()}
+            onEditDraft={vi.fn()}
+            onReturnToDraftSource={onReturnToDraftSource}
+          />
+        </Suspense>,
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const closeCreateBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'mock-close-editor')
+    const returnFromCreateBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'mock-return-to-scenario')
+    expect(closeCreateBtn).toBeTruthy()
+    expect(returnFromCreateBtn).toBeTruthy()
+    await act(async () => { closeCreateBtn?.click() })
+    await act(async () => { returnFromCreateBtn?.click() })
+    expect(onReturnToDraftSource).toHaveBeenCalledTimes(1)
+    expect(onReturnToScenario).toHaveBeenCalledTimes(2)
   })
 })

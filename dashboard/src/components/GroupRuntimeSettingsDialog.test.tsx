@@ -1233,4 +1233,43 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(imported.querySelectorAll('table').length).toBe(12)
     expect(imported.textContent).toContain('preview of the imported source is truncated')
   })
+
+  it('closes on backdrop click via a single DialogLayer portal without leaving orphaned backdrop portals', async () => {
+    const onClose = vi.fn()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) {
+        return jsonResponse({
+          test_id: 'run-backdrop',
+          group: 'Buyers',
+          group_index: 0,
+          script_id: 'script-http',
+          protocol: 'http',
+          status: 'QUEUED',
+          editable: true,
+          revision: 'sha256:backdrop',
+          editable_fields: [],
+          effective_settings: {},
+        })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      root.render(
+        <GroupRuntimeSettingsDialog testId="run-backdrop" groupName="Buyers" onClose={onClose} onSaved={() => {}} />,
+      )
+    })
+    await flush()
+
+    const overlays = document.body.querySelectorAll('.group-run-settings-overlay')
+    expect(overlays.length).toBe(1)
+    const overlay = overlays[0] as HTMLElement
+    await act(async () => {
+      overlay.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+      overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })

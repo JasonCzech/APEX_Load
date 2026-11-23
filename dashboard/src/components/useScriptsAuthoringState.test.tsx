@@ -67,6 +67,8 @@ function AuthoringStateHarness({ api, initialMode, initialImport, initialEditId,
       <button data-testid="save-script" onClick={() => model.handleSavedScript({ id: 'saved-script-1', name: 'Saved Draft', protocol: 'http', version: '1.0.0', created_at: '2026-05-17T00:00:00Z' })}>save-script</button>
       <button data-testid="save-script-with-notice" onClick={() => model.handleSavedScript({ id: 'saved-script-3', name: 'Saved Notice Draft', protocol: 'http', version: '1.0.0', created_at: '2026-05-17T00:00:00Z' }, 'Saved 2 scripts. Reviewing the first saved script.')}>save-script-with-notice</button>
       <button data-testid="save-script-retained-summary" onClick={() => model.handleSavedScript({ id: 'saved-retained', name: 'Saved summary', protocol: 'http', version: '1', created_at: '' }, null, { name: 'Retained late draft', version: '1', protocol: 'http', config: { base_url: '' }, actions: [] }, { retainedJsonText: '{"name":"Incomplete late draft",', retainedCreatedSecretNames: ['CREATED_BEFORE_ACK'] })}>save-script-retained-summary</button>
+      <button data-testid="save-script-rebound-review" onClick={() => model.handleSavedScript(savedAuthoringFixture({ name: 'Rebound Script' }, 'saved-rebound'), 'Rebound secrets', { name: 'Rebound Draft', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [] }, { laterEdits: true, retainedCreatedSecretNames: ['CREATED_SECRET'] }, undefined, undefined, true)}>save-script-rebound-review</button>
+      <button data-testid="save-script-rebound-reconciled" onClick={() => model.handleSavedScript(savedAuthoringFixture({ name: 'Rebound Script' }, 'saved-rebound'), 'Rebound secrets', { name: 'Rebound Draft', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [] }, { retainedCreatedSecretNames: ['CREATED_SECRET'] }, undefined, undefined, false)}>save-script-rebound-reconciled</button>
       <button data-testid="save-script-with-payload" onClick={() => model.handleSavedScript(savedAuthoringFixture({ name: 'Persisted Checkout' }, 'saved-script-2'))}>save-script-with-payload</button>
       <button data-testid="save-current-script-in-place" onClick={() => model.handleSavedScript(savedAuthoringFixture({ name: 'Script One Updated' }, 'script-1'))}>save-current-script-in-place</button>
       <button data-testid="reopen-current-script-in-place" onClick={() => model.handleSavedScript({ id: 'script-1', name: 'Script One Reopened', protocol: 'http', version: '1.0.0', created_at: '2026-05-17T00:00:00Z' })}>reopen-current-script-in-place</button>
@@ -706,6 +708,27 @@ describe('useScriptsAuthoringState', () => {
     await click('return-draft-source')
     expect(readTestId('subview')).toBe('bruno-import')
     expect(readTestId('import-launcher')).toBe('bruno')
+  })
+
+  it('preserves explicit retainedNeedsReview and retainedCreatedSecretNames on handleSavedScript rebind updates', async () => {
+    const api = {
+      getScript: vi.fn().mockResolvedValue({ script: { id: 'saved-rebound', name: 'Rebound Script', protocol: 'http' } }),
+    }
+    await act(async () => {
+      root.render(<AuthoringStateHarness api={api} />)
+    })
+
+    await click('save-script-rebound-review')
+    expect(readTestId('subview')).toBe('edit')
+    expect(readTestId('editing-id')).toBe('saved-rebound')
+    expect(readTestId('retained-name')).toBe('Rebound Draft')
+    expect(readTestId('retained-created')).toBe('CREATED_SECRET')
+    expect(readTestId('retained-review')).toBe('true')
+
+    await click('save-script-rebound-reconciled')
+    expect(readTestId('retained-name')).toBe('Rebound Draft')
+    expect(readTestId('retained-created')).toBe('CREATED_SECRET')
+    expect(readTestId('retained-review')).toBe('false')
   })
 
   async function click(testId: string) {

@@ -144,7 +144,7 @@ interface ScriptsAuthoringStateModel {
   ) => Promise<void>
   setEditingWorkspace: (workspace: 'author' | 'debug') => void
   setEditingTab: (tab: string | null) => void
-  handleSavedScript: (script: StoredScript, notice?: string | null, retainedDraft?: ScriptDefinition, retainedState?: ScriptSaveOptions, returnTarget?: AuthoringReturnTarget | null, workspace?: 'debug') => void
+  handleSavedScript: (script: StoredScript, notice?: string | null, retainedDraft?: ScriptDefinition, retainedState?: ScriptSaveOptions, returnTarget?: AuthoringReturnTarget | null, workspace?: 'debug', retainedNeedsReview?: boolean) => void
   handleDraftEdit: (script: ScriptDefinition, focus?: DraftEditorFocus, returnTarget?: AuthoringReturnTarget | null, options?: { initiallyDirty?: boolean }) => void
   returnToDraftSource: () => void
   startDraft: (factory: () => ScriptDefinition) => void
@@ -533,7 +533,7 @@ export function useScriptsAuthoringState({
     }, 0)
   }, [handleEdit])
 
-  const handleSavedScript = useCallback((savedScript: StoredScript, notice?: string | null, retainedDraft?: ScriptDefinition, retainedState?: ScriptSaveOptions, returnTarget?: AuthoringReturnTarget | null, workspace?: 'debug') => {
+  const handleSavedScript = useCallback((savedScript: StoredScript, notice?: string | null, retainedDraft?: ScriptDefinition, retainedState?: ScriptSaveOptions, returnTarget?: AuthoringReturnTarget | null, workspace?: 'debug', retainedNeedsReview = false) => {
     // The saved script's editor closes where its draft would have; a reopen by
     // id (no projection in the response) keeps that too.
     const reopenReturnTarget = () => returnTarget !== undefined ? returnTarget : savedScriptReturnTarget(authoringStateRef.current, savedScript.id)
@@ -551,7 +551,7 @@ export function useScriptsAuthoringState({
       subView: 'edit',
       editingId: savedScript.id,
       editingAuthoring: authoring,
-      ...retainedEditFields(retainedDraft, retainedState, false),
+      ...retainedEditFields(retainedDraft, retainedState, Boolean(retainedDraft) && retainedNeedsReview),
       editingScript: authoring.projection.script,
       editingActivity: savedScript.activity,
       ...editTargetLocation(previous, savedScript.id, workspace, workspace !== undefined ? null : undefined),

@@ -338,7 +338,7 @@
 
 .scenario-wizard-stepper {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 14px;
 }
@@ -1621,7 +1621,8 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
   gap: 8px;
   box-sizing: border-box;
   min-height: 56px;
-  padding: 8px 0;
+  padding-block: 8px;
+  padding-inline: 0 76px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-primary);
   box-shadow: 0 28px 0 var(--bg-primary);
@@ -2519,7 +2520,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
   .scenario-composition-layout .scenario-builder-preview { position: static; max-height: none; overflow: visible; }
 }
 @media (max-width: 600px) {
-  .scenario-builder-actions { position: static; justify-content: flex-start; }
+  .scenario-builder-actions { position: static; justify-content: flex-start; padding-inline-end: 0; }
   .scenario-builder-actions > button { flex: 1 1 130px; white-space: normal; }
   .scenario-source-grid, .scenario-shape-catalog-grid { grid-template-columns: minmax(0, 1fr); }
 }

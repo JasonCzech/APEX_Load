@@ -131,11 +131,15 @@ const navigationGuardMock = vi.hoisted(() => {
   }
 })
 
-vi.mock('./hooks/NavigationGuardProvider', () => ({
-  useNavigationGuard: () => undefined,
-  useUnsavedWorkGuard: () => undefined,
-  useNavigationGuardRunner: () => navigationGuardMock.runner,
-}))
+vi.mock('./hooks/NavigationGuardProvider', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./hooks/NavigationGuardProvider')>()
+  return {
+    ...actual,
+    useNavigationGuard: () => undefined,
+    useUnsavedWorkGuard: () => undefined,
+    useNavigationGuardRunner: () => navigationGuardMock.runner,
+  }
+})
 
 vi.mock('./hooks/NavigationGuardRoot', () => ({
   NavigationGuardProvider: ({ children }: { children: ReactNode }) => children,
@@ -188,6 +192,7 @@ const projectLegacyReleaseID = 'legacy-imported-0123456789ab'
 let domainCatalogFails = false
 let adminSettingsAccessEnabled = false
 let scriptAuthoringAccessEnabled = false
+let scenarioAuthoringAccessEnabled = false
 
 const scopeDomains = [
   { id: 'domain-a', name: 'Domain A', created_at: '', updated_at: '' },
@@ -246,16 +251,31 @@ function payloadForUrl(url: string): unknown {
       script: { name: 'Script B', protocol: 'http', actions: [] },
     }
   }
+  if (scopeFixturesEnabled && scenarioAuthoringAccessEnabled && url.includes('/scripts')) {
+    return {
+      scripts: [{
+        id: 'script-b',
+        name: 'Script B',
+        protocol: 'http',
+        version: '1',
+        project_id: 'project-b',
+        created_at: '',
+      }],
+      count: 1,
+    }
+  }
   if (scopeFixturesEnabled && url.includes('/scenarios/scenario-b')) {
     return {
       id: 'scenario-b',
       name: 'Scenario B',
       project_id: 'project-b',
       duration: '1m',
-      scripts: [],
+      scripts: scenarioAuthoringAccessEnabled
+        ? [{ name: 'group-1', script_id: 'script-b', weight: 100 }]
+        : [],
       created_at: '',
       updated_at: '',
-      script_count: 0,
+      script_count: scenarioAuthoringAccessEnabled ? 1 : 0,
     }
   }
   if (scopeFixturesEnabled && url.includes('/tests/run-legacy')) {
@@ -356,6 +376,19 @@ function payloadForUrl(url: string): unknown {
   if (adminSettingsAccessEnabled && url.includes('/system/settings')) return DEFAULT_SETTINGS
   if (url.includes('/desktop/status')) return { desktop_mode: false }
   if (url.includes('/auth/effective-access')) {
+    if (scenarioAuthoringAccessEnabled) {
+      return {
+        resources: [
+          {
+            resource: 'project',
+            operations: [
+              { id: 'manage_tests', allowed: true },
+              { id: 'manage_scripts', allowed: true },
+            ],
+          },
+        ],
+      }
+    }
     if (scriptAuthoringAccessEnabled) {
       return {
         resources: [
@@ -385,7 +418,24 @@ function payloadForUrl(url: string): unknown {
   if (url.includes('/projects') && url.includes('/releases')) return { releases: [], count: 0 }
   if (url.includes('/projects')) return { projects: [], count: 0 }
   if (url.includes('/applications')) return { applications: [], count: 0 }
-  if (url.includes('/scenarios')) return { scenarios: [], count: 0 }
+  if (url.includes('/scenarios')) {
+    if (scenarioAuthoringAccessEnabled && url.includes('project_id=project-b')) {
+      return {
+        scenarios: [{
+          id: 'scenario-b',
+          name: 'Scenario B',
+          project_id: 'project-b',
+          duration: '1m',
+          scripts: [{ name: 'group-1', script_id: 'script-b', weight: 100 }],
+          created_at: '',
+          updated_at: '',
+          script_count: 1,
+        }],
+        count: 1,
+      }
+    }
+    return { scenarios: [], count: 0 }
+  }
   if (url.includes('/tests')) return { tests: [], count: 0 }
   return {}
 }
@@ -443,6 +493,7 @@ describe('AppShell hook-order stability across navigation', () => {
     domainCatalogFails = false
     adminSettingsAccessEnabled = false
     scriptAuthoringAccessEnabled = false
+    scenarioAuthoringAccessEnabled = false
     window.localStorage.clear()
     delete (window as DesktopWindow).go
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
@@ -464,8 +515,20 @@ describe('AppShell hook-order stability across navigation', () => {
         clearTimeout(handle as unknown as ReturnType<typeof setTimeout>)
     }
 
-    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown, init?: { method?: string; body?: unknown }) => {
       const url = typeof input === 'string' ? input : String((input as { url?: string })?.url ?? input)
+      if (init?.method === 'POST' && url.includes('/scenario-drafts')) {
+        const body = typeof init.body === 'string' ? JSON.parse(init.body) as { name?: string; document?: unknown } : {}
+        return jsonResponse({
+          id: 'draft-a',
+          project_id: 'project-a',
+          name: body.name || 'Unscoped Builder Draft',
+          revision: 1,
+          created_at: '',
+          updated_at: '',
+          document: body.document,
+        })
+      }
       if (domainCatalogFails && url.includes('/domains')) {
         return {
           ...jsonResponse({ error: 'domain catalog unavailable' }),
@@ -508,6 +571,7 @@ describe('AppShell hook-order stability across navigation', () => {
     domainCatalogFails = false
     adminSettingsAccessEnabled = false
     scriptAuthoringAccessEnabled = false
+    scenarioAuthoringAccessEnabled = false
   })
 
   it('does not change hook order navigating between top-level pages via the left nav', async () => {
@@ -1417,6 +1481,264 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(container.querySelector('.recording-studio')).toBe(studioEl)
     expect(container.querySelector('[data-testid="mock-browser-recorder-panel"]')).toBeNull()
     expect(container.querySelector('.rec-stage-heading')?.textContent).toBe('Set up browser recording')
+    expect(hookOrderErrors).toEqual([])
+  })
+
+  it('pushes a new history entry when exiting the scenario builder after no-op or step route sync emits', async () => {
+    scopeFixturesEnabled = true
+    scenarioAuthoringAccessEnabled = true
+    await import('./components/TestHub')
+    window.history.replaceState({}, '', '#/tests?view=builder&scenarioId=scenario-b&step=run&projectId=project-b')
+    await act(async () => {
+      root.render(
+        <ApiProvider>
+          <App />
+        </ApiProvider>,
+      )
+    })
+    for (let attempt = 0; attempt < 25 && !container.querySelector('.scenario-wizard-step'); attempt += 1) {
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      await flush()
+    }
+    expect(container.querySelector('.scenario-wizard-step[aria-current="step"]')?.textContent).toContain('Run settings')
+    const builderHistoryIndex = readAppHistoryIndex(window.history.state)
+    expect(builderHistoryIndex).not.toBeNull()
+
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState')
+    const pushStateSpy = vi.spyOn(window.history, 'pushState')
+    try {
+      const startStepBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-wizard-step'))
+        .find((button) => button.textContent?.includes('Start'))
+      expect(startStepBtn).toBeDefined()
+      await act(async () => {
+        startStepBtn?.click()
+      })
+      await flush()
+      expect(replaceStateSpy).toHaveBeenCalled()
+      expect(pushStateSpy).not.toHaveBeenCalled()
+
+      replaceStateSpy.mockClear()
+      pushStateSpy.mockClear()
+
+      const libraryBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent?.trim() === 'Scenario library')
+      expect(libraryBtn).toBeDefined()
+      await act(async () => {
+        libraryBtn?.click()
+      })
+      await flush()
+
+      expect(pushStateSpy).toHaveBeenCalledTimes(1)
+      expect(replaceStateSpy).not.toHaveBeenCalled()
+      expect(readAppHistoryIndex(window.history.state)).toBe(builderHistoryIndex! + 1)
+      expect(window.location.hash).toBe('#/tests?projectId=project-b&applicationId=project-b-app-a&releaseId=project-b-app-a-release-a')
+
+      // Re-emitting or exiting straight after initial no-op builder load also pushes to Dashboard.
+      await act(async () => {
+        window.history.back()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      await flush()
+      const settledIndex = readAppHistoryIndex(window.history.state)
+      replaceStateSpy.mockClear()
+      pushStateSpy.mockClear()
+      await clickNav('Dashboard')
+      expect(pushStateSpy).toHaveBeenCalledTimes(1)
+      expect(replaceStateSpy).not.toHaveBeenCalled()
+      expect(readAppHistoryIndex(window.history.state)).toBe(settledIndex! + 1)
+      expect(hookOrderErrors).toEqual([])
+    } finally {
+      replaceStateSpy.mockRestore()
+      pushStateSpy.mockRestore()
+    }
+  })
+
+  it('pushes library-to-builder Edit transitions and never leaks replace targets across project scope changes', async () => {
+    scopeFixturesEnabled = true
+    scenarioAuthoringAccessEnabled = true
+    await import('./components/TestHub')
+    window.history.replaceState({}, '', `#/tests?${projectBWorkspaceQuery}`)
+    await act(async () => {
+      root.render(
+        <ApiProvider>
+          <App />
+        </ApiProvider>,
+      )
+    })
+    for (let attempt = 0; attempt < 25 && !container.querySelector('.scenario-library-table'); attempt += 1) {
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      await flush()
+    }
+
+    const startIndex = readAppHistoryIndex(window.history.state)
+    expect(startIndex).not.toBeNull()
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState')
+    const pushStateSpy = vi.spyOn(window.history, 'pushState')
+    try {
+      const editBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent?.trim() === 'Edit')
+      expect(editBtn).toBeDefined()
+      await act(async () => {
+        editBtn?.click()
+      })
+      await flush()
+      expect(container.querySelector('.scenario-wizard-step[aria-current="step"]')?.textContent).toContain('Start')
+      expect(pushStateSpy).toHaveBeenCalledTimes(1)
+      expect(replaceStateSpy).not.toHaveBeenCalled()
+      expect(readAppHistoryIndex(window.history.state)).toBe(startIndex! + 1)
+
+      replaceStateSpy.mockClear()
+      pushStateSpy.mockClear()
+      const runStepBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-wizard-step'))
+        .find((button) => button.textContent?.includes('Run settings'))
+      await act(async () => {
+        runStepBtn?.click()
+      })
+      await flush()
+      expect(replaceStateSpy).toHaveBeenCalled()
+      expect(pushStateSpy).not.toHaveBeenCalled()
+
+      // Switching projects resets the builder to project A library and must not leave any replace target behind.
+      replaceStateSpy.mockClear()
+      pushStateSpy.mockClear()
+      const projectTrigger = container.querySelector<HTMLButtonElement>('button[aria-label^="Select project"]')
+      await act(async () => projectTrigger?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+      const projectAChoice = Array.from(container.querySelectorAll<HTMLButtonElement>('.project-menu-item'))
+        .find((button) => button.textContent?.trim().endsWith('Project A'))
+      expect(projectAChoice).toBeDefined()
+      await act(async () => projectAChoice?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+      await flush()
+      expect(window.location.hash).toContain('projectId=project-a')
+      expect(window.location.hash).not.toContain('scenarioView=builder')
+
+      replaceStateSpy.mockClear()
+      pushStateSpy.mockClear()
+      await clickNav('Dashboard')
+      expect(pushStateSpy).toHaveBeenCalledTimes(1)
+      expect(replaceStateSpy).not.toHaveBeenCalled()
+      expect(hookOrderErrors).toEqual([])
+    } finally {
+      replaceStateSpy.mockRestore()
+      pushStateSpy.mockRestore()
+    }
+  })
+
+  it('keeps the Review script topbar title during the scenario-detour-fallback state', async () => {
+    scopeFixturesEnabled = true
+    scenarioAuthoringAccessEnabled = true
+    await import('./components/TestHub')
+    window.history.replaceState({}, '', '#/tests?view=builder&scenarioId=scenario-b&step=scripts&projectId=project-b')
+    await act(async () => {
+      root.render(
+        <ApiProvider>
+          <App />
+        </ApiProvider>,
+      )
+    })
+    const findReviewBtn = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === 'Review script')
+    for (let attempt = 0; attempt < 25 && (!container.querySelector('.scenario-wizard-step') || !findReviewBtn() || findReviewBtn()?.disabled); attempt += 1) {
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      await flush()
+    }
+
+    const reviewBtn = findReviewBtn()
+    expect(reviewBtn).toBeDefined()
+    expect(reviewBtn?.disabled).toBe(false)
+    await act(async () => {
+      reviewBtn?.click()
+    })
+    // Before ScriptsPage finishes suspending (or while fallback contribution leads), title must be "Review script".
+    expect(container.querySelector('h1')?.textContent).toBe('Review script')
+
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    await flush()
+    expect(container.querySelector('h1')?.textContent).toBe('Review script')
+    expect(hookOrderErrors).toEqual([])
+  })
+
+  it('keeps TestHub mounted on unscoped #/tests bare builder step transitions and when draft save injects projectId', async () => {
+    scopeFixturesEnabled = true
+    scenarioAuthoringAccessEnabled = true
+    await import('./components/TestHub')
+    window.history.replaceState({}, '', '#/tests?view=builder&step=run')
+    await act(async () => {
+      root.render(
+        <ApiProvider>
+          <App />
+        </ApiProvider>,
+      )
+    })
+    for (let attempt = 0; attempt < 25 && !container.querySelector('.scenario-wizard-step'); attempt += 1) {
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      await flush()
+    }
+    const mountedFieldset = container.querySelector<HTMLFieldSetElement>('fieldset.scenario-builder')
+    expect(mountedFieldset).not.toBeNull()
+    expect(mountedFieldset?.disabled).toBe(false)
+    expect(container.querySelector('.scenario-wizard-step[aria-current="step"]')?.textContent).toContain('Run settings')
+
+    const startStepBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-wizard-step'))
+      .find((button) => button.textContent?.includes('Start'))
+    await act(async () => {
+      startStepBtn?.click()
+    })
+    await flush()
+    expect(window.location.hash).toBe('#/tests?view=builder')
+    expect(container.querySelector('fieldset.scenario-builder')).toBe(mountedFieldset)
+
+    const nameInput = container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(nameInput, 'Unscoped Builder Draft')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const modelStepBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-wizard-step'))
+      .find((button) => button.textContent?.includes('Model & shape'))
+    await act(async () => {
+      modelStepBtn?.click()
+    })
+    await flush()
+    expect(window.location.hash).toBe('#/tests?view=builder&step=source')
+    expect(container.querySelector('fieldset.scenario-builder')).toBe(mountedFieldset)
+
+    const backToStartBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-wizard-step'))
+      .find((button) => button.textContent?.includes('Start'))
+    await act(async () => {
+      backToStartBtn?.click()
+    })
+    await flush()
+    expect(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')?.value).toBe('Unscoped Builder Draft')
+    expect(container.querySelector('fieldset.scenario-builder')).toBe(mountedFieldset)
+
+    // Saving an incomplete draft on an unscoped builder injects projectId + draftId for asset scoping
+    // without changing routeBoundaryKey or unmounting TestHub.
+    const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === 'Save scenario')
+    expect(saveBtn).toBeDefined()
+    await act(async () => {
+      saveBtn?.click()
+    })
+    await flush()
+    expect(window.location.hash).toContain('draftId=draft-a')
+    expect(window.location.hash).toContain('projectId=project-a')
+    expect(container.querySelector('fieldset.scenario-builder')).toBe(mountedFieldset)
+    expect(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')?.value).toBe('Unscoped Builder Draft')
     expect(hookOrderErrors).toEqual([])
   })
 })

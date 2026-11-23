@@ -16,6 +16,7 @@ import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import { invalidateDataPools } from './useDataPools'
 import type { EffectiveInputsResponse } from '../types/inputs'
+import { ApiError } from '../hooks/apiClient'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -4467,6 +4468,35 @@ describe('NewTestPage', () => {
     const start = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Start now')
     expect(start?.disabled).toBe(true)
     expect(apiMock.createTest).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes 4xx validation preflight rejections from host inventory failures', async () => {
+    apiMock.estimateTest.mockRejectedValueOnce(new ApiError('data binding "customers" has no active rows', 400))
+    apiMock.preflightTest.mockRejectedValueOnce(new ApiError('data binding "customers" has no active rows', 400))
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onOpenCommandCenter={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+
+    await flushPromises()
+    await flushDebouncedPreflight()
+
+    const rejectionAlert = Array.from(container.querySelectorAll('[role="alert"]'))
+      .map(node => node.textContent || '')
+      .find(text => text.includes('data binding "customers" has no active rows'))
+    expect(rejectionAlert).toContain('Launch readiness check rejected')
+    expect(rejectionAlert).toContain('Review scenario configuration, Inputs, and Data bindings.')
+    expect(rejectionAlert).not.toContain('Use Refresh host inventory to retry.')
+    expect(container.textContent).toContain('Estimate unavailable. Review scenario configuration, Inputs, and Data bindings.')
+    expect(container.textContent).not.toContain('Estimate unavailable. Use Refresh host inventory to retry.')
   })
 
   it('shows a disabled start action and queued-run action when immediate preflight returns queue', async () => {

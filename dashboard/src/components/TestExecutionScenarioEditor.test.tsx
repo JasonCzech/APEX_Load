@@ -24,14 +24,16 @@ vi.mock('../hooks/useProject', () => ({
 }))
 
 vi.mock('./CreateTestModal', () => ({
-  default: ({ mode, projectId, scripts, initialScenario, profileManaged, onCreated }: { mode?: string, projectId?: string, scripts: Array<{ id: string }>, initialScenario?: { name?: string }, profileManaged?: boolean, onCreated: (test: { id: string }) => void }) => (
-    <div data-testid="create-test-modal">
+  default: ({ mode, projectId, scripts, initialScenario, profileManaged, staleValidationNotice, onClose, onCreated }: { mode?: string, projectId?: string, scripts: Array<{ id: string }>, initialScenario?: { name?: string }, profileManaged?: boolean, staleValidationNotice?: unknown, onClose?: () => void, onCreated: (test: { id: string }) => void }) => (
+    <div data-testid="create-test-modal" role="dialog" aria-modal="true">
+      {staleValidationNotice as never}
       <span>mode:{mode}</span>
       <span>profile:{profileManaged ? 'managed' : 'none'}</span>
       <span>project:{projectId || 'none'}</span>
       <span>scripts:{scripts.length}</span>
       <span>scenario:{initialScenario?.name || 'none'}</span>
       <button onClick={() => onCreated({ id: 'revised-test-1' })}>create-copy</button>
+      {onClose && <button onClick={onClose}>Close</button>}
     </div>
   ),
 }))
@@ -169,14 +171,20 @@ describe('TestExecutionScenarioEditor', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('does not open the editor with an empty script list while scripts load', async () => {
+  it('does not open the editor with an empty script list while scripts load and still closes from its modal header', async () => {
+    const onClose = vi.fn()
     let resolveScripts: (response: { scripts: Array<{ id: string }> }) => void = () => undefined
     apiMock.listScripts.mockReturnValueOnce(new Promise(resolve => { resolveScripts = resolve }))
-    await act(async () => root.render(<TestExecutionScenarioEditor open test={queuedRun()} onClose={vi.fn()} onSelectTest={vi.fn()} />))
+    await act(async () => root.render(<TestExecutionScenarioEditor open test={queuedRun()} onClose={onClose} onSelectTest={vi.fn()} />))
     await flushPromises()
 
-    expect(container.querySelector('[data-testid="create-test-modal"]')).toBeNull()
-    expect(container.textContent).toContain('Loading scenario editor…')
+    expect(document.body.querySelector('[data-testid="create-test-modal"]')).toBeNull()
+    const loadingDialog = document.body.querySelector('[role="dialog"][aria-modal="true"]')
+    expect(loadingDialog).not.toBeNull()
+    expect(loadingDialog?.textContent).toContain('Loading scenario editor…')
+    // Header Close remains reachable while #root would be inert under DialogLayer.
+    await act(async () => buttonNamed('Close').dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(onClose).toHaveBeenCalledTimes(1)
 
     await act(async () => resolveScripts({ scripts: [{ id: 'script-1' }, { id: 'script-2' }] }))
     await flushPromises()
@@ -201,22 +209,22 @@ describe('TestExecutionScenarioEditor', () => {
       apiMock.getScenarioValidationContext.mockResolvedValue(context())
       await act(async () => root.render(<TestExecutionScenarioEditor open test={queuedRun()} onClose={vi.fn()} onSelectTest={vi.fn()} />))
       await flushPromises()
-      expect(container.querySelector('.scenario-validation-stale-notice')).toBeNull()
+      expect(document.body.querySelector('.scenario-validation-stale-notice')).toBeNull()
 
       // A transient read failure or null context on focus never marks held validation stale.
       apiMock.getScenarioValidationContext.mockRejectedValueOnce(new Error('503 Service Unavailable'))
       clock += 6_000
       await act(async () => { window.dispatchEvent(new Event('focus')) })
       await flushPromises()
-      expect(container.querySelector('.scenario-validation-stale-notice')).toBeNull()
+      expect(document.body.querySelector('.scenario-validation-stale-notice')).toBeNull()
 
       apiMock.getScenarioValidationContext.mockResolvedValueOnce(null)
       clock += 12_000
       await act(async () => { window.dispatchEvent(new Event('focus')) })
       await flushPromises()
-      expect(container.querySelector('.scenario-validation-stale-notice')).toBeNull()
+      expect(document.body.querySelector('.scenario-validation-stale-notice')).toBeNull()
 
-      // A changed constituent script, policy, and secret reference reports the exact named causes.
+      // A changed constituent script, policy, and secret reference reports the exact named causes inside the modal surface.
       apiMock.getScenarioValidationContext.mockResolvedValueOnce(context({
         scripts: 'scripts-b',
         policy: 'policy-b',
@@ -225,7 +233,9 @@ describe('TestExecutionScenarioEditor', () => {
       clock += 24_000
       await act(async () => { window.dispatchEvent(new Event('focus')) })
       await flushPromises()
-      const notice = container.querySelector('.scenario-validation-stale-notice')?.textContent || ''
+      const noticeEl = document.body.querySelector('.scenario-validation-stale-notice')
+      expect(noticeEl?.closest('[data-testid="create-test-modal"]')).not.toBeNull()
+      const notice = noticeEl?.textContent || ''
       expect(notice).toContain('Validation results no longer apply: constituent scripts, project or domain policy, project secrets changed since the check. Validate load model again.')
 
       // Rechecking adopts the updated context and clears the stale notice.
@@ -236,7 +246,7 @@ describe('TestExecutionScenarioEditor', () => {
       }))
       await act(async () => buttonNamed('Recheck validation').dispatchEvent(new MouseEvent('click', { bubbles: true })))
       await flushPromises()
-      expect(container.querySelector('.scenario-validation-stale-notice')).toBeNull()
+      expect(document.body.querySelector('.scenario-validation-stale-notice')).toBeNull()
     } finally {
       now.mockRestore()
     }

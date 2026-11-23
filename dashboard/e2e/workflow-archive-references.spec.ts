@@ -20,7 +20,7 @@ test('scenario drafts retain archived script references through read-only review
   await page.getByRole('button', { name: 'Review script', exact: true }).first().click()
   await expect(page.getByRole('region', { name: 'Archived script', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save script', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Back to scenario draft', exact: true }).click()
+  await page.getByRole('button', { name: 'Return to scenario builder', exact: true }).click()
   await expect(selected).toContainText(name)
   await expect(selected).toContainText('Archived')
 })

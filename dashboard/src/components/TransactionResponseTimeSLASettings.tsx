@@ -1,40 +1,90 @@
-import { useId } from 'react'
-
-interface SLAGroupOption {
-	name: string
-	scriptName?: string
-	overrideMs?: number
-}
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+	emptyTransactionSLADraftState,
+	reconcileTransactionSLADraftState,
+	transactionSlaGroupIdentity,
+	transactionSlaMillisecondsValue,
+	validateTransactionSLASettings,
+	type SLAGroupOption,
+	type TransactionSLADraftState,
+} from './transactionSlaDraft'
 
 interface Props {
 	defaultMs?: number
 	groups: SLAGroupOption[]
 	onDefaultChange: (value?: number) => void
 	onGroupOverrideChange: (index: number, value?: number) => void
+	onValidationChange?: (message: string | null) => void
+	draftState?: TransactionSLADraftState
+	onDraftStateChange?: (updater: (previous: TransactionSLADraftState) => TransactionSLADraftState) => void
 }
 
 function secondsValue(milliseconds?: number): string {
 	return milliseconds === undefined ? '' : String(milliseconds / 1000)
 }
 
-function millisecondsValue(raw: string): number | undefined {
-	if (raw.trim() === '') return undefined
-	const seconds = Number(raw)
-	return Number.isFinite(seconds) ? seconds * 1000 : undefined
-}
-
 function formatSeconds(milliseconds: number): string {
 	return `${milliseconds / 1000}s`
 }
+
+const millisecondsValue = transactionSlaMillisecondsValue
+const groupIdentity = transactionSlaGroupIdentity
 
 export default function TransactionResponseTimeSLASettings({
 	defaultMs,
 	groups,
 	onDefaultChange,
 	onGroupOverrideChange,
+	onValidationChange,
+	draftState,
+	onDraftStateChange,
 }: Props) {
 	const titleId = useId()
 	const defaultHelpId = useId()
+	const [internalDraftState, setInternalDraftState] = useState<TransactionSLADraftState>(emptyTransactionSLADraftState)
+	const effectiveDraftState = draftState ?? internalDraftState
+	const updateDraftState = onDraftStateChange ?? setInternalDraftState
+	const controlledDraftRef = useRef(Boolean(draftState && onDraftStateChange))
+	controlledDraftRef.current = Boolean(draftState && onDraftStateChange)
+	const prevGroupsMetaRef = useRef({
+		length: groups.length,
+		hasUnkeyed: groups.some(group => !group.id),
+	})
+	const onValidationChangeRef = useRef(onValidationChange)
+	onValidationChangeRef.current = onValidationChange
+
+	useEffect(() => {
+		if (controlledDraftRef.current) return
+		const prevMeta = prevGroupsMetaRef.current
+		const unkeyedCountShrank = prevMeta.hasUnkeyed && groups.length < prevMeta.length
+		prevGroupsMetaRef.current = {
+			length: groups.length,
+			hasUnkeyed: groups.some(group => !group.id),
+		}
+		updateDraftState(previous => reconcileTransactionSLADraftState(previous, defaultMs, groups, unkeyedCountShrank))
+	}, [defaultMs, groups, updateDraftState])
+
+	const { defaultDraft, overrideDrafts } = effectiveDraftState
+	const defaultValue = defaultDraft ? defaultDraft.raw : secondsValue(defaultMs)
+	const defaultHasValue = defaultDraft ? defaultDraft.raw.trim() !== '' : defaultMs !== undefined
+	const defaultParsedMs = defaultDraft ? millisecondsValue(defaultDraft.raw) : defaultMs
+	const defaultInvalid = defaultHasValue && (defaultParsedMs === undefined || !Number.isFinite(defaultParsedMs) || defaultParsedMs <= 0)
+
+	const validationError = useMemo(
+		() => validateTransactionSLASettings(defaultMs, groups, effectiveDraftState),
+		[defaultMs, effectiveDraftState, groups],
+	)
+
+	useEffect(() => {
+		onValidationChangeRef.current?.(validationError)
+	}, [validationError])
+
+	useEffect(() => () => {
+		if (!controlledDraftRef.current) {
+			onValidationChangeRef.current?.(null)
+		}
+	}, [])
+
 	const covered = groups.filter(group => group.overrideMs !== undefined || defaultMs !== undefined).length
 	const overridden = groups.filter(group => group.overrideMs !== undefined).length
 
@@ -55,8 +105,22 @@ export default function TransactionResponseTimeSLASettings({
 					type="number"
 					min="0"
 					step="any"
-					value={secondsValue(defaultMs)}
-					onChange={event => onDefaultChange(millisecondsValue(event.currentTarget.value))}
+					aria-invalid={defaultInvalid || undefined}
+					value={defaultValue}
+					onChange={event => {
+						const raw = event.currentTarget.value
+						const nextMs = millisecondsValue(raw)
+						updateDraftState(previous => ({
+							...previous,
+							defaultDraft: raw.trim() === '' ? null : { raw, emittedMs: nextMs },
+						}))
+						onDefaultChange(nextMs)
+					}}
+					onBlur={() => {
+						if (defaultDraft && !defaultInvalid) {
+							updateDraftState(previous => (previous.defaultDraft ? { ...previous, defaultDraft: null } : previous))
+						}
+					}}
 					placeholder="e.g. 3"
 					aria-label="Default transaction SLA in seconds"
 					aria-describedby={defaultHelpId}
@@ -67,9 +131,23 @@ export default function TransactionResponseTimeSLASettings({
 			<div className="transaction-sla-group-list">
 				{groups.map((group, index) => {
 					const label = group.name.trim() || `Group ${index + 1}`
-					const hasOverride = group.overrideMs !== undefined
+					const rowKey = group.id ?? String(index)
+					const entry = Object.prototype.hasOwnProperty.call(overrideDrafts, rowKey) ? overrideDrafts[rowKey] : undefined
+					const hasDraft = Boolean(entry)
+					const hasOverride = group.overrideMs !== undefined || hasDraft
+					const draftValue = entry ? entry.raw : secondsValue(group.overrideMs)
+					const parsedMs = entry ? millisecondsValue(entry.raw) : group.overrideMs
+					const overrideInvalid = hasOverride && (parsedMs === undefined || !Number.isFinite(parsedMs) || parsedMs <= 0)
+					const clearRowDraft = () => {
+						updateDraftState(previous => {
+							if (!Object.prototype.hasOwnProperty.call(previous.overrideDrafts, rowKey)) return previous
+							const nextOverrides = { ...previous.overrideDrafts }
+							delete nextOverrides[rowKey]
+							return { ...previous, overrideDrafts: nextOverrides }
+						})
+					}
 					return (
-						<div className="transaction-sla-group-row" key={`${label}-${index}`}>
+						<div className="transaction-sla-group-row" key={group.id ?? `${label}-${index}`}>
 							<div>
 								<strong>{label}</strong>
 								<span>{group.scriptName || 'Unassigned script'}</span>
@@ -79,7 +157,10 @@ export default function TransactionResponseTimeSLASettings({
 								<select
 									className="settings-input"
 									value={hasOverride ? 'override' : 'default'}
-									onChange={event => onGroupOverrideChange(index, event.currentTarget.value === 'override' ? (defaultMs ?? 3000) : undefined)}
+									onChange={event => {
+										clearRowDraft()
+										onGroupOverrideChange(index, event.currentTarget.value === 'override' ? (defaultMs ?? 3000) : undefined)
+									}}
 									aria-label={`${label} SLA source`}
 								>
 									<option value="default">Use default</option>
@@ -94,8 +175,25 @@ export default function TransactionResponseTimeSLASettings({
 										type="number"
 										min="0"
 										step="any"
-										value={secondsValue(group.overrideMs)}
-										onChange={event => onGroupOverrideChange(index, millisecondsValue(event.currentTarget.value))}
+										aria-invalid={overrideInvalid || undefined}
+										value={draftValue}
+										onChange={event => {
+											const raw = event.currentTarget.value
+											const nextMs = millisecondsValue(raw)
+											updateDraftState(previous => ({
+												...previous,
+												overrideDrafts: {
+													...previous.overrideDrafts,
+													[rowKey]: { raw, emittedMs: nextMs, sig: groupIdentity(group) },
+												},
+											}))
+											onGroupOverrideChange(index, nextMs)
+										}}
+										onBlur={() => {
+											if (!hasDraft || !overrideInvalid || draftValue.trim() === '') {
+												clearRowDraft()
+											}
+										}}
 									/>
 									<span>seconds</span>
 								</label>

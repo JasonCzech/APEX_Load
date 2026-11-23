@@ -1,6 +1,6 @@
 import DialogLayer from './ux/DialogLayer'
+import { dialogBackdropProps } from './dialogBackdropProps'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import { ApiError } from '../hooks/apiClient'
 import { useTestApi } from '../hooks/api/useTestApi'
@@ -585,10 +585,8 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
   // script (the server reads a finished run's from its durable record).
   const compiledSettingsKnown = view?.effective_settings !== undefined && view?.effective_settings !== null
 
-  // Portaled to <body>: the app layout carries a transform, which would trap
-  // the fixed overlay in a lower stacking context than the sidebar.
-  return createPortal(
-    <DialogLayer><div className="editor-dialog-backdrop group-run-settings-overlay" role="presentation">
+  return (
+    <DialogLayer><div className="editor-dialog-backdrop group-run-settings-overlay" {...dialogBackdropProps(() => { if (!saving) requestClose() })}>
       <div
         ref={dialogRef}
         className="editor-dialog group-run-settings-dialog"
@@ -703,7 +701,6 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
           </div>
         </footer>
       </div>
-    </div></DialogLayer>,
-    document.body,
+    </div></DialogLayer>
   )
 }

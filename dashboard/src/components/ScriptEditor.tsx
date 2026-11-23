@@ -956,6 +956,7 @@ interface Props {
   onSave?: (script: StoredScript, options?: ScriptSaveOptions) => void
   onApprovalQueued?: (approval: ScriptApprovalQueued, options: { laterEdits: boolean }) => void
   onClose?: () => void
+  onReturnToScenario?: () => void
   /**
    * Where the editor returns to, besides closing (an import review it was
    * opened from). The source stays open behind the editor: its guards
@@ -972,6 +973,8 @@ interface Props {
   onWorkspaceChange?: (workspace: WorkbenchMode) => void
   /** Reports active center tab changes so the parent route updates in lockstep. */
   onCenterTabChange?: (tab: CenterWorkbenchTabId) => void
+  /** Incremented by the parent page when project/script secret configuration changes externally. */
+  secretStatusRevision?: number
 }
 
 function scriptHasAuthoredActions(script: ScriptData): boolean {
@@ -1010,7 +1013,31 @@ const nestedNameIndent = (depth: number): React.CSSProperties => ({
   paddingLeft: `${Math.min(depth, 6) * 12}px`,
 })
 
-export default function ScriptEditor({ scriptId, initialScript, initialAuthoring, initialRetainedDraft, initialRetainedNeedsReview = false, initialRetainedJsonText, initialRetainedCreatedSecretNames, initiallyDirty = false, initialFocusedActionName, initialFocusedSection, initialFocusedDataSourceName, initialFocusedRuntimeArea, projectId, folderId, takenScriptNames, onSave, onApprovalQueued, onClose, returnTarget, activity, initialWorkspace, initialCenterTab, onWorkspaceChange, onCenterTabChange }: Props) {
+function matchesSavedEditorEcho(
+  ownEcho: {
+    id: string
+    projectId?: string
+    folderId?: string | null
+    documentKey: string
+    baseline?: { etag?: string } | null
+  } | null,
+  scriptId: string | null | undefined,
+  projectId: string | undefined,
+  folderId: string | null | undefined,
+  initialAuthoringEtag: string | null,
+  initialScriptDocumentKey: string | null,
+): boolean {
+  return Boolean(
+    ownEcho
+    && scriptId === ownEcho.id
+    && (projectId === undefined || projectId === ownEcho.projectId)
+    && (folderId ?? null) === ownEcho.folderId
+    && (!initialAuthoringEtag || !ownEcho.baseline || initialAuthoringEtag === ownEcho.baseline.etag)
+    && initialScriptDocumentKey === ownEcho.documentKey,
+  )
+}
+
+export default function ScriptEditor({ scriptId, initialScript, initialAuthoring, initialRetainedDraft, initialRetainedNeedsReview = false, initialRetainedJsonText, initialRetainedCreatedSecretNames, initiallyDirty = false, initialFocusedActionName, initialFocusedSection, initialFocusedDataSourceName, initialFocusedRuntimeArea, projectId, folderId, takenScriptNames, onSave, onApprovalQueued, onClose, onReturnToScenario, returnTarget, activity, initialWorkspace, initialCenterTab, onWorkspaceChange, onCenterTabChange, secretStatusRevision = 0 }: Props) {
   const [authorOverview, setAuthorOverview] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [insertSeed, setInsertSeed] = useState<Action | null>(null)
@@ -1066,11 +1093,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
   }, [api, scriptId])
   useEffect(() => {
+    void secretStatusRevision
     void refreshScriptSecretStatus()
     return () => {
       scriptSecretStatusRequestRef.current += 1
     }
-  }, [refreshScriptSecretStatus])
+  }, [refreshScriptSecretStatus, secretStatusRevision])
   const [scriptRecordingStatus, setScriptRecordingStatus] = useState<ScriptRecordingStatus | null>(null)
   const [scriptRecordingStatusState, setScriptRecordingStatusState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [scriptRecordingStatusRetryGeneration, setScriptRecordingStatusRetryGeneration] = useState(0)
@@ -2144,10 +2172,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     () => (initialScript ? formatScriptJsonOnce(initialScript, formatScriptJsonCached(initialScript)) : null),
     [initialScript],
   )
-  const editorOwnsSavedEcho = Boolean(ownSavedEditorEchoRef.current && scriptId === ownSavedEditorEchoRef.current.id
-    && (projectId === undefined || projectId === ownSavedEditorEchoRef.current.projectId)
-    && (folderId ?? null) === ownSavedEditorEchoRef.current.folderId
-    && initialScriptDocumentKey === ownSavedEditorEchoRef.current.documentKey)
+  const initialAuthoringEtag = initialAuthoring?.etag ?? null
+  const editorOwnsSavedEcho = matchesSavedEditorEcho(
+    ownSavedEditorEchoRef.current,
+    scriptId,
+    projectId,
+    folderId,
+    initialAuthoringEtag,
+    initialScriptDocumentKey,
+  )
   const isInitialScriptHydrated = !isEditingExisting || Boolean(
     initialScript
     && (editorOwnsSavedEcho || (hydratedScriptScope.scriptId === scriptId && hydratedScriptScope.initialScript === initialScript)),
@@ -2378,12 +2411,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     saveRequestRef.current += 1
     saveInFlightScopeRef.current = null
     const ownEcho = ownSavedEditorEchoRef.current
-    const canonicalEcho = Boolean(
-      ownEcho
-      && scriptId === ownEcho.id
-      && (projectId === undefined || projectId === ownEcho.projectId)
-      && (folderId ?? null) === ownEcho.folderId
-      && initialScriptDocumentKey === ownEcho.documentKey,
+    const canonicalEcho = matchesSavedEditorEcho(
+      ownEcho,
+      scriptId,
+      projectId,
+      folderId,
+      initialAuthoringEtag,
+      initialScriptDocumentKey,
     )
     const repairEcho = Boolean(canonicalEcho && repairAdoptedEchoRef.current?.documentKey === initialScriptDocumentKey)
     repairAdoptedEchoRef.current = null
@@ -2487,6 +2521,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setWarnings([])
   }, [
     folderId,
+    initialAuthoringEtag,
     initialScript,
     initialScriptDocumentKey,
     initialRetainedCreatedSecretNames,
@@ -5587,7 +5622,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     return () => {
       if (projectSecretProbeRequestRef.current === requestId) projectSecretProbeRequestRef.current += 1
     }
-  }, [api, secretScopeApplicationId, secretScopeProjectId, projectSecretProbeRetryGeneration, requiredProjectSecretNamesKey])
+  }, [api, secretScopeApplicationId, secretScopeProjectId, projectSecretProbeRetryGeneration, requiredProjectSecretNamesKey, secretStatusRevision])
 
   const projectProbeIsCurrent = projectSecretProbe !== null
     && projectSecretProbe.projectId === secretScopeProjectId
@@ -8165,6 +8200,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const topbarActionHandlersRef = useRef({
     activateWorkspaceTab,
     handleCloseEditor,
+    onReturnToScenario,
     handlePauseResumeReplay,
     handleReplay,
     handleRunTo,
@@ -8185,6 +8221,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   topbarActionHandlersRef.current = {
     activateWorkspaceTab,
     handleCloseEditor,
+    onReturnToScenario,
     handlePauseResumeReplay,
     handleReplay,
     handleRunTo,
@@ -8208,6 +8245,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   renameScriptRef.current = (name: string) => updateField('name', name)
   const duplicateScriptNameNotice = `Another script in this folder is already named “${script.name.trim()}”. Both are kept; rename this one to tell them apart.`
   const hasCloseHandler = Boolean(onClose)
+  const hasReturnToScenario = Boolean(onReturnToScenario)
   const scriptTopbarContribution = useMemo<TopbarContribution>(() => ({
     id: 'script-editor',
     priority: 80,
@@ -8254,10 +8292,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     ),
     secondaryActions: [
       { id: 'script-history', label: 'History', ariaLabel: 'Script history', title: scriptId ? 'View script history' : 'Save the script to view its history', disabled: !scriptId, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.openHistory() } },
+      { id: 'return-to-scenario', label: 'Return to scenario builder', ariaLabel: 'Return to scenario builder', compactLabel: 'Scenario', hidden: !hasReturnToScenario, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.onReturnToScenario?.() } },
       { id: 'close-script-editor', label: 'Close', ariaLabel: 'Close script editor', hidden: !hasCloseHandler, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.handleCloseEditor() } },
       { id: 'save-script', label: saving ? 'Saving…' : 'Save', title: saveScriptTitle, ariaLabel: 'Save script', disabled: saveScriptDisabled, tone: 'primary', onClick: () => { void topbarActionHandlersRef.current.handleSave() } },
     ],
-  }), [currentDraftScript.name, debugWorkspaceStatusLabel, duplicateScriptName, duplicateScriptNameNotice, hasCloseHandler, script.name, problemCount, problemErrorCount, saving, saveScriptDisabled, saveScriptTitle, scriptId, workspaceTab])
+  }), [currentDraftScript.name, debugWorkspaceStatusLabel, duplicateScriptName, duplicateScriptNameNotice, hasCloseHandler, hasReturnToScenario, script.name, problemCount, problemErrorCount, saving, saveScriptDisabled, saveScriptTitle, scriptId, workspaceTab])
   useTopbarContribution(scriptTopbarContribution)
   const [debugIterationCount, setDebugIterationCount] = useState(2)
   // The field's text while it is edited: it may be empty or out of range

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { terminalRunReportView, scriptsPageStep, scriptsPageStepDepth, APP_HISTORY_INDEX_KEY, handleGuardedRouteChange, mergeAppViewWithWorkspace, navPageForAppView, normalizeReportViewForFeatureFlag, parseAppViewFromHash, parseDesktopDeepLink, projectAssetForAppView, readAppHistoryIndex, recoveryViewForUnscopedProjectAsset, resetProjectScopedAssetView, scopeAppViewToProject, scopeAppViewToWorkspace, scriptsRouteForAuthoringState, testIdForAppView, unscopedProjectAssetForAppView, viewToLocationHash, withAppHistoryIndex, workspaceScopeForAppView, type AppView } from './appRouting'
+import { terminalRunReportView, scenarioRouteForAuthoringState, scriptsPageStep, scriptsPageStepDepth, APP_HISTORY_INDEX_KEY, handleGuardedRouteChange, mergeAppViewWithWorkspace, navPageForAppView, normalizeReportViewForFeatureFlag, parseAppViewFromHash, parseDesktopDeepLink, projectAssetForAppView, readAppHistoryIndex, recoveryViewForUnscopedProjectAsset, resetProjectScopedAssetView, scopeAppViewToProject, scopeAppViewToWorkspace, scriptsRouteForAuthoringState, testIdForAppView, unscopedProjectAssetForAppView, viewToLocationHash, withAppHistoryIndex, workspaceScopeForAppView, type AppView } from './appRouting'
 
 describe('appRouting', () => {
   it('round-trips analysis baseline and population into a transaction report', () => {
@@ -709,5 +709,100 @@ describe('scripts recording routes', () => {
       'p2',
     )
     expect(switched).toEqual({ page: 'scripts', mode: 'record', projectId: 'p2' })
+  })
+
+  it('round-trips builder steps for drafts, bare builder, scenarioDraftId alias, and scenarioRouteForAuthoringState', () => {
+    expect(parseAppViewFromHash('#/tests?view=builder&draftId=d1&step=run&projectId=p1')).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioDraftId: 'd1',
+      scenarioStep: 'run',
+      projectId: 'p1',
+    })
+    expect(parseAppViewFromHash('#/tests?scenarioDraftId=d2&step=review&projectId=p1')).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioDraftId: 'd2',
+      scenarioStep: 'review',
+      projectId: 'p1',
+    })
+    expect(parseAppViewFromHash('#/tests?view=builder&step=data&projectId=p1')).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioStep: 'data',
+      projectId: 'p1',
+    })
+    expect(parseAppViewFromHash('#/tests?view=builder&draftId=%20&projectId=p1')).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      projectId: 'p1',
+    })
+    expect(parseAppViewFromHash('#/tests?scenarioId=%20&projectId=p1')).toEqual({
+      page: 'tests',
+      projectId: 'p1',
+    })
+    expect(viewToLocationHash({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioDraftId: 'd1',
+      scenarioStep: 'run',
+      projectId: 'p1',
+    })).toBe('#/tests?view=builder&draftId=d1&step=run&projectId=p1')
+    expect(parseAppViewFromHash('#/tests?view=builder&draftId=d1&step=run&projectId=p1')).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioDraftId: 'd1',
+      scenarioStep: 'run',
+      projectId: 'p1',
+    })
+    expect(viewToLocationHash({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioStep: 'scripts',
+      projectId: 'p1',
+    })).toBe('#/tests?view=builder&projectId=p1')
+    expect(scenarioRouteForAuthoringState(
+      { view: 'builder', scenarioId: 's1', scenarioDraftId: 'd1', scenarioStep: 'data' },
+      { projectId: 'p1' },
+    )).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioId: 's1',
+      scenarioStep: 'data',
+      projectId: 'p1',
+    })
+    expect(scenarioRouteForAuthoringState(
+      { view: 'builder', scenarioDraftId: 'd1', scenarioStep: 'source' },
+      { projectId: 'p1' },
+    )).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioDraftId: 'd1',
+      scenarioStep: 'source',
+      projectId: 'p1',
+    })
+    expect(scenarioRouteForAuthoringState(
+      { view: 'builder', scenarioStep: 'scripts' },
+      { projectId: 'p1' },
+    )).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      projectId: 'p1',
+    })
+    expect(scenarioRouteForAuthoringState(
+      { view: 'library' },
+      { projectId: 'p1' },
+    )).toEqual({
+      page: 'tests',
+      projectId: 'p1',
+    })
+    expect(scenarioRouteForAuthoringState(
+      { view: 'plans' },
+      { projectId: 'p1' },
+    )).toEqual({
+      page: 'tests',
+      scenarioView: 'plans',
+      projectId: 'p1',
+    })
   })
 })

@@ -1,4 +1,5 @@
-import type { ScriptSaveOptions } from '../types/storedContent'
+import type { ScriptAuthoringBaseline, ScriptSaveOptions } from '../types/storedContent'
+import { baselineFromSavedScript, reapplyScriptDraft } from '../utils/scriptAuthoringRevision'
 import LibraryAssignmentFilters from './LibraryAssignmentFilters'
 import { matchesAssignmentFilter } from './libraryAssignmentModel'
 import LibraryAssignmentDialog from './LibraryAssignmentDialog'
@@ -58,6 +59,7 @@ const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
 interface Props {
   onScriptSaved?: (script: StoredScript, handoff?: { keepAuthoringOpen: true }) => void
+  onReturnToScenario?: () => void
   initialCreateWorkflow?: 'start-new' | 'source'
 
   applicationRepository?: ApplicationRepository | null
@@ -236,7 +238,7 @@ function githubSyncWarnings(job: { summary_json?: string }): string[] {
   }
 }
 
-export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, initialWorkspace, initialEditTab, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
+export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, initialWorkspace, initialEditTab, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectId = activeProject?.id
@@ -272,6 +274,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
   // Saved scripts that asked to set up their secrets, waiting for the
   // library's secrets dialog one after another.
   const [secretDialogQueue, setSecretDialogQueue] = useState<StoredScript[]>([])
+  const [secretStatusRevision, setSecretStatusRevision] = useState(0)
   const [selectedScriptIds, setSelectedScriptIds] = useState<Set<string>>(new Set())
   const [assignmentScripts, setAssignmentScripts] = useState<StoredScript[] | null>(null)
   const [moveScripts, setMoveScripts] = useState<StoredScript[] | null>(null)
@@ -578,6 +581,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     projectId: activeProjectId,
     builderStep: builderRoute?.step ?? null,
   })
+  const authoringStateRef = useRef(authoringState)
+  authoringStateRef.current = authoringState
   // The builder's tabs and the recorder's method, held here so the route can
   // name them; a route that names one moves it (Back, Forward, a link).
   const [builderTabs, setBuilderTabs] = useState<{ workflow: ScriptsBuilderWorkflow; category: ScriptsBuilderCategory; method: ScriptsRecordMethod }>(() => ({
@@ -943,8 +948,25 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     ) : null
   ), [canManageScripts, openCreateOptions, openLibrary, scriptPageTab, showScriptPageToggle])
 
-  const scriptsTopbarContribution = useMemo(() => (
-    showScriptPageToggle ? {
+  const scriptsTopbarContribution = useMemo(() => {
+    if (onReturnToScenario) {
+      return {
+        id: 'scripts-page',
+        title: (initialMode === 'edit' || authoringState.subView === 'edit') ? 'Review script' : 'Create prerequisite script',
+        secondaryActions: [
+          {
+            id: 'return-to-scenario',
+            label: 'Return to scenario builder',
+            ariaLabel: 'Return to scenario builder',
+            compactLabel: 'Scenario',
+            onClick: onReturnToScenario,
+            tone: 'secondary' as const,
+          },
+        ],
+        priority: 10,
+      }
+    }
+    return showScriptPageToggle ? {
       id: 'scripts-page',
       title: scriptPageTab === 'create-options' ? 'Script builder' : 'Script library',
       controls: scriptPageControls,
@@ -977,7 +999,7 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       ],
       priority: 10,
     } : null
-  ), [authoringState.subView, canManageScripts, githubAutomationReady, githubBulkRunning, githubReady, handleGithubBulkImport, openImportCatalog, scriptPageControls, scriptPageTab, showScriptPageToggle])
+  }, [authoringState.subView, canManageScripts, githubAutomationReady, githubBulkRunning, githubReady, handleGithubBulkImport, initialMode, onReturnToScenario, openImportCatalog, scriptPageControls, scriptPageTab, showScriptPageToggle])
 
   useTopbarContribution(scriptsTopbarContribution)
 
@@ -1074,11 +1096,11 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     // Only redirect away from a manage-only sub-view once effective access has
     // loaded; otherwise the brief default-DENY window before the access fetch
     // resolves would bounce a deep-linked create/edit view back to the library.
-    if (effectiveAccessLoaded && !canManageScripts && authoringState.subView !== 'list') {
+    if (effectiveAccessLoaded && !canManageScripts && authoringState.subView !== 'list' && !onReturnToScenario) {
       openLibrary()
       setAccessNotice('Your role in this project can view scripts but not create or edit them, so the script library is shown instead.')
     }
-  }, [effectiveAccessLoaded, authoringState.subView, canManageScripts, openLibrary])
+  }, [effectiveAccessLoaded, authoringState.subView, canManageScripts, onReturnToScenario, openLibrary])
 
   useEffect(() => {
     onAuthoringStateChange?.({
@@ -1199,8 +1221,12 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
       handleSavedScript(result.scripts[0], buildImportedSaveNotice(result), undefined, undefined, result.returnTarget, result.editorWorkspace)
       return
     }
+    if (onReturnToScenario) {
+      onReturnToScenario()
+      return
+    }
     openLibrary()
-  }, [handleSavedScript, openLibrary, refresh, refreshAuthoringSessions])
+  }, [handleSavedScript, onReturnToScenario, openLibrary, refresh, refreshAuthoringSessions])
 
   const handleResumeAuthoringSession = useCallback((session: AuthoringSession) => {
     if (session.draft) {
@@ -1332,6 +1358,13 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     }
   }, [api, isProjectScopeCurrent, refreshAuthoringSessions])
 
+  const canShowSecretDialog = onReturnToScenario
+    ? authoringState.subView === 'edit' ||
+      authoringState.subView === 'import' ||
+      authoringState.subView === 'protocol-import'
+    : authoringState.subView === 'list' ||
+      authoringState.subView === 'edit'
+
   return (
     <>
       {scriptsLoadError && <p className="settings-notice form-error" role="alert">{scriptsLoadError} <button type="button" className="btn btn-secondary btn-sm" disabled={scriptsLoading} onClick={() => void refresh()}>Retry loading scripts</button></p>}
@@ -1372,8 +1405,9 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
         scripts={scripts}
         createOptionActions={createOptionActions}
         onSaved={handleSaved}
-        onOpenLibrary={openLibrary}
+        onOpenLibrary={onReturnToScenario ?? openLibrary}
         onOpenCreateOptions={openCreateOptions}
+        onReturnToScenario={onReturnToScenario}
         onImported={handleImported}
         onEditDraft={handleDraftEdit}
         onReturnToDraftSource={returnToDraftSource}
@@ -1381,6 +1415,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
         onHandoffFilesToImporter={openImportFiles}
         canManageScripts={canManageScripts}
         canMigrateSecrets={canMigrateSecrets}
+        effectiveAccessLoaded={effectiveAccessLoaded}
+        secretStatusRevision={secretStatusRevision}
       >
       <div
         className={`page${libraryDragOver ? ' scripts-library-drop-active' : ''}`}
@@ -1657,18 +1693,6 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
           </Suspense>
         </LazyLoadBoundary>
       )}
-      {secretDialogScript?.script && activeProjectId && (
-        <StoredScriptSecretBindingsDialog key={`${activeProjectId}:${secretDialogScript.id}`}
-          stored={secretDialogScript} projectId={activeProjectId} canCreateSecrets={canManageScripts}
-          onClose={() => setSecretDialogScript(null)}
-          onConfigured={async () => { retryScriptSecretStatus(secretDialogScript); await refresh() }}
-          onSaved={async (saved, changedLocations) => {
-            const scope = { ...projectScopeRef.current }
-            if (saved.project_id !== scope.id || saved.id !== secretDialogScript.id) return
-            appendLibraryNotice(`Rebound ${changedLocations.length} secret reference location${changedLocations.length === 1 ? '' : 's'} in ${saved.name}.`)
-            await refresh()
-          }} />
-      )}
       {githubImportOpen && githubConfig && (
         <LazyLoadBoundary dialog title="The GitHub sync dialog could not be loaded." onDismiss={() => setGithubImportOpen(false)}>
           <Suspense fallback={null}>
@@ -1683,6 +1707,64 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
         </LazyLoadBoundary>
       )}
       </ScriptsAuthoringShell>
+      {canShowSecretDialog && secretDialogScript?.script && activeProjectId && (
+        <StoredScriptSecretBindingsDialog key={`${activeProjectId}:${secretDialogScript.id}`}
+          stored={secretDialogScript} projectId={activeProjectId} canCreateSecrets={canManageScripts}
+          onClose={() => setSecretDialogScript(null)}
+          onConfigured={async () => {
+            retryScriptSecretStatus(secretDialogScript)
+            const currentAuthoring = authoringStateRef.current
+            if (currentAuthoring.subView === 'edit' && currentAuthoring.editingId === secretDialogScript.id) {
+              setSecretStatusRevision(revision => revision + 1)
+            }
+            await refresh()
+          }}
+          onSaved={async (saved, changedLocations) => {
+            const scope = { ...projectScopeRef.current }
+            if (saved.project_id !== scope.id || saved.id !== secretDialogScript.id) return
+            const notice = `Rebound ${changedLocations.length} secret reference location${changedLocations.length === 1 ? '' : 's'} in ${saved.name}.`
+            appendLibraryNotice(notice)
+            const currentAuthoring = authoringStateRef.current
+            if (currentAuthoring.subView === 'edit' && currentAuthoring.editingId === saved.id) {
+              setSecretStatusRevision(revision => revision + 1)
+              let nextBaseline: ScriptAuthoringBaseline | null = null
+              try { nextBaseline = baselineFromSavedScript(saved, saved.project_id) } catch { nextBaseline = null }
+              const {
+                editingRetainedDraft,
+                editingRetainedJsonText,
+                editingAuthoring,
+                editingRetainedNeedsReview,
+                editingRetainedCreatedSecretNames,
+              } = currentAuthoring
+              const canRebaseDraft = Boolean(
+                editingRetainedDraft && editingAuthoring && nextBaseline && editingRetainedJsonText === undefined,
+              )
+              const rebasedDraft = canRebaseDraft && editingRetainedDraft && editingAuthoring && nextBaseline
+                ? reapplyScriptDraft(editingRetainedDraft, nextBaseline, editingAuthoring.projection.script)
+                : (editingRetainedDraft ?? undefined)
+              const retainedNeedsReview = Boolean(rebasedDraft && (editingRetainedNeedsReview || !canRebaseDraft))
+              const retainedOptions: ScriptSaveOptions | undefined =
+                retainedNeedsReview || editingRetainedJsonText !== undefined || editingRetainedCreatedSecretNames !== undefined
+                  ? {
+                      ...(retainedNeedsReview ? { laterEdits: true } : {}),
+                      ...(editingRetainedJsonText !== undefined ? { retainedJsonText: editingRetainedJsonText } : {}),
+                      ...(editingRetainedCreatedSecretNames !== undefined ? { retainedCreatedSecretNames: editingRetainedCreatedSecretNames } : {}),
+                    }
+                  : undefined
+              acceptSavedScript(
+                saved,
+                notice,
+                rebasedDraft,
+                retainedOptions,
+                undefined,
+                undefined,
+                retainedNeedsReview,
+              )
+            }
+            onScriptSaved?.(saved, { keepAuthoringOpen: true })
+            await refresh()
+          }} />
+      )}
     </>
   )
 }

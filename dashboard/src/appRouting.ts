@@ -258,15 +258,18 @@ export function parseAppViewFromHash(hash: string): AppView {
 
   if (page === 'tests') {
     const scenarioView = params.get('view')
-    const scenarioId = params.get('scenarioId') || undefined
+    const scenarioId = params.get('scenarioId')?.trim() || undefined
     const scenarioStep = SCENARIO_STEPS.find(step => step === params.get('step'))
     // A scenario opens in the builder; the library and plans name none.
     if (scenarioId && (!scenarioView || scenarioView === 'builder')) {
       return { page: 'tests', scenarioView: 'builder', scenarioId, ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
     }
-    const scenarioDraftId = params.get('draftId') || undefined
+    const scenarioDraftId = params.get('draftId')?.trim() || params.get('scenarioDraftId')?.trim() || undefined
     if (scenarioDraftId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
+    }
+    if (scenarioView === 'builder') {
+      return { page: 'tests', scenarioView: 'builder', ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
     }
     return {
       page: 'tests',
@@ -537,8 +540,12 @@ export function viewToLocationHash(view: AppView): string {
     const params = new URLSearchParams()
     if (view.scenarioView) params.set('view', view.scenarioView)
     if (view.scenarioId) params.set('scenarioId', view.scenarioId)
-    if (view.scenarioId && view.scenarioStep) params.set('step', view.scenarioStep)
     if (!view.scenarioId && view.scenarioDraftId) params.set('draftId', view.scenarioDraftId)
+    if (view.scenarioView === 'builder' && view.scenarioStep && (!view.scenarioId && !view.scenarioDraftId ? view.scenarioStep !== 'scripts' : true)) {
+      params.set('step', view.scenarioStep)
+    } else if (view.scenarioId && view.scenarioStep) {
+      params.set('step', view.scenarioStep)
+    }
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/tests?${query}` : '#/tests'
@@ -717,6 +724,48 @@ export function scriptsRouteForAuthoringState(
     mode: 'create',
     ...(workflow ? { workflow } : {}),
     ...(state.createCategory && (!workflow || workflow === 'start-new') ? { category: state.createCategory } : {}),
+    ...scope,
+  }
+}
+
+export type ScenarioAuthoringRouteState = {
+  view: 'library' | 'builder' | 'plans'
+  scenarioId?: string | null
+  scenarioDraftId?: string | null
+  scenarioStep?: ScenarioWizardStep | null
+}
+
+export function scenarioRouteForAuthoringState(
+  state: ScenarioAuthoringRouteState,
+  scope: AppWorkspaceScope,
+): Extract<AppView, { page: 'tests' }> {
+  if (state.view === 'plans') {
+    return {
+      page: 'tests',
+      scenarioView: 'plans',
+      ...scope,
+    }
+  }
+  if (state.view === 'builder') {
+    const scenarioId = state.scenarioId?.trim() || undefined
+    const scenarioDraftId = !scenarioId ? state.scenarioDraftId?.trim() || undefined : undefined
+    const scenarioStep =
+      state.scenarioStep &&
+      SCENARIO_STEPS.includes(state.scenarioStep) &&
+      state.scenarioStep !== 'scripts'
+        ? state.scenarioStep
+        : undefined
+    return {
+      page: 'tests',
+      scenarioView: 'builder',
+      ...(scenarioId ? { scenarioId } : {}),
+      ...(scenarioDraftId ? { scenarioDraftId } : {}),
+      ...(scenarioStep ? { scenarioStep } : {}),
+      ...scope,
+    }
+  }
+  return {
+    page: 'tests',
     ...scope,
   }
 }

@@ -730,6 +730,7 @@ describe('ScriptsAuthoringShell', () => {
     onSaved = vi.fn(),
     onOpenLibrary = vi.fn(),
     onOpenCreateOptions = vi.fn(),
+    onReturnToScenario,
     onImported = vi.fn(),
     onEditDraft = vi.fn(),
     onReturnToDraftSource = vi.fn(),
@@ -743,6 +744,7 @@ describe('ScriptsAuthoringShell', () => {
     onSaved?: (script: StoredScript) => void
     onOpenLibrary?: () => void
     onOpenCreateOptions?: () => void
+    onReturnToScenario?: () => void
     onImported?: (result: { scripts: StoredScript[]; scenario?: { name?: string } | null }) => void
     onEditDraft?: (script: ScriptDefinition) => void
     onReturnToDraftSource?: () => void
@@ -760,6 +762,7 @@ describe('ScriptsAuthoringShell', () => {
         onSaved={onSaved}
         onOpenLibrary={onOpenLibrary}
         onOpenCreateOptions={onOpenCreateOptions}
+        onReturnToScenario={onReturnToScenario}
         onImported={onImported}
         onEditDraft={onEditDraft}
         onReturnToDraftSource={onReturnToDraftSource}
@@ -800,4 +803,25 @@ describe('ScriptsAuthoringShell', () => {
       await Promise.resolve()
     })
   }
+
+  it('hides standalone library children and exposes a return control when subView falls back to list during a scenario detour', async () => {
+    const onReturnToScenario = vi.fn()
+
+    await act(async () => {
+      root.render(renderShell({
+        authoringState: createState('list', {
+          authoringNotice: 'Failed to load script: missing script.',
+        }),
+        onReturnToScenario,
+        children: <div data-testid="standalone-library">Standalone script library</div>,
+      }))
+    })
+
+    expect(container.querySelector('[data-testid="standalone-library"]')).toBeNull()
+    expect(container.textContent).not.toContain('Standalone script library')
+    expect(container.querySelector('section[aria-label="Script authoring unavailable"]')).not.toBeNull()
+
+    await clickButton('Return to scenario builder')
+    expect(onReturnToScenario).toHaveBeenCalledTimes(1)
+  })
 })

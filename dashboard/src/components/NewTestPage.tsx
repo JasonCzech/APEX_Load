@@ -1013,6 +1013,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [immediatePreflight, setImmediatePreflight] = useState<LaunchPreflightResponse | null>(null)
   const [immediatePreflightLoading, setImmediatePreflightLoading] = useState(false)
   const [immediatePreflightError, setImmediatePreflightError] = useState('')
+  const [immediatePreflightValidationRejected, setImmediatePreflightValidationRejected] = useState(false)
   const [scheduledPreflight, setScheduledPreflight] = useState<LaunchPreflightResponse | null>(null)
   const [scheduledPreflightLoading, setScheduledPreflightLoading] = useState(false)
   const [scheduledStartLocal, setScheduledStartLocal] = useState(initialPrefillStartLocal || '')
@@ -1855,7 +1856,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         : capacityAdvisory
           ? `${formatCount(capacityAdvisory.recommended_generators, 'generator')} estimated; ${capacityAdvisory.available_generators} targets in the capacity estimate. Check live host inventory below. Updated ${immediatePreflight?.capacity_advisory ? preflightCheckedAt : estimateCheckedAt}.`
           : estimateUnavailable
-            ? 'Estimate unavailable. Use Refresh host inventory to retry.'
+            ? immediatePreflightValidationRejected
+              ? 'Estimate unavailable. Review scenario configuration, Inputs, and Data bindings.'
+              : 'Estimate unavailable. Use Refresh host inventory to retry.'
             : 'Pending estimate'
     const bottleneckValue = !scenario || !canManageTests
       ? 'Not available'
@@ -1884,7 +1887,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       { label: 'Conflicts', value: formatLaunchConflicts(immediatePreflight), tone: launchConflict ? 'warning' : 'normal' },
       { label: 'Next Blocking Event', value: formatNextBlockingEvent(immediatePreflight), tone: launchBlocked ? 'warning' : 'normal' },
     ]
-  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
+  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, immediatePreflightValidationRejected, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
   const readiness = useMemo(() => {
     const checks: Array<{ label: string; ready: boolean; field: LaunchField }> = [
       { label: activeApplication ? `Application: ${activeApplication.name}` : 'Select an application', ready: !!activeApplication, field: 'application' },
@@ -2047,6 +2050,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   useEffect(() => {
     if (!runCreatePayload || !canManageTests) {
       setImmediatePreflightError('')
+      setImmediatePreflightValidationRejected(false)
       setImmediatePreflight(null)
       setImmediatePreflightLoading(false)
       return
@@ -2054,6 +2058,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     let cancelled = false
     setImmediatePreflight(null)
     setImmediatePreflightError('')
+    setImmediatePreflightValidationRejected(false)
     setImmediatePreflightLoading(true)
     const timer = window.setTimeout(async () => {
       try {
@@ -2062,7 +2067,13 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       } catch (cause: unknown) {
         if (!cancelled) {
           setImmediatePreflight(null)
-          setImmediatePreflightError(`Launch readiness could not be checked (${getErrorMessage(cause, 'no response')}). Use Refresh host inventory to retry.`)
+          const validationRejected = cause instanceof ApiError && cause.status >= 400 && cause.status < 500
+          setImmediatePreflightValidationRejected(validationRejected)
+          setImmediatePreflightError(
+            validationRejected
+              ? `Launch readiness check rejected (${getErrorMessage(cause, 'invalid scenario or test data')}). Review scenario configuration, Inputs, and Data bindings.`
+              : `Launch readiness could not be checked (${getErrorMessage(cause, 'no response')}). Use Refresh host inventory to retry.`,
+          )
         }
       } finally {
         if (!cancelled) setImmediatePreflightLoading(false)

@@ -22020,4 +22020,222 @@ describe('ScriptEditor', () => {
     const nestedParallelRow = Array.from(container.querySelectorAll<HTMLElement>('.action-item-nested')).find(r => r.textContent?.includes('Nested_Parallel'))!
     expect(nestedParallelRow.querySelector('.action-row-select-btn .action-method')?.textContent).toContain('PAR')
   })
+
+  it('keeps Return to scenario builder visible in the script-editor topbar contribution during scenario detours', async () => {
+    const onReturnToScenario = vi.fn()
+    const onClose = vi.fn()
+    let latestReturnAriaLabel: string | undefined
+    function ReturnAriaProbe() {
+      const contribution = useActiveTopbarContribution()
+      latestReturnAriaLabel = contribution?.secondaryActions?.find(action => action.id === 'return-to-scenario')?.ariaLabel
+      return null
+    }
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ReturnAriaProbe />
+          <ScriptEditor initialScript={initialScript} projectId="project-1" onReturnToScenario={onReturnToScenario} />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+
+    const topbar = container.querySelector('[data-testid="topbar-contribution"]')!
+    const returnButton = Array.from(topbar.querySelectorAll('button')).find(button => button.textContent === 'Return to scenario builder')
+    expect(returnButton).toBeTruthy()
+    expect(latestReturnAriaLabel).toBe('Return to scenario builder')
+    expect(Array.from(topbar.querySelectorAll('button')).find(button => button.textContent === 'Close')).toBeUndefined()
+    await act(async () => { returnButton?.click() })
+    expect(onReturnToScenario).toHaveBeenCalledTimes(1)
+
+    // When onClose goes back to ScriptCreateOptions or an import review surface, Close stays available alongside Return to scenario builder.
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ReturnAriaProbe />
+          <ScriptEditor
+            initialScript={initialScript}
+            projectId="project-1"
+            onClose={onClose}
+            onReturnToScenario={onReturnToScenario}
+          />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+    expect(Array.from(container.querySelectorAll('[data-testid="topbar-contribution"] button')).find(button => button.textContent === 'Close')).toBeTruthy()
+    expect(Array.from(container.querySelectorAll('[data-testid="topbar-contribution"] button')).find(button => button.textContent === 'Return to scenario builder')).toBeTruthy()
+  })
+
+  it('refreshes script secret status when secretStatusRevision increments and clears stale missing-secret blockers', async () => {
+    const missingDef: ScriptDefinition = {
+      name: 'Checkout Secret Rebind',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [{ name: 'Login', type: 'GET', method: 'GET', target: '/login', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }],
+    }
+    const reboundDef: ScriptDefinition = {
+      ...missingDef,
+      actions: [{ name: 'Login', type: 'GET', method: 'GET', target: '/login', headers: { Authorization: 'Bearer {{secret.SHARED_LOGIN}}' } }],
+    }
+    const pairV1 = authoringFixture(missingDef, 'script-rebind-1', 'project-1')
+    const pairV2 = {
+      ...authoringFixture(reboundDef, 'script-rebind-1', 'project-1'),
+      etag: '"script-rebind-v2"',
+    }
+    apiMock.getScriptSecretStatus.mockResolvedValue({
+      script_id: 'script-rebind-1',
+      project_id: 'project-1',
+      required: ['LOGIN_TOKEN'],
+      missing: ['LOGIN_TOKEN'],
+      configured: [],
+      secrets: [{ name: 'LOGIN_TOKEN', configured: false }],
+      bindings: [],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+    })
+    apiMock.getProjectSecretStatuses.mockResolvedValue({
+      project_id: 'project-1',
+      secrets: [
+        { name: 'LOGIN_TOKEN', configured: false, provider: 'encrypted_database' },
+        { name: 'SHARED_LOGIN', configured: true, provider: 'encrypted_database' },
+      ],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-rebind-1"
+          initialScript={pairV1.projection.script}
+          initialAuthoring={pairV1}
+          projectId="project-1"
+          secretStatusRevision={0}
+        />,
+      )
+    })
+    await flushReact()
+
+    expect(apiMock.getScriptSecretStatus).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.script-secret-banner')?.textContent).toContain('1 project secret still needs configuration')
+    expect(container.textContent).toContain('Configure missing project secret: LOGIN_TOKEN.')
+    const blockerBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Resolve 1 blocker'))
+    expect(blockerBtn).toBeTruthy()
+
+    apiMock.getScriptSecretStatus.mockResolvedValue({
+      script_id: 'script-rebind-1',
+      project_id: 'project-1',
+      required: ['SHARED_LOGIN'],
+      missing: [],
+      configured: ['SHARED_LOGIN'],
+      secrets: [{ name: 'SHARED_LOGIN', configured: true }],
+      bindings: [],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-rebind-1"
+          initialScript={pairV2.projection.script}
+          initialAuthoring={pairV2}
+          projectId="project-1"
+          secretStatusRevision={1}
+        />,
+      )
+    })
+    await flushReact()
+
+    expect(apiMock.getScriptSecretStatus).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('.script-secret-banner')).toBeNull()
+    expect(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Resolve 1 blocker'))).toBeUndefined()
+  })
+
+  it('clears saved status and stale echo state when initialAuthoring changes etag with identical script content', async () => {
+    const scriptDef: ScriptDefinition = {
+      name: 'Echo ETag Check',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [{ name: 'Health', type: 'GET', method: 'GET', target: '/health' }],
+    }
+    const pairV1 = authoringFixture(scriptDef, 'script-echo-1', 'project-1')
+    const savedV1 = savedAuthoringFixture(scriptDef, 'script-echo-1', 'project-1')
+    const updatedAuthoringV1 = { ...savedV1.authoring_projection!, content_revision: 'rev-saved-1' }
+    const savedResponse = {
+      ...savedV1,
+      content_revision: 'rev-saved-1',
+      authoring_projection: updatedAuthoringV1,
+    }
+    apiMock.updateScript.mockResolvedValueOnce(savedResponse)
+
+    function EchoHarness() {
+      const [authoring, setAuthoring] = useState(pairV1)
+      return (
+        <>
+          <button
+            data-testid="external-etag-bump"
+            onClick={() => setAuthoring(prev => ({
+              ...prev,
+              etag: '"external-rev-99"',
+              projection: { ...prev.projection, content_revision: 'rev-99' },
+            }))}
+          >bump-etag</button>
+          <RealScriptEditor
+            scriptId="script-echo-1"
+            initialScript={authoring.projection.script}
+            initialAuthoring={authoring}
+            projectId="project-1"
+            onSave={saved => {
+              setAuthoring({
+                etag: '"rev-saved-1"',
+                projection: saved.authoring_projection!,
+              })
+            }}
+          />
+        </>
+      )
+    }
+
+    await act(async () => { root.render(<EchoHarness />) })
+    await flushReact()
+
+    // Make a small edit so Save commits v1 and records ownSavedEditorEchoRef with etag '"rev-saved-1"'
+    const nameInput = container.querySelector<HTMLInputElement>('.side-panel-script-name input')!
+    await act(async () => {
+      changeInputValue(nameInput, 'Echo ETag Check')
+    })
+    const saveBtn = container.querySelector<HTMLButtonElement>('.actions-sidebar button[aria-label="Save script"]')
+    expect(saveBtn).toBeTruthy()
+    await act(async () => { saveBtn?.click() })
+    await flushReact()
+    expect(container.textContent).toContain('Saved')
+
+    // Now an external baseline arrives with identical script JSON but a different etag -> canonicalEcho must be false so Saved status resets
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="external-etag-bump"]')?.click()
+    })
+    await flushReact()
+    expect(container.querySelector('.script-save-status')?.textContent || '').not.toContain('Saved')
+  })
 })

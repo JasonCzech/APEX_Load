@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
+import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 
 import { type Project, type StoredScript } from '../types'
 import ScriptCreateOptions, { type CreateWorkflow, type StartNewCategory } from './ScriptCreateOptions'
@@ -42,6 +43,7 @@ interface Props {
   onSaved: ScriptsAuthoringSurfaceProps['onSaved']
   onOpenLibrary: () => void
   onOpenCreateOptions: () => void
+  onReturnToScenario?: () => void
   onImported: (result: ImportedSaveResult) => void
   onEditDraft: ScriptsAuthoringSurfaceProps['onEditDraft']
   onReturnToDraftSource: () => void
@@ -49,6 +51,8 @@ interface Props {
   onHandoffFilesToImporter?: ScriptsAuthoringSurfaceProps['onHandoffFilesToImporter']
   canManageScripts?: boolean
   canMigrateSecrets?: boolean
+  effectiveAccessLoaded?: boolean
+  secretStatusRevision?: number
   /** The builder's workflow and Start new tab, and the recorder's method, when the page holds them (to route them). */
   createWorkflow?: CreateWorkflow
   onCreateWorkflowChange?: (workflow: CreateWorkflow) => void
@@ -75,6 +79,7 @@ export default function ScriptsAuthoringShell({
   onSaved,
   onOpenLibrary,
   onOpenCreateOptions,
+  onReturnToScenario,
   onImported,
   onEditDraft,
   onReturnToDraftSource,
@@ -82,6 +87,8 @@ export default function ScriptsAuthoringShell({
   onHandoffFilesToImporter,
   canManageScripts = true,
   canMigrateSecrets = false,
+  effectiveAccessLoaded = true,
+  secretStatusRevision = 0,
   createWorkflow,
   onCreateWorkflowChange,
   createCategory,
@@ -108,12 +115,37 @@ export default function ScriptsAuthoringShell({
     setCreateOptionsWorkflow(workflow)
   }
   // The page holds them when it routes them; this shell's own state otherwise.
+  const hasTopbarContributionProvider = useHasTopbarContributionProvider()
   const activeWorkflow = createWorkflow ?? createOptionsWorkflow
   const changeWorkflow = onCreateWorkflowChange ?? changeCreateOptionsWorkflow
   const activeCategory = createCategory ?? createOptionsCategory
   const changeCategory = onCreateCategoryChange ?? setCreateOptionsCategory
 
+  if (onReturnToScenario && !effectiveAccessLoaded) {
+    return (
+      <div className="page">
+        <LoadingState what={authoringState.subView === 'edit' ? 'script editor' : 'script builder'} />
+      </div>
+    )
+  }
+
   if (!canManageScripts) {
+    if (onReturnToScenario) {
+      return (
+        <div className="page">
+          <section className="page-section" aria-label="Script authoring unavailable">
+            <p className="settings-notice" role="status">
+              Your role in this project can view scripts but cannot open the script editor or creator from a scenario.
+            </p>
+            {!hasTopbarContributionProvider && (
+              <button type="button" className="btn btn-secondary" onClick={onReturnToScenario}>
+                Return to scenario builder
+              </button>
+            )}
+          </section>
+        </div>
+      )
+    }
     return <>{children}</>
   }
 
@@ -122,7 +154,7 @@ export default function ScriptsAuthoringShell({
       <ScriptCreateOptions
         projectId={projectId}
         policyRefreshSignal={policyRefreshSignal}
-        onBack={onOpenLibrary}
+        onBack={onReturnToScenario ?? onOpenLibrary}
         onStartApiScript={createOptionActions.startApiScript}
         onStartSoapScript={createOptionActions.startSoapScript}
         onStartJavaHttpScript={createOptionActions.startJavaHttpScript}
@@ -177,12 +209,14 @@ export default function ScriptsAuthoringShell({
             initialEditTab={initialEditTab}
             onEditWorkspaceChange={onEditWorkspaceChange}
             onEditTabChange={onEditTabChange}
+            secretStatusRevision={secretStatusRevision}
             projectId={projectId}
             activeProject={activeProject}
             libraryScripts={scripts}
             onSaved={onSaved}
             onOpenLibrary={onOpenLibrary}
             onOpenCreateOptions={onOpenCreateOptions}
+            onReturnToScenario={onReturnToScenario}
             onImported={onImported}
             onEditDraft={onEditDraft}
             onReturnToDraftSource={onReturnToDraftSource}
@@ -194,6 +228,25 @@ export default function ScriptsAuthoringShell({
           />
         </Suspense>
       </LazyLoadBoundary>
+    )
+  }
+
+  if (onReturnToScenario) {
+    return (
+      <div className="page">
+        <section className="page-section" aria-label="Script authoring unavailable">
+          <p className="settings-notice" role="status">
+            {authoringState.authoringNotice
+              ? 'Return to the scenario builder to continue.'
+              : 'This script view is unavailable during a scenario detour. Return to the scenario builder to choose or create a script.'}
+          </p>
+          {!hasTopbarContributionProvider && (
+            <button type="button" className="btn btn-secondary" onClick={onReturnToScenario}>
+              Return to scenario builder
+            </button>
+          )}
+        </section>
+      </div>
     )
   }
 
