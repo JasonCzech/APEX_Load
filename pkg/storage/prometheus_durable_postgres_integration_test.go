@@ -18,7 +18,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/prometheus"
 )
 
-func TestPrometheusDurablePostgresSnapshotsSecretsCursorRevisionsAndMigration(t *testing.T) {
+func TestPrometheusDurablePostgresSnapshotsSecretsCursorRevisionsAndRestart(t *testing.T) {
 	databaseURL := strings.TrimSpace(os.Getenv("APEXLOAD_TEST_POSTGRES_URL"))
 	if databaseURL == "" {
 		t.Skip("APEXLOAD_TEST_POSTGRES_URL is not set")
@@ -207,17 +207,10 @@ func TestPrometheusDurablePostgresSnapshotsSecretsCursorRevisionsAndMigration(t 
 	if err != nil || len(latest) != 1 || latest[0].Sequence != 1 {
 		t.Fatal("late older PostgreSQL observation replaced latest state", latest, err)
 	}
-	// Simulate the prior published release's additive administrative schema;
-	// canonical receipts and frozen jobs must survive convergence to the current
-	// combined release, while published release30 retains its exact identity.
+	// Canonical receipts and frozen jobs must survive a restart.
 	op := &AppDynamicsInspection{ID: "old-appd-operation", ProjectID: source.ProjectID, ConnectionID: "appd", ConnectionRevision: 1, Kind: "test", PayloadJSON: `{}`, CreatedAt: now, ExpiresAt: now.Add(time.Minute)}
 	if err = s.CreateAppDynamicsInspection(op); err != nil {
 		t.Fatal(err)
-	}
-	for _, query := range []string{`DROP TABLE prometheus_connections`, `ALTER TABLE appdynamics_inspections DROP COLUMN provider`, `DELETE FROM schema_migrations WHERE version>=30`} {
-		if _, err = s.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if err = store.Close(); err != nil {
 		t.Fatal(err)
@@ -229,13 +222,12 @@ func TestPrometheusDurablePostgresSnapshotsSecretsCursorRevisionsAndMigration(t 
 	s = store.SQLiteStore
 	old, err := s.GetAppDynamicsInspection(op.ID)
 	if err != nil || old.Provider != "appdynamics" {
-		t.Fatal("upgrade reassigned old inspection", err)
+		t.Fatal("restart reassigned old inspection", err)
 	}
 	status, err := s.SchemaStatus()
-	if err != nil || status.AppliedVersion != currentSchemaRelease().Version {
+	if err != nil || status.AppliedVersion != baselineSchemaVersion {
 		t.Fatal(status, err)
 	}
-	assertPublishedPrometheusReleaseIdentity(t, s)
 	heads, err = s.ListProviderObservationHeads(source.ProjectID, run.ID, source.ID, "point", "", 1000)
 	if err != nil || len(heads) != 1 || heads[0].Sequence != 1 {
 		t.Fatal("migration changed canonical evidence", err)

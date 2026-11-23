@@ -329,6 +329,20 @@ spec:
               mountPath: /var/run/secrets/apexload-active-endpoint
               readOnly: true
 {{- end }}
+          {{- with .Values.controller.startupProbe }}
+          {{- if .enabled }}
+          # Holds liveness and readiness off until the first answer: a first
+          # start on an empty PostgreSQL schema builds the baseline in one
+          # transaction, which a liveness kill would roll back.
+          startupProbe:
+            httpGet:
+              path: /api/v1/system/health
+              port: http
+            periodSeconds: {{ .periodSeconds }}
+            timeoutSeconds: {{ .timeoutSeconds }}
+            failureThreshold: {{ .failureThreshold }}
+          {{- end }}
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /api/v1/system/readiness

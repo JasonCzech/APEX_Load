@@ -24,18 +24,25 @@ func (s *SQLiteStore) ensureStartAdmissionRevisionTracking() error {
 		return fmt.Errorf("initialize start admission revision: %w", err)
 	}
 	if s.db.dialect == storeDialectPostgres {
-		return s.ensurePostgresDeferredRevisionTracking(postgresDeferredRevisionTracking{
-			label:       "start admission",
-			lockSQL:     `SELECT pg_advisory_xact_lock(7241801551050296662)`,
-			function:    "apexload_bump_start_admission_revision()",
-			functionSQL: postgresStartAdmissionRevisionFunctionSQL(),
-			probeSQL:    postgresStartAdmissionTriggerProbeSQL(),
-			tables:      startAdmissionRevisionTables(),
-			triggerName: func(table string) string { return "apexload_start_admission_" + table },
-			triggerSQL:  postgresStartAdmissionTriggerSQL,
-		})
+		return s.ensurePostgresDeferredRevisionTracking(postgresStartAdmissionTracking())
 	}
+	return s.ensureSQLiteRevisionTriggers("start admission", sqliteStartAdmissionTriggers())
+}
 
+func postgresStartAdmissionTracking() postgresDeferredRevisionTracking {
+	return postgresDeferredRevisionTracking{
+		label:       "start admission",
+		lockSQL:     `SELECT pg_advisory_xact_lock(7241801551050296662)`,
+		function:    "apexload_bump_start_admission_revision()",
+		functionSQL: postgresStartAdmissionRevisionFunctionSQL(),
+		probeSQL:    postgresStartAdmissionTriggerProbeSQL(),
+		tables:      startAdmissionRevisionTables(),
+		triggerName: func(table string) string { return "apexload_start_admission_" + table },
+		triggerSQL:  postgresStartAdmissionTriggerSQL,
+	}
+}
+
+func sqliteStartAdmissionTriggers() []sqliteNamedTrigger {
 	var triggers []sqliteNamedTrigger
 	for _, table := range startAdmissionRevisionTables() {
 		for _, operation := range []string{"INSERT", "UPDATE", "DELETE"} {
@@ -56,7 +63,7 @@ func (s *SQLiteStore) ensureStartAdmissionRevisionTracking() error {
 			triggers = append(triggers, sqliteNamedTrigger{name: trigger, table: table, operation: operation, sql: query})
 		}
 	}
-	return s.ensureSQLiteRevisionTriggers("start admission", triggers)
+	return triggers
 }
 
 func startAdmissionRevisionTables() []string {
@@ -77,7 +84,7 @@ func postgresStartAdmissionTriggerProbeSQL() string {
 		SELECT 1 FROM pg_trigger
 		WHERE tgrelid = ?::regclass AND tgname = ? AND NOT tgisinternal
 			AND tgparentid = 0 AND tgconstraint <> 0
-			AND tgfoid = to_regprocedure('apexload_bump_start_admission_revision()')
+			AND tgfoid = to_regprocedure(quote_ident(current_schema()) || '.apexload_bump_start_admission_revision()')
 			AND tgtype = ? AND tgenabled = 'O'
 			AND tgdeferrable AND tginitdeferred
 			AND tgnargs = 0 AND tgattr = ''::int2vector

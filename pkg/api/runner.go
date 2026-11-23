@@ -640,16 +640,19 @@ type ManagedTest struct {
 	// run starts and replaced, never mutated (protected by tr.mu).
 	http3Preflight *RunArchiveHTTP3Preflight
 
-	TerminationMode       string `json:"termination_mode,omitempty"`
-	podCapacityEnabled    bool
-	ID                    string                            `json:"id"`
-	RefKey                string                            `json:"ref_key,omitempty"`
-	MaterializationKey    string                            `json:"-"`
-	Name                  string                            `json:"name"`
-	Status                string                            `json:"status"`
-	ApplicationID         string                            `json:"application_id,omitempty"`
-	ReleaseID             string                            `json:"release_id,omitempty"`
-	ScenarioID            string                            `json:"scenario_id,omitempty"`
+	TerminationMode    string `json:"termination_mode,omitempty"`
+	podCapacityEnabled bool
+	ID                 string `json:"id"`
+	RefKey             string `json:"ref_key,omitempty"`
+	MaterializationKey string `json:"-"`
+	Name               string `json:"name"`
+	Status             string `json:"status"`
+	ApplicationID      string `json:"application_id,omitempty"`
+	ReleaseID          string `json:"release_id,omitempty"`
+	ScenarioID         string `json:"scenario_id,omitempty"`
+	// ScenarioAutoAssigned: storage gave this scripts-only run its project's
+	// scenario; the run did not choose it (storage.ScenarioChosenByRun).
+	ScenarioAutoAssigned  bool                              `json:"scenario_auto_assigned,omitempty"`
 	ProjectID             string                            `json:"project_id,omitempty"`
 	FolderID              *string                           `json:"folder_id,omitempty"`
 	DataPools             []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`

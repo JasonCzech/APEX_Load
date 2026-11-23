@@ -126,7 +126,9 @@ func (s *SQLiteStore) ObjectRestoredAfter(kind, id string, plannedAt time.Time) 
 }
 
 func ensureTestSourcesActiveTx(tx *storeTx, test *TestRecord) error {
-	if test.ScenarioID != "" {
+	// A scripts-only run did not choose the scenario it was given: archiving
+	// that scenario does not stop the run (its scripts are still checked).
+	if ScenarioChosenByRun(test.ScenarioID, test.ScenarioAutoAssigned) {
 		if err := ensureObjectActiveTx(tx, "scenario", test.ScenarioID); err != nil {
 			return err
 		}

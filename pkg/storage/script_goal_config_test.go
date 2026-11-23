@@ -286,53 +286,6 @@ func TestScriptGoalConfigEncodingFailureDoesNotMutateStoredGoals(t *testing.T) {
 	requireScriptGoals(t, store, script.ID, scriptGoalsFixture())
 }
 
-func TestScriptGoalConfigMigrationPreservesPublishedLedger(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "release35-goals.db")
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	script := &dsl.Script{ID: "migration-goals", Name: "Legacy goals absent", ProjectID: DefaultProjectID}
-	if err := store.SaveScript(script); err != nil {
-		t.Fatal(err)
-	}
-	before, err := store.SchemaStatus()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := removeScriptRevisionTrackingForTest(store); err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range []string{`ALTER TABLE scripts DROP COLUMN content_revision`, `ALTER TABLE scripts DROP COLUMN goal_config_json`, `DELETE FROM schema_migrations WHERE version>=36`} {
-		if _, err := store.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	upgraded, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upgraded.Close()
-	after, err := upgraded.SchemaStatus()
-	if err != nil || after.AppliedVersion != currentSchemaRelease().Version || len(after.Applied) != len(schemaReleases) || !reflect.DeepEqual(before.Applied[:35], after.Applied[:35]) {
-		t.Fatalf("upgrade changed released identities: %#v, %v", after, err)
-	}
-	requireScriptGoals(t, upgraded, script.ID, nil)
-	var raw *string
-	if err := upgraded.db.QueryRow(`SELECT goal_config_json FROM scripts WHERE id=?`, script.ID).Scan(&raw); err != nil || raw != nil {
-		t.Fatalf("legacy goal column = %#v, %v; want SQL NULL", raw, err)
-	}
-	persisted := requireScriptGoals(t, upgraded, script.ID, nil)
-	persisted.GoalConfig = scriptGoalsFixture()
-	if err := upgraded.SaveScript(persisted); err != nil {
-		t.Fatal(err)
-	}
-	requireScriptGoals(t, upgraded, script.ID, scriptGoalsFixture())
-}
-
 func TestScriptGoalConfigRulesetFencedUpdate(t *testing.T) {
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "ruleset-goals.db"))
 	if err != nil {
@@ -355,35 +308,4 @@ func TestScriptGoalConfigRulesetFencedUpdate(t *testing.T) {
 		t.Fatalf("fenced goals update = %t, %v", updated, err)
 	}
 	requireScriptGoals(t, store, script.ID, scriptGoalsFixture())
-}
-
-func TestScriptGoalConfigBlankIDRepairPreservesGoals(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "repair-goals.db")
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := marshalScriptForStorage(&dsl.Script{GoalConfig: scriptGoalsFixture()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC()
-	if _, err := store.db.Exec(`INSERT INTO scripts (id, name, protocol, version, project_id, goal_config_json, config, data_sources, parameters, init, actions, teardown, created_at, updated_at)
-		VALUES (' ', 'Repair goals', 'http', '1', ?, ?, '{}', '[]', '[]', '[]', '[]', '[]', ?, ?)`, DefaultProjectID, encoded.goals, now, now); err != nil {
-		t.Fatal(err)
-	}
-	asPreQuietBootDatabase(t, store)
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	repaired, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer repaired.Close()
-	var id string
-	if err := repaired.db.QueryRow(`SELECT id FROM scripts WHERE name='Repair goals'`).Scan(&id); err != nil || strings.TrimSpace(id) == "" {
-		t.Fatalf("blank ID not repaired: %q, %v", id, err)
-	}
-	requireScriptGoals(t, repaired, id, scriptGoalsFixture())
 }

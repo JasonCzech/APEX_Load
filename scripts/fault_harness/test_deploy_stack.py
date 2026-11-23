@@ -30,6 +30,7 @@ class StackDeploymentTest(unittest.TestCase):
 
     def setUp(self):
         self.calls = []
+        self.baseline_answers = []
         self.ns = None
         self.fail_phase = None
         self.keda_ready = True
@@ -71,6 +72,10 @@ class StackDeploymentTest(unittest.TestCase):
             return response
         if self.fail_phase == 'dependencies' and 'rollout' in argv:
             raise DeploymentError('simulated readiness failure')
+        if '-tAc' in argv:
+            # The baseline readiness query: answers from the scripted list,
+            # then "built".
+            return (self.baseline_answers.pop(0) if self.baseline_answers else 't') + '\n'
         if self.fail_phase == 'auth' and 'exec' in argv:
             raise DeploymentError('simulated incompatible auth')
         if self.fail_phase == 'interrupt' and 'apply' in argv:
@@ -98,15 +103,22 @@ class StackDeploymentTest(unittest.TestCase):
     def test_complete_order_and_readiness_are_not_qualification(self):
         self.deployment().run()
         stages = [e['phase'] for e in json.loads((self.output / 'events.json').read_text())]
-        self.assertEqual(stages, ['kindnet-resources', 'dependencies', 'bootstrap-auth', 'application', 'monitoring', 'completed'])
+        self.assertEqual(stages, ['kindnet-resources', 'dependencies', 'application', 'bootstrap-auth', 'monitoring', 'completed'])
         result = json.loads((self.output / 'result.json').read_text())
         self.assertTrue(result['deployed'])
         self.assertFalse(result['qualified'])
         self.assertEqual(result['namespace_uid'], 'created-namespace')
         calls = [argv for argv, _, _ in self.calls]
-        auth_index = next(i for i, argv in enumerate(calls) if 'exec' in argv)
+        # Controllers build the schema first; auth is seeded into it once the
+        # baseline exists, then the controllers restart and become ready.
         app_index = next(i for i, (_, data, _) in enumerate(self.calls) if data and 'stack/application' in data)
-        self.assertLess(auth_index, app_index)
+        ready_index = next(i for i, argv in enumerate(calls) if '-tAc' in argv)
+        auth_index = next(i for i, (argv, data, _) in enumerate(self.calls) if 'exec' in argv and data)
+        restart_index = next(i for i, argv in enumerate(calls) if 'restart' in argv)
+        self.assertLess(app_index, ready_index)
+        self.assertLess(ready_index, auth_index)
+        self.assertLess(auth_index, restart_index)
+        self.assertNotIn('CREATE TABLE', self.calls[auth_index][1])
         auth = self.calls[auth_index]
         self.assertIn('ON_ERROR_STOP=1', auth[0])
         self.assertIn('incompatible fault authentication settings', auth[1])
@@ -151,8 +163,51 @@ class StackDeploymentTest(unittest.TestCase):
                 events = json.loads((self.output / 'events.json').read_text())
                 self.assertTrue(events[-1]['resources_preserved'])
                 self.assertFalse((self.output / 'result.json').exists())
-                self.assertFalse(any(data and 'stack/application' in data for _, data, _ in self.calls))
+                if phase == 'auth':
+                    # The controllers were applied (they build the schema);
+                    # nothing after the failed seed ran.
+                    self.assertFalse(any('restart' in argv for argv, _, _ in self.calls))
+                else:
+                    self.assertFalse(any(data and 'stack/application' in data for _, data, _ in self.calls))
                 self.assertFalse(any('delete' in argv for argv, _, _ in self.calls))
+
+    def test_auth_seed_waits_for_the_baseline_schema(self):
+        deployment = self.deployment()
+        self.baseline_answers = ['f', 'f']
+        deployment.bootstrap_auth(timeout=60, sleep=lambda _: None)
+        checks = [argv for argv, _, _ in self.calls if '-tAc' in argv]
+        seeds = [data for argv, data, _ in self.calls if 'exec' in argv and data]
+        self.assertEqual(len(checks), 3)
+        self.assertEqual(len(seeds), 1)
+
+    def test_auth_seed_gives_up_without_a_baseline(self):
+        deployment = self.deployment()
+        self.baseline_answers = ['f'] * 1000
+        with self.assertRaises(DeploymentError):
+            deployment.bootstrap_auth(timeout=0, sleep=lambda _: None)
+        self.assertFalse(any('exec' in argv and data for argv, data, _ in self.calls))
+
+    def test_auth_seed_retries_a_failing_or_hung_readiness_probe(self):
+        # A probe that fails (psql exits non-zero while the database starts)
+        # or hangs is retried until the deadline, then reported.
+        import subprocess
+        deployment = self.deployment()
+        failures = [DeploymentError('psql exited 2'), subprocess.TimeoutExpired(['psql'], 30)]
+        real = deployment.execute
+
+        def flaky(argv, data=None, timeout=20):
+            if '-tAc' in argv and failures:
+                raise failures.pop(0)
+            return real(argv, data=data, timeout=timeout)
+        deployment.execute = flaky
+        deployment.bootstrap_auth(timeout=60, sleep=lambda _: None)
+        self.assertEqual(len([data for argv, data, _ in self.calls if 'exec' in argv and data]), 1)
+
+        def hung(argv, data=None, timeout=20):
+            raise subprocess.TimeoutExpired(argv, timeout)
+        deployment.execute = hung
+        with self.assertRaises(DeploymentError):
+            deployment.bootstrap_auth(timeout=0, sleep=lambda _: None)
 
     def test_command_error_cannot_echo_secret_manifests(self):
         from subprocess import CompletedProcess

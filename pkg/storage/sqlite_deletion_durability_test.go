@@ -536,52 +536,6 @@ func TestArchiveFinalizationTokenCASRejectsStaleWorker(t *testing.T) {
 	}
 }
 
-func TestLegacyArchiveFinalizationIntentGetsOpaqueTokenBeforeWorkersStart(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "apexload.db")
-	store, err := NewSQLiteStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC()
-	projectID := "legacy-finalization-token"
-	testID := "legacy-finalization-token-test"
-	if err := store.SaveProject(&Project{ID: projectID, Name: projectID, CreatedAt: now}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveTest(&TestRecord{ID: testID, Name: testID, Status: "COMPLETE", ProjectID: projectID, StartTime: now}); err != nil {
-		t.Fatal(err)
-	}
-	job := &ArchiveFinalizationJob{TestID: testID, ProjectID: projectID, ArchiveRecord: RunArchiveRecord{
-		TestID: testID, ArchivePath: "/archive/legacy", ManifestPath: "/archive/legacy/manifest.json", CreatedAt: now, CompletedAt: now,
-	}}
-	if err := store.SaveArchiveFinalizationJob(job); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`UPDATE archive_finalization_jobs SET intent_token = '' WHERE test_id = ?`, testID); err != nil {
-		t.Fatal(err)
-	}
-	asPreQuietBootDatabase(t, store)
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	reopened, err := NewSQLiteStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	upgraded, err := reopened.GetArchiveFinalizationJob(testID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if upgraded.IntentToken == "" {
-		t.Fatal("legacy finalization row was exposed to workers with an empty token")
-	}
-	if err := reopened.MarkArchiveFinalizationJobFailedIfToken(testID, "", errors.New("unsafe legacy worker"), now); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("empty-token failure annotation error = %v, want sql.ErrNoRows", err)
-	}
-}
-
 func TestArchiveRefreshCompletionAcknowledgesOnlyObservedToken(t *testing.T) {
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
 	if err != nil {

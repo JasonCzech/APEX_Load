@@ -41,7 +41,9 @@ func TestPostgresInitializationRetriesOnLockTimeout(t *testing.T) {
 	}
 	defer db.Close()
 	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, `ALTER TABLE run_monitor_collector_readiness DROP COLUMN capabilities_json`); err != nil {
+	// A release without a group, as project creation leaves one, so the
+	// start has the UPDATE to run.
+	if _, err := db.ExecContext(ctx, `UPDATE releases SET group_id = NULL`); err != nil {
 		t.Fatal(err)
 	}
 	holder, err := db.BeginTx(ctx, nil)
@@ -49,15 +51,15 @@ func TestPostgresInitializationRetriesOnLockTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer holder.Rollback()
-	// ACCESS SHARE, as any open read transaction holds; ADD COLUMN needs
-	// ACCESS EXCLUSIVE.
-	if _, err := holder.ExecContext(ctx, `LOCK TABLE run_monitor_collector_readiness IN ACCESS SHARE MODE`); err != nil {
+	// SHARE, as an index build holds; the release-group UPDATE init runs on
+	// every start needs ROW EXCLUSIVE, and readers are not blocked.
+	if _, err := holder.ExecContext(ctx, `LOCK TABLE releases IN SHARE MODE`); err != nil {
 		t.Fatal(err)
 	}
 
 	var timeouts atomic.Int64
 	previous := SetQueryObserver(func(event QueryEvent) {
-		if event.ErrorClass == "sqlstate_55" && strings.Contains(event.Statement, "ALTER TABLE run_monitor_collector_readiness") {
+		if event.ErrorClass == "sqlstate_55" && strings.Contains(event.Statement, "UPDATE releases SET group_id") {
 			timeouts.Add(1)
 		}
 	})
@@ -87,7 +89,7 @@ func TestPostgresInitializationRetriesOnLockTimeout(t *testing.T) {
 			started := time.Now()
 			readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			var count int
-			err := db.QueryRowContext(readCtx, `SELECT COUNT(*) FROM run_monitor_collector_readiness`).Scan(&count)
+			err := db.QueryRowContext(readCtx, `SELECT COUNT(*) FROM releases`).Scan(&count)
 			cancel()
 			if err != nil {
 				readErr.Store(err)
@@ -131,13 +133,12 @@ func TestPostgresInitializationRetriesOnLockTimeout(t *testing.T) {
 	if blocked := time.Duration(longest.Load()); blocked > lockTimeout+time.Second {
 		t.Errorf("a concurrent read waited %v, want at most about lock_timeout (%v)", blocked, lockTimeout)
 	}
-	var present bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
-		WHERE table_schema = current_schema() AND table_name = 'run_monitor_collector_readiness' AND column_name = 'capabilities_json')`).Scan(&present); err != nil {
+	var ungrouped int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM releases WHERE group_id IS NULL OR group_id = ''`).Scan(&ungrouped); err != nil {
 		t.Fatal(err)
 	}
-	if !present {
-		t.Fatal("initialization completed without adding the column")
+	if ungrouped != 0 {
+		t.Fatalf("initialization completed leaving %d releases without a group", ungrouped)
 	}
 }
 

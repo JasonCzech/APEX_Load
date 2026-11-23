@@ -78,10 +78,10 @@ telemetry parity. Conditional runtime-adjustment matrix rows, the 24-hour single
 (`evidence/M3/soak-24h/`), and DEF-26 (compacted terminal payloads still retain durable history rows
 in an in-memory map) remain open.
 
-M4 is underway with an ordered, fingerprinted `schema_migrations` ledger shared by SQLite and
-PostgreSQL (at migration v86, `durable-telemetry-render-population`, as of 2026-10-28). Store construction records convergence only after the full idempotent schema, backfill,
-index, foreign-key, and optional Timescale sequence succeeds; reopening is idempotent, changed
-release identities fail closed, and a database newer than the binary is rejected. Configured stores
+M4 is underway. The schema starts from a fresh baseline (2026-11-22): an empty database is
+built in one transaction and recorded as `schema_migrations` version 100 (`baseline`, with a
+per-dialect fingerprint); a database at the baseline starts with no DDL; anything else, including
+every database an earlier build created and one newer than the binary, is refused unchanged. Configured stores
 expose a read-only `SchemaStatusProvider`, backend readiness reports `apexload.schema.v2`, and
 PostgreSQL 16 analysis writer-ownership and reference fault checks passed in
 [roadmap-na-d1-local-macos-2026-10-28](reviews/roadmap-na-d1-local-macos-2026-10-28/README.md). The full-suite PostgreSQL dialect inventory, SQLite→PostgreSQL mover,

@@ -197,6 +197,7 @@ func TestCreateTestTimeslotStrictRejects(t *testing.T) {
 			runner, store := storeBackedRunner(t)
 			ts := approvedTimeslot(time.Now())
 			tc.mutate(ts)
+			saveReservationProjects(t, store, ts.ProjectID)
 			if err := store.SaveCapacityReservation(ts); err != nil {
 				t.Fatalf("save timeslot: %v", err)
 			}
@@ -238,6 +239,7 @@ func TestReservationAwareAdmissionBlocksOtherTenant(t *testing.T) {
 	runner.settings.CapacityPlanning.Availability.ConfiguredAvailableGenerators = 10
 	now := time.Now()
 	// project-a holds an approved, bound timeslot reserving 8 of 10 generators.
+	saveReservationProjects(t, store, "project-a")
 	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
 		ID: "ts-a", ProjectID: "project-a", StartAt: now.Add(-time.Hour), EndAt: now.Add(time.Hour),
 		ApprovalState: "approved", BoundTestID: reservedStr("a-test"),

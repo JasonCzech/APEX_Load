@@ -58,6 +58,30 @@ function pairedScenarioSave(saved: StoredScenario, projectId: string | undefined
   return { kind: 'saved', saved, baseline, replayed } as const
 }
 
+/**
+ * What a 409 from a project-draft save means: the scenario the draft names
+ * was deleted while it saved (body code scenario_deleted: keep the draft and
+ * save it again without the scenario), or someone saved the draft after it
+ * was opened (a revision conflict: theirs stays, the next save makes a new
+ * draft). null for any other error.
+ */
+export function projectDraftSaveConflict(cause: unknown): 'scenario_deleted' | 'revision' | null {
+  if (!(cause instanceof ApiError) || cause.status !== 409) return null
+  return cause.code === 'scenario_deleted' ? 'scenario_deleted' : 'revision'
+}
+
+/** The scenario a draft save found deleted, in the builder session and project it was found in. */
+export type GoneDraftScenario = { session: number; projectId: string; scenarioId: string }
+
+/**
+ * Whether the next draft save leaves out the scenario a save found deleted:
+ * only in the same builder session and project, for the same scenario. A new
+ * session, project or scenario starts clean.
+ */
+export function draftScenarioStillGone(gone: GoneDraftScenario | null, current: { session: number; projectId: string; scenarioId?: string | null }): boolean {
+  return Boolean(gone && current.scenarioId && gone.session === current.session && gone.projectId === current.projectId && gone.scenarioId === current.scenarioId)
+}
+
 /** A deleted project draft may be recreated; a conflicting revision never is. */
 export async function persistScenarioProjectDraft(
   projectId: string,

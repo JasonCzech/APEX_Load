@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"log/slog"
@@ -114,17 +113,15 @@ func logPostgresInitializationLockWait(ctx context.Context, done <-chan struct{}
 	}
 }
 
-// Both the normal pool and a pinned initialization session implement this
-// surface. Pinning avoids consuming an extra pool slot (including max-open=1)
-// and prevents reconnecting on a different session after losing the lock.
-type storeExecutor interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
-}
-
-func (db *storeDB) executor() storeExecutor {
+// executor is where a store statement runs: the baseline build transaction
+// while init() builds an empty database, else the pinned initialization
+// session while a PostgreSQL store initializes, else the pool. Pinning avoids
+// consuming an extra pool slot (including max-open=1) and prevents
+// reconnecting on a different session after losing the lock.
+func (db *storeDB) executor() statementRunner {
+	if db.schemaBuild != nil {
+		return db.schemaBuild.runner
+	}
 	if db.initializationConn != nil {
 		return db.initializationConn
 	}

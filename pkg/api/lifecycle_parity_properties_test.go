@@ -600,7 +600,6 @@ var lifecycleScriptInsertSites = map[string]string{
 	"upsertBrunoImportScriptTx":     "create",
 	"CommitGitHubScriptImport":      "create",
 	"SaveScript":                    "create",
-	"backfillOneBlankScriptID":      "migration",
 }
 
 // lifecycleStoreCreateEntries are the only exported store methods that may

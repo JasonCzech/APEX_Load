@@ -81,6 +81,9 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
 			return
 		}
+		if writeScenarioDeletedConflict(w, err) {
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -204,6 +207,9 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 		}
 		if errors.Is(err, errExecutionPlanRevisionConflict) {
 			writeError(w, http.StatusConflict, "execution plan was modified by another request; reload and retry")
+			return
+		}
+		if writeScenarioDeletedConflict(w, err) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())

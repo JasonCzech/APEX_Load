@@ -9,9 +9,7 @@ import (
 	"fmt"
 	neturl "net/url"
 	"os"
-	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -78,7 +76,6 @@ func TestPostgresScriptContentRevisionIntegration(t *testing.T) {
 		{"authored_placement", exerciseScriptAuthoringPlacement},
 		{"locked_policy_ruleset", exerciseScriptAuthoringPolicyAndRuleset},
 		{"imports_rollback_receipts", exerciseScriptRevisionImports},
-		{"blank_id_incarnation_and_placement", exerciseScriptRevisionBlankIDRepair},
 	} {
 		t.Run(tc.name, func(t *testing.T) { store, _ := newPostgresScriptRevisionFixture(t); tc.run(t, store) })
 	}
@@ -90,148 +87,6 @@ func TestPostgresScriptContentRevisionIntegration(t *testing.T) {
 		}
 		defer second.Close()
 		exerciseScriptAuthoringCoherentRead(t, first, second.SQLiteStore)
-	})
-	t.Run("migration_reopen_and_shape_repair", func(t *testing.T) {
-		store, url := newPostgresScriptRevisionFixture(t)
-		defer func() { store.Close() }()
-		script := &dsl.Script{ID: "pg-migration-revision", Name: "Original", ProjectID: DefaultProjectID, GoalConfig: scriptGoalsFixture()}
-		if err := store.SaveScript(script); err != nil {
-			t.Fatal(err)
-		}
-		before, err := store.SchemaStatus()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := removeScriptRevisionTrackingForTest(store); err != nil {
-			t.Fatal(err)
-		}
-		for _, query := range []string{`ALTER TABLE scripts DROP COLUMN content_revision`, `DELETE FROM schema_migrations WHERE version=37`} {
-			if _, err := store.db.Exec(query); err != nil {
-				t.Fatal(err)
-			}
-		}
-		store.Close()
-		opened, err := NewPostgresStore(url, StoreConnectionOptions{}, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		store = opened.SQLiteStore
-		after, err := store.SchemaStatus()
-		if err != nil || after.AppliedVersion != currentSchemaRelease().Version || !reflect.DeepEqual(before.Applied[:36], after.Applied[:36]) {
-			t.Fatalf("published ledger %#v %v", after, err)
-		}
-		snapshot := requireScriptAuthoring(t, store, script.ID)
-		if !reflect.DeepEqual(snapshot.Script.GoalConfig, scriptGoalsFixture()) {
-			t.Fatal("release36 goals changed")
-		}
-		if _, err := store.db.Exec(`ALTER TABLE scripts DISABLE TRIGGER apexload_script_content_parent`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.db.Exec(`CREATE OR REPLACE FUNCTION apexload_mint_script_content_revision() RETURNS TRIGGER AS $body$BEGIN RETURN NEW; END;$body$ LANGUAGE plpgsql`); err != nil {
-			t.Fatal(err)
-		}
-		store.Close()
-		opened, err = NewPostgresStore(url, StoreConnectionOptions{}, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		store = opened.SQLiteStore
-		if requireScriptAuthoring(t, store, script.ID).ContentRevision != snapshot.ContentRevision {
-			t.Fatal("reopen reminted valid nonce")
-		}
-		if _, err := store.db.Exec(`UPDATE scripts SET name='Restored trigger' WHERE id=?`, script.ID); err != nil {
-			t.Fatal(err)
-		}
-		if requireScriptAuthoring(t, store, script.ID).ContentRevision == snapshot.ContentRevision {
-			t.Fatal("disabled/wrong-function trigger not repaired")
-		}
-		if _, err := store.db.Exec(`UPDATE scripts SET content_revision='' WHERE id=?`, script.ID); err != nil {
-			t.Fatal(err)
-		}
-		store.Close()
-		opened, err = NewPostgresStore(url, StoreConnectionOptions{}, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		store = opened.SQLiteStore
-		backfilled := requireScriptAuthoring(t, store, script.ID)
-		store.Close()
-		opened, err = NewPostgresStore(url, StoreConnectionOptions{}, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		store = opened.SQLiteStore
-		if requireScriptAuthoring(t, store, script.ID).ContentRevision != backfilled.ContentRevision {
-			t.Fatal("missing-only backfill repeated")
-		}
-		if _, err := store.db.Exec(`UPDATE scripts SET content_revision='bad' WHERE id=?`, script.ID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.GetScriptAuthoringSnapshot(script.ID); !errors.Is(err, ErrScriptAuthoringUnavailable) {
-			t.Fatalf("invalid persisted nonce accepted%v", err)
-		}
-		store.Close()
-		if rejected, err := NewPostgresStore(url, StoreConnectionOptions{}, false); !errors.Is(err, ErrScriptAuthoringUnavailable) {
-			if rejected != nil {
-				rejected.Close()
-			}
-			t.Fatalf("invalid nonce silently repaired%v", err)
-		}
-	})
-	t.Run("concurrent_initialization", func(t *testing.T) {
-		store, url := newPostgresScriptRevisionFixture(t)
-		if err := store.SaveScript(&dsl.Script{ID: "pg-parallel-init", Name: "Original", ProjectID: DefaultProjectID}); err != nil {
-			t.Fatal(err)
-		}
-		if err := removeScriptRevisionTrackingForTest(store); err != nil {
-			t.Fatal(err)
-		}
-		for _, query := range []string{`ALTER TABLE scripts DROP COLUMN content_revision`, `DELETE FROM schema_migrations WHERE version=37`} {
-			if _, err := store.db.Exec(query); err != nil {
-				t.Fatal(err)
-			}
-		}
-		store.Close()
-		outcomes := make(chan *PostgresStore, 2)
-		failures := make(chan error, 2)
-		var wg sync.WaitGroup
-		for range 2 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				store, err := NewPostgresStore(url, StoreConnectionOptions{}, false)
-				outcomes <- store
-				failures <- err
-			}()
-		}
-		wg.Wait()
-		close(outcomes)
-		close(failures)
-		var opened []*PostgresStore
-		for reopened := range outcomes {
-			if reopened != nil {
-				opened = append(opened, reopened)
-				t.Cleanup(func() { reopened.Close() })
-			}
-		}
-		for err := range failures {
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		var nonce string
-		for _, reopened := range opened {
-			snapshot := requireScriptAuthoring(t, reopened.SQLiteStore, "pg-parallel-init")
-			if nonce != "" && snapshot.ContentRevision != nonce {
-				t.Fatal("concurrent initialization reminted nonce")
-			}
-			nonce = snapshot.ContentRevision
-			status, err := reopened.SchemaStatus()
-			if err != nil || status.AppliedVersion != currentSchemaRelease().Version || len(status.Pending) != 0 {
-				t.Fatalf("concurrent ledger%#v %v", status, err)
-			}
-			reopened.Close()
-		}
 	})
 	t.Run("legacy_writer_hierarchy_lock_order", func(t *testing.T) {
 		store, url := newPostgresScriptRevisionFixture(t)

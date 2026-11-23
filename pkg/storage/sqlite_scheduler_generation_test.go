@@ -29,32 +29,6 @@ func TestSchedulerLeaseGenerationSchemaUsesBigint(t *testing.T) {
 		}
 	}
 
-	var additiveMigration string
-	for _, migration := range schemaColumnMigrations() {
-		if migration.name == "scheduler_leases.generation" {
-			additiveMigration = migration.query
-			break
-		}
-	}
-	if additiveMigration != `ALTER TABLE scheduler_leases ADD COLUMN generation BIGINT NOT NULL DEFAULT 1` {
-		t.Fatalf("scheduler lease additive migration = %q, want BIGINT generation", additiveMigration)
-	}
-}
-
-func TestPostgresSchedulerLeaseGenerationMigrationIsGuardedAndIdempotent(t *testing.T) {
-	for _, fragment := range []string{
-		"attrelid = 'scheduler_leases'::regclass",
-		"attname = 'generation'",
-		"atttypid <> 'int8'::regtype",
-		"ALTER TABLE scheduler_leases ALTER COLUMN generation TYPE BIGINT",
-	} {
-		if !strings.Contains(postgresSchedulerLeaseGenerationBigintMigration, fragment) {
-			t.Errorf("Postgres scheduler generation migration missing %q: %s", fragment, postgresSchedulerLeaseGenerationBigintMigration)
-		}
-	}
-	if got := rewriteSQL(postgresSchedulerLeaseGenerationBigintMigration, storeDialectPostgres); got != postgresSchedulerLeaseGenerationBigintMigration {
-		t.Fatalf("dialect rewrite changed native Postgres migration:\ngot:  %s\nwant: %s", got, postgresSchedulerLeaseGenerationBigintMigration)
-	}
 }
 
 func TestSchedulerLeaseGenerationAdvancesOnlyOnTakeover(t *testing.T) {

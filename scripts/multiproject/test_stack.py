@@ -75,6 +75,58 @@ class RenderTest(unittest.TestCase):
         self.assertIn('ON CONFLICT(key) DO NOTHING', sql)
         self.assertIn('RAISE EXCEPTION', sql)
         self.assertTrue(sql.startswith('BEGIN;') and sql.rstrip().endswith('COMMIT;'))
+        # A controller refuses a database holding APEX Load tables without its
+        # ledger, so the seed creates none and waits for the baseline.
+        self.assertNotIn('CREATE TABLE', sql)
+        self.assertIn("schema_migrations WHERE version = 100 AND name = 'baseline'", sql)
+        self.assertIn(stack.BASELINE_NOT_READY, sql)
+        self.assertLess(sql.index(stack.BASELINE_NOT_READY), sql.index('INSERT INTO app_settings'))
+
+    def bootstrap_runner(self, outcomes):
+        calls = []
+        logs = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, logs)
+
+        def compose(*args, **kwargs):
+            calls.append(args)
+            code, output = outcomes.pop(0)
+            return subprocess.CompletedProcess(args, code, output)
+        runner = mock.Mock(compose=compose, logs=logs)
+        return runner, calls
+
+    def test_bootstrap_auth_retries_only_until_the_baseline_exists(self):
+        runner, calls = self.bootstrap_runner([(3, 'ERROR: ' + stack.BASELINE_NOT_READY), (3, 'ERROR: ' + stack.BASELINE_NOT_READY), (0, 'COMMIT')])
+        with mock.patch.object(stack.time, 'sleep'):
+            stack.Stack.bootstrap_auth(runner, timeout=60)
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all('db-bootstrap' in call for call in calls))
+
+    def test_bootstrap_auth_stops_on_another_error(self):
+        runner, calls = self.bootstrap_runner([(3, 'ERROR: incompatible authentication settings')])
+        with self.assertRaises(stack.StackError):
+            stack.Stack.bootstrap_auth(runner, timeout=60)
+        self.assertEqual(len(calls), 1)
+
+    def test_bootstrap_auth_reports_a_hung_run_as_a_stack_error(self):
+        # main() catches StackError only: a hung run must not escape as a
+        # TimeoutExpired traceback.
+        logs = Path(tempfile.mkdtemp())
+        calls = []
+
+        def compose(*args, **kwargs):
+            calls.append(args)
+            raise subprocess.TimeoutExpired(['docker', 'compose', 'run'], kwargs.get('timeout'))
+        runner = mock.Mock(compose=compose, logs=logs)
+        with mock.patch.object(stack.time, 'sleep'):
+            with self.assertRaises(stack.StackError):
+                stack.Stack.bootstrap_auth(runner, timeout=0)
+        self.assertEqual(len(calls), 1)
+
+    def test_controllers_start_before_auth_is_seeded(self):
+        source = Path(stack.__file__).read_text()
+        start = source[source.index('    def start(self):'):source.index('    def bootstrap_auth(')]
+        self.assertLess(start.index("'up', '--detach', *CONTROLLERS"), start.index('self.bootstrap_auth()'))
+        self.assertNotIn("'run', '--rm', '--no-deps', 'db-bootstrap'", start)
 
     def test_s3_identity_is_scoped_to_the_archive_bucket(self):
         identities = json.loads(stack.render_s3_identities(stack.new_credentials()))['identities']

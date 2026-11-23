@@ -112,7 +112,7 @@ var schemaLintBaselineTables = stringSet(
 	"grafana_import_sessions", "import_assets", "live_table_finalizations", "live_table_journal", "live_tables",
 	"local_auth_credentials", "local_auth_runtime", "local_auth_sessions", "monitor_bindings",
 	"monitor_collection_leases", "monitor_management_polls", "monitor_sources", "monitoring_collectors",
-	"object_activity_events", "object_activity_migrations", "object_archive_states", "object_repositories",
+	"object_activity_events", "object_archive_states", "object_repositories",
 	"pod_capacity_reservations", "powerbi_publishes", "preparations", "project_live_table_attachments",
 	"project_live_table_instances", "project_live_table_journal", "project_live_table_operator_receipts",
 	"project_live_tables", "project_secret_provider_metadata", "project_secrets", "projects", "prometheus_connections",
@@ -238,16 +238,12 @@ var schemaLintAllowances = map[schemaLintKey]string{
 var schemaLintDeclaredIndexPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)`)
 
 // schemaLintDeclaredIndexes returns every index name the boot schema declares:
-// the table DDL list, the column migrations, schemaIndexes and the data-pool
-// paging index init() creates ahead of its backfill. Since WP0.5 the boot
+// the table DDL list, schemaIndexes and the data-pool paging index. Since WP0.5 the boot
 // schema is the only DDL path, so any other index in the catalog — one created
 // on a request path or by hand — is what L6 reports.
 func schemaLintDeclaredIndexes(dialect storeDialect) map[string]struct{} {
 	var statements []string
 	statements = append(statements, schemaCreateTableStatementsFor(dialect)...)
-	for _, migration := range schemaColumnMigrations() {
-		statements = append(statements, migration.statement(dialect))
-	}
 	for _, index := range schemaIndexes {
 		statements = append(statements, index.query)
 	}
@@ -749,7 +745,7 @@ func TestSchemaLintSQLite(t *testing.T) {
 // schemaLintBaselineTableCount is the size of schemaLintBaselineTables: 165 at
 // v92 and never more. It may only be lowered, together with removing a
 // dropped table from the baseline.
-const schemaLintBaselineTableCount = 165
+const schemaLintBaselineTableCount = 164
 
 // TestSchemaLintBaselineNeverGrows pins the frozen baseline. Growing it would
 // let a new table carry allowances, which R7 forbids.

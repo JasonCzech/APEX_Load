@@ -171,6 +171,14 @@ func (a *App) ExportDiagnostics() (string, error) {
 	build := buildinfo.Get()
 	a.lifecycleMu.RLock()
 	startupErr := a.startupErr
+	var refusal *DesktopStartupRefusal
+	if a.startupRefusal != nil {
+		copied := *a.startupRefusal
+		refusal = &copied
+		// The refusal's message as the screen shows it now (Start fresh
+		// may have been turned off since the start failed).
+		startupErr = copied.Message
+	}
 	server := a.server
 	appDataPath := a.appDataPath
 	logPath := a.logPath
@@ -187,6 +195,18 @@ func (a *App) ExportDiagnostics() (string, error) {
 		"log_path":      homeRelativize(logPath),
 		"startup_error": scrubText(startupErr),
 	}
+	if refusal != nil {
+		// A refused database: why, and what the screen offered.
+		payload["startup_refusal"] = map[string]any{
+			"cause":               refusal.Cause,
+			"reason":              refusal.Reason,
+			"detail":              scrubText(refusal.Detail),
+			"remedy":              scrubText(refusal.Remedy),
+			"start_fresh_offered": refusal.CanStartFresh,
+			"stuck_files":         homeRelativizedStuckFiles(refusal.StuckFiles),
+			"marker_path":         homeRelativize(refusal.MarkerPath),
+		}
+	}
 	if server != nil {
 		payload["api_address"] = server.BoundAddr()
 	}
@@ -195,4 +215,14 @@ func (a *App) ExportDiagnostics() (string, error) {
 		return "", err
 	}
 	return string(data), nil
+}
+
+// homeRelativizedStuckFiles is stuck files with their paths home-relativized,
+// as every path in the bundle is.
+func homeRelativizedStuckFiles(files []stuckStartFreshFile) []stuckStartFreshFile {
+	out := make([]stuckStartFreshFile, len(files))
+	for i, file := range files {
+		out[i] = stuckStartFreshFile{Current: homeRelativize(file.Current), Original: homeRelativize(file.Original), Kind: file.Kind}
+	}
+	return out
 }

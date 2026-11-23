@@ -272,54 +272,6 @@ func TestReplayArtifactReceiptConcurrentAdmission(t *testing.T) {
 	exerciseReplayArtifactConcurrentAdmission(t, first, second)
 }
 
-func TestReplayArtifactReceiptUpgradeAndRestart(t *testing.T) {
-	path := t.TempDir() + "/upgrade.db"
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.db.Exec(`DROP TABLE replay_artifact_receipts`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.db.Exec(`DELETE FROM schema_migrations WHERE version=74`); err != nil {
-		t.Fatal(err)
-	}
-	if err = store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	spec := replayReceiptFixture(t, store, "restart", "owner", "d")
-	if err = store.BeginReplayArtifactReceipt(ctx, spec, "owner", time.Hour, replayReceiptLimits()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.JoinReplayArtifactWriter(ctx, spec.SessionID, spec.ProjectID, spec.Generation, "owner"); err != nil {
-		t.Fatal(err)
-	}
-	if ok, e := store.PublishReplayArtifactReceipt(ctx, spec.SessionID, spec.ProjectID, spec.Generation, "owner"); e != nil || !ok {
-		t.Fatal(ok, e)
-	}
-	if err = store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	got, err := store.GetReplayArtifactReceipt(ctx, spec.SessionID, spec.ProjectID)
-	if err != nil || got.Spec != spec {
-		t.Fatal(got, err)
-	}
-	status, err := store.SchemaStatus()
-	if err != nil || status.AppliedVersion != currentSchemaRelease().Version {
-		t.Fatal(status, err)
-	}
-}
-
 func TestReplayArtifactReceiptExpiredLeaseCannotPublishFreshReceipt(t *testing.T) {
 	first, second := openSharedReplaySessionLeaseStores(t)
 	ctx := context.Background()

@@ -45,6 +45,13 @@ func TestTimescaleSetupStatements(t *testing.T) {
 	if !strings.Contains(joined, `create_hypertable('test_interval_summaries', 'timestamp', if_not_exists => TRUE, migrate_data => TRUE)`) {
 		t.Fatalf("missing hypertable conversion for test_interval_summaries:\n%s", joined)
 	}
+	// create_hypertable is qualified with the extension's schema, which may
+	// be another tenant's (applyTimescaleDB fills it in from pg_extension).
+	for _, statement := range statements[1:] {
+		if !strings.HasPrefix(statement, "SELECT "+timescaleExtensionSchemaPlaceholder+".create_hypertable(") {
+			t.Fatalf("unqualified hypertable statement %q", statement)
+		}
+	}
 }
 
 func TestTimescaleDefaultsDisabledOnSQLite(t *testing.T) {

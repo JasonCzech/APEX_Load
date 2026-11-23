@@ -488,7 +488,15 @@ func (s *SQLiteStore) SaveExternalResultImport(result *ExternalResultImport) err
 		return err
 	}
 	defer tx.Rollback()
+	// Noted before the placement's project lock (scenario_use_locks.go).
+	use, err := noteScenarioUsesTx(tx, []string{result.ScenarioID})
+	if err != nil {
+		return err
+	}
 	if _, err := validateExternalResultImportPlacement(tx, result, true); err != nil {
+		return use.deletedOr(err)
+	}
+	if err := use.lock(); err != nil {
 		return err
 	}
 	written, err := tx.Exec(`INSERT INTO external_result_imports (id, provider, name, project_id, application_id, release_id, scenario_id, source, summary_json, raw_json, archive_record_json, created_at)

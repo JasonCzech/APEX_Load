@@ -28,6 +28,12 @@ func OpenEntraRecoveryStore(ctx context.Context, config StoreConfig) (*SQLiteSto
 		if statErr != nil || !info.Mode().IsRegular() {
 			return nil, errors.New("APEXLOAD_DB must identify an existing SQLite database file")
 		}
+		// The start's own read-only inspection first: the read-write open
+		// below would roll back a hot journal or checkpoint a -wal of a
+		// database the controller refuses.
+		if _, err := inspectSQLiteFileBeforeOpening(config.SQLitePath); err != nil {
+			return nil, fmt.Errorf("the recovery database is not one this build opens: %w", err)
+		}
 		path := filepath.ToSlash(config.SQLitePath)
 		if !strings.HasPrefix(path, "/") {
 			path = "/" + path
@@ -53,7 +59,21 @@ func OpenEntraRecoveryStore(ctx context.Context, config StoreConfig) (*SQLiteSto
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	store := newSQLStore(db, dialect, StoreBackendInfo{Type: config.Backend})
-	release := currentSchemaRelease()
+	// The controller's start decision, without changing anything: on
+	// PostgreSQL the target-schema check (a search_path whose first schema
+	// is missing would resolve names in the next one), then the database
+	// must be at this build's baseline.
+	store.beginSchemaBoot()
+	start, err := store.inspectSchemaStart()
+	store.endSchemaBoot()
+	if err != nil || start != schemaStartAtBaseline {
+		_ = db.Close()
+		if err == nil {
+			err = errors.New("it holds no APEX Load schema")
+		}
+		return nil, fmt.Errorf("the recovery database is not one this build opens: %w", err)
+	}
+	release := currentSchemaRelease(dialect)
 	var version int
 	var fingerprint string
 	err = store.db.QueryRowContext(ctx, `SELECT version, fingerprint FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version, &fingerprint)

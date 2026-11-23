@@ -105,8 +105,8 @@ func checkRunArchiveCollectionCache(t *testing.T, s *SQLiteStore) {
 	}
 }
 
-func TestRunArchiveCollectionCacheUpgradeAndRestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+func TestRunArchiveCollectionCacheRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "restart.db")
 	s, err := NewSQLiteStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -119,11 +119,6 @@ func TestRunArchiveCollectionCacheUpgradeAndRestart(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	for _, query := range []string{"ALTER TABLE run_archive_collection_intents DROP COLUMN cache_limit_bytes", "ALTER TABLE run_archive_collection_intents DROP COLUMN cached_sources_json", "DELETE FROM schema_migrations WHERE version >= 20"} {
-		if _, err := s.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +128,7 @@ func TestRunArchiveCollectionCacheUpgradeAndRestart(t *testing.T) {
 	}
 	got, err := s.GetRunArchiveCollection(row.ID)
 	if err != nil || got.IntentToken != job.IntentToken || got.CacheLimitBytes != 0 || len(got.CachedSources) != 0 {
-		t.Fatalf("upgrade lost intent: %+v %v", got, err)
+		t.Fatalf("restart lost intent: %+v %v", got, err)
 	}
 	if _, ok, err := s.ConfigureRunArchiveCollectionCache(row.ID, job.IntentToken, 100, "", ""); err != nil || !ok {
 		t.Fatal(err)
