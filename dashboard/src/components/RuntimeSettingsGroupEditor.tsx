@@ -89,6 +89,7 @@ import { CredentialReferencesOnlyContext } from './runtime-settings/credentialEn
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import { inheritLabel, parseIntegerInput } from './runtimeFieldParsers'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
+import { RuntimeSubheadingProvider } from './runtimeTabs/RuntimeHeadingContext'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
 import { protocolsAreAllSoap } from './runtime-settings/soapInactiveSettings'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
@@ -180,6 +181,8 @@ export interface RuntimeSettingsGroupEditorProps {
    * a new object asks again (a host pointing at a field it refused).
    */
   focusRequest?: { paths: readonly string[] }
+  /** Heading tag for the editor panel title (`h3` inside h2 dialogs, `h4` in sections). */
+  headingLevel?: 'h3' | 'h4'
 }
 
 /** What the editor shows: the Summary of effective values, or one canonical group's settings. */
@@ -445,7 +448,9 @@ export default function RuntimeSettingsGroupEditor({
   credentialReferencesOnly = false,
   editsEnvAndRedaction = true,
   focusRequest,
+  headingLevel = 'h4',
 }: RuntimeSettingsGroupEditorProps) {
+  const Heading = headingLevel
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyTargets, setApplyTargets] = useState<number[]>([])
   const [applyNotice, setApplyNotice] = useState<string | null>(null)
@@ -621,7 +626,7 @@ export default function RuntimeSettingsGroupEditor({
       <div className="scenario-subpanel">
         <div className="scenario-assignment-header">
           <div>
-            <h4>Per-group runtime overrides</h4>
+            <Heading>Per-group runtime overrides</Heading>
             <p>Add a script group to layer per-group runtime overrides on top of the scenario defaults.</p>
           </div>
         </div>
@@ -1341,7 +1346,7 @@ export default function RuntimeSettingsGroupEditor({
   const javaOverrideBanner = draft.java_vuser ? (
     <div className="runtime-override-active-banner">
       <span>Overriding the script's Java VUser settings.</span>
-      <button type="button" className="link-button" aria-label="Reset Java VUser settings to inherited" onClick={() => clearField('java_vuser')}>
+      <button type="button" className="link-button" aria-label="Reset to inherited (Java VUser settings)" onClick={() => clearField('java_vuser')}>
         Reset to inherited
       </button>
     </div>
@@ -1620,7 +1625,7 @@ export default function RuntimeSettingsGroupEditor({
     <div className="scenario-subpanel" data-runtime-editor-mode="scenario" ref={editorRootRef}>
       <div className="scenario-assignment-header">
         <div>
-          <h4>{title || 'Per-group runtime overrides'}</h4>
+          <Heading>{title || 'Per-group runtime overrides'}</Heading>
           <p>{description || 'Set runtime for one group; unset fields inherit the script default. Use “Apply to groups” to copy a group’s settings to the others.'}</p>
         </div>
         {resetAllPaths.length > 0 && !resetAllPending && (
@@ -1675,11 +1680,13 @@ export default function RuntimeSettingsGroupEditor({
             Settings this version does not recognize: {unrecognizedPaths.join(', ')}.
             {' '}Runs of this layer are refused, and it cannot be saved, until they are removed.
           </p>
-          {unrecognizedPaths.map(path => (
-            <button key={path} type="button" className="link-button" onClick={() => resetPaths(path)} data-testid="runtime-unrecognized-path-remove" data-path={path}>
-              Remove {path}
-            </button>
-          ))}
+          <div className="runtime-override-notice-actions">
+            {unrecognizedPaths.map(path => (
+              <button key={path} type="button" className="link-button runtime-override-unrecognized-remove" onClick={() => resetPaths(path)} data-testid="runtime-unrecognized-path-remove" data-path={path}>
+                Remove {path}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -1693,16 +1700,18 @@ export default function RuntimeSettingsGroupEditor({
             {staleEntries.map(entry => (
               <li key={entry.key} data-stale-path={entry.key}>
                 <span>{entry.label}</span>{' '}
-                <button type="button" className="link-button" onClick={() => resetStalePaths(...entry.paths)} aria-label={`Reset ${entry.label} to inherited`} data-testid={`runtime-stale-reset-${entry.key}`}>
+                <button type="button" className="link-button" onClick={() => resetStalePaths(...entry.paths)} aria-label={`Reset (${entry.label})`} data-testid={`runtime-stale-reset-${entry.key}`}>
                   Reset
                 </button>
               </li>
             ))}
           </ul>
           {staleEntries.length > 1 && (
-            <button type="button" className="link-button" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
-              Remove settings that no longer apply
-            </button>
+            <div className="runtime-override-notice-actions">
+              <button type="button" className="link-button runtime-stale-sections-remove" onClick={removeStaleSections} data-testid="runtime-stale-sections-remove">
+                Remove settings that no longer apply
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -1807,12 +1816,16 @@ export default function RuntimeSettingsGroupEditor({
             No {viewGroup.label.toLowerCase()} settings apply to {scopeProtocolLabel} {scopeMount ? 'groups in this scope' : 'scripts'}.
           </p>
         )}
-        {viewPanels.map(panel => (
-          <section key={panel.key} className="runtime-group-subsection runtime-override-subsection" data-override-panel={panel.key}>
-            {headedPanels && panel.heading && <h4 className="runtime-group-subsection-heading">{panel.heading}</h4>}
-            {panel.render()}
-          </section>
-        ))}
+        {viewPanels.map(panel => {
+          const panelHasHeading = headedPanels && (Boolean(panel.heading) || panel.key === 'http' || panel.key === 'browser')
+          const subheadingLevel = headingLevel === 'h3' && !panelHasHeading ? 'h4' : 'h5'
+          return (
+            <section key={panel.key} className="runtime-group-subsection runtime-override-subsection" data-override-panel={panel.key}>
+              {headedPanels && panel.heading && <h4 className="runtime-group-subsection-heading">{panel.heading}</h4>}
+              <RuntimeSubheadingProvider level={subheadingLevel}>{panel.render()}</RuntimeSubheadingProvider>
+            </section>
+          )
+        })}
       </div>
 
       {/* The callback interval keeps its compact row beside the groups (the run settings dialog edits it there); a group showing the WebSocket settings holds it. */}

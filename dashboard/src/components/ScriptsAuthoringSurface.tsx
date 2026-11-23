@@ -50,6 +50,7 @@ export interface ScriptsAuthoringSurfaceProps {
   initialEditTab?: string
   onEditWorkspaceChange?: (workspace: 'author' | 'debug') => void
   onEditTabChange?: (tab: string | null) => void
+  secretStatusRevision?: number
   projectId?: string
   // folderId is the destination folder for scripts saved from the authoring
   // surface. The server binds it on create and re-validates it when a review
@@ -61,6 +62,7 @@ export interface ScriptsAuthoringSurfaceProps {
   onSaved: (script: StoredScript, options?: ScriptSaveOptions) => void
   onOpenLibrary: () => void
   onOpenCreateOptions: () => void
+  onReturnToScenario?: () => void
   onImported: (result: ImportedSaveResult) => void
   onEditDraft: (script: ScriptDefinition, focus?: DraftEditorFocus, returnTarget?: AuthoringReturnTarget | null, options?: { initiallyDirty?: boolean }) => void
   /** Transfers already-dropped files from EnterpriseArchiveImport to another importer without re-picking. */
@@ -247,6 +249,7 @@ function ScriptsAuthoringContent({
   initialEditTab,
   onEditWorkspaceChange,
   onEditTabChange,
+  secretStatusRevision = 0,
   draftInitiallyDirty,
   projectId,
   folderId,
@@ -255,6 +258,7 @@ function ScriptsAuthoringContent({
   onSaved,
   onOpenLibrary,
   onOpenCreateOptions,
+  onReturnToScenario,
   onImported,
   onEditDraft,
   onHandoffFilesToImporter,
@@ -625,7 +629,11 @@ function ScriptsAuthoringContent({
       </Suspense>
     </LazyLoadBoundary>
   )
-  const closeCreateEditor = draftReturnTarget ? onReturnToDraftSource : onOpenLibrary
+  // When a detour has no sibling draft source to close back to, omitting onClose
+  // prevents a duplicate Close action alongside Return to scenario builder; any
+  // draftReturnTarget (including Script builder create-options) keeps Close.
+  const editorCloseHandler = draftReturnTarget ? onReturnToDraftSource : (onReturnToScenario ? undefined : onOpenLibrary)
+  const closeCreateEditor = editorCloseHandler
 
   switch (subView) {
     case 'create':
@@ -636,7 +644,7 @@ function ScriptsAuthoringContent({
             {renderEditorWithSuspense(
               <div className="page">
                 {authoringNotice && <div className="settings-notice">{authoringNotice}</div>}
-                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={saveArchiveDraft} onApprovalQueued={queueArchiveDraft} onClose={closeCreateEditor} />
+                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} onReturnToScenario={onReturnToScenario} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={saveArchiveDraft} onApprovalQueued={queueArchiveDraft} onClose={closeCreateEditor} />
               </div>,
             )}
           </div>
@@ -649,7 +657,7 @@ function ScriptsAuthoringContent({
             {renderEditorWithSuspense(
               <div className="page">
                 {authoringNotice && <div className="settings-notice">{authoringNotice}</div>}
-                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={saveProtocolDraft} onClose={closeCreateEditor} />
+                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} onReturnToScenario={onReturnToScenario} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={saveProtocolDraft} onClose={closeCreateEditor} />
               </div>,
             )}
           </div>
@@ -662,7 +670,7 @@ function ScriptsAuthoringContent({
             {renderEditorWithSuspense(
               <div className="page">
                 {authoringNotice && <div className="settings-notice">{authoringNotice}</div>}
-                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={closeCreateEditor} />
+                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} onReturnToScenario={onReturnToScenario} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={closeCreateEditor} />
               </div>,
             )}
           </div>
@@ -675,7 +683,7 @@ function ScriptsAuthoringContent({
             {renderEditorWithSuspense(
               <div className="page">
                 {authoringNotice && <div className="settings-notice">{authoringNotice}</div>}
-                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={saveJMeterDraft} onClose={closeCreateEditor} />
+                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} onReturnToScenario={onReturnToScenario} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={saveJMeterDraft} onClose={closeCreateEditor} />
               </div>,
             )}
           </div>
@@ -688,7 +696,7 @@ function ScriptsAuthoringContent({
             {renderEditorWithSuspense(
               <div className="page">
                 {authoringNotice && <div className="settings-notice">{authoringNotice}</div>}
-                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={saveSampleDraft} onClose={closeCreateEditor} />
+                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} onReturnToScenario={onReturnToScenario} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={saveSampleDraft} onClose={closeCreateEditor} />
               </div>,
             )}
           </div>
@@ -701,13 +709,13 @@ function ScriptsAuthoringContent({
             {renderEditorWithSuspense(
               <div className="page">
                 {authoringNotice && <div className="settings-notice">{authoringNotice}</div>}
-                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={closeCreateEditor} />
+                <ScriptEditor returnTarget={{ label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource }} onReturnToScenario={onReturnToScenario} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={closeCreateEditor} />
               </div>,
             )}
           </div>
         )
       }
-      return <div className="page">{authoringNotice && <div className="settings-notice">{authoringNotice}</div>}<ScriptEditor initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={closeCreateEditor} /></div>
+      return <div className="page">{authoringNotice && <div className="settings-notice">{authoringNotice}</div>}<ScriptEditor onReturnToScenario={onReturnToScenario} initialScript={draftScript} initiallyDirty={draftInitiallyDirty} initialFocusedActionName={draftEditorFocus?.targetAction || null} initialFocusedSection={draftEditorFocus?.targetSection || null} initialFocusedDataSourceName={draftEditorFocus?.targetDataSource || null} initialFocusedRuntimeArea={draftEditorFocus?.targetRuntimeArea || null} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={closeCreateEditor} /></div>
     case 'edit': {
       // History opens from the editor's More menu; an archived script has no editor, so it keeps the panel.
       const retainsImportSurface = draftReturnTarget?.subView === 'import'
@@ -716,7 +724,7 @@ function ScriptsAuthoringContent({
         || draftReturnTarget?.subView === 'sample'
         || draftReturnTarget?.subView === 'bruno-import'
         || draftReturnTarget?.subView === 'recorder'
-      const editor = <div className="page">{editingId && editingScript?.archived_at && <ObjectHistory key={editingId} projectId={projectId} resourceType="script" resourceId={editingId} activity={editingActivity} />}{editingScript?.archived_at ? <section aria-label="Archived script"><h2>{editingScript.name} — Archived</h2><p>Restore this script from the library before editing or executing it.</p><button className="btn btn-secondary" onClick={onOpenLibrary}>Back to library</button><pre className="object-archive-content">{JSON.stringify(editingScript, null, 2)}</pre></section> : <>{authoringNotice && <div className="settings-notice">{authoringNotice}</div>}<ScriptEditor returnTarget={retainsImportSurface && draftReturnTarget ? { label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource } : undefined} scriptId={editingId} initialScript={editingScript} initialAuthoring={editingAuthoring} initialRetainedDraft={editingRetainedDraft} initialRetainedNeedsReview={editingRetainedNeedsReview} initialRetainedJsonText={editingRetainedJsonText} initialRetainedCreatedSecretNames={editingRetainedCreatedSecretNames} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={draftReturnTarget ? onReturnToDraftSource : onOpenLibrary} activity={editingActivity} initialWorkspace={editingWorkspace} initialCenterTab={initialEditTab} onWorkspaceChange={onEditWorkspaceChange} onCenterTabChange={onEditTabChange} /></>}</div>
+      const editor = <div className="page">{editingId && editingScript?.archived_at && <ObjectHistory key={editingId} projectId={projectId} resourceType="script" resourceId={editingId} activity={editingActivity} />}{editingScript?.archived_at ? <section aria-label="Archived script"><h2>{editingScript.name} — Archived</h2><p>Restore this script from the library before editing or executing it.</p>{!onReturnToScenario && <button className="btn btn-secondary" onClick={onOpenLibrary}>Back to library</button>}<pre className="object-archive-content">{JSON.stringify(editingScript, null, 2)}</pre></section> : <>{authoringNotice && <div className="settings-notice">{authoringNotice}</div>}<ScriptEditor returnTarget={retainsImportSurface && draftReturnTarget ? { label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource } : undefined} onReturnToScenario={onReturnToScenario} scriptId={editingId} initialScript={editingScript} initialAuthoring={editingAuthoring} initialRetainedDraft={editingRetainedDraft} initialRetainedNeedsReview={editingRetainedNeedsReview} initialRetainedJsonText={editingRetainedJsonText} initialRetainedCreatedSecretNames={editingRetainedCreatedSecretNames} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={editorCloseHandler} activity={editingActivity} initialWorkspace={editingWorkspace} initialCenterTab={initialEditTab} onWorkspaceChange={onEditWorkspaceChange} onCenterTabChange={onEditTabChange} secretStatusRevision={secretStatusRevision} /></>}</div>
       if (draftReturnTarget?.subView === 'import') {
         return <div className="scripts-authoring-stack">{renderEnterpriseArchiveImportSurface(true)}{renderEditorWithSuspense(editor)}</div>
       }

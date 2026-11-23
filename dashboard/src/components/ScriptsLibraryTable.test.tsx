@@ -560,4 +560,20 @@ describe('ScriptsLibraryTable federation', () => {
     await act(async () => { createButton?.click() })
     expect(onCreate).toHaveBeenCalledTimes(1)
   })
+
+  it('wraps row selection checkboxes in an enlarged selection target label', async () => {
+    await act(async () => {
+      root.render(
+        <ScriptsLibraryTable
+          {...baseProps}
+          canManageScripts
+          selectedScriptIds={new Set()}
+          onToggleScriptSelection={vi.fn()}
+          onToggleAllVisibleScripts={vi.fn()}
+        />,
+      )
+    })
+    const checkbox = container.querySelector<HTMLInputElement>('td.library-selection-column > label.library-selection-target > input[type="checkbox"][aria-label="Select Local Checkout"]')
+    expect(checkbox).not.toBeNull()
+  })
 })

@@ -1,4 +1,5 @@
 import { type ReactNode } from 'react'
+import { RuntimeSectionHeading } from './RuntimeHeadingContext'
 
 import { type ScenarioRuntimeSettingsDraft } from '../../types'
 import { INHERIT_NOT_SET, inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
@@ -394,16 +395,18 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
         // is not runnable, so only other lists offer the clear.
         const clearable = spec.kind === 'list'
         return (
-          <label>
-            <span>{label}</span>
-            <ListOverrideTextarea
-              label={label}
-              listed={listed}
-              placeholder={listed !== undefined && listed.length === 0 ? 'No entries (overrides inherited)' : below.length > 0 ? inh(below.join(', ')) : 'Inherit (not set; one per line)'}
-              onList={next => setOrReset(path, next.length === 0 ? undefined : next)}
-            />
+          <div className="runtime-override-input-field">
+            <label>
+              <span>{label}</span>
+              <ListOverrideTextarea
+                label={label}
+                listed={listed}
+                placeholder={listed !== undefined && listed.length === 0 ? 'No entries (overrides inherited)' : below.length > 0 ? inh(below.join(', ')) : 'Inherit (not set; one per line)'}
+                onList={next => setOrReset(path, next.length === 0 ? undefined : next)}
+              />
+            </label>
             {clearable && listed === undefined && below.length > 0 && (
-              <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no entries`} onClick={() => setPath(path, [])}>
+              <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override with no entries (${label})`} onClick={() => setPath(path, [])}>
                 Override with no entries
               </button>
             )}
@@ -412,7 +415,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
                 Masked brokers keep their stored credentials only while the rest of the list is unchanged. After any other edit, re-enter the credential brokers.
               </span>
             )}
-          </label>
+          </div>
         )
       }
       case 'map':
@@ -463,13 +466,13 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
     <div className="runtime-protocol-overrides" data-testid={`runtime-${section}-overrides`}>
       {canonicalGroups.map(group => (
         <div key={group.id} className="runtime-protocol-override-group" data-canonical-group={group.id}>
-          {!groupId && <h5>{runtimeConfigGroupLabel(group.id)}</h5>}
+          {!groupId && <RuntimeSectionHeading>{runtimeConfigGroupLabel(group.id)}</RuntimeSectionHeading>}
           {group.subgroups.map(subgroup => (
             <section key={subgroup.name || 'fields'}>
               {/* One level below the sub-section heading above it: the canonical group heading when the tab shows several groups, else the protocol's panel heading. */}
-              {subgroup.name && (groupId
-                ? <h5 className="runtime-protocol-override-subheading">{subgroup.name}</h5>
-                : <h6 className="runtime-protocol-override-subheading">{subgroup.name}</h6>)}
+              {subgroup.name && (
+                <RuntimeSectionHeading sub={!groupId} className="runtime-protocol-override-subheading">{subgroup.name}</RuntimeSectionHeading>
+              )}
               <div className="scenario-browser-grid">
                 {subgroup.specs.map(spec => {
                   const owns = spec.kind === 'map' || spec.kind === 'capabilities'

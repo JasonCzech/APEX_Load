@@ -75,17 +75,19 @@ function replayPolicyFields({ value = {}, inherited, onChange, section, renderFi
         ? 'No entries (overrides inherited)'
         : inheritedPlaceholder(inheritedList.join(', '))
     return wrap(key, label, (
-      <label key={key} data-inherit-path={`http.${key}`} data-catalog-path={`config.http.${key}`}><span>{label}</span><ParsedDraftTextarea className="settings-input" rows={3} value={own} parse={mimeTypeLines} format={formatMimeTypeLines}
-        placeholder={placeholder}
-        // Typed text stays while it parses to the stored list (Enter, partial lines).
-        onValue={entries => onChange({ [key]: !entries?.length && inherited !== undefined ? undefined : entries })} />
+      <div key={key} className="runtime-override-input-field" data-inherit-path={`http.${key}`} data-catalog-path={`config.http.${key}`}>
+        <label><span>{label}</span><ParsedDraftTextarea className="settings-input" rows={3} value={own} parse={mimeTypeLines} format={formatMimeTypeLines}
+          placeholder={placeholder}
+          // Typed text stays while it parses to the stored list (Enter, partial lines).
+          onValue={entries => onChange({ [key]: !entries?.length && inherited !== undefined ? undefined : entries })} />
+        </label>
         {inherited !== undefined && <small className="form-hint">One exact MIME type per line.</small>}
         {inherited !== undefined && own === undefined && inheritedList.length > 0 && (
-          <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange({ [key]: [] })}>
+          <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override with no value (${label})`} onClick={() => onChange({ [key]: [] })}>
             Override with no value
           </button>
         )}
-      </label>
+      </div>
     ), true)
   }
   const toggle = (key: 'http_errors_as_warnings' | 'fail_noncritical_resources' | 'resource_timeout_as_warning' | 'legacy_html_checks' | 'dns_cache', label: string) => wrap(key, label, <label key={key} data-inherit-path={`http.${key}`} data-catalog-path={`config.http.${key}`}><span>{label}</span><select className="settings-input" value={value[key] == null ? '' : String(value[key])} onChange={event => onChange({ [key]: event.target.value === '' ? undefined : event.target.value === 'true' })}>

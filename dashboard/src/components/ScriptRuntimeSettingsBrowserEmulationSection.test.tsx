@@ -70,5 +70,8 @@ describe('BrowserEmulationRuntimeSection', () => {
     expect(Object.keys(onUpdateField.mock.lastCall![1].cache)).not.toContain('clear_cache_for_new_user')
     choose('true')
     expect(onUpdateField).toHaveBeenLastCalledWith('config.browser_emulation', { cache: { simulate_prefetch: true, clear_cache_for_new_user: true } })
+    const sessionCacheLink = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Open Session & cache')!
+    expect(sessionCacheLink.classList.contains('link-button')).toBe(true)
+    expect(sessionCacheLink.classList.contains('runtime-override-action-link')).toBe(true)
   })
 })

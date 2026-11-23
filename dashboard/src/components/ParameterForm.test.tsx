@@ -198,10 +198,11 @@ describe('ParameterForm', () => {
       onChange,
     })
     expect(container.querySelector('[aria-label^="Type for"]')).toBeNull()
-    expect(container.querySelector('button[aria-label="Reset Minimum to inherited"]')).toBeNull()
-    const resetMax = container.querySelector<HTMLButtonElement>('button[aria-label="Reset Maximum to inherited"]')!
+    expect(container.querySelector('button[aria-label="Reset to inherited (Minimum)"]')).toBeNull()
+    const resetMax = container.querySelector<HTMLButtonElement>('button[aria-label="Reset to inherited (Maximum)"]')!
     expect(container.textContent).toContain('Inherited value: 9')
     expect(resetMax.textContent).toBe('Reset to inherited')
+    expect(container.querySelectorAll('label button')).toHaveLength(0)
     act(() => {
       resetMax.click()
     })

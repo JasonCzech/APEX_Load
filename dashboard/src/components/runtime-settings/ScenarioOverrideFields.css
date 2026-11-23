@@ -26,17 +26,31 @@
 .runtime-field-provenance {
   font-size: 11px;
 }
+.runtime-override-input-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
 .runtime-override-reset,
-.runtime-override-secret-clear {
+.runtime-override-secret-clear,
+.runtime-override-secret-restore {
   font-size: 12px;
 }
 /* Per-field actions (Reset to inherited, Clear stored secret, Override with
    no value, the summary's Clear) are tap targets: at least 24 px tall, 44 px
    on touch screens, and as wide as their text, not the field. The global
    .link-button stays unpadded for links inside running text. */
-.runtime-override-reset,
-.runtime-override-secret-clear,
-.runtime-override-summary .link-button {
+.link-button.runtime-override-reset,
+.link-button.runtime-override-secret-clear,
+.link-button.runtime-override-secret-restore,
+.runtime-override-summary .link-button,
+.runtime-override-active-banner .link-button,
+.runtime-stale-settings-list .link-button,
+.runtime-override-input-field .link-button,
+.link-button.runtime-override-unrecognized-remove,
+.link-button.runtime-stale-sections-remove,
+.link-button.runtime-override-action-link {
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
@@ -44,10 +58,28 @@
   padding: 2px 4px;
   margin-inline-start: -4px;
 }
+.http-cache-canonical-note .link-button.runtime-override-action-link {
+  align-self: center;
+  margin-inline-start: 0;
+}
+.runtime-override-notice-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 6px;
+}
 @media (pointer: coarse) {
-  .runtime-override-reset,
-  .runtime-override-secret-clear,
-  .runtime-override-summary .link-button {
+  .link-button.runtime-override-reset,
+  .link-button.runtime-override-secret-clear,
+  .link-button.runtime-override-secret-restore,
+  .runtime-override-summary .link-button,
+  .runtime-override-active-banner .link-button,
+  .runtime-stale-settings-list .link-button,
+  .runtime-override-input-field .link-button,
+  .link-button.runtime-override-unrecognized-remove,
+  .link-button.runtime-stale-sections-remove,
+  .link-button.runtime-override-action-link {
     min-height: 44px;
   }
 }

@@ -18,13 +18,15 @@ export default function SelectAllCheckbox({ selectedCount, visibleCount, ariaLab
   }, [partiallySelected])
 
   return (
-    <input
-      ref={checkboxRef}
-      type="checkbox"
-      aria-label={ariaLabel}
-      checked={allSelected}
-      disabled={disabled || visibleCount === 0}
-      onChange={event => onChange(event.target.checked)}
-    />
+    <label className="library-selection-target">
+      <input
+        ref={checkboxRef}
+        type="checkbox"
+        aria-label={ariaLabel}
+        checked={allSelected}
+        disabled={disabled || visibleCount === 0}
+        onChange={event => onChange(event.target.checked)}
+      />
+    </label>
   )
 }

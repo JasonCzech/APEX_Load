@@ -1,8 +1,9 @@
 /* The shared load-plan chart: a staircase of planned VUsers with the observed run laid over it. */
 .load-plan-chart { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .load-plan-chart-plot { min-width: 0; }
-.load-plan-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-secondary); font-size: 11px; line-height: 1.3; }
+.load-plan-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--text-secondary); font-size: 11px; line-height: 1.3; }
 .load-plan-legend span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.load-plan-legend-toggle { padding: 0; border: 0; background: none; font-size: inherit; line-height: inherit; font-weight: 500; min-height: 0; }
 .load-plan-legend i,
 .load-plan-tooltip i { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 2px; }
 /* A line series' key: a short stroke rather than a filled swatch. */

@@ -1,4 +1,4 @@
-import { authoringFixture } from '../test/scriptAuthoringFixtures'
+import { authoringFixture, savedAuthoringFixture } from '../test/scriptAuthoringFixtures'
 // @vitest-environment jsdom
 
 import { act, useState } from 'react'
@@ -82,12 +82,14 @@ vi.mock('../hooks/useProject', () => ({
 }))
 
 vi.mock('./ScriptEditor', () => ({
-  default: ({ initialScript, initiallyDirty, scriptId, onSave, onClose, returnTarget }: { initialScript?: { name?: string }, initiallyDirty?: boolean, scriptId?: string | null, onSave?: (script: { id: string; name: string; script?: unknown }, options?: { laterEdits?: boolean; configureSecrets?: boolean; keepAuthoringOpen?: boolean; retainedDraft?: unknown }) => void, onClose?: () => void, returnTarget?: { label: string; retainedGuardIds?: readonly string[]; onReturn: () => void } | null }) => (
-    <div data-testid="script-editor" data-retained-guards={returnTarget?.retainedGuardIds?.join(',') ?? ''}>
+  default: ({ initialScript, initialAuthoring, initialRetainedDraft, initialRetainedJsonText, initialRetainedNeedsReview, initialRetainedCreatedSecretNames, secretStatusRevision, initiallyDirty, scriptId, onSave, onClose, returnTarget }: { initialScript?: { name?: string; actions?: unknown[] }, initialAuthoring?: { etag?: string } | null, initialRetainedDraft?: unknown, initialRetainedJsonText?: string, initialRetainedNeedsReview?: boolean, initialRetainedCreatedSecretNames?: string[], secretStatusRevision?: number, initiallyDirty?: boolean, scriptId?: string | null, onSave?: (script: { id: string; name: string; script?: unknown }, options?: { laterEdits?: boolean; configureSecrets?: boolean; keepAuthoringOpen?: boolean; retainedDraft?: unknown; retainedJsonText?: string; retainedCreatedSecretNames?: string[] }) => void, onClose?: () => void, returnTarget?: { label: string; retainedGuardIds?: readonly string[]; onReturn: () => void } | null }) => (
+    <div data-testid="script-editor" data-retained-guards={returnTarget?.retainedGuardIds?.join(',') ?? ''} data-authoring-etag={initialAuthoring?.etag || ''} data-secret-rev={String(secretStatusRevision ?? 0)} data-actions={JSON.stringify(initialScript?.actions || [])} data-retained-draft={initialRetainedDraft ? JSON.stringify(initialRetainedDraft) : ''} data-retained-json={initialRetainedJsonText ?? ''} data-retained-needs-review={String(Boolean(initialRetainedNeedsReview))} data-retained-created-secrets={(initialRetainedCreatedSecretNames || []).join(',')}>
       {returnTarget && <button onClick={returnTarget.onReturn}>{returnTarget.label}</button>}
       {/* Save changes in the prompt on the way back: the editor saves, then the return goes ahead. */}
       {returnTarget && <button onClick={() => { onSave?.({ id: 'saved-script-1', name: initialScript?.name || 'Saved Script' }); returnTarget.onReturn() }}>mock-return-after-saving</button>}
       <button onClick={() => onSave?.({ id: 'saved-script-1', name: initialScript?.name || 'Saved Script' }, { laterEdits: true, retainedDraft: { name: 'Late changes', version: '1.0', protocol: 'http', config: { base_url: '' }, actions: [] } })}>mock-edited-while-saving</button>
+      <button onClick={() => onSave?.({ id: 'saved-script-1', name: initialScript?.name || 'Saved Script', script: { name: initialScript?.name || 'Saved Script', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }] } }, { configureSecrets: true, laterEdits: true, retainedDraft: { name: initialScript?.name || 'Saved Script', version: '1.0.0', protocol: 'http', config: { base_url: '' }, description: 'Edited during save', actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }] }, retainedCreatedSecretNames: ['LATE_SECRET'] })}>mock-secrets-with-later-edits</button>
+      <button onClick={() => onSave?.({ id: 'saved-script-1', name: initialScript?.name || 'Saved Script', script: { name: initialScript?.name || 'Saved Script', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }] } }, { configureSecrets: true, laterEdits: true, retainedDraft: { name: initialScript?.name || 'Saved Script', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }] }, retainedJsonText: '{"unapplied":', retainedCreatedSecretNames: ['JSON_SECRET'] })}>mock-secrets-with-retained-json</button>
       <button onClick={() => onSave?.({ id: initialScript?.name === 'Second Converted Draft' ? 'saved-script-2' : 'saved-script-1', name: initialScript?.name || 'Saved Script', script: { name: initialScript?.name || 'Saved Script', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }] } }, { configureSecrets: true })}>mock-secrets-after-saving</button>
       <span>editor:{initialScript?.name || 'blank'}</span>
       <span>script-id:{scriptId || 'none'}</span>
@@ -3667,6 +3669,390 @@ describe('ScriptsPage', () => {
     const restoredInput = container.querySelector<HTMLInputElement>('input[aria-label="mock-bruno-state"]')!
     expect(restoredInput).toBe(brunoInput)
     expect(restoredInput.value).toBe('preserved-bruno-state')
+  })
+
+  it('registers a Return to scenario builder topbar action when onReturnToScenario is supplied', async () => {
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [scriptRecord('s-ret', 'Return Script', 'project-1')],
+      count: 1,
+    })
+    apiMock.getScriptAuthoring.mockResolvedValue(authoringFixture({ name: 'Return Script' }, 's-ret', 'project-1'))
+
+    const onReturn = vi.fn()
+    function TopbarActionsProbe() {
+      const contribution = useActiveTopbarContribution()
+      return (
+        <div data-testid="scripts-topbar-probe">
+          <span data-testid="topbar-title">{contribution?.title || ''}</span>
+          {contribution?.secondaryActions?.map(action => (
+            <button key={action.id} type="button" onClick={action.onClick}>{action.label}</button>
+          ))}
+        </div>
+      )
+    }
+
+    await act(async () => root.render(
+      <TopbarContributionProvider>
+        <TopbarActionsProbe />
+        <ScriptsPage initialMode="edit" initialEditId="s-ret" onReturnToScenario={onReturn} />
+      </TopbarContributionProvider>,
+    ))
+    await flushPromises()
+
+    expect(container.querySelector('[data-testid="topbar-title"]')?.textContent).toBe('Review script')
+    const returnButton = Array.from(container.querySelectorAll('[data-testid="scripts-topbar-probe"] button'))
+      .find(button => button.textContent === 'Return to scenario builder')
+    expect(returnButton).toBeTruthy()
+    await act(async () => { returnButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(onReturn).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps unpermissioned scenario detours out of the standalone Script library', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({
+      enabled: true,
+      authenticated: true,
+      resources: [{ id: 'authoring', operations: [{ id: 'manage_scripts', allowed: false }] }],
+    })
+    const onReturn = vi.fn()
+    function TopbarTitleProbe() {
+      const contribution = useActiveTopbarContribution()
+      return <span data-testid="detour-title">{contribution?.title || ''}</span>
+    }
+
+    await act(async () => root.render(
+      <TopbarContributionProvider>
+        <TopbarTitleProbe />
+        <ScriptsPage initialMode="edit" initialEditId="s-ret" onReturnToScenario={onReturn} />
+      </TopbarContributionProvider>,
+    ))
+    await flushPromises()
+
+    expect(container.querySelector('[data-testid="detour-title"]')?.textContent).toBe('Review script')
+    expect(container.querySelector('[aria-label="Script authoring unavailable"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('Reusable scripts.')
+  })
+
+  it('opens StoredScriptSecretBindingsDialog immediately after Save & configure secrets during a prerequisite script detour', async () => {
+    const onReturn = vi.fn()
+    const onScriptSaved = vi.fn()
+    apiMock.getScriptAuthoring.mockResolvedValueOnce(authoringFixture({
+      name: 'Saved Script',
+      actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }],
+    }, 'saved-script-1', 'project-1'))
+    await act(async () => root.render(
+      <TopbarContributionProvider>
+        <ScriptsPage
+          initialMode="create-options"
+          initialCreateWorkflow="start-new"
+          onReturnToScenario={onReturn}
+          onScriptSaved={onScriptSaved}
+        />
+      </TopbarContributionProvider>,
+    ))
+    await flushPromises()
+
+    await clickButton('Blank & assisted editors')
+    const openApiBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open API Visual Editor"]')
+    expect(openApiBtn).toBeTruthy()
+    await act(async () => {
+      openApiBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+
+    await clickButton('mock-secrets-after-saving')
+    await flushPromises()
+
+    expect(onScriptSaved).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'saved-script-1' }),
+      { keepAuthoringOpen: true },
+    )
+    expect(onReturn).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret Bindings')
+    }, { timeout: 5000 })
+  })
+
+  it('synchronizes open ScriptEditor baseline, rebound script, and secretStatusRevision after StoredScriptSecretBindingsDialog saves', async () => {
+    const initialDef = {
+      name: 'Saved Script',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: '' },
+      actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }],
+    }
+    const reboundDef = {
+      ...initialDef,
+      actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.SHARED_LOGIN}}' } }],
+    }
+    const rev1 = authoringFixture(initialDef, 'saved-script-1', 'project-1', 'a')
+    const rev2 = authoringFixture(reboundDef, 'saved-script-1', 'project-1', 'b')
+    apiMock.getScriptAuthoring.mockResolvedValue(rev1)
+    apiMock.getScriptSecretStatus.mockResolvedValue({
+      script_id: 'saved-script-1',
+      project_id: 'project-1',
+      required: ['LOGIN_TOKEN'],
+      configured: [],
+      missing: ['LOGIN_TOKEN'],
+      secrets: [{ name: 'LOGIN_TOKEN', configured: false }],
+      bindings: [{ name: 'LOGIN_TOKEN', configured: false, occurrence_count: 1, locations: ['/actions/0/headers/Authorization'] }],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: true,
+      },
+    })
+    apiMock.getProjectSecretStatuses.mockImplementation(async (_projectId: string, names: string[]) => ({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true },
+      secrets: names.map(name => ({ name, configured: false })),
+    }))
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true },
+      secrets: [{ name: 'SHARED_LOGIN', provider: 'encrypted_database', writable: true }],
+      count: 1,
+    })
+    apiMock.rebindScriptSecretReference.mockResolvedValueOnce({
+      script: reboundDef,
+      changed_locations: ['actions[0].headers.Authorization'],
+      changed_count: 1,
+    })
+    apiMock.updateScript.mockResolvedValueOnce(savedAuthoringFixture(reboundDef, 'saved-script-1', 'project-1', 'b'))
+
+    const onReturn = vi.fn()
+    const onScriptSaved = vi.fn()
+    await act(async () => root.render(
+      <TopbarContributionProvider>
+        <ScriptsPage
+          initialMode="create-options"
+          initialCreateWorkflow="start-new"
+          onReturnToScenario={onReturn}
+          onScriptSaved={onScriptSaved}
+        />
+      </TopbarContributionProvider>,
+    ))
+    await flushPromises()
+
+    await clickButton('Blank & assisted editors')
+    const openApiBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open API Visual Editor"]')
+    await act(async () => { openApiBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    await clickButton('mock-secrets-after-saving')
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('.script-secret-bindings-dialog select')).not.toBeNull()
+    }, { timeout: 5000 })
+
+    const select = document.body.querySelector<HTMLSelectElement>('.script-secret-bindings-dialog select')!
+    await act(async () => { setSelectValue(select, 'SHARED_LOGIN') })
+    const rebindBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Rebind and share')!
+    expect(rebindBtn.disabled).toBe(false)
+    await act(async () => { rebindBtn.click() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      const editorEl = container.querySelector('[data-testid="script-editor"]')
+      expect(editorEl?.getAttribute('data-authoring-etag')).toBe(rev2.etag)
+      expect(editorEl?.getAttribute('data-secret-rev')).toBe('1')
+      expect(editorEl?.getAttribute('data-actions')).toContain('{{secret.SHARED_LOGIN}}')
+    }, { timeout: 5000 })
+  })
+
+  it('preserves late user edits, needsReview, and created secrets while applying server rebind onto nextBaseline', async () => {
+    const initialDef = {
+      name: 'New Script',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: '' },
+      actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }],
+    }
+    const reboundDef = {
+      ...initialDef,
+      actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.SHARED_LOGIN}}' } }],
+    }
+    const rev1 = authoringFixture(initialDef, 'saved-script-1', 'project-1', 'a')
+    const rev2 = authoringFixture(reboundDef, 'saved-script-1', 'project-1', 'b')
+    apiMock.getScriptAuthoring.mockResolvedValue(rev1)
+    apiMock.getScriptSecretStatus.mockResolvedValue({
+      script_id: 'saved-script-1',
+      project_id: 'project-1',
+      required: ['LOGIN_TOKEN'],
+      configured: [],
+      missing: ['LOGIN_TOKEN'],
+      secrets: [{ name: 'LOGIN_TOKEN', configured: false }],
+      bindings: [{ name: 'LOGIN_TOKEN', configured: false, occurrence_count: 1, locations: ['/actions/0/headers/Authorization'] }],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: true,
+      },
+    })
+    apiMock.getProjectSecretStatuses.mockImplementation(async (_projectId: string, names: string[]) => ({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true },
+      secrets: names.map(name => ({ name, configured: false })),
+    }))
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true },
+      secrets: [{ name: 'SHARED_LOGIN', provider: 'encrypted_database', writable: true }],
+      count: 1,
+    })
+    apiMock.rebindScriptSecretReference.mockResolvedValueOnce({
+      script: reboundDef,
+      changed_locations: ['actions[0].headers.Authorization'],
+      changed_count: 1,
+    })
+    apiMock.updateScript.mockResolvedValueOnce(savedAuthoringFixture(reboundDef, 'saved-script-1', 'project-1', 'b'))
+
+    await act(async () => root.render(
+      <TopbarContributionProvider>
+        <ScriptsPage initialMode="create-options" initialCreateWorkflow="start-new" />
+      </TopbarContributionProvider>,
+    ))
+    await flushPromises()
+
+    await clickButton('Blank & assisted editors')
+    const openApiBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open API Visual Editor"]')
+    await act(async () => { openApiBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    await clickButton('mock-secrets-with-later-edits')
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('.script-secret-bindings-dialog select')).not.toBeNull()
+    }, { timeout: 5000 })
+
+    const select = document.body.querySelector<HTMLSelectElement>('.script-secret-bindings-dialog select')!
+    await act(async () => { setSelectValue(select, 'SHARED_LOGIN') })
+    const rebindBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Rebind and share')!
+    await act(async () => { rebindBtn.click() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      const editorEl = container.querySelector('[data-testid="script-editor"]')
+      expect(editorEl?.getAttribute('data-authoring-etag')).toBe(rev2.etag)
+      const rebasedDraftJson = editorEl?.getAttribute('data-retained-draft') || ''
+      expect(rebasedDraftJson).toContain('Edited during save')
+      expect(rebasedDraftJson).toContain('{{secret.SHARED_LOGIN}}')
+      expect(rebasedDraftJson).not.toContain('{{secret.LOGIN_TOKEN}}')
+      expect(editorEl?.getAttribute('data-retained-needs-review')).toBe('true')
+      expect(editorEl?.getAttribute('data-retained-created-secrets')).toBe('LATE_SECRET')
+    }, { timeout: 5000 })
+  })
+
+  it('opens archive Save & configure secrets on import review during a scenario detour without popping over create-options', async () => {
+    const onReturn = vi.fn()
+    await act(async () => root.render(
+      <TopbarContributionProvider>
+        <ScriptsPage initialMode="create-options" onReturnToScenario={onReturn} />
+      </TopbarContributionProvider>,
+    ))
+    await flushPromises()
+
+    await clickButton('Import')
+    await clickButton('Import Loadrunner Script Archive')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="enterprise-archive-import"]')).not.toBeNull(), { timeout: 5000 })
+    await clickButton('mock-enterprise-archive-open-tracked')
+    expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
+
+    await clickButton('mock-secrets-after-saving')
+    await flushPromises()
+
+    // In detour mode there is no Script library tab, so the dialog opens directly over the returned import surface.
+    expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
+    expect(container.querySelector('[data-testid="enterprise-archive-import"]')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret Bindings')
+    }, { timeout: 5000 })
+  })
+
+  it('preserves editingRetainedJsonText and marks retainedNeedsReview true across secret rebind without overwriting raw JSON', async () => {
+    const initialDef = {
+      name: 'New Script',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: '' },
+      actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' } }],
+    }
+    const reboundDef = {
+      ...initialDef,
+      actions: [{ name: 'Login', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.SHARED_LOGIN}}' } }],
+    }
+    const rev1 = authoringFixture(initialDef, 'saved-script-1', 'project-1', 'a')
+    const rev2 = authoringFixture(reboundDef, 'saved-script-1', 'project-1', 'b')
+    apiMock.getScriptAuthoring.mockResolvedValue(rev1)
+    apiMock.getScriptSecretStatus.mockResolvedValue({
+      script_id: 'saved-script-1',
+      project_id: 'project-1',
+      required: ['LOGIN_TOKEN'],
+      configured: [],
+      missing: ['LOGIN_TOKEN'],
+      secrets: [{ name: 'LOGIN_TOKEN', configured: false }],
+      bindings: [{ name: 'LOGIN_TOKEN', configured: false, occurrence_count: 1, locations: ['/actions/0/headers/Authorization'] }],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: true,
+      },
+    })
+    apiMock.getProjectSecretStatuses.mockImplementation(async (_projectId: string, names: string[]) => ({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true },
+      secrets: names.map(name => ({ name, configured: false })),
+    }))
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true },
+      secrets: [{ name: 'SHARED_LOGIN', provider: 'encrypted_database', writable: true }],
+      count: 1,
+    })
+    apiMock.rebindScriptSecretReference.mockResolvedValueOnce({
+      script: reboundDef,
+      changed_locations: ['actions[0].headers.Authorization'],
+      changed_count: 1,
+    })
+    apiMock.updateScript.mockResolvedValueOnce(savedAuthoringFixture(reboundDef, 'saved-script-1', 'project-1', 'b'))
+
+    await act(async () => root.render(
+      <TopbarContributionProvider>
+        <ScriptsPage initialMode="create-options" initialCreateWorkflow="start-new" />
+      </TopbarContributionProvider>,
+    ))
+    await flushPromises()
+
+    await clickButton('Blank & assisted editors')
+    const openApiBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open API Visual Editor"]')
+    await act(async () => { openApiBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    await clickButton('mock-secrets-with-retained-json')
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('.script-secret-bindings-dialog select')).not.toBeNull()
+    }, { timeout: 5000 })
+
+    const select = document.body.querySelector<HTMLSelectElement>('.script-secret-bindings-dialog select')!
+    await act(async () => { setSelectValue(select, 'SHARED_LOGIN') })
+    const rebindBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Rebind and share')!
+    await act(async () => { rebindBtn.click() })
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      const editorEl = container.querySelector('[data-testid="script-editor"]')
+      expect(editorEl?.getAttribute('data-authoring-etag')).toBe(rev2.etag)
+      expect(editorEl?.getAttribute('data-retained-json')).toBe('{"unapplied":')
+      expect(editorEl?.getAttribute('data-retained-needs-review')).toBe('true')
+      expect(editorEl?.getAttribute('data-retained-created-secrets')).toBe('JSON_SECRET')
+    }, { timeout: 5000 })
   })
 })
 

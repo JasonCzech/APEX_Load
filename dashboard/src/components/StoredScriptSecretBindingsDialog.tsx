@@ -1,12 +1,42 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useApi } from '../hooks/useApi'
 import { ApiError } from '../hooks/apiClient'
+import { useModalDialog } from '../hooks/useModalDialog'
 import type { StoredScript, ScriptAuthoringBaseline } from '../types/storedContent'
 import type { ScriptDefinition } from '../types/scripts'
 import { baselineFromSavedScript, reapplyScriptDraft, scriptSaveNeedsReconciliation } from '../utils/scriptAuthoringRevision'
 import { getErrorMessage } from '../utils/errorUtils'
+import { dialogBackdropProps } from './dialogBackdropProps'
+import DialogLayer from './ux/DialogLayer'
 import ScriptSecretBindingsDialog from './ScriptSecretBindingsDialog'
 import ScriptRevisionConflict from './ScriptRevisionConflict'
+
+function StoredSecretDialogFallback({ loading, reason, onReload, onClose }: { loading: boolean; reason: string; onReload: () => void; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const titleId = useId()
+  useModalDialog({ dialogRef, onClose })
+  return (
+    <DialogLayer>
+      <div className="modal-overlay" {...dialogBackdropProps(onClose)}>
+        <div ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+          <div className="modal-header">
+            <h3 id={titleId}>{loading ? 'Loading script secret bindings' : 'Script secret bindings'}</h3>
+            <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>×</button>
+          </div>
+          <div className="modal-body">
+            <section role="status" aria-label="Loading script secret authoring">
+              <p>{loading ? 'Loading protected script secret bindings…' : reason}</p>
+            </section>
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" disabled={loading} onClick={onReload}>Reload baseline</button>
+            <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
+          </div>
+        </div>
+      </div>
+    </DialogLayer>
+  )
+}
 
 interface Props {
   stored: StoredScript
@@ -88,7 +118,7 @@ export default function StoredScriptSecretBindingsDialog({ stored, projectId, on
     setDraft(reapplyScriptDraft(draft, reviewed, baseline.projection.script))
     setBaseline(reviewed); setReviewed(null); setReason('')
   }
-  if (!draft || !baseline) return <section role="status" aria-label="Loading script secret authoring"><p>{loading ? 'Loading protected script secret bindings…' : reason}</p><button type="button" className="btn btn-secondary" disabled={loading} onClick={() => { void load(true) }}>Reload baseline</button><button type="button" className="btn btn-ghost" onClick={onClose}>Close</button></section>
+  if (!draft || !baseline) return <StoredSecretDialogFallback loading={loading} reason={reason} onReload={() => { void load(true) }} onClose={onClose} />
   return <ScriptSecretBindingsDialog
     scriptId={stored.id} script={draft} projectId={projectId} authoringBaseline={baseline}
     applicationId={baseline.projection.library_placement.application_id || undefined}

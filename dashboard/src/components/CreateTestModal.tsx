@@ -6,7 +6,7 @@ import type { MonitorBinding } from '../types/runMonitoring'
 import DialogLayer from './ux/DialogLayer'
 import CaptureSelectionHelp from './CaptureSelectionHelp'
 import { legacyELKCaptureReady, captureSelectionNeedsReview, dynatraceCapabilities } from './captureConnectionModel'
-import { useCallback, useContext, useEffect, useId, useMemo, useReducer, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { useApi } from '../hooks/useApi'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { DraftCapacityEstimate, DynatraceConnection, ELKConnection, ScenarioDraft, ScenarioDraftGroup, StoredScript, SystemInventoryGenerator, TestSummary } from '../types'
@@ -16,6 +16,7 @@ import CreateTestCapacityPreview from './CreateTestCapacityPreview'
 import CreateTestGoalSettings from './CreateTestGoalSettings'
 import CreateTestGroupsEditor from './CreateTestGroupsEditor'
 import TransactionResponseTimeSLASettings from './TransactionResponseTimeSLASettings'
+import { allocateTransactionSlaGroupKey, allocateTransactionSlaGroupKeys, resizeTransactionSlaGroupKeys } from './transactionSlaDraft'
 import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
 import { getErrorMessage } from '../utils/errorUtils'
 import { buildDefaultScenarioGroup, buildInitialScenarioDraft, scenarioDraftReducer, ScenarioDraftField, ScenarioDraftState } from './scenarioDraftUtils'
@@ -45,6 +46,8 @@ interface Props {
   mode?: 'create-queued-run' | 'revise-queued-run'
   /** The run replays a TPS traffic profile: it is the throughput target, so none is offered. */
   profileManaged?: boolean
+  /** Rendered inside the modal surface so controls remain reachable while #root is inert. */
+  staleValidationNotice?: ReactNode
 }
 
 // The groups' protocols, for the goal ceilings they can produce; unknown
@@ -62,7 +65,7 @@ function knownGroupProtocols(groups: ReadonlyArray<{ scriptId: string }>, script
   return protocols.length > 0 ? protocols : undefined
 }
 
-export default function CreateTestModal({ scripts, projectId, folderId, onClose, onCreated, initialScenario, mode = 'create-queued-run', profileManaged = false }: Props) {
+export default function CreateTestModal({ scripts, projectId, folderId, onClose, onCreated, initialScenario, mode = 'create-queued-run', profileManaged = false, staleValidationNotice }: Props) {
   const api = useApi()
   const { runGuarded } = useNavigationGuardRunner()
   const registerGuard = useContext(NavigationGuardRegisterContext)
@@ -88,6 +91,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   // no new run was queued, so it is reported rather than opened as new.
   const [replayedRun, setReplayedRun] = useState<TestSummary | null>(null)
   const [monitorEditorError, setMonitorEditorError] = useState('')
+  const [slaEditorError, setSlaEditorError] = useState('')
   const [loading, setLoading] = useState(false)
   const [generatorInventory, setGeneratorInventory] = useState<SystemInventoryGenerator[]>([])
   const [captureRetry, setCaptureRetry] = useState(0)
@@ -132,6 +136,10 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   }, [])
 
   const { name, duration, terminationMode, startDelay, scenarioMode, scriptShakeout, resourceBaseline, assignment, groups, goalConfig, runtimeSettings, revisionContext } = scenarioDraft
+  const [slaGroupKeys, setSlaGroupKeys] = useState<string[]>(() => allocateTransactionSlaGroupKeys(groups.length))
+  useEffect(() => {
+    setSlaGroupKeys(prev => resizeTransactionSlaGroupKeys(prev, groups.length))
+  }, [groups.length])
   const isReviseMode = mode === 'revise-queued-run'
   // A kept property category that this modal's group edits stop promoting:
   // the controller refuses a copy whose groups no longer promote it.
@@ -169,6 +177,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   }
 
   const addGroup = () => {
+    setSlaGroupKeys(prev => [...prev, allocateTransactionSlaGroupKey()])
     dispatchScenarioDraft({ type: 'addGroup', group: buildDefaultScenarioGroup(scripts) })
   }
 
@@ -181,6 +190,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   }
 
   const removeGroup = (idx: number) => {
+    setSlaGroupKeys(prev => prev.length > 1 ? prev.filter((_, groupIndex) => groupIndex !== idx) : prev)
     dispatchScenarioDraft({ type: 'removeGroup', index: idx })
   }
 
@@ -308,6 +318,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
     if (!mountedRef.current) return false
     setCreateNeedsNewIntent('')
     if (monitorEditorError) { setError(monitorEditorError); return false }
+    if (slaEditorError) { setError(slaEditorError); return false }
     if (elasticMonitorConflict) { setError('Turn legacy Elastic log capture off or remove the conflicting run-bound source before launching.'); return false }
     if (captureNeedsReview) { setError('Review the unavailable capture connection, retry, or explicitly turn capture off before launching.'); return false }
     // A chosen (or kept) telemetry acceptance or budget policy the project no
@@ -488,18 +499,23 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
       <div ref={dialogRef} className="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-header">
           <h3 id={titleId}>{modalTitle}</h3>
-          <span className="total-vusers">{totalVUsers} total VUsers</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span className="total-vusers">{totalVUsers} total VUsers</span>
+            <button className="btn btn-sm btn-ghost" type="button" onClick={handleGuardedClose} disabled={loading}>Close</button>
+          </div>
         </div>
         <form onSubmit={handleSubmit} className="modal-form">
+          {staleValidationNotice}
           <RunPolicySelector projectId={selectionProject} value={analysisPolicySelections} onChange={setAnalysisPolicySelections} disabled={loading} />
           {isReviseMode && (
             <p className="page-subtitle">Saving here creates a new queued run. The current queued run remains unchanged.</p>
           )}
           <div className="form-row">
             <div className="form-column flex-2">
-              <div className="scenario-mode-switcher">
+              <div className="scenario-mode-switcher" role="group" aria-label="Scenario execution mode">
                 <button
                   type="button"
+                  aria-pressed={scenarioMode === 'vuser_driven'}
                   className={`mode-chip ${scenarioMode === 'vuser_driven' ? 'active' : ''}`}
                   onClick={() => updateScenarioField('scenarioMode', 'vuser_driven')}
                 >
@@ -507,6 +523,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
                 </button>
                 <button
                   type="button"
+                  aria-pressed={scenarioMode === 'goal_oriented'}
                   className={`mode-chip ${scenarioMode === 'goal_oriented' ? 'active' : ''}`}
                   onClick={() => updateScenarioField('scenarioMode', 'goal_oriented')}
                 >
@@ -673,12 +690,14 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
 			<TransactionResponseTimeSLASettings
 				defaultMs={goalConfig.transaction_response_time_sla_ms}
 				groups={groups.map((group, index) => ({
+					id: slaGroupKeys[index],
 					name: group.name || `Group ${index + 1}`,
 					scriptName: scripts.find(script => script.id === group.scriptId)?.name,
 					overrideMs: group.transactionResponseTimeSlaMs,
 				}))}
 				onDefaultChange={value => updateGoalConfig('transaction_response_time_sla_ms', value)}
 				onGroupOverrideChange={(index, value) => updateGroup(index, { transactionResponseTimeSlaMs: value })}
+				onValidationChange={message => setSlaEditorError(message || '')}
 			/>
 
           {revisionContext?.jointEvidence && (
@@ -745,7 +764,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={loading || captureNeedsReview || elasticMonitorConflict || Boolean(monitorEditorError) || groups.every((g) => !g.scriptId)}
+              disabled={loading || captureNeedsReview || elasticMonitorConflict || Boolean(monitorEditorError) || Boolean(slaEditorError) || groups.every((g) => !g.scriptId)}
             >
               {loading ? loadingLabel : `${submitLabel} (${groups.length} group${groups.length > 1 ? 's' : ''})`}
             </button>

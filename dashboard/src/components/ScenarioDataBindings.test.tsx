@@ -277,5 +277,8 @@ describe('ScenarioDataBindings binding what the scripts need', () => {
     const controls = [...container.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input, select, button')]
     expect(controls.length).toBeGreaterThan(0)
     expect(controls.every(control => control.matches(':disabled'))).toBe(true)
+    const tableInfo = container.querySelector<HTMLButtonElement>('button[aria-label="About data table lifetimes"]')
+    expect(tableInfo).not.toBeNull()
+    expect(tableInfo?.closest('label, legend')).toBeNull()
   })
 })

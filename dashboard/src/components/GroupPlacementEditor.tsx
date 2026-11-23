@@ -1,13 +1,13 @@
 import { useEffect, useId, useState } from 'react'
 import { GeneratorAssignmentSettings, SystemInventoryGenerator } from '../types'
 import { generatorDisplayName } from './generatorNames'
-import { normalizeRequiredLabels } from './assignmentLabels'
+import { assignmentMode, normalizeRequiredLabels, type PlacementMode } from './assignmentLabels'
 import { isPositiveSafeInteger } from './generatorAssignmentValidation'
 import './GroupPlacementEditor.css'
+import InfoPopover from './ux/InfoPopover'
+import BadgeIcon from './ux/BadgeIcon'
 import PodCapacityMeter from './PodCapacityMeter'
 import JavaHostPlacementEditor from './JavaHostPlacementEditor'
-
-type PlacementMode = 'inherit' | 'auto' | 'specific_hosts' | 'required_labels' | 'region_weighted' | 'load_zone_weighted'
 
 interface Props {
   assignment?: GeneratorAssignmentSettings
@@ -19,16 +19,6 @@ interface Props {
   compact?: boolean
   allowInherit?: boolean
   scope?: 'group' | 'scenario'
-}
-
-function assignmentMode(assignment?: GeneratorAssignmentSettings): PlacementMode {
-  if (assignment?.mode === 'specific_hosts') return 'specific_hosts'
-  if (assignment?.mode === 'region_weighted') return 'region_weighted'
-  if (assignment?.mode === 'load_zone_weighted') return 'load_zone_weighted'
-  if (normalizeRequiredLabels(assignment?.required_labels)) return 'required_labels'
-  if (assignment?.mode === 'auto') return 'auto'
-  if (assignment?.java_host && !assignment.mode) return 'auto' // Legacy profile-only drafts used automatic placement.
-  return 'inherit'
 }
 
 function weightSummary(weights?: Record<string, number>) {
@@ -199,6 +189,7 @@ export default function GroupPlacementEditor({
   scope = 'group',
 }: Props) {
   const placementId = useId()
+  const spareBudgetId = useId()
   const rawMode = assignmentMode(assignment)
   const derivedMode: PlacementMode = !allowInherit && rawMode === 'inherit' ? 'auto' : rawMode
   const unsupportedGroupWeighted = scope === 'group' && (rawMode === 'region_weighted' || rawMode === 'load_zone_weighted')
@@ -397,32 +388,32 @@ export default function GroupPlacementEditor({
       <div className="new-test-placement-toggle" role="radiogroup" aria-label={`${scope === 'scenario' ? 'Scenario' : 'Group'} generator placement`}>
         {allowInherit && (
           <label className={mode === 'inherit' ? 'selected' : ''}>
-            <input type="radio" checked={mode === 'inherit'} onChange={() => setMode('inherit')} />
+            <input type="radio" name={`${placementId}-mode`} checked={mode === 'inherit'} onChange={() => setMode('inherit')} />
             <span>Inherit scenario default</span>
           </label>
         )}
         <label className={mode === 'auto' ? 'selected' : ''}>
-          <input type="radio" checked={mode === 'auto'} onChange={() => setMode('auto')} />
+          <input type="radio" name={`${placementId}-mode`} checked={mode === 'auto'} onChange={() => setMode('auto')} />
           <span>Automatic placement</span>
         </label>
         <label className={mode === 'specific_hosts' ? 'selected' : ''}>
-          <input type="radio" checked={mode === 'specific_hosts'} onChange={() => setMode('specific_hosts')} />
+          <input type="radio" name={`${placementId}-mode`} checked={mode === 'specific_hosts'} onChange={() => setMode('specific_hosts')} />
           <span>Pin to host(s)</span>
         </label>
         {scope === 'scenario' && (
           <>
             <label className={`${mode === 'region_weighted' ? 'selected' : ''} ${!regionWeightingAvailable ? 'disabled' : ''}`}>
-              <input type="radio" aria-label="Region-weighted placement" aria-describedby={!regionWeightingAvailable ? `${placementId}-region-unavailable` : undefined} disabled={!regionWeightingAvailable} checked={mode === 'region_weighted'} onChange={() => setMode('region_weighted')} />
+              <input type="radio" name={`${placementId}-mode`} aria-label="Region-weighted placement" aria-describedby={!regionWeightingAvailable ? `${placementId}-region-unavailable` : undefined} disabled={!regionWeightingAvailable} checked={mode === 'region_weighted'} onChange={() => setMode('region_weighted')} />
               <span>Region-weighted placement{!regionWeightingAvailable && <small id={`${placementId}-region-unavailable`}>Requires generators in at least two configured regions.</small>}</span>
             </label>
             <label className={`${mode === 'load_zone_weighted' ? 'selected' : ''} ${!loadZoneWeightingAvailable ? 'disabled' : ''}`}>
-              <input type="radio" aria-label="Load-zone-weighted placement" aria-describedby={!loadZoneWeightingAvailable ? `${placementId}-zone-unavailable` : undefined} disabled={!loadZoneWeightingAvailable} checked={mode === 'load_zone_weighted'} onChange={() => setMode('load_zone_weighted')} />
+              <input type="radio" name={`${placementId}-mode`} aria-label="Load-zone-weighted placement" aria-describedby={!loadZoneWeightingAvailable ? `${placementId}-zone-unavailable` : undefined} disabled={!loadZoneWeightingAvailable} checked={mode === 'load_zone_weighted'} onChange={() => setMode('load_zone_weighted')} />
               <span>Load-zone-weighted placement{!loadZoneWeightingAvailable && <small id={`${placementId}-zone-unavailable`}>Requires generators in at least two configured load zones.</small>}</span>
             </label>
           </>
         )}
         <label className={mode === 'required_labels' ? 'selected' : ''}>
-          <input type="radio" checked={mode === 'required_labels'} onChange={() => setMode('required_labels')} />
+          <input type="radio" name={`${placementId}-mode`} checked={mode === 'required_labels'} onChange={() => setMode('required_labels')} />
           <span>Require capability</span>
         </label>
       </div>
@@ -464,8 +455,8 @@ export default function GroupPlacementEditor({
               </label>
             ))}
             <div className="scenario-browser-grid">
-              <label><span>{mode === 'region_weighted' ? 'Region' : 'Load zone'} name</span><input aria-label="New placement weight name" className="settings-input" value={newWeightKey} onChange={event => setNewWeightKey(event.target.value)} /></label>
-              <label><span>Weight</span><input aria-label="New placement weight value" className="settings-input" type="number" min={1} step={1} value={newWeightValue} aria-invalid={!newWeightIsValid} onChange={event => setNewWeightValue(event.target.value)} /></label>
+              <label><span>{mode === 'region_weighted' ? 'Region' : 'Load zone'} name</span><input className="settings-input" value={newWeightKey} onChange={event => setNewWeightKey(event.target.value)} /></label>
+              <label><span>Weight</span><input className="settings-input" type="number" min={1} step={1} value={newWeightValue} aria-invalid={!newWeightIsValid} onChange={event => setNewWeightValue(event.target.value)} /></label>
               <button type="button" className="btn btn-sm btn-secondary" disabled={!newWeightKey.trim() || !newWeightIsValid} onClick={addWeight}>Add weight</button>
             </div>
             {(weightError || storedWeightError || newWeightDraftError) && <p className="settings-error-inline" role="alert">{weightError || storedWeightError || newWeightDraftError}</p>}
@@ -537,13 +528,18 @@ export default function GroupPlacementEditor({
         </label>
       )}
       {scope === 'scenario' && mode !== 'inherit' && assignment?.tolerate_generator_loss && (
-        <label className="recovery-spare-budget">
-          <span>Recovery spare VUser budget</span>
-          <input type="number" aria-label="Recovery spare VUser budget" min={0} max={1000000} step={1}
+        <div className="recovery-spare-budget">
+          <div className="scenario-label-with-help">
+            <label htmlFor={spareBudgetId}>Recovery spare VUser budget</label>
+            <InfoPopover label="About recovery spare VUser budget" title="Recovery spare VUser budget" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
+              <p>Zero disables automatic spare generator capacity. Positive budgets reserve idle workers for stateless HTTP Kubernetes runs without bypassing quota ceilings.</p>
+            </InfoPopover>
+          </div>
+          <input id={spareBudgetId} type="number" aria-label="Recovery spare VUser budget" min={0} max={1000000} step={1}
             value={assignment.recovery_spare_vusers ?? 0}
             onChange={event => onChange({ ...assignment, recovery_spare_vusers: Number(event.target.value) })} />
           <small>Zero disables spare reservations. A positive budget reserves idle generators on other workers and counts toward project and pool quotas. Admission requires stateless HTTP and observed Kubernetes capacity. A generator lost during a controller failover still fails the run.</small>
-        </label>
+        </div>
       )}
       {scope === 'scenario' && mode !== 'inherit' && (
         <label className={`scenario-option-card ${assignment?.failover_policy === 'continue' ? 'selected' : ''}`}>

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
+import { RuntimeSectionHeading } from './RuntimeHeadingContext'
 
+import '../runtime-settings/ScenarioOverrideFields.css'
 import '../runtimeRateStages.css'
 
 import type { RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../../types'
@@ -297,7 +299,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
       )}
       {showQuotaEditor && (
         <div className="runtime-override-kv-table" data-testid="pacing-quota-editor">
-          <h5>LLM request quota</h5>
+          <RuntimeSectionHeading>LLM request quota</RuntimeSectionHeading>
           <p>Applies in every pacing mode, and only to LLM actions: llm_request steps and HTTP steps marked with params.llm, llm_dialect or stream_profile.</p>
           <div className="scenario-browser-grid">
             {QUOTA_NUMBER_FIELDS.map(([leaf, label, max]) => field(`pacing.quota.${leaf}`, label, (
@@ -441,7 +443,7 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
             {javaVuserApplicable && String(effectiveAt('run_logic.block_scheduling') || 'sequential') !== 'sequential' && (
               <>
                 <p className="form-hint">On Java VUsers a value other than sequential turns off shared-JVM pooling.</p>
-                <button type="button" className="link-button" onClick={() => patchRunLogic({ block_scheduling: 'sequential' })}>Set to sequential</button>
+                <button type="button" className="link-button runtime-override-action-link" onClick={() => patchRunLogic({ block_scheduling: 'sequential' })}>Set to sequential</button>
               </>
             )}
           </div>

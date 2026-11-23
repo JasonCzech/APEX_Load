@@ -1539,11 +1539,12 @@ describe('ResultsPage', () => {
 
   it('prunes destructive selections when filters hide the selected row', async () => {
     vi.stubGlobal('confirm', vi.fn(() => true))
+    const onSelectTest = vi.fn()
     await act(async () => {
       root.render(
         <ResultsPage
           testStatuses={{}}
-          onSelectTest={vi.fn()}
+          onSelectTest={onSelectTest}
           activeApplication={{ id: 'app-1', name: 'Storefront', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z' }}
           activeRelease={{ id: 'rel-1', application_id: 'app-1', name: 'Sprint 24', created_at: '2026-05-02T00:00:00Z', updated_at: '2026-05-02T00:00:00Z' }}
         />,
@@ -1551,11 +1552,12 @@ describe('ResultsPage', () => {
     })
     await flushPromises()
 
-    const checkbox = container.querySelector<HTMLInputElement>('input[aria-label="Select iPhone Checkout"]')
+    const checkbox = container.querySelector<HTMLInputElement>('td.results-compare-select-cell > label.library-selection-target > input[aria-label="Select iPhone Checkout"]')
+    expect(checkbox).not.toBeNull()
     await act(async () => {
-      checkbox?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      checkbox?.dispatchEvent(new Event('change', { bubbles: true }))
+      checkbox?.closest('label.library-selection-target')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    expect(onSelectTest).not.toHaveBeenCalled()
     expect(buttonByText(container, 'Delete Selected (1)')).toBeDefined()
 
     await changeInput(inputByPlaceholder(container, 'Find runs by name, reference or scenario…'), 'iPad Checkout')

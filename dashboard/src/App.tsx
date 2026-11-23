@@ -2,7 +2,7 @@ import TooltipButton from './components/ux/TooltipButton'
 import TopbarActionButton from './components/TopbarActionButton'
 import { takeMonitoringTabFocus } from './components/monitoringWorkspaceModel';
 import { contextualHelpHash } from './contextualHelp';
-import { scriptsPageStep, scriptsPageStepDepth, scriptsRouteForAuthoringState, terminalRunReportView, type ScriptsBuilderCategory, type ScriptsBuilderWorkflow, type ScriptsRecordMethod } from './appRouting';
+import { scenarioRouteForAuthoringState, scriptsPageStep, scriptsPageStepDepth, scriptsRouteForAuthoringState, terminalRunReportView, type ScenarioAuthoringRouteState, type ScriptsBuilderCategory, type ScriptsBuilderWorkflow, type ScriptsRecordMethod } from './appRouting';
 import PageHeader from './components/ux/PageHeader'
 import { settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from "./components/settingsNavigation";
 import { sanitizeReturnToOrigin } from "./components/sharedAssetsNavigation";
@@ -368,6 +368,9 @@ function AppShell({
   const popstateHashToIgnore = useRef<string | null>(null);
   const replaceRouteOnNextViewSync = useRef(false);
   const replaceRouteTargetHash = useRef<string | null>(null);
+  const syncedViewRef = useRef(view);
+  const pendingScenarioBatchViewRef = useRef<AppView | null>(null);
+  const scenarioPushPendingInBatchRef = useRef(false);
   // The Script builder entry each builder step was pushed from, by history
   // index, so closing the step goes back to that entry instead of adding one.
   const scriptsBuilderParents = useRef(new Map<number, string>());
@@ -1706,6 +1709,7 @@ function AppShell({
     scopedRouteAsset && requestedRouteProjectID
       ? `${scopedRouteAsset.kind}:${scopedRouteAsset.id}:${requestedRouteProjectID}`
       : "";
+  const verifiedInPageScopedAssetKeyRef = useRef("");
   const [scopedRouteScopeResolution, setScopedRouteScopeResolution] =
     useState<{
       key: string;
@@ -1719,11 +1723,17 @@ function AppShell({
       !scopedRouteAssetID ||
       !requestedRouteProjectID
     ) {
+      verifiedInPageScopedAssetKeyRef.current = "";
       setScopedRouteScopeResolution(null);
       return;
     }
 
     const key = `${scopedRouteAssetKind}:${scopedRouteAssetID}:${requestedRouteProjectID}`;
+    if (verifiedInPageScopedAssetKeyRef.current === key) {
+      setScopedRouteScopeResolution({ key, status: "resolved" });
+      return;
+    }
+    verifiedInPageScopedAssetKeyRef.current = "";
     let cancelled = false;
     setScopedRouteScopeResolution({ key, status: "resolving" });
     const ownerRequest =
@@ -2698,32 +2708,65 @@ function AppShell({
     [],
   );
 
-  const handleScenarioViewChange = useCallback(
-    (scenarioView: "library" | "builder" | "plans") => {
-      // A link that named a scenario or a draft has done its job once the
-      // builder opens it: replace that entry, so Back leaves rather than
-      // reopening it.
-      const linked = viewRef.current;
-      if (linked.page === "tests" && (linked.scenarioId || linked.scenarioDraftId)) replaceRouteOnNextViewSync.current = true;
+  const activeProjectIdRef = useRef(activeProject?.id);
+  activeProjectIdRef.current = activeProject?.id;
+
+  const handleScenarioRouteChange = useCallback(
+    (route: ScenarioAuthoringRouteState, options?: { replace?: boolean }) => {
+      // Updating the active wizard step or saved scenario/draft ID inside the
+      // builder replaces the current history entry so Back exits the builder
+      // cleanly, while view transitions push normal history entries.
+      const baseView = pendingScenarioBatchViewRef.current ?? viewRef.current;
+      if (baseView.page !== "tests") return;
+      const effectiveProjectId =
+        baseView.projectId || activeProjectIdRef.current;
+      const scope = workspaceScopeForAppView(baseView);
+      const needsProjectScope = Boolean(
+        scope.projectId || route.scenarioId || route.scenarioDraftId,
+      );
+      const resolvedScope =
+        needsProjectScope && effectiveProjectId && !scope.projectId
+          ? { ...scope, projectId: effectiveProjectId }
+          : scope;
+      const expectedNext = scenarioRouteForAuthoringState(route, resolvedScope);
+      const expectedNextHash = viewToLocationHash(expectedNext);
+      const baseHash = viewToLocationHash(baseView);
+      const nextScenarioId =
+        route.view === "builder" || route.view === "inspect" ? route.scenarioId?.trim() : undefined;
+      if (nextScenarioId && effectiveProjectId) {
+        const key = `scenario:${nextScenarioId}:${effectiveProjectId}`;
+        verifiedInPageScopedAssetKeyRef.current = key;
+        setScopedRouteScopeResolution({ key, status: "resolved" });
+      }
+      if (baseHash !== expectedNextHash) {
+        const committed = syncedViewRef.current;
+        if (expectedNextHash === viewToLocationHash(committed)) {
+          pendingScenarioBatchViewRef.current = null;
+          scenarioPushPendingInBatchRef.current = false;
+          replaceRouteTargetHash.current = null;
+        } else {
+          const stayingInBuilderFromCommitted =
+            committed.page === "tests" &&
+            committed.scenarioView === "builder" &&
+            route.view === "builder";
+          const shouldPush = !options?.replace && !stayingInBuilderFromCommitted;
+          if (shouldPush) {
+            scenarioPushPendingInBatchRef.current = true;
+            replaceRouteTargetHash.current = null;
+          } else if (!scenarioPushPendingInBatchRef.current) {
+            replaceRouteTargetHash.current = expectedNextHash;
+          }
+          pendingScenarioBatchViewRef.current = expectedNext;
+        }
+      }
       setView((current) => {
         if (current.page !== "tests") return current;
-        const next: AppView =
-          scenarioView === "builder"
-            ? {
-                page: "tests",
-                scenarioView: "builder",
-                ...workspaceScopeForAppView(current),
-              }
-            : scenarioView === "plans"
-              ? {
-                  page: "tests",
-                  scenarioView: "plans",
-                  ...workspaceScopeForAppView(current),
-                }
-              : {
-                  page: "tests",
-                  ...workspaceScopeForAppView(current),
-                };
+        const currentScope = workspaceScopeForAppView(current);
+        const currentResolvedScope =
+          needsProjectScope && effectiveProjectId && !currentScope.projectId
+            ? { ...currentScope, projectId: effectiveProjectId }
+            : currentScope;
+        const next = scenarioRouteForAuthoringState(route, currentResolvedScope);
         return viewToLocationHash(current) === viewToLocationHash(next)
           ? current
           : next;
@@ -3011,6 +3054,9 @@ function AppShell({
   useEffect(() => {
     if (typeof window === "undefined") return;
 
+    pendingScenarioBatchViewRef.current = null;
+    scenarioPushPendingInBatchRef.current = false;
+    syncedViewRef.current = view;
     const nextHash = viewToLocationHash(view);
     if (!routeSyncInitialized.current) {
       routeSyncInitialized.current = true;
@@ -3041,9 +3087,7 @@ function AppShell({
     const matchedTargetReplace =
       replaceRouteTargetHash.current !== null &&
       replaceRouteTargetHash.current === nextHash;
-    if (matchedTargetReplace) {
-      replaceRouteTargetHash.current = null;
-    }
+    replaceRouteTargetHash.current = null;
     const replaceCurrentRoute =
       replaceRouteOnNextViewSync.current || matchedTargetReplace;
     replaceRouteOnNextViewSync.current = false;
@@ -3476,9 +3520,13 @@ function AppShell({
   // The route is the authoritative page identity. A lazily suspended previous
   // page can keep its contribution mounted briefly. Only an active script
   // editor may refine its route (or an explicitly active scenario detour) title.
-  const effectiveTopbarTitle = ((view.page === "scripts" && scriptsTopbarState?.editingId) || (view.page === "tests" && scenarioScriptWorkflow)) && activeTopbarContribution?.id === "script-editor"
-    ? activeTopbarContribution?.title || topbarPageTitle
-    : view.page === "tests" && scenarioScriptWorkflow ? "Script builder" : topbarPageTitle;
+  const effectiveTopbarTitle = view.page === "tests" && scenarioScriptWorkflow
+    ? ((activeTopbarContribution?.id === "script-editor" || activeTopbarContribution?.id === "scripts-page" || activeTopbarContribution?.id === "scenario-detour-fallback"
+        ? activeTopbarContribution.title
+        : undefined) || "Script builder")
+    : view.page === "scripts" && scriptsTopbarState?.editingId && activeTopbarContribution?.id === "script-editor"
+      ? activeTopbarContribution.title || topbarPageTitle
+      : topbarPageTitle;
   // The open script editor (editing or creating) names its script in place.
   const topbarTitleEditor = activeTopbarContribution?.id === "script-editor"
     && ((view.page === "scripts" && (scriptsTopbarState?.subView === "edit" || scriptsTopbarState?.subView === "create")) || (view.page === "tests" && scenarioScriptWorkflow))
@@ -3487,6 +3535,53 @@ function AppShell({
   const taskHelpHash = view.page === "tests" && scenarioScriptWorkflow ? "#/docs?guide=user-guide&article=authoring" : contextualHelpHash(view, view.page === "scripts" ? scriptsTopbarState?.subView : undefined);
   const showTopbarClientDownloads = shouldShowTopbarClientDownloads(view);
   const mainContentClassName = `main-content topbar-title-mode page-${view.page}`;
+  // Adding the active projectId onto an unscoped #/tests boundary (on Edit,
+  // Save, or draft routes that require an owner scope) must keep the mounted
+  // TestHub subtree alive, while an explicit switch to another project still remounts.
+  const testsBoundaryProjectRef = useRef<{
+    active: boolean;
+    implicitProjectId?: string;
+    boundaryProjectId?: string;
+  }>({ active: false });
+  let nextTestsBoundaryProjectId = view.projectId;
+  if (view.page !== "tests") {
+    testsBoundaryProjectRef.current = { active: false };
+  } else {
+    const prev = testsBoundaryProjectRef.current;
+    if (!prev.active) {
+      nextTestsBoundaryProjectId = view.projectId;
+      testsBoundaryProjectRef.current = {
+        active: true,
+        implicitProjectId: view.projectId ? undefined : activeProject?.id,
+        boundaryProjectId: nextTestsBoundaryProjectId,
+      };
+    } else if (!view.projectId) {
+      nextTestsBoundaryProjectId = prev.boundaryProjectId;
+      testsBoundaryProjectRef.current = {
+        active: true,
+        implicitProjectId: prev.boundaryProjectId ? undefined : (activeProject?.id ?? prev.implicitProjectId),
+        boundaryProjectId: nextTestsBoundaryProjectId,
+      };
+    } else if (
+      prev.boundaryProjectId === undefined &&
+      view.projectId === (prev.implicitProjectId ?? activeProject?.id)
+    ) {
+      nextTestsBoundaryProjectId = undefined;
+      testsBoundaryProjectRef.current = {
+        active: true,
+        implicitProjectId: view.projectId,
+        boundaryProjectId: undefined,
+      };
+    } else {
+      nextTestsBoundaryProjectId = view.projectId;
+      testsBoundaryProjectRef.current = {
+        active: true,
+        implicitProjectId: undefined,
+        boundaryProjectId: nextTestsBoundaryProjectId,
+      };
+    }
+  }
+
   // Application/release ids are appended to the route by canonicalization
   // after their catalogs load — up to two extra hash writes per scope switch.
   // Remounting the page subtree (and stealing focus) for those appends would
@@ -3517,7 +3612,7 @@ function AppShell({
           // Scenario subviews share one editor instance. Re-keying on its own view
           // toggle loses the selected saved scenario and the save confirmation; a
           // link's scenario, once opened, leaves the address without re-keying it.
-          ...(view.page === "tests" ? { scenarioView: undefined, scenarioId: undefined, scenarioStep: undefined, scenarioDraftId: undefined } : {}),
+          ...(view.page === "tests" ? { projectId: nextTestsBoundaryProjectId, scenarioView: undefined, scenarioId: undefined, scenarioStep: undefined, scenarioDraftId: undefined } : {}),
           // Access subtabs share directory selections, filters, drafts, and issued keys.
           ...(view.page === "access" ? { accessView: undefined } : {}),
           // Report sections/lenses belong to the same run. Keep focus and population
@@ -4015,12 +4110,16 @@ function AppShell({
                   initialScenarioId={view.scenarioId}
                   initialScenarioStep={view.scenarioStep}
                   initialScenarioDraftId={view.scenarioDraftId}
+                  effectiveAccessResources={visibleEffectiveAccessResources}
+                  effectiveAccessLoaded={!effectiveAccessChecking}
+                  effectiveAccessError={effectiveAccessError}
+                  canCreateReleases={canCreateReleases}
                   testStatuses={testStatuses}
                   onSelectTest={openRun}
                   onOpenCommandCenter={navigateToCommandCenter}
                   onCreateTestFromScenario={navigateToNewTestForScenario}
                   onNavigate={handleNavigate}
-                  onScenarioViewChange={handleScenarioViewChange}
+                  onScenarioRouteChange={handleScenarioRouteChange}
                 />
               )}
               {view.page === "new-test" && !routeAssetScopeBlocked && (

@@ -745,7 +745,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
     expect(resetButton('http.idle_timeout_ms')).toBeNull()
     const reset = resetButton('http.request_timeout_ms')
     expect(reset).toBeTruthy()
-    expect(reset?.getAttribute('aria-label')).toBe('Reset Request timeout (ms) to inherited')
+    expect(reset?.getAttribute('aria-label')).toBe('Reset to inherited (Request timeout (ms))')
     click(reset!)
     expect(payload()).toEqual({ http: { max_redirects: 3 }, override_fields: ['http.max_redirects'] })
   })
@@ -770,7 +770,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
     expect(badgeText('http.page_timeout_ms')).toBe('Group override')
     expect(container.querySelector('[data-testid="runtime-override-panel-list"]')).toBeNull()
     const reset = resetButton('http.page_timeout_ms')!
-    expect(reset.getAttribute('aria-label')).toBe('Reset Whole-page timeout (ms) to inherited')
+    expect(reset.getAttribute('aria-label')).toBe('Reset to inherited (Whole-page timeout (ms))')
     click(reset)
     expect(payload()).toEqual({ http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] })
   })
@@ -785,7 +785,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
     expect(entry.querySelector('.runtime-override-panel-label')?.textContent).toBe(effectiveRuntimeFieldLabel('http'))
     // The config path stays on hover.
     expect(entry.querySelector('.runtime-override-panel-label')?.getAttribute('title')).toBe('http')
-    click(entry.querySelector(`button[aria-label="Reset ${effectiveRuntimeFieldLabel('http')} to inherited"]`)!)
+    click(entry.querySelector(`button[aria-label="Reset to inherited (${effectiveRuntimeFieldLabel('http')})"]`)!)
     expect(container.querySelector('[data-testid="runtime-override-panel-list"]')).toBeNull()
   })
 })
@@ -989,7 +989,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     setSelect(control<HTMLSelectElement>('Enable HTTP response cache', 'select'), 'false')
     expect(payload()?.override_fields).toEqual(expect.arrayContaining(['http.cache_enabled', 'browser_emulation.cache.simulate_cache']))
     clickTab('Summary')
-    click(container.querySelector('button[aria-label="Reset HTTP transport to inherited"]')!)
+    click(container.querySelector('button[aria-label="Reset to inherited (HTTP transport)"]')!)
     expect(payload()?.override_fields).toEqual(['pacing'])
     expect(payload()?.browser_emulation).toBeUndefined()
     expect(payload()?.http).toBeUndefined()
@@ -1000,7 +1000,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     mount({ group: HTTP_GROUP, initial: runtimeDraftFromOverride(v1) })
     clickTab('Summary')
     // The v1 section covers simulate_cache, but no HTTP setting is overridden.
-    expect(container.querySelector('button[aria-label="Reset HTTP transport to inherited"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Reset to inherited (HTTP transport)"]')).toBeNull()
     expect(latest).toBeUndefined()
   })
 
@@ -1010,7 +1010,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
       initial: runtimeDraftFromOverride({ browser_emulation: { mode: 'specific', cache: { simulate_cache: false } }, override_fields: ['browser_emulation.mode', 'browser_emulation.cache.simulate_cache'] } as RuntimeSettingsOverride),
     })
     clickTab('Summary')
-    click(container.querySelector('button[aria-label="Reset HTTP transport to inherited"]')!)
+    click(container.querySelector('button[aria-label="Reset to inherited (HTTP transport)"]')!)
     expect(payload()?.override_fields).toEqual(['browser_emulation.mode'])
     expect(payload()?.browser_emulation).toEqual({ mode: 'specific' })
   })
@@ -1025,7 +1025,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
       } as RuntimeSettingsOverride),
     })
     clickTab('Summary')
-    click(container.querySelector('button[aria-label="Reset HTTP transport to inherited"]')!)
+    click(container.querySelector('button[aria-label="Reset to inherited (HTTP transport)"]')!)
     expect(payload()?.override_fields).toEqual(['browser_emulation'])
     expect(payload()?.browser_emulation).toEqual({ mode: 'specific', cache: { simulate_cache: true } })
   })
@@ -1499,7 +1499,7 @@ describe('RuntimeSettingsGroupEditor inherited list and map units', () => {
     clickTab('Web/HTTP')
     // The inherited-list notes (the overridden-fields list has its own resets).
     const resets = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid^="web-"] button')).filter(candidate => (candidate.textContent || '').trim() === 'Reset to inherited')
-    expect(resets.map(candidate => candidate.getAttribute('aria-label'))).toEqual(['Reset source IPs to inherited', 'Reset content checks to inherited'])
+    expect(resets.map(candidate => candidate.getAttribute('aria-label'))).toEqual(['Reset to inherited (source IPs)', 'Reset to inherited (content checks)'])
     for (const reset of resets) expect(reset.classList.contains('runtime-override-reset')).toBe(true)
     const edit = button('Edit inherited filter hosts here')
     expect(edit.classList.contains('runtime-override-reset')).toBe(true)
@@ -1545,7 +1545,7 @@ describe('RuntimeSettingsGroupEditor SOAP namespaces without a script', () => {
     expect(latest?.override_fields).toEqual(['soap.namespaces.ord'])
     expect(payload()?.soap?.namespaces?.ord).toBeUndefined()
     expect(container.querySelector('[data-override-path="soap.namespaces.ord"]')?.textContent).toContain('Removed for this layer')
-    expect(container.querySelector('button[aria-label="Reset namespace ord to inherited"]')?.classList.contains('runtime-override-reset')).toBe(true)
+    expect(container.querySelector('button[aria-label="Reset to inherited (namespace ord)"]')?.classList.contains('runtime-override-reset')).toBe(true)
   })
 
   it('warns that a whole-map row replaces each script\'s namespaces', () => {
@@ -1640,7 +1640,7 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
     clickTab('Summary')
     const reset = container.querySelector<HTMLButtonElement>('.runtime-override-summary button')!
     expect(reset.textContent).toBe('Reset to inherited')
-    expect(reset.getAttribute('aria-label')).toBe('Reset Pacing to inherited')
+    expect(reset.getAttribute('aria-label')).toBe('Reset to inherited (Pacing)')
   })
 })
 

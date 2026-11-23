@@ -1,6 +1,6 @@
 import DialogLayer from './ux/DialogLayer'
+import { dialogBackdropProps } from './dialogBackdropProps'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import { ApiError } from '../hooks/apiClient'
 import { useTestApi } from '../hooks/api/useTestApi'
@@ -192,7 +192,7 @@ function ImportedRuntimeSourcePanel({ source }: { source: ImportedRuntimeSource 
         const visibleKeys = keys.slice(0, IMPORTED_SOURCE_ROW_CAP)
         return (
           <div key={`${fileName}-${sectionName}`} className="section-body imported-runtime-section">
-            <h5 className="panel-title cell-mono imported-runtime-section-title">{fileName} · [{sectionName}]</h5>
+            <h3 className="panel-title cell-mono imported-runtime-section-title">{fileName} · [{sectionName}]</h3>
             <div className="script-parameter-table-wrap imported-runtime-table-wrap">
               <table className="script-parameter-table imported-runtime-table group-run-settings-imported-table">
                 <colgroup>
@@ -585,10 +585,8 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
   // script (the server reads a finished run's from its durable record).
   const compiledSettingsKnown = view?.effective_settings !== undefined && view?.effective_settings !== null
 
-  // Portaled to <body>: the app layout carries a transform, which would trap
-  // the fixed overlay in a lower stacking context than the sidebar.
-  return createPortal(
-    <DialogLayer><div className="editor-dialog-backdrop group-run-settings-overlay" role="presentation">
+  return (
+    <DialogLayer><div className="editor-dialog-backdrop group-run-settings-overlay" {...dialogBackdropProps(() => { if (!saving) requestClose() })}>
       <div
         ref={dialogRef}
         className="editor-dialog group-run-settings-dialog"
@@ -626,6 +624,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
           {loading && <p className="new-test-inline-note group-run-settings-loading">Loading group runtime settings…</p>}
           {!loading && view && editable && draft && (
             <RuntimeSettingsGroupEditor
+              headingLevel="h3"
               draftScope={`command-center:${view.test_id}`}
               groups={editorGroups}
               focusedIndex={0}
@@ -703,7 +702,6 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
           </div>
         </footer>
       </div>
-    </div></DialogLayer>,
-    document.body,
+    </div></DialogLayer>
   )
 }

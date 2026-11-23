@@ -368,8 +368,8 @@ describe('environment variables on a row that lists env whole', () => {
 
   it('offers no Reset for an inherited name the row does not carry', () => {
     mountWhole({ env: { A: 'x' } } as RuntimeSettingsOverride)
-    expect(container.querySelector('button[aria-label="Reset Environment variables A to inherited"]')).not.toBeNull()
-    expect(container.querySelector('button[aria-label="Reset Environment variables B to inherited"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Reset to inherited (Environment variables A)"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Reset to inherited (Environment variables B)"]')).toBeNull()
   })
 
   it('returns an inherited masked value to inheriting when typing over it is erased', () => {
@@ -383,7 +383,7 @@ describe('environment variables on a row that lists env whole', () => {
     mountWhole({ env: {}, override_fields: ['env'] } as RuntimeSettingsOverride)
     type(input('New Environment variables key'), 'C')
     type(input('New Environment variables value'), 'v')
-    act(() => button('Add Environment variables entry').click())
+    act(() => button('Add entry (Environment variables)').click())
     const out = payload()
     expect(out?.env).toEqual({ A: '', B: '', C: 'v' })
     expect([...(out?.override_fields ?? [])].sort()).toEqual(['env.A', 'env.B', 'env.C'])

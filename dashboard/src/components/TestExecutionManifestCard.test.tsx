@@ -47,7 +47,7 @@ describe('TestExecutionManifestCard', () => {
     expect(container.textContent).toContain('Checkout Run')
     expect(container.textContent).toContain('Initial Configuration')
     expect(container.textContent).toContain('Current Configuration')
-    expect(container.textContent).toContain('Scripts & Groups')
+    expect(container.textContent).toContain('Scripts & groups')
     expect(container.textContent).toContain('Checkout Flow')
     // The group's initialization reads as the group editors name it.
     const cells = Array.from(container.querySelectorAll('td')).map(cell => cell.textContent)

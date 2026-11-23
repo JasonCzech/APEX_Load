@@ -9,6 +9,7 @@ import TabList from './TabList'
 import PageHeader from './PageHeader'
 import BulkActions from './BulkActions'
 import RowActions from './RowActions'
+import { handleRadioKey } from '../tabKeyboard'
 const container = document.createElement('div')
 document.body.appendChild(container)
 const root = createRoot(container)
@@ -62,4 +63,22 @@ it('shows bulk actions only for a selection and keeps secondary row actions behi
   expect(container.querySelector<HTMLElement>('.ux-row-actions-menu')!.hidden).toBe(true)
   await act(async () => root.render(<BulkActions count={2}><button>Delete selected</button></BulkActions>))
   expect(container.querySelector('[role="status"]')!.textContent).toBe('2 selected')
+})
+it('moves focus and selection through custom radio groups with arrow keys while skipping disabled options', async () => {
+  const select = vi.fn()
+  await act(async () => root.render(
+    <div role="radiogroup" tabIndex={-1} aria-label="Sample scope" onKeyDown={handleRadioKey}>
+      <button type="button" role="radio" aria-checked="true" tabIndex={0} onClick={() => select('a')}>Alpha</button>
+      <button type="button" role="radio" aria-checked="false" tabIndex={-1} disabled onClick={() => select('b')}>Beta</button>
+      <button type="button" role="radio" aria-checked="false" tabIndex={-1} onClick={() => select('c')}>Gamma</button>
+    </div>,
+  ))
+  const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+  radios[0].focus()
+  await act(async () => radios[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+  expect(select).toHaveBeenCalledWith('c')
+  expect(document.activeElement).toBe(radios[2])
+  await act(async () => radios[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })))
+  expect(select).toHaveBeenCalledWith('a')
+  expect(document.activeElement).toBe(radios[0])
 })

@@ -13,7 +13,8 @@ import { resolveTimezone, timezoneChoiceLabel, timezoneChoices } from './timezon
  * browsed. Only a real zone is ever chosen; other text is dropped when the
  * field is left.
  */
-export default function TimezoneSelect({ value, onChange, ariaLabel, labelledBy, className, disabled, now, note }: {
+export default function TimezoneSelect({ id, value, onChange, ariaLabel, labelledBy, className, disabled, now, note }: {
+  id?: string
   value: string
   onChange: (value: string) => void
   ariaLabel?: string
@@ -35,8 +36,9 @@ export default function TimezoneSelect({ value, onChange, ariaLabel, labelledBy,
   return (
     <span className="timezone-select">
       <input
+        id={id}
         className={className}
-        list={listId}
+        list={draft !== null ? listId : undefined}
         aria-label={labelledBy ? undefined : ariaLabel}
         aria-labelledby={labelledBy}
         aria-describedby={offsetId}

@@ -1343,17 +1343,19 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
         ref={measureElement}
         data-index={dataIndex}
         className={`${test ? 'clickable-row' : 'no-hover'} ${test && selectedIds.has(test.id) ? 'selected' : ''}`}
-        onClick={test ? () => (onOpenReport ?? onOpenTestArchive ?? onSelectTest)(test.id) : undefined}
+        onClick={test ? event => { if ((event.target as HTMLElement | null)?.closest('.library-selection-target')) return; (onOpenReport ?? onOpenTestArchive ?? onSelectTest)(test.id) } : undefined}
       >
         <td className="results-compare-select-cell">
           {test ? (
-            <input
-              aria-label={`Select ${row.name}`}
-              type="checkbox"
-              checked={selectedIds.has(test.id)}
-              onClick={event => event.stopPropagation()}
-              onChange={event => toggleSelect(test.id, event)}
-            />
+            <label className="library-selection-target">
+              <input
+                aria-label={`Select ${row.name}`}
+                type="checkbox"
+                checked={selectedIds.has(test.id)}
+                onClick={event => event.stopPropagation()}
+                onChange={event => toggleSelect(test.id, event)}
+              />
+            </label>
           ) : (
             <span className="cell-muted">-</span>
           )}

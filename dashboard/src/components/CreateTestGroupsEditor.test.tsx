@@ -237,18 +237,18 @@ describe('CreateTestGroupsEditor', () => {
     }
   })
 
-  // A staged group's VUsers value is not free: validateAggregateVUserDemand
-  // rejects anything other than the stage peak, and this surface renders no
-  // stage editor. An editable field that accepts exactly one value is a trap,
-  // so it is presented the way the run-group editor presents it: read-only,
-  // annotated with the peak that owns it.
-  it('locks the VUsers field to the peak stage target for staged groups', async () => {
+  // A staged group's VUsers value must stay aligned with its stage peak
+  // (validateAggregateVUserDemand). Because this surface renders no inline stage
+  // editor, editing VUsers scales the stage schedule proportionally and pins
+  // the peak stage(s) so rounding drift never breaks validation.
+  it('keeps the VUsers field editable and scales stage targets proportionally', async () => {
     const onUpdateGroup = vi.fn()
+    const stages = rampedStageSchedule()
     await act(async () => {
       root.render(
         <CreateTestGroupsEditor
           scenarioMode="vuser_driven"
-          groups={[draftGroup({ scriptId: 'script-browser', vusers: 100, stages: rampedStageSchedule() })]}
+          groups={[draftGroup({ scriptId: 'script-browser', vusers: 100, stages })]}
           scripts={scripts}
           onAddGroup={vi.fn()}
           onUpdateGroup={onUpdateGroup}
@@ -259,8 +259,48 @@ describe('CreateTestGroupsEditor', () => {
 
     const vusersInput = container.querySelector<HTMLInputElement>('input[type="number"]')
     expect(vusersInput?.value).toBe('100')
-    expect(vusersInput?.disabled).toBe(true)
-    expect(container.textContent).toContain('fixed at its peak stage target of 100 VUsers')
+    expect(vusersInput?.disabled).toBe(false)
+    expect(container.textContent).toContain('Stage targets scale proportionally from this peak of 100 VUsers')
+    expect(vusersInput).toBeTruthy()
+    if (!vusersInput) return
+    await act(async () => {
+      setInputValue(vusersInput, '200')
+    })
+
+    const patch = onUpdateGroup.mock.calls[0]?.[1] as Partial<ScenarioDraftGroup>
+    expect(patch.vusers).toBe(200)
+    expect(patch.stages?.map(stage => stage.target_vusers)).toEqual([100, 200, undefined])
+    expect(validateAggregateVUserDemand([{ vusers: 200, stages: patch.stages }])).toBeUndefined()
+  })
+
+  it('scales down to minimum 1 VUser without leaving 0-VUser cooldown stages non-zero', async () => {
+    const onUpdateGroup = vi.fn()
+    const stages: ScenarioDraftGroup['stages'] = [
+      { name: 'Warmup', type: 'ramp', duration: '1m', target_vusers: 3 },
+      { name: 'Peak', type: 'steady', duration: '2m', target_vusers: 10 },
+      { name: 'Cooldown', type: 'ramp_down', duration: '1m', target_vusers: 0 },
+    ]
+    await act(async () => {
+      root.render(
+        <CreateTestGroupsEditor
+          scenarioMode="vuser_driven"
+          groups={[draftGroup({ scriptId: 'script-browser', vusers: 10, stages })]}
+          scripts={scripts}
+          onAddGroup={vi.fn()}
+          onUpdateGroup={onUpdateGroup}
+          onRemoveGroup={vi.fn()}
+        />,
+      )
+    })
+
+    const vusersInput = container.querySelector<HTMLInputElement>('input[type="number"]')!
+    await act(async () => {
+      setInputValue(vusersInput, '1')
+    })
+    const patch = onUpdateGroup.mock.calls[0]?.[1] as Partial<ScenarioDraftGroup>
+    expect(patch.vusers).toBe(1)
+    expect(patch.stages?.map(stage => stage.target_vusers)).toEqual([1, 1, 0])
+    expect(validateAggregateVUserDemand([{ vusers: 1, stages: patch.stages }])).toBeUndefined()
   })
 
   // The lock must not become its own trap: a group whose VUsers already
@@ -450,7 +490,7 @@ describe('CreateTestGroupsEditor', () => {
       expect(summarySource('VUser log level')).toBe('Group override')
       // The test-wide row is the layer below the group: its values read as the test's.
       expect(summarySource('Think time')).toBe('Test override')
-      await click(dialog()!, 'Reset VUser log level to inherited')
+      await click(dialog()!, 'Reset to inherited (VUser log level)')
       expect(summarySource('VUser log level')).toBe('Script value')
       expect(onUpdateGroup).not.toHaveBeenCalled()
       await click(dialog()!, 'Apply to group')
@@ -508,7 +548,7 @@ describe('CreateTestGroupsEditor', () => {
       })
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset Pacing to inherited')
+      await click(dialog()!, 'Reset to inherited (Pacing)')
       await click(dialog()!, 'Cancel')
       expect(confirm).toHaveBeenCalledTimes(1)
       await click(container, 'Runtime settings for Buyers')
@@ -543,7 +583,7 @@ describe('CreateTestGroupsEditor', () => {
       expect(dialog()).toBeNull()
 
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset Pacing to inherited')
+      await click(dialog()!, 'Reset to inherited (Pacing)')
       await pressEscape()
       await act(async () => { (document.querySelector('.create-test-group-runtime-overlay') as HTMLElement).click() })
       await flushAll()
@@ -572,7 +612,7 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset HTTP transport to inherited')
+      await click(dialog()!, 'Reset to inherited (HTTP transport)')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       // The row still runs 4 iterations, so the card shows 4 rather than the script default.
@@ -597,7 +637,7 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset Iterations per VUser to inherited')
+      await click(dialog()!, 'Reset to inherited (Iterations per VUser)')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       expect(patch.iterations).toBeUndefined()
@@ -622,7 +662,7 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Reset Iterations per VUser to inherited')
+      await click(dialog()!, 'Reset to inherited (Iterations per VUser)')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       expect(patch.runtimeSettings.override_fields).toEqual(['run_logic.auto_transactions'])
@@ -671,6 +711,26 @@ describe('CreateTestGroupsEditor', () => {
       await openPacingTab()
       expect(dialog()!.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
     })
+  })
+
+  it('labels group remove icon buttons by group name for assistive technology', async () => {
+    await act(async () => {
+      root.render(
+        <CreateTestGroupsEditor
+          scenarioMode="vuser_driven"
+          groups={[draftGroup({ name: 'Buyers' }), draftGroup({ name: '' })]}
+          scripts={scripts}
+          onAddGroup={vi.fn()}
+          onUpdateGroup={vi.fn()}
+          onRemoveGroup={vi.fn()}
+        />,
+      )
+    })
+    const removeButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.btn-remove'))
+    expect(removeButtons.map(button => button.getAttribute('aria-label'))).toEqual([
+      'Remove Buyers',
+      'Remove group 2',
+    ])
   })
 })
 

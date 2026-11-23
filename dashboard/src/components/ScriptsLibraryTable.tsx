@@ -380,14 +380,16 @@ export default function ScriptsLibraryTable({
                   {showSelection && (
                     <td className="library-selection-column">
                       {scriptAddressable ? (
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${script.name}`}
-                          checked={selectedScriptIds.has(scriptId)}
-                          disabled={deletingScriptIds.has(scriptId)}
-                          onClick={event => event.stopPropagation()}
-                          onChange={() => onToggleScriptSelection?.(scriptId)}
-                        />
+                        <label className="library-selection-target">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${script.name}`}
+                            checked={selectedScriptIds.has(scriptId)}
+                            disabled={deletingScriptIds.has(scriptId)}
+                            onClick={event => event.stopPropagation()}
+                            onChange={() => onToggleScriptSelection?.(scriptId)}
+                          />
+                        </label>
                       ) : <span className="cell-muted">—</span>}
                     </td>
                   )}

@@ -60,3 +60,8 @@ it('offers no page help link on the help pages themselves and ignores Object.pro
   expect(contextualHelpHash({ page: 'settings', setting: 'toString' })).toBe('#/docs?guide=user-guide&article=shared-assets&section=settings-reference')
   expect(contextualHelpHash({ page: 'settings', setting: 'constructor' })).toBe('#/docs?guide=user-guide&article=shared-assets&section=settings-reference')
 })
+
+it('routes Scenario builder to Building A Scenario and Execution plans to chaining-runs help', () => {
+  expect(contextualHelpHash({ page: 'tests', scenarioView: 'builder' })).toBe('#/docs?guide=user-guide&article=scenarios&section=building-a-scenario')
+  expect(contextualHelpHash({ page: 'tests', scenarioView: 'plans' })).toBe('#/docs?guide=user-guide&article=execution&section=chaining-runs-with-execution-plans')
+})

@@ -1,11 +1,12 @@
-import type { ReactNode } from 'react'
-import { parseDurationToSeconds } from '../utils/timeUtils'
+import { useState, type ReactNode } from 'react'
+import { formatTimeCompact, parseDurationToSeconds } from '../utils/timeUtils'
 import type { LoadStageDraft } from '../types'
 import './ScenarioCompositionTimeline.css'
 
 export type CompositionTimelineGroup = {
   name: string
   script_id: string
+  scriptName?: string
   start_offset?: string
   ramp_up?: string
   ramp_down?: string
@@ -15,6 +16,8 @@ export type CompositionTimelineGroup = {
   /** What sets the group's load when its VUsers do not, e.g. "peak 12 TPS" from a traffic profile. */
   loadLabel?: string
 }
+
+const FILTER_GROUP_THRESHOLD = 10
 
 type Props = {
   duration: string
@@ -40,6 +43,19 @@ function stageWindowSeconds(group: CompositionTimelineGroup, remaining: number) 
 
 export function ScenarioCompositionTimeline({ duration, groups, onOffsetChange, selectedGroupIndex = 0, onGroupSelect, children }: Props) {
   const durationSeconds = Math.max(1, parseDurationToSeconds(duration) || 1)
+  const [groupFilter, setGroupFilter] = useState('')
+  const filterEnabled = groups.length > FILTER_GROUP_THRESHOLD
+  const trimmedFilter = filterEnabled ? groupFilter.trim().toLowerCase() : ''
+  const indexedGroups = groups.map((group, index) => ({ group, index }))
+  const visibleGroups = trimmedFilter
+    ? indexedGroups.filter(({ group, index }) => {
+      const displayName = (group.name || `Group ${index + 1}`).toLowerCase()
+      const scriptName = (group.scriptName || '').toLowerCase()
+      return displayName.includes(trimmedFilter) || scriptName.includes(trimmedFilter)
+    })
+    : indexedGroups
+  const pageStepSeconds = Math.max(1, Math.round(durationSeconds / 60))
+
   return (
     <section className="composition-timeline" aria-label="Scenario composition timeline">
       <div className="composition-timeline-heading">
@@ -49,42 +65,90 @@ export function ScenarioCompositionTimeline({ duration, groups, onOffsetChange, 
         </div>
         <span>0 → {duration}</span>
       </div>
-      <div className="composition-timeline-ruler" aria-hidden="true">
-        <span>0</span><span>25%</span><span>50%</span><span>75%</span><span>{duration}</span>
-      </div>
-      {groups.map((group, index) => {
-        const rawOffset = parseDurationToSeconds(group.start_offset || '') || 0
-        const offset = Math.min(Math.max(0, rawOffset), durationSeconds)
-        const remaining = Math.max(0, durationSeconds - offset)
-        const windowSeconds = stageWindowSeconds(group, remaining)
-        const left = (offset / durationSeconds) * 100
-        const width = Math.max(1.5, (windowSeconds / durationSeconds) * 100)
-        return (
-          <div className={`composition-track ${selectedGroupIndex === index ? 'selected' : ''}`} key={`${group.script_id || 'group'}-${index}`}>
-            <button type="button" className="composition-track-label" aria-pressed={selectedGroupIndex === index} aria-controls={children ? 'scenario-active-group-panel' : undefined} onClick={() => onGroupSelect?.(index)}>
-              <strong>{group.name || `Group ${index + 1}`}</strong>
-              <span>{group.loadLabel || `${group.vusers} VUsers`} · {group.role || 'load'}</span>
-            </button>
-            <div className="composition-track-lane">
-              <div className="composition-clip" style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%` }}>
-                <span>{group.name || `Group ${index + 1}`}</span>
-                <small>{group.start_offset || '0s'} start{group.ramp_up ? ` · ${group.ramp_up} ramp` : ''}</small>
-              </div>
-              <input
-                className="composition-track-slider"
-                type="range"
-                min={0}
-                max={durationSeconds}
-                step={1}
-                value={offset}
-                aria-label={`Start offset for ${group.name || `group ${index + 1}`}`}
-                onChange={event => { onGroupSelect?.(index); onOffsetChange(index, secondsText(Number(event.target.value))) }}
-              />
-            </div>
-          </div>
-        )
-      })}
       {children && <div className="composition-group-editor" id="scenario-active-group-panel">{children}</div>}
+      {filterEnabled && (
+        <div className="composition-filter-bar">
+          <input
+            type="search"
+            autoComplete="off"
+            className="composition-filter-input"
+            value={groupFilter}
+            onChange={event => setGroupFilter(event.target.value)}
+            placeholder="Filter groups by name or script..."
+            aria-label="Filter groups"
+          />
+          <span className="composition-filter-meta">
+            <span>Showing {visibleGroups.length} of {groups.length} groups</span>
+            {groupFilter && (
+              <button
+                type="button"
+                className="link-button composition-filter-clear"
+                onClick={() => setGroupFilter('')}
+              >
+                Clear
+              </button>
+            )}
+          </span>
+        </div>
+      )}
+      {visibleGroups.length === 0 ? (
+        <div className="composition-filter-empty" role="status">
+          <span>No groups match &ldquo;{groupFilter.trim()}&rdquo;.</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setGroupFilter('')}>
+            Clear filter
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="composition-timeline-ruler" aria-hidden="true">
+            <span>0</span><span>25%</span><span>50%</span><span>75%</span><span>{duration}</span>
+          </div>
+          <div className="composition-tracks">
+            {visibleGroups.map(({ group, index }) => {
+              const rawOffset = parseDurationToSeconds(group.start_offset || '') || 0
+              const offset = Math.min(Math.max(0, rawOffset), durationSeconds)
+              const remaining = Math.max(0, durationSeconds - offset)
+              const windowSeconds = stageWindowSeconds(group, remaining)
+              const left = (offset / durationSeconds) * 100
+              const width = Math.max(1.5, (windowSeconds / durationSeconds) * 100)
+              const displayName = group.name || `Group ${index + 1}`
+              return (
+                <div className={`composition-track ${selectedGroupIndex === index ? 'selected' : ''}`} key={`${group.script_id || 'group'}-${index}`}>
+                  <button type="button" className="composition-track-label" aria-pressed={selectedGroupIndex === index} aria-controls={children ? 'scenario-active-group-panel' : undefined} onClick={() => onGroupSelect?.(index)}>
+                    <strong>{displayName}</strong>
+                    <span>{group.loadLabel || `${group.vusers} VUsers`} · {group.role || 'load'}</span>
+                  </button>
+                  <div className="composition-track-lane">
+                    <div className="composition-clip" aria-hidden="true" style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%` }}>
+                      <span>{displayName}</span>
+                      <small>{group.start_offset || '0s'} start{group.ramp_up ? ` · ${group.ramp_up} ramp` : ''}</small>
+                    </div>
+                    <input
+                      className="composition-track-slider"
+                      type="range"
+                      min={0}
+                      max={durationSeconds}
+                      step={1}
+                      value={offset}
+                      aria-label={`Start offset for ${displayName}`}
+                      aria-valuetext={formatTimeCompact(offset)}
+                      onChange={event => { onGroupSelect?.(index); onOffsetChange(index, secondsText(Number(event.target.value))) }}
+                      onKeyDown={event => {
+                        if (event.key !== 'PageUp' && event.key !== 'PageDown') return
+                        event.preventDefault()
+                        const delta = event.key === 'PageUp' ? pageStepSeconds : -pageStepSeconds
+                        const next = Math.min(durationSeconds, Math.max(0, offset + delta))
+                        onGroupSelect?.(index)
+                        onOffsetChange(index, secondsText(next))
+                      }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
     </section>
   )
 }

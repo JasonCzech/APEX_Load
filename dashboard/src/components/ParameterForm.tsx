@@ -691,7 +691,7 @@ export default function ParameterForm({
           type="button"
           className="btn btn-sm btn-ghost"
           disabled={disabled}
-          aria-label={`Reset ${field.label} to inherited`}
+          aria-label={`Reset to inherited (${field.label})`}
           onClick={() => onChange({ [key]: undefined })}
         >
           Reset to inherited
@@ -710,7 +710,7 @@ export default function ParameterForm({
       </>
     )
 
-    if (wrapWithDiv || fieldActions?.[fieldName]) {
+    if (wrapWithDiv || fieldActions?.[fieldName] || resetControl || extraAlert) {
       return (
         <div key={fieldName} data-parameter-field={fieldName} className={fieldClass}>
           {body}

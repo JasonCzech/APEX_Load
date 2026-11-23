@@ -41,11 +41,13 @@ export default function CreateTestCapacityPreview({ plan, groups, draftEstimate,
     <div className="load-profile-preview">
       {draftEstimate?.pod_capacity_warnings?.map(message => <p role="alert" key={message}>{message}</p>)}
       {!!draftEstimate?.pod_placements?.length && <div>
-        <h4>Peak Capacity Reservations</h4>
+        <h4>Peak capacity reservations</h4>
         <p>Estimated from summed group peaks; held until completion. Launch revalidates availability.</p>
-        <table><thead><tr><th>Generator</th><th>Current</th><th>After launch</th></tr></thead>
-          <tbody>{draftEstimate.pod_placements.map(row => <tr key={row.target}><td>{row.target}</td><td><PodCapacityMeter capacity={row.before} /></td><td><PodCapacityMeter capacity={row.after} /></td></tr>)}</tbody>
-        </table>
+        <div className="data-table" role="region" aria-label="Peak capacity reservations" tabIndex={0}>
+          <table><thead><tr><th>Generator</th><th>Current</th><th>After launch</th></tr></thead>
+            <tbody>{draftEstimate.pod_placements.map(row => <tr key={row.target}><td>{row.target}</td><td><PodCapacityMeter capacity={row.before} /></td><td><PodCapacityMeter capacity={row.after} /></td></tr>)}</tbody>
+          </table>
+        </div>
       </div>}
       <div className="chart-container">
         <LoadPlanChart

@@ -105,6 +105,13 @@ describe('TestExecutionInputsCard', () => {
     await flush()
 
     expect(container.textContent).toContain('The run has not started; parameters can still be changed.')
+    const headings = Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+    expect(headings.some(heading => heading.tagName === 'H2')).toBe(false)
+    expect(headings.map(heading => [heading.tagName, heading.textContent?.trim()])).toEqual([
+      ['H3', 'Data'],
+      ['H3', 'Parameters'],
+      ['H3', 'Data bindings for this run'],
+    ])
     const editBtn = container.querySelector('[data-run-inputs-edit]') as HTMLButtonElement
     expect(editBtn).not.toBeNull()
     expect(editBtn.textContent).toBe('Edit inputs')

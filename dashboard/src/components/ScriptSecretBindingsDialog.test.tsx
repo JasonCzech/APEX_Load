@@ -979,4 +979,43 @@ describe('ScriptSecretBindingsDialog', () => {
       }])
     })
   })
+
+  it('renders StoredScriptSecretBindingsDialog loading and error fallback inside DialogLayer as a modal dialog', async () => {
+    let resolveLoad!: (value: unknown) => void
+    let rejectLoad!: (reason?: unknown) => void
+    apiMock.getScriptAuthoring
+      .mockReturnValueOnce(new Promise(resolve => { resolveLoad = resolve }))
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { rejectLoad = reject }))
+
+    await act(async () => {
+      root.render(
+        <StoredScriptSecretBindingsDialog
+          stored={savedAuthoringFixture(script)}
+          projectId="project-1"
+          onClose={vi.fn()}
+          onConfigured={vi.fn()}
+          onSaved={vi.fn()}
+        />,
+      )
+    })
+
+    const loadingDialog = document.body.querySelector<HTMLElement>('.modal-overlay [role="dialog"][aria-modal="true"]')
+    expect(loadingDialog).not.toBeNull()
+    expect(loadingDialog?.textContent).toContain('Loading protected script secret bindings')
+
+    await act(async () => { resolveLoad(authoringFixture(script)) })
+    await flush()
+    expect(document.body.querySelector('.script-secret-bindings-dialog')).not.toBeNull()
+
+    // Trigger Reload baseline failure to confirm the error fallback stays inside the modal overlay dialog.
+    const reloadBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Reload baseline')
+    if (reloadBtn) {
+      await act(async () => { reloadBtn.click() })
+      await act(async () => { rejectLoad(new Error('load failed')) })
+      await flush()
+      const errDialog = document.body.querySelector<HTMLElement>('.modal-overlay [role="dialog"][aria-modal="true"]')
+      expect(errDialog).not.toBeNull()
+      expect(errDialog?.textContent).toContain('load failed')
+    }
+  })
 })

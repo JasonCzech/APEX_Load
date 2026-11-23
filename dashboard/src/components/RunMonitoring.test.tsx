@@ -20,10 +20,14 @@ it('saves revisioned scenario bindings with required readiness', async () => {
     if (opts?.method === 'PUT') return { ...JSON.parse(opts.body!), revision: 8 }
     return { revision: 7, sources: [{ source_id: 'source', required: false }] }
   })
-  await act(async () => root.render(<ScenarioMonitorBindings projectId="p" scenarioId="scenario" canEdit />))
+  const onDirtyChange = vi.fn()
+  await act(async () => root.render(<ScenarioMonitorBindings projectId="p" scenarioId="scenario" canEdit onDirtyChange={onDirtyChange} />))
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false)
   const required = container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1]
   await act(async () => required.click())
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true)
   await act(async () => container.querySelector('button')!.click())
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false)
   expect(request).toHaveBeenCalledWith('/scenarios/scenario/monitor-bindings', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ revision: 7, sources: [{ source_id: 'source', required: true }] }) }))
   expect(container.textContent).toContain('Monitor bindings saved.')
 })

@@ -62,7 +62,7 @@ test('missing-script detour preserves the scenario draft on cancellation',async(
   await page.getByRole('button',{name:'Dashboard',exact:true}).click()
   await expect(page.getByRole('dialog')).toContainText('Scenario builder has unsaved changes')
   await page.getByRole('button',{name:'Keep editing',exact:true}).click()
-  await page.getByRole('button',{name:'Back to scenario draft'}).click()
+  await page.getByRole('button',{name:'Return to scenario builder'}).click()
   await expect(page.getByPlaceholder('Scenario name')).toHaveValue('Retain my draft')
   await expect(page.getByRole('link', { name: 'Help for this page', exact: true })).toHaveAttribute('href', /article=scenarios/)
   await expect(page.getByRole('button',{name:'Add script to Group 1'})).toBeVisible()
@@ -504,7 +504,7 @@ test('Scripts import and editor workflows pass WCAG AA, heading-order, label-con
 
     await page.goto('about:blank')
     await page.goto(`/#/scripts?mode=import&launcher=traffic_har&${scopeQuery(workspace)}`)
-    await expect(page.getByRole('heading', { name: 'HAR Traffic' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'HAR Traffic', exact: true })).toBeVisible({ timeout: 15_000 })
     const harPayload = JSON.stringify({
       log: {
         version: '1.2',

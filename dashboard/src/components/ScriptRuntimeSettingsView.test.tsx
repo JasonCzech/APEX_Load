@@ -2928,6 +2928,9 @@ describe('ScriptRuntimeSettingsView section placement', () => {
     render(script, 'web_runtime')
     expect(container.querySelector('select[aria-label="Proxy mode"]')).toBeNull()
     expect(container.querySelector('[data-testid="web-runtime-canonical-proxy-note"]')).toBeTruthy()
+    const proxyLink = Array.from(container.querySelectorAll('[data-testid="web-runtime-canonical-proxy-note"] button')).find(button => button.textContent?.trim() === 'Open proxy settings')!
+    expect(proxyLink.classList.contains('link-button')).toBe(true)
+    expect(proxyLink.classList.contains('runtime-override-action-link')).toBe(true)
     render(script, 'http', { activeHTTPTransportTab: 'proxy' })
     expect(container.querySelector('#http-transport-panel-proxy select[aria-label="Proxy mode"]')).toBeTruthy()
   })

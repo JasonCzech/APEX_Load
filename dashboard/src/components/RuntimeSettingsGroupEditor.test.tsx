@@ -612,7 +612,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clearIterations = container.querySelector('button[aria-label="Reset Iterations per VUser to inherited"]') as HTMLButtonElement
+    const clearIterations = container.querySelector('button[aria-label="Reset to inherited (Iterations per VUser)"]') as HTMLButtonElement
     expect(clearIterations).toBeTruthy()
     act(() => clearIterations.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
@@ -639,7 +639,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = container.querySelector('button[aria-label="Reset Iterations per VUser to inherited"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Reset to inherited (Iterations per VUser)"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.iterations).toBeUndefined()
@@ -667,7 +667,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = container.querySelector('button[aria-label="Reset Automatic transaction wrapping to inherited"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Reset to inherited (Automatic transaction wrapping)"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.auto_transactions).toBe('')
@@ -691,7 +691,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    const clear = container.querySelector('button[aria-label="Reset VUser log level to inherited"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Reset to inherited (VUser log level)"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.log_level).toBe('')
@@ -1078,6 +1078,8 @@ describe('RuntimeSettingsGroupEditor', () => {
     const scheduling = container.querySelector('[data-testid="run-logic-block-scheduling-preserved"]') as HTMLElement
     expect(scheduling.textContent).toContain('shared-JVM pooling')
     const button = Array.from(scheduling.querySelectorAll('button')).find(candidate => candidate.textContent === 'Set to sequential')!
+    expect(button.classList.contains('link-button')).toBe(true)
+    expect(button.classList.contains('runtime-override-action-link')).toBe(true)
     act(() => button.click())
     const last = onChange.mock.calls[onChange.mock.calls.length - 1][1]
     expect(last.run_logic).toEqual({ block_scheduling: 'sequential' })
@@ -2406,7 +2408,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     const compact = container.querySelector('.runtime-apply-row [data-override-path="websocket.callback_interval_ms"]')
     expect(compact).toBeTruthy()
     expect(compact?.querySelector('.repository-status-pill')?.textContent).toBe('Scenario default')
-    expect(compact?.querySelector('button[aria-label="Reset Callback dispatch interval (ms) to inherited"]')).toBeTruthy()
+    expect(compact?.querySelector('button[aria-label="Reset to inherited (Callback dispatch interval (ms))"]')).toBeTruthy()
     act(() => setSelectValue(findLabeledControl<HTMLSelectElement>('Continue iteration on action error', 'select'), 'false'))
     last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft
     // The scripts' retries, delays and the rest of each section keep applying.
@@ -2419,7 +2421,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     // Clear on the summary row resets just that row.
     render(last)
     clickTab('Summary')
-    const clear = container.querySelector('button[aria-label="Reset Error handling to inherited"]') as HTMLButtonElement
+    const clear = container.querySelector('button[aria-label="Reset to inherited (Error handling)"]') as HTMLButtonElement
     act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft
     expect(buildRuntimeSettingsPayload(last)).toEqual({ websocket: { callback_interval_ms: 250 }, override_fields: ['websocket.callback_interval_ms'] })

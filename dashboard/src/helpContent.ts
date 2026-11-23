@@ -139,6 +139,7 @@ const CROSS_FILE_SECTION_OWNER: Record<string, string> = {
   'docs/CICD_INTEGRATION.md#telemetry-acceptance-gate': 'github',
   'docs/ENTERPRISE_PLATFORM_RUNBOOK.md#postgresql-backup-and-restore': 'operations',
   'docs/ENTERPRISE_PLATFORM_RUNBOOK.md#ha-controller-behavior': 'platform',
+  'docs/ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy': 'platform',
   'docs/OBSERVABILITY_INTEGRATIONS.md#provider-qualification': 'monitoring-governance',
   'docs/PROTOCOL_SUPPORT.md#shared-request-import-pipeline': 'web-api-support',
   'docs/PROTOCOL_SUPPORT.md#compiling-the-script-source': 'java',
