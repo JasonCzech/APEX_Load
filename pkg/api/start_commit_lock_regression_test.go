@@ -597,8 +597,12 @@ func TestStartIdentityFenceReloadsDurableReplacement(t *testing.T) {
 	close(release)
 	select {
 	case startErr := <-startDone:
-		if !errors.Is(startErr, storage.ErrTestStartIdentityChanged) {
-			t.Fatalf("stale start error = %v, want ErrTestStartIdentityChanged", startErr)
+		// The run has a scenario (its scripts-only scenario), whose row lock
+		// advances the start admission revision on each save: the replacement
+		// can fail the start's revision check first, and the retry's identity
+		// refresh then fences it, as for any scenario run.
+		if !errors.Is(startErr, storage.ErrTestStartIdentityChanged) && !errors.Is(startErr, errStoredTestTransitionFenced) {
+			t.Fatalf("stale start error = %v, want ErrTestStartIdentityChanged or a fenced transition", startErr)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("stale start did not return after replacement")

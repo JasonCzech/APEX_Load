@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,65 +13,6 @@ import (
 	"github.com/jasonczech/apexload/pkg/convert/credentialpolicy"
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
-
-func TestImportBatchSchemaMigratesLegacyTableInPlace(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy-import-batch.db")
-	legacy, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("open legacy database: %v", err)
-	}
-	_, err = legacy.Exec(`CREATE TABLE bruno_native_import_batches (
-		id TEXT PRIMARY KEY,
-		project_id TEXT NOT NULL,
-		idempotency_key TEXT NOT NULL,
-		request_sha256 TEXT NOT NULL,
-		raw_artifact_id TEXT NOT NULL,
-		sanitized_artifact_id TEXT NOT NULL,
-		candidate_ids_json TEXT NOT NULL,
-		script_ids_json TEXT NOT NULL,
-		created_by TEXT,
-		created_at DATETIME NOT NULL,
-		UNIQUE(project_id, idempotency_key)
-	)`)
-	closeErr := legacy.Close()
-	if err := errors.Join(err, closeErr); err != nil {
-		t.Fatalf("create legacy table: %v", err)
-	}
-
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("migrate legacy store: %v", err)
-	}
-	defer store.Close()
-	_, err = store.db.Exec(`INSERT INTO bruno_native_import_batches (
-		id, project_id, idempotency_key, request_sha256,
-		raw_artifact_id, sanitized_artifact_id,
-		candidate_ids_json, script_ids_json, created_by, created_at
-	) VALUES (?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?)`,
-		"legacy-row", "legacy-project", "legacy-session", "legacy-sha",
-		"legacy-raw", "legacy-sanitized", "legacy-actor", time.Now().UTC())
-	if err != nil {
-		t.Fatalf("insert through migrated legacy table: %v", err)
-	}
-	var profile, digestProfile, scriptsJSON string
-	var receiptVersion int
-	if err := store.db.QueryRow(`SELECT source_profile, receipt_version,
-		request_digest_profile, scripts_json
-		FROM bruno_native_import_batches WHERE id = ?`, "legacy-row").Scan(
-		&profile, &receiptVersion, &digestProfile, &scriptsJSON,
-	); err != nil {
-		t.Fatalf("read migrated defaults: %v", err)
-	}
-	if profile != ImportBatchProfileBrunoNative ||
-		receiptVersion != ImportBatchReceiptVersion1 ||
-		digestProfile != ImportBatchDigestBrunoNativeCommitV1 ||
-		scriptsJSON != "[]" {
-		t.Fatalf(
-			"migrated defaults = profile=%q version=%d digest=%q scripts=%q",
-			profile, receiptVersion, digestProfile, scriptsJSON,
-		)
-	}
-}
 
 func TestGenericImportBatchAndBrunoCompatibilityReadsAreBidirectional(t *testing.T) {
 	t.Run("generic commit is readable through Bruno API", func(t *testing.T) {

@@ -166,6 +166,7 @@ func TestQueuedRunRevisionSourceBoundScriptIgnoresLiveLibraryState(t *testing.T)
 		t.Fatalf("source fallback context = application %q release %q, want public legacy IDs", source.ApplicationID, source.ReleaseID)
 	}
 
+	mustUnpinScriptsOnlyRunScenario(t, server.runner.testStore, source.ID)
 	if deleted, deleteErr := server.runner.DeleteScriptDurableInProject(sourceScript.ID, "project-a"); deleteErr != nil || !deleted {
 		t.Fatalf("DeleteScriptDurableInProject(source) = %t, %v", deleted, deleteErr)
 	}

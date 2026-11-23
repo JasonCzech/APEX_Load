@@ -583,6 +583,7 @@ func TestControllerOwnedGitHubCheckLifecycle(t *testing.T) {
 	if err != nil || len(intents) != 0 {
 		t.Fatalf("completed Check left pending intents = %#v, %v", intents, err)
 	}
+	mustUnpinScriptsOnlyRunScenario(t, store, testRun.ID)
 	if deleted, deleteErr := server.runner.DeleteScriptDurableInProject(script.ID, "project-ci"); deleteErr != nil || !deleted {
 		t.Fatalf("DeleteScriptDurableInProject = %t, %v", deleted, deleteErr)
 	}

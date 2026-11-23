@@ -42634,6 +42634,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "413": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -44304,6 +44309,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -49961,6 +49971,7 @@ export interface operations {
                 "summary"?: string;
                 "warnings"?: Array<string>;
               }) | null;
+              "scenario_auto_assigned"?: boolean;
               "scenario_id"?: string;
               "scenario_mode"?: string;
               "scheduled_start_at"?: (string) | null;
@@ -53475,6 +53486,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "413": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -53645,6 +53661,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -64105,6 +64126,7 @@ export interface operations {
               "summary"?: string;
               "warnings"?: Array<string>;
             }) | null;
+            "scenario_auto_assigned"?: boolean;
             "scenario_id"?: string;
             "scenario_mode"?: string;
             "scheduled_start_at"?: (string) | null;
@@ -95176,6 +95198,7 @@ export interface operations {
                 "summary"?: string;
                 "warnings"?: Array<string>;
               }) | null;
+              "scenario_auto_assigned"?: boolean;
               "scenario_id"?: string;
               "scenario_mode"?: string;
               "scheduled_start_at"?: (string) | null;
@@ -121939,6 +121962,7 @@ export interface operations {
               "summary"?: string;
               "warnings"?: Array<string>;
             }) | null;
+            "scenario_auto_assigned"?: boolean;
             "scenario_id"?: string;
             "scenario_mode"?: string;
             "scheduled_start_at"?: (string) | null;
@@ -128299,6 +128323,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "413": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -131524,6 +131553,7 @@ export interface operations {
                   "resource_baseline"?: boolean;
                   "runtime_settings"?: (Record<string, unknown>) | null;
                   "runtime_settings_review"?: (Record<string, unknown>) | null;
+                  "scenario_auto_assigned"?: boolean;
                   "scenario_id"?: string;
                   "scenario_mode"?: string;
                   "scheduled_start_at"?: (string) | null;
@@ -151282,6 +151312,7 @@ export interface operations {
               "summary"?: string;
               "warnings"?: Array<string>;
             }) | null;
+            "scenario_auto_assigned"?: boolean;
             "scenario_id"?: string;
             "scenario_mode"?: string;
             "scheduled_start_at"?: (string) | null;
@@ -169762,6 +169793,7 @@ export interface operations {
                 "summary"?: string;
                 "warnings"?: Array<string>;
               }) | null;
+              "scenario_auto_assigned"?: boolean;
               "scenario_id"?: string;
               "scenario_mode"?: string;
               "scheduled_start_at"?: (string) | null;
@@ -172661,6 +172693,7 @@ export interface operations {
                 "summary"?: string;
                 "warnings"?: Array<string>;
               }) | null;
+              "scenario_auto_assigned"?: boolean;
               "scenario_id"?: string;
               "scenario_mode"?: string;
               "scheduled_start_at"?: (string) | null;
@@ -175560,6 +175593,7 @@ export interface operations {
                 "summary"?: string;
                 "warnings"?: Array<string>;
               }) | null;
+              "scenario_auto_assigned"?: boolean;
               "scenario_id"?: string;
               "scenario_mode"?: string;
               "scheduled_start_at"?: (string) | null;
@@ -178459,6 +178493,7 @@ export interface operations {
                 "summary"?: string;
                 "warnings"?: Array<string>;
               }) | null;
+              "scenario_auto_assigned"?: boolean;
               "scenario_id"?: string;
               "scenario_mode"?: string;
               "scheduled_start_at"?: (string) | null;
@@ -181358,6 +181393,7 @@ export interface operations {
                 "summary"?: string;
                 "warnings"?: Array<string>;
               }) | null;
+              "scenario_auto_assigned"?: boolean;
               "scenario_id"?: string;
               "scenario_mode"?: string;
               "scheduled_start_at"?: (string) | null;
@@ -191558,6 +191594,7 @@ export interface operations {
               "summary"?: string;
               "warnings"?: Array<string>;
             }) | null;
+            "scenario_auto_assigned"?: boolean;
             "scenario_id"?: string;
             "scenario_mode"?: string;
             "scheduled_start_at"?: (string) | null;
@@ -227254,6 +227291,7 @@ export interface operations {
               "summary"?: string;
               "warnings"?: Array<string>;
             }) | null;
+            "scenario_auto_assigned"?: boolean;
             "scenario_id"?: string;
             "scenario_mode"?: string;
             "scheduled_start_at"?: (string) | null;
@@ -229589,6 +229627,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

@@ -106,6 +106,19 @@ controller:
     # EndpointSlice address family for the leader-only controller Service.
     # Set IPv6 for IPv6-only clusters.
     endpointAddressType: IPv4
+  # Startup probe on /api/v1/system/health (the liveness endpoint). Until it
+  # succeeds, Kubernetes runs neither the liveness nor the readiness probe.
+  # The first start on an empty PostgreSQL schema builds the whole baseline in
+  # one transaction (about 930 statements, one round trip each), which can take
+  # minutes on a high-latency database; a liveness kill part way rolls it back
+  # and the pod crash-loops. The default allows periodSeconds x
+  # failureThreshold = 10 s x 180 = 30 minutes. Later starts answer in seconds,
+  # so a long allowance costs nothing then.
+  startupProbe:
+    enabled: true
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 180
   serviceAccountName: apexload-controller
   grpcTlsSecretName: apexload-controller-grpc-tls
   resources:

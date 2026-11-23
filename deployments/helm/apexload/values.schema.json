@@ -105,6 +105,16 @@
           "type": "integer",
           "minimum": 1
         },
+        "startupProbe": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "periodSeconds": { "type": "integer", "minimum": 1 },
+            "timeoutSeconds": { "type": "integer", "minimum": 1 },
+            "failureThreshold": { "type": "integer", "minimum": 1 }
+          }
+        },
         "publicURL": {
           "type": "string",
           "pattern": "^$|^https://\\S+$"

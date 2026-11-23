@@ -1,8 +1,6 @@
 package storage
 
 import (
-	"database/sql"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -65,69 +63,6 @@ func TestExecutionPlanScheduleActorRoundTripsAndCASUpdates(t *testing.T) {
 	persistedOccurrence, err := store.GetExecutionPlanScheduleOccurrenceByScheduleAndPlannedAt(schedule.ID, now)
 	if err != nil || persistedOccurrence.ActorType != "service_account" || persistedOccurrence.ActorSubject != "schedule-runner" || persistedOccurrence.ActorDisplayName != "Schedule Runner" || persistedOccurrence.ApprovalID != "approval-actor" {
 		t.Fatalf("immutable occurrence actor = %#v, %v", persistedOccurrence, err)
-	}
-}
-
-func TestLegacyExecutionPlanScheduleMigrationUsesFailClosedActor(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "legacy.db")
-	raw, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = raw.Exec(`CREATE TABLE execution_plan_schedules (
-		id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, project_id TEXT, revision INTEGER DEFAULT 1,
-		name TEXT NOT NULL, cron_expr TEXT NOT NULL, timezone TEXT, run_name_template TEXT,
-		enabled INTEGER DEFAULT 1, missed_run_policy TEXT, conflict_summary TEXT, next_required_action TEXT,
-		last_run_run_id TEXT, last_run_at DATETIME, next_run_at DATETIME, disabled_from DATETIME,
-		disabled_until DATETIME, last_error TEXT, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL
-	)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = raw.Exec(`CREATE TABLE execution_plan_schedule_occurrences (
-		id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL, plan_id TEXT NOT NULL, project_id TEXT,
-		schedule_revision INTEGER DEFAULT 1, revision INTEGER NOT NULL DEFAULT 1, transition_token TEXT NOT NULL DEFAULT '',
-		planned_at DATETIME NOT NULL, materialized_at DATETIME, status TEXT NOT NULL, reason_code TEXT,
-		run_id TEXT, conflict_summary TEXT, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
-		UNIQUE(schedule_id, planned_at)
-	)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC()
-	if _, err := raw.Exec(`INSERT INTO execution_plan_schedules (id, plan_id, project_id, name, cron_expr, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		"legacy-schedule", "legacy-plan", DefaultProjectID, "Legacy", "0 * * * *", now, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := raw.Exec(`INSERT INTO execution_plan_schedule_occurrences (id, schedule_id, plan_id, project_id, planned_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		"legacy-occurrence", "legacy-schedule", "legacy-plan", DefaultProjectID, now, "materializing", now, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := raw.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	store, err := NewSQLiteStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	schedule, err := store.GetExecutionPlanSchedule("legacy-schedule")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if schedule.ActorType != "legacy" || schedule.ActorSubject != "controller:execution-plan-schedule-legacy" {
-		t.Fatalf("legacy schedule actor = %s/%s, want fail-closed legacy attribution", schedule.ActorType, schedule.ActorSubject)
-	}
-	occurrence, err := store.GetExecutionPlanScheduleOccurrenceByScheduleAndPlannedAt(schedule.ID, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if occurrence.ActorType != "legacy" || occurrence.ActorSubject != "controller:execution-plan-schedule-occurrence-legacy" {
-		t.Fatalf("legacy occurrence actor = %s/%s, want fail-closed legacy attribution", occurrence.ActorType, occurrence.ActorSubject)
-	}
-	if occurrence.ApprovalID != "" {
-		t.Fatalf("legacy occurrence approval id = %q, want empty migration default", occurrence.ApprovalID)
 	}
 }
 

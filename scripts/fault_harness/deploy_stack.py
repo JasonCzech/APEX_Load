@@ -107,6 +107,28 @@ class StackDeployment:
         self.owned()
         self.execute(self.k + ['apply', '-f', '-'], data=manifest, timeout=45)
 
+    def bootstrap_auth(self, timeout=240, interval=3, sleep=time.sleep):
+        """Wait until a controller has built the APEX Load baseline schema,
+        then apply the auth seed once (its errors are not retried)."""
+        psql = self.k + ['exec', '-i', 'apexload-postgres-0', '--', 'psql', '-U', 'apexload', '-d', 'apexload',
+                         '-v', 'ON_ERROR_STOP=1']
+        deadline = time.monotonic() + timeout
+        while True:
+            # A readiness probe that fails (the database pod is not accepting
+            # connections yet) or hangs is retried like a "not yet" answer.
+            try:
+                if self.execute(psql + ['-tAc', render_stack.BASELINE_READY_QUERY], timeout=30).strip() == 't':
+                    break
+            except (DeploymentError, subprocess.TimeoutExpired):
+                pass
+            if time.monotonic() > deadline:
+                raise DeploymentError('no controller built the APEX Load schema within %ds' % timeout)
+            sleep(interval)
+        try:
+            self.execute(psql, data=(self.output / 'stack/bootstrap-auth.sql').read_text(), timeout=30)
+        except subprocess.TimeoutExpired:
+            raise DeploymentError('the authentication seed did not finish within 30s; resources were preserved')
+
     def ready(self, resource):
         self.execute(self.k + ['rollout', 'status', resource, '--timeout=180s'], timeout=185)
 
@@ -150,12 +172,14 @@ class StackDeployment:
             for resource in ('statefulset/apexload-postgres', 'statefulset/apexload-redis',
                              'deployment/apexload-s3', 'deployment/apexload-fault-target'):
                 self.ready(resource)
-            self.phase('bootstrap-auth')
-            self.execute(self.k + ['exec', '-i', 'apexload-postgres-0', '--', 'psql', '-U', 'apexload',
-                                  '-d', 'apexload', '-v', 'ON_ERROR_STOP=1'],
-                         data=(self.output / 'stack/bootstrap-auth.sql').read_text(), timeout=30)
+            # The controllers build the schema first (and, until auth is seeded,
+            # refuse to serve and restart); the seed goes into that schema, and
+            # a restart takes the controllers out of their crash-loop back-off.
             self.phase('application')
             self.apply(rendered['application'])
+            self.phase('bootstrap-auth')
+            self.bootstrap_auth()
+            self.execute(self.k + ['rollout', 'restart', 'deployment/apexload-controller'])
             self.ready('deployment/apexload-controller')
             self.ready('statefulset/apexload-generator')
             self.phase('monitoring')

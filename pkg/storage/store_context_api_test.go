@@ -154,10 +154,13 @@ var dialectWrapperBypassExemptions = map[string]string{
 //	                           session: its try-lock, catalog probes and
 //	                           CONCURRENTLY statements (native SQL; the index
 //	                           DDL is rewritten by onlineIndexCreateStatement).
+//	schema_baseline.go       — the SAVEPOINT that opens a store transaction
+//	                           inside the baseline build (no SQL to rewrite).
 var observedHelperCallers = map[string]string{
 	"sqlite_auth.go":             "SQLite-only pinned auth connection",
 	"postgres_initialization.go": "PostgreSQL-native initialization lock",
 	"schema_online_indexes.go":   "PostgreSQL-native online index builder session",
+	"schema_baseline.go":         "SAVEPOINT inside the baseline build transaction",
 }
 
 // restrictedStoreDBMethods maps storeDB methods that skip rewriteSQL to the
@@ -194,7 +197,8 @@ var observedHelpers = map[string]bool{
 //	                 storeDialectSQLite takes the *Tx path instead), so nothing
 //	                 they run on the raw conn can reach PostgreSQL.
 var rawConnBypassExemptions = map[string]string{
-	"sqlite_auth.go": "SQLite-only BEGIN IMMEDIATE needs a session-pinned connection",
+	"sqlite_auth.go":     "SQLite-only BEGIN IMMEDIATE needs a session-pinned connection",
+	"schema_baseline.go": "SQLite-only BEGIN IMMEDIATE of the baseline build needs a session-pinned connection",
 }
 
 // TestStorageQueriesGoThroughTheDialectWrapper stops the bypass that motivated

@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -215,9 +214,6 @@ func looksBooleanColumn(name string) bool {
 // column can't silently break Postgres (regressed once on auto_promote_on_heal).
 func TestPostgresSchemaBooleanColumnsRewriteToBoolean(t *testing.T) {
 	stmts := append([]string{}, schemaCreateTableStatements()...)
-	for _, m := range schemaColumnMigrations() {
-		stmts = append(stmts, m.query)
-	}
 
 	// DDL INTEGER is widened to BIGINT on Postgres, so a boolean column the
 	// rewrite table missed now surfaces as BIGINT; match both integer spellings
@@ -295,36 +291,4 @@ func TestSQLiteInitIsIdempotent(t *testing.T) {
 		t.Fatalf("second NewSQLiteStore returned error: %v", err)
 	}
 	defer store.Close()
-}
-
-func TestIsDuplicateColumnErrRecognizesSQLiteAndPostgresMessages(t *testing.T) {
-	tests := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{
-			name: "sqlite duplicate column",
-			err:  errors.New("SQL logic error: duplicate column name: runtime_settings_json (1)"),
-			want: true,
-		},
-		{
-			name: "postgres duplicate column",
-			err:  errors.New(`ERROR: column "runtime_settings_json" of relation "tests" already exists (SQLSTATE 42701)`),
-			want: true,
-		},
-		{
-			name: "different ddl error",
-			err:  errors.New("ERROR: relation tests does not exist"),
-			want: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := isDuplicateColumnErr(tt.err); got != tt.want {
-				t.Fatalf("isDuplicateColumnErr() = %v, want %v", got, tt.want)
-			}
-		})
-	}
 }

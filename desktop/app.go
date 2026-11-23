@@ -764,3 +764,27 @@ func (a *App) GetAPIOrigin() (string, error) { return a.desktopControllerLifecyc
 
 // GetStartupError retains the native binding used to display startup failures.
 func (a *App) GetStartupError() string { return a.desktopControllerLifecycle.GetStartupError() }
+
+// GetStartupRefusal explains a refused local database as JSON
+// (DesktopStartupRefusal), or returns "" when startup failed for another
+// reason. JSON keeps the Wails binding free of generated model types.
+func (a *App) GetStartupRefusal() string {
+	return desktopJSON(a.desktopControllerLifecycle.GetStartupRefusal())
+}
+
+// StartFresh moves a refused local database aside under a new name and
+// starts the local engine on a new, empty database. It runs only when the
+// person chooses Start fresh on the startup failure screen. The result is
+// JSON (DesktopStartFreshResult).
+func (a *App) StartFresh() (string, error) {
+	result, err := a.desktopControllerLifecycle.startFresh(a.runtimeContext())
+	if err != nil {
+		return "", err
+	}
+	if result.StartError == "" {
+		// The steps startup runs after the engine starts.
+		a.initNotifications()
+		a.rebuildMenu()
+	}
+	return desktopJSON(&result), nil
+}

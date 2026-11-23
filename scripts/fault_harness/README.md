@@ -727,13 +727,21 @@ kubeconfig/context, three-node kind topology and namespace ownership match
 1. Apply `dependencies/` to the owned cluster and wait for PostgreSQL, Redis, S3
    and the target. This phase owns the namespace and its restricted Pod Security
    labels. Preload the recorded images on the nodes that will run them.
-2. Run `bootstrap-auth.sql` against the disposable PostgreSQL `apexload` database
-   with `psql -v ON_ERROR_STOP=1`. It transactionally initializes trusted-header
-   settings if absent, accepts an exact retry, and rejects incompatible existing
-   authentication without overwriting it. Do not use it against another database.
-3. Seed the S3 bucket/probe using the command above, through an explicit port-forward.
-4. Apply `application/`, then wait for both controllers and all generators to be
-   Ready and verify actual cross-node connectivity and discovery before a baseline.
+2. Seed the S3 bucket/probe using the command above, through an explicit port-forward.
+3. Apply `application/`. The first controller builds the APEX Load schema in the
+   empty database; until authentication is seeded the controllers refuse to serve
+   in the bypass auth mode and restart.
+4. Once `schema_migrations` records the baseline (version 100), run
+   `bootstrap-auth.sql` against the disposable PostgreSQL `apexload` database with
+   `psql -v ON_ERROR_STOP=1`. It creates no table (a controller refuses a database
+   that holds APEX Load tables without its schema ledger), raises "the APEX Load
+   baseline schema is not built yet" before the baseline exists, transactionally
+   initializes trusted-header settings if absent, accepts an exact retry, and
+   rejects incompatible existing authentication without overwriting it. Do not
+   use it against another database.
+5. Restart the controller deployment, then wait for both controllers and all
+   generators to be Ready and verify actual cross-node connectivity and discovery
+   before a baseline.
 
 Controllers use PostgreSQL leases, Redis, shared S3, mTLS/token generator transport,
 and production trusted-header authentication. The proxy secret comes from the private
@@ -940,8 +948,9 @@ resource from the reviewed profiles and fresh private inputs. Before mutation, t
 command checks all three Docker kind owners, Kubernetes node identities, namespace
 absence, and KEDA/metrics API readiness. It binds the namespace UID returned by
 `create`, then rechecks cluster and namespace identities between phases. It applies
-the local kindnet resource adjustment, dependencies, non-overwriting authentication
-bootstrap, application resources, Prometheus and autoscaling. KEDA ownership is in
+the local kindnet resource adjustment, dependencies, application resources (whose
+first controller builds the schema), the non-overwriting authentication bootstrap
+once the baseline exists, a controller restart, Prometheus and autoscaling. KEDA ownership is in
 the initial controller configuration, before controllers start.
 
 Each rollout has a bounded readiness wait. Authentication bootstrap, readiness or

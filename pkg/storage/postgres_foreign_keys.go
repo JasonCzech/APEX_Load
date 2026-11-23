@@ -26,7 +26,6 @@ type postgresForeignKeySpec struct {
 
 var (
 	createTableNamePattern  = regexp.MustCompile(`(?i)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-z_][a-z0-9_]*)`)
-	alterTableNamePattern   = regexp.MustCompile(`(?i)ALTER\s+TABLE\s+([a-z_][a-z0-9_]*)\s+ADD\s+COLUMN\s+([a-z_][a-z0-9_]*)`)
 	foreignKeyColumnPattern = regexp.MustCompile(`(?i)FOREIGN\s+KEY\s*\(\s*([a-z_][a-z0-9_]*)\s*\)`)
 	referencePattern        = regexp.MustCompile(`(?i)REFERENCES\s+([a-z_][a-z0-9_]*)\s*\(\s*([a-z_][a-z0-9_]*)\s*\)(?:\s+ON\s+DELETE\s+(CASCADE|SET\s+NULL|RESTRICT|NO\s+ACTION))?`)
 )
@@ -49,21 +48,6 @@ func postgresForeignKeySpecs() ([]postgresForeignKeySpec, error) {
 			specs = append(specs, spec)
 		}
 	}
-	for _, migration := range schemaColumnMigrations() {
-		if !strings.Contains(strings.ToUpper(migration.query), "REFERENCES") {
-			continue
-		}
-		tableMatch := alterTableNamePattern.FindStringSubmatch(migration.query)
-		if len(tableMatch) != 3 {
-			return nil, fmt.Errorf("parse PostgreSQL foreign key migration %s: missing table or column", migration.name)
-		}
-		spec, err := parsePostgresForeignKeyLine(tableMatch[1], tableMatch[2], migration.query)
-		if err != nil {
-			return nil, fmt.Errorf("parse PostgreSQL foreign key migration %s: %w", migration.name, err)
-		}
-		specs = append(specs, spec)
-	}
-
 	byColumn := make(map[string]postgresForeignKeySpec, len(specs))
 	for _, spec := range specs {
 		key := spec.table + "\x00" + spec.column

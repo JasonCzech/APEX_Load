@@ -15,32 +15,6 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
-func removeScriptRevisionTrackingForTest(store *SQLiteStore) error {
-	if store.db.dialect == storeDialectPostgres {
-		for _, entry := range []struct{ name, table string }{
-			{"apexload_script_content_parent", "scripts"},
-			{"apexload_script_content_placement", "script_library_assignments"},
-			{"apexload_script_content_release", "script_library_assignments_releases"},
-		} {
-			if _, err := store.db.Exec(`DROP TRIGGER IF EXISTS ` + entry.name + ` ON ` + entry.table); err != nil {
-				return err
-			}
-		}
-		for _, function := range postgresScriptRevisionFunctions() {
-			if _, err := store.db.Exec(`DROP FUNCTION IF EXISTS ` + function.name + `() `); err != nil {
-				return err
-			}
-		}
-	} else {
-		for _, trigger := range sqliteScriptRevisionTriggers() {
-			if _, err := store.db.Exec(`DROP TRIGGER IF EXISTS ` + trigger.name); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 func newScriptRevisionTestStore(t *testing.T) *SQLiteStore {
 	t.Helper()
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "script-revision.db"))
@@ -404,120 +378,6 @@ func TestScriptAuthoringPolicyAndRuleset(t *testing.T) {
 	exerciseScriptAuthoringPolicyAndRuleset(t, newScriptRevisionTestStore(t))
 }
 
-func TestScriptContentRevisionMigrationReopenAndRepair(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "revision-migration.db")
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveScript(&dsl.Script{ID: "migration-revision", Name: "Migration", ProjectID: DefaultProjectID, GoalConfig: scriptGoalsFixture()}); err != nil {
-		t.Fatal(err)
-	}
-	before, err := store.SchemaStatus()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := removeScriptRevisionTrackingForTest(store); err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range []string{`ALTER TABLE scripts DROP COLUMN content_revision`, `DELETE FROM schema_migrations WHERE version=37`} {
-		if _, err := store.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	after, err := store.SchemaStatus()
-	if err != nil || after.AppliedVersion != currentSchemaRelease().Version || !reflect.DeepEqual(before.Applied[:36], after.Applied[:36]) {
-		t.Fatalf("ledger %#v %v", after, err)
-	}
-	snapshot := requireScriptAuthoring(t, store, "migration-revision")
-	if !reflect.DeepEqual(snapshot.Script.GoalConfig, scriptGoalsFixture()) {
-		t.Fatal("release36 goals changed")
-	}
-	// Same-name wrong trigger shape must be repaired, while a valid nonce survives.
-	if _, err := store.db.Exec(`DROP TRIGGER apexload_script_content_update`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`CREATE TRIGGER apexload_script_content_update AFTER UPDATE ON scripts BEGIN SELECT 1; END`); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current := requireScriptAuthoring(t, store, snapshot.Script.ID); current.ContentRevision != snapshot.ContentRevision {
-		t.Fatal("reopen reminted valid token")
-	}
-	if _, err := store.db.Exec(`UPDATE scripts SET name='Repaired' WHERE id='migration-revision'`); err != nil {
-		t.Fatal(err)
-	}
-	repaired := requireScriptAuthoring(t, store, snapshot.Script.ID)
-	if repaired.ContentRevision == snapshot.ContentRevision {
-		t.Fatal("same-name trigger wasn't repaired")
-	}
-	if _, err := store.db.Exec(`UPDATE scripts SET content_revision='' WHERE id='migration-revision'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.GetScriptAuthoringSnapshot(snapshot.Script.ID); !errors.Is(err, ErrScriptAuthoringUnavailable) {
-		t.Fatalf("missing token accepted %v", err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	backfilled := requireScriptAuthoring(t, store, snapshot.Script.ID)
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if requireScriptAuthoring(t, store, snapshot.Script.ID).ContentRevision != backfilled.ContentRevision {
-		t.Fatal("missing token backfill wasn't idempotent")
-	}
-	for _, invalid := range []string{"bad", " ", "scr-v1-" + strings.Repeat("A", 64)} {
-		if _, err := store.db.Exec(`UPDATE scripts SET content_revision=? WHERE id=?`, invalid, snapshot.Script.ID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.GetScript(snapshot.Script.ID); !errors.Is(err, ErrScriptAuthoringUnavailable) {
-			t.Fatalf("invalid persisted token accepted %v", err)
-		}
-		if err := store.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := NewSQLiteStore(path); !errors.Is(err, ErrScriptAuthoringUnavailable) {
-			t.Fatalf("invalid token silently repaired %v", err)
-		}
-		// Privileged fixture repair only, keeping application initialization closed.
-		raw, err := sql.Open("sqlite", sqliteDSN(path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := raw.Exec(`UPDATE scripts SET content_revision=? WHERE id=?`, backfilled.ContentRevision, snapshot.Script.ID); err != nil {
-			t.Fatal(err)
-		}
-		raw.Close()
-		store, err = NewSQLiteStore(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	store.Close()
-}
-
 func TestScriptAuthoringConcurrentCreateAndSnapshots(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "concurrent-authoring.db")
 	first, err := NewSQLiteStore(path)
@@ -831,42 +691,6 @@ func TestScriptContentRevisionImportWriters(t *testing.T) {
 	exerciseScriptRevisionImports(t, newScriptRevisionTestStore(t))
 }
 
-func exerciseScriptRevisionBlankIDRepair(t *testing.T, store *SQLiteStore) {
-	t.Helper()
-	if err := store.SaveApplication(&Application{ID: "repair-app", ProjectID: DefaultProjectID, Name: "App"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveRelease(&Release{ID: "repair-release", ApplicationID: "repair-app", Name: "Release"}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC()
-	if _, err := store.db.Exec(`INSERT INTO scripts(id,name,protocol,version,project_id,config,data_sources,parameters,init,actions,teardown,created_at,updated_at) VALUES (' ', 'Repair','http','1',?,'{}','[]','[]','[]','[]','[]',?,?)`, DefaultProjectID, now, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`INSERT INTO script_library_assignments(item_id,application_id,revision) VALUES (' ','repair-app',7)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`INSERT INTO script_library_assignments_releases(item_id,release_id) VALUES (' ','repair-release')`); err != nil {
-		t.Fatal(err)
-	}
-	before := requireRawScriptRevision(t, store, " ")
-	if err := store.backfillBlankScriptIDs(); err != nil {
-		t.Fatal(err)
-	}
-	listed, err := store.ListScriptAuthoringSnapshots(DefaultProjectID, nil)
-	if err != nil || len(listed) != 1 {
-		t.Fatalf("repair listing%#v %v", listed, err)
-	}
-	current := listed[0]
-	if strings.TrimSpace(current.Script.ID) == "" || current.ContentRevision == before || current.LibraryAssignment.Application == nil || current.LibraryAssignment.Application.ID != "repair-app" || current.LibraryAssignment.Revision != 7 || len(current.LibraryAssignment.Releases) != 1 || current.LibraryAssignment.Releases[0].ID != "repair-release" {
-		t.Fatalf("repair lost placement/incarnation: %#v", current)
-	}
-}
-
-func TestScriptContentRevisionBlankIDRepairPreservesPlacement(t *testing.T) {
-	exerciseScriptRevisionBlankIDRepair(t, newScriptRevisionTestStore(t))
-}
-
 func TestScriptContentRevisionFailedTransactionDoesNotPublish(t *testing.T) {
 	store := newScriptRevisionTestStore(t)
 	if err := store.SaveScript(&dsl.Script{ID: "rollback-revision", Name: "Original", ProjectID: DefaultProjectID}); err != nil {
@@ -915,62 +739,6 @@ func TestScriptContentRevisionCommitFailureDiscardsSnapshot(t *testing.T) {
 	}
 	if current := requireScriptAuthoring(t, store, "commit-failure"); !reflect.DeepEqual(current, original) {
 		t.Fatal("failed commit published content or minted nonce")
-	}
-}
-
-func TestScriptContentRevisionConcurrentInitialization(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "parallel-init.db")
-	// Seed a real prior36 installation, then let two controllers converge it.
-	seeded, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := seeded.SaveScript(&dsl.Script{ID: "parallel-init", ProjectID: DefaultProjectID, Name: "Original"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := removeScriptRevisionTrackingForTest(seeded); err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range []string{`ALTER TABLE scripts DROP COLUMN content_revision`, `DELETE FROM schema_migrations WHERE version=37`} {
-		if _, err := seeded.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	seeded.Close()
-	outcomes := make(chan *SQLiteStore, 2)
-	failures := make(chan error, 2)
-	var wg sync.WaitGroup
-	for range 2 {
-		wg.Add(1)
-		go func() { defer wg.Done(); store, err := NewSQLiteStore(path); outcomes <- store; failures <- err }()
-	}
-	wg.Wait()
-	close(outcomes)
-	close(failures)
-	var opened []*SQLiteStore
-	for store := range outcomes {
-		if store != nil {
-			opened = append(opened, store)
-			t.Cleanup(func() { store.Close() })
-		}
-	}
-	for err := range failures {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	var revision string
-	for _, store := range opened {
-		snapshot := requireScriptAuthoring(t, store, "parallel-init")
-		if revision != "" && snapshot.ContentRevision != revision {
-			t.Fatal("concurrent init minted more than one final nonce")
-		}
-		revision = snapshot.ContentRevision
-		status, err := store.SchemaStatus()
-		if err != nil || status.AppliedVersion != currentSchemaRelease().Version || len(status.Pending) != 0 {
-			t.Fatalf("concurrent ledger %#v %v", status, err)
-		}
-		store.Close()
 	}
 }
 

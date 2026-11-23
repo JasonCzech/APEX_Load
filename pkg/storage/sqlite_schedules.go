@@ -449,6 +449,15 @@ func prepareScenarioSchedule(schedule *ScenarioSchedule) (string, string, string
 // and PostgreSQL; deletion therefore cannot pass validation and orphan the child
 // before the schedule write commits.
 func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSchedule) error {
+	// Noted before the row lock below, which waits for an auto-scenario
+	// delete holding the scenario: a scenario that existed then and is gone
+	// once the lock is granted was deleted meanwhile
+	// (ErrScenarioDeletedConcurrently, a 409), not a request naming a
+	// scenario that never existed.
+	use, err := noteScenarioUsesIn(executor, schedule.ScenarioID)
+	if err != nil {
+		return err
+	}
 	lockedScenario, err := executor.Exec(`UPDATE scenarios SET updated_at = updated_at WHERE id = ?`, schedule.ScenarioID)
 	if err != nil {
 		return err
@@ -458,7 +467,7 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 		return err
 	}
 	if affected != 1 {
-		return fmt.Errorf("scenario %q does not exist", schedule.ScenarioID)
+		return use.deletedOr(fmt.Errorf("scenario %q does not exist", schedule.ScenarioID))
 	}
 	var scenarioCount, distinctProjects int
 	var minProjectID, maxProjectID string
@@ -771,6 +780,16 @@ func (s *SQLiteStore) CreateScenarioScheduleOccurrenceIfAbsent(occurrence *Scena
 }
 
 func createScenarioScheduleOccurrenceIfAbsentWithExecutor(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
+	var created bool
+	err := inPostgresWriteTx(executor, func(executor testSaveExecutor) error {
+		var err error
+		created, err = createScenarioScheduleOccurrenceIfAbsentLocked(executor, occurrence)
+		return err
+	})
+	return created, err
+}
+
+func createScenarioScheduleOccurrenceIfAbsentLocked(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
 	var originalRevision int64
 	var originalScheduleRevision int
 	if occurrence != nil {
@@ -815,6 +834,16 @@ func (s *SQLiteStore) ClaimScenarioScheduleOccurrenceIfCurrent(occurrence *Scena
 }
 
 func claimScenarioScheduleOccurrenceIfCurrentWithExecutor(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
+	var claimed bool
+	err := inPostgresWriteTx(executor, func(executor testSaveExecutor) error {
+		var err error
+		claimed, err = claimScenarioScheduleOccurrenceIfCurrentLocked(executor, occurrence)
+		return err
+	})
+	return claimed, err
+}
+
+func claimScenarioScheduleOccurrenceIfCurrentLocked(executor testSaveExecutor, occurrence *ScenarioScheduleOccurrence) (bool, error) {
 	var originalRevision int64
 	var originalScheduleRevision int
 	if occurrence != nil {
@@ -1280,14 +1309,24 @@ func (s *SQLiteStore) SaveScenarioScheduleApproval(approval *ScenarioScheduleApp
 	if approval != nil {
 		originalScheduleRevision = approval.ScheduleRevision
 	}
-	if err := bindScenarioScheduleApprovalParent(s.db, approval); err != nil {
+	err := inPostgresWriteTx(s.db, func(executor testSaveExecutor) error {
+		return saveScenarioScheduleApprovalRow(executor, approval, originalScheduleRevision)
+	})
+	if err != nil && approval != nil {
+		approval.ScheduleRevision = originalScheduleRevision
+	}
+	return err
+}
+
+func saveScenarioScheduleApprovalRow(executor testSaveExecutor, approval *ScenarioScheduleApproval, originalScheduleRevision int) error {
+	if err := bindScenarioScheduleApprovalParent(executor, approval); err != nil {
 		return err
 	}
 	if err := prepareScenarioScheduleApproval(approval); err != nil {
 		approval.ScheduleRevision = originalScheduleRevision
 		return err
 	}
-	result, err := s.db.Exec(`INSERT INTO scenario_schedule_approvals (id, schedule_id, scenario_id, project_id, schedule_revision, policy, status, requested_by, requested_at, resolved_by, resolved_at, decision_reason, required_role, created_at, updated_at)
+	result, err := executor.Exec(`INSERT INTO scenario_schedule_approvals (id, schedule_id, scenario_id, project_id, schedule_revision, policy, status, requested_by, requested_at, resolved_by, resolved_at, decision_reason, required_role, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET schedule_revision=excluded.schedule_revision, policy=excluded.policy, status=excluded.status,
 		requested_by=excluded.requested_by, requested_at=excluded.requested_at, resolved_by=excluded.resolved_by,

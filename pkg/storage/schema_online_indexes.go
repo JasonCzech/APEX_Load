@@ -23,18 +23,21 @@ import (
 //
 // A plain CREATE INDEX on PostgreSQL holds a SHARE lock that blocks every
 // write to the table until the build ends, which on tests or audit_events of
-// a live install is minutes of stalled runs. init() therefore leaves three
-// kinds of index change to this builder, which runs after init() has returned
-// and released the initialization lock:
+// a live install is minutes of stalled runs. Index changes to a live table are
+// therefore left to this builder, which runs after init() has returned and
+// released the initialization lock. It knows three kinds of change:
 //
-//   - create: an online index (schemaIndex.online) missing from a table that
-//     existed before this start. An online index on a table this init()
-//     created is built in init(): the table is empty, so the build is
-//     instant, and a fresh database is complete when the store opens.
-//   - rebuild: any declared index the catalog shows with indisvalid false,
+//   - create: an online index (schemaIndex.online) missing from a table.
+//   - rebuild: a declared index the catalog shows with indisvalid false,
 //     the leftover of a CREATE INDEX CONCURRENTLY that failed or was
 //     cancelled. The planner never uses it and IF NOT EXISTS would keep it.
-//   - drop: an index in schemaDroppedIndexes that the catalog still shows.
+//   - drop: an index that is to be removed.
+//
+// Since the fresh baseline (WP3.1) init() queues nothing: it builds every
+// index of an empty database inside the baseline transaction, where the
+// tables are empty, and issues no DDL against a database at the baseline.
+// So nothing queues a task yet: the builder has no producer until WP3.2 wires
+// the online indexes of migrations after the baseline to it.
 //
 // The builder works one index at a time on its own session (a connection
 // outside the store's pool), with
@@ -47,8 +50,8 @@ import (
 // next start; it never fails startup, and SchemaStatus reports what is still
 // pending.
 //
-// SQLite has no concurrent build and a single writer: init() builds every
-// index there, online or not, and drops retired ones in place.
+// SQLite has no concurrent build and a single writer: every index there is
+// built in place, online or not.
 //
 // TimescaleDB (README risk 6, WP2.1 stop condition): a hypertable does not
 // support CONCURRENTLY. An index change on one is made with the plain
@@ -85,30 +88,14 @@ const postgresOnlineIndexLockClass int32 = 1095779404
 // builder or inject a failure; production never sets it.
 var onlineSchemaTaskTestHook atomic.Pointer[func(context.Context, onlineSchemaTask) error]
 
-// onlineSchemaBuilder holds the tasks init() queued and runs them once.
+// onlineSchemaBuilder holds the tasks init() queued and runs them once. At
+// the fresh baseline init() queues none (WP3.2 adds what it needs).
 type onlineSchemaBuilder struct {
 	mu      sync.Mutex
 	tasks   []onlineSchemaTask
-	queued  map[string]bool
 	closed  bool
 	cancel  context.CancelFunc
 	running sync.WaitGroup
-	// lastErr is the error of the last run (tests only).
-	lastErr error
-}
-
-func (b *onlineSchemaBuilder) queue(task onlineSchemaTask) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.queued == nil {
-		b.queued = map[string]bool{}
-	}
-	// init() retries a step after a lock timeout; queue each index once.
-	if b.queued[task.name] {
-		return
-	}
-	b.queued[task.name] = true
-	b.tasks = append(b.tasks, task)
 }
 
 // start runs fn with the queued tasks in a tracked goroutine, unless there are
@@ -117,7 +104,7 @@ func (b *onlineSchemaBuilder) start(fn func(context.Context, []onlineSchemaTask)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	tasks := b.tasks
-	b.tasks, b.queued = nil, nil
+	b.tasks = nil
 	if b.closed || len(tasks) == 0 {
 		return
 	}
@@ -126,19 +113,8 @@ func (b *onlineSchemaBuilder) start(fn func(context.Context, []onlineSchemaTask)
 	b.running.Add(1)
 	go func() {
 		defer b.running.Done()
-		err := fn(ctx, tasks)
-		b.mu.Lock()
-		b.lastErr = err
-		b.mu.Unlock()
+		_ = fn(ctx, tasks) // every failure is logged; the next start retries
 	}()
-}
-
-// wait blocks until a started run has returned and reports its error.
-func (b *onlineSchemaBuilder) wait() error {
-	b.running.Wait()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.lastErr
 }
 
 // close stops a run in flight and waits for it. The builder session sends
@@ -157,72 +133,6 @@ func (b *onlineSchemaBuilder) close() {
 		cancel()
 	}
 	b.running.Wait()
-}
-
-// waitForOnlineSchemaBuilder blocks until the online builder of this store
-// has finished and returns the error of its run. Tests call it after opening
-// a store that had index work pending.
-func (s *SQLiteStore) waitForOnlineSchemaBuilder() error {
-	return s.onlineSchema.wait()
-}
-
-// deferIndexToOnlineBuilder decides, in init() step 29, whether a declared
-// index is left to the online builder (PostgreSQL only). It is when the
-// catalog shows the index invalid, or when it is an online index missing from
-// a table that existed before this start.
-func (s *SQLiteStore) deferIndexToOnlineBuilder(index schemaIndex) (bool, error) {
-	if s.db.dialect != storeDialectPostgres || s.boot == nil {
-		return false, nil
-	}
-	match := createIndexIfNotExistsPattern.FindStringSubmatch(index.query)
-	if match == nil {
-		return false, fmt.Errorf("schema index %s is not a CREATE INDEX IF NOT EXISTS statement", index.name)
-	}
-	table := strings.ToLower(match[2])
-	catalog, err := s.bootCatalog()
-	if err != nil {
-		return false, err
-	}
-	entry := catalog.Table(table)
-	if entry == nil {
-		return false, nil
-	}
-	if present := entry.Index(index.name); present != nil {
-		if !present.Invalid {
-			return false, nil
-		}
-		s.onlineSchema.queue(onlineSchemaTask{action: onlineSchemaRebuild, name: index.name, table: table, query: index.query})
-		return true, nil
-	}
-	if !index.online || s.boot.createdTables[table] {
-		return false, nil
-	}
-	s.onlineSchema.queue(onlineSchemaTask{action: onlineSchemaCreate, name: index.name, table: table, query: index.query})
-	return true, nil
-}
-
-// dropRetiredSchemaIndexes removes the schemaDroppedIndexes the catalog still
-// shows (WP2.2): in place on SQLite, through the online builder on
-// PostgreSQL. An index the catalog lacks issues no statement.
-func (s *SQLiteStore) dropRetiredSchemaIndexes() error {
-	for _, retired := range schemaDroppedIndexes {
-		present, err := s.bootHasIndex(retired.name)
-		if err != nil {
-			return err
-		}
-		if !present {
-			continue
-		}
-		if s.db.dialect == storeDialectPostgres {
-			s.onlineSchema.queue(onlineSchemaTask{action: onlineSchemaDrop, name: retired.name, table: retired.table})
-			continue
-		}
-		if err := s.execSchemaDDL(retired.table, `DROP INDEX IF EXISTS `+retired.name); err != nil {
-			return fmt.Errorf("drop retired index %s: %w", retired.name, err)
-		}
-		s.schemaChanged()
-	}
-	return nil
 }
 
 // startOnlineSchemaBuilder runs the tasks init() queued. NewPostgresStore
@@ -557,11 +467,6 @@ func (s *SQLiteStore) pendingSchemaIndexes(ctx context.Context) ([]SchemaPending
 			pending = append(pending, SchemaPendingIndex{Name: index.name, Table: strings.ToLower(match[2]), Action: schemaPendingIndexBuilding})
 		case !ok:
 			pending = append(pending, SchemaPendingIndex{Name: index.name, Table: strings.ToLower(match[2]), Action: string(onlineSchemaRebuild)})
-		}
-	}
-	for _, retired := range schemaDroppedIndexes {
-		if _, present := valid[retired.name]; present {
-			pending = append(pending, SchemaPendingIndex{Name: retired.name, Table: retired.table, Action: string(onlineSchemaDrop)})
 		}
 	}
 	sort.Slice(pending, func(i, j int) bool { return pending[i].Name < pending[j].Name })

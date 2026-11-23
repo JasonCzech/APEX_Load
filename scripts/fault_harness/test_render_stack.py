@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from prepare_inputs import prepare
+import render_stack
 from render_stack import application, render
 from render_target import RenderError
 
@@ -131,6 +132,11 @@ class StackResourcesTest(unittest.TestCase):
         sql = (output / 'bootstrap-auth.sql').read_text()
         self.assertIn('ON CONFLICT(key) DO NOTHING', sql)
         self.assertIn('RAISE EXCEPTION', sql)
+        # The seed goes into the schema a controller built; it creates none.
+        self.assertNotIn('CREATE TABLE', sql)
+        self.assertIn("schema_migrations WHERE version = 100 AND name = 'baseline'", sql)
+        self.assertLess(sql.index(render_stack.BASELINE_NOT_READY), sql.index('INSERT INTO app_settings'))
+        self.assertIn("version = 100", render_stack.BASELINE_READY_QUERY)
         self.assertNotIn(creds['http'], sql)
         cni = json.loads((output / 'kindnet-resources-patch.json').read_text())
         self.assertEqual(cni['spec']['template']['spec']['containers'][0]['resources']['limits']['cpu'], '1')

@@ -167,45 +167,6 @@ func TestSQLiteStoreRuntimeSnapshotRepairIsNarrowIdentityAndLeaseFenced(t *testi
 	}
 }
 
-func TestSQLiteStoreMigratesLegacyTestsStartDelayColumn(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "apexload.db")
-	store, err := NewSQLiteStore(dbPath)
-	if err != nil {
-		t.Fatalf("NewSQLiteStore: %v", err)
-	}
-	if _, err := store.db.Exec(`ALTER TABLE tests DROP COLUMN start_delay`); err != nil {
-		_ = store.Close()
-		t.Fatalf("remove start_delay to simulate legacy schema: %v", err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("close legacy store: %v", err)
-	}
-
-	reopened, err := NewSQLiteStore(dbPath)
-	if err != nil {
-		t.Fatalf("reopen migrated store: %v", err)
-	}
-	defer reopened.Close()
-	record := &TestRecord{
-		ID:         "test-migrated-start-delay",
-		Name:       "Migrated delay",
-		Status:     "QUEUED",
-		StartDelay: "750ms",
-		StartTime:  time.Now().UTC(),
-		Groups:     []any{},
-	}
-	if err := reopened.SaveTest(record); err != nil {
-		t.Fatalf("SaveTest after migration: %v", err)
-	}
-	got, err := reopened.GetTest(record.ID)
-	if err != nil {
-		t.Fatalf("GetTest after migration: %v", err)
-	}
-	if got.StartDelay != record.StartDelay {
-		t.Fatalf("migrated StartDelay = %q, want %q", got.StartDelay, record.StartDelay)
-	}
-}
-
 func TestSQLiteStoreFencesLifecycleAndFullSaveByLeaseEpoch(t *testing.T) {
 	store := newHAFencingStore(t)
 	oldToken := "controller-a/epoch-1"

@@ -284,19 +284,29 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 	if _, err := browser.BrowseTableRow(ctx, "domains", browsePosition{Key: browseKey("no-such-domain")}.encode()); !errors.Is(err, ErrBrowseRowNotFound) {
 		t.Errorf("missing row: err = %v", err)
 	}
+	// The ledger of a baseline database holds one row; add rows below it so
+	// its integer key has pages to walk (the store is not reopened).
+	expectedVersions := []string{}
+	for version := 1; version <= 24; version++ {
+		if _, err := s.db.Exec(`INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (?, ?, ?, ?)`,
+			version, fmt.Sprintf("browse-fixture-%d", version), "fixture", time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		expectedVersions = append(expectedVersions, fmt.Sprint(version))
+	}
+	expectedVersions = append(expectedVersions, fmt.Sprint(baselineSchemaVersion))
 	if rows, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "schema_migrations", FilterColumn: "version", FilterValue: "1"}); err != nil || len(rows.Rows) != 1 {
 		t.Errorf("integer filter: %d rows, err %v", len(rows.Rows), err)
 	}
 
-	// Integer keys page in numeric order, both ways. Every migration release
-	// has a schema_migrations row, so the table holds more than a few pages.
+	// Integer keys page in numeric order, both ways.
 	versions := collectBrowseColumn(t, browser, BrowseRowsQuery{Table: "schema_migrations", Limit: 7}, "version")
 	reversed := collectBrowseColumn(t, browser, BrowseRowsQuery{Table: "schema_migrations", Limit: 7, Descending: true}, "version")
-	if len(versions) < 20 || len(reversed) != len(versions) {
+	if len(versions) != len(expectedVersions) || len(reversed) != len(versions) {
 		t.Fatalf("schema_migrations paged %d rows ascending, %d descending", len(versions), len(reversed))
 	}
 	for index := range versions {
-		if versions[index] != fmt.Sprint(index+1) || reversed[index] != fmt.Sprint(len(versions)-index) {
+		if versions[index] != expectedVersions[index] || reversed[index] != expectedVersions[len(versions)-1-index] {
 			t.Fatalf("integer key order broken at %d: ascending %v, descending %v", index, versions, reversed)
 		}
 	}

@@ -29,20 +29,27 @@ func (s *SQLiteStore) ensureSchedulerContentRevisionTracking() error {
 	if _, err := s.db.Exec(`INSERT INTO scheduler_content_revision (id, revision) VALUES (1, 1) ON CONFLICT(id) DO NOTHING`); err != nil {
 		return fmt.Errorf("initialize scheduler content revision: %w", err)
 	}
-	tables := schedulerContentRevisionTables()
 	if s.db.dialect == storeDialectPostgres {
-		return s.ensurePostgresDeferredRevisionTracking(postgresDeferredRevisionTracking{
-			label:       "scheduler content",
-			lockSQL:     `SELECT pg_advisory_xact_lock(7241801551050296661)`,
-			function:    "apexload_bump_scheduler_content_revision()",
-			functionSQL: postgresSchedulerContentRevisionFunctionSQL(),
-			probeSQL:    postgresSchedulerContentTriggerProbeSQL(),
-			tables:      tables,
-			triggerName: func(table string) string { return "apexload_scheduler_content_" + table },
-			triggerSQL:  postgresSchedulerContentTriggerSQL,
-		})
+		return s.ensurePostgresDeferredRevisionTracking(postgresSchedulerContentTracking())
 	}
+	return s.ensureSQLiteRevisionTriggers("scheduler content", sqliteSchedulerContentTriggers())
+}
 
+func postgresSchedulerContentTracking() postgresDeferredRevisionTracking {
+	return postgresDeferredRevisionTracking{
+		label:       "scheduler content",
+		lockSQL:     `SELECT pg_advisory_xact_lock(7241801551050296661)`,
+		function:    "apexload_bump_scheduler_content_revision()",
+		functionSQL: postgresSchedulerContentRevisionFunctionSQL(),
+		probeSQL:    postgresSchedulerContentTriggerProbeSQL(),
+		tables:      schedulerContentRevisionTables(),
+		triggerName: func(table string) string { return "apexload_scheduler_content_" + table },
+		triggerSQL:  postgresSchedulerContentTriggerSQL,
+	}
+}
+
+func sqliteSchedulerContentTriggers() []sqliteNamedTrigger {
+	tables := schedulerContentRevisionTables()
 	triggers := make([]sqliteNamedTrigger, 0, len(tables)*3)
 	for _, table := range tables {
 		for _, operation := range []string{"INSERT", "UPDATE", "DELETE"} {
@@ -52,7 +59,7 @@ func (s *SQLiteStore) ensureSchedulerContentRevisionTracking() error {
 			triggers = append(triggers, sqliteNamedTrigger{name: trigger, table: table, operation: operation, sql: query})
 		}
 	}
-	return s.ensureSQLiteRevisionTriggers("scheduler content", triggers)
+	return triggers
 }
 
 func schedulerContentRevisionTables() []string {
@@ -70,7 +77,7 @@ func postgresSchedulerContentTriggerProbeSQL() string {
 		SELECT 1 FROM pg_trigger
 		WHERE tgrelid = ?::regclass AND tgname = ? AND NOT tgisinternal
 			AND tgparentid = 0 AND tgconstraint <> 0
-			AND tgfoid = to_regprocedure('apexload_bump_scheduler_content_revision()')
+			AND tgfoid = to_regprocedure(quote_ident(current_schema()) || '.apexload_bump_scheduler_content_revision()')
 			AND tgtype = ? AND tgenabled = 'O'
 			AND tgdeferrable AND tginitdeferred
 			AND tgnargs = 0 AND tgattr = ''::int2vector

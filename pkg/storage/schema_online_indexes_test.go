@@ -3,7 +3,6 @@ package storage
 import (
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -77,45 +76,6 @@ func TestSchemaIndexWaveNamesFollowR6(t *testing.T) {
 	}
 }
 
-// TestSchemaDroppedIndexesAreRetiredAndCovered: a retired index is declared
-// nowhere any more, and what serves its queries exists on a fresh database.
-func TestSchemaDroppedIndexesAreRetiredAndCovered(t *testing.T) {
-	store := openSchemaLintSQLiteStore(t)
-	catalog, err := store.LoadSchemaCatalog(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	declared := schemaLintDeclaredIndexes(storeDialectSQLite)
-	uniqueColumns := regexp.MustCompile(`^UNIQUE\(([^)]*)\)$`)
-	for _, retired := range schemaDroppedIndexes {
-		if _, ok := declared[retired.name]; ok {
-			t.Errorf("%s is retired but still declared", retired.name)
-		}
-		table := catalog.Table(retired.table)
-		if table == nil {
-			t.Errorf("%s: table %s does not exist", retired.name, retired.table)
-			continue
-		}
-		if table.Index(retired.name) != nil {
-			t.Errorf("%s exists on a fresh database", retired.name)
-		}
-		if match := uniqueColumns.FindStringSubmatch(retired.coveredBy); match != nil {
-			want := strings.Split(strings.ReplaceAll(match[1], " ", ""), ",")
-			found := false
-			for _, index := range table.Indexes {
-				if index.Unique && !index.Partial && strings.Join(index.Columns, ",") == strings.Join(want, ",") {
-					found = true
-				}
-			}
-			if !found {
-				t.Errorf("%s: %s has no %s", retired.name, retired.table, retired.coveredBy)
-			}
-		} else if covering := table.Index(retired.coveredBy); covering == nil {
-			t.Errorf("%s: covering index %s does not exist on %s", retired.name, retired.coveredBy, retired.table)
-		}
-	}
-}
-
 func TestOnlineIndexCreateStatement(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -180,37 +140,6 @@ func TestOnlineSchemaTableIsHypertable(t *testing.T) {
 	}
 }
 
-// retiredIndexDDL recreates the indexes WP2.2 retires, as the release before
-// it declared them.
-var retiredIndexDDL = []string{
-	`CREATE INDEX IF NOT EXISTS idx_tests_browser_baseline_inventory ON tests(COALESCE(NULLIF(project_id, ''), 'default'), COALESCE(application_id, ''), COALESCE(scenario_id, ''), status, id)`,
-	`CREATE INDEX IF NOT EXISTS idx_bruno_artifacts_project_hash ON bruno_source_artifacts(project_id, artifact_kind, sha256)`,
-	`CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_schedule_time ON scenario_schedule_occurrences(schedule_id, planned_at)`,
-	`CREATE INDEX IF NOT EXISTS idx_execution_plan_schedule_occurrences_schedule_time ON execution_plan_schedule_occurrences(schedule_id, planned_at)`,
-	`CREATE INDEX IF NOT EXISTS idx_fleet_pool_members_pool ON fleet_pool_members(pool_id)`,
-	`CREATE INDEX IF NOT EXISTS idx_dynatrace_connections_project ON dynatrace_connections(project_id)`,
-	`CREATE INDEX IF NOT EXISTS idx_elk_connections_project ON elk_connections(project_id)`,
-}
-
-// rewindToBeforeIndexWave gives a current database the index shape of the
-// release before the index wave: no wave index, every retired one.
-func rewindToBeforeIndexWave(t *testing.T, store *SQLiteStore) {
-	t.Helper()
-	if len(retiredIndexDDL) != len(schemaDroppedIndexes) {
-		t.Fatalf("retiredIndexDDL has %d statements for %d retired indexes", len(retiredIndexDDL), len(schemaDroppedIndexes))
-	}
-	for _, index := range schemaIndexWave {
-		if _, err := store.db.Exec(`DROP INDEX IF EXISTS ` + index.name); err != nil {
-			t.Fatalf("drop %s: %v", index.name, err)
-		}
-	}
-	for _, statement := range retiredIndexDDL {
-		if _, err := store.db.Exec(statement); err != nil {
-			t.Fatalf("recreate a retired index: %v", err)
-		}
-	}
-}
-
 func assertIndexWaveShape(t *testing.T, store *SQLiteStore) {
 	t.Helper()
 	catalog, err := store.LoadSchemaCatalog(t.Context())
@@ -230,52 +159,6 @@ func assertIndexWaveShape(t *testing.T, store *SQLiteStore) {
 			t.Errorf("%s is invalid", index.name)
 		}
 	}
-	for _, retired := range schemaDroppedIndexes {
-		if _, ok := present[retired.name]; ok {
-			t.Errorf("retired index %s is still present", retired.name)
-		}
-	}
-}
-
-// TestSQLiteUpgradeBuildsIndexWaveAndDropsRetiredIndexes: on SQLite init()
-// builds every wave index, online ones included, and drops the retired ones
-// in the same start; the next start is quiet again.
-func TestSQLiteUpgradeBuildsIndexWaveAndDropsRetiredIndexes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "index-wave.db")
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rewindToBeforeIndexWave(t, store)
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	events := reopenSQLiteStoreObserved(t, path)
-	var dropped, created int
-	for _, event := range events {
-		upper := strings.ToUpper(event.Statement)
-		switch {
-		case strings.HasPrefix(upper, "DROP INDEX"):
-			dropped++
-		case strings.HasPrefix(upper, "CREATE INDEX"), strings.HasPrefix(upper, "CREATE UNIQUE INDEX"):
-			created++
-		}
-	}
-	if dropped != len(schemaDroppedIndexes) || created != len(schemaIndexWave) {
-		t.Errorf("upgrade start dropped %d and created %d indexes, want %d and %d", dropped, created, len(schemaDroppedIndexes), len(schemaIndexWave))
-	}
-	store, err = NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertIndexWaveShape(t, store)
-	if status, err := store.SchemaStatus(); err != nil || len(status.PendingIndexes) != 0 {
-		t.Errorf("SQLite schema status pending indexes = %v, %v; want none", status.PendingIndexes, err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	assertQuietRestart(t, "SQLite", reopenSQLiteStoreObserved(t, path))
 }
 
 // assertGetTestPrefersIDOverRefKey stores run "shadow" whose ref key is the

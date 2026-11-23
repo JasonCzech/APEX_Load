@@ -1251,6 +1251,11 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 					analysis.statuses[status] = true
 				}
 			}
+		case "writeScenarioDeletedConflict":
+			// Writes 409 (a scenario deleted while the write waited) without
+			// being passed the request, so the call-graph walk never enters it.
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
 		case "Error":
 			if len(call.Args) > 2 {
 				if status, ok := openAPIHTTPStatus(call.Args[2]); ok {

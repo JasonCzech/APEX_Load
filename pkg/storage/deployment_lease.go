@@ -273,11 +273,10 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 			return errExecutionLeaseNotHeld
 		}
 	}
-	// Normalize and marshal the immutable write projection before taking content
-	// locks. The resulting args are written only after placement and admission
-	// validation complete in this same transaction.
-	preparedArgs, err := prepareTestSaveArgs(test)
-	if err != nil {
+	// Normalize and validate the row before taking content locks (placement
+	// reads the normalized fields). The write projection is prepared after
+	// placement, which may set the run's scenario.
+	if _, err := prepareTestSaveArgs(test); err != nil {
 		return err
 	}
 	if !test.ExpectedProjectUpdatedAt.IsZero() {
@@ -330,6 +329,11 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 	// writers take their test/scenario rows before deferred triggers take the
 	// singleton revision rows, so doing the revision check first can deadlock.
 	if err := s.validateExistingTestStartPlacement(tx, test); err != nil {
+		return err
+	}
+	// Placement may have kept the run's existing scenario.
+	preparedArgs, err := prepareTestSaveArgs(test)
+	if err != nil {
 		return err
 	}
 	if strings.EqualFold(strings.TrimSpace(test.Status), "INITIALIZING") {

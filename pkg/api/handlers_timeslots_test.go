@@ -138,6 +138,7 @@ func TestCapacityReservationRequiresPositiveRequestedCapacity(t *testing.T) {
 
 func TestLaunchTimeslotRevalidation(t *testing.T) {
 	server, store := newTimeslotServer(t)
+	saveReservationProjects(t, store, "p")
 	start := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
 	end := start.Add(2 * time.Hour)
 	vus := 50
@@ -195,6 +196,7 @@ func TestLaunchTimeslotRevalidation(t *testing.T) {
 
 func TestPruneTimeslotRetention(t *testing.T) {
 	server, store := newTimeslotServer(t)
+	saveReservationProjects(t, store, "p")
 	t.Setenv("APEXLOAD_TIMESLOT_RETENTION_DAYS", "7")
 	now := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
 	if err := store.SaveCapacityReservation(&storage.CapacityReservation{ID: "old", ProjectID: "p", StartAt: now.Add(-30 * 24 * time.Hour), EndAt: now.Add(-29 * 24 * time.Hour), ApprovalState: "approved", UpdatedAt: now.Add(-29 * 24 * time.Hour)}); err != nil {

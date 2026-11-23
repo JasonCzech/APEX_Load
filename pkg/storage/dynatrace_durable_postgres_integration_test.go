@@ -56,8 +56,7 @@ func TestDynatraceDurablePostgresHeadsCursorScanAndOwnerFence(t *testing.T) {
 	if ok, err := store.CompleteDynatraceOperation(op.ID, "pg-owner", `{}`, "", now); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	// Simulate the published release-29 physical layout. Legacy selections and
-	// archived scalar captures must survive the additive native-column upgrade.
+	// Archived scalar captures and selections must survive a restart.
 	legacy := &TestRecord{ID: "pg-legacy-capture", ProjectID: source.ProjectID, Name: "legacy capture", Status: "COMPLETE", StartTime: start, DynatraceCapture: map[string]any{"connection_id": source.ConnectionID, "metrics": map[string]any{"cpu": 12.5}}}
 	if err := store.SaveTest(legacy); err != nil {
 		t.Fatal(err)
@@ -67,11 +66,6 @@ func TestDynatraceDurablePostgresHeadsCursorScanAndOwnerFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := json.Marshal(legacy.DynatraceCapture)
-	for _, query := range []string{`DROP TABLE dynatrace_operations`, `DROP TABLE dynatrace_scan_reservations`, `ALTER TABLE dynatrace_connections DROP COLUMN revision`, `ALTER TABLE dynatrace_connections DROP COLUMN verified_revision`, `ALTER TABLE dynatrace_connections DROP COLUMN native_config_json`, `DELETE FROM schema_migrations WHERE version>=35`} {
-		if _, err := store.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -81,11 +75,11 @@ func TestDynatraceDurablePostgresHeadsCursorScanAndOwnerFence(t *testing.T) {
 	}
 	defer store.Close()
 	status, err := store.SchemaStatus()
-	if err != nil || status.AppliedVersion != currentSchemaRelease().Version || status.Applied[28].Fingerprint != "ba1618a00f60ea7b120e07b375d67d8fd7c6368d1a9e8a18ef25c09f9b4c0186" {
+	if err != nil || status.AppliedVersion != baselineSchemaVersion {
 		t.Fatal(status, err)
 	}
 	connection, err := store.GetDynatraceConnection(source.ConnectionID)
-	if err != nil || connection.Revision != 1 || connection.VerifiedRevision != 0 || connection.CollectionMode != "direct" || connection.EnvironmentTokenSecret != "dt-private-reference" || len(connection.MetricQueries) != 1 {
+	if err != nil || connection.CollectionMode != "direct" || connection.EnvironmentTokenSecret != "dt-private-reference" || len(connection.MetricQueries) != 1 {
 		t.Fatal(connection, err)
 	}
 	legacy, err = store.GetTest(legacy.ID)
@@ -94,6 +88,6 @@ func TestDynatraceDurablePostgresHeadsCursorScanAndOwnerFence(t *testing.T) {
 	}
 	after, _ := json.Marshal(legacy.DynatraceCapture)
 	if string(before) != string(after) || legacy.MonitorBindings != nil {
-		t.Fatal("upgrade rewrote historical evidence or selections", string(before), string(after))
+		t.Fatal("restart rewrote historical evidence or selections", string(before), string(after))
 	}
 }

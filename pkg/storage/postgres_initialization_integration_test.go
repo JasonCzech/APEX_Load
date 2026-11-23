@@ -59,8 +59,9 @@ func TestPostgresConcurrentInitialization(t *testing.T) {
 					}
 					defer store.Close()
 					status, err := store.SchemaStatus()
-					if err == nil && (status.AppliedVersion != currentSchemaRelease().Version || len(status.Pending) != 0 || len(status.Applied) != len(schemaReleases)) {
-						err = fmt.Errorf("incomplete schema: applied=%d pending=%d", status.AppliedVersion, len(status.Pending))
+					if err == nil && (status.AppliedVersion != baselineSchemaVersion || len(status.Pending) != 0 || len(status.Applied) != 1 ||
+						status.Applied[0].Fingerprint != baselineFingerprint(storeDialectPostgres)) {
+						err = fmt.Errorf("not one baseline: applied=%d pending=%d rows=%d", status.AppliedVersion, len(status.Pending), len(status.Applied))
 					}
 					if err == nil && phase == "initialized" {
 						value, readErr := store.GetSetting("initialization-sentinel")
