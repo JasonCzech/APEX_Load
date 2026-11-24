@@ -1,0 +1,397 @@
+package storage
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Run-once migration runner (data-model remediation WP3.2).
+//
+// After the fresh baseline (version 100) the schema changes only through
+// schemaMigrations: an append-only list of migrations numbered from 101, each
+// with explicit SQLite and PostgreSQL statements (sent exactly as written, no
+// placeholder or dialect rewriting), an optional named Go data step, and a
+// fingerprint over its own content. A database whose ledger is the baseline
+// plus a strict prefix of the registry has pending migrations: init() runs
+// each pending one, in order, in a transaction of its own under the
+// database's write lock (statements, then the data step, then its ledger
+// row, then commit), inspecting the database again once it holds the lock.
+// A failure rolls that migration back, leaves the ledger as it was and fails
+// the start, naming the migration and the failing statement.
+//
+// The registry stays empty until the baseline is sealed (WP3.7). Until then
+// a schema change edits the baseline and its golden catalogs: nothing is in
+// production, every install is fresh.
+//
+// The runner does not classify statements, defer constraints or back
+// anything up. The author of a migration handles existing rows: a new
+// constraint on a populated table ships with a data step that makes the rows
+// valid, or it fails the start. An index a migration adds is an ordinary
+// statement in its transaction.
+//
+// Added with the first real migration (deferred, not built): SQLite table
+// rebuilds (foreign keys off, legacy ALTER TABLE, re-creating the rebuilt
+// table's indexes and triggers, foreign key checks), retiring declared
+// objects and a declared schema as of each version, statement-level
+// validation (drops, renames, multi-statement strings), migration-declared
+// functions, triggers and online indexes (and the online builder's part in
+// them), and checks of names a migration creates against an existing
+// database. Repair mode and the drift report cover the baseline only.
+
+// schemaMigration is one entry of the registry.
+type schemaMigration struct {
+	version int
+	name    string
+	// sqlite and postgres are the dialects' statements, run in order and as
+	// written. Either may be empty when the change does not apply there.
+	sqlite   []string
+	postgres []string
+	// data is the optional data step; dataStep names it (it is part of the
+	// fingerprint, and required when data is set).
+	data     func(ctx context.Context, tx schemaMigrationTx) error
+	dataStep string
+}
+
+func (m schemaMigration) statements(dialect storeDialect) []string {
+	if dialect == storeDialectPostgres {
+		return m.postgres
+	}
+	return m.sqlite
+}
+
+// schemaMigrationTx is the transaction a migration's data step runs in.
+// Statements are sent as written: write each dialect's SQL (Dialect says
+// which) with its own placeholders ($1 on PostgreSQL, ? on SQLite).
+type schemaMigrationTx interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	Dialect() storeDialect
+}
+
+type migrationTx struct {
+	runner  statementRunner
+	dialect storeDialect
+}
+
+func (tx migrationTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return observedExecContext(ctx, tx.runner, tx.dialect, query, args...)
+}
+
+func (tx migrationTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return observedQueryContext(ctx, tx.runner, tx.dialect, query, args...)
+}
+
+func (tx migrationTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return observedQueryRowContext(ctx, tx.runner, tx.dialect, query, args...)
+}
+
+func (tx migrationTx) Dialect() storeDialect { return tx.dialect }
+
+// schemaMigrations is the registry. Append only: a migration that shipped is
+// never edited, reordered or removed (TestSchemaMigrationFingerprintsMatch
+// pins each one's fingerprints). Empty until the baseline is sealed (WP3.7).
+var schemaMigrations []schemaMigration
+
+// firstSchemaMigrationVersion is the version of the first migration after
+// the baseline.
+const firstSchemaMigrationVersion = baselineSchemaVersion + 1
+
+// schemaMigrationFingerprint covers what the migration does on the dialect:
+// its version and name, the dialect's statements (whitespace outside
+// literals normalised), and the name of its data step.
+func schemaMigrationFingerprint(m schemaMigration, dialect storeDialect) string {
+	hash := sha256.New()
+	write := func(kind, name, statement string) {
+		_, _ = fmt.Fprintf(hash, "%s\x00%s\x00%s\x00", kind, name, normalizeFingerprintWhitespace(statement))
+	}
+	write("migration", fmt.Sprint(m.version), m.name)
+	for i, statement := range m.statements(dialect) {
+		write("statement", fmt.Sprintf("%06d", i), statement)
+	}
+	write("data", "", m.dataStep)
+	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
+var migrationNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+// validateSchemaMigrations checks the registry: versions from 101 without a
+// gap, unique lower-case names, something to do, and a data step with its
+// name. A registry that fails it fails every start.
+func validateSchemaMigrations(migrations []schemaMigration) error {
+	names := map[string]bool{baselineSchemaName: true}
+	for i, m := range migrations {
+		if want := firstSchemaMigrationVersion + i; m.version != want {
+			return fmt.Errorf("schema migration %q has version %d, want %d (versions run from %d without a gap)", m.name, m.version, want, firstSchemaMigrationVersion)
+		}
+		if !migrationNamePattern.MatchString(m.name) {
+			return fmt.Errorf("schema migration %d: name %q is not lower-case words", m.version, m.name)
+		}
+		if names[m.name] {
+			return fmt.Errorf("schema migration %d: name %q is used twice", m.version, m.name)
+		}
+		names[m.name] = true
+		if (m.data == nil) != (m.dataStep == "") {
+			return fmt.Errorf("schema migration %d %s: a data step needs a name (dataStep) and a name needs a data step", m.version, m.name)
+		}
+		if len(m.sqlite)+len(m.postgres) == 0 && m.data == nil {
+			return fmt.Errorf("schema migration %d %s: does nothing", m.version, m.name)
+		}
+	}
+	return nil
+}
+
+// pendingSchemaMigrations are the registry entries a ledger of applied rows
+// lacks; the ledger must already be a prefix of the releases.
+func pendingSchemaMigrations(applied int) []schemaMigration {
+	done := applied - 1 // the baseline row
+	if done < 0 || done >= len(schemaMigrations) {
+		return nil
+	}
+	return append([]schemaMigration(nil), schemaMigrations[done:]...)
+}
+
+// migrationTestHook, when set, runs inside each migration's transaction
+// before the step it names ("statement N of M", "data", "ledger"); an error
+// fails the migration there. Production never sets it.
+var migrationTestHook func(version int, step string) error
+
+// runPendingSchemaMigrations applies every pending migration, each in its own
+// transaction, until the ledger is at the newest. Each transaction inspects
+// the database again once it holds the write lock (SQLite BEGIN IMMEDIATE;
+// on PostgreSQL the whole of init() holds the initialization lock): a
+// concurrent start may have applied the migration first, or left the
+// database in a state to refuse.
+func (s *SQLiteStore) runPendingSchemaMigrations() (int, error) {
+	if err := validateSchemaMigrations(schemaMigrations); err != nil {
+		return 0, err
+	}
+	count := 0
+	for {
+		applied, err := s.applyNextSchemaMigration()
+		if err != nil {
+			return count, err
+		}
+		if !applied {
+			return count, nil
+		}
+		count++
+	}
+}
+
+// migrationBusyRetryPause is the pause before a SQLite migration that found
+// the database busy tries again (until sqliteStartBusyDeadline).
+var migrationBusyRetryPause = 50 * time.Millisecond
+
+// applyNextSchemaMigration applies the first pending migration, if any, and
+// reports whether it applied one. On SQLite a database another process keeps
+// busy past busy_timeout is tried again until sqliteStartBusyDeadline.
+func (s *SQLiteStore) applyNextSchemaMigration() (bool, error) {
+	deadline := time.Now().Add(sqliteStartBusyDeadline)
+	for {
+		var applied bool
+		err := s.retrySchemaLockTimeout("schema_migrations", func() error {
+			var err error
+			applied, err = s.applyNextSchemaMigrationOnce()
+			return err
+		})
+		if err != nil && s.db.dialect == storeDialectSQLite && isSQLiteBusy(err) && time.Now().Before(deadline) {
+			time.Sleep(migrationBusyRetryPause)
+			continue
+		}
+		return applied, err
+	}
+}
+
+func (s *SQLiteStore) applyNextSchemaMigrationOnce() (bool, error) {
+	ctx := context.Background()
+	build, err := s.beginSchemaWrite(ctx)
+	if err != nil {
+		if classified := s.classifyMigrationWriteError(err, nil); classified != nil {
+			return false, classified
+		}
+		return false, fmt.Errorf("begin schema migration: %w", err)
+	}
+	s.db.schemaBuild = build
+	s.schemaChanged()
+	finished := false
+	defer func() {
+		s.db.schemaBuild = nil
+		if !finished {
+			_ = build.rollback()
+		}
+		s.schemaChanged()
+	}()
+	start, err := s.inspectSchemaStart()
+	if err != nil {
+		return false, err
+	}
+	if start == schemaStartAtBaseline {
+		// Nothing left: a concurrent start applied it.
+		return false, nil
+	}
+	pending := s.boot.pendingMigrations
+	if len(pending) == 0 {
+		return false, fmt.Errorf("schema start state %d has no pending migration", start)
+	}
+	m := pending[0]
+	started := time.Now()
+	if err := s.applySchemaMigrationSteps(ctx, build, m); err != nil {
+		s.db.schemaBuild = nil
+		finished = true
+		_ = build.rollback()
+		if classified := s.classifyMigrationWriteError(err, &m); classified != nil {
+			return false, classified
+		}
+		return false, fmt.Errorf("schema migration %d (%s) failed and was rolled back; the ledger is unchanged and the start stops here: %w", m.version, m.name, err)
+	}
+	s.db.schemaBuild = nil
+	finished = true
+	if err := build.commit(); err != nil {
+		if classified := s.classifyMigrationWriteError(err, &m); classified != nil {
+			return false, classified
+		}
+		return false, fmt.Errorf("schema migration %d (%s): commit: %w", m.version, m.name, err)
+	}
+	// A refusal lists only what is still pending.
+	s.boot.pendingMigrations = append([]schemaMigration(nil), pending[1:]...)
+	slog.Info("applied schema migration", "version", m.version, "name", m.name, "dialect", s.db.dialect, "took", time.Since(started).Round(time.Millisecond))
+	return true, nil
+}
+
+// applySchemaMigrationSteps runs one migration inside build: its statements,
+// its data step, then its ledger row.
+func (s *SQLiteStore) applySchemaMigrationSteps(ctx context.Context, build *schemaBuildTx, m schemaMigration) error {
+	dialect := s.db.dialect
+	hook := func(step string) error {
+		if migrationTestHook != nil {
+			return migrationTestHook(m.version, step)
+		}
+		return nil
+	}
+	statements := m.statements(dialect)
+	for i, statement := range statements {
+		label := fmt.Sprintf("statement %d of %d", i+1, len(statements))
+		if err := hook(label); err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
+		if _, err := observedExecContext(ctx, build.runner, dialect, statement); err != nil {
+			return fmt.Errorf("%s (%s): %w", label, slowQueryStatementPreview(statement), err)
+		}
+	}
+	if m.data != nil {
+		if err := hook("data"); err != nil {
+			return fmt.Errorf("data step %s: %w", m.dataStep, err)
+		}
+		if err := m.data(ctx, migrationTx{runner: build.runner, dialect: dialect}); err != nil {
+			return fmt.Errorf("data step %s: %w", m.dataStep, err)
+		}
+	}
+	if err := hook("ledger"); err != nil {
+		return fmt.Errorf("ledger row: %w", err)
+	}
+	ledger := `INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (?, ?, ?, ?)`
+	if dialect == storeDialectPostgres {
+		ledger = `INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES ($1, $2, $3, $4)`
+	}
+	if _, err := observedExecContext(ctx, build.runner, dialect, ledger, m.version, m.name, schemaMigrationFingerprint(m, dialect), time.Now().UTC()); err != nil {
+		return fmt.Errorf("ledger row: %w", err)
+	}
+	return nil
+}
+
+// classifyMigrationWriteError turns a refused write while migrating into
+// what it means, or returns nil for any other error. A store that really may
+// not write (SQLITE_READONLY; on PostgreSQL a read-only transaction or
+// standby, or a login with no INSERT, UPDATE or DELETE on any table) is
+// refused as pending_migrations_read_only. A PostgreSQL login that writes rows
+// but may not change the schema (permission denied, 42501: not the owner, no
+// CREATE) gets an error naming the missing privilege: it is not read-only.
+func (s *SQLiteStore) classifyMigrationWriteError(err error, m *schemaMigration) error {
+	if !isReadOnlyStoreError(err) {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if s.db.dialect == storeDialectPostgres && errors.As(err, &pgErr) && pgErr.Code == "42501" {
+		mayWrite, reason, probeErr := s.postgresMayWriteRows()
+		if probeErr != nil {
+			return fmt.Errorf("schema migration refused a write (%w), and the login's privileges could not be checked: %v", err, probeErr)
+		}
+		if mayWrite {
+			what := "a schema migration"
+			if m != nil {
+				what = fmt.Sprintf("schema migration %d (%s)", m.version, m.name)
+			}
+			return fmt.Errorf("%s needs a privilege this login lacks, so it was rolled back and nothing was changed: %w. "+
+				"Start once with a login that owns the schema (it applies the pending migrations), then start again with this one", what, err)
+		}
+		err = fmt.Errorf("%w (%s)", err, reason)
+	}
+	return s.refusePendingOnReadOnly(err)
+}
+
+// postgresMayWriteRows reports whether the PostgreSQL store may write rows:
+// not a standby, not a read-only session, and INSERT, UPDATE or DELETE on at
+// least one baseline table (the CASE asks only about tables that exist).
+// reason says why not; err is a query that failed.
+func (s *SQLiteStore) postgresMayWriteRows() (bool, string, error) {
+	var standby, readOnly, writes bool
+	if err := s.db.QueryRow(`SELECT pg_is_in_recovery(), current_setting('transaction_read_only') = 'on',
+		EXISTS (SELECT 1 FROM unnest(string_to_array(?, ',')) AS t
+			WHERE CASE WHEN to_regclass(quote_ident(current_schema()) || '.' || quote_ident(t)) IS NULL THEN false
+				ELSE has_table_privilege(to_regclass(quote_ident(current_schema()) || '.' || quote_ident(t)), 'INSERT, UPDATE, DELETE') END)`,
+		strings.Join(baselineTableNames(storeDialectPostgres), ",")).Scan(&standby, &readOnly, &writes); err != nil {
+		return false, "", fmt.Errorf("check the login's privileges: %w", err)
+	}
+	switch {
+	case standby:
+		return false, "the server is a standby", nil
+	case readOnly:
+		return false, "the session is read-only", nil
+	case !writes:
+		return false, "the login may only read", nil
+	}
+	return true, "", nil
+}
+
+// refusePendingOnReadOnly is the refusal of a database with pending
+// migrations that the controller may not change: a read-only file or open,
+// or a login that may not write. Nothing was applied.
+func (s *SQLiteStore) refusePendingOnReadOnly(cause error) error {
+	var names []string
+	if s.boot != nil {
+		for _, m := range s.boot.pendingMigrations {
+			names = append(names, fmt.Sprintf("%d %s", m.version, m.name))
+		}
+	}
+	what := "schema migrations are pending"
+	if len(names) > 0 {
+		what = fmt.Sprintf("%d schema migrations are pending (%s)", len(names), strings.Join(names, ", "))
+	}
+	return s.refuseSchemaStart(SchemaRefusalPendingMigrationsReadOnly,
+		fmt.Sprintf("%s, and the controller may not apply them: %v", what, cause))
+}
+
+// beginSchemaWrite opens a transaction holding the database's write lock,
+// like beginBaselineBuild, whose statements run as written (the baseline
+// build's strict runner removes IF NOT EXISTS and OR REPLACE; a migration's
+// and repair mode's do not).
+func (s *SQLiteStore) beginSchemaWrite(ctx context.Context) (*schemaBuildTx, error) {
+	build, err := s.beginBaselineBuild(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if runner, ok := build.runner.(strictBuildRunner); ok {
+		build.runner = runner.statementRunner
+	}
+	return build, nil
+}

@@ -2284,12 +2284,36 @@ func (s *SQLiteStore) init() error {
 	case schemaStartEmpty:
 		// A lock timeout rolls the whole build back, so it is retried whole.
 		// A concurrent start that built the baseline first leaves this one
-		// a database at the baseline.
+		// a database at the baseline, perhaps with migrations pending.
 		err := run("baseline", s.buildBaseline)
-		if errors.Is(err, errBaselineBuiltConcurrently) {
-			err = s.startAtBaseline()
+		concurrent := errors.Is(err, errBaselineBuiltConcurrently)
+		if concurrent {
+			err = nil
+		} else if err == nil {
+			s.boot.freshInstall = true
 		}
 		if err != nil {
+			return err
+		}
+		// The registry's migrations follow the baseline, each in its own
+		// transaction (WP3.2); a fresh database ends at the newest.
+		applied, err := s.migratePending()
+		if err != nil {
+			return err
+		}
+		// The build ran the every-start steps itself; they run again only
+		// when something changed the database since.
+		if concurrent || applied > 0 {
+			if err := s.startAtBaseline(); err != nil {
+				return err
+			}
+		}
+	case schemaStartPending:
+		// The baseline plus a prefix of the registry: migrate, never refuse.
+		if _, err := s.migratePending(); err != nil {
+			return err
+		}
+		if err := s.startAtBaseline(); err != nil {
 			return err
 		}
 	case schemaStartAtBaseline:
@@ -2301,7 +2325,50 @@ func (s *SQLiteStore) init() error {
 	}
 	// TimescaleDB is optional configuration, not part of the baseline: it is
 	// set up on the first start with it enabled and is a catalog read after.
-	return run("timescaledb", s.applyTimescaleDB)
+	if err := run("timescaledb", s.applyTimescaleDB); err != nil {
+		return err
+	}
+	// Index work for the online builder, then the comparison with the
+	// golden catalog (and, in repair mode, the repairs). On an up-to-date
+	// restart neither issues a statement beyond the catalog init() read.
+	if err := s.queueOnlineSchemaWork(); err != nil {
+		return err
+	}
+	s.verifySchemaAgainstGolden()
+	// A revision-tracking function repair mode was to re-create and could
+	// not refuses the start after all.
+	return s.requireTrackingFunctions()
+}
+
+// migratePending runs the pending migrations (a store that may not write
+// was refused by inspectSchemaStart already). On a database that existed, a
+// repair-mode start first re-creates what the baseline lacks (a dropped
+// revision-tracking function a migration's writes would need, say).
+func (s *SQLiteStore) migratePending() (int, error) {
+	if s.boot.repair && !s.boot.freshInstall && len(s.boot.pendingMigrations) > 0 {
+		live, err := s.bootCatalog()
+		if err != nil {
+			return 0, fmt.Errorf("read schema catalog: %w", err)
+		}
+		if s.repairSchema(live) {
+			s.schemaChanged()
+		}
+	}
+	return s.runPendingSchemaMigrations()
+}
+
+// mayNotApplyMigrations reports whether the store may not write at all (a
+// read-only SQLite file or open; a PostgreSQL standby, read-only session or
+// login that may only read), and why.
+func (s *SQLiteStore) mayNotApplyMigrations() (bool, string, error) {
+	if s.db.dialect == storeDialectPostgres {
+		mayWrite, reason, err := s.postgresMayWriteRows()
+		return !mayWrite, reason, err
+	}
+	if s.readOnlyOpen {
+		return true, "the database is opened read-only", nil
+	}
+	return false, "", nil
 }
 
 // backfillKubernetesExecutionTargets transactionally projects every legacy
@@ -2512,6 +2579,8 @@ func (s *SQLiteStore) applyTimescaleDB() error {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return fmt.Errorf("failed to apply TimescaleDB setup (%q): %w", stmt, err)
 		}
+		// Hypertables get indexes and triggers of TimescaleDB's own.
+		s.schemaChanged()
 	}
 	return nil
 }

@@ -429,6 +429,7 @@ var accessRequirementGolden = map[string]string{
 	"GET /api/v1/system/database/tables":                              "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"GET /api/v1/system/database/tables/sample-table/rows":            "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"GET /api/v1/system/database/tables/sample-table/rows/sample-key": "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/database/tables/sample-table/export.csv":      "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"GET /api/v1/system/database/orphans":                             "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"POST /api/v1/system/database/orphans/repair":                     "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=4096 featureID=",
 	// Capacity reservations (timeslots). Approve/reject are project-admin-gated so

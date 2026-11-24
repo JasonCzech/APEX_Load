@@ -65,10 +65,16 @@ func OpenEntraRecoveryStore(ctx context.Context, config StoreConfig) (*SQLiteSto
 	// must be at this build's baseline.
 	store.beginSchemaBoot()
 	start, err := store.inspectSchemaStart()
+	pending := len(store.boot.pendingMigrations)
 	store.endSchemaBoot()
 	if err != nil || start != schemaStartAtBaseline {
 		_ = db.Close()
-		if err == nil {
+		switch {
+		case err != nil:
+		case start == schemaStartPending:
+			// Recovery never migrates: the controller does, on its start.
+			err = fmt.Errorf("it has %d schema migrations this build has not applied yet; start the controller once (it applies them), then run the recovery again", pending)
+		default:
 			err = errors.New("it holds no APEX Load schema")
 		}
 		return nil, fmt.Errorf("the recovery database is not one this build opens: %w", err)

@@ -3,15 +3,16 @@ package storage
 import (
 	"database/sql"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 )
 
-// Drift report for a database at the baseline. A start at the baseline
-// issues no DDL, so revision tracking the baseline installed and something
-// later removed or disabled stays broken; this reports it on every start
-// instead of repairing it. Repair is WP3.3's opt-in repair mode.
+// Revision-tracking checks of a database at the baseline. A start at the
+// baseline issues no DDL, so revision tracking the baseline installed and
+// something later removed or disabled stays broken; these checks find it on
+// every start, alongside the golden-catalog comparison, and
+// verifySchemaAgainstGolden reports both as SchemaStatus.drift
+// (schema_repair.go). Repair mode re-creates what is missing.
 
 // schemaTrackingDrift lists what is wrong with the revision tracking of a
 // database at the baseline; empty when nothing is.
@@ -84,18 +85,6 @@ func (s *SQLiteStore) schemaTrackingDrift() ([]string, error) {
 		}
 	}
 	return drift, nil
-}
-
-// reportSchemaTrackingDrift logs schemaTrackingDrift; it never fails a start.
-func (s *SQLiteStore) reportSchemaTrackingDrift() {
-	drift, err := s.schemaTrackingDrift()
-	if err != nil {
-		slog.Warn("could not check the baseline's revision tracking for drift", "error", err)
-		return
-	}
-	for _, entry := range drift {
-		slog.Warn("schema drift at the baseline (not repaired)", "drift", entry)
-	}
 }
 
 func (s *SQLiteStore) sqliteTrackingDrift() ([]string, error) {

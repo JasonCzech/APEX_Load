@@ -45,6 +45,16 @@ type sqlStore struct {
 	// initDeadline bounds PostgreSQL initialization: waiting for the
 	// initialization lock and retrying DDL that hit lock_timeout.
 	initDeadline time.Time
+	// readOnlyOpen is set when this process may not write the SQLite file:
+	// mode=ro, immutable=1, or a file it may not write. Repair mode then
+	// reports only, and nothing is marked repairable.
+	readOnlyOpen bool
+	// schemaDrift is what the last init() found different from the golden
+	// catalog and the tracking checks, and when (schema_repair.go).
+	schemaDrift atomic.Pointer[schemaDriftRecord]
+	// hypertables are the TimescaleDB hypertables the last drift check
+	// found (nil before it ran), for the online builder.
+	hypertables atomic.Pointer[map[string]bool]
 }
 
 type SQLiteStore = sqlStore
@@ -353,7 +363,9 @@ func openSQLiteStore(path string) (*SQLiteStore, error) {
 		return nil, err
 	}
 	dsn := sqliteDSN(path)
+	readOnlyOpen := preflight.location.readOnly || preflight.exists && preflight.readOnly
 	if preflight.exists && (preflight.immutable || preflight.readOnly && (!preflight.wal || preflight.location.readOnly)) {
+		readOnlyOpen = true
 		// journal_mode(WAL) would have to rewrite a read-only rollback-journal
 		// file (a VACUUM INTO backup kept read-only, say): open it read-only;
 		// a clean WAL file in a read-only directory also immutable=1.
@@ -385,6 +397,7 @@ func openSQLiteStore(path string) (*SQLiteStore, error) {
 		LeaseCapability:  true,
 		DSN:              path,
 	})
+	s.readOnlyOpen = readOnlyOpen
 	if err := s.init(); err != nil {
 		_ = db.Close()
 		return nil, err
