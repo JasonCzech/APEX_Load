@@ -675,6 +675,20 @@ var (
 	// postgresSQLRewrites so the BOOLEAN entries above claim their columns first,
 	// and only on DDL: DML casts such as CAST(value AS INTEGER) are unchanged.
 	postgresDDLIntegerType = regexp.MustCompile(`(?i)\bINTEGER\b`)
+	// postgresDDLRealType widens every DDL REAL to DOUBLE PRECISION (WP3.6).
+	// SQLite REAL is an 8-byte IEEE float; a literal PostgreSQL real is
+	// float4 (about 7 significant digits), so 123456.789 would read back as
+	// 123456.79. Like the INTEGER widening it runs only on DDL code segments:
+	// quoted identifiers, string literals and comments are never touched, and
+	// the word boundary leaves identifiers such as real_time alone (an
+	// underscore is a word character).
+	postgresDDLRealType = regexp.MustCompile(`(?i)\bREAL\b`)
+	// postgresTableDDLStatement recognises the statements the DDL-only
+	// rewrites apply to: CREATE or ALTER TABLE with any whitespace (newlines,
+	// tabs) between the words and an optional GLOBAL/LOCAL and
+	// TEMP/TEMPORARY/UNLOGGED modifier. Word boundaries keep identifiers such
+	// as alter_table_log from counting.
+	postgresTableDDLStatement = regexp.MustCompile(`(?i)\b(?:CREATE|ALTER)\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\b`)
 )
 
 func rewriteSQL(query string, dialect storeDialect) string {
@@ -695,8 +709,7 @@ func rewritePostgresSQL(query string) string {
 	}
 	ddl := false
 	rewriteSQLCodeSegments(rewritten, func(code string) string {
-		upper := strings.ToUpper(code)
-		ddl = ddl || strings.Contains(upper, "CREATE TABLE") || strings.Contains(upper, "ALTER TABLE")
+		ddl = ddl || postgresTableDDLStatement.MatchString(code)
 		return code
 	})
 	rewritten = rewriteSQLCodeSegments(rewritten, func(code string) string {
@@ -708,6 +721,7 @@ func rewritePostgresSQL(query string) string {
 		}
 		if ddl {
 			code = postgresDDLIntegerType.ReplaceAllString(code, "BIGINT")
+			code = postgresDDLRealType.ReplaceAllString(code, "DOUBLE PRECISION")
 		}
 		return code
 	})
