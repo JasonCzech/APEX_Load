@@ -345,7 +345,7 @@ func TestProjectAccessResolversReconcileAllReferencedObjects(t *testing.T) {
 		t.Fatalf("SaveScenario returned error: %v", err)
 	}
 	if err := store.SaveScenario(
-		&storage.Scenario{ID: "resolver-empty-scenario", Name: "Legacy Empty Scenario", Duration: "30s", CreatedAt: now, UpdatedAt: now}, nil,
+		&storage.Scenario{ID: "resolver-empty-scenario", ProjectID: "project-b", Name: "Empty Scenario", Duration: "30s", CreatedAt: now, UpdatedAt: now}, nil,
 	); err != nil {
 		t.Fatalf("SaveScenario(empty) returned error: %v", err)
 	}
@@ -380,8 +380,14 @@ func TestProjectAccessResolversReconcileAllReferencedObjects(t *testing.T) {
 		})
 	}
 	emptyScenarioReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/explain", strings.NewReader(`{"target_type":"scenario","target_id":"resolver-empty-scenario"}`))
-	if _, status, _ := resolveAIAssistanceProjectID(emptyScenarioReq, store); status != http.StatusBadRequest {
-		t.Fatalf("empty scenario resolver status = %d, want %d", status, http.StatusBadRequest)
+	// A scenario with no scripts keeps its stored project (scenarios.project_id,
+	// WP4.2): no declared project_id is needed, and another project's is refused.
+	if projectID, status, message := resolveAIAssistanceProjectID(emptyScenarioReq, store); status != 0 || projectID != "project-b" {
+		t.Fatalf("empty scenario resolver = %q, %d %q; want project-b", projectID, status, message)
+	}
+	crossEmptyReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/explain", strings.NewReader(`{"project_id":"project-a","target_type":"scenario","target_id":"resolver-empty-scenario"}`))
+	if _, status, _ := resolveAIAssistanceProjectID(crossEmptyReq, store); status != http.StatusNotFound {
+		t.Fatalf("empty scenario of another project resolver status = %d, want %d", status, http.StatusNotFound)
 	}
 
 	browserReq := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/browser-to-http/preview", strings.NewReader(`{"project_id":"project-a","source_browser_script":{"project_id":"project-b"}}`))

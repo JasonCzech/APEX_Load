@@ -70,11 +70,24 @@ func prepareScenarioForSave(scenario *Scenario) ([]byte, []byte, []byte, []byte,
 	return assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON, nil
 }
 
-// projectIDForScenarioScriptsTx derives the scenario tenant from its scripts.
-// Scenarios have no project_id column, so every durable writer must preserve
-// this invariant rather than trusting an API-layer cache.
-func projectIDForScenarioScriptsTx(tx *storeTx, scripts []ScenarioScript) (string, error) {
-	projectID := ""
+// ErrScenarioScriptProjectMismatch is a scenario write naming a script of
+// another project: every script of a scenario belongs to the scenario's
+// project (scenarios.project_id, data-model remediation WP4.2).
+var ErrScenarioScriptProjectMismatch = errors.New("scenario script belongs to another project")
+
+// scenarioScriptProjectMismatch is the error for one script whose project is
+// not the scenario's.
+func scenarioScriptProjectMismatch(scriptID, scriptProjectID, scenarioProjectID string) error {
+	return fmt.Errorf("%w: script %q belongs to project %q, not the scenario's project %q",
+		ErrScenarioScriptProjectMismatch, scriptID, scriptProjectID, scenarioProjectID)
+}
+
+// projectIDForScenarioScriptsTx checks, inside the write's transaction, that
+// every script of a scenario write exists, is active and belongs to the
+// scenario's project, and returns that project. The API cache is never
+// trusted for this.
+func projectIDForScenarioScriptsTx(tx *storeTx, projectID string, scripts []ScenarioScript) (string, error) {
+	projectID = normalizeProjectID(strings.TrimSpace(projectID))
 	ordered := append([]ScenarioScript(nil), scripts...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ScriptID < ordered[j].ScriptID })
 	for _, scenarioScript := range ordered {
@@ -92,68 +105,40 @@ func projectIDForScenarioScriptsTx(tx *storeTx, scripts []ScenarioScript) (strin
 			}
 			return "", err
 		}
-		candidate = normalizeProjectID(candidate)
-		if projectID == "" {
-			projectID = candidate
-			continue
-		}
-		if candidate != projectID {
-			return "", errors.New("scenario scripts span multiple projects")
+		if candidate = normalizeProjectID(candidate); candidate != projectID {
+			return "", scenarioScriptProjectMismatch(scriptID, candidate, projectID)
 		}
 	}
-	return normalizeProjectID(projectID), nil
+	return projectID, nil
 }
 
+// storedScenarioProjectIDTx is the stored scenario's project
+// (scenarios.project_id) and whether the scenario exists.
 func storedScenarioProjectIDTx(tx *storeTx, scenarioID string) (string, bool, error) {
-	var exists int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM scenarios WHERE id = ?`, scenarioID).Scan(&exists); err != nil {
-		return "", false, err
-	}
-	if exists == 0 {
-		return "", false, nil
-	}
-	rows, err := tx.Query(`SELECT COALESCE(s.project_id, '')
-		FROM scenario_scripts ss
-		JOIN scripts s ON s.id = ss.script_id
-		WHERE ss.scenario_id = ?`, scenarioID)
-	if err != nil {
-		return "", false, err
-	}
-	defer rows.Close()
-	projectID := ""
-	for rows.Next() {
-		var candidate string
-		if err := rows.Scan(&candidate); err != nil {
-			return "", false, err
+	var projectID string
+	if err := tx.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, scenarioID).Scan(&projectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
 		}
-		candidate = normalizeProjectID(candidate)
-		if projectID == "" {
-			projectID = candidate
-			continue
-		}
-		if projectID != candidate {
-			return "", false, errors.New("stored scenario scripts span multiple projects")
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return "", false, err
 	}
 	return normalizeProjectID(projectID), true, nil
 }
 
-func validateScenarioProjectRewriteTx(tx *storeTx, scenarioID string, scripts []ScenarioScript) error {
-	requestedProjectID, err := projectIDForScenarioScriptsTx(tx, scripts)
-	if err != nil {
-		return err
-	}
-	currentProjectID, exists, err := storedScenarioProjectIDTx(tx, scenarioID)
+// validateScenarioProjectRewriteTx checks a write of scenario (whose
+// ProjectID is already resolved) against the stored row: the project never
+// changes, and every script belongs to it.
+func validateScenarioProjectRewriteTx(tx *storeTx, scenario *Scenario, scripts []ScenarioScript) error {
+	requestedProjectID := normalizeProjectID(strings.TrimSpace(scenario.ProjectID))
+	currentProjectID, exists, err := storedScenarioProjectIDTx(tx, scenario.ID)
 	if err != nil {
 		return err
 	}
 	if exists && currentProjectID != requestedProjectID {
 		return fmt.Errorf("scenario project ownership cannot change from %q to %q", currentProjectID, requestedProjectID)
 	}
-	return nil
+	_, err = projectIDForScenarioScriptsTx(tx, requestedProjectID, scripts)
+	return err
 }
 
 func validateScenarioScriptJSON(scenarioID string, scripts []ScenarioScript) error {
@@ -175,7 +160,7 @@ func validateScenarioScriptJSON(scenarioID string, scripts []ScenarioScript) err
 }
 
 func saveScenarioTx(tx *storeTx, scenario *Scenario, scripts []ScenarioScript, assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON []byte) error {
-	if _, err := lockScenarioMutationProjectTx(tx, scenario.ID, scripts); err != nil {
+	if _, err := lockScenarioMutationProjectTx(tx, scenario, scripts); err != nil {
 		return err
 	}
 	if err := ensureObjectActiveTx(tx, "scenario", scenario.ID); err != nil {
@@ -184,7 +169,7 @@ func saveScenarioTx(tx *storeTx, scenario *Scenario, scripts []ScenarioScript, a
 	if err := validateScenarioScriptJSON(scenario.ID, scripts); err != nil {
 		return err
 	}
-	if err := validateScenarioProjectRewriteTx(tx, scenario.ID, scripts); err != nil {
+	if err := validateScenarioProjectRewriteTx(tx, scenario, scripts); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO scenarios (`+scenarioRowColumns+`)
@@ -250,7 +235,7 @@ func (s *SQLiteStore) CreateScenarioWithDataPoolBindingsIfAbsent(scenario *Scena
 		return false, err
 	}
 	defer tx.Rollback()
-	if _, err := lockScenarioCreateProjectTx(tx, scenario.ID, scripts); err != nil {
+	if _, err := lockScenarioCreateProjectTx(tx, scenario, scripts); err != nil {
 		return false, err
 	}
 	applied, err := createScenarioWithBindingsTx(tx, scenario, scripts, bindings, assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON)
@@ -264,7 +249,14 @@ func createScenarioWithBindingsTx(tx *storeTx, scenario *Scenario, scripts []Sce
 	if err := validateScenarioScriptJSON(scenario.ID, scripts); err != nil {
 		return false, err
 	}
-	if _, err := projectIDForScenarioScriptsTx(tx, scripts); err != nil {
+	if strings.TrimSpace(scenario.ProjectID) == "" {
+		projectID, err := scenarioRequestedProjectIDTx(tx, scenario, scripts, false)
+		if err != nil {
+			return false, err
+		}
+		scenario.ProjectID = projectID
+	}
+	if _, err := projectIDForScenarioScriptsTx(tx, scenario.ProjectID, scripts); err != nil {
 		return false, err
 	}
 	result, err := tx.Exec(`INSERT INTO scenarios (`+scenarioRowColumns+`)
@@ -310,7 +302,7 @@ func (s *SQLiteStore) updateScenarioWithDataPoolBindings(scenario *Scenario, scr
 		return false, "", err
 	}
 	defer tx.Rollback()
-	if _, err := lockScenarioMutationProjectTx(tx, scenario.ID, scripts); err != nil {
+	if _, err := lockScenarioMutationProjectTx(tx, scenario, scripts); err != nil {
 		return false, "", err
 	}
 	if err := guardScenarioWriterTx(tx, scenario.ID, guard); err != nil {
@@ -319,7 +311,7 @@ func (s *SQLiteStore) updateScenarioWithDataPoolBindings(scenario *Scenario, scr
 	if err := validateScenarioScriptJSON(scenario.ID, scripts); err != nil {
 		return false, "", err
 	}
-	if err := validateScenarioProjectRewriteTx(tx, scenario.ID, scripts); err != nil {
+	if err := validateScenarioProjectRewriteTx(tx, scenario, scripts); err != nil {
 		return false, "", err
 	}
 	if err := ensureObjectActiveTx(tx, "scenario", scenario.ID); err != nil {

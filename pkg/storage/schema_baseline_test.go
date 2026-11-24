@@ -154,6 +154,68 @@ func withoutPostgresDoublePrecision(t *testing.T, key, definition string, column
 	return definition
 }
 
+// intendedAddedColumns are the columns the baseline adds to a reference
+// table on purpose, each with its foreign key to a parent's id and its index
+// leading on it (data-model remediation phase 4: scenarios.project_id,
+// WP4.2). withoutIntendedObjectChange takes the column, foreign key and
+// index out of the table's "catalog:" and "table:" objects, and
+// baselineAddedObjects lists the index (and on PostgreSQL the constraint and
+// relation) objects they create.
+var intendedAddedColumns = []struct{ table, column, parent, index string }{
+	{table: "scenarios", column: "project_id", parent: "projects", index: "idx_scenarios_project_id_updated_at"},
+}
+
+// baselineAddedObjects are the objects the baseline creates that a fresh
+// install of the reference commit did not, from intendedAddedColumns.
+func baselineAddedObjects(dialect storeDialect) map[string]bool {
+	added := map[string]bool{}
+	for _, change := range intendedAddedColumns {
+		added["index:"+change.index] = true
+		if dialect == storeDialectPostgres {
+			added["relation:"+change.index] = true
+			added["constraint:"+change.table+".apexload_fk_"+change.table+"_"+change.column] = true
+		}
+	}
+	return added
+}
+
+// withoutIntendedAddedColumn takes an intendedAddedColumns entry's column,
+// foreign key and index out of its table's object, after checking each is
+// there once, the column is NOT NULL and (on PostgreSQL) the foreign key has
+// its apexload_fk_<table>_<column> name.
+func withoutIntendedAddedColumn(t *testing.T, dialect storeDialect, key, definition, table, column, parent, index string) string {
+	t.Helper()
+	name := regexp.QuoteMeta(column)
+	strip := func(what string, pattern *regexp.Regexp, check func(match string) bool) {
+		matches := pattern.FindAllString(definition, -1)
+		if len(matches) != 1 {
+			t.Errorf("%s: the added %s appears %d times, want once", key, what, len(matches))
+		} else if check != nil && !check(matches[0]) {
+			t.Errorf("%s: the added %s is not as intended: %s", key, what, matches[0])
+		}
+		definition = pattern.ReplaceAllString(definition, "")
+	}
+	if strings.HasPrefix(key, "table:") {
+		strip("column "+column, regexp.MustCompile(`(?m)^[ \t]*`+name+`[ |][^\n]*\n`), func(line string) bool {
+			if dialect == storeDialectPostgres {
+				return strings.HasPrefix(strings.TrimSpace(line), column+"|text|text|NO|")
+			}
+			return strings.Contains(line, "NOT NULL") && strings.Contains(line, "REFERENCES "+parent+"(id)")
+		})
+		return definition
+	}
+	strip("column "+column, regexp.MustCompile(`\{"Name":"`+name+`","Type":[^}]*\},?`), func(match string) bool {
+		return strings.Contains(match, `"Nullable":false`)
+	})
+	strip("foreign key "+column, regexp.MustCompile(`,?\{"Name":"[^"]*","Columns":\["`+name+`"\],"ParentTable":"`+regexp.QuoteMeta(parent)+`"[^}]*\}`), func(match string) bool {
+		return dialect != storeDialectPostgres || strings.Contains(match, `"Name":"apexload_fk_`+table+`_`+column+`"`)
+	})
+	definition = strings.ReplaceAll(definition, `"ForeignKeys":[]`, `"ForeignKeys":null`)
+	definition = strings.ReplaceAll(definition, `"ForeignKeys":[,`, `"ForeignKeys":[`)
+	strip("index "+index, regexp.MustCompile(`\{"Name":"`+regexp.QuoteMeta(index)+`"[^}]*\},?`), nil)
+	return definition
+}
+
 // withoutIntendedObjectChange undoes a change the baseline makes to an object
 // on purpose, after checking it is there: each PostgreSQL trigger function
 // keeps the schema's search_path (SET search_path FROM CURRENT), so a write
@@ -170,6 +232,13 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 		definition = intendedTestsColumnJSON.ReplaceAllString(definition, "")
 		definition = intendedTestsColumnLine.ReplaceAllString(definition, "")
 		return definition
+	}
+	// An added column is taken out first; the table's other intended changes
+	// below still apply to what is left.
+	for _, change := range intendedAddedColumns {
+		if key == "catalog:"+change.table || key == "table:"+change.table {
+			definition = withoutIntendedAddedColumn(t, dialect, key, definition, change.table, change.column, change.parent, change.index)
+		}
 	}
 	if dialect == storeDialectPostgres {
 		if changes, ok := intendedPostgresIndexChanges[key]; ok {
@@ -222,8 +291,14 @@ func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
 			differences = append(differences, "changed: "+key+"\n    now: "+strings.ReplaceAll(got, "\n", "\n         "))
 		}
 	}
+	added := baselineAddedObjects(dialect)
+	for key := range added {
+		if _, ok := objects[key]; !ok {
+			differences = append(differences, "added object missing: "+key)
+		}
+	}
 	for key := range objects {
-		if _, ok := reference.Objects[key]; !ok {
+		if _, ok := reference.Objects[key]; !ok && !added[key] {
 			differences = append(differences, "unexpected: "+key)
 		}
 	}

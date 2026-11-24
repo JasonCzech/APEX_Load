@@ -598,10 +598,17 @@ func remoteRunCreateProjectFromStore(req CreateTestRequest, store storage.Store)
 		return nil
 	}
 	if strings.TrimSpace(req.ScenarioID) != "" {
-		_, scripts, err := getPublishedImportScenario(store, strings.TrimSpace(req.ScenarioID))
+		scenario, scripts, err := getPublishedImportScenario(store, strings.TrimSpace(req.ScenarioID))
 		if err != nil {
 			return "", fmt.Errorf("local scenario not found")
 		}
+		// The scenario's stored project (WP4.2), which a scenario with no
+		// scripts keeps; its scripts are checked against it below.
+		projectID, status, message := storedScenarioProjectID(scenario, scripts, store)
+		if status != 0 {
+			return "", fmt.Errorf("local scenario: %s", message)
+		}
+		add(projectID)
 		for _, script := range scripts {
 			if err := addScript(script.ScriptID); err != nil {
 				return "", err

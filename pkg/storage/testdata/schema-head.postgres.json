@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "3715a74b31e832c133e84b249f2de7f99198f287eb54170d4e662a540c5a33c9",
+  "fingerprint": "abe01f8045711a1ebc0c8eb1460358e43b85df5963a2881cfecb3874b2ddd7da",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3468,6 +3468,7 @@
         {"name":"joint_evidence_json","type":"text"},
         {"name":"materialization_key","type":"text"},
         {"name":"name","type":"text","not_null":true},
+        {"name":"project_id","type":"text","not_null":true},
         {"name":"ref_key","type":"text"},
         {"name":"resource_baseline_enabled","type":"boolean","default":"false"},
         {"name":"runtime_settings_json","type":"text"},
@@ -3481,7 +3482,11 @@
         {"name":"updated_at","type":"timestamp with time zone","not_null":true},
         {"name":"workload_shape_id","type":"text"}
       ],
+      "foreign_keys": [
+        {"name":"apexload_fk_scenarios_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"NO ACTION"}
+      ],
       "indexes": [
+        {"name":"idx_scenarios_project_id_updated_at","columns":["project_id","updated_at"],"descending":[false,true],"origin":"index","definition":"USING btree (project_id, updated_at DESC)"},
         {"name":"idx_scenarios_ref_key","columns":["ref_key"],"unique":true,"predicate":"((ref_key IS NOT NULL) AND (ref_key <> ''::text))","origin":"index","definition":"USING btree (ref_key) WHERE ((ref_key IS NOT NULL) AND (ref_key <> ''::text))"},
         {"name":"scenarios_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ],

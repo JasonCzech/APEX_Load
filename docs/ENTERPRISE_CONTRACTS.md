@@ -404,7 +404,7 @@ APEX Load uses a repository hierarchy for discovery and delegated creation: `Dom
 | Application | Project compatibility alias | Legacy grouping for application-scoped release clients | Project | Retained while releases/results reference it |
 | Release | Project, with application compatibility alias | Governance context for scenario runs | Project | Archived before deletion when history exists |
 | Script | Project/folder | Reusable DSL asset | Project | Retained while referenced by scenarios/results |
-| Scenario | Derived from scripts/project | Reusable execution definition | Project | Retained with schedule and result references |
+| Scenario | Project (stored `project_id`; every script it groups belongs to the same project) | Reusable execution definition | Project | Deleted with its project; otherwise retained with schedule and result references |
 | Scenario schedule | Scenario/project | Recurring run intent | Project | Deleted or disabled explicitly |
 | Shared data pool | Project | Reusable parameter data | Project | Can be archived to prevent new use |
 | Test run | Project/release/scenario | Execution instance | Project | Retained with archive/report policy |

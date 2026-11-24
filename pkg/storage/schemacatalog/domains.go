@@ -46,7 +46,7 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "Scenarios & test data",
-		Summary: "A scenario has no project column of its own: its project is the project of the scripts in its ordered scenario_scripts groups. Shared data pools and project live tables are bound to a scenario through scenario_data_pool_bindings.",
+		Summary: "A scenario belongs to the project in its project_id, and every script in its ordered scenario_scripts groups belongs to that project too; a scenario with no scripts keeps its project. Shared data pools and project live tables are bound to a scenario through scenario_data_pool_bindings.",
 		Tables: []string{"scenarios", "scenario_scripts", "scenario_drafts", "scenario_comparison_policies", "scenario_data_pool_bindings",
 			"monitor_bindings", "shared_data_pools", "shared_data_pool_rows", "project_live_tables",
 			"project_live_table_instances", "project_live_table_attachments", "project_live_table_journal",

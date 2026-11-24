@@ -136,7 +136,7 @@ func TestPostgresFloatColumnsRoundTripEightBytePrecision(t *testing.T) {
 
 	// Every float column, including the lag columns and the scenario
 	// script SLA, on a raw write and read.
-	if _, err := store.db.Exec(`INSERT INTO scenarios (id, name, duration, created_at, updated_at) VALUES ('wp36-scenario', 'WP3.6', '1m', ?, ?)`, timestamp, timestamp); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES ('wp36-scenario', 'unassigned', 'WP3.6', '1m', ?, ?)`, timestamp, timestamp); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`INSERT INTO scripts (id, name) VALUES ('wp36-script', 'WP3.6')`); err != nil {

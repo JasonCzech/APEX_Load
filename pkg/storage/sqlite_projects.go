@@ -1654,41 +1654,11 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		return err
 	}
 
-	// Scenario ownership is derived from its scripts. Select only scenarios
-	// whose scripts all belong to this project, avoiding deletion of malformed
-	// cross-project scenarios while still removing the normal project-owned case.
-	scenarioSubquery := `SELECT DISTINCT ss.scenario_id
-		FROM scenario_scripts ss
-		JOIN scripts sc ON sc.id = ss.script_id
-		WHERE sc.project_id = ?
-		AND NOT EXISTS (
-			SELECT 1 FROM scenario_scripts other_ss
-			JOIN scripts other_sc ON other_sc.id = other_ss.script_id
-			WHERE other_ss.scenario_id = ss.scenario_id AND other_sc.project_id <> ?
-		)`
-	ownedScenarioRows, err := tx.Query(scenarioSubquery, id, id)
-	if err != nil {
-		return err
-	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer ownedScenarioRows.Close()
-	ownedScenarioIDs := []string{}
-	for ownedScenarioRows.Next() {
-		var scenarioID string
-		if err := ownedScenarioRows.Scan(&scenarioID); err != nil {
-			ownedScenarioRows.Close()
-			return err
-		}
-		ownedScenarioIDs = append(ownedScenarioIDs, scenarioID)
-	}
-	if err := ownedScenarioRows.Err(); err != nil {
-		ownedScenarioRows.Close()
-		return err
-	}
-	ownedScenarioRows.Close()
+	// The project's scenarios are the rows whose project_id is this project
+	// (WP4.2), scripts or none. Every script of a scenario is in the
+	// scenario's project, so these are also every scenario naming one of
+	// the project's scripts.
+	scenarioSubquery := `SELECT id FROM scenarios WHERE project_id = ?`
 
 	type projectDelete struct {
 		query string
@@ -1731,15 +1701,24 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM archive_finalization_jobs WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM archive_refresh_jobs WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`UPDATE scenario_schedules SET last_run_test_id = NULL WHERE last_run_test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM scenario_schedule_occurrences WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?) OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id, id, id}},
+		{`DELETE FROM scenario_schedule_occurrences WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?) OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id, id}},
 		{`INSERT INTO deleted_test_identities (test_id, project_id, deleted_at) SELECT id, COALESCE(project_id, ''), ? FROM tests WHERE project_id = ? ON CONFLICT(test_id) DO UPDATE SET project_id = excluded.project_id, deleted_at = excluded.deleted_at`, []any{time.Now().UTC(), id}},
 		{`DELETE FROM tests WHERE project_id = ?`, []any{id}},
 
 		// Recurring scenario governance and the scenario itself.
-		{`DELETE FROM scenario_schedule_approvals WHERE project_id = ? OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id, id}},
-		{`DELETE FROM scenario_schedules WHERE project_id = ? OR scenario_id IN (` + scenarioSubquery + `)`, []any{id, id, id}},
-		{`DELETE FROM scenario_data_pool_bindings WHERE scenario_id IN (` + scenarioSubquery + `) OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id, id}},
-		{`DELETE FROM scenario_scripts WHERE scenario_id IN (` + scenarioSubquery + `)`, []any{id, id}},
+		{`DELETE FROM scenario_schedule_approvals WHERE project_id = ? OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id}},
+		{`DELETE FROM scenario_schedules WHERE project_id = ? OR scenario_id IN (` + scenarioSubquery + `)`, []any{id, id}},
+		{`DELETE FROM scenario_data_pool_bindings WHERE scenario_id IN (` + scenarioSubquery + `) OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id}},
+		// The scenarios are locked here, where the scenario_scripts trigger
+		// locks them (scenario_use_locks.go, step 5), so a scenario with no
+		// scripts is locked in the same order as one with scripts.
+		{lockProjectScenariosSQL(tx.dialect), []any{id}},
+		{`DELETE FROM scenario_scripts WHERE scenario_id IN (` + scenarioSubquery + `)`, []any{id}},
+		// Group rows of another project's scenario naming one of this
+		// project's scripts break the scenario-script project invariant and
+		// cannot be written now; were one there, it would block the script
+		// delete below on its foreign key, so it goes too.
+		{`DELETE FROM scenario_scripts WHERE script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id}},
 
 		// Shared data and authoring assets.
 		{`DELETE FROM shared_data_pool_rows WHERE pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id}},
@@ -1803,6 +1782,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM scripts WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM folders WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM user_role_bindings WHERE scope_type = 'project' AND scope_id = ?`, []any{id}},
+		// The scenarios go after everything that names them and before the
+		// project row their project_id references.
+		{`DELETE FROM scenarios WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM projects WHERE id = ?`, []any{id}},
 	}
 	for _, deletion := range deletes {
@@ -1810,12 +1792,17 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 			return err
 		}
 	}
-	for _, scenarioID := range ownedScenarioIDs {
-		if _, err := tx.Exec(`DELETE FROM scenarios WHERE id = ?`, scenarioID); err != nil {
-			return err
-		}
-	}
 	return nil
+}
+
+// lockProjectScenariosSQL locks a project's scenarios for its delete:
+// FOR UPDATE in id order on PostgreSQL, the order the scenario revision
+// triggers lock them in. SQLite serializes writers and needs no row lock.
+func lockProjectScenariosSQL(dialect storeDialect) string {
+	if dialect == storeDialectPostgres {
+		return `SELECT id FROM scenarios WHERE project_id = ? ORDER BY id FOR UPDATE`
+	}
+	return `SELECT id FROM scenarios WHERE project_id = ?`
 }
 
 func deleteProjectServiceAccountGrants(tx *storeTx, projectID string) error {

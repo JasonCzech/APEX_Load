@@ -607,9 +607,21 @@ func resolveScenarioProjectID(r *http.Request, store storage.Store) (string, int
 	if store == nil {
 		return "", http.StatusServiceUnavailable, "scenario storage is not configured"
 	}
-	_, scripts, err := getPublishedImportScenario(store, r.PathValue("id"))
+	scenario, scripts, err := getPublishedImportScenario(store, r.PathValue("id"))
 	if err != nil {
 		return "", http.StatusNotFound, "scenario not found"
+	}
+	return storedScenarioProjectID(scenario, scripts, store)
+}
+
+// storedScenarioProjectID is a stored scenario's project: its
+// scenarios.project_id column (data-model remediation WP4.2), so a scenario
+// with no scripts keeps its project. Only a store that does not keep the
+// column (an in-memory test double) returns a scenario without one; its
+// scripts' project stands in then.
+func storedScenarioProjectID(scenario *storage.Scenario, scripts []storage.ScenarioScript, store storage.Store) (string, int, string) {
+	if scenario != nil && strings.TrimSpace(scenario.ProjectID) != "" {
+		return normalizeProjectID(scenario.ProjectID), 0, ""
 	}
 	return resolveProjectIDFromScenarioScripts(scripts, store)
 }
@@ -1715,19 +1727,21 @@ func resolveAIAssistanceProjectID(r *http.Request, store storage.Store) (string,
 		}
 	case "scenario":
 		if targetID != "" {
-			_, scripts, err := getPublishedImportScenario(store, targetID)
+			scenario, scripts, err := getPublishedImportScenario(store, targetID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", http.StatusNotFound, "scenario not found"
 			}
 			if err != nil {
 				return "", http.StatusInternalServerError, "failed to load scenario"
 			}
-			// Scenario ownership is normally derived from its stored script
-			// references. A legacy/corrupt zero-group scenario has no persisted
-			// project field, so require a declared scope for RBAC and let the
-			// handler reconcile it against the in-memory StoredScenario owner.
-			if len(scripts) == 0 && strings.TrimSpace(req.ProjectID) == "" {
-				return "", http.StatusBadRequest, "project_id is required for a scenario without stored script references"
+			// The scenario's stored project (scenarios.project_id, WP4.2),
+			// which a scenario with no scripts keeps; its scripts must agree.
+			scenarioProjectID, status, message := storedScenarioProjectID(scenario, scripts, store)
+			if status != 0 {
+				return "", status, message
+			}
+			if !merge(scenarioProjectID) {
+				return "", http.StatusNotFound, "scenario not found"
 			}
 			for _, script := range scripts {
 				if status, msg := mergeScript(script.ScriptID); status != 0 {

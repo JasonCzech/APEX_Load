@@ -556,20 +556,9 @@ func validateScenarioProjectPlacement(executor testSaveExecutor, scenarioID, pro
 		`UPDATE scenarios SET updated_at = updated_at WHERE id = ?`, scenarioID, owner, "scenario"); err != nil {
 		return err
 	}
-	var scriptCount, projectCount int
 	var scenarioProjectID string
-	if err := executor.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT COALESCE(NULLIF(s.project_id, ''), ?)), COALESCE(MIN(COALESCE(NULLIF(s.project_id, ''), ?)), ?)
-		FROM scenario_scripts ss
-		JOIN scripts s ON s.id = ss.script_id
-		WHERE ss.scenario_id = ?`, DefaultProjectID, DefaultProjectID, DefaultProjectID, scenarioID).
-		Scan(&scriptCount, &projectCount, &scenarioProjectID); err != nil {
+	if err := executor.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, scenarioID).Scan(&scenarioProjectID); err != nil {
 		return err
-	}
-	if projectCount > 1 {
-		return fmt.Errorf("%s scenario %q spans multiple projects", owner, scenarioID)
-	}
-	if scriptCount == 0 {
-		scenarioProjectID = DefaultProjectID
 	}
 	if normalizeProjectID(scenarioProjectID) != projectID {
 		return fmt.Errorf("%s scenario %q belongs to project %q, not %q", owner, scenarioID, normalizeProjectID(scenarioProjectID), projectID)
