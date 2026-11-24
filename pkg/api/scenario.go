@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -919,15 +918,9 @@ func scenarioRuntimeCommitFingerprint(scenario *storage.Scenario, scripts []stor
 	if scenario == nil {
 		return ""
 	}
-	// PostgreSQL keeps a group's SLA in a 4-byte REAL, so recovery reads back
-	// the nearest float32; both sides hash that value.
-	canonicalScripts := slices.Clone(scripts)
-	for i := range canonicalScripts {
-		if sla := canonicalScripts[i].TransactionResponseTimeSLAMs; sla != nil {
-			stored := float64(float32(*sla))
-			canonicalScripts[i].TransactionResponseTimeSLAMs = &stored
-		}
-	}
+	// Both dialects store a group's SLA as an 8-byte float (PostgreSQL
+	// DOUBLE PRECISION since WP3.6), so recovery reads back the exact value
+	// and the scripts hash as they are.
 	return hashCanonical(canonicalJSONValue(struct {
 		ID               string
 		RefKey           string
@@ -965,7 +958,7 @@ func scenarioRuntimeCommitFingerprint(scenario *storage.Scenario, scripts []stor
 		JointEvidence:    scenario.JointEvidence,
 		TelemetryPolicy:  scenario.TelemetryAcceptancePolicyID,
 		TelemetryBudget:  scenario.TelemetryBudgetPolicyID,
-		Scripts:          canonicalScripts,
+		Scripts:          scripts,
 	}))
 }
 

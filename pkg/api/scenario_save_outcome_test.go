@@ -129,8 +129,9 @@ func TestScenarioRuntimeCommitFingerprintSurvivesStorage(t *testing.T) {
 }
 
 // exerciseScenarioRuntimeCommitFingerprint creates a scenario with typed
-// settings and a group SLA no 4-byte float holds exactly, then recomputes
-// the fingerprint from what the store returns.
+// settings and a group SLA no 4-byte float holds exactly (both dialects keep
+// it as an 8-byte float), then recomputes the fingerprint from what the store
+// returns.
 func exerciseScenarioRuntimeCommitFingerprint(t *testing.T, server *Server, store *storage.SQLiteStore, scriptID string) {
 	t.Helper()
 	recorder := &fingerprintAtCommitStore{SQLiteStore: store}
@@ -154,6 +155,22 @@ func exerciseScenarioRuntimeCommitFingerprint(t *testing.T, server *Server, stor
 	}
 	if recorder.committed == "" || scenarioRuntimeCommitFingerprint(stored, scripts) != recorder.committed {
 		t.Fatalf("recovered fingerprint %s, committed %s (stored SLA %v)", scenarioRuntimeCommitFingerprint(stored, scripts), recorder.committed, *scripts[0].TransactionResponseTimeSLAMs)
+	}
+}
+
+// TestScenarioRuntimeCommitFingerprintKeepsFullSLAPrecision: the SLA is
+// stored as an 8-byte float on both dialects (WP3.6), so two SLAs that differ
+// only below float32 precision are different content and hash differently.
+func TestScenarioRuntimeCommitFingerprintKeepsFullSLAPrecision(t *testing.T) {
+	a, b := 250.00001, 250.00002
+	if float32(a) != float32(b) {
+		t.Fatalf("%v and %v must share a float32 for this test to mean anything", a, b)
+	}
+	scenario := &storage.Scenario{ID: "s", Name: "n", Duration: "1m"}
+	fa := scenarioRuntimeCommitFingerprint(scenario, []storage.ScenarioScript{{ScriptID: "x", TransactionResponseTimeSLAMs: &a}})
+	fb := scenarioRuntimeCommitFingerprint(scenario, []storage.ScenarioScript{{ScriptID: "x", TransactionResponseTimeSLAMs: &b}})
+	if fa == fb {
+		t.Fatalf("distinct SLAs %v and %v share fingerprint %s", a, b, fa)
 	}
 }
 

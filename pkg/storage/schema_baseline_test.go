@@ -68,6 +68,56 @@ var (
 	intendedTestsColumnLine = regexp.MustCompile(`(?m)^[^\n]*scenario_auto_assigned[^\n]*\n`)
 )
 
+// intendedPostgresFloatColumns names, per table, the float columns the
+// baseline creates as DOUBLE PRECISION on PostgreSQL where the reference
+// commit created real (WP3.6: the rewriter now widens DDL REAL, so the
+// PostgreSQL columns hold the 8-byte floats SQLite REAL does). Each named
+// column is respelled as the reference's real in the table's "catalog:"
+// object (LoadSchemaCatalog's JSON) and "table:" object (information_schema
+// column rows: data type, udt name, nullability, defaults, numeric
+// precision). Keying on names, not counts, means a double precision column
+// anywhere else, or a named column of another type, still fails.
+var intendedPostgresFloatColumns = map[string][]string{
+	"scenario_scripts": {"transaction_response_time_sla_ms"},
+	"test_interval_summaries": {
+		"avg_response_ms", "controller_fanout_lag_ms", "error_pct", "generator_processing_lag_ms",
+		"p50_ms", "p90_ms", "p95_ms", "p99_ms", "sample_age_ms", "tps", "transport_lag_ms",
+	},
+}
+
+// intendedPostgresFloatTable returns the table of a catalog: or table:
+// object key, when intendedPostgresFloatColumns names it.
+func intendedPostgresFloatTable(key string) (string, bool) {
+	for _, prefix := range []string{"catalog:", "table:"} {
+		if table, ok := strings.CutPrefix(key, prefix); ok {
+			_, named := intendedPostgresFloatColumns[table]
+			return table, named
+		}
+	}
+	return "", false
+}
+
+// withoutPostgresDoublePrecision spells each named column of the object as
+// the reference's real column, after checking it appears exactly once as
+// double precision.
+func withoutPostgresDoublePrecision(t *testing.T, key, definition string, columns []string) string {
+	t.Helper()
+	for _, column := range columns {
+		name := regexp.QuoteMeta(column)
+		pattern := regexp.MustCompile(`"Name":"` + name + `","Type":"double precision"`)
+		replacement := `"Name":"` + column + `","Type":"real"`
+		if strings.HasPrefix(key, "table:") {
+			pattern = regexp.MustCompile(`(?m)^` + name + `\|double precision\|float8\|(YES|NO)\|([^|\n]*)\|([^|\n]*)\|53\|`)
+			replacement = column + "|real|float4|${1}|${2}|${3}|24|"
+		}
+		if got := len(pattern.FindAllString(definition, -1)); got != 1 {
+			t.Errorf("%s: column %s appears %d times as double precision, want once", key, column, got)
+		}
+		definition = pattern.ReplaceAllString(definition, replacement)
+	}
+	return definition
+}
+
 // withoutIntendedObjectChange undoes a change the baseline makes to an object
 // on purpose, after checking it is there: each PostgreSQL trigger function
 // keeps the schema's search_path (SET search_path FROM CURRENT), so a write
@@ -84,6 +134,11 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 		definition = intendedTestsColumnJSON.ReplaceAllString(definition, "")
 		definition = intendedTestsColumnLine.ReplaceAllString(definition, "")
 		return definition
+	}
+	if dialect == storeDialectPostgres {
+		if table, ok := intendedPostgresFloatTable(key); ok {
+			return withoutPostgresDoublePrecision(t, key, definition, intendedPostgresFloatColumns[table])
+		}
 	}
 	if dialect != storeDialectPostgres || !strings.HasPrefix(key, "function:") {
 		return definition
