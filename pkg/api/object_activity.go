@@ -606,7 +606,7 @@ func (s *Server) handleProjectActivity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	f := storage.ObjectActivityFilter{ProjectID: r.PathValue("id"), ResourceType: kind, ResourceTypes: allowed, ResourceID: q.Get("resource_id"), ActorSubject: q.Get("actor_subject"), Action: q.Get("action"), Search: q.Get("q"), Limit: limit + 1, Offset: offset}
+	f := storage.ObjectActivityFilter{ProjectID: r.PathValue("id"), ResourceType: kind, ResourceTypes: allowed, ResourceID: q.Get("resource_id"), ActorSubject: q.Get("actor_subject"), Action: q.Get("action"), Search: q.Get("q"), Limit: limit + 1, Offset: offset, AfterID: strings.TrimSpace(q.Get("after"))}
 	for _, v := range []struct {
 		key string
 		dst **time.Time

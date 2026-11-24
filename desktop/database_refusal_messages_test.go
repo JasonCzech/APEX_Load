@@ -26,7 +26,7 @@ func TestRefusalMessageNeverMentionsAnAbsentStartFresh(t *testing.T) {
 		storage.SchemaRefusalPreBaseline, storage.SchemaRefusalIncompleteBaseline, storage.SchemaRefusalForeignObjects,
 		storage.SchemaRefusalFingerprintMismatch, storage.SchemaRefusalNewerBuild, storage.SchemaRefusalCannotInspect,
 		storage.SchemaRefusalTriggerFunctionsChanged, storage.SchemaRefusalForeignLedger, storage.SchemaRefusalTablesWithoutLedger,
-		storage.SchemaRefusalCorrupt,
+		storage.SchemaRefusalCorrupt, storage.SchemaRefusalPendingMigrationsReadOnly,
 	}
 	for _, cause := range causes {
 		for name, path := range map[string]string{"private": database, "outside app data": "", "symlink": link} {
@@ -48,6 +48,9 @@ func TestRefusalMessageNeverMentionsAnAbsentStartFresh(t *testing.T) {
 		storage.SchemaRefusalCorrupt:            "damaged",
 		storage.SchemaRefusalMissingSchema:      "postgresql schema",
 		storage.SchemaRefusalSchemaNotUsable:    "postgresql schema",
+		// Pending migrations on a read-only database: no Start fresh, and
+		// what to make writable.
+		storage.SchemaRefusalPendingMigrationsReadOnly: "read-only",
 	} {
 		if msg := desktopRefusalMessage(&storage.SchemaRefusalError{Cause: cause}); !strings.Contains(strings.ToLower(msg), want) {
 			t.Errorf("%s message does not mention %q: %q", cause, want, msg)
@@ -57,6 +60,48 @@ func TestRefusalMessageNeverMentionsAnAbsentStartFresh(t *testing.T) {
 	lifecycle.recordStartupRefusal(&storage.SchemaRefusalError{Cause: storage.SchemaRefusalPreBaseline}, link)
 	if msg := lifecycle.GetStartupRefusal().Message; !strings.Contains(msg, "link") {
 		t.Errorf("a symlinked database's message does not say why Start fresh is not offered: %q", msg)
+	}
+}
+
+// TestMissingTrackingFunctionMessageNamesRepairMode: a schema whose
+// revision-tracking function is missing (nothing renamed) gets the repair
+// mode remedy, not the rename statements.
+func TestMissingTrackingFunctionMessageNamesRepairMode(t *testing.T) {
+	refusal := &storage.SchemaRefusalError{Cause: storage.SchemaRefusalTriggerFunctionsChanged, Backend: "postgres",
+		Reason: storage.SchemaRefusalReasonFunctionsMissing,
+		Detail: "1 of its revision-tracking trigger functions are missing: apexload_mint_script_content_revision",
+		Remedy: "Start once with APEXLOAD_SCHEMA_REPAIR=1 ..."}
+	msg := desktopRefusalMessage(refusal)
+	if !strings.Contains(msg, "APEXLOAD_SCHEMA_REPAIR") || !strings.Contains(msg, "missing") || strings.Contains(msg, "renamed") {
+		t.Fatalf("message for a missing tracking function = %q", msg)
+	}
+}
+
+// TestRepairFailureRefusalIsNotARename: the refusal given when repair mode
+// could not re-create a missing function gets the repair remedy, not the
+// rename text; the screen branches on the typed reason.
+func TestRepairFailureRefusalIsNotARename(t *testing.T) {
+	refusal := &storage.SchemaRefusalError{Cause: storage.SchemaRefusalTriggerFunctionsChanged, Backend: "postgres",
+		Reason: storage.SchemaRefusalReasonFunctionsMissing,
+		Detail: "1 of its revision-tracking trigger functions were missing (apexload_bump_script_placement_revision), and repair mode could not re-create them and all their triggers (apexload_bump_script_placement_revision: permission denied for schema app)",
+		Remedy: "Start once with APEXLOAD_SCHEMA_REPAIR=1 and a login that may create functions in the schema and owns its tables (the schema owner), which re-creates the functions and their triggers; or restore the schema from a backup."}
+	msg := desktopRefusalMessage(refusal)
+	if strings.Contains(msg, "renamed") || !strings.Contains(msg, "APEXLOAD_SCHEMA_REPAIR") {
+		t.Fatalf("message = %q", msg)
+	}
+	renamed := desktopRefusalMessage(&storage.SchemaRefusalError{Cause: storage.SchemaRefusalTriggerFunctionsChanged, Backend: "postgres"})
+	if !strings.Contains(renamed, "renamed") {
+		t.Fatalf("a changed function's message = %q", renamed)
+	}
+}
+
+// TestPostgresPendingMigrationsReadOnlyMessageSpeaksOfTheSchema: on a
+// PostgreSQL store the read-only refusal speaks of the schema and the login,
+// never of a local database.
+func TestPostgresPendingMigrationsReadOnlyMessageSpeaksOfTheSchema(t *testing.T) {
+	msg := desktopRefusalMessage(&storage.SchemaRefusalError{Cause: storage.SchemaRefusalPendingMigrationsReadOnly, Backend: "postgres"})
+	if strings.Contains(strings.ToLower(msg), "local database") || !strings.Contains(msg, "PostgreSQL schema") || !strings.Contains(msg, "login") {
+		t.Fatalf("PostgreSQL pending_migrations_read_only message = %q", msg)
 	}
 }
 

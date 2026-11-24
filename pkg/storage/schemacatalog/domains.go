@@ -46,7 +46,7 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "Scenarios & test data",
-		Summary: "A scenario has no project column of its own: its project is the project of the scripts in its ordered scenario_scripts groups. Shared data pools and project live tables are bound to a scenario through scenario_data_pool_bindings.",
+		Summary: "A scenario belongs to the project in its project_id, and every script in its ordered scenario_scripts groups belongs to that project too; a scenario with no scripts keeps its project. Shared data pools and project live tables are bound to a scenario through scenario_data_pool_bindings.",
 		Tables: []string{"scenarios", "scenario_scripts", "scenario_drafts", "scenario_comparison_policies", "scenario_data_pool_bindings",
 			"monitor_bindings", "shared_data_pools", "shared_data_pool_rows", "project_live_tables",
 			"project_live_table_instances", "project_live_table_attachments", "project_live_table_journal",
@@ -98,7 +98,7 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "APM & observability connections",
-		Summary: "Per-project connections to Dynatrace, Elastic and Prometheus, and the Grafana and native dashboards a project has imported or defined. AppDynamics monitoring is retired; the appdynamics_* tables preserve historical retained records only. Inspections and operations are durable records of the calls made through a connection.",
+		Summary: "Per-project connections to Dynatrace, Elastic and Prometheus, and the Grafana and native dashboards a project has imported or defined. AppDynamics monitoring is retired: appdynamics_connections preserves historical records only, while the other appdynamics_* tables hold current data of other integrations (see the notes below). Inspections and operations are durable records of the calls made through a connection.",
 		Tables: []string{"dynatrace_connections", "dynatrace_operations", "appdynamics_connections", "appdynamics_inspections",
 			"appdynamics_quota_pools", "appdynamics_quota_leases", "elk_connections", "elastic_inspections",
 			"prometheus_connections", "grafana_dashboards", "grafana_dashboard_snapshots", "dashboard_definitions",

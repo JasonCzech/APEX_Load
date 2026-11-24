@@ -474,7 +474,7 @@ func TestPruneAuditRetention(t *testing.T) {
 	}
 
 	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
-	server.pruneAuditRetention(now)
+	server.pruneAuditRetention(t.Context(), now)
 
 	events, err := store.ListAuditEvents(storage.AuditEventFilter{Limit: 50})
 	if err != nil {

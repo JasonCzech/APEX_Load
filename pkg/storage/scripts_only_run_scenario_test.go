@@ -53,7 +53,7 @@ func exerciseScriptsOnlyRunScenarios(t *testing.T, store *SQLiteStore) {
 		if err != nil {
 			t.Fatalf("scenario of the scripts-only run: %v", err)
 		}
-		if scenario.Name != "Nightly smoke" || scenario.Duration != "2m0s" || len(groups) != 1 || groups[0].ScriptID != scriptID || groups[0].VUsers != 3 || groups[0].RampUp != "10s" {
+		if scenario.Name != "Nightly smoke" || scenario.ProjectID != projectID || scenario.Duration != "2m0s" || len(groups) != 1 || groups[0].ScriptID != scriptID || groups[0].VUsers != 3 || groups[0].RampUp != "10s" {
 			t.Fatalf("scenario %+v with groups %+v does not follow the run", scenario, groups)
 		}
 		scenarioOf[projectID] = want

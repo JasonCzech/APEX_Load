@@ -33,7 +33,7 @@ var manuallyDeletedProjectTables = stringSet(
 	"provisioning_requests", "release_sla_waivers", "releases", "reusable_blocks",
 	"run_archives", "runtime_secret_provisioning_attempts", "scenario_data_pool_bindings", "scenario_drafts",
 	"scenario_schedule_approvals", "scenario_schedule_occurrences", "scenario_schedules",
-	"scenario_scripts", "script_recordings", "scripts", "shared_data_pool_rows",
+	"scenario_scripts", "scenarios", "script_recordings", "scripts", "shared_data_pool_rows",
 	"shared_data_pools", "test_history", "test_interval_summaries", "test_notes", "test_telemetry_policy_segments", "tests",
 	"usage_accounting_snapshots", "import_assets",
 	"live_tables", "live_table_finalizations", "run_rendezvous", "project_live_tables", "project_live_table_instances", "project_live_table_attachments",

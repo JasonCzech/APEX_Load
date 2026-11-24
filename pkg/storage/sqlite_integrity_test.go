@@ -144,7 +144,7 @@ func TestDeleteProjectRemovesOwnedGraphAndGrants(t *testing.T) {
 		{`INSERT INTO applications (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, []any{"app-delete", project.ID, "App", now, now}},
 		{`INSERT INTO releases (id, application_id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, []any{"release-delete", "app-delete", project.ID, "Release", now, now}},
 		{`INSERT INTO scripts (id, name, protocol, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, []any{"script-delete", "Script", "http", project.ID, now, now}},
-		{`INSERT INTO scenarios (id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, []any{"scenario-delete", "Scenario", "1m", now, now}},
+		{`INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, []any{"scenario-delete", project.ID, "Scenario", "1m", now, now}},
 		{`INSERT INTO scenario_scripts (scenario_id, sort_order, script_id) VALUES (?, ?, ?)`, []any{"scenario-delete", 0, "script-delete"}},
 		{`INSERT INTO shared_data_pools (id, name, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, []any{"pool-delete", "Pool", project.ID, now, now}},
 		{`INSERT INTO shared_data_pool_rows (id, pool_id, data_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, []any{"row-delete", "pool-delete", `{}`, now, now}},

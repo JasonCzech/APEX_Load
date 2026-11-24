@@ -20,7 +20,7 @@ func TestMonitoringCollectorTokenRotationCASRejectsStaleCredential(t *testing.T)
 	collector := &MonitoringCollector{
 		ID: "collector-a", ProjectID: project.ID, Name: "Collector A", TokenHash: "old-hash", Health: "unreachable",
 	}
-	if err := store.SaveMonitoringCollector(collector); err != nil {
+	if err := store.CreateMonitoringCollector(collector); err != nil {
 		t.Fatal(err)
 	}
 

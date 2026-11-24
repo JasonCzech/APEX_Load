@@ -284,7 +284,7 @@ function closedVUserErrorSection(message: string): ScenarioSettingsSection {
 function formatScenarioHelpRuntimeValue(value: unknown, unit?: string, emptyLabel = 'Inherited'): string {
   if (value === undefined || value === null || value === '') return emptyLabel
   if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
-  if (Array.isArray(value)) return value.length === 0 ? emptyLabel : `${value.length} item${value.length === 1 ? '' : 's'}`
+  if (Array.isArray(value)) return value.length === 0 ? 'Empty list' : `${value.length} item${value.length === 1 ? '' : 's'}`
   if (typeof value === 'object') return `${Object.keys(value as Record<string, unknown>).length} key${Object.keys(value as Record<string, unknown>).length === 1 ? '' : 's'}`
   if (typeof value === 'number') {
     const raw = String(value)

@@ -69,8 +69,16 @@ type DatabaseBrowserCapabilities struct {
 	SchemaVersion        int `json:"schema_version,omitempty"`
 	AppliedSchemaVersion int `json:"applied_schema_version,omitempty"`
 	PendingMigrations    int `json:"pending_migrations,omitempty"`
-	MaxPageSize          int `json:"max_page_size"`
-	TimeoutSeconds       int `json:"timeout_seconds"`
+	// Drift is where the live schema differed from this build's golden
+	// catalog, and what the revision-tracking checks found, when the store
+	// started (storage.SchemaDrift). It comes from memory and is reported
+	// whether or not the browser is on; it never blocks a start.
+	Drift []storage.SchemaDrift `json:"drift,omitempty"`
+	// DriftCheckedAt is when this controller's start checked: the drift is
+	// the database as this replica saw it then.
+	DriftCheckedAt *time.Time `json:"drift_checked_at,omitempty"`
+	MaxPageSize    int        `json:"max_page_size"`
+	TimeoutSeconds int        `json:"timeout_seconds"`
 }
 
 func (s *Server) databaseBrowser() (storage.TableBrowser, string) {
@@ -118,6 +126,13 @@ func (s *Server) handleGetDatabaseBrowserCapabilities(w http.ResponseWriter, r *
 	}
 	_, caps.DisabledReason = s.databaseBrowser()
 	caps.Enabled = caps.DisabledReason == ""
+	// The drift the store recorded at its start: no database read.
+	if provider, ok := s.store.(storage.SchemaDriftProvider); ok {
+		caps.Drift = provider.SchemaDriftReport()
+		if at := provider.SchemaDriftCheckedAt(); !at.IsZero() {
+			caps.DriftCheckedAt = &at
+		}
+	}
 	if caps.Enabled {
 		if provider, ok := s.store.(storage.BackendInfoProvider); ok {
 			caps.Backend = provider.BackendInfo().Type

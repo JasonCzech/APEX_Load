@@ -382,6 +382,24 @@ func renderReferenceTable(s *schema, d domain) string {
 	return b.String()
 }
 
+// renderTableNotes lists the tableNotes of a domain's tables, in the
+// domain's order, after its reference table.
+func renderTableNotes(d domain) string {
+	var b strings.Builder
+	for _, name := range d.Tables {
+		if note, ok := tableNotes[name]; ok {
+			if b.Len() == 0 {
+				b.WriteString("Notes on table names:\n\n")
+			}
+			fmt.Fprintf(&b, "- `%s`: %s\n", name, note)
+		}
+	}
+	if b.Len() > 0 {
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
 func renderSpine(s *schema) string {
 	var b strings.Builder
 	b.WriteString("```mermaid\nerDiagram\n")
@@ -436,6 +454,7 @@ func render(s *schema) string {
 		}
 		b.WriteString(renderReferenceTable(s, d))
 		b.WriteString("\n")
+		b.WriteString(renderTableNotes(d))
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n"
 }
@@ -526,6 +545,11 @@ func validate(s *schema) error {
 			problems = append(problems, fmt.Sprintf("notReferences %s.%s: no such table", ref.table, ref.column))
 		} else if _, ok := t.column(ref.column); !ok {
 			problems = append(problems, fmt.Sprintf("notReferences %s.%s: no such column", ref.table, ref.column))
+		}
+	}
+	for name := range tableNotes {
+		if _, ok := s.tables[name]; !ok {
+			problems = append(problems, fmt.Sprintf("tableNotes %s: no such table", name))
 		}
 	}
 	for ref := range polymorphicRefs {

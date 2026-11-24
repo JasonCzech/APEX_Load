@@ -9960,6 +9960,17 @@ describe('TestHub', () => {
     expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Override')
     expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('Unset')
 
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-errors_logging_diagnostics"]')?.click()
+    })
+    const groupRetryAnyInput = container.querySelector<HTMLInputElement>('[data-override-path="error_handling.retry_on"] input[aria-label="Any error (no filter)"]')!
+    expect(groupRetryAnyInput).toBeTruthy()
+    await act(async () => { groupRetryAnyInput.click() })
+    await act(async () => { groupRetryAnyInput.focus() })
+    expect(container.querySelector('[data-testid="scenario-field-help"]')?.textContent).toContain('Override')
+    expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('Empty list')
+    expect(container.querySelectorAll('.settings-help-option.current')).toHaveLength(0)
+
     await act(async () => { setSelectValue(currentScopeSelect(), '1') })
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-think_time"]')?.click()

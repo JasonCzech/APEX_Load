@@ -234,7 +234,7 @@ func TestReleaseAndApplicationDeletionRejectEveryDurableReference(t *testing.T) 
 			insert: func(t *testing.T, store *SQLiteStore, releaseID string) {
 				t.Helper()
 				now := time.Now().UTC()
-				if _, err := store.db.Exec(`INSERT INTO scenarios (id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, "scenario-"+releaseID, "scenario", "1m", now, now); err != nil {
+				if _, err := store.db.Exec(`INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, "scenario-"+releaseID, "project-a", "scenario", "1m", now, now); err != nil {
 					t.Fatalf("insert scenario: %v", err)
 				}
 				if _, err := store.db.Exec(`INSERT INTO scenario_schedules (id, scenario_id, project_id, name, cron_expr, release_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, "schedule-"+releaseID, "scenario-"+releaseID, "project-a", "schedule", "0 * * * *", releaseID, now, now); err != nil {

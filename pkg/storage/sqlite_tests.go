@@ -157,28 +157,9 @@ func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, t
 		}
 		allowMaterializedPrelaunchAbort = strings.EqualFold(strings.TrimSpace(previousStatus), "INITIALIZING")
 	}
-	query := `INSERT INTO tests (id, ref_key, materialization_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, runtime_settings_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned)
-			  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			  ON CONFLICT(id) DO UPDATE SET
-			  ref_key=excluded.ref_key,
-			  materialization_key=excluded.materialization_key,
-			  name=excluded.name, status=excluded.status, application_id=excluded.application_id, release_id=excluded.release_id, scenario_id=excluded.scenario_id,
-			  project_id=excluded.project_id, folder_id=excluded.folder_id,
-			  scenario_mode=excluded.scenario_mode, termination_mode=excluded.termination_mode, shakeout_enabled=excluded.shakeout_enabled,
-			  resource_baseline_enabled=excluded.resource_baseline_enabled, start_delay=excluded.start_delay, assignment_json=excluded.assignment_json, total_vusers=excluded.total_vusers,
-			  duration_ns=excluded.duration_ns, start_time=excluded.start_time, scheduled_start_at=excluded.scheduled_start_at, started_at=excluded.started_at, pending_since=excluded.pending_since,
-			  paused_at=excluded.paused_at, cumulative_pause_ns=excluded.cumulative_pause_ns,
-			  capacity_window_start_at=excluded.capacity_window_start_at, capacity_window_end_at=excluded.capacity_window_end_at,
-			  baseline_pinned=excluded.baseline_pinned, baseline_pinned_at=excluded.baseline_pinned_at, end_time=excluded.end_time,
-			  error=excluded.error, created_by_subject=excluded.created_by_subject, created_by_display_name=excluded.created_by_display_name,
-			  started_by_subject=excluded.started_by_subject, started_by_display_name=excluded.started_by_display_name,
-			  stopped_by_subject=excluded.stopped_by_subject, stopped_by_display_name=excluded.stopped_by_display_name, groups_json=excluded.groups_json, data_pools_json=excluded.data_pools_json,
-			  runtime_settings_json=excluded.runtime_settings_json, goal_config_json=excluded.goal_config_json, traffic_profile_json=excluded.traffic_profile_json, elk_capture_json=excluded.elk_capture_json, dynatrace_capture_json=excluded.dynatrace_capture_json, start_authorization_json=excluded.start_authorization_json, execution_plan_approval_json=excluded.execution_plan_approval_json, execution_plan_json=excluded.execution_plan_json,
-			  initial_provenance_json=CASE
-			    WHEN tests.initial_provenance_json IS NULL OR TRIM(tests.initial_provenance_json) IN ('', 'null') THEN excluded.initial_provenance_json
-			    ELSE tests.initial_provenance_json
-			  END,
-			  timeslot_id=excluded.timeslot_id, monitor_bindings_json=excluded.monitor_bindings_json, trace_context_json=excluded.trace_context_json, joint_evidence_json=excluded.joint_evidence_json, analysis_policy_selections_json=excluded.analysis_policy_selections_json, telemetry_acceptance_policy_id=excluded.telemetry_acceptance_policy_id, telemetry_budget_policy_id=excluded.telemetry_budget_policy_id, scenario_auto_assigned=excluded.scenario_auto_assigned
+	query := `INSERT INTO tests (` + testRowColumns + `)
+			  VALUES (` + testRowPlaceholders + `)
+			  ON CONFLICT(id) DO UPDATE SET ` + testRowFromExcluded + `
 			  WHERE tests.project_id=excluded.project_id`
 
 	result, err := executor.Exec(query, args...)
@@ -237,8 +218,8 @@ func (s *SQLiteStore) createTestIfAbsentWithExecutor(executor testSaveExecutor, 
 	if err != nil {
 		return false, err
 	}
-	result, err := executor.Exec(`INSERT INTO tests (id, ref_key, materialization_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, runtime_settings_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	result, err := executor.Exec(`INSERT INTO tests (`+testRowColumns+`)
+		VALUES (`+testRowPlaceholders+`)
 		ON CONFLICT(id) DO NOTHING`, args...)
 	if err != nil {
 		return false, err
@@ -575,20 +556,9 @@ func validateScenarioProjectPlacement(executor testSaveExecutor, scenarioID, pro
 		`UPDATE scenarios SET updated_at = updated_at WHERE id = ?`, scenarioID, owner, "scenario"); err != nil {
 		return err
 	}
-	var scriptCount, projectCount int
 	var scenarioProjectID string
-	if err := executor.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT COALESCE(NULLIF(s.project_id, ''), ?)), COALESCE(MIN(COALESCE(NULLIF(s.project_id, ''), ?)), ?)
-		FROM scenario_scripts ss
-		JOIN scripts s ON s.id = ss.script_id
-		WHERE ss.scenario_id = ?`, DefaultProjectID, DefaultProjectID, DefaultProjectID, scenarioID).
-		Scan(&scriptCount, &projectCount, &scenarioProjectID); err != nil {
+	if err := executor.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, scenarioID).Scan(&scenarioProjectID); err != nil {
 		return err
-	}
-	if projectCount > 1 {
-		return fmt.Errorf("%s scenario %q spans multiple projects", owner, scenarioID)
-	}
-	if scriptCount == 0 {
-		scenarioProjectID = DefaultProjectID
 	}
 	if normalizeProjectID(scenarioProjectID) != projectID {
 		return fmt.Errorf("%s scenario %q belongs to project %q, not %q", owner, scenarioID, normalizeProjectID(scenarioProjectID), projectID)

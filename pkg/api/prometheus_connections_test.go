@@ -416,7 +416,7 @@ func TestPrometheusCollectorInspectionEnrollmentSealingRevisionAndIdempotency(t 
 	now := time.Now().UTC()
 	decrypt, _ := ecdh.X25519().GenerateKey(rand.Reader)
 	public := base64.StdEncoding.EncodeToString(decrypt.PublicKey().Bytes())
-	if err := durable.SaveMonitoringCollector(&storage.MonitoringCollector{ID: "prom-collector", ProjectID: "proj-a", Name: "collector", Health: "healthy", LastSeenAt: &now, TokenHash: hashAPIKey("collector-token"), AllowedMetricPacks: []string{"prometheus-query"}}); err != nil {
+	if err := durable.CreateMonitoringCollector(&storage.MonitoringCollector{ID: "prom-collector", ProjectID: "proj-a", Name: "collector", Health: "healthy", LastSeenAt: &now, TokenHash: hashAPIKey("collector-token"), AllowedMetricPacks: []string{"prometheus-query"}}); err != nil {
 		t.Fatal(err)
 	}
 	req := prometheusRequestFixture()

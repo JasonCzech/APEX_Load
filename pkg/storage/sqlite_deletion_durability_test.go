@@ -39,7 +39,7 @@ func TestDeleteTestAtomicallyReleasesReservationAndEnqueuesArchiveCleanup(t *tes
 	if err := store.SaveRunArchive(record); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO scenarios (id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, "retained-scenario", "Retained", "1m", now, now); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, "retained-scenario", DefaultProjectID, "Retained", "1m", now, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`INSERT INTO scenario_schedules

@@ -18,7 +18,7 @@ func TestMonitoringCollectorRoundTrip(t *testing.T) {
 		LastSeenAt:         &seen,
 		AllowedMetricPacks: []string{"oracle-db", "host-cpu"},
 	}
-	if err := store.SaveMonitoringCollector(c); err != nil {
+	if err := store.CreateMonitoringCollector(c); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	got, err := store.GetMonitoringCollector("collector-1")
@@ -35,17 +35,16 @@ func TestMonitoringCollectorRoundTrip(t *testing.T) {
 		t.Fatalf("last_seen_at not preserved: %v", got.LastSeenAt)
 	}
 
-	// Rotate via upsert: changing the hash must persist.
-	got.TokenHash = "hash-xyz"
-	if err := store.SaveMonitoringCollector(got); err != nil {
-		t.Fatalf("rotate save: %v", err)
+	// Rotate through the checked rotation (create is create-only).
+	if rotated, err := store.UpdateMonitoringCollectorTokenHashIfUnchanged("collector-1", "proj-a", "hash-xyz", "hash-abc"); err != nil || !rotated {
+		t.Fatalf("rotate = %v, %v; want true, nil", rotated, err)
 	}
 	if reread, _ := store.GetMonitoringCollector("collector-1"); reread.TokenHash != "hash-xyz" {
 		t.Fatalf("rotated hash not persisted: %s", reread.TokenHash)
 	}
 
 	// Project isolation.
-	_ = store.SaveMonitoringCollector(&MonitoringCollector{ID: "other", ProjectID: "proj-b", Name: "x", TokenHash: "h"})
+	_ = store.CreateMonitoringCollector(&MonitoringCollector{ID: "other", ProjectID: "proj-b", Name: "x", TokenHash: "h"})
 	list, err := store.ListMonitoringCollectors("proj-a", 10, 0)
 	if err != nil || len(list) != 1 || list[0].ID != "collector-1" {
 		t.Fatalf("list = %+v (err %v), want only collector-1", list, err)
@@ -65,7 +64,7 @@ func TestMonitoringCollectorRoundTrip(t *testing.T) {
 func TestMonitoringCollectorNullDefaults(t *testing.T) {
 	store := openTimeslotStore(t)
 	requireProjectFixtures(t, store, "proj-a")
-	if err := store.SaveMonitoringCollector(&MonitoringCollector{
+	if err := store.CreateMonitoringCollector(&MonitoringCollector{
 		ID: "collector-nil", ProjectID: "proj-a", Name: "fresh", TokenHash: "h",
 		// LastSeenAt nil, AllowedMetricPacks nil.
 	}); err != nil {
@@ -86,7 +85,7 @@ func TestMonitoringCollectorNullDefaults(t *testing.T) {
 func TestUpdateMonitoringCollectorHealth(t *testing.T) {
 	store := openTimeslotStore(t)
 	requireProjectFixtures(t, store, "proj-a")
-	if err := store.SaveMonitoringCollector(&MonitoringCollector{
+	if err := store.CreateMonitoringCollector(&MonitoringCollector{
 		ID: "collector-hb", ProjectID: "proj-a", Name: "edge", TokenHash: "h",
 		AllowedMetricPacks: []string{"linux-hosts"},
 	}); err != nil {
@@ -125,8 +124,8 @@ func TestMonitoringCollectorPatchCannotUndoCredentialRotationOrHeartbeat(t *test
 		ID: "collector-race", ProjectID: "project-a", Name: "Before", TokenHash: "old-hash",
 		Health: "unreachable", CreatedAt: now,
 	}
-	if err := store.SaveMonitoringCollector(collector); err != nil {
-		t.Fatalf("SaveMonitoringCollector: %v", err)
+	if err := store.CreateMonitoringCollector(collector); err != nil {
+		t.Fatalf("CreateMonitoringCollector: %v", err)
 	}
 	if updated, err := store.UpdateMonitoringCollectorTokenHashIfUnchanged(collector.ID, collector.ProjectID, "new-hash", "old-hash"); err != nil || !updated {
 		t.Fatalf("UpdateMonitoringCollectorTokenHashIfUnchanged = %v, %v", updated, err)
@@ -165,17 +164,17 @@ func TestMonitoringCollectorRejectsMissingProjectAndOwnershipRelocation(t *testi
 	store := openTimeslotStore(t)
 	requireProjectFixtures(t, store, "collector-project-a", "collector-project-b")
 	collector := &MonitoringCollector{ID: "collector-owned", ProjectID: "collector-project-a", Name: "owned", TokenHash: "hash"}
-	if err := store.SaveMonitoringCollector(collector); err != nil {
+	if err := store.CreateMonitoringCollector(collector); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveMonitoringCollector(&MonitoringCollector{ID: collector.ID, ProjectID: "collector-project-b", Name: "forged", TokenHash: "other"}); err == nil {
-		t.Fatal("SaveMonitoringCollector accepted a cross-project update")
+	if err := store.CreateMonitoringCollector(&MonitoringCollector{ID: collector.ID, ProjectID: "collector-project-b", Name: "forged", TokenHash: "other"}); err == nil {
+		t.Fatal("CreateMonitoringCollector accepted a cross-project update")
 	}
 	stored, err := store.GetMonitoringCollector(collector.ID)
 	if err != nil || stored.ProjectID != "collector-project-a" || stored.Name != "owned" || stored.TokenHash != "hash" {
 		t.Fatalf("collector changed through foreign scope: %#v, err=%v", stored, err)
 	}
-	if err := store.SaveMonitoringCollector(&MonitoringCollector{ID: "collector-missing", ProjectID: "missing", Name: "bad", TokenHash: "hash"}); err == nil {
-		t.Fatal("SaveMonitoringCollector accepted a missing owner project")
+	if err := store.CreateMonitoringCollector(&MonitoringCollector{ID: "collector-missing", ProjectID: "missing", Name: "bad", TokenHash: "hash"}); err == nil {
+		t.Fatal("CreateMonitoringCollector accepted a missing owner project")
 	}
 }

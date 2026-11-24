@@ -239,7 +239,7 @@ func (tr *TestRunner) reconcileRuntimeOverrideSecretAttempt(record *storage.Runt
 		scenario, scripts, err := tr.scenarioStore.GetScenario(strings.TrimSpace(record.TestID))
 		if err == nil && scenario != nil {
 			tr.mu.RLock()
-			projectID, singleProject := tr.scenarioProjectIDFromScriptsLocked(scripts)
+			projectID, singleProject := tr.storedScenarioProjectIDLocked(scenario, scripts)
 			tr.mu.RUnlock()
 			if singleProject && normalizeProjectID(projectID) == normalizeProjectID(record.ProjectID) {
 				if scenarioRuntimeCommitFingerprint(scenario, scripts) == strings.TrimSpace(record.CommitFingerprint) {

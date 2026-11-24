@@ -31,6 +31,9 @@ type ObjectActivityFilter struct {
 	ResourceTypes, ResourceIDs                                        []string
 	After, Before                                                     *time.Time
 	Limit, Offset                                                     int
+	// AfterID is a keyset cursor, as AuditEventFilter.AfterID: the ID of the
+	// last event of the previous page.
+	AfterID string
 }
 type ObjectActivityStore interface {
 	SaveObjectActivity(*ObjectActivityEvent) error
@@ -109,18 +112,14 @@ func objectActivityWhere(f ObjectActivityFilter) (string, []any) {
 	return q, args
 }
 func (s *SQLiteStore) ListObjectActivity(f ObjectActivityFilter) ([]*ObjectActivityEvent, error) {
-	where, args := objectActivityWhere(f)
-	if f.Limit <= 0 {
-		f.Limit = 50
+	query, args, found, err := s.objectActivityListQuery(f)
+	if err != nil {
+		return nil, err
 	}
-	if f.Limit > 251 {
-		f.Limit = 251
+	if !found {
+		return []*ObjectActivityEvent{}, nil
 	}
-	if f.Offset < 0 {
-		f.Offset = 0
-	}
-	args = append(args, f.Limit, f.Offset)
-	rows, err := s.db.Query(`SELECT payload,COALESCE((SELECT action FROM object_activity_events latest WHERE latest.project_id=object_activity_events.project_id AND latest.resource_type=object_activity_events.resource_type AND latest.resource_id=object_activity_events.resource_id AND latest.status='success' AND latest.action IN ('create','delete') ORDER BY `+s.db.dialect.newestFirst("latest.")+` LIMIT 1),'') FROM object_activity_events`+where+` ORDER BY `+s.db.dialect.newestFirst("")+` LIMIT ? OFFSET ?`, args...)
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +139,31 @@ func (s *SQLiteStore) ListObjectActivity(f ObjectActivityFilter) ([]*ObjectActiv
 		events = append(events, &e)
 	}
 	return events, rows.Err()
+}
+
+// objectActivityListQuery is the statement ListObjectActivity runs for f;
+// found is false when f.AfterID names no event, so the list is empty.
+func (s *SQLiteStore) objectActivityListQuery(f ObjectActivityFilter) (query string, args []any, found bool, err error) {
+	where, args := objectActivityWhere(f)
+	if f.Limit <= 0 {
+		f.Limit = 50
+	}
+	if f.Limit > 251 {
+		f.Limit = 251
+	}
+	if f.Offset < 0 {
+		f.Offset = 0
+	}
+	if after := strings.TrimSpace(f.AfterID); after != "" {
+		predicate, cursorArgs, found, err := s.listedAfter(objectActivityTable, after, where, args)
+		if err != nil || !found {
+			return "", nil, false, err
+		}
+		where += ` AND ` + predicate
+		args = append(args, cursorArgs...)
+	}
+	args = append(args, f.Limit, f.Offset)
+	return `SELECT payload,COALESCE((SELECT action FROM object_activity_events latest WHERE latest.project_id=object_activity_events.project_id AND latest.resource_type=object_activity_events.resource_type AND latest.resource_id=object_activity_events.resource_id AND latest.status='success' AND latest.action IN ('create','delete') ORDER BY ` + s.db.dialect.newestFirst("latest.") + ` LIMIT 1),'') FROM object_activity_events` + where + ` ORDER BY ` + s.db.dialect.newestFirst("") + ` LIMIT ? OFFSET ?`, args, true, nil
 }
 
 // Window queries return at most three rows per object, regardless of history

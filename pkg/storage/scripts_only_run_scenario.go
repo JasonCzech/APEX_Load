@@ -156,8 +156,10 @@ func linkScriptsOnlyRunScenario(executor testSaveExecutor, test *TestRecord) err
 	if err != nil {
 		return err
 	}
-	result, err := executor.Exec(`INSERT OR IGNORE INTO scenarios (id, name, duration, scenario_mode, shakeout_enabled, resource_baseline_enabled, goal_config_json, runtime_settings_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, scenarioID, name, duration, test.ScenarioMode, test.ScriptShakeout, test.ResourceBaseline, goalJSON, runtimeJSON, createdAt, createdAt)
+	// The scenario is the run's project's: every script was checked above to
+	// be in it (the scenario-script project invariant, WP4.2).
+	result, err := executor.Exec(`INSERT OR IGNORE INTO scenarios (id, project_id, name, duration, scenario_mode, shakeout_enabled, resource_baseline_enabled, goal_config_json, runtime_settings_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, scenarioID, normalizeProjectID(test.ProjectID), name, duration, test.ScenarioMode, test.ScriptShakeout, test.ResourceBaseline, goalJSON, runtimeJSON, createdAt, createdAt)
 	if err != nil {
 		return fmt.Errorf("create the scenario of scripts-only run %s: %w", test.ID, err)
 	}

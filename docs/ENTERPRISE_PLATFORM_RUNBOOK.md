@@ -316,10 +316,13 @@ before any DDL, the controller decides:
   the opt-in TimescaleDB setup (`APEXLOAD_TIMESCALEDB`). Tracking triggers
   that are missing, disabled or set to fire only on replicas, named indexes
   and triggers missing or on another table, and scripts without a content
-  revision are logged as warnings (`schema drift at the baseline (not
-  repaired)`), and so is an `insert_seq` column dropped by hand, left
-  without its default, or whose sequence was dropped (none is re-added); they
-  never stop the start. On PostgreSQL the trigger functions
+  revision are logged as warnings (`the database schema differs from this
+  build's schema`, then one `schema drift` line per difference) and listed as
+  `drift` in the schema status and on the database page, and so is an
+  `insert_seq` column dropped by hand, left without its default, or whose
+  sequence was dropped (none is re-added; see **Schema drift and repair
+  mode** below for what `APEXLOAD_SCHEMA_REPAIR=1` re-creates); they never
+  stop the start. On PostgreSQL the trigger functions
   are checked too: one whose body or `search_path` is not the baseline's for
   this schema is refused (`trigger_functions_changed`, below), because
   writes would then bump no counter, or another schema's. Repairs of rows the
@@ -454,11 +457,59 @@ independent copy gives the same cause; otherwise the check starts again.
 | `hot_journal` | SQLite only: a rollback-journal file whose `-journal` holds a transaction the program that last wrote it did not finish, when the file is read-only, `APEXLOAD_DB` opens it read-only (`mode=ro`), there is not enough free space beside it for the copy that checks it, or that copy cannot be made or read (a writable one is otherwise rolled back unless it would be refused for another cause) | For a read-only file: make it writable. For `mode=ro`: remove it for one start. For free space: free the space the message names. For a copy that could not be made: make the folder writable. Or let that program recover it, or open it with the `sqlite3` shell as a user who may write it, which rolls the journal back; keep the `-journal` file next to the database |
 | `cannot_inspect` | SQLite only: a WAL file with a `-wal` in a directory the controller may not write (`read-only directory`: SQLite cannot create or use the `-shm` it needs to read the `-wal`), or one SQLite could not read read-only for another reason (`could not read it read-only`, with SQLite's error), or a schema this build cannot parse whose ledger cannot be read either (`unparsable_schema`) | Make the directory writable, or open the database once with the program that wrote it (or `sqlite3`) so it closes cleanly; for SQLite's own error, fix what it names; then start again. For `unparsable_schema`: a newer build most likely wrote it; open it with that build, or restore a backup (reopening it changes nothing) |
 | `corrupt` | SQLite only: a page of the database file does not parse and no other process was changing it (`the database file is damaged`, with SQLite's error) | Restore it from a backup, or keep the file for SQLite's `.recover` command (`sqlite3 <file> .recover`), and start on a new, empty database; in the desktop app Start fresh moves it aside |
-| `fingerprint_mismatch` | A baseline row from a different draft of the baseline (a development or pre-release build) | Start on a new, empty database |
+| `fingerprint_mismatch` | A baseline row from a different draft of the baseline, or an applied migration from a different draft of that migration (a development or pre-release build) | Start on a new, empty database |
 | `newer_build` | A ledger version above this build's | Run the build that created it, or a newer one |
 | `missing_schema` | PostgreSQL only: the first schema `search_path` names does not exist (a `"$user"` entry without such a schema is skipped, as PostgreSQL does), or it names none | Create the schema, or fix `search_path` in `APEXLOAD_DATABASE_URL` |
 | `schema_not_usable` | PostgreSQL only: that schema exists, but the login has no `USAGE` privilege on it; or the first entry is a system schema (`pg_catalog`, any `pg_*`, `information_schema`) | Grant `USAGE` (and `CREATE` for the first start), or fix `search_path` |
-| `trigger_functions_changed` | PostgreSQL only: a revision-tracking function's body or `search_path` is not the baseline's for this schema (the schema was renamed after its build, or a function replaced or repointed) | After a rename, run the statements the message prints, exactly as printed: `ALTER FUNCTION "<schema>".<function>() SET search_path = "<schema>", pg_temp;` for each function, the schema quoted as an identifier; a replaced body needs a restore or a new schema |
+| `trigger_functions_changed` | PostgreSQL only: a revision-tracking function's body or `search_path` is not the baseline's for this schema (the schema was renamed after its build, or a function replaced or repointed), or the function is missing | After a rename, run the statements the message prints, exactly as printed: `ALTER FUNCTION "<schema>".<function>() SET search_path = "<schema>", pg_temp;` for each function, the schema quoted as an identifier; a replaced body needs a restore or a new schema; a missing function: start once with `APEXLOAD_SCHEMA_REPAIR=1` |
+| `pending_migrations_read_only` | The database is this build's baseline with schema migrations still to apply, but the controller may not change it: a read-only file or folder, `mode=ro` in `APEXLOAD_DB`, a PostgreSQL login that may only read, a read-only session or a standby. Nothing was applied (a login that writes rows but does not own the schema gets an error naming the missing privilege instead) | Start once where the controller may write (a login that owns the schema, on the primary); later starts may be read-only again. No Start fresh |
+
+**Schema migrations after the baseline.** The migration registry is empty until the baseline is
+sealed: until then a schema change edits the baseline, and every install is fresh. A database
+whose ledger is the baseline (version 100) followed by some of this build's migrations, in order
+and with no gap, is migrated on start, never refused: each pending migration runs in a
+transaction of its own under the database's write lock (its statements, as written, then its
+data step, then its ledger row), on PostgreSQL under the initialization lock, so replicas that
+start together migrate once. A migration that fails is rolled back, the ledger is left as it was,
+and the start fails naming the migration and the failing statement. A store that may not write
+(a read-only SQLite file or open, a PostgreSQL standby, read-only session or a login that may
+only read) is refused as `pending_migrations_read_only` before anything is tried; a login that
+writes rows but may not change the schema (not the owner) fails the start naming the missing
+privilege. Any other ledger (a newer version, an applied migration whose name differs, a gap,
+rows without a name or fingerprint, another tool's ledger) is refused as above; an applied
+migration whose fingerprint differs (another draft of it) is `fingerprint_mismatch`. Hardening
+for changing an installed database (SQLite table rebuilds, retiring objects, statement-level
+validation, migration-declared triggers, functions and online indexes) is added with the first
+real migration.
+
+**Schema drift and repair mode.** Every start compares the live schema with this build's golden
+catalog (`pkg/storage/testdata/schema-head.<dialect>.json`) and runs the revision-tracking
+checks; differences are logged and listed as `drift` in the schema status and on the database
+page, with the time this controller checked (each replica checks at its own start), and never
+stop the start. `APEXLOAD_SCHEMA_REPAIR=1` makes one start re-create the missing indexes (on
+PostgreSQL through the online builder), triggers and PostgreSQL trigger functions of the
+baseline, each on its own so one that cannot be made does not undo the others; everything else is reported only. Repair checks
+each object exists where it is declared afterwards (an `IF NOT EXISTS` statement does nothing
+when the name is taken elsewhere): one that does not is reported with the reason, not as
+re-created. An index the online builder fails to build stays in the drift with the error. An object this
+controller may not create (a read-only database, a standby or read-only session, no `CREATE` on
+the schema, a table the login does not own or may not add triggers to) is reported with the
+reason and is not marked repairable. A PostgreSQL revision-tracking function that is missing is
+refused (`trigger_functions_changed`) unless the start runs in repair mode and re-creates it
+with all its triggers; if repair mode cannot, the start is refused after all, except for a login
+that may not write rows. The schema status lists as pending indexes only the builder's work:
+indexes it was given (repair mode), builds in progress
+(any role's `CREATE INDEX` or `REINDEX`, from `pg_stat_progress_create_index` and the lock it
+holds on the table; ordinary readers, `ANALYZE` and autovacuum are not builds) and non-unique
+declared indexes left invalid by a failed build. A missing index nothing will build, and an invalid `UNIQUE` index (never dropped
+and rebuilt automatically: fix the duplicates, then `REINDEX INDEX CONCURRENTLY` it), are drift.
+Column collations, PostgreSQL full column types, foreign key `ON UPDATE`, deferral and validity,
+index access methods and operator classes, and `UNLOGGED` tables are compared; on a TimescaleDB
+hypertable (found from `timescaledb_information.dimensions` whatever `APEXLOAD_TIMESCALEDB` says,
+which also covers TimescaleDB 2.23 and later, which add no `ts_insert_blocker` trigger) only
+TimescaleDB's own time and space indexes, its trigger, and the `NOT NULL` it sets on the time
+column are excused. The online builder changes an index on such a hypertable without
+`CONCURRENTLY`.
 
 On PostgreSQL the start logs the schema it selected (`PostgreSQL schema
 selected`). It reads `search_path` as PostgreSQL does (unquoted names have
@@ -476,11 +527,17 @@ against the baseline's (an index of another application named like one
 PostgreSQL derives for a baseline unique constraint is refused before the
 build).
 
+A PostgreSQL schema whose revision-tracking functions are only
+missing (nothing renamed or replaced) is refused with repair mode as the
+whole remedy.
+
 In the desktop app the startup screen explains the refusal and offers
 **Start fresh** only for the private SQLite database in the app data folder,
 when it is a regular file, and the cause is one a new database answers. There
 is no button, and the message says why or what to do instead, for
-`newer_build`, `hot_journal` (saying whether a read-only file, a read-only
+`newer_build`, `pending_migrations_read_only` (saying which updates wait and
+what to make writable, or, on PostgreSQL, which login to start once with),
+`hot_journal` (saying whether a read-only file, a read-only
 open, free space, or a copy that could not be made or read stopped the
 check), `cannot_inspect` (saying whether the folder is read-only, SQLite
 could not read the file read-only, or a newer build most likely wrote a
@@ -612,13 +669,36 @@ PostgreSQL integer width: every schema `INTEGER` column is created as
 `BIGINT`. The one-time `int4` widening of earlier releases is gone with the
 other upgrade steps, because no earlier database is upgraded.
 
-Upgrades and HA: every controller replica of a deployment moves to this
-release together, on the same new database. A rolling upgrade from an earlier
-build is not possible: the new build refuses the old database, and an earlier
-build refuses the new one (`database schema version 100 is newer than
-supported version 98`) before it changes anything. Back up before upgrading;
-nothing is backed up automatically. Later releases add numbered migrations
-after the baseline that run once at startup, each in its own transaction.
+Upgrades and HA:
+
+- **A database created before the new schema cannot be upgraded.** A
+  database an earlier build created (ledger versions 1 to 98, or APEX Load
+  tables without a ledger) is refused and left unchanged; its data is not
+  carried over. Start the new build on a new, empty database, or a new
+  PostgreSQL schema. Keep the old database, and the earlier build, for as long
+  as you need its data.
+- **All replicas move together.** Every controller replica of a deployment
+  moves to this release at once, on the same new database. A rolling upgrade
+  from an earlier build is not possible: the new build refuses the old
+  database, and an earlier build refuses the new one (`database schema version
+  100 is newer than supported version 98`) before it changes anything.
+- **No rollback across a schema version without a restore.** A build refuses
+  a database whose schema version is above its own, so going back to an
+  earlier release means its own earlier database or a restored backup.
+- **Back up before upgrading.** Nothing is backed up automatically, not
+  before the baseline is built and not before a later release's migrations
+  run (see [PostgreSQL Backup And Restore](#postgresql-backup-and-restore);
+  for SQLite, stop the controller and copy the database file with its `-wal`
+  file, if there is one).
+
+Later releases add numbered migrations after the baseline that run once at
+startup, each in its own transaction (see **Schema migrations after the
+baseline** above). No release has one yet: until the first does, every
+install is fresh. Support for changing an installed database beyond running
+a migration's own statements (SQLite table rebuilds, retiring objects,
+statement-level validation, migration-declared triggers, functions and online
+indexes, and checks that make a rolling upgrade across a migration safe) is
+added with the first migration that needs it.
 
 The controller also refuses to start with `APEXLOAD_CONTROLLER_HA=true` unless
 `APEXLOAD_STORE=postgres`. The store backend is selected by `APEXLOAD_STORE`,

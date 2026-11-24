@@ -68,6 +68,154 @@ var (
 	intendedTestsColumnLine = regexp.MustCompile(`(?m)^[^\n]*scenario_auto_assigned[^\n]*\n`)
 )
 
+// intendedPostgresFloatColumns names, per table, the float columns the
+// baseline creates as DOUBLE PRECISION on PostgreSQL where the reference
+// commit created real (WP3.6: the rewriter now widens DDL REAL, so the
+// PostgreSQL columns hold the 8-byte floats SQLite REAL does). Each named
+// column is respelled as the reference's real in the table's "catalog:"
+// object (LoadSchemaCatalog's JSON) and "table:" object (information_schema
+// column rows: data type, udt name, nullability, defaults, numeric
+// precision). Keying on names, not counts, means a double precision column
+// anywhere else, or a named column of another type, still fails.
+var intendedPostgresFloatColumns = map[string][]string{
+	"scenario_scripts": {"transaction_response_time_sla_ms"},
+	"test_interval_summaries": {
+		"avg_response_ms", "controller_fanout_lag_ms", "error_pct", "generator_processing_lag_ms",
+		"p50_ms", "p90_ms", "p95_ms", "p99_ms", "sample_age_ms", "tps", "transport_lag_ms",
+	},
+}
+
+// intendedPostgresIndexChanges are the PostgreSQL indexes the baseline
+// builds with insert_seq and id after created_at where the reference built
+// created_at alone (WP5.8: a backward scan then delivers the newest-first
+// history order and the keyset pages after a cursor without a sort). Each
+// entry maps an object key to the text it holds now and the reference's text;
+// the now text must appear exactly once.
+var intendedPostgresIndexChanges = map[string][][2]string{
+	"index:idx_audit_events_created": {
+		{"USING btree (created_at, insert_seq NULLS FIRST, id)", "USING btree (created_at)"},
+	},
+	"catalog:audit_events": {
+		{`{"Name":"idx_audit_events_created","Columns":["created_at","insert_seq","id"],"Descending":[false,false,false],"Expressions":["","",""],`,
+			`{"Name":"idx_audit_events_created","Columns":["created_at"],"Descending":[false],"Expressions":[""],`},
+	},
+	"index:idx_object_activity_scope_time": {
+		{"USING btree (project_id, created_at, insert_seq NULLS FIRST, id)", "USING btree (project_id, created_at, id)"},
+	},
+	"catalog:object_activity_events": {
+		{`{"Name":"idx_object_activity_scope_time","Columns":["project_id","created_at","insert_seq","id"],"Descending":[false,false,false,false],"Expressions":["","","",""],`,
+			`{"Name":"idx_object_activity_scope_time","Columns":["project_id","created_at","id"],"Descending":[false,false,false],"Expressions":["","",""],`},
+	},
+}
+
+// withoutPostgresIndexChanges respells the indexes of an
+// intendedPostgresIndexChanges object as the reference built them.
+func withoutPostgresIndexChanges(t *testing.T, key, definition string, changes [][2]string) string {
+	t.Helper()
+	for _, change := range changes {
+		if got := strings.Count(definition, change[0]); got != 1 {
+			t.Errorf("%s: %q appears %d times, want once", key, change[0], got)
+		}
+		definition = strings.Replace(definition, change[0], change[1], 1)
+	}
+	return definition
+}
+
+// intendedPostgresFloatTable returns the table of a catalog: or table:
+// object key, when intendedPostgresFloatColumns names it.
+func intendedPostgresFloatTable(key string) (string, bool) {
+	for _, prefix := range []string{"catalog:", "table:"} {
+		if table, ok := strings.CutPrefix(key, prefix); ok {
+			_, named := intendedPostgresFloatColumns[table]
+			return table, named
+		}
+	}
+	return "", false
+}
+
+// withoutPostgresDoublePrecision spells each named column of the object as
+// the reference's real column, after checking it appears exactly once as
+// double precision.
+func withoutPostgresDoublePrecision(t *testing.T, key, definition string, columns []string) string {
+	t.Helper()
+	for _, column := range columns {
+		name := regexp.QuoteMeta(column)
+		pattern := regexp.MustCompile(`"Name":"` + name + `","Type":"double precision"`)
+		replacement := `"Name":"` + column + `","Type":"real"`
+		if strings.HasPrefix(key, "table:") {
+			pattern = regexp.MustCompile(`(?m)^` + name + `\|double precision\|float8\|(YES|NO)\|([^|\n]*)\|([^|\n]*)\|53\|`)
+			replacement = column + "|real|float4|${1}|${2}|${3}|24|"
+		}
+		if got := len(pattern.FindAllString(definition, -1)); got != 1 {
+			t.Errorf("%s: column %s appears %d times as double precision, want once", key, column, got)
+		}
+		definition = pattern.ReplaceAllString(definition, replacement)
+	}
+	return definition
+}
+
+// intendedAddedColumns are the columns the baseline adds to a reference
+// table on purpose, each with its foreign key to a parent's id and its index
+// leading on it (data-model remediation phase 4: scenarios.project_id,
+// WP4.2). withoutIntendedObjectChange takes the column, foreign key and
+// index out of the table's "catalog:" and "table:" objects, and
+// baselineAddedObjects lists the index (and on PostgreSQL the constraint and
+// relation) objects they create.
+var intendedAddedColumns = []struct{ table, column, parent, index string }{
+	{table: "scenarios", column: "project_id", parent: "projects", index: "idx_scenarios_project_id_updated_at"},
+}
+
+// baselineAddedObjects are the objects the baseline creates that a fresh
+// install of the reference commit did not, from intendedAddedColumns.
+func baselineAddedObjects(dialect storeDialect) map[string]bool {
+	added := map[string]bool{}
+	for _, change := range intendedAddedColumns {
+		added["index:"+change.index] = true
+		if dialect == storeDialectPostgres {
+			added["relation:"+change.index] = true
+			added["constraint:"+change.table+".apexload_fk_"+change.table+"_"+change.column] = true
+		}
+	}
+	return added
+}
+
+// withoutIntendedAddedColumn takes an intendedAddedColumns entry's column,
+// foreign key and index out of its table's object, after checking each is
+// there once, the column is NOT NULL and (on PostgreSQL) the foreign key has
+// its apexload_fk_<table>_<column> name.
+func withoutIntendedAddedColumn(t *testing.T, dialect storeDialect, key, definition, table, column, parent, index string) string {
+	t.Helper()
+	name := regexp.QuoteMeta(column)
+	strip := func(what string, pattern *regexp.Regexp, check func(match string) bool) {
+		matches := pattern.FindAllString(definition, -1)
+		if len(matches) != 1 {
+			t.Errorf("%s: the added %s appears %d times, want once", key, what, len(matches))
+		} else if check != nil && !check(matches[0]) {
+			t.Errorf("%s: the added %s is not as intended: %s", key, what, matches[0])
+		}
+		definition = pattern.ReplaceAllString(definition, "")
+	}
+	if strings.HasPrefix(key, "table:") {
+		strip("column "+column, regexp.MustCompile(`(?m)^[ \t]*`+name+`[ |][^\n]*\n`), func(line string) bool {
+			if dialect == storeDialectPostgres {
+				return strings.HasPrefix(strings.TrimSpace(line), column+"|text|text|NO|")
+			}
+			return strings.Contains(line, "NOT NULL") && strings.Contains(line, "REFERENCES "+parent+"(id)")
+		})
+		return definition
+	}
+	strip("column "+column, regexp.MustCompile(`\{"Name":"`+name+`","Type":[^}]*\},?`), func(match string) bool {
+		return strings.Contains(match, `"Nullable":false`)
+	})
+	strip("foreign key "+column, regexp.MustCompile(`,?\{"Name":"[^"]*","Columns":\["`+name+`"\],"ParentTable":"`+regexp.QuoteMeta(parent)+`"[^}]*\}`), func(match string) bool {
+		return dialect != storeDialectPostgres || strings.Contains(match, `"Name":"apexload_fk_`+table+`_`+column+`"`)
+	})
+	definition = strings.ReplaceAll(definition, `"ForeignKeys":[]`, `"ForeignKeys":null`)
+	definition = strings.ReplaceAll(definition, `"ForeignKeys":[,`, `"ForeignKeys":[`)
+	strip("index "+index, regexp.MustCompile(`\{"Name":"`+regexp.QuoteMeta(index)+`"[^}]*\},?`), nil)
+	return definition
+}
+
 // withoutIntendedObjectChange undoes a change the baseline makes to an object
 // on purpose, after checking it is there: each PostgreSQL trigger function
 // keeps the schema's search_path (SET search_path FROM CURRENT), so a write
@@ -84,6 +232,21 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 		definition = intendedTestsColumnJSON.ReplaceAllString(definition, "")
 		definition = intendedTestsColumnLine.ReplaceAllString(definition, "")
 		return definition
+	}
+	// An added column is taken out first; the table's other intended changes
+	// below still apply to what is left.
+	for _, change := range intendedAddedColumns {
+		if key == "catalog:"+change.table || key == "table:"+change.table {
+			definition = withoutIntendedAddedColumn(t, dialect, key, definition, change.table, change.column, change.parent, change.index)
+		}
+	}
+	if dialect == storeDialectPostgres {
+		if changes, ok := intendedPostgresIndexChanges[key]; ok {
+			definition = withoutPostgresIndexChanges(t, key, definition, changes)
+		}
+		if table, ok := intendedPostgresFloatTable(key); ok {
+			return withoutPostgresDoublePrecision(t, key, definition, intendedPostgresFloatColumns[table])
+		}
 	}
 	if dialect != storeDialectPostgres || !strings.HasPrefix(key, "function:") {
 		return definition
@@ -128,8 +291,14 @@ func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
 			differences = append(differences, "changed: "+key+"\n    now: "+strings.ReplaceAll(got, "\n", "\n         "))
 		}
 	}
+	added := baselineAddedObjects(dialect)
+	for key := range added {
+		if _, ok := objects[key]; !ok {
+			differences = append(differences, "added object missing: "+key)
+		}
+	}
 	for key := range objects {
-		if _, ok := reference.Objects[key]; !ok {
+		if _, ok := reference.Objects[key]; !ok && !added[key] {
 			differences = append(differences, "unexpected: "+key)
 		}
 	}

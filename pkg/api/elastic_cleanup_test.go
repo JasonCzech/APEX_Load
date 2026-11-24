@@ -53,7 +53,7 @@ func newElasticCleanupFixture(t *testing.T, reconcile ...bool) elasticCleanupFix
 	} {
 		c.Name, c.Health, c.LastSeenAt = c.ID, "healthy", &now
 		c.AllowedMetricPacks = []string{"elastic"}
-		if err = durable.SaveMonitoringCollector(&c); err != nil {
+		if err = durable.CreateMonitoringCollector(&c); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -951,7 +951,7 @@ func TestOrphanAuditDenormalisedCopies(t *testing.T) {
 
 func testOrphanAuditDenormalisedCopies(t *testing.T, store *SQLiteStore) {
 	now := time.Now().UTC().Truncate(time.Second)
-	orphanExec(t, store, `INSERT INTO scenarios (id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, "scn-live", "live", "1m", now, now)
+	orphanExec(t, store, `INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, "scn-live", DefaultProjectID, "live", "1m", now, now)
 	orphanExec(t, store, `INSERT INTO scenario_schedules (id, scenario_id, project_id, name, cron_expr, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		"sched-live", "scn-live", nil, "nightly", "0 0 * * *", now, now)
 	orphanExec(t, store, `INSERT INTO execution_plans (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, "plan-live", DefaultProjectID, "plan", now, now)

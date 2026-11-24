@@ -237,6 +237,12 @@ to related rows.
   in the [governance audit](#/access?setting=audit) as `system.database.browse`, with
   the filter column but not the filter value. If the audit trail cannot be written,
   the rows are withheld.
+- **Schema differences.** The page lists how the database differs from this build's
+  schema (an index or trigger dropped by hand, say), as the controller found it at its
+  start, even while the browser itself is off. Differences marked repairable are
+  re-created by starting the controller once with `APEXLOAD_SCHEMA_REPAIR=1` (with a
+  login that owns the schema on PostgreSQL); fix the others by hand. See the
+  [runbook](ENTERPRISE_PLATFORM_RUNBOOK.md) for what repair mode does.
 
 **Export CSV** saves the open table with its applied filter and order as
 `apexload-<table>-<UTC date>.csv`: a header row of column names, then the rows.
