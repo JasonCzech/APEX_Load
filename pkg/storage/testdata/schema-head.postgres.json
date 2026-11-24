@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "1c23d2374d73553c5f2e793c3f533c7033e5921d92f38d82fa3d0f0bab38fbfd",
+  "fingerprint": "71220b7222c4353afc183e4cea5a6b31cce7c6fa3f855aad8fcd35ecbec70155",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -2011,7 +2011,7 @@
       ],
       "foreign_keys": [
         {"name":"apexload_fk_grafana_dashboard_snapshots_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
-        {"name":"apexload_fk_grafana_dashboard_snapshots_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"name":"apexload_fk_grafana_dashboard_snapshots_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"grafana_dashboard_snapshots_pkey","columns":["test_id"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id)"},
@@ -3993,7 +3993,7 @@
         {"name":"timestamp","type":"timestamp with time zone"}
       ],
       "foreign_keys": [
-        {"name":"apexload_fk_test_history_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"name":"apexload_fk_test_history_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_test_history_test_time","columns":["test_id","timestamp"],"origin":"index","definition":"USING btree (test_id, \"timestamp\")"}
@@ -4041,7 +4041,7 @@
         {"name":"websocket_dropped_messages","type":"bigint"}
       ],
       "foreign_keys": [
-        {"name":"apexload_fk_test_interval_summaries_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"name":"apexload_fk_test_interval_summaries_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_test_interval_summaries_test_time","columns":["test_id","timestamp"],"origin":"index","definition":"USING btree (test_id, \"timestamp\")"}
@@ -4060,7 +4060,7 @@
         {"name":"updated_by","type":"text"}
       ],
       "foreign_keys": [
-        {"name":"apexload_fk_test_notes_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"name":"apexload_fk_test_notes_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_test_notes_test_id","columns":["test_id"],"origin":"index","definition":"USING btree (test_id)"},
@@ -4083,7 +4083,7 @@
         {"name":"test_id","type":"text","not_null":true}
       ],
       "foreign_keys": [
-        {"name":"apexload_fk_test_telemetry_policy_segments_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"name":"apexload_fk_test_telemetry_policy_segments_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"test_telemetry_policy_segments_pkey","columns":["test_id","sequence"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id, sequence)"},

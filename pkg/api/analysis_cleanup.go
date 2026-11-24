@@ -21,20 +21,32 @@ func (s *Server) retryAnalysisCleanup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(jobs) > 0 {
-		if err := ensureAnalysisBackend(s.store); err != nil {
-			return err
+	// Import-asset objects are not analytical data: their cleanup neither
+	// binds nor needs the analytical storage identity, so an analytics
+	// backend that cannot be bound skips only the analytical jobs.
+	var failures []error
+	var backendErr error
+	backendChecked := false
+	for _, j := range jobs {
+		if j.Kind == storage.ImportAssetCleanupKind || backendChecked {
+			continue
+		}
+		backendChecked = true
+		if backendErr = ensureAnalysisBackend(s.store); backendErr != nil {
+			failures = append(failures, backendErr)
 		}
 	}
 	// One job's failure never stops the sweep: jobs that tie on not_before
 	// (a coarse wall clock, as on Windows, gives a dataset and its attempts
 	// one timestamp) are ordered by resource ID, so a failing job could
 	// otherwise keep every job behind it from ever running.
-	var failures []error
 	for _, j := range jobs {
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, err)
 			break
+		}
+		if j.Kind != storage.ImportAssetCleanupKind && backendErr != nil {
+			continue
 		}
 		err := s.retryAnalysisCleanupJob(ctx, store, j)
 		if errors.Is(err, errAnalysisCleanupPhysical) {
@@ -51,6 +63,9 @@ func (s *Server) retryAnalysisCleanup(ctx context.Context) error {
 // every parent descriptor supply actual nil closure proof. An unjoined owner
 // remains queued and is moved out of the bounded first page for fair retries.
 func (s *Server) retryAnalysisCleanupJob(ctx context.Context, store storage.AnalysisCleanupStore, j storage.AnalysisCleanupJob) error {
+	if j.Kind == storage.ImportAssetCleanupKind {
+		return s.retryImportAssetCleanupJob(ctx, store, j)
+	}
 	if j.Kind == "monitor-object" {
 		management, ok := s.store.(storage.ManagementMonitorStore)
 		if !ok {
