@@ -41,6 +41,35 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
  format_version INTEGER NOT NULL,
  envelope TEXT NOT NULL,
  created_at DATETIME NOT NULL)`,
+		// Per-run report commentary, the run's analyst verdict, once-only
+		// notification claims and the RCA automatic-admission retry intent.
+		// Each row belongs to one run and goes with it.
+		`CREATE TABLE IF NOT EXISTS run_report_annotations (
+ test_id TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
+ profile TEXT NOT NULL,
+ payload_json TEXT NOT NULL,
+ updated_at DATETIME NOT NULL,
+ updated_by TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(test_id,profile))`,
+		`CREATE TABLE IF NOT EXISTS run_report_verdicts (
+ test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
+ payload_json TEXT NOT NULL,
+ updated_at DATETIME NOT NULL,
+ updated_by TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS run_notification_claims (
+ test_id TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL,
+ claimed_at DATETIME NOT NULL,
+ marker TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(test_id,kind))`,
+		`CREATE TABLE IF NOT EXISTS rca_auto_admissions (
+ test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
+ project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ incarnation TEXT NOT NULL,
+ start_time DATETIME NOT NULL,
+ end_time DATETIME,
+ token TEXT NOT NULL,
+ version INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS telemetry_notification_deliveries (
  event_id TEXT NOT NULL REFERENCES telemetry_notification_events(id) ON DELETE CASCADE,
  destination TEXT NOT NULL,
@@ -2116,6 +2145,7 @@ var schemaIndexesAfterIndexWave = []schemaIndex{
 	{name: "idx_admin_support_requests_status_created_at_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_status_created_at_id ON admin_support_requests(status, created_at DESC, id DESC)`},
 	{name: "idx_admin_support_requests_created_at_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_created_at_id ON admin_support_requests(created_at DESC, id DESC)`},
 	{name: "idx_admin_support_requests_idempotency_key_hash", query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_support_requests_idempotency_key_hash ON admin_support_requests(idempotency_key_hash)`},
+	{name: "idx_rca_auto_admissions_project_id", query: `CREATE INDEX IF NOT EXISTS idx_rca_auto_admissions_project_id ON rca_auto_admissions(project_id)`},
 }
 
 var schemaIndexesBeforeIndexWave = []schemaIndex{

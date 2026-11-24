@@ -3,14 +3,14 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
 	"time"
 )
 
 // RCAAutoAdmission is a retry intent, not an analysis. Evidence is frozen only
-// when admission succeeds. Raw is an opaque compare-delete token.
+// when admission succeeds. Token is the compare-delete witness: every
+// attachment replaces it, so an older admission cannot acknowledge a newer one.
 type RCAAutoAdmission struct {
 	Version     int       `json:"version"`
 	TestID      string    `json:"test_id"`
@@ -19,20 +19,30 @@ type RCAAutoAdmission struct {
 	StartTime   time.Time `json:"start_time"`
 	EndTime     time.Time `json:"end_time"`
 	Token       string    `json:"token"`
-	Raw         string    `json:"-"`
-	Key         string    `json:"-"`
 }
 
-const rcaAutoAdmissionSuffix = "rca-auto-admission:v1"
+// rcaAutoAdmissionVersion is the only intent version this build processes; a
+// row of another version is kept and skipped.
+const rcaAutoAdmissionVersion = 1
 
-func rcaAutoAdmissionKey(id string) string {
-	return RunNotificationClaimPrefix(id) + rcaAutoAdmissionSuffix
-}
-
-// The notification namespace uses the existing run/project deletion graph.
+// The intent row references its run, so run and project deletion remove it.
+//
+// Lock order on PostgreSQL is project, then run, the order project deletion
+// takes (lockProjectDeletionRows): the intent and evidence writes that follow
+// key-share the project row through their project_id foreign keys, so locking
+// the run first would deadlock with a concurrent project delete.
 func (s *SQLiteStore) rcaAutoAdmissionIdentity(tx *storeTx, id string) (*RCAAutoAdmission, error) {
+	var project string
 	if s.db.dialect == storeDialectSQLite {
 		if _, err := tx.Exec(`UPDATE tests SET id=id WHERE id=?`, id); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := tx.QueryRow(`SELECT COALESCE(NULLIF(project_id,''),?) FROM tests WHERE id=?`, DefaultProjectID, id).Scan(&project); err != nil {
+			return nil, err
+		}
+		var locked string
+		if err := tx.QueryRow(`SELECT id FROM projects WHERE id=? FOR KEY SHARE`, project).Scan(&locked); err != nil {
 			return nil, err
 		}
 	}
@@ -46,11 +56,17 @@ func (s *SQLiteStore) rcaAutoAdmissionIdentity(tx *storeTx, id string) (*RCAAuto
 	if err := tx.QueryRow(q, joinArgs([]any{DefaultProjectID, id}, terminalRunStatusArgs, []any{DefaultProjectID})...).Scan(&in.TestID, &in.ProjectID, &in.StartTime, &end, &provenance); err != nil {
 		return nil, err
 	}
+	// A run moved to another project between the two reads holds no lock
+	// on its new project: treat it as not admissible now; a later retry
+	// takes the locks in order again.
+	if project != "" && in.ProjectID != project {
+		return nil, sql.ErrNoRows
+	}
 	incarnation, err := testRunIncarnationJSON(provenance)
 	if err != nil {
 		return nil, err
 	}
-	in.Version = 1
+	in.Version = rcaAutoAdmissionVersion
 	in.Incarnation = incarnation
 	if end.Valid {
 		in.EndTime = end.Time
@@ -60,6 +76,34 @@ func (s *SQLiteStore) rcaAutoAdmissionIdentity(tx *storeTx, id string) (*RCAAuto
 func sameRCAAutoAdmission(a, b *RCAAutoAdmission) bool {
 	return a.TestID == b.TestID && a.ProjectID == b.ProjectID && a.Incarnation == b.Incarnation && a.StartTime.Equal(b.StartTime) && a.EndTime.Equal(b.EndTime)
 }
+
+const rcaAutoAdmissionSelect = `SELECT test_id,project_id,incarnation,start_time,end_time,token,version FROM rca_auto_admissions`
+
+func scanRCAAutoAdmission(row interface{ Scan(...any) error }) (*RCAAutoAdmission, error) {
+	var in RCAAutoAdmission
+	var end sql.NullTime
+	if err := row.Scan(&in.TestID, &in.ProjectID, &in.Incarnation, &in.StartTime, &end, &in.Token, &in.Version); err != nil {
+		return nil, err
+	}
+	if end.Valid {
+		in.EndTime = end.Time
+	}
+	return &in, nil
+}
+
+func rcaAutoAdmissionEndTime(in *RCAAutoAdmission) any {
+	if in.EndTime.IsZero() {
+		return nil
+	}
+	return in.EndTime.UTC()
+}
+
+// storedRCAAutoAdmissionMatches reports whether the stored intent is still the
+// one the caller holds: the same version, token and run identity.
+func storedRCAAutoAdmissionMatches(stored, in *RCAAutoAdmission) bool {
+	return stored.Version == in.Version && stored.Token == in.Token && sameRCAAutoAdmission(stored, in)
+}
+
 func (s *SQLiteStore) EnsureRCAAutoAdmission(ctx context.Context, id string) (*RCAAutoAdmission, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -70,42 +114,35 @@ func (s *SQLiteStore) EnsureRCAAutoAdmission(ctx context.Context, id string) (*R
 	if err != nil {
 		return nil, err
 	}
-	key := rcaAutoAdmissionKey(in.TestID)
-	var old string
-	err = tx.QueryRow(`SELECT value FROM app_settings WHERE key=?`, key).Scan(&old)
+	var version int
+	err = tx.QueryRow(`SELECT version FROM rca_auto_admissions WHERE test_id=?`, in.TestID).Scan(&version)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if err == nil {
-		var prior RCAAutoAdmission
-		if len(old) > 4096 || json.Unmarshal([]byte(old), &prior) != nil || prior.Version != 1 {
-			return nil, errors.New("unsupported RCA auto-admission intent")
-		}
+	if err == nil && version != rcaAutoAdmissionVersion {
+		return nil, errors.New("unsupported RCA auto-admission intent")
 	}
 	// Each attachment replaces the acknowledgement token, even for the same
 	// incarnation: an older admission must not acknowledge a newer refresh.
 	in.Token = uuid.NewString()
-	raw, err := json.Marshal(in)
-	if err != nil {
+	if _, err = tx.Exec(`INSERT INTO rca_auto_admissions(test_id,project_id,incarnation,start_time,end_time,token,version) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT(test_id) DO UPDATE SET project_id=excluded.project_id,incarnation=excluded.incarnation,start_time=excluded.start_time,end_time=excluded.end_time,token=excluded.token,version=excluded.version`,
+		in.TestID, in.ProjectID, in.Incarnation, in.StartTime.UTC(), rcaAutoAdmissionEndTime(in), in.Token, in.Version); err != nil {
 		return nil, err
 	}
-	if len(raw) > 4096 {
-		return nil, errors.New("RCA admission identity too large")
-	}
-	if _, err = tx.Exec(`INSERT INTO app_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, key, string(raw), time.Now().UTC()); err != nil {
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	in.Raw = string(raw)
-	in.Key = key
-	return in, tx.Commit()
+	return in, nil
 }
 
-// Keyset progress includes unsupported records, so they cannot starve later runs.
+// ListRCAAutoAdmissions is a keyset scan on the run id. The returned cursor
+// includes unsupported records, so they cannot starve later runs.
 func (s *SQLiteStore) ListRCAAutoAdmissions(ctx context.Context, after string, limit int) ([]RCAAutoAdmission, string, error) {
 	if limit < 1 || limit > 32 {
 		return nil, "", errors.New("invalid RCA admission scan limit")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT key,value FROM app_settings WHERE key>? AND key LIKE 'run:notifications:%:rca-auto-admission:v1' ORDER BY key LIMIT ?`, after, limit)
+	rows, err := s.db.QueryContext(ctx, rcaAutoAdmissionSelect+` WHERE test_id>? ORDER BY test_id LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, "", err
 	}
@@ -113,21 +150,23 @@ func (s *SQLiteStore) ListRCAAutoAdmissions(ctx context.Context, after string, l
 	var out []RCAAutoAdmission
 	next := ""
 	for rows.Next() {
-		var key, raw string
-		if err := rows.Scan(&key, &raw); err != nil {
+		in, err := scanRCAAutoAdmission(rows)
+		if err != nil {
 			return nil, "", err
 		}
-		next = key
-		var in RCAAutoAdmission
-		if len(raw) > 4096 || json.Unmarshal([]byte(raw), &in) != nil || in.Version != 1 || in.Token == "" || key != rcaAutoAdmissionKey(in.TestID) {
+		next = in.TestID
+		if in.Version != rcaAutoAdmissionVersion || in.Token == "" {
 			continue
 		}
-		in.Key = key
-		in.Raw = raw
-		out = append(out, in)
+		out = append(out, *in)
 	}
 	return out, next, rows.Err()
 }
+
+func (s *SQLiteStore) loadRCAAutoAdmissionTx(tx *storeTx, testID string) (*RCAAutoAdmission, error) {
+	return scanRCAAutoAdmission(tx.QueryRow(rcaAutoAdmissionSelect+` WHERE test_id=?`, testID))
+}
+
 func (s *SQLiteStore) RCAAutoAdmissionCurrent(ctx context.Context, in RCAAutoAdmission) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -141,21 +180,20 @@ func (s *SQLiteStore) RCAAutoAdmissionCurrent(ctx context.Context, in RCAAutoAdm
 	if err != nil {
 		return false, err
 	}
-	var raw string
-	err = tx.QueryRow(`SELECT value FROM app_settings WHERE key=?`, in.Key).Scan(&raw)
+	stored, err := s.loadRCAAutoAdmissionTx(tx, in.TestID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return sameRCAAutoAdmission(current, &in) && raw == in.Raw, tx.Commit()
+	return sameRCAAutoAdmission(current, &in) && storedRCAAutoAdmissionMatches(stored, &in), tx.Commit()
 }
 func (s *SQLiteStore) FinishRCAAutoAdmission(ctx context.Context, in RCAAutoAdmission) error {
-	if in.Key != rcaAutoAdmissionKey(in.TestID) || in.Raw == "" {
+	if in.TestID == "" || in.Token == "" {
 		return errors.New("invalid RCA admission completion")
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM app_settings WHERE key=? AND value=?`, in.Key, in.Raw)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM rca_auto_admissions WHERE test_id=? AND token=?`, in.TestID, in.Token)
 	return err
 }
 
@@ -173,15 +211,14 @@ func (s *SQLiteStore) lockRCAAutoAdmissionTx(tx *storeTx, in *RCAAutoAdmission) 
 	if err != nil {
 		return err
 	}
-	var raw string
-	err = tx.QueryRow(`SELECT value FROM app_settings WHERE key=?`, in.Key).Scan(&raw)
+	stored, err := s.loadRCAAutoAdmissionTx(tx, in.TestID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrRCAAutoAdmissionSuperseded
 	}
 	if err != nil {
 		return err
 	}
-	if in.Key != rcaAutoAdmissionKey(in.TestID) || !sameRCAAutoAdmission(current, in) || raw != in.Raw {
+	if in.Token == "" || !sameRCAAutoAdmission(current, in) || !storedRCAAutoAdmissionMatches(stored, in) {
 		return ErrRCAAutoAdmissionSuperseded
 	}
 	return nil

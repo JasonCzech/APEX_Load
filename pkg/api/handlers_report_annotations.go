@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // reportAnnotationsResponse is the payload returned to the dashboard report
@@ -120,6 +122,12 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	}
 	updated, err := saveReportAnnotationsIfUnchanged(s.store, ann, req.ExpectedUpdatedAt)
 	if err != nil {
+		// The commentary row references the stored run: a run deleted (or
+		// never stored) since the lookup above is not found.
+		if errors.Is(err, storage.ErrRunReportRunMissing) {
+			writeError(w, http.StatusNotFound, "test not found")
+			return
+		}
 		if errors.Is(err, errReportAnnotationsTooLarge) {
 			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 			return
@@ -141,6 +149,10 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 			UpdatedBy:          ann.UpdatedBy,
 		}
 		saved, err := saveRunReportVerdictIfUnchanged(s.store, testID, *currentVerdict, currentVerdictRaw)
+		if errors.Is(err, storage.ErrRunReportRunMissing) {
+			writeError(w, http.StatusNotFound, "test not found")
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "report commentary was saved but the analyst verdict was not: "+err.Error())
 			return

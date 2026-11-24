@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "abe01f8045711a1ebc0c8eb1460358e43b85df5963a2881cfecb3874b2ddd7da",
+  "fingerprint": "6e0119c07cc511d974ee3a456e1c435db09bb64632ea3d80ef84aaaf8bc0c963",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -2699,6 +2699,27 @@
       ]
     },
     {
+      "name": "rca_auto_admissions",
+      "primary_key": ["test_id"],
+      "columns": [
+        {"name":"end_time","type":"timestamp with time zone"},
+        {"name":"incarnation","type":"text","not_null":true},
+        {"name":"project_id","type":"text","not_null":true},
+        {"name":"start_time","type":"timestamp with time zone","not_null":true},
+        {"name":"test_id","type":"text","not_null":true},
+        {"name":"token","type":"text","not_null":true},
+        {"name":"version","type":"bigint","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_rca_auto_admissions_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"name":"apexload_fk_rca_auto_admissions_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_rca_auto_admissions_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
+        {"name":"rca_auto_admissions_pkey","columns":["test_id"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id)"}
+      ]
+    },
+    {
       "name": "rca_critiques",
       "primary_key": ["id"],
       "columns": [
@@ -3142,6 +3163,22 @@
       ]
     },
     {
+      "name": "run_notification_claims",
+      "primary_key": ["test_id","kind"],
+      "columns": [
+        {"name":"claimed_at","type":"timestamp with time zone","not_null":true},
+        {"name":"kind","type":"text","not_null":true},
+        {"name":"marker","type":"text","not_null":true,"default":"''::text"},
+        {"name":"test_id","type":"text","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_run_notification_claims_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"run_notification_claims_pkey","columns":["test_id","kind"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id, kind)"}
+      ]
+    },
+    {
       "name": "run_rendezvous",
       "primary_key": ["run_id","group_name"],
       "columns": [
@@ -3162,6 +3199,39 @@
       "indexes": [
         {"name":"idx_run_rendezvous_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"run_rendezvous_pkey","columns":["run_id","group_name"],"unique":true,"origin":"primary_key","definition":"USING btree (run_id, group_name)"}
+      ]
+    },
+    {
+      "name": "run_report_annotations",
+      "primary_key": ["test_id","profile"],
+      "columns": [
+        {"name":"payload_json","type":"text","not_null":true},
+        {"name":"profile","type":"text","not_null":true},
+        {"name":"test_id","type":"text","not_null":true},
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true},
+        {"name":"updated_by","type":"text","not_null":true,"default":"''::text"}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_run_report_annotations_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"run_report_annotations_pkey","columns":["test_id","profile"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id, profile)"}
+      ]
+    },
+    {
+      "name": "run_report_verdicts",
+      "primary_key": ["test_id"],
+      "columns": [
+        {"name":"payload_json","type":"text","not_null":true},
+        {"name":"test_id","type":"text","not_null":true},
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true},
+        {"name":"updated_by","type":"text","not_null":true,"default":"''::text"}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_run_report_verdicts_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"run_report_verdicts_pkey","columns":["test_id"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id)"}
       ]
     },
     {

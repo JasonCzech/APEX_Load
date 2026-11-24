@@ -65,12 +65,12 @@ var Domains = []Domain{
 		Summary: "A run is a row in tests. It references its scenario, release and application, and also keeps a copy of the groups, pools, goals and plan it started with, so later edits to the scenario do not change its history. Interval summaries are the per-interval metrics written while the run is live. Telemetry policy segments record each policy change made while a run is live, in order, without rewriting earlier ones.",
 		Tables: []string{"tests", "test_history", "test_interval_summaries", "test_notes", "run_annotations", "preparations",
 			"run_rendezvous", "threshold_evaluations", "threshold_incidents", "baseline_comparison_snapshots",
-			"usage_accounting_snapshots", "test_telemetry_policy_segments"},
+			"usage_accounting_snapshots", "test_telemetry_policy_segments", "run_report_annotations", "run_report_verdicts"},
 	},
 	{
 		Title:   "Run analysis & live state",
 		Summary: "Root-cause analyses are revisioned per run, with critiques and evidence revisions. Run live tables hold shared mutable data while a run executes, journal every change, and can be finalized into a shared data pool.",
-		Tables: []string{"rca_analyses", "rca_critiques", "rca_evidence_revisions", "runtime_secret_provisioning_attempts",
+		Tables: []string{"rca_analyses", "rca_critiques", "rca_evidence_revisions", "rca_auto_admissions", "runtime_secret_provisioning_attempts",
 			"live_tables", "live_table_journal", "live_table_finalizations"},
 	},
 	{
@@ -79,7 +79,7 @@ var Domains = []Domain{
 		Tables: []string{"run_archives", "archive_finalization_jobs", "archive_refresh_jobs", "archive_cleanup_jobs",
 			"archive_version_cleanup_jobs", "run_archive_collection_intents", "run_archive_failures",
 			"run_archive_replica_holds", "run_evidence_receipts", "telemetry_notification_events",
-			"telemetry_notification_deliveries", "telemetry_notification_publications"},
+			"telemetry_notification_deliveries", "telemetry_notification_publications", "run_notification_claims"},
 	},
 	{
 		Title:   "Execution infrastructure",

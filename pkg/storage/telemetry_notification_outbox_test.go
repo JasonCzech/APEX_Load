@@ -268,7 +268,8 @@ func checkTelemetryNotificationOutboxAdmissionAndBounds(t *testing.T, s *SQLiteS
 	if _, state, err := s.EnqueueTelemetryNotification(ctx, legacy, now); err != nil || state != "legacy_claim" {
 		t.Fatalf("legacy=%s %v", state, err)
 	}
-	marker, err := s.GetSetting(RunNotificationClaimPrefix(legacy.TestID) + "telemetry_acceptance:fail")
+	var marker string
+	err := s.db.QueryRow(`SELECT marker FROM run_notification_claims WHERE test_id=? AND kind=?`, legacy.TestID, "telemetry_acceptance:fail").Scan(&marker)
 	if err != nil || marker == telemetryNotificationLegacyMarker {
 		t.Fatal("legacy delivery uncertainty overwritten")
 	}

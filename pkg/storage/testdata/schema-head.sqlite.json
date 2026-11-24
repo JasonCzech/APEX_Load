@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 100,
-  "fingerprint": "b9ad0abbe60b2353ac1d7e22d410c37f9ca29d0d4093c6ddf4d077900d743c96",
+  "fingerprint": "166beb7c3d8a4bd3aa1099f193e6c50c087a6986d1c4c6bede9bda8ea8f09556",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -2700,6 +2700,27 @@
       ]
     },
     {
+      "name": "rca_auto_admissions",
+      "primary_key": ["test_id"],
+      "columns": [
+        {"name":"end_time","type":"DATETIME"},
+        {"name":"incarnation","type":"TEXT","not_null":true},
+        {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"start_time","type":"DATETIME","not_null":true},
+        {"name":"test_id","type":"TEXT"},
+        {"name":"token","type":"TEXT","not_null":true},
+        {"name":"version","type":"INTEGER","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_rca_auto_admissions_project_id","columns":["project_id"],"origin":"index"},
+        {"name":"sqlite_autoindex_rca_auto_admissions_1","columns":["test_id"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
       "name": "rca_critiques",
       "primary_key": ["id"],
       "columns": [
@@ -3143,6 +3164,22 @@
       ]
     },
     {
+      "name": "run_notification_claims",
+      "primary_key": ["test_id","kind"],
+      "columns": [
+        {"name":"claimed_at","type":"DATETIME","not_null":true},
+        {"name":"kind","type":"TEXT","not_null":true},
+        {"name":"marker","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"test_id","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"sqlite_autoindex_run_notification_claims_1","columns":["test_id","kind"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
       "name": "run_rendezvous",
       "primary_key": ["run_id","group_name"],
       "columns": [
@@ -3163,6 +3200,39 @@
       "indexes": [
         {"name":"idx_run_rendezvous_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_run_rendezvous_1","columns":["run_id","group_name"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "run_report_annotations",
+      "primary_key": ["test_id","profile"],
+      "columns": [
+        {"name":"payload_json","type":"TEXT","not_null":true},
+        {"name":"profile","type":"TEXT","not_null":true},
+        {"name":"test_id","type":"TEXT","not_null":true},
+        {"name":"updated_at","type":"DATETIME","not_null":true},
+        {"name":"updated_by","type":"TEXT","not_null":true,"default":"''"}
+      ],
+      "foreign_keys": [
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"sqlite_autoindex_run_report_annotations_1","columns":["test_id","profile"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "run_report_verdicts",
+      "primary_key": ["test_id"],
+      "columns": [
+        {"name":"payload_json","type":"TEXT","not_null":true},
+        {"name":"test_id","type":"TEXT"},
+        {"name":"updated_at","type":"DATETIME","not_null":true},
+        {"name":"updated_by","type":"TEXT","not_null":true,"default":"''"}
+      ],
+      "foreign_keys": [
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"sqlite_autoindex_run_report_verdicts_1","columns":["test_id"],"unique":true,"origin":"primary_key"}
       ]
     },
     {
