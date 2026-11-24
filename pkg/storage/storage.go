@@ -167,7 +167,9 @@ type Store interface {
 	DeleteCorrelationRuleset(id string) error
 
 	// Monitoring collectors (restricted-network agent control plane).
-	SaveMonitoringCollector(collector *MonitoringCollector) error
+	// CreateMonitoringCollector is create-only: a taken id is refused with
+	// ErrMonitoringCollectorExists (edits use the PATCH/rotation methods).
+	CreateMonitoringCollector(collector *MonitoringCollector) error
 	GetMonitoringCollector(id string) (*MonitoringCollector, error)
 	ListMonitoringCollectors(projectID string, limit int, offset int) ([]*MonitoringCollector, error)
 	DeleteMonitoringCollector(id string) error
@@ -191,7 +193,9 @@ type Store interface {
 	GetGrafanaDashboardSnapshot(testID, projectID string) (*GrafanaDashboardSnapshot, error)
 
 	// Reusable blocks: user-saved authoring components, scoped per project.
-	SaveReusableBlock(block *ReusableBlock) error
+	// CreateReusableBlock is create-only: a taken id is refused with
+	// ErrReusableBlockExists. Blocks have no update path.
+	CreateReusableBlock(block *ReusableBlock) error
 	GetReusableBlock(id string) (*ReusableBlock, error)
 	ListReusableBlocks(projectID string) ([]*ReusableBlock, error)
 	DeleteReusableBlock(id string) error

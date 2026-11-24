@@ -233,7 +233,7 @@ func TestScenarioAuthoringViewRotatesForEveryAuthoredPart(t *testing.T) {
 		}
 	})
 	rotate("monitor selection", func() {
-		if err := store.SaveMonitoringCollector(&storage.MonitoringCollector{ID: "authoring-collector", Name: "collector", ProjectID: storage.DefaultProjectID, TokenHash: hashAPIKey("authoring-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"go-runtime"}}); err != nil {
+		if err := store.CreateMonitoringCollector(&storage.MonitoringCollector{ID: "authoring-collector", Name: "collector", ProjectID: storage.DefaultProjectID, TokenHash: hashAPIKey("authoring-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"go-runtime"}}); err != nil {
 			t.Fatal(err)
 		}
 		source, err := store.SaveMonitorSource(storage.MonitorSource{ID: "authoring-source", ProjectID: storage.DefaultProjectID, Name: "runtime", Service: "orders", CollectorID: "authoring-collector", Pack: "go-runtime", IntervalSeconds: 15, Enabled: true}, 0)

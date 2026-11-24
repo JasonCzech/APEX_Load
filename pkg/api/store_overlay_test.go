@@ -1653,6 +1653,15 @@ func (o *sqliteStoreOverlay) CreateImportAsset(a0 *storage.ImportAsset) error {
 	return o.base().CreateImportAsset(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateMonitoringCollector(a0 *storage.MonitoringCollector) error {
+	if fake, ok := o.fake.(interface {
+		CreateMonitoringCollector(*storage.MonitoringCollector) error
+	}); ok {
+		return fake.CreateMonitoringCollector(a0)
+	}
+	return o.base().CreateMonitoringCollector(a0)
+}
+
 func (o *sqliteStoreOverlay) CreateOrGetAdminSupportRequest(a0 context.Context, a1 *storage.AdminSupportRequest) (*storage.AdminSupportRequest, bool, error) {
 	if fake, ok := o.fake.(interface {
 		CreateOrGetAdminSupportRequest(context.Context, *storage.AdminSupportRequest) (*storage.AdminSupportRequest, bool, error)
@@ -1793,6 +1802,15 @@ func (o *sqliteStoreOverlay) CreateRCACritique(a0 storage.RCACritique) (*storage
 		return fake.CreateRCACritique(a0)
 	}
 	return o.base().CreateRCACritique(a0)
+}
+
+func (o *sqliteStoreOverlay) CreateReusableBlock(a0 *storage.ReusableBlock) error {
+	if fake, ok := o.fake.(interface {
+		CreateReusableBlock(*storage.ReusableBlock) error
+	}); ok {
+		return fake.CreateReusableBlock(a0)
+	}
+	return o.base().CreateReusableBlock(a0)
 }
 
 func (o *sqliteStoreOverlay) CreateRuntimeSecretProvisioningAttempt(a0 *storage.RuntimeSecretProvisioningAttempt) (bool, error) {
@@ -7545,15 +7563,6 @@ func (o *sqliteStoreOverlay) SaveMonitorSource(a0 storage.MonitorSource, a1 int6
 	return o.base().SaveMonitorSource(a0, a1)
 }
 
-func (o *sqliteStoreOverlay) SaveMonitoringCollector(a0 *storage.MonitoringCollector) error {
-	if fake, ok := o.fake.(interface {
-		SaveMonitoringCollector(*storage.MonitoringCollector) error
-	}); ok {
-		return fake.SaveMonitoringCollector(a0)
-	}
-	return o.base().SaveMonitoringCollector(a0)
-}
-
 func (o *sqliteStoreOverlay) SaveObjectActivity(a0 *storage.ObjectActivityEvent) error {
 	if fake, ok := o.fake.(interface {
 		SaveObjectActivity(*storage.ObjectActivityEvent) error
@@ -7647,15 +7656,6 @@ func (o *sqliteStoreOverlay) SaveRepositoryCategory(a0 *storage.RepositoryCatego
 		return fake.SaveRepositoryCategory(a0)
 	}
 	return o.base().SaveRepositoryCategory(a0)
-}
-
-func (o *sqliteStoreOverlay) SaveReusableBlock(a0 *storage.ReusableBlock) error {
-	if fake, ok := o.fake.(interface {
-		SaveReusableBlock(*storage.ReusableBlock) error
-	}); ok {
-		return fake.SaveReusableBlock(a0)
-	}
-	return o.base().SaveReusableBlock(a0)
 }
 
 func (o *sqliteStoreOverlay) SaveRunAnnotations(a0 string, a1 string, a2 storage.RunAnnotationSet, a3 int64) (bool, error) {
@@ -9219,6 +9219,24 @@ func (o *storeInterfaceOverlay) CreateExecutionPlanScheduleOccurrenceIfAbsent(a0
 	return o.base().CreateExecutionPlanScheduleOccurrenceIfAbsent(a0)
 }
 
+func (o *storeInterfaceOverlay) CreateMonitoringCollector(a0 *storage.MonitoringCollector) error {
+	if fake, ok := o.fake.(interface {
+		CreateMonitoringCollector(*storage.MonitoringCollector) error
+	}); ok {
+		return fake.CreateMonitoringCollector(a0)
+	}
+	return o.base().CreateMonitoringCollector(a0)
+}
+
+func (o *storeInterfaceOverlay) CreateReusableBlock(a0 *storage.ReusableBlock) error {
+	if fake, ok := o.fake.(interface {
+		CreateReusableBlock(*storage.ReusableBlock) error
+	}); ok {
+		return fake.CreateReusableBlock(a0)
+	}
+	return o.base().CreateReusableBlock(a0)
+}
+
 func (o *storeInterfaceOverlay) CreateTestNote(a0 *storage.TestNote) error {
 	if fake, ok := o.fake.(interface{ CreateTestNote(*storage.TestNote) error }); ok {
 		return fake.CreateTestNote(a0)
@@ -10504,15 +10522,6 @@ func (o *storeInterfaceOverlay) SaveHistory(a0 string, a1 time.Time, a2 any) err
 	return o.base().SaveHistory(a0, a1, a2)
 }
 
-func (o *storeInterfaceOverlay) SaveMonitoringCollector(a0 *storage.MonitoringCollector) error {
-	if fake, ok := o.fake.(interface {
-		SaveMonitoringCollector(*storage.MonitoringCollector) error
-	}); ok {
-		return fake.SaveMonitoringCollector(a0)
-	}
-	return o.base().SaveMonitoringCollector(a0)
-}
-
 func (o *storeInterfaceOverlay) SaveObjectRepository(a0 *storage.ObjectRepository) error {
 	if fake, ok := o.fake.(interface {
 		SaveObjectRepository(*storage.ObjectRepository) error
@@ -10561,15 +10570,6 @@ func (o *storeInterfaceOverlay) SaveRepositoryCategory(a0 *storage.RepositoryCat
 		return fake.SaveRepositoryCategory(a0)
 	}
 	return o.base().SaveRepositoryCategory(a0)
-}
-
-func (o *storeInterfaceOverlay) SaveReusableBlock(a0 *storage.ReusableBlock) error {
-	if fake, ok := o.fake.(interface {
-		SaveReusableBlock(*storage.ReusableBlock) error
-	}); ok {
-		return fake.SaveReusableBlock(a0)
-	}
-	return o.base().SaveReusableBlock(a0)
 }
 
 func (o *storeInterfaceOverlay) SaveRunArchive(a0 *storage.RunArchiveRecord) error {

@@ -188,7 +188,7 @@ func TestAppDynamicsPreparationRejectsRotatedCollectorKeyBeforeProbe(t *testing.
 	t.Setenv("APEXLOAD_MONITOR_SIGNING_SEED", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	now := time.Now().UTC()
 	collectorID := "readiness-appd-collector"
-	if err := server.store.SaveMonitoringCollector(&storage.MonitoringCollector{ID: collectorID, ProjectID: job.ProjectID, Name: "collector", TokenHash: "fixture", Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"appdynamics"}}); err != nil {
+	if err := server.store.CreateMonitoringCollector(&storage.MonitoringCollector{ID: collectorID, ProjectID: job.ProjectID, Name: "collector", TokenHash: "fixture", Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"appdynamics"}}); err != nil {
 		t.Fatal(err)
 	}
 	connections := server.store.(storage.AppDynamicsConnectionStore)

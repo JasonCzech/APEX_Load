@@ -3,14 +3,20 @@ package storage
 // SQLite store — reusable blocks. Same SQL serves PostgreSQL via rewriteSQL.
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
 
-func (s *SQLiteStore) SaveReusableBlock(block *ReusableBlock) error {
+// ErrReusableBlockExists reports that CreateReusableBlock found its id taken,
+// in any project. The caller answers with that alone, never naming the owner.
+var ErrReusableBlockExists = errors.New("a reusable block with this id already exists")
+
+// CreateReusableBlock inserts a new reusable block. It never overwrites: when
+// the id is already taken it returns ErrReusableBlockExists and changes
+// nothing. Blocks have no update path; one is replaced by delete + create.
+func (s *SQLiteStore) CreateReusableBlock(block *ReusableBlock) error {
 	if block == nil {
 		return fmt.Errorf("reusable block is required")
 	}
@@ -36,8 +42,7 @@ func (s *SQLiteStore) SaveReusableBlock(block *ReusableBlock) error {
 	defer tx.Rollback()
 	// Lock and validate the owning project in the same transaction as creation.
 	// This prevents a concurrent project deletion from acknowledging a dangling
-	// block, and keeps project ownership immutable if an internal caller retries an
-	// existing ID with different scope.
+	// block.
 	projectLock, err := tx.Exec(`UPDATE projects SET updated_at = updated_at WHERE id = ?`, block.ProjectID)
 	if err != nil {
 		return err
@@ -49,21 +54,13 @@ func (s *SQLiteStore) SaveReusableBlock(block *ReusableBlock) error {
 	if affected != 1 {
 		return fmt.Errorf("project not found: %s", block.ProjectID)
 	}
-	var currentProjectID string
-	err = tx.QueryRow(`SELECT project_id FROM reusable_blocks WHERE id = ?`, block.ID).Scan(&currentProjectID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err == nil && normalizeProjectID(currentProjectID) != block.ProjectID {
-		return fmt.Errorf("reusable block %q belongs to another project", block.ID)
-	}
+	// Create-only: a taken id, in any project, is refused and left untouched.
+	// ON CONFLICT DO NOTHING keeps two concurrent creates of one id to a single
+	// row on both dialects without a unique-violation round trip.
 	result, err := tx.Exec(`INSERT INTO reusable_blocks (
 			id, project_id, name, kind, component_json, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			name=excluded.name, kind=excluded.kind,
-			component_json=excluded.component_json, updated_at=excluded.updated_at
-		WHERE reusable_blocks.project_id = excluded.project_id`,
+		ON CONFLICT(id) DO NOTHING`,
 		block.ID, block.ProjectID, block.Name, block.Kind, block.Component, block.CreatedAt, block.UpdatedAt)
 	if err != nil {
 		return err
@@ -71,7 +68,7 @@ func (s *SQLiteStore) SaveReusableBlock(block *ReusableBlock) error {
 	if affected, err := result.RowsAffected(); err != nil {
 		return err
 	} else if affected != 1 {
-		return fmt.Errorf("reusable block %q belongs to another project", block.ID)
+		return fmt.Errorf("%w: %q", ErrReusableBlockExists, block.ID)
 	}
 	return tx.Commit()
 }

@@ -19,7 +19,7 @@ func TestDynatraceCollectorRequiresTypedContractAndEveryOriginKey(t *testing.T) 
 	origin := "https://fixture.live.dynatrace.com"
 	platform := "https://fixture.apps.dynatrace.com"
 	collector := &MonitoringCollector{ID: "dt-collector", ProjectID: "monitor-p", Name: "DT", TokenHash: "hash", Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"dynatrace"}}
-	if err := s.SaveMonitoringCollector(collector); err != nil {
+	if err := s.CreateMonitoringCollector(collector); err != nil {
 		t.Fatal(err)
 	}
 	connection := &DynatraceConnection{ID: "dt-collector-connection", ProjectID: "monitor-p", Name: "DT", Enabled: true, CollectionMode: "collector", CollectorAgentID: collector.ID, EnvironmentURL: origin, PlatformURL: platform, MetricsEnabled: true, LogsEnabled: true, EnvironmentTokenSecret: "env", PlatformAuthType: DynatracePlatformAuthToken, PlatformTokenSecret: "platform"}
