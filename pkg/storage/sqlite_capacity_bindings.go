@@ -726,7 +726,7 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 	for index, id := range testIDs {
 		testArgs[index] = id
 	}
-	testQuery := `SELECT id, COALESCE(project_id, ''), COALESCE(status, ''), timeslot_id
+	testQuery := `SELECT id, project_id, COALESCE(status, ''), timeslot_id
 		FROM tests WHERE id IN (` + placeholders + `) ORDER BY id`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`

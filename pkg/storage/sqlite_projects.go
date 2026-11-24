@@ -582,7 +582,7 @@ func (s *SQLiteStore) SaveApplication(application *Application) error {
 	applicationExisted := affected == 1
 	if applicationExisted {
 		var currentProjectID string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, application.ID).Scan(&currentProjectID); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, application.ID).Scan(&currentProjectID); err != nil {
 			return err
 		}
 		if normalizeProjectID(currentProjectID) != application.ProjectID {
@@ -592,7 +592,7 @@ func (s *SQLiteStore) SaveApplication(application *Application) error {
 	result, err := tx.Exec(`INSERT INTO applications (id, project_id, name, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at
-		WHERE COALESCE(NULLIF(applications.project_id, ''), '`+DefaultProjectID+`')=excluded.project_id`,
+		WHERE applications.project_id=excluded.project_id`,
 		application.ID, application.ProjectID, application.Name, application.CreatedAt, application.UpdatedAt)
 	if err != nil {
 		return err
@@ -679,7 +679,7 @@ func (s *SQLiteStore) UpdateApplicationIfUnchanged(application *Application, exp
 	var currentProjectID string
 	var currentUpdatedAt time.Time
 	var currentUpdatedRaw string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, ''), updated_at, CAST(updated_at AS TEXT) FROM applications WHERE id = ?`, application.ID).Scan(&currentProjectID, &currentUpdatedAt, &currentUpdatedRaw); err != nil {
+	if err := tx.QueryRow(`SELECT project_id, updated_at, CAST(updated_at AS TEXT) FROM applications WHERE id = ?`, application.ID).Scan(&currentProjectID, &currentUpdatedAt, &currentUpdatedRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -703,7 +703,7 @@ func (s *SQLiteStore) UpdateApplicationIfUnchanged(application *Application, exp
 
 func (s *SQLiteStore) GetApplication(id string) (*Application, error) {
 	var application Application
-	err := s.db.QueryRow(`SELECT id, COALESCE(project_id, ''), name, created_at, updated_at FROM applications WHERE id = ?`, id).Scan(
+	err := s.db.QueryRow(`SELECT id, project_id, name, created_at, updated_at FROM applications WHERE id = ?`, id).Scan(
 		&application.ID, &application.ProjectID, &application.Name, &application.CreatedAt, &application.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -713,7 +713,7 @@ func (s *SQLiteStore) GetApplication(id string) (*Application, error) {
 }
 
 func (s *SQLiteStore) ListApplications() ([]*Application, error) {
-	rows, err := s.db.Query(`SELECT id, COALESCE(project_id, ''), name, created_at, updated_at FROM applications ORDER BY name ASC`)
+	rows, err := s.db.Query(`SELECT id, project_id, name, created_at, updated_at FROM applications ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -744,7 +744,7 @@ func (s *SQLiteStore) DeleteApplication(id string) error {
 	}
 	defer tx.Rollback()
 	var projectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, id).Scan(&projectID); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, id).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -819,7 +819,7 @@ func (s *SQLiteStore) SaveRelease(release *Release) error {
 		return errors.New("release application id is required")
 	}
 	var applicationProjectID string
-	if err := s.db.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, release.ApplicationID).Scan(&applicationProjectID); err != nil {
+	if err := s.db.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, release.ApplicationID).Scan(&applicationProjectID); err != nil {
 		return fmt.Errorf("load release application: %w", err)
 	}
 	if strings.TrimSpace(release.ProjectID) == "" {
@@ -850,7 +850,7 @@ func (s *SQLiteStore) SaveRelease(release *Release) error {
 		`UPDATE applications SET updated_at = updated_at WHERE id = ?`, release.ApplicationID, "release", "application"); err != nil {
 		return err
 	}
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, release.ApplicationID).Scan(&applicationProjectID); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, release.ApplicationID).Scan(&applicationProjectID); err != nil {
 		return err
 	}
 	if normalizeProjectID(applicationProjectID) != release.ProjectID {
@@ -866,7 +866,7 @@ func (s *SQLiteStore) SaveRelease(release *Release) error {
 	}
 	if affected == 1 {
 		var currentApplicationID, currentProjectID string
-		if err := tx.QueryRow(`SELECT application_id, COALESCE(project_id, '') FROM releases WHERE id = ?`, release.ID).Scan(&currentApplicationID, &currentProjectID); err != nil {
+		if err := tx.QueryRow(`SELECT application_id, project_id FROM releases WHERE id = ?`, release.ID).Scan(&currentApplicationID, &currentProjectID); err != nil {
 			return err
 		}
 		if currentApplicationID != release.ApplicationID || normalizeProjectID(currentProjectID) != release.ProjectID {
@@ -877,7 +877,7 @@ func (s *SQLiteStore) SaveRelease(release *Release) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET group_id=excluded.group_id, name=excluded.name, updated_at=excluded.updated_at, archived_at=excluded.archived_at
 		WHERE releases.application_id=excluded.application_id
-		AND COALESCE(NULLIF(releases.project_id, ''), '`+DefaultProjectID+`')=excluded.project_id`,
+		AND releases.project_id=excluded.project_id`,
 		release.ID, release.GroupID, release.ApplicationID, release.ProjectID, release.Name, release.CreatedAt, release.UpdatedAt, release.ArchivedAt)
 	if err != nil {
 		return err
@@ -910,7 +910,7 @@ func (s *SQLiteStore) UpdateReleaseIfUnchanged(release *Release, expectedUpdated
 	}
 	defer tx.Rollback()
 	var preliminaryProjectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM releases
+	if err := tx.QueryRow(`SELECT project_id FROM releases
 		WHERE id = ? OR COALESCE(NULLIF(group_id, ''), id) = ?
 		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, application_id ASC, id ASC LIMIT 1`, release.ID, release.ID, release.ID).Scan(&preliminaryProjectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -927,7 +927,7 @@ func (s *SQLiteStore) UpdateReleaseIfUnchanged(release *Release, expectedUpdated
 	var currentUpdatedAt time.Time
 	var currentUpdatedRaw string
 	var currentID, groupID string
-	if err := tx.QueryRow(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), updated_at, CAST(updated_at AS TEXT)
+	if err := tx.QueryRow(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, updated_at, CAST(updated_at AS TEXT)
 		FROM releases
 		WHERE id = ? OR COALESCE(NULLIF(group_id, ''), id) = ?
 		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, application_id ASC, id ASC LIMIT 1`, release.ID, release.ID, release.ID).Scan(
@@ -964,7 +964,7 @@ func resolveReleaseFamilyIdentityTx(tx *storeTx, id string) (projectID string, g
 	if id == "" {
 		return "", "", errors.New("release id is required")
 	}
-	err = tx.QueryRow(`SELECT COALESCE(project_id, ''), COALESCE(NULLIF(group_id, ''), id)
+	err = tx.QueryRow(`SELECT project_id, COALESCE(NULLIF(group_id, ''), id)
 		FROM releases
 		WHERE id = ? OR COALESCE(NULLIF(group_id, ''), id) = ?
 		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, application_id ASC, id ASC LIMIT 1`, id, id, id).Scan(&projectID, &groupID)
@@ -976,7 +976,7 @@ func resolveReleaseFamilyIdentityTx(tx *storeTx, id string) (projectID string, g
 
 func (s *SQLiteStore) GetRelease(id string) (*Release, error) {
 	var release Release
-	err := s.db.QueryRow(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), name, created_at, updated_at, archived_at
+	err := s.db.QueryRow(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, name, created_at, updated_at, archived_at
 		FROM releases
 		WHERE id = ? OR COALESCE(NULLIF(group_id, ''), id) = ?
 		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, application_id ASC, id ASC
@@ -991,7 +991,7 @@ func (s *SQLiteStore) GetRelease(id string) (*Release, error) {
 
 func (s *SQLiteStore) ListReleases(applicationID string, includeArchived bool) ([]*Release, error) {
 	args := []any{}
-	query := `SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), name, created_at, updated_at, archived_at FROM releases`
+	query := `SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, name, created_at, updated_at, archived_at FROM releases`
 	filters := []string{}
 	if applicationID != "" {
 		filters = append(filters, `application_id = ?`)
@@ -1023,7 +1023,7 @@ func (s *SQLiteStore) ListReleases(applicationID string, includeArchived bool) (
 
 func (s *SQLiteStore) ListReleasesByProject(projectID string, includeArchived bool) ([]*Release, error) {
 	projectID = normalizeProjectID(projectID)
-	rows, err := s.db.Query(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), name, created_at, updated_at, archived_at
+	rows, err := s.db.Query(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, name, created_at, updated_at, archived_at
 		FROM releases
 		WHERE project_id = ?
 		ORDER BY COALESCE(NULLIF(group_id, ''), id) ASC, updated_at DESC, id ASC`, projectID)
@@ -1099,7 +1099,7 @@ func (s *SQLiteStore) ListReleaseFamilyMembers(id string) ([]*Release, error) {
 	if id == "" {
 		return nil, errors.New("release id is required")
 	}
-	rows, err := s.db.Query(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, COALESCE(project_id, ''), name, created_at, updated_at, archived_at
+	rows, err := s.db.Query(`SELECT id, COALESCE(NULLIF(group_id, ''), id), application_id, project_id, name, created_at, updated_at, archived_at
 		FROM releases
 		WHERE COALESCE(NULLIF(group_id, ''), id) = (
 			SELECT COALESCE(NULLIF(group_id, ''), id)
@@ -1697,7 +1697,7 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM archive_refresh_jobs WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`UPDATE scenario_schedules SET last_run_test_id = NULL WHERE last_run_test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM scenario_schedule_occurrences WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?) OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id, id}},
-		{`INSERT INTO deleted_test_identities (test_id, project_id, deleted_at) SELECT id, COALESCE(project_id, ''), ? FROM tests WHERE project_id = ? ON CONFLICT(test_id) DO UPDATE SET project_id = excluded.project_id, deleted_at = excluded.deleted_at`, []any{time.Now().UTC(), id}},
+		{`INSERT INTO deleted_test_identities (test_id, project_id, deleted_at) SELECT id, project_id, ? FROM tests WHERE project_id = ? ON CONFLICT(test_id) DO UPDATE SET project_id = excluded.project_id, deleted_at = excluded.deleted_at`, []any{time.Now().UTC(), id}},
 		{`DELETE FROM tests WHERE project_id = ?`, []any{id}},
 
 		// Recurring scenario governance and the scenario itself.

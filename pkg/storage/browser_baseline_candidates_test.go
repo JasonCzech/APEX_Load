@@ -96,14 +96,13 @@ func exerciseBrowserBaselineCandidatePages(t *testing.T, s *SQLiteStore) {
 	if err := s.SaveProject(&Project{ID: "default", Name: "Not the default project"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`INSERT INTO projects(id,name,created_at,updated_at) VALUES ('','Legacy empty project',?,?)`, now, now); err != nil {
-		t.Fatal(err)
-	}
+	// tests.project_id is NOT NULL and never blank (WP4.1): the default
+	// project has the one spelling.
 	for _, item := range []struct {
 		id      string
 		project any
 	}{
-		{"legacy-null", nil}, {"legacy-empty", ""}, {"wrong-default", "default"},
+		{"default-run", DefaultProjectID}, {"wrong-default", "default"},
 	} {
 		end := now.Add(-time.Minute)
 		if err := s.SaveTest(&TestRecord{ID: item.id, Name: item.id, ProjectID: DefaultProjectID, Status: "COMPLETE", StartTime: end.Add(-time.Minute), EndTime: &end}); err != nil {
@@ -122,7 +121,7 @@ func exerciseBrowserBaselineCandidatePages(t *testing.T, s *SQLiteStore) {
 	for _, candidate := range legacyPage {
 		ids[candidate.TestID] = true
 	}
-	if !ids["legacy-null"] || !ids["legacy-empty"] || ids["wrong-default"] {
+	if !ids["default-run"] || ids["wrong-default"] {
 		t.Fatalf("legacy scope: %v", ids)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

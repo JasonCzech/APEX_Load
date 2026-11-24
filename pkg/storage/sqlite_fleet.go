@@ -864,7 +864,7 @@ func (s *SQLiteStore) SaveProvisioningRequest(req *ProvisioningRequest) error {
 			reason=excluded.reason,
 			requested_by_subject=excluded.requested_by_subject, updated_at=excluded.updated_at,
 			completed_at=excluded.completed_at`,
-		req.ID, req.Revision, req.AttemptToken, req.FleetPoolID, req.ProjectID, req.Status, req.DesiredCount,
+		req.ID, req.Revision, req.AttemptToken, req.FleetPoolID, nullableString(req.ProjectID), req.Status, req.DesiredCount,
 		req.ExecutionTargetID, req.ProviderOperationID, req.IdempotencyKey, req.ObservedCount, req.ReadyCount,
 		req.PendingCount, req.DrainingCount, req.FailedCount, req.DeadlineAt, req.LastError, req.Reason,
 		req.RequestedBySubject, req.CreatedAt, req.UpdatedAt, req.CompletedAt)
@@ -933,7 +933,7 @@ func (s *SQLiteStore) CreateProvisioningRequestIfAbsent(req *ProvisioningRequest
 		execution_target_id, provider_operation_id, idempotency_key, observed_count, ready_count, pending_count,
 		draining_count, failed_count, deadline_at, last_error, reason, requested_by_subject, created_at, updated_at, completed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
-		req.ID, req.Revision, req.AttemptToken, req.FleetPoolID, req.ProjectID, req.Status, req.DesiredCount,
+		req.ID, req.Revision, req.AttemptToken, req.FleetPoolID, nullableString(req.ProjectID), req.Status, req.DesiredCount,
 		req.ExecutionTargetID, req.ProviderOperationID, req.IdempotencyKey, req.ObservedCount, req.ReadyCount,
 		req.PendingCount, req.DrainingCount, req.FailedCount, req.DeadlineAt, req.LastError, req.Reason,
 		req.RequestedBySubject, req.CreatedAt, req.UpdatedAt, req.CompletedAt)
@@ -1004,7 +1004,7 @@ func transitionProvisioningRequestWithExecutor(exec interface {
 		execution_target_id=?, provider_operation_id=?, idempotency_key=?, observed_count=?, ready_count=?, pending_count=?,
 		draining_count=?, failed_count=?, deadline_at=?, last_error=?, reason=?, requested_by_subject=?, updated_at=?, completed_at=?
 		WHERE id=? AND COALESCE(revision, 1)=? AND COALESCE(attempt_token, '')=?`,
-		req.Revision, req.AttemptToken, req.FleetPoolID, req.ProjectID, req.Status, req.DesiredCount,
+		req.Revision, req.AttemptToken, req.FleetPoolID, nullableString(req.ProjectID), req.Status, req.DesiredCount,
 		req.ExecutionTargetID, req.ProviderOperationID, req.IdempotencyKey, req.ObservedCount, req.ReadyCount,
 		req.PendingCount, req.DrainingCount, req.FailedCount, req.DeadlineAt, req.LastError,
 		req.Reason, req.RequestedBySubject, req.UpdatedAt, req.CompletedAt,
@@ -1019,6 +1019,8 @@ func transitionProvisioningRequestWithExecutor(exec interface {
 	return affected == 1, nil
 }
 
+// project_id is NULL for a project-less request (WP4.1: never empty); the
+// Go value spells that as "".
 const provisioningRequestSelect = `SELECT id, COALESCE(revision, 1), COALESCE(attempt_token, ''), fleet_pool_id, COALESCE(project_id, ''), COALESCE(status, 'pending'),
 	desired_count, COALESCE(execution_target_id, ''), COALESCE(provider_operation_id, ''), COALESCE(idempotency_key, ''),
 	COALESCE(observed_count, 0), COALESCE(ready_count, 0), COALESCE(pending_count, 0), COALESCE(draining_count, 0),

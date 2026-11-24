@@ -106,7 +106,7 @@ func (s *SQLiteStore) lockTelemetryNotificationRun(tx *storeTx, in TelemetryNoti
 			return false, err
 		}
 	}
-	query := `SELECT COALESCE(project_id,''),status,end_time,COALESCE(initial_provenance_json,'') FROM tests WHERE id=?`
+	query := `SELECT project_id,status,end_time,COALESCE(initial_provenance_json,'') FROM tests WHERE id=?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}

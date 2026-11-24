@@ -66,7 +66,7 @@ func (s *SQLiteStore) SaveTelemetryCheckpoint(w TelemetryCheckpointWrite) (bool,
 		return false, nil
 	}
 	result, err := tx.Exec(`UPDATE tests SET telemetry_checkpoint_json = ?, telemetry_checkpoint_revision = ?
- WHERE id = ? AND COALESCE(ref_key, '') = ? AND COALESCE(project_id, '') = ?
+ WHERE id = ? AND COALESCE(ref_key, '') = ? AND project_id = ?
  AND execution_generation = ? AND telemetry_checkpoint_revision < ? AND COALESCE(initial_provenance_json, '') = ?
  AND status IN `+executingRunStatusIn,
 		joinArgs([]any{w.Payload, w.Revision, w.ID, w.RefKey, w.ProjectID, int64(w.Generation), w.Revision, provenance}, executingRunStatusArgs)...)
@@ -91,7 +91,7 @@ func (s *SQLiteStore) LoadTelemetryCheckpoint(id, refKey, projectID string, star
 	var revision int64
 	var stored time.Time
 	err := s.db.QueryRow(`SELECT start_time, COALESCE(telemetry_checkpoint_json, ''), telemetry_checkpoint_revision FROM tests
- WHERE id = ? AND COALESCE(ref_key, '') = ? AND COALESCE(project_id, '') = ?`, id, refKey, projectID).Scan(&stored, &raw, &revision)
+ WHERE id = ? AND COALESCE(ref_key, '') = ? AND project_id = ?`, id, refKey, projectID).Scan(&stored, &raw, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, nil
 	}

@@ -184,7 +184,7 @@ func upsertBrunoImportScriptTx(tx *storeTx, script *dsl.Script, encoded storedSc
 	}
 	var currentCreatedAt, currentUpdatedAt time.Time
 	var currentUpdatedRaw, currentProjectID string
-	err := tx.QueryRow(`SELECT created_at, updated_at, CAST(updated_at AS TEXT), COALESCE(project_id, '') FROM scripts WHERE id = ?`, script.ID).
+	err := tx.QueryRow(`SELECT created_at, updated_at, CAST(updated_at AS TEXT), project_id FROM scripts WHERE id = ?`, script.ID).
 		Scan(&currentCreatedAt, &currentUpdatedAt, &currentUpdatedRaw, &currentProjectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		if expectedUpdatedAt != nil && !expectedUpdatedAt.IsZero() {

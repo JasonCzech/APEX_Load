@@ -447,7 +447,7 @@ func (s *SQLiteStore) CreateProjectLiveTableAttachments(ctx context.Context, inp
 			return nil, ErrLiveTableConflict
 		}
 		var project, status string
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(project_id,''),status FROM tests WHERE id=?`, a.TestID).Scan(&project, &status); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT project_id,status FROM tests WHERE id=?`, a.TestID).Scan(&project, &status); err != nil {
 			return nil, err
 		}
 		if normalizeProjectID(project) != a.ProjectID {

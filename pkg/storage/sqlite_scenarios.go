@@ -99,7 +99,7 @@ func projectIDForScenarioScriptsTx(tx *storeTx, projectID string, scripts []Scen
 			return "", err
 		}
 		var candidate string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM scripts WHERE id = ?`, scriptID).Scan(&candidate); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM scripts WHERE id = ?`, scriptID).Scan(&candidate); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", fmt.Errorf("scenario script %q does not exist", scriptID)
 			}
@@ -759,7 +759,7 @@ func validateScenarioDataPoolProjectsTx(tx *storeTx, scenarioID string, bindings
 			return errors.New("data pool id is required")
 		}
 		var poolProjectID string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM shared_data_pools WHERE id = ?`, poolID).Scan(&poolProjectID); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM shared_data_pools WHERE id = ?`, poolID).Scan(&poolProjectID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("data pool %q does not exist", poolID)
 			}

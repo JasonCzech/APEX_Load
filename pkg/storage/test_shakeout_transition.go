@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const testShakeoutTransitionIdentitySelect = `SELECT COALESCE(ref_key, ''), COALESCE(project_id, ''), start_time,
+const testShakeoutTransitionIdentitySelect = `SELECT COALESCE(ref_key, ''), project_id, start_time,
 		UPPER(TRIM(COALESCE(status, ''))), pending_since, COALESCE(error, ''),
 		COALESCE(start_authorization_json, 'null') FROM tests WHERE id = ?`
 

@@ -127,8 +127,9 @@ func TestRCAAutoAdmissionPublicationFencesAndLegacyProject(t *testing.T) {
 			ctx := context.Background()
 			telemetryOutboxFixture(t, store, "fenced-run")
 			if legacy {
-				if _, err := store.db.Exec(`UPDATE tests SET project_id=NULL WHERE id='fenced-run'`); err != nil {
-					t.Fatal(err)
+				// The legacy NULL spelling cannot be stored (WP4.1).
+				if _, err := store.db.Exec(`UPDATE tests SET project_id=NULL WHERE id='fenced-run'`); err == nil {
+					t.Fatal("a run's project was set to NULL")
 				}
 			}
 			intent, err := store.EnsureRCAAutoAdmission(ctx, "fenced-run")

@@ -73,7 +73,7 @@ func (s *SQLiteStore) CreateReusableBlock(block *ReusableBlock) error {
 	return tx.Commit()
 }
 
-const reusableBlockSelect = `SELECT id, COALESCE(project_id, ''), name, COALESCE(kind, ''),
+const reusableBlockSelect = `SELECT id, project_id, name, COALESCE(kind, ''),
 	COALESCE(component_json, ''), created_at, updated_at FROM reusable_blocks`
 
 func scanReusableBlock(row capacityRowScanner) (*ReusableBlock, error) {

@@ -38,7 +38,7 @@ func pendingTransitionAuthorizationEquivalent(durableJSON, requestedJSON string)
 	return reflect.DeepEqual(durable, requested)
 }
 
-const testPendingTransitionIdentitySelect = `SELECT COALESCE(ref_key, ''), COALESCE(project_id, ''), start_time, status,
+const testPendingTransitionIdentitySelect = `SELECT COALESCE(ref_key, ''), project_id, start_time, status,
 		pending_since, COALESCE(start_authorization_json, 'null'),
 		COALESCE(started_by_subject, ''), COALESCE(started_by_display_name, ''), COALESCE(error, '')
 		FROM tests WHERE id = ?`

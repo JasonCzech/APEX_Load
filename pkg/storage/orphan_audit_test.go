@@ -676,16 +676,16 @@ func testDuplicateFactReleaseProjectMatchesApplication(t *testing.T, store *SQLi
 	orphanExec(t, store, `INSERT INTO applications (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
 		"app-default", DefaultProjectID, "default app", now, now)
 	orphanExec(t, store, `INSERT INTO applications (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-		"app-legacy", nil, "legacy app", now, now)
+		"app-b", "project-b", "project b app", now, now)
+	// project_id is NOT NULL and never blank on both tables (WP4.1).
 	for _, row := range []struct {
 		id, app string
 		project any
 	}{
 		{"release-same", "app-default", DefaultProjectID},
-		{"release-blank", "app-default", nil},         // blank resolves to the default project
-		{"release-legacy", "app-legacy", nil},         // both sides blank
+		{"release-b-same", "app-b", "project-b"},
 		{"release-moved", "app-default", "project-b"}, // disagrees
-		{"release-legacy-moved", "app-legacy", "project-b"},
+		{"release-b-moved", "app-b", DefaultProjectID},
 	} {
 		orphanExec(t, store, `INSERT INTO releases (id, application_id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
 			row.id, row.app, row.project, row.id, now, now)
@@ -695,8 +695,8 @@ func testDuplicateFactReleaseProjectMatchesApplication(t *testing.T, store *SQLi
 	if check.Kind != OrphanCheckKindDuplicateFact || check.Repair != OrphanRepairReportOnly || check.Error != "" {
 		t.Errorf("check = %+v", check)
 	}
-	if check.Count != 2 || !slices.Equal(check.SampleIDs, []string{"release-legacy-moved", "release-moved"}) {
-		t.Errorf("releases.project_id mismatches = %d %v, want 2 [release-legacy-moved release-moved]", check.Count, check.SampleIDs)
+	if check.Count != 2 || !slices.Equal(check.SampleIDs, []string{"release-b-moved", "release-moved"}) {
+		t.Errorf("releases.project_id mismatches = %d %v, want 2 [release-b-moved release-moved]", check.Count, check.SampleIDs)
 	}
 }
 
@@ -943,8 +943,9 @@ func testOrphanRepairDeletesLiveTableChildren(t *testing.T, store *SQLiteStore) 
 
 // TestOrphanAuditDenormalisedCopies: occurrence and snapshot copies of a
 // value their owner holds through a foreign key are reported as disagreeing
-// facts, the live rows are never deleted, and a blank project_id resolves to
-// the default project on both sides.
+// facts, the live rows are never deleted, and a blank project_id on a live
+// table or dashboard snapshot resolves to the default project (the schedule,
+// occurrence and run columns are never blank, WP4.1).
 func TestOrphanAuditDenormalisedCopies(t *testing.T) {
 	testOrphanAuditDenormalisedCopies(t, newOrphanAuditSQLiteStore(t))
 }
@@ -953,21 +954,21 @@ func testOrphanAuditDenormalisedCopies(t *testing.T, store *SQLiteStore) {
 	now := time.Now().UTC().Truncate(time.Second)
 	orphanExec(t, store, `INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, "scn-live", DefaultProjectID, "live", "1m", now, now)
 	orphanExec(t, store, `INSERT INTO scenario_schedules (id, scenario_id, project_id, name, cron_expr, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		"sched-live", "scn-live", nil, "nightly", "0 0 * * *", now, now)
+		"sched-live", "scn-live", DefaultProjectID, "nightly", "0 0 * * *", now, now)
 	orphanExec(t, store, `INSERT INTO execution_plans (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, "plan-live", DefaultProjectID, "plan", now, now)
 	orphanExec(t, store, `INSERT INTO execution_plan_schedules (id, plan_id, project_id, name, cron_expr, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		"plan-sched-live", "plan-live", DefaultProjectID, "nightly", "0 0 * * *", now, now)
 	for i, row := range []struct {
 		id, scenario string
 		project      any
-	}{{"occ-legacy", "scn-legacy-id", "legacy-project"}, {"occ-ok", "scn-live", ""}} {
+	}{{"occ-legacy", "scn-legacy-id", "legacy-project"}, {"occ-ok", "scn-live", DefaultProjectID}} {
 		orphanExec(t, store, `INSERT INTO scenario_schedule_occurrences (id, schedule_id, scenario_id, project_id, planned_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			row.id, "sched-live", row.scenario, row.project, now.Add(time.Duration(i)*time.Hour), "approval_required", now, now)
 	}
 	for i, row := range []struct {
 		id, plan string
 		project  any
-	}{{"plan-occ-legacy", "plan-legacy-id", "legacy-project"}, {"plan-occ-ok", "plan-live", nil}} {
+	}{{"plan-occ-legacy", "plan-legacy-id", "legacy-project"}, {"plan-occ-ok", "plan-live", DefaultProjectID}} {
 		orphanExec(t, store, `INSERT INTO execution_plan_schedule_occurrences (id, schedule_id, plan_id, project_id, planned_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			row.id, "plan-sched-live", row.plan, row.project, now.Add(time.Duration(i)*time.Hour), "planned", now, now)
 	}

@@ -326,7 +326,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS applications (
 			id TEXT PRIMARY KEY,
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			name TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL
@@ -335,7 +335,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			group_id TEXT,
 			application_id TEXT NOT NULL,
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			name TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
@@ -345,7 +345,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS release_sla_waivers (
 			id TEXT PRIMARY KEY,
 			release_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			scope TEXT NOT NULL,
 			reason TEXT NOT NULL,
 			approved_by TEXT,
@@ -382,7 +382,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS scenario_schedules (
 			id TEXT PRIMARY KEY,
 			scenario_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			revision INTEGER DEFAULT 1,
 			name TEXT NOT NULL,
 			cron_expr TEXT NOT NULL,
@@ -419,7 +419,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			schedule_id TEXT NOT NULL,
 			scenario_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			schedule_revision INTEGER DEFAULT 1,
 			revision INTEGER NOT NULL DEFAULT 1,
 			transition_token TEXT,
@@ -440,7 +440,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			schedule_id TEXT NOT NULL,
 			scenario_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			schedule_revision INTEGER DEFAULT 1,
 			policy TEXT NOT NULL,
 			status TEXT NOT NULL,
@@ -526,7 +526,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			description TEXT,
 			schema_json TEXT,
 			columns_json TEXT,
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			rows_revision BIGINT NOT NULL DEFAULT 0,
 			row_count BIGINT NOT NULL DEFAULT 0,
 			created_at DATETIME NOT NULL,
@@ -658,7 +658,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			name TEXT,
 			protocol TEXT,
 			version TEXT,
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			folder_id TEXT REFERENCES folders(id),
 			generated_by TEXT,
 			generated_from TEXT,
@@ -765,7 +765,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			application_id TEXT REFERENCES applications(id),
 			release_id TEXT REFERENCES releases(id),
 			scenario_id TEXT REFERENCES scenarios(id),
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			folder_id TEXT REFERENCES folders(id),
 			scenario_mode TEXT,
  termination_mode TEXT NOT NULL DEFAULT 'duration',
@@ -1128,7 +1128,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS github_sync_jobs (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			kind TEXT,
 			status TEXT,
 			owner TEXT,
@@ -1293,7 +1293,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS usage_accounting_snapshots (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT CHECK (project_id <> ''),
 			generated_at DATETIME NOT NULL,
 			payload_json TEXT NOT NULL,
 			created_at DATETIME NOT NULL
@@ -1302,7 +1302,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			provider TEXT NOT NULL,
 			name TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			application_id TEXT REFERENCES applications(id),
 			release_id TEXT,
 			scenario_id TEXT,
@@ -1314,7 +1314,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS script_recordings (
 			script_id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			script_incarnation TEXT,
 			schema_version TEXT,
 			action_graph_digest TEXT,
@@ -1334,7 +1334,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS authoring_sessions (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			source TEXT NOT NULL,
 			name TEXT NOT NULL,
 			status TEXT NOT NULL,
@@ -1570,7 +1570,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			revision INTEGER NOT NULL DEFAULT 1,
 			attempt_token TEXT,
 			fleet_pool_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT CHECK (project_id <> ''),
 			status TEXT NOT NULL DEFAULT 'pending',
 			desired_count INTEGER NOT NULL DEFAULT 0,
 			execution_target_id TEXT,
@@ -1633,7 +1633,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS execution_plans (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			revision INTEGER NOT NULL DEFAULT 1,
 			name TEXT NOT NULL,
 			description TEXT,
@@ -1650,7 +1650,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS execution_plan_runs (
 			id TEXT PRIMARY KEY,
 			plan_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			run_mode TEXT NOT NULL DEFAULT 'sequential',
 			status TEXT NOT NULL DEFAULT 'running',
 			entries_json TEXT,
@@ -1663,7 +1663,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS execution_plan_schedules (
 			id TEXT PRIMARY KEY,
 			plan_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			revision INTEGER DEFAULT 1,
 			name TEXT NOT NULL,
 			cron_expr TEXT NOT NULL,
@@ -1690,7 +1690,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS execution_plan_approvals (
 			id TEXT PRIMARY KEY,
 			plan_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			policy TEXT NOT NULL,
 			status TEXT NOT NULL,
 			requested_by TEXT,
@@ -1709,7 +1709,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			schedule_id TEXT NOT NULL,
 			plan_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			schedule_revision INTEGER DEFAULT 1,
 			revision INTEGER NOT NULL DEFAULT 1,
 			transition_token TEXT NOT NULL DEFAULT '',
@@ -1730,7 +1730,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS object_repositories (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			name TEXT NOT NULL,
 			description TEXT,
 			source TEXT,
@@ -1741,7 +1741,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS correlation_rulesets (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			name TEXT NOT NULL,
 			description TEXT,
 			source TEXT,
@@ -2718,7 +2718,7 @@ func ensureLegacyProjectHierarchyTx(tx *storeTx, projectID string, now time.Time
 		return fmt.Errorf("create legacy application for project %s: %w", projectID, err)
 	}
 	var applicationProjectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, applicationID).Scan(&applicationProjectID); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, applicationID).Scan(&applicationProjectID); err != nil {
 		return fmt.Errorf("validate legacy application %s for project %s: %w", applicationID, projectID, err)
 	}
 	applicationProjectID = normalizeProjectID(applicationProjectID)
@@ -2730,7 +2730,7 @@ func ensureLegacyProjectHierarchyTx(tx *storeTx, projectID string, now time.Time
 	}
 	var releaseApplicationID, releaseProjectID string
 	var releaseArchivedAt *time.Time
-	if err := tx.QueryRow(`SELECT application_id, COALESCE(project_id, ''), archived_at FROM releases WHERE id = ?`, releaseID).
+	if err := tx.QueryRow(`SELECT application_id, project_id, archived_at FROM releases WHERE id = ?`, releaseID).
 		Scan(&releaseApplicationID, &releaseProjectID, &releaseArchivedAt); err != nil {
 		return fmt.Errorf("validate legacy release %s for project %s: %w", releaseID, projectID, err)
 	}
