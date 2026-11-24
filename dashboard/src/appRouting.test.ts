@@ -494,7 +494,20 @@ describe('appRouting', () => {
   it('provides a safe workspace recovery route for every legacy asset kind', () => {
     expect(recoveryViewForUnscopedProjectAsset({ kind: 'script', id: 'script-a' })).toEqual({ page: 'scripts' })
     expect(recoveryViewForUnscopedProjectAsset({ kind: 'scenario', id: 'scenario-a' })).toEqual({ page: 'tests' })
+    expect(recoveryViewForUnscopedProjectAsset({ kind: 'scenario-draft', id: 'draft-a' })).toEqual({ page: 'tests' })
     expect(recoveryViewForUnscopedProjectAsset({ kind: 'test', id: 'run-a' })).toEqual({ page: 'results' })
+  })
+
+  it('resolves, scopes, and recovers scenario-draft builder routes', () => {
+    const parsed = parseAppViewFromHash('#/tests?view=builder&draftId=draft-42')
+    expect(parsed).toEqual({ page: 'tests', scenarioView: 'builder', scenarioDraftId: 'draft-42' })
+    expect(projectAssetForAppView(parsed)).toEqual({ kind: 'scenario-draft', id: 'draft-42' })
+    expect(scopeAppViewToProject(parsed, 'project-9')).toEqual({
+      page: 'tests',
+      scenarioView: 'builder',
+      scenarioDraftId: 'draft-42',
+      projectId: 'project-9',
+    })
   })
 
   it('applies browser route changes immediately when no dirty guard is registered', () => {

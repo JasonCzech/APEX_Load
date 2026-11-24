@@ -695,6 +695,7 @@ export default function InputsPanel({
                                   type="button"
                                   className="btn btn-sm btn-ghost"
                                   disabled={disabled}
+                                  data-has-issue={hasMessages ? 'true' : undefined}
                                   aria-label={actionAriaLabel}
                                   onClick={() => bindNeed(need, scenarioNeed)}
                                 >
@@ -705,6 +706,7 @@ export default function InputsPanel({
                                   type="button"
                                   className="btn btn-sm btn-secondary"
                                   disabled={disabled}
+                                  data-has-issue={hasMessages ? 'true' : undefined}
                                   aria-label={actionAriaLabel}
                                   onClick={() => bindNeed(need, scenarioNeed)}
                                 >
@@ -778,6 +780,9 @@ export default function InputsPanel({
                                   className="btn btn-sm btn-secondary"
                                   disabled={disabled}
                                   data-inputs-edit={editKey}
+                                  data-has-issue={rowIssues.length > 0 ? 'true' : undefined}
+                                  data-scenario-field="data.parameter_overrides"
+                                  data-scenario-row-index={index}
                                   aria-label={`Edit ${parameter.name}`}
                                   onClick={() => {
                                     const readOnlyFields = (inheritedParameter.values || []).some(val => val.includes('[REDACTED]'))

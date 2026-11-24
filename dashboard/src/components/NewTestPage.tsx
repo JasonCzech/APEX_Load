@@ -122,6 +122,7 @@ import {
 import { scenarioDraftFromStoredScenario, scenarioLoadPreview } from './scenarioAssembly'
 import './CreateTestModal.css'
 import './NewTestWorkspace.css'
+import { ScenarioScriptDetailsProvider } from './useScenarioScriptDetails'
 import NewTestReadiness from './NewTestReadiness'
 import NewTestScheduleCatalog from './NewTestScheduleCatalog'
 import { scenarioIdentity } from './newTestPresentation'
@@ -176,6 +177,9 @@ interface Props {
   releases: Release[]
   initialScenarioId?: string
   initialPrefillStartLocal?: string
+  effectiveAccessResources?: DashboardAuthEffectiveAccessResource[]
+  effectiveAccessLoaded?: boolean
+  effectiveAccessError?: boolean
   onSelectTest: (id: string) => void
   onOpenCommandCenter?: (id: string) => void
   onCreateRelease: (name: string) => Promise<Release | null>
@@ -183,9 +187,10 @@ interface Props {
 }
 
 // The fields the launch blockers link to.
-type LaunchField = 'application' | 'release' | 'scenario' | 'monitoring'
+type LaunchField = 'application' | 'release' | 'scenario' | 'monitoring' | 'run-inputs'
 
 const EMPTY_DATA_BINDINGS: ScenarioDataPoolBinding[] = []
+const EMPTY_ACCESS_RESOURCES: DashboardAuthEffectiveAccessResource[] = []
 
 function cleanRunDataBindings(bindings: ScenarioDataPoolBinding[]): ScenarioDataPoolBinding[] {
   return bindings
@@ -800,7 +805,7 @@ function buildGroupEditChanges(draft: GroupEditDraft, baseline: GroupEditDraft):
   }
 }
 
-export default function NewTestPage({ activeApplication: workspaceApplication, applicationRepository, activeRelease: workspaceRelease, releases: workspaceReleases, initialScenarioId, initialPrefillStartLocal, onSelectTest, onOpenCommandCenter, onCreateRelease, onOpenScenarioBuilder }: Props) {
+export default function NewTestPage({ activeApplication: workspaceApplication, applicationRepository, activeRelease: workspaceRelease, releases: workspaceReleases, initialScenarioId, initialPrefillStartLocal, effectiveAccessResources: effectiveAccessResourcesProp, effectiveAccessLoaded: effectiveAccessLoadedProp, effectiveAccessError: effectiveAccessErrorProp, onSelectTest, onOpenCommandCenter, onCreateRelease, onOpenScenarioBuilder }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectID = activeProject?.id || ''
@@ -869,9 +874,30 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setLaunchApplication(current => !projectChanged && launchPlacementPinnedRef.current && current && (!current.project_id || current.project_id === activeProjectID)
       ? current : workspaceMatches ? workspaceApplication : null)
   }, [workspaceApplication, activeProjectID])
-  const [effectiveAuthAccessResources, setEffectiveAuthAccessResources] = useState<DashboardAuthEffectiveAccessResource[]>([])
-  const [effectiveAccessLoaded, setEffectiveAccessLoaded] = useState(false)
-  const [effectiveAccessError, setEffectiveAccessError] = useState('')
+  const [fetchedAuthAccessResources, setFetchedAuthAccessResources] = useState<DashboardAuthEffectiveAccessResource[]>([])
+  const [fetchedEffectiveAccessLoaded, setFetchedEffectiveAccessLoaded] = useState(false)
+  const [fetchedEffectiveAccessError, setFetchedEffectiveAccessError] = useState('')
+  const [standaloneAccessRetryActive, setStandaloneAccessRetryActive] = useState(false)
+  const hasParentEffectiveAccess =
+    effectiveAccessResourcesProp !== undefined
+    || effectiveAccessLoadedProp !== undefined
+    || Boolean(effectiveAccessErrorProp)
+  const useParentEffectiveAccess = hasParentEffectiveAccess && !standaloneAccessRetryActive
+  const effectiveAuthAccessResources = useMemo(
+    () => (useParentEffectiveAccess
+      ? (effectiveAccessResourcesProp ?? EMPTY_ACCESS_RESOURCES)
+      : fetchedAuthAccessResources),
+    [effectiveAccessResourcesProp, fetchedAuthAccessResources, useParentEffectiveAccess],
+  )
+  const effectiveAccessLoaded = useParentEffectiveAccess
+    ? (effectiveAccessLoadedProp ?? Boolean(effectiveAccessErrorProp))
+    : fetchedEffectiveAccessLoaded
+  const effectiveAccessError = useParentEffectiveAccess
+    ? (effectiveAccessErrorProp ? 'Unable to verify project permissions' : '')
+    : fetchedEffectiveAccessError
+  useEffect(() => {
+    if (!effectiveAccessErrorProp) setStandaloneAccessRetryActive(false)
+  }, [effectiveAccessErrorProp])
   // A role that cannot create runs or schedules is not asked for estimates,
   // readiness, schedule previews or capture connections the controller
   // refuses; the page says why.
@@ -973,6 +999,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const releaseSelectRef = useRef<HTMLSelectElement | null>(null)
   const newReleaseInputRef = useRef<HTMLInputElement | null>(null)
   const monitoringRef = useRef<HTMLDetailsElement | null>(null)
+  const inputsDetailsRef = useRef<HTMLDetailsElement | null>(null)
   const [monitoringOpen, setMonitoringOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const creatingRef = useRef(false)
@@ -1005,6 +1032,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [preflightCheckedAt, setPreflightCheckedAt] = useState('')
   const [estimateLoading, setEstimateLoading] = useState(false)
   const [estimateFailed, setEstimateFailed] = useState(false)
+  const [estimateValidationRejected, setEstimateValidationRejected] = useState(false)
   // Duration fields report text they cannot turn into a duration; saving waits for a fix.
   const [invalidDurationFields, setInvalidDurationFields] = useState<Record<string, boolean>>({})
   const reportDurationValidity = useCallback((field: string) => (invalid: boolean) => {
@@ -1082,9 +1110,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setTimeslotState({ projectID: activeProjectID, timeslots: [] })
     setScenarioId('')
     setSelectedTimeslotId('')
-    setEffectiveAuthAccessResources([])
-    setEffectiveAccessLoaded(false)
-    setEffectiveAccessError('')
+    setFetchedAuthAccessResources([])
+    setFetchedEffectiveAccessLoaded(false)
+    setFetchedEffectiveAccessError('')
+    setStandaloneAccessRetryActive(false)
     setError('')
     scheduleRequestGenerationRef.current += 1
     scheduleOccurrenceRequestGenerationRef.current += 1
@@ -1238,10 +1267,13 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setShowAllRuntimeDefaults(false)
   }, [scenarioId])
   useEffect(() => {
+    if (hasParentEffectiveAccess && !standaloneAccessRetryActive) {
+      return
+    }
     let cancelled = false
-    setEffectiveAuthAccessResources([])
-    setEffectiveAccessLoaded(false)
-    setEffectiveAccessError('')
+    setFetchedAuthAccessResources([])
+    setFetchedEffectiveAccessLoaded(false)
+    setFetchedEffectiveAccessError('')
     const loadEffectiveAccess = async () => {
       if (!activeProject?.id) {
         return
@@ -1252,16 +1284,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           application_repository_id: applicationRepository?.id,
         })
         if (!cancelled) {
-          setEffectiveAuthAccessResources(response.resources || [])
+          setFetchedAuthAccessResources(response.resources || [])
         }
       } catch (cause: unknown) {
         if (!cancelled) {
-          setEffectiveAuthAccessResources([])
-          setEffectiveAccessError(getErrorMessage(cause, 'Unable to verify project permissions'))
+          setFetchedAuthAccessResources([])
+          setFetchedEffectiveAccessError(getErrorMessage(cause, 'Unable to verify project permissions'))
         }
       } finally {
         if (!cancelled) {
-          setEffectiveAccessLoaded(true)
+          setFetchedEffectiveAccessLoaded(true)
         }
       }
     }
@@ -1269,7 +1301,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     return () => {
       cancelled = true
     }
-  }, [activeProject?.id, activeProject?.domain_id, api, applicationRepository?.id, effectiveAccessRetryNonce])
+  }, [activeProject?.id, activeProject?.domain_id, api, applicationRepository?.id, effectiveAccessRetryNonce, hasParentEffectiveAccess, standaloneAccessRetryActive])
   useEffect(() => {
     let cancelled = false
     const loadScheduleDefaults = async () => {
@@ -1856,7 +1888,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         : capacityAdvisory
           ? `${formatCount(capacityAdvisory.recommended_generators, 'generator')} estimated; ${capacityAdvisory.available_generators} targets in the capacity estimate. Check live host inventory below. Updated ${immediatePreflight?.capacity_advisory ? preflightCheckedAt : estimateCheckedAt}.`
           : estimateUnavailable
-            ? immediatePreflightValidationRejected
+            ? (immediatePreflightValidationRejected || estimateValidationRejected)
               ? 'Estimate unavailable. Review scenario configuration, Inputs, and Data bindings.'
               : 'Estimate unavailable. Use Refresh host inventory to retry.'
             : 'Pending estimate'
@@ -1887,7 +1919,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       { label: 'Conflicts', value: formatLaunchConflicts(immediatePreflight), tone: launchConflict ? 'warning' : 'normal' },
       { label: 'Next Blocking Event', value: formatNextBlockingEvent(immediatePreflight), tone: launchBlocked ? 'warning' : 'normal' },
     ]
-  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, immediatePreflightValidationRejected, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
+  }, [canManageTests, dataPoolsState.nameOf, displayedRunBindings, effectiveAccessError, effectiveAccessLoaded, estimateCheckedAt, preflightCheckedAt, draftEstimate?.capacity_advisory, effectiveRunDuration, effectiveScenarioGroups.length, estimateFailed, estimateLoading, estimateValidationRejected, groupRunOverrides, immediatePreflight, immediatePreflightError, immediatePreflightLoading, immediatePreflightValidationRejected, protocols, release?.name, runName, runOverridesCount, runParameterOverrides, scenario, totalVUsers])
   const readiness = useMemo(() => {
     const checks: Array<{ label: string; ready: boolean; field: LaunchField }> = [
       { label: activeApplication ? `Application: ${activeApplication.name}` : 'Select an application', ready: !!activeApplication, field: 'application' },
@@ -1922,7 +1954,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     ...(elasticMonitorConflict ? [{ label: 'Resolve the Elastic capture conflict', field: 'monitoring' as const }] : []),
     ...(captureNeedsReview ? [{ label: 'Review the telemetry capture selection', field: 'monitoring' as const }] : []),
     ...(traceContextNeedsReview ? [{ label: 'Fix the trace context settings', field: 'monitoring' as const }] : []),
-    ...(hasRunInputProblem ? [{ label: 'Fix the run inputs' }] : []),
+    ...(hasRunInputProblem ? [{ label: 'Fix the run inputs', field: 'run-inputs' as const }] : []),
   ]
   const monitoringNeedsReview = elasticMonitorConflict || Boolean(monitorRuleValidationError) || captureNeedsReview || traceContextNeedsReview
   const monitorRuleCount = (monitorRules ?? scenario?.goal_config?.monitor_rules ?? []).length
@@ -1947,6 +1979,33 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       if (monitoringRef.current) monitoringRef.current.open = true
       setMonitoringOpen(true)
       monitoringRef.current?.querySelector('summary')?.focus()
+      return
+    }
+    if (field === 'run-inputs') {
+      const details = inputsDetailsRef.current
+      if (details) {
+        details.open = true
+        details.scrollIntoView?.({ block: 'nearest' })
+        const invalidTarget =
+          details.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)') ||
+          details.querySelector<HTMLElement>('[data-has-issue="true"]:not(:disabled)') ||
+          details.querySelector<HTMLElement>(
+            '.inputs-panel input:not(:disabled), .inputs-panel select:not(:disabled), .inputs-panel textarea:not(:disabled), .inputs-panel button:not(:disabled)',
+          )
+        for (
+          let ancestor = invalidTarget?.closest('details') ?? null;
+          ancestor && ancestor !== details && details.contains(ancestor);
+          ancestor = ancestor.parentElement?.closest('details') ?? null
+        ) {
+          if (!ancestor.open) {
+            ancestor.open = true
+            ancestor.dispatchEvent(new Event('toggle'))
+          }
+        }
+        const focusTarget = invalidTarget || details.querySelector<HTMLElement>('summary')
+        focusTarget?.scrollIntoView?.({ block: 'nearest' })
+        focusTarget?.focus()
+      }
       return
     }
     const target = field === 'application' ? applicationSelectRef.current : showNewRelease ? newReleaseInputRef.current : releaseSelectRef.current
@@ -2034,12 +2093,17 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     let cancelled = false
     setEstimateLoading(true)
     setEstimateFailed(false)
+    setEstimateValidationRejected(false)
     const timer = window.setTimeout(async () => {
       try {
         const estimate = await api.estimateTest(runCreatePayload)
         if (!cancelled) { setDraftEstimate(estimate); setEstimateCheckedAt(new Date().toLocaleTimeString()) }
-      } catch {
-        if (!cancelled) { setDraftEstimate(null); setEstimateFailed(true) }
+      } catch (cause: unknown) {
+        if (!cancelled) {
+          setDraftEstimate(null)
+          setEstimateFailed(true)
+          setEstimateValidationRejected(cause instanceof ApiError && cause.status >= 400 && cause.status < 500)
+        }
       } finally {
         if (!cancelled) setEstimateLoading(false)
       }
@@ -3432,6 +3496,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   useTopbarContribution(newTestTopbarContribution)
 
   return (
+    <ScenarioScriptDetailsProvider>
     <div className="page">
       <div className="page-header">
         <div>
@@ -3463,7 +3528,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       {effectiveAccessLoaded && effectiveAccessError && (
         <div className="settings-error-inline page-error-banner" role="alert">
           {effectiveAccessError}. Permissions could not be verified, so run and schedule changes remain disabled.
-          <button className="btn btn-sm btn-secondary" type="button" onClick={() => setEffectiveAccessRetryNonce(value => value + 1)}>Retry permissions</button>
+          <button className="btn btn-sm btn-secondary" type="button" onClick={() => { setStandaloneAccessRetryActive(true); setEffectiveAccessRetryNonce(value => value + 1) }}>Retry permissions</button>
         </div>
       )}
       {effectiveAccessLoaded && !effectiveAccessError && !canManageTests && <div className="settings-error-inline page-error-banner" role="alert">Current session can view scenarios but cannot create runs or schedules for this project.</div>}
@@ -4251,7 +4316,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           </div>
 
           {scenario && pageMode !== 'schedules' && (
-            <details className="new-test-step new-test-inputs" aria-label="Run inputs">
+            <details ref={inputsDetailsRef} className="new-test-step new-test-inputs" aria-label="Run inputs">
               <summary>
                 <span>Inputs</span>
                 <small>{runInputsSummary}</small>
@@ -4287,7 +4352,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
             </details>
           )}
 
-          {readinessScenario && <NewTestReadiness scenario={readinessScenario} projectId={activeProjectID} summary headingLevel="h3" />}
+          {readinessScenario && <NewTestReadiness scenario={readinessScenario} projectId={activeProjectID} scripts={scenarioScriptList} summary headingLevel="h3" />}
         </div>
 
         <aside className="new-test-sidebar-column" hidden={!scenario}>
@@ -4337,7 +4402,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           </section>
 
           <section className="new-test-launch-card" aria-label="Run timing">
-            <FormErrorSummary issues={[{ message: immediatePreflightError || '' }, { message: runSetupValidationError || '' }]} />
+            <FormErrorSummary issues={[
+              { message: immediatePreflightError || '', onResolve: immediatePreflightValidationRejected ? () => focusLaunchField('run-inputs') : undefined },
+              { message: runSetupValidationError || '' },
+            ]} />
             <h2>Run timing</h2>
             <p>Start now, hold for a manual start, or schedule once. For repetition, use Schedules.</p>
             {scenario && <p><strong>{scenarioIdentity(scenario)}</strong> · {totalVUsers} VUsers · {effectiveRunDuration} · {release?.name || 'No release selected'}</p>}
@@ -4864,5 +4932,6 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       )}
 
     </div>
+    </ScenarioScriptDetailsProvider>
   )
 }

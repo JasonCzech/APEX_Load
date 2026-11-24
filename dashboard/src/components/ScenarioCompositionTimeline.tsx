@@ -57,7 +57,7 @@ export function ScenarioCompositionTimeline({ duration, groups, onOffsetChange, 
   const pageStepSeconds = Math.max(1, Math.round(durationSeconds / 60))
 
   return (
-    <section className="composition-timeline" aria-label="Scenario composition timeline">
+    <section className="composition-timeline" aria-label="Scenario composition timeline" data-scenario-field="run.composition_track">
       <div className="composition-timeline-heading">
         <div>
           <strong>Group load &amp; timeline</strong>

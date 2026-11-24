@@ -50,6 +50,9 @@ describe('DeploymentBanner', () => {
       root.render(<DeploymentBanner />)
     })
 
+    const banner = container.querySelector('.deployment-banner')!
+    expect(banner.getAttribute('role')).toBe('group')
+    expect(banner.getAttribute('aria-label')).toBe('Deployment identity')
     expect(container.textContent).toContain('Web app · Hosted K8s')
     expect(container.textContent).toContain('Wide unauthenticated')
     expect(container.textContent).not.toContain('Desktop available')
@@ -112,6 +115,9 @@ describe('DeploymentBanner', () => {
       root.render(<DeploymentBanner />)
     })
 
+    const banner = container.querySelector('.deployment-banner')!
+    expect(banner.getAttribute('role')).toBe('group')
+    expect(banner.getAttribute('aria-label')).toBe('Deployment identity')
     expect(container.textContent).toContain('Web app · Hosted K8s')
     expect(container.textContent).toContain('Desktop available')
   })

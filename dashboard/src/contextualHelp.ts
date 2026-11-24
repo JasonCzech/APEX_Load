@@ -51,7 +51,7 @@ function helpTarget(view: AppView, scriptsSubView?: string): HelpTarget | undefi
     return userGuide(view.mode === 'import' || scriptsSubView?.endsWith('import') ? 'imports' : 'authoring')
   }
   if (view.page === 'tests' && view.scenarioView === 'plans') return userGuide('execution', 'chaining-runs-with-execution-plans')
-  if (view.page === 'tests' && view.scenarioView === 'builder') return userGuide('scenarios', 'building-a-scenario')
+  if (view.page === 'tests' && (view.scenarioView === 'builder' || view.scenarioView === 'inspect')) return userGuide('scenarios', 'building-a-scenario')
   if (view.page === 'test' && isArchiveTestWorkspaceTab(view.tab)) return userGuide('results')
   // Test data on its live tables, or opened on one (table ids carry this prefix).
   if (view.page === 'shared-assets' && (view.section ?? 'test-data') === 'test-data' && (view.kind === 'live' || view.resourceId?.startsWith('project-table-'))) return userGuide('project-live-tables')

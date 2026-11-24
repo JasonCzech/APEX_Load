@@ -17,6 +17,7 @@ import {
 } from '../runtime-settings/scenarioOverrideOptions'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
+import { useRuntimeCompanionRail } from '../runtime-settings/RuntimeCompanionRailContext'
 import { inheritLabel, inheritedPlaceholder as inh, parseIntegerInput } from '../runtimeFieldParsers'
 import { EMPTY_RUNTIME_DRAFT, applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { RATE_STAGE_COLUMNS, canonicalPacingType } from '../runtimeWorkspaceModel'
@@ -77,6 +78,7 @@ export interface PacingOverrideTabProps {
  * TPS, the open-workload arrival settings and rate stages, and the LLM quota.
  */
 export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, usesLLMActions, children }: PacingOverrideTabProps) {
+  const companionRail = useRuntimeCompanionRail()
   const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, boolOverride, triInherited, field } = ctx
   const effectivePacing = effective
   const inheritedPacing = inherited
@@ -118,7 +120,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
   }
   return (
     <>
-      <p>TPS sets the group iteration rate, not HTTP requests per second. Open workloads schedule arrivals; closed workloads share a limiter across VUsers.</p>
+      {!companionRail && <p>TPS sets the group iteration rate, not HTTP requests per second. Open workloads schedule arrivals; closed workloads share a limiter across VUsers.</p>}
       {pacingIsOpenWorkload && <p role="note" data-testid="pacing-open-workload-notice">Open workloads require TPS pacing. Change the workload model in Run logic to choose a delay or interval mode.</p>}
       <div className="scenario-browser-grid">
         {field('pacing.type', catalogLabel('pacing.type'), (
@@ -203,7 +205,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
           <button type="button" className="btn btn-sm btn-ghost" onClick={clearOpenArrivalSettings}>Clear open-workload settings</button>
         </p>
       )}
-      {!pacingIsOpenWorkload && !closedWorkloadHasOpenArrivalSettings && effectivePacingType === 'tps' && (
+      {!companionRail && !pacingIsOpenWorkload && !closedWorkloadHasOpenArrivalSettings && effectivePacingType === 'tps' && (
         <p className="form-hint" data-testid="pacing-open-only-settings-hint">
           Arrival process, arrival seed and rate stages are available when Run logic uses the open arrival-rate workload model.
         </p>
@@ -251,7 +253,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
                     patchPacing({ burstiness: event.target.value === '' || !Number.isFinite(parsed) ? undefined : parsed } as Partial<PacingSettings>)
                   }}
                 />
-                <small className="form-hint">{ARRIVAL_BURSTINESS_HELP}</small>
+                {!companionRail && <small className="form-hint">{ARRIVAL_BURSTINESS_HELP}</small>}
               </label>
             ))}
             {field('pacing.seed', catalogLabel('pacing.seed'), (
@@ -300,7 +302,7 @@ export function PacingOverrideTab({ ctx, effective, inherited, openWorkload, use
       {showQuotaEditor && (
         <div className="runtime-override-kv-table" data-testid="pacing-quota-editor">
           <RuntimeSectionHeading>LLM request quota</RuntimeSectionHeading>
-          <p>Applies in every pacing mode, and only to LLM actions: llm_request steps and HTTP steps marked with params.llm, llm_dialect or stream_profile.</p>
+          {!companionRail && <p>Applies in every pacing mode, and only to LLM actions: llm_request steps and HTTP steps marked with params.llm, llm_dialect or stream_profile.</p>}
           <div className="scenario-browser-grid">
             {QUOTA_NUMBER_FIELDS.map(([leaf, label, max]) => field(`pacing.quota.${leaf}`, label, (
               <label>
@@ -357,6 +359,7 @@ export interface RunLogicOverrideTabProps {
  * termination mode, auto transactions, and the script's read-only blocks.
  */
 export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterations, effectivePacing, effectiveAt, javaVuserApplicable, openWorkload, children }: RunLogicOverrideTabProps) {
+  const companionRail = useRuntimeCompanionRail()
   const { row, draft, commit, editSection, overridden, overrideValue, field } = ctx
   const effectiveRunLogic = effective
   const inheritedRunLogic = inherited
@@ -435,19 +438,6 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
             </select>
           </label>
         ))}
-        {field('run_logic.block_scheduling', catalogLabel('run_logic.block_scheduling'), (
-          <div data-testid="run-logic-block-scheduling-preserved">
-            <span>{catalogLabel('run_logic.block_scheduling')}</span>
-            <p className="import-setting-value">{String(effectiveAt('run_logic.block_scheduling') || 'sequential')}</p>
-            <p className="form-hint">Preserved from the script&apos;s source. It does not change execution order: run logic blocks set the order.</p>
-            {javaVuserApplicable && String(effectiveAt('run_logic.block_scheduling') || 'sequential') !== 'sequential' && (
-              <>
-                <p className="form-hint">On Java VUsers a value other than sequential turns off shared-JVM pooling.</p>
-                <button type="button" className="link-button runtime-override-action-link" onClick={() => patchRunLogic({ block_scheduling: 'sequential' })}>Set to sequential</button>
-              </>
-            )}
-          </div>
-        ))}
         {field('run_logic.global_iterations', catalogLabel('run_logic.global_iterations'), (
           <label>
             <span>{catalogLabel('run_logic.global_iterations')}</span>
@@ -460,37 +450,58 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
             <input className="settings-input" type="number" min={0} value={draft.run_logic?.max_transactions ?? ''} onChange={event => patchRunLogic({ max_transactions: parseIntegerInput(event.target.value) })} placeholder={inh(inheritedRunLogic.max_transactions)} />
           </label>
         ))}
-        {field('run_logic.action_sequence', catalogLabel('run_logic.action_sequence'), (
-          <div data-testid="run-logic-action-sequence-preserved">
-            <span>{catalogLabel('run_logic.action_sequence')}</span>
-            <p className="import-setting-value">{(effectiveAt('run_logic.action_sequence') as string[] | undefined)?.join(', ') || 'Not set'}</p>
-            <p className="form-hint">
-              Preserved from the script&apos;s source. It does not change execution order.
-              {javaVuserApplicable ? ' On Java VUsers a non-empty sequence turns off shared-JVM pooling.' : ''}
-            </p>
-          </div>
-        ))}
       </div>
       {effectiveRunLogic.termination_mode === 'iterations' && (
         <p className="form-hint" data-testid="run-logic-termination-iterations-hint">
           Iteration termination needs positive per-VUser iterations, the closed workload model, and no global iterations or max transactions. This group's VUsers stop after their iterations; the run itself ends by the scenario's own termination setting.
         </p>
       )}
-      {field('run_logic.blocks', catalogLabel('run_logic.blocks'), (
-        <div className="runtime-override-kv-table" data-testid="run-logic-blocks-summary">
-          <span>{catalogLabel('run_logic.blocks')}</span>
-          {(effectiveRunLogic.blocks ?? []).length === 0
-            ? <p className="form-hint">No run logic blocks; iterations follow the action sequence.</p>
-            : (
-              <ul>
-                {(effectiveRunLogic.blocks ?? []).map((block, blockIndex) => (
-                  <li key={blockIndex}>{block.name || `Block ${blockIndex + 1}`} · {block.mode || 'sequential'}{block.iterations ? ` · ${block.iterations} iterations` : ''} · {block.children.length} {block.children.length === 1 ? 'step' : 'steps'}</li>
-                ))}
-              </ul>
+      <div className="runtime-readonly-meta-strip">
+        {field('run_logic.block_scheduling', catalogLabel('run_logic.block_scheduling'), (
+          <div data-testid="run-logic-block-scheduling-preserved">
+            <span>{catalogLabel('run_logic.block_scheduling')}</span>
+            <p className="import-setting-value">{String(effectiveAt('run_logic.block_scheduling') || 'sequential')}</p>
+            {!companionRail && <p className="form-hint">Preserved from the script&apos;s source. It does not change execution order: run logic blocks set the order.</p>}
+            {javaVuserApplicable && String(effectiveAt('run_logic.block_scheduling') || 'sequential') !== 'sequential' && (
+              <>
+                <p className="form-hint">On Java VUsers a value other than sequential turns off shared-JVM pooling.</p>
+                <button type="button" className="link-button runtime-override-action-link" onClick={() => patchRunLogic({ block_scheduling: 'sequential' })}>Set to sequential</button>
+              </>
             )}
-          <p className="form-hint">Run logic blocks are read-only here; edit them in the script&apos;s Run logic.</p>
-        </div>
-      ), true)}
+          </div>
+        ))}
+        {field('run_logic.action_sequence', catalogLabel('run_logic.action_sequence'), (
+          <div data-testid="run-logic-action-sequence-preserved">
+            <span>{catalogLabel('run_logic.action_sequence')}</span>
+            <p className="import-setting-value">{(effectiveAt('run_logic.action_sequence') as string[] | undefined)?.join(', ') || 'Not set'}</p>
+            {!companionRail ? (
+              <p className="form-hint">
+                Preserved from the script&apos;s source. It does not change execution order.
+                {javaVuserApplicable ? ' On Java VUsers a non-empty sequence turns off shared-JVM pooling.' : ''}
+              </p>
+            ) : (
+              javaVuserApplicable && ((effectiveAt('run_logic.action_sequence') as string[] | undefined)?.length ?? 0) > 0 && (
+                <p className="form-hint">Turns off Java shared-JVM pooling while non-empty.</p>
+              )
+            )}
+          </div>
+        ))}
+        {field('run_logic.blocks', catalogLabel('run_logic.blocks'), (
+          <div className="runtime-override-kv-table" data-testid="run-logic-blocks-summary">
+            <span>{catalogLabel('run_logic.blocks')}</span>
+            {(effectiveRunLogic.blocks ?? []).length === 0
+              ? <p className="form-hint">No run logic blocks{companionRail ? '.' : '; iterations follow the action sequence.'}</p>
+              : (
+                <ul>
+                  {(effectiveRunLogic.blocks ?? []).map((block, blockIndex) => (
+                    <li key={blockIndex}>{block.name || `Block ${blockIndex + 1}`} · {block.mode || 'sequential'}{block.iterations ? ` · ${block.iterations} iterations` : ''} · {block.children.length} {block.children.length === 1 ? 'step' : 'steps'}</li>
+                  ))}
+                </ul>
+              )}
+            {!companionRail && <p className="form-hint">Run logic blocks are read-only here; edit them in the script&apos;s Run logic.</p>}
+          </div>
+        ), true)}
+      </div>
       {children}
     </>
   )

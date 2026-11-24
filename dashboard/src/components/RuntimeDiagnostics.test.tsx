@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { captureScript } from './debuggerExperience'
 import { MessageDetailFields } from './MessageDetailFields'
+import PropertyAnalyticsFields from './PropertyAnalyticsFields'
+import { RuntimeCompanionRailContext } from './runtime-settings/RuntimeCompanionRailContext'
 import ResourceSnapshotList from './ResourceSnapshotList'
 import { runtimeSettingRows } from './importRuntimeSettingsModel'
 import { runtimeDraftFromOverride, overrideFromRuntimeDraft } from './runtimeSettingsModel'
@@ -60,4 +62,26 @@ it('keeps old snapshot classifications unchanged and explains new dormant rows s
    expect(captureScript(script, 'errors').config.results?.message_detail).toEqual({ ...policy, mode: 'errors' })
    expect(script.config.results?.message_detail).toEqual(policy)
   }
+ })
+
+ it('styles MessageDetailFields and PropertyAnalyticsFields cards and suppresses static helper prose when paired with the companion rail', () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  try {
+   act(() => root.render(
+    <RuntimeCompanionRailContext.Provider value={true}>
+     <MessageDetailFields value={{ mode: 'sampled', sample_rate: 1, max_items: 128 }} onChange={vi.fn()} />
+     <PropertyAnalyticsFields value={[{ name: 'tier', extraction: 'plan', values: ['pro'] }]} onChange={vi.fn()} />
+    </RuntimeCompanionRailContext.Provider>,
+   ))
+   expect(container.querySelectorAll('fieldset.runtime-diagnostic-card')).toHaveLength(2)
+   expect(container.querySelectorAll('input.settings-input').length).toBeGreaterThanOrEqual(7)
+   const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+   expect(buttons).toHaveLength(2)
+   for (const btn of buttons) {
+    expect(btn.classList.contains('btn')).toBe(true)
+    expect(btn.classList.contains('btn-secondary')).toBe(true)
+   }
+   expect(container.textContent).not.toContain('A sample rate of 1 requests every exchange')
+   expect(container.textContent).not.toContain('Promote only non-sensitive categories.')
+  } finally { act(() => root.unmount()) }
  })
