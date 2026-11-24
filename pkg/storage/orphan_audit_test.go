@@ -106,30 +106,17 @@ func TestOrphanAuditReferencesComeFromSchemacatalog(t *testing.T) {
 			t.Errorf("%s parent = %s, want %s", name, reference.parent, parent)
 		}
 	}
-	// reference.md §9.3: project_id with no constraint, not retained.
-	wantHubs := []string{
-		"script_recordings", "scenario_schedules", "execution_plans", "baseline_comparison_snapshots",
-		"scenario_comparison_policies", "release_sla_waivers", "scenario_schedule_occurrences",
-		"scenario_schedule_approvals", "archive_finalization_jobs", "archive_refresh_jobs", "github_sync_jobs",
-		"powerbi_publishes", "usage_accounting_snapshots", "external_result_imports", "authoring_sessions",
-		"capacity_reservations", "provisioning_requests", "execution_plan_runs", "execution_plan_schedules",
-		"execution_plan_approvals", "execution_plan_schedule_occurrences", "object_repositories",
-		"correlation_rulesets", "monitoring_collectors", "reusable_blocks", "scenario_drafts", "grafana_dashboards",
-		"grafana_import_sessions", "dashboard_definitions", "dashboard_definition_revisions",
-		"grafana_dashboard_snapshots", "project_live_table_instances", "project_live_table_attachments",
-		"live_tables", "live_table_finalizations",
-	}
+	// WP4.5 declared a foreign key on every project_id outside the
+	// retained tables, so no hub column is left to audit.
+	var wantHubs []string
 	sort.Strings(hubs)
 	sort.Strings(wantHubs)
 	if !slices.Equal(hubs, wantHubs) {
 		t.Errorf("unconstrained project_id tables:\n got %v\nwant %v", hubs, wantHubs)
 	}
-	// reference.md §9.3: test_id with no constraint, not retained, plus the
-	// bound_test_id pointer.
-	wantRunRefs := []string{
-		"capacity_reservations.bound_test_id", "github_check_intents.test_id", "github_check_links.test_id",
-		"live_tables.test_id", "powerbi_publishes.test_id",
-	}
+	// Run references with no constraint, not retained: the GitHub check rows
+	// (WP4.5 stop condition). The others have foreign keys since WP4.5.
+	wantRunRefs := []string{"github_check_intents.test_id", "github_check_links.test_id"}
 	sort.Strings(runRefs)
 	if !slices.Equal(runRefs, wantRunRefs) {
 		t.Errorf("unconstrained run references:\n got %v\nwant %v", runRefs, wantRunRefs)
@@ -239,12 +226,8 @@ func TestOrphanRepairPoliciesCoverTheAudit(t *testing.T) {
 	// scope, GitHub guards), so they stay report only.
 	for _, name := range []string{
 		"monitor_collection_leases.source_id", "monitor_collection_leases.collector_id", "monitor_collection_leases.poll_id",
-		"powerbi_publishes.test_id", "powerbi_publishes.project_id", "scenario_schedules.pending_approval_id",
-		"tests.timeslot_id", "capacity_reservations.bound_test_id", "fleet_pools.domain_id",
-		"github_check_intents.test_id", "github_check_links.test_id",
-		"scenario_schedule_occurrences.scenario_id", "scenario_schedule_occurrences.project_id",
-		"execution_plan_schedule_occurrences.plan_id", "execution_plan_schedule_occurrences.project_id",
-		"grafana_dashboard_snapshots.project_id", "scenario_schedules.timeslot_id", "execution_plans.timeslot_id",
+		"fleet_pools.domain_id", "github_check_intents.test_id", "github_check_links.test_id",
+		"fleet_pool_members.generator_id", "capacity_reservations.scenario_id", "scenario_schedules.pending_approval_id",
 	} {
 		table, column, _ := strings.Cut(name, ".")
 		if policy := orphanRepairPolicies[schemacatalog.ColumnRef{Table: table, Column: column}]; policy.action != OrphanRepairReportOnly {
@@ -361,34 +344,30 @@ func seedOrphanAuditCategories(t *testing.T, store *SQLiteStore) map[string]stru
 		"pool-orphan-domain", "orphan", "local", "missing-domain", now, now)
 	orphanExec(t, store, `INSERT INTO fleet_pools (id, name, cloud_provider, domain_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		"pool-no-domain", "global", "local", "", now, now)
-	// Logical reference, required (NOT NULL, no default): '' names no row.
-	orphanExec(t, store, `INSERT INTO provisioning_events (id, request_id, event_type, timestamp) VALUES (?, ?, ?, ?)`,
-		"event-orphan", "missing-request", "created", now)
-	orphanExec(t, store, `INSERT INTO provisioning_events (id, request_id, event_type, timestamp) VALUES (?, ?, ?, ?)`,
-		"event-blank", "", "created", now)
-	// Logical reference, nullable: NULL and '' are no reference.
-	for _, row := range []struct {
-		id   string
-		pool any
-	}{{"gen-orphan", "missing-pool"}, {"gen-null", nil}, {"gen-blank", ""}, {"gen-ok", "pool-no-domain"}} {
-		orphanExec(t, store, `INSERT INTO generator_metadata (generator_id, fleet_pool_id, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-			row.id, row.pool, now, now)
+	// Logical reference, required (NOT NULL, no default): '' names no row. A
+	// member may name a generator before it registers, so this reference is
+	// report only; withOrphanTestDeletePolicy gives it a delete policy.
+	orphanExec(t, store, `INSERT INTO generator_metadata (generator_id, fleet_pool_id, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+		"gen-ok", "pool-no-domain", now, now)
+	for _, row := range []struct{ id, generator string }{{"member-orphan", "missing-generator"}, {"member-blank", ""}, {"member-ok", "gen-ok"}} {
+		orphanExec(t, store, `INSERT INTO fleet_pool_members (id, pool_id, generator_id, target, joined_at) VALUES (?, ?, ?, ?, ?)`,
+			row.id, "pool-no-domain", row.generator, row.id+":8080", now)
 	}
-	// Logical reference with a composite child key.
-	orphanExec(t, store, `INSERT INTO dashboard_definition_revisions (definition_id, project_id, revision, name, visibility, definition_json, saved_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, "missing-definition", DefaultProjectID, 3, "revision", "private", "{}", now)
+	// Logical reference, nullable: NULL and '' are no reference.
+	orphanExec(t, store, `INSERT INTO execution_plans (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		"plan-orphans", DefaultProjectID, "plan", now, now)
+	orphanExec(t, store, `INSERT INTO execution_plan_runs (id, plan_id, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		"run-ok", "plan-orphans", DefaultProjectID, now, now)
+	for _, row := range []struct {
+		id  string
+		run any
+	}{{"sched-orphan", "missing-run"}, {"sched-null", nil}, {"sched-blank", ""}, {"sched-ok", "run-ok"}} {
+		orphanExec(t, store, `INSERT INTO execution_plan_schedules (id, plan_id, project_id, name, cron_expr, revision, last_run_run_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, row.id, "plan-orphans", DefaultProjectID, row.id, "0 0 * * *", 1, row.run, now, now)
+	}
 	// Integer reference (no '' comparison is possible).
 	orphanExec(t, store, `INSERT INTO github_check_intents (test_id, project_id, installation_id, owner, repo, commit_sha, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, "intent-run", DefaultProjectID, 4242, "owner", "repo", "abc", now, now)
-	// Hub project_id without a foreign key.
-	orphanExec(t, store, `INSERT INTO grafana_import_sessions (id, project_id, content, source_sha256, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		"import-orphan", "missing-project", "{}", "sha", now.Add(time.Hour), now)
-	orphanExec(t, store, `INSERT INTO grafana_import_sessions (id, project_id, content, source_sha256, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		"import-ok", DefaultProjectID, "{}", "sha", now.Add(time.Hour), now)
-	// '' is the legacy spelling of the default project, never an orphan, even
-	// in a NOT NULL column of a delete-policy table.
-	orphanExec(t, store, `INSERT INTO grafana_import_sessions (id, project_id, content, source_sha256, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		"import-legacy-blank", "", "{}", "sha", now.Add(time.Hour), now)
 	// Retained table: its dangling run reference is expected and skipped.
 	orphanExec(t, store, `INSERT INTO archive_cleanup_jobs (test_id, project_id, archive_record_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
 		"missing-run", "missing-project", "{}", now, now)
@@ -396,14 +375,32 @@ func seedOrphanAuditCategories(t *testing.T, store *SQLiteStore) map[string]stru
 		count   int64
 		samples []string
 	}{
-		"fleet_pools.domain_id":                        {1, []string{"pool-orphan-domain"}},
-		"provisioning_events.request_id":               {2, []string{"event-blank", "event-orphan"}},
-		"generator_metadata.fleet_pool_id":             {1, []string{"gen-orphan"}},
-		"dashboard_definition_revisions.definition_id": {1, []string{"missing-definition/3"}},
-		"github_check_intents.installation_id":         {1, []string{"intent-run"}},
-		"github_check_intents.test_id":                 {1, []string{"intent-run"}},
-		"grafana_import_sessions.project_id":           {1, []string{"import-orphan"}},
+		"fleet_pools.domain_id":                    {1, []string{"pool-orphan-domain"}},
+		"fleet_pool_members.generator_id":          {2, []string{"member-blank", "member-orphan"}},
+		"execution_plan_schedules.last_run_run_id": {1, []string{"sched-orphan"}},
+		"github_check_intents.installation_id":     {1, []string{"intent-run"}},
+		"github_check_intents.test_id":             {1, []string{"intent-run"}},
 	}
+}
+
+// withOrphanTestDeletePolicy gives fleet_pool_members.generator_id a delete
+// policy for one test. Since WP4.5 every reference whose policy deleted rows
+// has a cascading foreign key, so no audited reference deletes; the repair's
+// delete path is exercised through this override. Tests using it must not
+// run in parallel.
+func withOrphanTestDeletePolicy(t *testing.T) string {
+	t.Helper()
+	ref := orphanRef("fleet_pool_members", "generator_id")
+	previous, had := orphanRepairPolicies[ref]
+	orphanRepairPolicies[ref] = orphanDelete("test-only delete policy", "test fixture: the test seeds the member rows")
+	t.Cleanup(func() {
+		if had {
+			orphanRepairPolicies[ref] = previous
+		} else {
+			delete(orphanRepairPolicies, ref)
+		}
+	})
+	return ref.Table + "." + ref.Column
 }
 
 func TestOrphanAuditFindsSeededOrphans(t *testing.T) {
@@ -452,11 +449,10 @@ func testOrphanAuditFindsSeededOrphans(t *testing.T, store *SQLiteStore) {
 		t.Errorf("retained archive_cleanup_jobs.test_id was checked")
 	}
 	blanks := map[string]string{
-		"fleet_pools.domain_id":                OrphanBlanksEmptyOrNullIsNone,
-		"provisioning_events.request_id":       OrphanBlanksRequired,
-		"generator_metadata.fleet_pool_id":     OrphanBlanksEmptyOrNullIsNone,
-		"github_check_intents.installation_id": OrphanBlanksRequired,
-		"grafana_import_sessions.project_id":   OrphanBlanksDefaultProject,
+		"fleet_pools.domain_id":                    OrphanBlanksEmptyOrNullIsNone,
+		"fleet_pool_members.generator_id":          OrphanBlanksRequired,
+		"execution_plan_schedules.last_run_run_id": OrphanBlanksEmptyOrNullIsNone,
+		"github_check_intents.installation_id":     OrphanBlanksRequired,
 	}
 	for name, want := range blanks {
 		if got := checks[name].Blanks; got != want {
@@ -510,8 +506,9 @@ func TestOrphanRepairDryRunChangesNothing(t *testing.T) {
 }
 
 func testOrphanRepairDryRunChangesNothing(t *testing.T, store *SQLiteStore) {
+	members := withOrphanTestDeletePolicy(t)
 	seedOrphanAuditCategories(t, store)
-	tables := []string{"provisioning_events", "generator_metadata", "dashboard_definition_revisions", "audit_events"}
+	tables := []string{"fleet_pool_members", "execution_plan_schedules", "audit_events"}
 	before := orphanTableSnapshot(t, store, tables...)
 	for _, tc := range []struct {
 		reference string
@@ -519,9 +516,8 @@ func testOrphanRepairDryRunChangesNothing(t *testing.T, store *SQLiteStore) {
 		matched   int64
 		selected  []string
 	}{
-		{"provisioning_events.request_id", OrphanRepairDelete, 2, []string{"event-blank", "event-orphan"}},
-		{"generator_metadata.fleet_pool_id", OrphanRepairClear, 1, []string{"gen-orphan"}},
-		{"dashboard_definition_revisions.definition_id", OrphanRepairDelete, 1, []string{"missing-definition/3"}},
+		{members, OrphanRepairDelete, 2, []string{"member-blank", "member-orphan"}},
+		{"execution_plan_schedules.last_run_run_id", OrphanRepairClear, 1, []string{"sched-orphan"}},
 	} {
 		result, err := store.RepairOrphans(context.Background(), OrphanRepairRequest{
 			Reference: tc.reference, DryRun: true,
@@ -546,31 +542,34 @@ func TestOrphanRepairAppliesThePolicy(t *testing.T) {
 
 func testOrphanRepairAppliesThePolicy(t *testing.T, store *SQLiteStore) {
 	ctx := context.Background()
+	members := withOrphanTestDeletePolicy(t)
 	seedOrphanAuditCategories(t, store)
 
 	// Refused: report-only, unknown, a duplicate-fact check, a retained
-	// reference and a batch over the cap. Nothing changes.
-	before := orphanTableSnapshot(t, store, "fleet_pools", "provisioning_events", "archive_cleanup_jobs")
+	// reference, a reference a foreign key enforces and a batch over the cap.
+	// Nothing changes.
+	before := orphanTableSnapshot(t, store, "fleet_pools", "fleet_pool_members", "archive_cleanup_jobs")
 	for _, tc := range []struct {
 		request OrphanRepairRequest
 		want    error
 	}{
 		{OrphanRepairRequest{Reference: "fleet_pools.domain_id"}, ErrOrphanRepairRefused},
-		// A dangling booking fails closed; clearing it would launch unbooked load.
-		{OrphanRepairRequest{Reference: "scenario_schedules.timeslot_id"}, ErrOrphanRepairRefused},
-		{OrphanRepairRequest{Reference: "execution_plans.timeslot_id"}, ErrOrphanRepairRefused},
 		{OrphanRepairRequest{Reference: "github_check_intents.installation_id"}, ErrOrphanRepairRefused},
+		// Since WP4.5 a foreign key enforces these (timeslots NO ACTION), so
+		// the audit no longer checks them and the repair does not know them.
+		{OrphanRepairRequest{Reference: "scenario_schedules.timeslot_id"}, ErrOrphanReferenceUnknown},
+		{OrphanRepairRequest{Reference: "execution_plans.timeslot_id"}, ErrOrphanReferenceUnknown},
 		{OrphanRepairRequest{Reference: "no_such_table.id"}, ErrOrphanReferenceUnknown},
 		{OrphanRepairRequest{Reference: "fact:releases.project_id"}, ErrOrphanReferenceUnknown},
 		{OrphanRepairRequest{Reference: "archive_cleanup_jobs.test_id"}, ErrOrphanReferenceUnknown},
-		{OrphanRepairRequest{Reference: "provisioning_events.request_id", BatchSize: OrphanRepairMaxBatch + 1}, ErrOrphanRepairInvalid},
-		{OrphanRepairRequest{Reference: "provisioning_events.request_id", BatchSize: -1}, ErrOrphanRepairInvalid},
+		{OrphanRepairRequest{Reference: members, BatchSize: OrphanRepairMaxBatch + 1}, ErrOrphanRepairInvalid},
+		{OrphanRepairRequest{Reference: members, BatchSize: -1}, ErrOrphanRepairInvalid},
 	} {
 		if _, err := store.RepairOrphans(ctx, tc.request); !errors.Is(err, tc.want) {
 			t.Errorf("RepairOrphans(%+v) error = %v, want %v", tc.request, err, tc.want)
 		}
 	}
-	if after := orphanTableSnapshot(t, store, "fleet_pools", "provisioning_events", "archive_cleanup_jobs"); after != before {
+	if after := orphanTableSnapshot(t, store, "fleet_pools", "fleet_pool_members", "archive_cleanup_jobs"); after != before {
 		t.Errorf("a refused repair changed rows")
 	}
 
@@ -579,66 +578,56 @@ func testOrphanRepairAppliesThePolicy(t *testing.T, store *SQLiteStore) {
 	orphanExec(t, store, `INSERT INTO audit_events (id, action, actor_type, actor_subject, status, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		"taken-id", "seed", "system", "test", "success", time.Now().UTC())
 	if _, err := store.RepairOrphans(ctx, OrphanRepairRequest{
-		Reference: "provisioning_events.request_id", Audit: &AuditEvent{ID: "taken-id", Action: "system.database.orphan_repair"},
+		Reference: members, Audit: &AuditEvent{ID: "taken-id", Action: "system.database.orphan_repair"},
 	}); err == nil {
 		t.Fatalf("repair with a conflicting audit event succeeded")
 	}
-	if got := orphanCount(t, store, `SELECT COUNT(*) FROM provisioning_events`); got != 2 {
-		t.Fatalf("rolled-back repair left %d provisioning events, want 2", got)
+	if got := orphanCount(t, store, `SELECT COUNT(*) FROM fleet_pool_members`); got != 3 {
+		t.Fatalf("rolled-back repair left %d pool members, want 3", got)
 	}
 
 	// Delete, bounded by the batch.
 	first, err := store.RepairOrphans(ctx, OrphanRepairRequest{
-		Reference: "provisioning_events.request_id", BatchSize: 1,
+		Reference: members, BatchSize: 1,
 		Audit: &AuditEvent{ID: "repair-1", Action: "system.database.orphan_repair", ActorType: "user", ActorSubject: "admin"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Action != OrphanRepairDelete || first.Matched != 2 || first.Affected != 1 || first.Remaining != 1 ||
-		!slices.Equal(first.SelectedIDs, []string{"event-blank"}) || first.AuditEventID != "repair-1" {
+		!slices.Equal(first.SelectedIDs, []string{"member-blank"}) || first.AuditEventID != "repair-1" {
 		t.Errorf("first batch = %+v", first)
 	}
-	second, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: "provisioning_events.request_id", BatchSize: 1,
+	second, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: members, BatchSize: 1,
 		Audit: &AuditEvent{ID: "repair-2", Action: "system.database.orphan_repair"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.Affected != 1 || second.Remaining != 0 || !slices.Equal(second.SelectedIDs, []string{"event-orphan"}) {
+	if second.Affected != 1 || second.Remaining != 0 || !slices.Equal(second.SelectedIDs, []string{"member-orphan"}) {
 		t.Errorf("second batch = %+v", second)
 	}
-	if got := orphanCount(t, store, `SELECT COUNT(*) FROM provisioning_events`); got != 0 {
-		t.Errorf("%d provisioning events left", got)
+	if got := orphanCount(t, store, `SELECT COUNT(*) FROM fleet_pool_members`); got != 1 {
+		t.Errorf("%d pool members left, want the valid one", got)
 	}
 	var details string
 	if err := store.db.QueryRow(`SELECT details_json FROM audit_events WHERE id = ?`, "repair-1").Scan(&details); err != nil {
 		t.Fatalf("repair audit event: %v", err)
 	}
-	for _, want := range []string{`"reference":"provisioning_events.request_id"`, `"action":"delete"`, `"affected":1`, `"remaining":1`, `"row_ids":["event-blank"]`} {
+	for _, want := range []string{`"reference":"` + members + `"`, `"action":"delete"`, `"affected":1`, `"remaining":1`, `"row_ids":["member-blank"]`} {
 		if !strings.Contains(details, want) {
 			t.Errorf("audit details %s lack %s", details, want)
 		}
 	}
 	// Nothing left: the call succeeds, changes nothing and writes no event.
-	empty, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: "provisioning_events.request_id",
+	empty, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: members,
 		Audit: &AuditEvent{ID: "repair-empty", Action: "system.database.orphan_repair"}})
 	if err != nil || empty.Affected != 0 || empty.AuditEventID != "" {
 		t.Errorf("empty repair = %+v, %v", empty, err)
 	}
 
-	// Delete by a composite key.
-	if result, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: "dashboard_definition_revisions.definition_id"}); err != nil || result.Affected != 1 {
-		t.Errorf("composite-key delete = %+v, %v", result, err)
-	}
-
-	// Clear: the orphan pointer becomes NULL and updated_at moves; valid,
+	// Clear: the orphan pointer becomes NULL and the revision moves; valid,
 	// NULL and '' pointers are untouched.
-	var updatedBefore time.Time
-	if err := store.db.QueryRow(`SELECT updated_at FROM generator_metadata WHERE generator_id = ?`, "gen-orphan").Scan(&updatedBefore); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(10 * time.Millisecond)
-	cleared, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: "generator_metadata.fleet_pool_id",
+	cleared, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: "execution_plan_schedules.last_run_run_id",
 		Audit: &AuditEvent{ID: "repair-clear", Action: "system.database.orphan_repair"}})
 	if err != nil {
 		t.Fatal(err)
@@ -646,17 +635,17 @@ func testOrphanRepairAppliesThePolicy(t *testing.T, store *SQLiteStore) {
 	if cleared.Action != OrphanRepairClear || cleared.Affected != 1 || cleared.Remaining != 0 {
 		t.Errorf("clear = %+v", cleared)
 	}
-	if got := orphanCount(t, store, `SELECT COUNT(*) FROM generator_metadata WHERE generator_id = ? AND fleet_pool_id IS NULL AND updated_at > ?`, "gen-orphan", updatedBefore); got != 1 {
-		t.Errorf("gen-orphan was not cleared with a new updated_at")
+	if got := orphanCount(t, store, `SELECT COUNT(*) FROM execution_plan_schedules WHERE id = ? AND last_run_run_id IS NULL AND revision = 2`, "sched-orphan"); got != 1 {
+		t.Errorf("sched-orphan was not cleared with a new revision")
 	}
-	if got := orphanCount(t, store, `SELECT COUNT(*) FROM generator_metadata WHERE generator_id = ? AND fleet_pool_id = ?`, "gen-ok", "pool-no-domain"); got != 1 {
+	if got := orphanCount(t, store, `SELECT COUNT(*) FROM execution_plan_schedules WHERE id = ? AND last_run_run_id = ?`, "sched-ok", "run-ok"); got != 1 {
 		t.Errorf("a valid pointer was cleared")
 	}
-	if got := orphanCount(t, store, `SELECT COUNT(*) FROM generator_metadata WHERE generator_id = ? AND fleet_pool_id = ?`, "gen-blank", ""); got != 1 {
+	if got := orphanCount(t, store, `SELECT COUNT(*) FROM execution_plan_schedules WHERE id = ? AND last_run_run_id = ?`, "sched-blank", ""); got != 1 {
 		t.Errorf("a blank pointer was rewritten")
 	}
 	_, checks := runOrphanAudit(t, store)
-	for _, name := range []string{"provisioning_events.request_id", "generator_metadata.fleet_pool_id", "dashboard_definition_revisions.definition_id"} {
+	for _, name := range []string{members, "execution_plan_schedules.last_run_run_id"} {
 		if checks[name].Count != 0 {
 			t.Errorf("%s still reports %d after repair", name, checks[name].Count)
 		}
@@ -725,7 +714,7 @@ func testDuplicateFactTimeslotBindingAgreesBothWays(t *testing.T, store *SQLiteS
 	orphanExec(t, store, `UPDATE tests SET timeslot_id = ? WHERE id = ?`, "slot-other", "run-other")
 	orphanExec(t, store, `UPDATE capacity_reservations SET bound_test_id = ? WHERE id = ?`, "run-paired", "slot-other")
 	// Dangling pointers are the orphan checks' business, not these.
-	orphanExec(t, store, `UPDATE tests SET timeslot_id = ? WHERE id = ?`, "", "run-pointed-at")
+	orphanExec(t, store, `UPDATE tests SET timeslot_id = ? WHERE id = ?`, nil, "run-pointed-at")
 
 	_, checks := runOrphanAudit(t, store)
 	runSide := checks["fact:tests.timeslot_id"]
@@ -897,62 +886,21 @@ func testOrphanRepairClearAdvancesRevision(t *testing.T, store *SQLiteStore) {
 	}
 }
 
-// TestOrphanRepairDeletesLiveTableChildren: deleting a dangling live table
-// also deletes its journal and finalization, as run delete does.
-func TestOrphanRepairDeletesLiveTableChildren(t *testing.T) {
-	testOrphanRepairDeletesLiveTableChildren(t, newOrphanAuditSQLiteStore(t))
-}
-
-func testOrphanRepairDeletesLiveTableChildren(t *testing.T, store *SQLiteStore) {
-	now := time.Now().UTC()
-	for _, id := range []string{"live-dangling", "live-other"} {
-		orphanExec(t, store, `INSERT INTO live_tables (id, test_id, project_id, run_incarnation, alias, profile, durability, state, seed_digest, seed_metadata,
-			owner_lease_name, owner_id, owner_generation, revision, checkpoint_revision, created_at, updated_at, initial_checkpoint_hash, checkpoint_payload, checkpoint_hash, journal_bytes, journal_count)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, "missing-run-"+id, DefaultProjectID, "1", id, "native", "memory", "active", "seed", "{}", "", "", 0, 1, 0, now, now, "h", "{}", "h", 0, 0)
-		orphanExec(t, store, `INSERT INTO live_table_journal (table_id, revision, previous_revision, payload, payload_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			id, 1, 0, "{}", "h", now)
-		orphanExec(t, store, `INSERT INTO live_table_finalizations (table_id, project_id, mode, request_digest, output_pool_id, state, result_json, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, DefaultProjectID, "append", "d", "pool", "done", "{}", now, now)
-	}
-	result, err := store.RepairOrphans(context.Background(), OrphanRepairRequest{Reference: "live_tables.test_id", BatchSize: 1,
-		Audit: &AuditEvent{ID: "repair-live", Action: "system.database.orphan_repair"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Affected != 1 || result.CascadedRows != 2 || result.Remaining != 1 || !slices.Equal(result.SelectedIDs, []string{"live-dangling"}) {
-		t.Errorf("repair = %+v", result)
-	}
-	for _, table := range []string{"live_tables", "live_table_journal", "live_table_finalizations"} {
-		column := "table_id"
-		if table == "live_tables" {
-			column = "id"
-		}
-		if got := orphanCount(t, store, `SELECT COUNT(*) FROM `+table+` WHERE `+column+` = ?`, "live-dangling"); got != 0 {
-			t.Errorf("%s still holds live-dangling", table)
-		}
-		if got := orphanCount(t, store, `SELECT COUNT(*) FROM `+table+` WHERE `+column+` = ?`, "live-other"); got != 1 {
-			t.Errorf("%s lost the row outside the batch", table)
-		}
-	}
-	var details string
-	if err := store.db.QueryRow(`SELECT details_json FROM audit_events WHERE id = ?`, "repair-live").Scan(&details); err != nil || !strings.Contains(details, `"cascaded_rows":2`) {
-		t.Errorf("audit details %q (%v) lack cascaded_rows", details, err)
-	}
-}
-
 // TestOrphanAuditDenormalisedCopies: occurrence and snapshot copies of a
 // value their owner holds through a foreign key are reported as disagreeing
-// facts, the live rows are never deleted, and a blank project_id on a live
-// table or dashboard snapshot resolves to the default project (the schedule,
-// occurrence and run columns are never blank, WP4.1).
+// facts and the live rows are never deleted. Since WP4.5 each copy is itself
+// a foreign key, so a disagreeing copy names another existing row and the
+// repair does not know the reference.
 func TestOrphanAuditDenormalisedCopies(t *testing.T) {
 	testOrphanAuditDenormalisedCopies(t, newOrphanAuditSQLiteStore(t))
 }
 
 func testOrphanAuditDenormalisedCopies(t *testing.T, store *SQLiteStore) {
 	now := time.Now().UTC().Truncate(time.Second)
+	seedReferenceProjects(t, store, "legacy-project")
 	orphanExec(t, store, `INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, "scn-live", DefaultProjectID, "live", "1m", now, now)
+	orphanExec(t, store, `INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, "scn-legacy-id", "legacy-project", "legacy", "1m", now, now)
+	orphanExec(t, store, `INSERT INTO execution_plans (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, "plan-legacy-id", "legacy-project", "legacy", now, now)
 	orphanExec(t, store, `INSERT INTO scenario_schedules (id, scenario_id, project_id, name, cron_expr, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		"sched-live", "scn-live", DefaultProjectID, "nightly", "0 0 * * *", now, now)
 	orphanExec(t, store, `INSERT INTO execution_plans (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, "plan-live", DefaultProjectID, "plan", now, now)
@@ -978,8 +926,8 @@ func testOrphanAuditDenormalisedCopies(t *testing.T, store *SQLiteStore) {
 		}
 	}
 	orphanExec(t, store, `INSERT INTO grafana_dashboard_snapshots (test_id, project_id, payload_json, captured_at) VALUES (?, ?, ?, ?)`, "run-live", "legacy-project", "{}", now)
-	orphanExec(t, store, `INSERT INTO grafana_dashboard_snapshots (test_id, project_id, payload_json, captured_at) VALUES (?, ?, ?, ?)`, "run-blank", "", "{}", now)
-	for _, row := range []struct{ id, run, project string }{{"live-moved", "run-live", "legacy-project"}, {"live-blank", "run-blank", ""}} {
+	orphanExec(t, store, `INSERT INTO grafana_dashboard_snapshots (test_id, project_id, payload_json, captured_at) VALUES (?, ?, ?, ?)`, "run-blank", DefaultProjectID, "{}", now)
+	for _, row := range []struct{ id, run, project string }{{"live-moved", "run-live", "legacy-project"}, {"live-agrees", "run-blank", DefaultProjectID}} {
 		orphanExec(t, store, `INSERT INTO live_tables (id, test_id, project_id, run_incarnation, alias, profile, durability, state, seed_digest, seed_metadata,
 			owner_lease_name, owner_id, owner_generation, revision, checkpoint_revision, created_at, updated_at, initial_checkpoint_hash, checkpoint_payload, checkpoint_hash, journal_bytes, journal_count)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1005,69 +953,14 @@ func testOrphanAuditDenormalisedCopies(t *testing.T, store *SQLiteStore) {
 		"execution_plan_schedule_occurrences.plan_id", "execution_plan_schedule_occurrences.project_id",
 		"grafana_dashboard_snapshots.project_id",
 	} {
-		if _, err := store.RepairOrphans(context.Background(), OrphanRepairRequest{Reference: name}); !errors.Is(err, ErrOrphanRepairRefused) {
-			t.Errorf("repair %s: %v, want refused", name, err)
+		if _, err := store.RepairOrphans(context.Background(), OrphanRepairRequest{Reference: name}); !errors.Is(err, ErrOrphanReferenceUnknown) {
+			t.Errorf("repair %s: %v, want unknown (a foreign key enforces it)", name, err)
 		}
 	}
 	for table, want := range map[string]int64{"scenario_schedule_occurrences": 2, "execution_plan_schedule_occurrences": 2, "grafana_dashboard_snapshots": 2} {
 		if got := orphanCount(t, store, `SELECT COUNT(*) FROM `+table); got != want {
 			t.Errorf("%s holds %d rows, want %d", table, got, want)
 		}
-	}
-}
-
-// seedGeneratorPoolPrerequisite leaves a generator whose pointer and member
-// row both name a deleted pool.
-func seedGeneratorPoolPrerequisite(t *testing.T, store *SQLiteStore) {
-	t.Helper()
-	now := time.Now().UTC()
-	orphanExec(t, store, `INSERT INTO generator_metadata (generator_id, target, fleet_pool_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-		"gen-member", "gen-member:8080", "pool-gone", now, now)
-	orphanExec(t, store, `INSERT INTO fleet_pool_members (id, pool_id, generator_id, target, joined_at) VALUES (?, ?, ?, ?, ?)`,
-		"member-gone", "pool-gone", "gen-member", "gen-member:8080", now)
-}
-
-// TestOrphanRepairGeneratorPointerNeedsMembersFirst: the generator pointer is
-// realigned from its member row at every start, so clearing it while the
-// member row still names the missing pool is refused; after the members are
-// repaired the clear succeeds and survives a restart.
-func TestOrphanRepairGeneratorPointerNeedsMembersFirst(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "orphan-generator.db")
-	store, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedGeneratorPoolPrerequisite(t, store)
-	ctx := context.Background()
-	for _, dryRun := range []bool{true, false} {
-		_, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: "generator_metadata.fleet_pool_id", DryRun: dryRun})
-		if !errors.Is(err, ErrOrphanRepairRefused) || !strings.Contains(err.Error(), "fleet_pool_members.pool_id") {
-			t.Fatalf("clear before members (dry run %v): %v, want refused naming fleet_pool_members.pool_id", dryRun, err)
-		}
-	}
-	if got := orphanCount(t, store, `SELECT COUNT(*) FROM generator_metadata WHERE generator_id = ? AND fleet_pool_id = ?`, "gen-member", "pool-gone"); got != 1 {
-		t.Fatalf("a refused clear changed the pointer")
-	}
-	if result, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: "fleet_pool_members.pool_id"}); err != nil || result.Affected != 1 {
-		t.Fatalf("member repair = %+v, %v", result, err)
-	}
-	if result, err := store.RepairOrphans(ctx, OrphanRepairRequest{Reference: "generator_metadata.fleet_pool_id"}); err != nil || result.Affected != 1 {
-		t.Fatalf("clear after members = %+v, %v", result, err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := NewSQLiteStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	if got := orphanCount(t, reopened, `SELECT COUNT(*) FROM generator_metadata WHERE generator_id = ? AND fleet_pool_id IS NULL`, "gen-member"); got != 1 {
-		t.Errorf("the cleared pointer came back after a restart")
-	}
-	_, checks := runOrphanAudit(t, reopened)
-	if checks["generator_metadata.fleet_pool_id"].Count != 0 || checks["fleet_pool_members.pool_id"].Count != 0 {
-		t.Errorf("orphans after repair and restart: %+v %+v", checks["generator_metadata.fleet_pool_id"], checks["fleet_pool_members.pool_id"])
 	}
 }
 

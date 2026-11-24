@@ -178,6 +178,117 @@ var intendedAddedTables = []struct {
 	{table: "run_notification_claims", foreignKeys: []string{"test_id"}},
 	{table: "rca_auto_admissions", foreignKeys: []string{"test_id", "project_id"}, indexes: []string{"idx_rca_auto_admissions_project_id"}},
 	{table: "script_debug_runs", foreignKeys: []string{"project_id", "script_id"}, indexes: []string{"idx_script_debug_runs_project_id", "idx_script_debug_runs_source_session", "idx_script_debug_runs_script_created", "idx_script_debug_runs_expires"}},
+	// Service-account grants as rows (WP4.11). Each has a composite primary
+	// key leading on service_account_id, which also serves its foreign key.
+	{table: "service_account_role_bindings", foreignKeys: []string{"service_account_id"}, indexes: []string{"idx_service_account_role_bindings_scope_type_scope_id"}},
+	{table: "service_account_scopes", foreignKeys: []string{"service_account_id"}},
+}
+
+// intendedRemovedColumns are reference columns the baseline drops on purpose:
+// the five service-account grant JSON columns, whose grants are now the
+// service_account_role_bindings and service_account_scopes rows (WP4.11).
+// withIntendedRemovedColumns puts each back into its table's "catalog:" and
+// "table:" objects, spelled as the table's like column (a nullable TEXT
+// column with no default, as every removed column was) is spelled.
+var intendedRemovedColumns = []struct {
+	table, like string
+	columns     []string
+}{
+	{table: "service_accounts", like: "description", columns: []string{
+		"domain_roles_json", "global_roles_json", "project_roles_json", "repository_roles_json", "scopes_json"}},
+}
+
+var catalogColumnEntry = regexp.MustCompile(`\{"Name":"([^"]+)","Type":[^}]*\}`)
+
+// withIntendedRemovedColumns re-adds the intendedRemovedColumns of the
+// object's table, in the column-name order each canonical form keeps, after
+// checking each is absent and its like column is there.
+func withIntendedRemovedColumns(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	prefix, table, ok := strings.Cut(key, ":")
+	if !ok || (prefix != "catalog" && prefix != "table") {
+		return definition
+	}
+	for _, change := range intendedRemovedColumns {
+		if change.table != table {
+			continue
+		}
+		if prefix == "catalog" {
+			definition = withRemovedCatalogColumns(t, key, definition, change.like, change.columns)
+			continue
+		}
+		lines := strings.Split(definition, "\n")
+		// SQLite: the head line, the sorted clauses, the options line.
+		// PostgreSQL: one line per column, in column-name order.
+		first, end, separator := 0, len(lines), "|"
+		if dialect != storeDialectPostgres {
+			first, end, separator = 1, len(lines)-1, " "
+		}
+		body := append([]string(nil), lines[first:end]...)
+		var like string
+		for _, line := range body {
+			if strings.HasPrefix(line, change.like+separator) {
+				like = line
+			}
+		}
+		if like == "" {
+			t.Errorf("%s: no %s column to spell the removed columns from", key, change.like)
+			return definition
+		}
+		for _, column := range change.columns {
+			for _, line := range body {
+				if strings.HasPrefix(line, column+separator) {
+					t.Errorf("%s: removed column %s is still there", key, column)
+				}
+			}
+			body = append(body, column+strings.TrimPrefix(like, change.like))
+		}
+		if dialect == storeDialectPostgres {
+			name := func(line string) string { n, _, _ := strings.Cut(line, "|"); return n }
+			sort.SliceStable(body, func(i, j int) bool { return name(body[i]) < name(body[j]) })
+		} else {
+			sort.Strings(body)
+		}
+		rebuilt := append(append([]string(nil), lines[:first]...), body...)
+		definition = strings.Join(append(rebuilt, lines[end:]...), "\n")
+	}
+	return definition
+}
+
+// withRemovedCatalogColumns inserts each column into a catalog object's
+// name-ordered column list as a copy of the like column's entry.
+func withRemovedCatalogColumns(t *testing.T, key, definition, likeName string, columns []string) string {
+	t.Helper()
+	var like string
+	for _, match := range catalogColumnEntry.FindAllStringSubmatch(definition, -1) {
+		if match[1] == likeName {
+			like = match[0]
+		}
+	}
+	if like == "" {
+		t.Errorf("%s: no %s column to spell the removed columns from", key, likeName)
+		return definition
+	}
+	for _, column := range columns {
+		entry := strings.Replace(like, `"Name":"`+likeName+`"`, `"Name":"`+column+`"`, 1)
+		at, last := -1, -1
+		for _, m := range catalogColumnEntry.FindAllStringSubmatchIndex(definition, -1) {
+			name := definition[m[2]:m[3]]
+			if name == column {
+				t.Errorf("%s: removed column %s is still there", key, column)
+			}
+			if at < 0 && name > column {
+				at = m[0]
+			}
+			last = m[1]
+		}
+		if at >= 0 {
+			definition = definition[:at] + entry + "," + definition[at:]
+		} else {
+			definition = definition[:last] + "," + entry + definition[last:]
+		}
+	}
+	return definition
 }
 
 // baselineAddedObjects are the objects the baseline creates that a fresh
@@ -219,7 +330,112 @@ func baselineAddedObjects(dialect storeDialect) map[string]bool {
 			added[projectIDCheckConstraintKey(table)] = true
 		}
 	}
+	// WP4.5: the foreign keys it declared (constraint objects on
+	// PostgreSQL) and the index leading on each new child column.
+	for _, key := range wp45ForeignKeys {
+		if dialect == storeDialectPostgres {
+			added["constraint:"+key.table+"."+postgresForeignKeyConstraintName(postgresForeignKeySpec{table: key.table, column: key.column})] = true
+		}
+	}
+	for _, index := range wp45AddedIndexes {
+		added["index:"+index.index] = true
+		if dialect == storeDialectPostgres {
+			added["relation:"+index.index] = true
+		}
+	}
 	return added
+}
+
+// withoutWP45References takes the WP4.5 foreign keys and indexes out of a
+// table's "catalog:" object and, on SQLite, the FOREIGN KEY clauses out of
+// its "table:" object, after checking each is there once with its approved
+// delete action (owned_references_test.go).
+func withoutWP45References(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	prefix, table, ok := strings.Cut(key, ":")
+	if !ok || (prefix != "catalog" && prefix != "table") {
+		return definition
+	}
+	strip := func(what string, pattern *regexp.Regexp, replacement string) {
+		if got := len(pattern.FindAllString(definition, -1)); got != 1 {
+			t.Errorf("%s: the WP4.5 %s appears %d times, want once", key, what, got)
+		}
+		definition = pattern.ReplaceAllString(definition, replacement)
+	}
+	for _, fk := range wp45ForeignKeys {
+		if fk.table != table {
+			continue
+		}
+		column, parent := regexp.QuoteMeta(fk.column), regexp.QuoteMeta(fk.parent)
+		switch {
+		case prefix == "catalog":
+			strip("foreign key "+fk.column, regexp.MustCompile(`,?\{"Name":"[^"]*","Columns":\["`+column+`"\],"ParentTable":"`+parent+`","ParentColumns":\["id"\],"OnDelete":"`+regexp.QuoteMeta(fk.onDelete)+`"\}`), "")
+		case dialect != storeDialectPostgres:
+			// canonicalSQLiteTableDefinition puts each clause on a line.
+			clause := `FOREIGN KEY\(` + column + `\) REFERENCES ` + parent + `\(id\)`
+			if fk.onDelete != "NO ACTION" {
+				clause += ` ON DELETE ` + regexp.QuoteMeta(fk.onDelete)
+			}
+			strip("foreign key clause "+fk.column, regexp.MustCompile(`\n`+clause+`\n`), "\n")
+		}
+	}
+	if prefix == "catalog" {
+		for _, index := range wp45AddedIndexes {
+			if index.table == table {
+				strip("index "+index.index, regexp.MustCompile(`,?\{"Name":"`+regexp.QuoteMeta(index.index)+`"[^}]*\}`), "")
+			}
+		}
+		definition = strings.ReplaceAll(definition, `"ForeignKeys":[]`, `"ForeignKeys":null`)
+		definition = strings.ReplaceAll(definition, `"ForeignKeys":[,`, `"ForeignKeys":[`)
+		definition = strings.ReplaceAll(definition, `"Indexes":[,`, `"Indexes":[`)
+	}
+	return definition
+}
+
+// wp46CascadedReferences are the run references data-model remediation WP4.6
+// changed from no action to ON DELETE CASCADE: pure children of a run whose
+// manual delete by run was removed from deleteTestGraphTx and
+// deleteProjectGraphTx.
+var wp46CascadedReferences = []struct{ table, column, parent string }{
+	{table: "grafana_dashboard_snapshots", column: "test_id", parent: "tests"},
+	{table: "test_history", column: "test_id", parent: "tests"},
+	{table: "test_interval_summaries", column: "test_id", parent: "tests"},
+	{table: "test_notes", column: "test_id", parent: "tests"},
+	{table: "test_telemetry_policy_segments", column: "test_id", parent: "tests"},
+}
+
+// withoutWP46DeleteActions respells each WP4.6 reference with the reference
+// commit's delete action (no action) in its table's "catalog:" object, its
+// SQLite "table:" object and its PostgreSQL "constraint:" object, after
+// checking it appears once as a cascade.
+func withoutWP46DeleteActions(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	prefix, subject, ok := strings.Cut(key, ":")
+	if !ok {
+		return definition
+	}
+	for _, reference := range wp46CascadedReferences {
+		var now, then string
+		switch {
+		case prefix == "catalog" && subject == reference.table:
+			now = `"Columns":["` + reference.column + `"],"ParentTable":"` + reference.parent + `","ParentColumns":["id"],"OnDelete":"CASCADE"`
+			then = strings.Replace(now, `"OnDelete":"CASCADE"`, `"OnDelete":"NO ACTION"`, 1)
+		case prefix == "table" && subject == reference.table && dialect != storeDialectPostgres:
+			then = "\nFOREIGN KEY(" + reference.column + ") REFERENCES " + reference.parent + "(id)\n"
+			now = strings.TrimSuffix(then, "\n") + " ON DELETE CASCADE\n"
+		case prefix == "constraint" && dialect == storeDialectPostgres &&
+			subject == reference.table+"."+postgresForeignKeyConstraintName(postgresForeignKeySpec{table: reference.table, column: reference.column}):
+			then = "REFERENCES " + reference.parent + "(id)"
+			now = then + " ON DELETE CASCADE"
+		default:
+			continue
+		}
+		if got := strings.Count(definition, now); got != 1 {
+			t.Errorf("%s: the WP4.6 cascade of %s.%s appears %d times, want once", key, reference.table, reference.column, got)
+		}
+		definition = strings.Replace(definition, now, then, 1)
+	}
+	return definition
 }
 
 // WP4.1: project_id is NOT NULL with a not-empty CHECK on
@@ -339,7 +555,10 @@ func withoutIntendedAddedColumn(t *testing.T, dialect storeDialect, key, definit
 // to this schema from a session of another resolves this schema's tables.
 func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, definition string) string {
 	t.Helper()
+	definition = withIntendedRemovedColumns(t, dialect, key, definition)
 	definition = withoutIntendedProjectIDConstraint(t, dialect, key, definition)
+	definition = withoutWP45References(t, dialect, key, definition)
+	definition = withoutWP46DeleteActions(t, dialect, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
 	// was auto-assigned (scripts_only_run_scenario.go): a column the baseline
 	// adds on purpose.

@@ -22,6 +22,7 @@ import {
 } from '../thinkTimeConfig'
 import { hasRuntimeOverrideValue as hasValue, type RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 import { DurationHint } from '../MillisecondsInput'
+import { useRuntimeCompanionRail } from '../runtime-settings/RuntimeCompanionRailContext'
 
 type ThinkTimeSettings = NonNullable<RuntimeSettingsOverride['think_time']>
 
@@ -55,6 +56,7 @@ export interface ThinkTimeOverrideTabProps {
 
 /** The scenario editor's Think time tab: the distribution, its bounds, the multiplier, the limit and Ignore. */
 export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftScope, children }: ThinkTimeOverrideTabProps) {
+  const companionRail = useRuntimeCompanionRail()
   const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, boolOverride, triInherited, field } = ctx
   const effectiveThink = effective
   const inheritedThink = inherited
@@ -186,8 +188,16 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
                 {effectiveMode === 'exponential' && (
                   // Mirrors engine computeThinkTime: the draw is capped at max_ms × 4, then the multiplier applies, then the cap.
                   <small className="form-hint" data-testid="think-time-exponential-cap-help">
-                    Exponential draws stop at {EXPONENTIAL_THINK_TIME_CAP_FACTOR} × this value, then the multiplier applies
-                    {exponentialStopMs > 0 ? ` (${exponentialStopMs} ms (${formatMillisecondsAsSecondsValue(exponentialStopMs)} s))` : ''}. {minLabel} must not exceed this value; use {catalogLabel('think_time.limit_ms')} for a hard maximum.
+                    {companionRail
+                      ? (exponentialStopMs > 0
+                        ? `Cap: ${exponentialStopMs} ms (${formatMillisecondsAsSecondsValue(exponentialStopMs)} s)`
+                        : `Cap: ${EXPONENTIAL_THINK_TIME_CAP_FACTOR}× base`)
+                      : (
+                        <>
+                          Exponential draws stop at {EXPONENTIAL_THINK_TIME_CAP_FACTOR} × this value, then the multiplier applies
+                          {exponentialStopMs > 0 ? ` (${exponentialStopMs} ms (${formatMillisecondsAsSecondsValue(exponentialStopMs)} s))` : ''}. {minLabel} must not exceed this value; use {catalogLabel('think_time.limit_ms')} for a hard maximum.
+                        </>
+                      )}
                   </small>
                 )}
               </label>
@@ -214,7 +224,7 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
         {field('think_time.ignore', catalogLabel('think_time.ignore'), (
           <TriStateOverrideSelect
             label={catalogLabel('think_time.ignore')}
-            hint="Bypass scripted think times."
+            hint={companionRail ? undefined : 'Bypass scripted think times.'}
             value={boolOverride('think_time.ignore')}
             inheritedValue={triInherited('think_time.ignore', Boolean(inheritedThink.ignore), Boolean(effectiveThink.ignore))}
             onChange={next => (next === undefined ? resetPaths('think_time.ignore') : patchThinkTime({ ignore: next }))}

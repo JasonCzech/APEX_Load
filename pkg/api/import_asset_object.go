@@ -125,7 +125,7 @@ func (s *Server) storeImportAssetObject(ctx context.Context, projectID, importID
 	if err := s.importAssets.CreateImportAsset(asset); err != nil {
 		return "", err
 	}
-	bucket, err := backend.openBucket(ctx)
+	bucket, err := openImportAssetBucket(ctx, backend)
 	if err == nil {
 		err = bucket.WriteAll(ctx, asset.ObjectKey, data, &blob.WriterOptions{ContentType: contentType})
 		_ = bucket.Close()
@@ -139,6 +139,21 @@ func (s *Server) storeImportAssetObject(ctx context.Context, projectID, importID
 	}
 	asset.State, asset.LastError = storage.ImportAssetReady, ""
 	changed, err := s.importAssets.TransitionImportAsset(asset, expected)
+	if err == nil && !changed {
+		// The row went while the object was written: a project delete took
+		// it, and queued its cleanup before this write could land. Nothing
+		// names the object now, so delete it here instead of relying on the
+		// cleanup job running after the write (WP4.7).
+		if _, lookupErr := s.importAssets.GetImportAsset(asset.ID); errors.Is(lookupErr, sql.ErrNoRows) {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), archiveCleanupAttemptTimeout)
+			cleanupErr := deleteImportAssetObjectKey(cleanupCtx, backend, asset.ObjectKey)
+			cancel()
+			if cleanupErr != nil {
+				slog.Warn("failed to delete an import asset object whose row was deleted during upload", "asset_id", asset.ID, "error", cleanupErr)
+			}
+			return "", fmt.Errorf("import asset was deleted during upload")
+		}
+	}
 	if err != nil || !changed {
 		return "", fmt.Errorf("object uploaded but import asset readiness CAS failed: %w", err)
 	}

@@ -10,6 +10,10 @@ import (
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
+// A store foreign-key refusal of the release the request names (removed
+// meanwhile) answers 409 (writeError, storage.ErrReferenceConflict).
+//
+// OpenAPI-Responses: 409
 func (s *Server) handleCreateExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
 	var req CreateExecutionPlanScheduleRequest
 	if !decodeJSONBody(w, r, &req) {

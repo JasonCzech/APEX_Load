@@ -155,6 +155,14 @@ func (s *admissionEvidenceStore) SaveScenarioSchedule(schedule *storage.Scenario
 	return s.Store.SaveScenarioSchedule(schedule)
 }
 
+// SaveScenarioScheduleWithApproval keeps the atomic schedule-and-approval
+// write of the wrapped store: a schedule that needs an approval is refused by
+// a store that cannot write both in one transaction.
+func (s *admissionEvidenceStore) SaveScenarioScheduleWithApproval(schedule *storage.ScenarioSchedule, approval *storage.ScenarioScheduleApproval, expectedRevision int) (bool, error) {
+	s.observeScheduleIO()
+	return s.Store.(atomicScenarioScheduleApprovalWriteStore).SaveScenarioScheduleWithApproval(schedule, approval, expectedRevision)
+}
+
 func (s *admissionEvidenceStore) DeleteScenarioSchedule(id string) error {
 	s.observeScheduleIO()
 	return s.Store.DeleteScenarioSchedule(id)

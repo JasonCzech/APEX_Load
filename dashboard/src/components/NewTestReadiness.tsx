@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { StoredScenario } from '../types'
+import type { StoredScenario, StoredScript } from '../types'
 import { pageTimingCoverage, type BrowserSettingsSource } from './browserCaptureSettings'
 import { hasParameterPatch } from './parameterPatch'
 import { targetOrigin } from './newTestPresentation'
@@ -36,8 +36,8 @@ function pageTimingAdvice(without: { group: ReviewedGroup; source: BrowserSettin
  * data and monitoring. The scenario builder shows it in full; New Test shows
  * it once more as a one-line summary that opens to the same review.
  */
-export default function NewTestReadiness({ scenario, projectId, compact = false, summary = false, inputsStepLabel = 'Inputs', headingLevel = 'h3' }: {
-  scenario: ReviewedScenario; projectId: string; compact?: boolean; summary?: boolean; inputsStepLabel?: string; headingLevel?: 'h3' | 'h4'
+export default function NewTestReadiness({ scenario, projectId, scripts: storedScripts, compact = false, summary = false, inputsStepLabel = 'Inputs', headingLevel = 'h3' }: {
+  scenario: ReviewedScenario; projectId: string; scripts?: StoredScript[]; compact?: boolean; summary?: boolean; inputsStepLabel?: string; headingLevel?: 'h3' | 'h4'
 }) {
   const TitleHeading = headingLevel
   const SubHeading = summary ? headingLevel : headingLevel === 'h4' ? 'h5' : 'h4'
@@ -47,7 +47,14 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
     [scenario.scripts],
   )
   const scriptDetails = useScenarioScriptDetails(
-    uniqueGroups.map(group => ({ id: group.script_id, version: group.script_version })),
+    uniqueGroups.map(group => {
+      const stored = storedScripts?.find(script => script.id === group.script_id)
+      return {
+        id: group.script_id,
+        version: group.script_version || stored?.version,
+        stored,
+      }
+    }),
     { projectId, refresh },
   )
   const scripts = useMemo<ScriptReview[] | null>(() => {

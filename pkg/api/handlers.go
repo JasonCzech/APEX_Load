@@ -2436,6 +2436,18 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": storage.ErrProjectIDRequired.Error()})
 		return
 	}
+	// A foreign-key refusal (storage.ErrReferenceConflict, WP4.5). The rule:
+	// a handler that answers it as a client error (4xx) is passing on a
+	// store refusal caused by the request, which named a record that is
+	// gone or removes one still in use: answer 409 with the sentinel's text
+	// and none of the driver detail. A handler that answers 5xx reached it
+	// on an internal path no request input decides; that stays a 500, whose
+	// detail (the driver's constraint text) is logged below under the ref.
+	if status >= http.StatusBadRequest && status < http.StatusInternalServerError && strings.Contains(msg, storage.ErrReferenceConflict.Error()) {
+		slog.Warn("store refused a write on a reference", "status", status, "detail", scrub.Value(msg, scrub.Policy{}))
+		writeJSON(w, http.StatusConflict, map[string]string{"error": storage.ErrReferenceConflict.Error()})
+		return
+	}
 	if status >= http.StatusInternalServerError {
 		writeJSON(w, status, map[string]string{
 			"error": "internal server error",

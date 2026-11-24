@@ -247,6 +247,13 @@ func (s *SQLiteStore) SaveScriptDebugRun(ctx context.Context, run ScriptDebugRun
 	}
 	defer tx.Rollback()
 
+	// Key-share the owning project before locking the script row so concurrent
+	// project deletion (projects FOR UPDATE -> scripts DELETE) serializes instead
+	// of deadlocking on the project_id foreign key.
+	if err := keyShareOwningProjectFirstContext(ctx, tx, normalized.ProjectID); err != nil {
+		return nil, false, err
+	}
+
 	scriptQuery := `SELECT project_id FROM scripts WHERE id = ?`
 	if tx.dialect == storeDialectPostgres {
 		scriptQuery += ` FOR UPDATE`

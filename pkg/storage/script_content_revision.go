@@ -438,7 +438,6 @@ func deleteScriptDependenciesTx(tx *storeTx, id string) error {
 		`DELETE FROM github_script_sync_target_owners WHERE script_id=?`,
 		`DELETE FROM github_script_links WHERE script_id=?`,
 		`DELETE FROM script_recordings WHERE script_id=?`,
-		`DELETE FROM script_debug_runs WHERE script_id=?`,
 		`DELETE FROM bruno_source_revisions WHERE script_id=?`,
 		`DELETE FROM script_library_assignments_releases WHERE item_id=?`,
 		`DELETE FROM script_library_assignments WHERE item_id=?`,

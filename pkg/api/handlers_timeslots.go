@@ -327,6 +327,14 @@ func (s *Server) handleUpdateCapacityReservation(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, existing)
 }
 
+// capacityReservationReferencedResponse is the 409 body of a reservation
+// delete refused because schedules or execution plans use it as their
+// timeslot: the message and each of them by kind, id and name.
+type capacityReservationReferencedResponse struct {
+	Error      string                                 `json:"error"`
+	References []storage.CapacityReservationReference `json:"references"`
+}
+
 func (s *Server) handleDeleteCapacityReservation(w http.ResponseWriter, r *http.Request) {
 	if s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
@@ -338,6 +346,20 @@ func (s *Server) handleDeleteCapacityReservation(w http.ResponseWriter, r *http.
 		projectID = reservation.ProjectID
 	}
 	if err := s.store.DeleteCapacityReservation(id); err != nil {
+		// A schedule or execution plan still books this timeslot; the
+		// reference is NO ACTION, so the caller unlinks it first. The body
+		// names them.
+		var referenced *storage.CapacityReservationReferencedError
+		if errors.As(err, &referenced) {
+			writeJSON(w, http.StatusConflict, capacityReservationReferencedResponse{Error: referenced.Error(), References: referenced.References})
+			return
+		}
+		if errors.Is(err, storage.ErrCapacityReservationReferenced) || errors.Is(err, storage.ErrReferenceConflict) {
+			// The key refused the delete: a schedule or plan took the
+			// timeslot between the check and the delete.
+			writeJSON(w, http.StatusConflict, map[string]string{"error": storage.ErrCapacityReservationReferenced.Error() + "; reload and retry"})
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

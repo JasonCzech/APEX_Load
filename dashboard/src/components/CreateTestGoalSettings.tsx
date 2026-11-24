@@ -20,7 +20,7 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
   // A ceiling the groups cannot produce is not offered; one already set stays, so it can be cleared.
   const ceilings = GOAL_CEILINGS.filter(ceiling => goalCeilingApplies(ceiling.scope, protocols) || goalConfig[ceiling.field] !== undefined)
   const renderCeiling = (ceiling: (typeof GOAL_CEILINGS)[number], withPlaceholder: boolean) => (
-    <label key={ceiling.field}>
+    <label key={ceiling.field} data-scenario-field="run.goal_ceilings">
       <span>{ceiling.label}</span>
       <input
         type="number"
@@ -38,7 +38,7 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
     return (
       <div className="goal-settings-grid">
         {ceilings.map(ceiling => renderCeiling(ceiling, false))}
-        <label className="checkbox-label goal-checkbox-label">
+        <label className="checkbox-label goal-checkbox-label" data-scenario-field="run.goal_guardrails">
           <input type="checkbox" checked={goalConfig.stop_on_max_errors ?? false} onChange={event => onGoalConfigChange('stop_on_max_errors', event.target.checked)} />
           <span>Stop when total errors exceed max error count</span>
         </label>
@@ -54,7 +54,7 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
           : 'Define the target and guardrails. The script groups below still provide the starting seed load and script mix for the scenario.'}</p>
       </div>
       <div className="goal-settings-grid">
-        {!profileManaged && <label>
+        {!profileManaged && <label data-scenario-field="run.goal_target_tps">
           <span>Target Avg TPS</span>
           <input
             type="number"
@@ -65,7 +65,7 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
             placeholder="e.g. 300"
           />
         </label>}
-        <label>
+        <label data-scenario-field="run.goal_ceilings">
           <span>P95 Latency Ceiling (ms)</span>
           <input
             type="number"
@@ -76,7 +76,7 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
             placeholder="e.g. 800"
           />
         </label>
-        <label>
+        <label data-scenario-field="run.goal_ceilings">
           <span>Max Error %</span>
           <input
             type="number"
@@ -89,7 +89,7 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
           />
         </label>
         {ceilings.filter(ceiling => ceiling.scope === 'any').map(ceiling => renderCeiling(ceiling, true))}
-        <label>
+        <label data-scenario-field="run.goal_guardrails">
           <span>Min VUsers</span>
           <input
             type="number"
@@ -100,7 +100,7 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
             placeholder="e.g. 10"
           />
         </label>
-        <label>
+        <label data-scenario-field="run.goal_guardrails">
           <span>Max VUsers</span>
           <input
             type="number"
@@ -112,14 +112,16 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
           />
         </label>
         {ceilings.filter(ceiling => ceiling.scope !== 'any').map(ceiling => renderCeiling(ceiling, true))}
-        <DurationField
-          label="SLA Breach Window"
-          value={goalConfig.sla_breach_window || ''}
-          allowEmpty
-          compact
-          onChange={(value) => onGoalConfigChange('sla_breach_window', value)}
-        />
-        <label className="checkbox-label goal-checkbox-label">
+        <div data-scenario-field="run.goal_guardrails">
+          <DurationField
+            label="SLA Breach Window"
+            value={goalConfig.sla_breach_window || ''}
+            allowEmpty
+            compact
+            onChange={(value) => onGoalConfigChange('sla_breach_window', value)}
+          />
+        </div>
+        <label className="checkbox-label goal-checkbox-label" data-scenario-field="run.goal_guardrails">
           <input
             type="checkbox"
             checked={goalConfig.stop_on_sla_breach ?? false}
@@ -127,7 +129,7 @@ export default function CreateTestGoalSettings({ goalConfig, onGoalConfigChange,
           />
           <span>Stop on sustained SLA breach</span>
         </label>
-        <label className="checkbox-label goal-checkbox-label">
+        <label className="checkbox-label goal-checkbox-label" data-scenario-field="run.goal_guardrails">
           <input
             type="checkbox"
             checked={goalConfig.stop_on_max_errors ?? false}

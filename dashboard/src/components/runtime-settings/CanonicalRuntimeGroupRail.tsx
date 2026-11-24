@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import './CanonicalRuntimeGroupRail.css'
 import { formatScriptProtocolLabel } from '../runtimeProtocolCapabilities'
 import {
@@ -92,6 +92,12 @@ export interface CanonicalRuntimeGroupRailProps {
    * effective values); while it is active no group pill is.
    */
   leadingEntry?: { label: string; active: boolean; onSelect: () => void; testId?: string }
+  /** Compact Scenario Builder chrome: uses the single-row header layout and hides the redundant active-group summary. */
+  compact?: boolean
+  /** Optional control placed at the leading edge of the rail header (e.g., Scenario Builder's Runtime scope selector). */
+  leadingControl?: ReactNode
+  /** Optional control placed at the trailing edge of the rail header (e.g., Reset all to inherited). */
+  trailingControl?: ReactNode
 }
 
 export function CanonicalRuntimeGroupRail({
@@ -111,6 +117,9 @@ export function CanonicalRuntimeGroupRail({
   availableGroupIds,
   searchFields,
   leadingEntry,
+  compact = false,
+  leadingControl,
+  trailingControl,
 }: CanonicalRuntimeGroupRailProps) {
   const [ownSearch, setOwnSearch] = useState('')
   const search = searchProp ?? ownSearch
@@ -173,8 +182,9 @@ export function CanonicalRuntimeGroupRail({
   }, [activePillKey])
 
   return (
-    <div className="runtime-canonical-header">
+    <div className={`runtime-canonical-header${compact ? ' runtime-canonical-header-compact' : ''}`}>
       <div className="runtime-canonical-header-meta">
+        {leadingControl}
         <span
           className="repository-status-pill"
           data-testid="runtime-editor-mode-badge"
@@ -210,26 +220,36 @@ export function CanonicalRuntimeGroupRail({
           </details>
         )}
       </div>
-      <input
-        type="search"
-        autoComplete="off"
-        className="runtime-canonical-group-search"
-        aria-label="Search runtime settings"
-        placeholder="Search settings"
-        data-testid="runtime-settings-canonical-group-search"
-        value={search}
-        data-escape-clears=""
-        onChange={event => setSearch(event.target.value)}
-        onKeyDown={event => {
-          // The rail sits inside host forms (Create test): Enter searches, it never submits.
-          if (event.key === 'Enter') event.preventDefault()
-          // Escape clears a non-empty search before it closes the host dialog.
-          if (event.key === 'Escape' && search !== '') {
-            event.preventDefault()
-            setSearch('')
-          }
-        }}
-      />
+      {(() => {
+        const searchInput = (
+          <input
+            type="search"
+            autoComplete="off"
+            className="runtime-canonical-group-search"
+            aria-label="Search runtime settings"
+            placeholder="Search settings"
+            data-testid="runtime-settings-canonical-group-search"
+            value={search}
+            data-escape-clears=""
+            onChange={event => setSearch(event.target.value)}
+            onKeyDown={event => {
+              // The rail sits inside host forms (Create test): Enter searches, it never submits.
+              if (event.key === 'Enter') event.preventDefault()
+              // Escape clears a non-empty search before it closes the host dialog.
+              if (event.key === 'Escape' && search !== '') {
+                event.preventDefault()
+                setSearch('')
+              }
+            }}
+          />
+        )
+        return trailingControl ? (
+          <div className="runtime-canonical-header-tools">
+            {searchInput}
+            {trailingControl}
+          </div>
+        ) : searchInput
+      })()}
       <nav
         ref={railRef}
         className="runtime-canonical-groups-rail"

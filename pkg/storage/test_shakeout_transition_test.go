@@ -12,6 +12,7 @@ func newShakeoutTransitionStore(t *testing.T) *SQLiteStore {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seedReferenceReservation(t, store, "slot-owned-by-another-transition", DefaultProjectID)
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }

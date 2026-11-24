@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -467,6 +469,49 @@ func TestRawScriptDebugHTTPUsesFreshDurableAuthSettings(t *testing.T) {
 	session.ProjectID = storage.DefaultProjectID
 	session.FinalReport.FinalVariables = map[string]string{"token": "private-debug-value"}
 	reader.scriptDebug.sessions[session.ID] = session
+	storedSlash, err := reader.runner.StoreScriptDurable(&dsl.Script{
+		ID:        "team/checkout",
+		Name:      "Team Checkout",
+		Version:   "1",
+		Protocol:  "http",
+		ProjectID: storage.DefaultProjectID,
+		Actions:   []dsl.Action{{Name: "Step", Type: "request", Method: "GET", Target: "https://internal.invalid"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, _, err := store.SaveScriptDebugRun(context.Background(), storage.ScriptDebugRun{
+		ScriptDebugRunMeta: storage.ScriptDebugRunMeta{
+			ScriptDebugRunHeader: storage.ScriptDebugRunHeader{
+				ID:                    "run/1",
+				ProjectID:             storage.DefaultProjectID,
+				ScriptID:              storedSlash.ID,
+				SourceSessionID:       "sess-saved-slash-auth",
+				Name:                  "Slash Saved Run",
+				Mode:                  storage.ScriptDebugRunModeSingle,
+				Outcome:               "passed",
+				Protocol:              "http",
+				ScriptContentRevision: storedSlash.ContentRevision,
+				VUsers:                1,
+				StopMode:              "iterations",
+				Iterations:            1,
+				DurationMS:            12,
+				StartedAt:             now,
+				CompletedAt:           now,
+				Header:                json.RawMessage(`{"outcome":"passed"}`),
+				EvidenceBytes:         64,
+				CreatedBy:             "editor",
+				CreatedAt:             now,
+				ExpiresAt:             now.Add(time.Hour),
+			},
+			Config: json.RawMessage(`{"group":"default"}`),
+		},
+		Evidence:      json.RawMessage(`{"token":"private-debug-value"}`),
+		ClientContext: json.RawMessage(`{}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	settings := writer.runner.GetSystemSettings()
 	settings.Auth.Mode = authModeTrustedHeaders
@@ -490,6 +535,10 @@ func TestRawScriptDebugHTTPUsesFreshDurableAuthSettings(t *testing.T) {
 		{http.MethodPost, "/api/v1/scripts/replay/sessions"},
 		{http.MethodPost, "/api/v1/scripts/example/debug/sessions"},
 		{http.MethodPost, "/api/v1/scripts/example/replay/sessions"},
+		{http.MethodPost, "/api/v1/scripts/team%2Fcheckout/debug/sessions"},
+		{http.MethodGet, "/api/v1/scripts/team%2Fcheckout/debug/runs/run%2F1/evidence"},
+		{http.MethodGet, "/api/v1/scripts/team%2Fcheckout/debug/runs/run%2F1/export?format=json"},
+		{http.MethodGet, "/api/v1/scripts/team%2Fcheckout/debug/runs/run%2F1/%65vidence"},
 	} {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			request := httptest.NewRequest(tc.method, tc.path, nil)
@@ -562,7 +611,17 @@ func TestRawScriptDebugRequestClassification(t *testing.T) {
 		{http.MethodPost, "/api/v1/scripts/debug/sessions", true},
 		{http.MethodPost, "/api/v1/scripts/a/replay/sessions", true},
 		{http.MethodGet, "/api/v1/script-debug/sessions/a/export", true},
+		{http.MethodGet, "/api/v1/%73cript-debug/sessions/a/export?format=json", true},
 		{http.MethodPatch, "/api/v1/replay/sessions/a/breakpoints", true},
+		{http.MethodPost, "/api/v1/scripts/script%2F1/debug/sessions", true},
+		{http.MethodGet, "/api/v1/scripts/a/debug/runs/r1/evidence", true},
+		{http.MethodHead, "/api/v1/scripts/a/debug/runs/r1/evidence", true},
+		{http.MethodGet, "/api/v1/scripts/a/debug/runs/r1/export?format=csv", true},
+		{http.MethodGet, "/api/v1/scripts/script%2F1/debug/runs/run%2F1/evidence", true},
+		{http.MethodGet, "/api/v1/scripts/script%2F1/debug/runs/run%2F1/export?format=json", true},
+		{http.MethodGet, "/api/v1/scripts/script%2F1/debug/runs/run%2F1/%65vidence", true},
+		{http.MethodGet, "/api/v1/scripts/a/debug/runs/r1/evidence/", false},
+		{http.MethodGet, "/api/v1/scripts/a/debug/runs/r1", false},
 		{http.MethodPost, "/api/v1/scripts/a/browser-replay/sessions", false},
 		{http.MethodGet, "/api/v1/scripts/a", false},
 		{http.MethodGet, "/api/v1/ws", false},

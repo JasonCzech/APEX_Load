@@ -214,14 +214,14 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 				"this domain still has fleet pools scoped to it ("+strings.Join(names, ", ")+"); move or delete them first")
 			return
 		}
-		// No pools remain, so the constraint row is safe to remove with the
-		// domain it belongs to.
-		if err := targets.DeleteDomainDeploymentTarget(id); err != nil {
-			writeError(w, http.StatusInternalServerError, "could not clear the domain's deployment target")
+	}
+	// DeleteDomain removes the domain's deployment constraint in its own
+	// transaction, so a refused delete keeps it.
+	if err := s.store.DeleteDomain(id); err != nil {
+		if errors.Is(err, storage.ErrDomainHasFleetPools) {
+			writeError(w, http.StatusConflict, "this domain still has fleet pools scoped to it; move or delete them first")
 			return
 		}
-	}
-	if err := s.store.DeleteDomain(id); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

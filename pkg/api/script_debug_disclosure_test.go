@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -376,6 +378,92 @@ func TestScriptDebugSavedRunConcurrencyDisclosure(t *testing.T) {
 		r := doSavedRunTrustedReq(t, server, tc.method, tc.path, "editor-b", "proj-b=editor", nil)
 		if r.Code != http.StatusForbidden && r.Code != http.StatusNotFound {
 			t.Fatalf("foreign editor %s %s = %d, want 403/404", tc.method, tc.path, r.Code)
+		}
+	}
+}
+
+func TestScriptDebugSavedRunSlashIDAccessControl(t *testing.T) {
+	server, store := newSavedRunsTestServer(t)
+	stored, err := server.runner.StoreScriptDurable(&dsl.Script{
+		ID:        "saved/slash-script",
+		Name:      "Slash Script",
+		Version:   "1",
+		Protocol:  "http",
+		ProjectID: "proj-a",
+		Actions:   []dsl.Action{{Name: "Step", Type: "request", Method: "GET", Target: "https://internal.invalid/items"}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScriptDurable: %v", err)
+	}
+	now := time.Now().UTC()
+	_, _, err = store.SaveScriptDebugRun(context.Background(), storage.ScriptDebugRun{
+		ScriptDebugRunMeta: storage.ScriptDebugRunMeta{
+			ScriptDebugRunHeader: storage.ScriptDebugRunHeader{
+				ID:                    "run/slash-1",
+				ProjectID:             "proj-a",
+				ScriptID:              stored.ID,
+				SourceSessionID:       "sess-slash-rbac",
+				Name:                  "Slash Run",
+				Mode:                  storage.ScriptDebugRunModeSingle,
+				Outcome:               "passed",
+				Protocol:              "http",
+				ScriptContentRevision: stored.ContentRevision,
+				VUsers:                1,
+				StopMode:              "iterations",
+				Iterations:            1,
+				DurationMS:            15,
+				StartedAt:             now,
+				CompletedAt:           now,
+				Header:                json.RawMessage(`{"outcome":"passed","passed_actions":1,"failed_actions":0}`),
+				EvidenceBytes:         48,
+				CreatedBy:             "editor-a",
+				CreatedAt:             now,
+				ExpiresAt:             now.Add(24 * time.Hour),
+			},
+			Config: json.RawMessage(`{"group":"default","iterations":1}`),
+		},
+		Evidence:      json.RawMessage(`{"session":{"id":"sess-slash-rbac","status":"completed"}}`),
+		ClientContext: json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("SaveScriptDebugRun: %v", err)
+	}
+
+	readKey := "sa-read-slash-key"
+	keySum := sha256.Sum256([]byte(readKey))
+	if err := store.SaveServiceAccount(&storage.ServiceAccount{
+		ID:           "sa-read-slash",
+		Name:         "Read SA Slash",
+		KeyHash:      fmt.Sprintf("%x", keySum[:]),
+		Active:       true,
+		ProjectRoles: map[string][]string{"proj-a": {RoleEditor}},
+		Scopes:       []string{"read"},
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}); err != nil {
+		t.Fatalf("SaveServiceAccount: %v", err)
+	}
+
+	basePath := "/api/v1/scripts/saved%2Fslash-script/debug/runs/run%2Fslash-1"
+	for _, p := range []string{
+		basePath + "/evidence",
+		basePath + "/%65vidence",
+		basePath + "/export?format=json",
+	} {
+		viewerResp := doSavedRunTrustedReq(t, server, http.MethodGet, p, "viewer-a", "proj-a=viewer", nil)
+		if viewerResp.Code != http.StatusForbidden {
+			t.Fatalf("viewer %s = %d, want 403 (%s)", p, viewerResp.Code, viewerResp.Body.String())
+		}
+		saReq := httptest.NewRequest(http.MethodGet, p, nil)
+		saReq.Header.Set("X-APEXLoad-API-Key", readKey)
+		saResp := httptest.NewRecorder()
+		server.mux.ServeHTTP(saResp, saReq)
+		if saResp.Code != http.StatusForbidden {
+			t.Fatalf("read-SA %s = %d, want 403 (%s)", p, saResp.Code, saResp.Body.String())
+		}
+		editorResp := doSavedRunTrustedReq(t, server, http.MethodGet, p, "editor-a", "proj-a=editor", nil)
+		if editorResp.Code != http.StatusOK || !strings.Contains(editorResp.Body.String(), "sess-slash-rbac") {
+			t.Fatalf("editor %s = %d (%s)", p, editorResp.Code, editorResp.Body.String())
 		}
 	}
 }

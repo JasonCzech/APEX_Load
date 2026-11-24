@@ -4602,13 +4602,13 @@ details.replay-code-block > summary,
 .http-header-grid-row {
   display: grid;
   gap: 6px;
-  grid-template-columns: 58px minmax(135px, .8fr) minmax(180px, 1.3fr) minmax(105px, .55fr) 108px;
+  grid-template-columns: 58px minmax(135px, .8fr) minmax(180px, 1.3fr) minmax(105px, .55fr) 116px;
 }
 .http-cookie-grid-head,
 .http-cookie-grid-row {
   display: grid;
   gap: 6px;
-  grid-template-columns: 58px minmax(135px, .75fr) minmax(180px, 1.3fr) 62px;
+  grid-template-columns: 58px minmax(135px, .75fr) minmax(180px, 1.3fr) 68px;
 }
 .http-header-grid-head,
 .http-cookie-grid-head {
@@ -4641,7 +4641,26 @@ details.replay-code-block > summary,
   padding: 7px 8px;
   width: 100%;
 }
-.http-header-row-actions { display: flex; gap: 3px; }
+.http-header-row-actions { display: flex; gap: 4px; }
+.http-header-row-actions .btn-icon,
+.http-cookie-grid-row .btn-icon {
+  min-width: 26px;
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+@media (pointer: coarse) {
+  .http-header-grid-head,
+  .http-header-grid-row {
+    grid-template-columns: 58px minmax(135px, .8fr) minmax(180px, 1.3fr) minmax(105px, .55fr) 144px;
+  }
+  .http-header-row-actions .btn-icon,
+  .http-cookie-grid-row .btn-icon {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .http-header-findings {
   display: grid;
   gap: 3px;

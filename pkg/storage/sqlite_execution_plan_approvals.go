@@ -15,7 +15,7 @@ const executionPlanApprovalColumns = `id, plan_id, project_id, policy, status, C
 	COALESCE(plan_content_hash, ''), COALESCE(run_id, ''), created_at, updated_at FROM execution_plan_approvals`
 
 func (s *SQLiteStore) SaveExecutionPlanApproval(approval *ExecutionPlanApproval) error {
-	return saveExecutionPlanApprovalWithExecutor(s.db, approval)
+	return inPostgresWriteTx(s.db, func(e testSaveExecutor) error { return saveExecutionPlanApprovalWithExecutor(e, approval) })
 }
 
 func saveExecutionPlanApprovalWithExecutor(executor testSaveExecutor, approval *ExecutionPlanApproval) error {
@@ -42,6 +42,9 @@ func saveExecutionPlanApprovalWithExecutor(executor testSaveExecutor, approval *
 		return err
 	}
 	approval.ProjectID = normalizeProjectID(projectID)
+	if err := keyShareOwningProjectFirst(executor, approval.ProjectID); err != nil {
+		return err
+	}
 	if approval.RequestedAt.IsZero() {
 		approval.RequestedAt = time.Now()
 	}

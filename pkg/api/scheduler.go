@@ -3803,111 +3803,22 @@ func (tr *TestRunner) upsertScenarioScheduleLocked(scenarioID string, scheduleID
 			}
 			return cloneScenarioSchedule(schedule), nil
 		}
+		if tr.scenarioStore != nil {
+			// A schedule and the approval it names are written together or
+			// not at all; a store that cannot do both in one transaction is
+			// refused, as approval resolution is (no split write to undo).
+			return nil, fmt.Errorf("scenario schedule storage does not support atomic schedule and approval writes")
+		}
 	}
 	if err := tr.saveScenarioScheduleLocked(schedule); err != nil {
 		return nil, err
 	}
 	if approvalToSave != nil {
 		if err := tr.saveScenarioScheduleApprovalLocked(approvalToSave); err != nil {
-			// Compensate the schedule write so a transient approval-store failure
-			// cannot leave a durable PendingApprovalID that points at nothing.
-			if existing == nil && tr.scenarioStore != nil {
-				if deleteErr := tr.compensateScenarioScheduleCreateLocked(schedule.ScenarioID, schedule.ID, schedule.Revision); deleteErr != nil {
-					return nil, errors.Join(err, fmt.Errorf("compensating schedule delete failed: %w", deleteErr))
-				}
-			} else if existing != nil {
-				if rollbackErr := tr.compensateScenarioScheduleUpdateLocked(schedule, existing); rollbackErr != nil {
-					return nil, errors.Join(err, fmt.Errorf("compensating schedule rollback failed: %w", rollbackErr))
-				}
-			}
 			return nil, err
 		}
 	}
 	return cloneScenarioSchedule(schedule), nil
-}
-
-// compensateScenarioScheduleCreateLocked removes a just-created schedule after
-// its non-atomic approval write fails. The durable delete must not inherit the
-// caller's global runner lock. Both the durable delete and the in-memory removal
-// are fenced by the revision written before the approval attempt, so a newer
-// mutation wins instead of being erased by delayed compensation.
-func (tr *TestRunner) compensateScenarioScheduleCreateLocked(scenarioID, scheduleID string, expectedRevision int) error {
-	store := tr.scenarioStore
-	if store == nil {
-		return nil
-	}
-	fence, err := tr.captureScenarioScheduleMemoryFenceLocked(scenarioID, scheduleID)
-	if err != nil {
-		return err
-	}
-	if !fence.existed || fence.expectedRevision != expectedRevision {
-		return fmt.Errorf("%w: scenario schedule %q advanced before create compensation", errScheduleConcurrentChange, scheduleID)
-	}
-	guardedStore, ok := store.(revisionGuardedScenarioScheduleDeletePersistence)
-	if !ok {
-		return fmt.Errorf("scenario schedule persistence does not support revision-fenced compensation")
-	}
-	tr.mu.Unlock()
-	result, err := guardedStore.DeleteScenarioScheduleGuardedIfRevision(scheduleID, expectedRevision)
-	tr.mu.Lock()
-	if err != nil {
-		return err
-	}
-	if result == storage.ScheduleDeleteBlockedByActiveOccurrence {
-		return errScheduleHasActiveOccurrence
-	}
-	if result != storage.ScheduleDeleteDeleted {
-		return fmt.Errorf("%w: scenario schedule %q advanced or was deleted before create compensation", errScheduleConcurrentChange, scheduleID)
-	}
-	scenario := tr.scenarios[scenarioID]
-	if scenario == nil {
-		return nil
-	}
-	for index, candidate := range scenario.Schedules {
-		if candidate == nil || candidate.ID != scheduleID {
-			continue
-		}
-		if candidate.Revision != expectedRevision {
-			return fmt.Errorf("%w: scenario schedule %q advanced while create compensation was in flight", errScheduleConcurrentChange, scheduleID)
-		}
-		scenario.Schedules = append(scenario.Schedules[:index], scenario.Schedules[index+1:]...)
-		tr.contentRevision++
-		tr.adjustSchedulerReadinessLocked(candidate, nil)
-		break
-	}
-	return nil
-}
-
-// compensateScenarioScheduleUpdateLocked restores the pre-update fields only
-// if the failed schedule revision is still current. A newer update wins its CAS
-// and is never overwritten by cleanup from an older approval attempt.
-func (tr *TestRunner) compensateScenarioScheduleUpdateLocked(written, previous *storage.ScenarioSchedule) error {
-	if written == nil || previous == nil {
-		return fmt.Errorf("schedule rollback state is required")
-	}
-	store, ok := tr.scenarioStore.(scenarioScheduleCASPersistence)
-	if !ok {
-		return fmt.Errorf("scenario schedule persistence does not support revision-fenced compensation")
-	}
-	fence, err := tr.captureScenarioScheduleMemoryFenceLocked(written.ScenarioID, written.ID)
-	if err != nil {
-		return err
-	}
-	if !fence.existed || fence.expectedRevision != written.Revision {
-		return fmt.Errorf("%w: scenario schedule %q advanced before update compensation", errScheduleConcurrentChange, written.ID)
-	}
-	rollback := cloneScenarioSchedule(previous)
-	rollback.UpdatedAt = time.Now().UTC()
-	tr.mu.Unlock()
-	changed, err := store.UpdateScenarioScheduleIfRevision(rollback, written.Revision)
-	tr.mu.Lock()
-	if err != nil {
-		return err
-	}
-	if !changed {
-		return fmt.Errorf("%w: scenario schedule %q advanced or was deleted before update compensation", errScheduleConcurrentChange, written.ID)
-	}
-	return tr.installScenarioScheduleAfterPersistenceLocked(rollback, fence)
 }
 
 // scenarioScheduleTimingEquivalent reports whether every field consulted by

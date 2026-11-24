@@ -180,6 +180,10 @@ func (s *SQLiteStore) ListDomains() ([]*Domain, error) {
 	return domains, rows.Err()
 }
 
+// ErrDomainHasFleetPools refuses a domain delete while a fleet pool is
+// scoped to the domain.
+var ErrDomainHasFleetPools = errors.New("domain has fleet pools")
+
 func (s *SQLiteStore) DeleteDomain(id string) error {
 	id = normalizeDomainID(id)
 	if id == DefaultDomainID {
@@ -207,6 +211,17 @@ func (s *SQLiteStore) DeleteDomain(id string) error {
 	}
 	if count > 0 {
 		return errors.New("domain has projects")
+	}
+	// A fleet pool scoped to the domain would fail closed on its next scale
+	// once the domain is gone. The handler names the pools first; this check
+	// repeats it in the delete's transaction, which narrows (pool writers do
+	// not lock the domain row, so it does not close) the window for a pool
+	// scoped to the domain after the handler looked.
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM fleet_pools WHERE domain_id = ?`, id).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return ErrDomainHasFleetPools
 	}
 	var repositoryID string
 	if err := tx.QueryRow(`SELECT id FROM application_repositories WHERE domain_id = ?`, id).Scan(&repositoryID); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -246,6 +261,14 @@ func (s *SQLiteStore) DeleteDomain(id string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM domain_feature_policies WHERE domain_id = ?`, id); err != nil {
+		return err
+	}
+	// The deployment constraint goes in the same transaction as the domain,
+	// so a refused delete (projects or pools remain) keeps it.
+	if _, err := tx.Exec(`DELETE FROM domain_execution_target_allowlist WHERE domain_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM domain_deployment_targets WHERE domain_id = ?`, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM domains WHERE id = ?`, id); err != nil {
@@ -1590,6 +1613,11 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 	if err := queueProjectAnalysisCleanupTx(tx, id); err != nil {
 		return err
 	}
+	// The import_assets rows deleted below are the only record of their
+	// stored objects' keys (WP4.7).
+	if err := queueProjectImportAssetCleanupTx(tx, id); err != nil {
+		return err
+	}
 	if err := rejectActiveGitHubProjectSyncClaimsTx(tx, id); err != nil {
 		return err
 	}
@@ -1639,9 +1667,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		}
 	}
 
-	// Remove embedded service-account grants in the same transaction as the
-	// project and role-binding rows. These grants are JSON rather than rows, so
-	// a simple DELETE by project_id cannot cover them.
+	// Remove service-account grants on the project in the same transaction
+	// as the project and role-binding rows. Their scope_id is polymorphic, so
+	// no foreign key cascades them: they are deleted by scope.
 	if tx.dialect == storeDialectPostgres {
 		if err := lockAuthMutationTables(tx); err != nil {
 			return err
@@ -1668,6 +1696,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM baseline_comparison_snapshots WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM scenario_comparison_policies WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM import_assets WHERE project_id = ?`, []any{id}},
+		// Bindings name project live tables (project_table_id), so they go
+		// before the tables.
+		{`DELETE FROM scenario_data_pool_bindings WHERE scenario_id IN (` + scenarioSubquery + `) OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM project_live_table_operator_receipts WHERE instance_id IN (SELECT id FROM project_live_table_instances WHERE project_id=?)`, []any{id}},
 		{`DELETE FROM project_live_table_journal WHERE instance_id IN (SELECT id FROM project_live_table_instances WHERE project_id=?)`, []any{id}},
 		{`DELETE FROM project_live_table_attachments WHERE project_id=?`, []any{id}},
@@ -1682,15 +1713,10 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM github_check_intents WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM powerbi_publishes WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM github_check_links WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?) OR script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id, id}},
-		{`DELETE FROM test_history WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM rca_critiques WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM rca_analyses WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM business_key_project_keys WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM rca_evidence_revisions WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
-		{`DELETE FROM test_notes WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM test_telemetry_policy_segments WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM test_interval_summaries WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM grafana_dashboard_snapshots WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM run_archives WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`UPDATE run_evidence_receipts SET state = 'tombstoned' WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM archive_finalization_jobs WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
@@ -1698,12 +1724,14 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`UPDATE scenario_schedules SET last_run_test_id = NULL WHERE last_run_test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM scenario_schedule_occurrences WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?) OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id, id}},
 		{`INSERT INTO deleted_test_identities (test_id, project_id, deleted_at) SELECT id, project_id, ? FROM tests WHERE project_id = ? ON CONFLICT(test_id) DO UPDATE SET project_id = excluded.project_id, deleted_at = excluded.deleted_at`, []any{time.Now().UTC(), id}},
+		// Pure children of the run (test_history, test_notes,
+		// test_interval_summaries, test_telemetry_policy_segments,
+		// grafana_dashboard_snapshots) go with it by their cascading keys.
 		{`DELETE FROM tests WHERE project_id = ?`, []any{id}},
 
 		// Recurring scenario governance and the scenario itself.
 		{`DELETE FROM scenario_schedule_approvals WHERE project_id = ? OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id}},
 		{`DELETE FROM scenario_schedules WHERE project_id = ? OR scenario_id IN (` + scenarioSubquery + `)`, []any{id, id}},
-		{`DELETE FROM scenario_data_pool_bindings WHERE scenario_id IN (` + scenarioSubquery + `) OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id}},
 		// The scenarios are locked here, where the scenario_scripts trigger
 		// locks them (scenario_use_locks.go, step 5), so a scenario with no
 		// scripts is locked in the same order as one with scripts.
@@ -1725,8 +1753,8 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM correlation_rulesets WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM monitoring_collectors WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM grafana_dashboards WHERE project_id = ?`, []any{id}},
-		{`DELETE FROM dashboard_definitions WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM dashboard_definition_revisions WHERE project_id = ?`, []any{id}},
+		{`DELETE FROM dashboard_definitions WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM grafana_import_sessions WHERE project_id = ?`, []any{id}},
 
 		// Execution-plan schedules, approvals, occurrences, and run state.
@@ -1767,7 +1795,6 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM github_script_sync_target_owners WHERE project_id = ? OR script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM github_script_links WHERE script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM script_recordings WHERE script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM script_debug_runs WHERE project_id = ? OR script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM bruno_source_revisions WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM bruno_native_import_batches WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM bruno_source_artifacts WHERE project_id = ?`, []any{id}},
@@ -1802,126 +1829,14 @@ func lockProjectScenariosSQL(dialect storeDialect) string {
 }
 
 func deleteProjectServiceAccountGrants(tx *storeTx, projectID string) error {
-	rows, err := tx.Query(`SELECT id, COALESCE(project_roles_json, '') FROM service_accounts ORDER BY id`)
-	if err != nil {
-		return err
-	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer rows.Close()
-	type update struct {
-		id    string
-		roles string
-	}
-	updates := []update{}
-	for rows.Next() {
-		var id, encoded string
-		if err := rows.Scan(&id, &encoded); err != nil {
-			rows.Close()
-			return err
-		}
-		roles := map[string][]string{}
-		if strings.TrimSpace(encoded) != "" && strings.TrimSpace(encoded) != "null" {
-			if err := json.Unmarshal([]byte(encoded), &roles); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode service account %s project grants: %w", id, err)
-			}
-		}
-		if _, exists := roles[projectID]; !exists {
-			continue
-		}
-		delete(roles, projectID)
-		data, err := json.Marshal(roles)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		updates = append(updates, update{id: id, roles: string(data)})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, update := range updates {
-		if _, err := tx.Exec(`UPDATE service_accounts SET project_roles_json = ?, updated_at = ? WHERE id = ?`, update.roles, time.Now().UTC(), update.id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return deleteServiceAccountBindingsByScope(tx, serviceAccountScopeProject, projectID)
 }
 
 func deleteDomainServiceAccountGrants(tx *storeTx, domainID, repositoryID string) error {
-	rows, err := tx.Query(`SELECT id, COALESCE(domain_roles_json, ''), COALESCE(repository_roles_json, '') FROM service_accounts ORDER BY id`)
-	if err != nil {
+	if err := deleteServiceAccountBindingsByScope(tx, serviceAccountScopeDomain, domainID); err != nil {
 		return err
 	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer rows.Close()
-	type update struct {
-		id              string
-		domainRoles     string
-		repositoryRoles string
-	}
-	updates := []update{}
-	for rows.Next() {
-		var id, encodedDomains, encodedRepositories string
-		if err := rows.Scan(&id, &encodedDomains, &encodedRepositories); err != nil {
-			rows.Close()
-			return err
-		}
-		domainRoles := map[string][]string{}
-		if strings.TrimSpace(encodedDomains) != "" && strings.TrimSpace(encodedDomains) != "null" {
-			if err := json.Unmarshal([]byte(encodedDomains), &domainRoles); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode service account %s domain grants: %w", id, err)
-			}
-		}
-		repositoryRoles := map[string][]string{}
-		if strings.TrimSpace(encodedRepositories) != "" && strings.TrimSpace(encodedRepositories) != "null" {
-			if err := json.Unmarshal([]byte(encodedRepositories), &repositoryRoles); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode service account %s repository grants: %w", id, err)
-			}
-		}
-		_, domainGrant := domainRoles[domainID]
-		_, repositoryGrant := repositoryRoles[repositoryID]
-		if !domainGrant && (!repositoryGrant || strings.TrimSpace(repositoryID) == "") {
-			continue
-		}
-		delete(domainRoles, domainID)
-		if strings.TrimSpace(repositoryID) != "" {
-			delete(repositoryRoles, repositoryID)
-		}
-		domainData, err := json.Marshal(domainRoles)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		repositoryData, err := json.Marshal(repositoryRoles)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		updates = append(updates, update{id: id, domainRoles: string(domainData), repositoryRoles: string(repositoryData)})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, update := range updates {
-		if _, err := tx.Exec(`UPDATE service_accounts SET domain_roles_json = ?, repository_roles_json = ?, updated_at = ? WHERE id = ?`,
-			update.domainRoles, update.repositoryRoles, time.Now().UTC(), update.id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return deleteServiceAccountBindingsByScope(tx, serviceAccountScopeRepository, repositoryID)
 }
 
 func (s *SQLiteStore) SaveFolder(folder *Folder) error {

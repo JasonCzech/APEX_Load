@@ -822,6 +822,9 @@ func TestDistributedUnprovableRunStaysStoppingUntilExternalFence(t *testing.T) {
 				t.Fatal(err)
 			}
 			slotID := "retained-capacity-slot"
+			if err := store.SaveCapacityReservation(&storage.CapacityReservation{ID: slotID, ProjectID: record.ProjectID, StartAt: time.Now().UTC(), EndAt: time.Now().UTC().Add(time.Hour), ApprovalState: "pending"}); err != nil {
+				t.Fatal(err)
+			}
 			record.TimeslotID = &slotID
 			if err := store.SaveTest(record); err != nil {
 				t.Fatal(err)

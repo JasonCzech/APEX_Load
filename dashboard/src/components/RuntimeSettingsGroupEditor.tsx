@@ -99,6 +99,7 @@ import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effe
 // center, Test Hub) renders it styled, whichever page loaded first.
 import './TestHub.css'
 import './ScriptEditor.css'
+import { useRuntimeCompanionRail } from './runtime-settings/RuntimeCompanionRailContext'
 import { browserReadsRuntimePath, browserSharedSectionLeaves, runtimeOverrideValueIsEmpty } from './runtime-settings/browserSharedRuntimePaths'
 
 export interface RuntimeEditorGroup {
@@ -183,6 +184,10 @@ export interface RuntimeSettingsGroupEditorProps {
   focusRequest?: { paths: readonly string[] }
   /** Heading tag for the editor panel title (`h3` inside h2 dialogs, `h4` in sections). */
   headingLevel?: 'h3' | 'h4'
+  /** Scenario Builder compact header mode: moves scope control inline into canonical header and hides duplicate title/copy. */
+  compactChrome?: boolean
+  scopeSelectorControl?: ReactNode
+  onActiveViewChange?: (view: RuntimeEditorView) => void
 }
 
 /** What the editor shows: the Summary of effective values, or one canonical group's settings. */
@@ -449,7 +454,11 @@ export default function RuntimeSettingsGroupEditor({
   editsEnvAndRedaction = true,
   focusRequest,
   headingLevel = 'h4',
+  compactChrome = false,
+  scopeSelectorControl,
+  onActiveViewChange,
 }: RuntimeSettingsGroupEditorProps) {
+  const companionRail = useRuntimeCompanionRail()
   const Heading = headingLevel
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyTargets, setApplyTargets] = useState<number[]>([])
@@ -464,6 +473,9 @@ export default function RuntimeSettingsGroupEditor({
     setApplyNotice(null)
   }
   const [view, setView] = useState<RuntimeEditorView>(initialView ?? 'summary')
+  useEffect(() => {
+    onActiveViewChange?.(view)
+  }, [onActiveViewChange, view])
   // The group the rail keeps in its description while the Summary is shown.
   const [lastGroup, setLastGroup] = useState<CanonicalRuntimeGroupId>(initialView && initialView !== 'summary' ? initialView : 'target_identity')
   const [resetAllPending, setResetAllPending] = useState(false)
@@ -1210,6 +1222,7 @@ export default function RuntimeSettingsGroupEditor({
         groupId,
         protocols: knownScopeProtocols,
         valuesKnown: protocolValuesKnown,
+        companionRail,
       })}
       {panelOverrides(section, groupId)}
     </>
@@ -1314,6 +1327,7 @@ export default function RuntimeSettingsGroupEditor({
             edit: update => commit(update(overrides[index])),
             renderField: protocolField,
             groupId,
+            companionRail,
           })}
           {browserScriptOnlyNote(groupId)}
           {panelOverrides('http_transport', groupId, ['browser_emulation'])}
@@ -1387,6 +1401,7 @@ export default function RuntimeSettingsGroupEditor({
     edit: update => commit(update(overrides[index])),
     renderField: protocolField,
     groupId,
+    companionRail,
   })
   const groupPanels: Record<CanonicalRuntimeGroupId, OverridePanel[]> = {
     target_identity: [
@@ -1418,12 +1433,15 @@ export default function RuntimeSettingsGroupEditor({
               inherited={plainRecord(inheritedAt('env'))}
               overridden={overridden}
               owns={ownsEnvName}
+              hideLabel
               setPath={(path, value) => commit(setOverrideField(overrides[index], path, value, { lowerMapKeys: envLowerMapKeys }))}
               resetPath={path => commit(resetOverrideField(overrides[index], path, { lowerMapKeys: envLowerMapKeys }))}
             />
-            <small className="form-hint">Scripts read these as {'{{env.NAME}}'}. Names are case-sensitive. {credentialReferencesOnly
-              ? 'A credential-named variable takes a {{secret.NAME}} reference to a project secret; a typed value is refused.'
-              : 'A credential value is stored as a project secret.'} Removing an inherited variable runs it empty for this layer.</small>
+            {!companionRail && (
+              <small className="form-hint">Scripts read these as {'{{env.NAME}}'}. Names are case-sensitive. {credentialReferencesOnly
+                ? 'A credential-named variable takes a {{secret.NAME}} reference to a project secret; a typed value is refused.'
+                : 'A credential value is stored as a project secret.'} Removing an inherited variable runs it empty for this layer.</small>
+            )}
           </div>
         ), true, () => resetPaths(...envPaths), true, envPaths),
       }] : []),
@@ -1601,6 +1619,7 @@ export default function RuntimeSettingsGroupEditor({
             // One editor per group row: the rows it holds on screen (a rule
             // whose pattern was cleared) belong to this group only.
             key={`redaction-rules-${typingScope}`}
+            hideHeadingLabel
             effective={Array.isArray(effectiveAt('redaction_rules')) ? effectiveAt('redaction_rules') as RedactionRule[] : []}
             inheritsRules={Array.isArray(inheritedAt('redaction_rules')) && (inheritedAt('redaction_rules') as RedactionRule[]).length > 0}
             onRules={rules => commit(setOverrideField(overrides[index], 'redaction_rules', rules))}
@@ -1617,23 +1636,29 @@ export default function RuntimeSettingsGroupEditor({
   const headedPanels = viewPanels.length > 1 || viewPanels.some(panel => panel.key === 'http' || panel.key === 'browser')
   const scopeProtocolLabel = railProtocolBadge ?? formatScriptProtocolLabel(railProtocol)
 
+  const resetAllButton = resetAllPaths.length > 0 && !resetAllPending ? (
+    <button type="button" className="btn btn-sm" onClick={() => setResetAllPending(true)} data-testid="runtime-reset-all">
+      Reset all to inherited
+    </button>
+  ) : null
+
   const applyPanelAvailable = !hideApplyPanel && groups.length > 1
   return (
     <InheritedScriptValueProvider unknown={inheritsUnknownScriptValue}>
     <TypingRecordContext.Provider value={typingStore}>
     <CredentialReferencesOnlyContext.Provider value={credentialReferencesOnly}>
-    <div className="scenario-subpanel" data-runtime-editor-mode="scenario" ref={editorRootRef}>
-      <div className="scenario-assignment-header">
-        <div>
-          <Heading>{title || 'Per-group runtime overrides'}</Heading>
-          <p>{description || 'Set runtime for one group; unset fields inherit the script default. Use “Apply to groups” to copy a group’s settings to the others.'}</p>
+    <div className="scenario-subpanel" data-runtime-editor-mode="scenario" data-runtime-compact={compactChrome ? 'true' : undefined} ref={editorRootRef}>
+      {compactChrome ? (
+        <Heading className="sr-only">{title || 'Per-group runtime overrides'}</Heading>
+      ) : (
+        <div className="scenario-assignment-header">
+          <div>
+            <Heading>{title || 'Per-group runtime overrides'}</Heading>
+            <p>{description || 'Set runtime for one group; unset fields inherit the script default. Use “Apply to groups” to copy a group’s settings to the others.'}</p>
+          </div>
+          {resetAllButton}
         </div>
-        {resetAllPaths.length > 0 && !resetAllPending && (
-          <button type="button" className="btn btn-sm" onClick={() => setResetAllPending(true)} data-testid="runtime-reset-all">
-            Reset all to inherited
-          </button>
-        )}
-      </div>
+      )}
       {resetAllPending && resetAllPaths.length > 0 && (
         <div className="form-hint" role="group" aria-label="Reset all overrides" data-testid="runtime-reset-all-confirm">
           <p>
@@ -1718,6 +1743,9 @@ export default function RuntimeSettingsGroupEditor({
 
       <CanonicalRuntimeGroupRail
         mode="scenario"
+        compact={compactChrome}
+        leadingControl={compactChrome ? scopeSelectorControl : undefined}
+        trailingControl={compactChrome ? resetAllButton : undefined}
         modeBadgeLabel={overrideLabel ? `${overrideLabel}s` : undefined}
         protocol={railProtocol}
         protocolBadgeLabel={railProtocolBadge}

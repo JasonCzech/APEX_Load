@@ -7,6 +7,7 @@ import (
 
 func TestExecutionPlanScheduleActorRoundTripsAndCASUpdates(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "proj-a", "proj-b")
 	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 	if err := store.SaveExecutionPlan(&ExecutionPlan{ID: "plan-actor", ProjectID: "proj-a", Name: "Plan", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -23,6 +24,9 @@ func TestExecutionPlanScheduleActorRoundTripsAndCASUpdates(t *testing.T) {
 	got, err := store.GetExecutionPlanSchedule(schedule.ID)
 	if err != nil || got.ActorType != "service_account" || got.ActorSubject != "schedule-runner" || got.ActorDisplayName != "Schedule Runner" {
 		t.Fatalf("stored actor = %#v, %v", got, err)
+	}
+	if err := store.SaveExecutionPlanApproval(&ExecutionPlanApproval{ID: "approval-actor", PlanID: "plan-actor", ProjectID: "proj-a", Policy: "quota_burst", Status: "pending", RequestedAt: now, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
 	}
 	occurrence := &ExecutionPlanScheduleOccurrence{
 		ID: "occurrence-actor", ScheduleID: got.ID, PlannedAt: now, Status: "materializing", RunID: "run-actor",
@@ -68,6 +72,7 @@ func TestExecutionPlanScheduleActorRoundTripsAndCASUpdates(t *testing.T) {
 
 func TestCreateExecutionPlanScheduleOccurrenceIfAbsent(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "proj-a", "proj-b")
 	now := time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
 	if err := store.SaveExecutionPlan(&ExecutionPlan{ID: "plan-a", ProjectID: "proj-a", Name: "Plan A", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -109,6 +114,7 @@ func TestCreateExecutionPlanScheduleOccurrenceIfAbsent(t *testing.T) {
 
 func TestExecutionPlanScheduleOccurrenceClaimRejectsStaleParent(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "proj-a", "proj-b")
 	now := time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
 	if err := store.SaveExecutionPlan(&ExecutionPlan{ID: "plan-stale-claim", ProjectID: "proj-a", Name: "Plan A", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -152,6 +158,7 @@ func TestExecutionPlanScheduleOccurrenceClaimRejectsStaleParent(t *testing.T) {
 
 func TestExecutionPlanScheduleDeletionPreservesActiveOccurrenceAnchor(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "proj-a", "proj-b")
 	now := time.Now().UTC()
 	if err := store.SaveExecutionPlan(&ExecutionPlan{ID: "plan-delete-guard", ProjectID: "proj-a", Name: "Guard", RunMode: "parallel", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -180,6 +187,7 @@ func TestExecutionPlanScheduleDeletionPreservesActiveOccurrenceAnchor(t *testing
 
 func TestLeaseFencedCASMethodsRejectNilInputsWithoutPanicking(t *testing.T) {
 	store := openTimeslotStore(t)
+	seedReferenceProjects(t, store, "proj-a", "proj-b")
 	now := time.Now().UTC()
 	acquired, lease, err := store.TryAcquireSchedulerLeaseTerm("execution", "leader-a", now, time.Minute)
 	if err != nil || !acquired || lease == nil {

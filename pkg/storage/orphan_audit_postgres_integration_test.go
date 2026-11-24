@@ -84,20 +84,8 @@ func TestOrphanRepairClearAdvancesRevisionPostgres(t *testing.T) {
 	testOrphanRepairClearAdvancesRevision(t, openSchemaLintPostgresStore(t, "orphan_revision").SQLiteStore)
 }
 
-func TestOrphanRepairDeletesLiveTableChildrenPostgres(t *testing.T) {
-	testOrphanRepairDeletesLiveTableChildren(t, openSchemaLintPostgresStore(t, "orphan_live").SQLiteStore)
-}
-
 func TestOrphanAuditDenormalisedCopiesPostgres(t *testing.T) {
 	testOrphanAuditDenormalisedCopies(t, openSchemaLintPostgresStore(t, "orphan_copies").SQLiteStore)
-}
-
-func TestOrphanRepairGeneratorPointerNeedsMembersFirstPostgres(t *testing.T) {
-	store := openSchemaLintPostgresStore(t, "orphan_generator").SQLiteStore
-	seedGeneratorPoolPrerequisite(t, store)
-	if _, err := store.RepairOrphans(context.Background(), OrphanRepairRequest{Reference: "generator_metadata.fleet_pool_id"}); !errors.Is(err, ErrOrphanRepairRefused) {
-		t.Fatalf("clear before members: %v, want refused", err)
-	}
 }
 
 // TestOrphanRepairStatementTimeoutPostgres: a repair blocked past its budget
@@ -105,19 +93,23 @@ func TestOrphanRepairGeneratorPointerNeedsMembersFirstPostgres(t *testing.T) {
 // repair timeout, not as a driver error.
 func TestOrphanRepairStatementTimeoutPostgres(t *testing.T) {
 	store := openSchemaLintPostgresStore(t, "orphan_timeout").SQLiteStore
+	members := withOrphanTestDeletePolicy(t)
 	now := time.Now().UTC()
-	orphanExec(t, store, `INSERT INTO provisioning_events (id, request_id, event_type, timestamp) VALUES (?, ?, ?, ?)`, "event-locked", "missing-request", "created", now)
+	orphanExec(t, store, `INSERT INTO fleet_pools (id, name, cloud_provider, domain_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		"pool-locked", "locked", "local", "", now, now)
+	orphanExec(t, store, `INSERT INTO fleet_pool_members (id, pool_id, generator_id, target, joined_at) VALUES (?, ?, ?, ?, ?)`,
+		"member-locked", "pool-locked", "missing-generator", "member-locked:8080", now)
 	holder, err := store.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = holder.Rollback() }()
-	if _, err := holder.Exec(`SELECT id FROM provisioning_events WHERE id = ? FOR UPDATE`, "event-locked"); err != nil {
+	if _, err := holder.Exec(`SELECT id FROM fleet_pool_members WHERE id = ? FOR UPDATE`, "member-locked"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	_, err = store.RepairOrphans(ctx, OrphanRepairRequest{Reference: "provisioning_events.request_id"})
+	_, err = store.RepairOrphans(ctx, OrphanRepairRequest{Reference: members})
 	if !errors.Is(err, ErrOrphanRepairTimeout) {
 		t.Fatalf("blocked repair: %v, want ErrOrphanRepairTimeout", err)
 	}
@@ -125,7 +117,7 @@ func TestOrphanRepairStatementTimeoutPostgres(t *testing.T) {
 	if !errors.As(err, &pgErr) || pgErr.Code != "57014" {
 		t.Errorf("timeout = %v, want PostgreSQL's statement timeout (57014) to stop it first", err)
 	}
-	if got := orphanCount(t, store, `SELECT COUNT(*) FROM provisioning_events`); got != 1 {
-		t.Errorf("a timed-out repair left %d events, want 1", got)
+	if got := orphanCount(t, store, `SELECT COUNT(*) FROM fleet_pool_members`); got != 1 {
+		t.Errorf("a timed-out repair left %d members, want 1", got)
 	}
 }

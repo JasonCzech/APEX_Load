@@ -26,6 +26,8 @@ interface DurationFieldProps {
   allowZero?: boolean
   /** Reports when the field shows an error, so a parent can block saving. */
   onInvalidChange?: (invalid: boolean) => void
+  /** Explicit contextual-help field identifier exposed on the field wrapper. */
+  dataScenarioField?: string
 }
 
 const UNIT_LABELS: Record<DurationUnit, string> = {
@@ -53,6 +55,7 @@ export default function DurationField({
   showValidation = true,
   allowZero = false,
   onInvalidChange,
+  dataScenarioField,
 }: DurationFieldProps) {
   const generatedId = useId()
   const inputId = id || generatedId
@@ -106,7 +109,7 @@ export default function DurationField({
   ].filter(Boolean).join(' ')
 
   return (
-    <div className={rootClassName}>
+    <div className={rootClassName} data-scenario-field={dataScenarioField}>
       {label && <label className="duration-field-label" htmlFor={inputId}>{label}</label>}
       <div className="duration-field-control">
         <input

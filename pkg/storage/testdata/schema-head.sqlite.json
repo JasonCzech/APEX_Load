@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 100,
-  "fingerprint": "b1a57f73d018e9b3e73ce0835b6d1dc29f213809f33c9eac3e0d6e337a5d6029",
+  "fingerprint": "699a20128e6a9e4cf393411a46f187de0328770b40e68641f91700020498729c",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -337,6 +337,7 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
@@ -357,6 +358,7 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
@@ -460,6 +462,9 @@
         {"name":"status","type":"TEXT","not_null":true},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_authoring_sessions_project_id_updated_at","columns":["project_id","updated_at"],"descending":[false,true],"origin":"index"},
         {"name":"sqlite_autoindex_authoring_sessions_1","columns":["id"],"unique":true,"origin":"primary_key"}
@@ -476,6 +481,7 @@
         {"name":"test_id","type":"TEXT","not_null":true}
       ],
       "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
@@ -650,6 +656,10 @@
         {"name":"timezone","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["bound_test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"SET NULL"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_capacity_reservations_bound_test","columns":["bound_test_id"],"origin":"index"},
         {"name":"idx_capacity_reservations_project_time","columns":["project_id","start_at","end_at"],"origin":"index"},
@@ -819,6 +829,9 @@
         {"name":"source","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_correlation_rulesets_project","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_correlation_rulesets_1","columns":["id"],"unique":true,"origin":"primary_key"}
@@ -837,6 +850,10 @@
         {"name":"revision","type":"BIGINT","not_null":true},
         {"name":"saved_at","type":"DATETIME","not_null":true},
         {"name":"visibility","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["definition_id"],"parent_table":"dashboard_definitions","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_dashboard_definition_revisions_project","columns":["project_id"],"origin":"index"},
@@ -857,6 +874,9 @@
         {"name":"revision","type":"BIGINT","not_null":true,"default":"1"},
         {"name":"updated_at","type":"DATETIME","not_null":true},
         {"name":"visibility","type":"TEXT","not_null":true,"default":"'project'"}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_dashboard_definitions_project","columns":["project_id"],"origin":"index"},
@@ -1214,7 +1234,11 @@
         {"name":"observation_sequence","type":"BIGINT","not_null":true},
         {"name":"user_id","type":"TEXT","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["user_id"],"parent_table":"users","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
+        {"name":"idx_entra_graph_refreshes_user_id","columns":["user_id"],"origin":"index"},
         {"name":"sqlite_autoindex_entra_graph_refreshes_1","columns":["generation","user_id"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -1303,7 +1327,8 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "foreign_keys": [
-        {"columns":["plan_id"],"parent_table":"execution_plans","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["plan_id"],"parent_table":"execution_plans","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_execution_plan_approvals_plan_id","columns":["plan_id"],"origin":"index"},
@@ -1326,6 +1351,9 @@
         {"name":"status","type":"TEXT","not_null":true,"default":"'running'"},
         {"name":"transition_token","type":"TEXT","not_null":true,"default":"''"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_execution_plan_runs_plan","columns":["plan_id"],"origin":"index"},
@@ -1358,9 +1386,14 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "foreign_keys": [
+        {"columns":["approval_id"],"parent_table":"execution_plan_approvals","parent_columns":["id"],"on_delete":"SET NULL"},
+        {"columns":["plan_id"],"parent_table":"execution_plans","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["schedule_id"],"parent_table":"execution_plan_schedules","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
+        {"name":"idx_execution_plan_schedule_occurrences_approval_id","columns":["approval_id"],"origin":"index"},
+        {"name":"idx_execution_plan_schedule_occurrences_plan_id","columns":["plan_id"],"origin":"index"},
         {"name":"idx_execution_plan_schedule_occurrences_project_time","columns":["project_id","planned_at"],"origin":"index"},
         {"name":"idx_execution_plan_schedule_occurrences_retention","columns":["planned_at","status"],"origin":"index"},
         {"name":"sqlite_autoindex_execution_plan_schedule_occurrences_1","columns":["id"],"unique":true,"origin":"primary_key"},
@@ -1397,11 +1430,14 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "foreign_keys": [
-        {"columns":["plan_id"],"parent_table":"execution_plans","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["plan_id"],"parent_table":"execution_plans","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["release_id"],"parent_table":"releases","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
         {"name":"idx_execution_plan_schedules_plan_id","columns":["plan_id"],"origin":"index"},
         {"name":"idx_execution_plan_schedules_project_id","columns":["project_id"],"origin":"index"},
+        {"name":"idx_execution_plan_schedules_release_id","columns":["release_id"],"origin":"index"},
         {"name":"sqlite_autoindex_execution_plan_schedules_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -1424,8 +1460,17 @@
         {"name":"timeslot_id","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["application_id"],"parent_table":"applications","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["release_id"],"parent_table":"releases","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["timeslot_id"],"parent_table":"capacity_reservations","parent_columns":["id"],"on_delete":"NO ACTION"}
+      ],
       "indexes": [
+        {"name":"idx_execution_plans_application_id","columns":["application_id"],"origin":"index"},
         {"name":"idx_execution_plans_project","columns":["project_id"],"origin":"index"},
+        {"name":"idx_execution_plans_release_id","columns":["release_id"],"origin":"index"},
+        {"name":"idx_execution_plans_timeslot_id","columns":["timeslot_id"],"origin":"index"},
         {"name":"sqlite_autoindex_execution_plans_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -1487,11 +1532,16 @@
         {"name":"summary_json","type":"TEXT"}
       ],
       "foreign_keys": [
-        {"columns":["application_id"],"parent_table":"applications","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["application_id"],"parent_table":"applications","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["release_id"],"parent_table":"releases","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"SET NULL"}
       ],
       "indexes": [
         {"name":"idx_external_result_imports_application_id","columns":["application_id"],"origin":"index"},
         {"name":"idx_external_result_imports_project_id_created_at_id","columns":["project_id","created_at","id"],"descending":[false,true,true],"origin":"index"},
+        {"name":"idx_external_result_imports_release_id","columns":["release_id"],"origin":"index"},
+        {"name":"idx_external_result_imports_scenario_id","columns":["scenario_id"],"origin":"index"},
         {"name":"sqlite_autoindex_external_result_imports_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -1595,6 +1645,9 @@
         {"name":"status","type":"TEXT","not_null":true,"default":"'provisioned'"},
         {"name":"target","type":"TEXT","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["pool_id"],"parent_table":"fleet_pools","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_fleet_pool_members_generator","columns":["generator_id"],"unique":true,"predicate":"generator_id != ''","origin":"index"},
         {"name":"sqlite_autoindex_fleet_pool_members_1","columns":["id"],"unique":true,"origin":"primary_key"},
@@ -1670,6 +1723,9 @@
         {"name":"tags_json","type":"TEXT"},
         {"name":"target","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["fleet_pool_id"],"parent_table":"fleet_pools","parent_columns":["id"],"on_delete":"SET NULL"}
       ],
       "indexes": [
         {"name":"idx_generator_metadata_pool","columns":["fleet_pool_id"],"origin":"index"},
@@ -1790,6 +1846,9 @@
         {"name":"script_id","type":"TEXT"},
         {"name":"synced_at","type":"DATETIME","not_null":true},
         {"name":"updated_at","type":"DATETIME","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"sqlite_autoindex_github_script_links_1","columns":["script_id"],"unique":true,"origin":"primary_key"}
@@ -1912,6 +1971,9 @@
         {"name":"updated","type":"INTEGER","default":"0"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_github_sync_jobs_project_id_created_at","columns":["project_id","created_at"],"descending":[false,true],"origin":"index"},
         {"name":"sqlite_autoindex_github_sync_jobs_1","columns":["id"],"unique":true,"origin":"primary_key"}
@@ -1948,7 +2010,8 @@
         {"name":"test_id","type":"TEXT"}
       ],
       "foreign_keys": [
-        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_grafana_dashboard_snapshots_project","columns":["project_id"],"origin":"index"},
@@ -1975,6 +2038,9 @@
         {"name":"source_uid","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_grafana_dashboards_project","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_grafana_dashboards_1","columns":["id"],"unique":true,"origin":"primary_key"}
@@ -1993,6 +2059,9 @@
         {"name":"name","type":"TEXT"},
         {"name":"project_id","type":"TEXT","not_null":true},
         {"name":"source_sha256","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_grafana_import_sessions_project_expiry","columns":["project_id","expires_at"],"origin":"index"},
@@ -2038,6 +2107,10 @@
         {"name":"table_id","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["table_id"],"parent_table":"live_tables","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_live_table_finalizations_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_live_table_finalizations_1","columns":["table_id"],"unique":true,"origin":"primary_key"}
@@ -2053,6 +2126,9 @@
         {"name":"previous_revision","type":"BIGINT","not_null":true},
         {"name":"revision","type":"BIGINT","not_null":true},
         {"name":"table_id","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["table_id"],"parent_table":"live_tables","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"sqlite_autoindex_live_table_journal_1","columns":["table_id","revision"],"unique":true,"origin":"primary_key"}
@@ -2084,6 +2160,10 @@
         {"name":"state","type":"TEXT","not_null":true},
         {"name":"test_id","type":"TEXT","not_null":true},
         {"name":"updated_at","type":"DATETIME","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_live_tables_project_id","columns":["project_id"],"origin":"index"},
@@ -2251,6 +2331,9 @@
         {"name":"token_hash","type":"TEXT","not_null":true},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_monitoring_collectors_project","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_monitoring_collectors_1","columns":["id"],"unique":true,"origin":"primary_key"}
@@ -2307,6 +2390,9 @@
         {"name":"source","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_object_repositories_project","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_object_repositories_1","columns":["id"],"unique":true,"origin":"primary_key"}
@@ -2348,6 +2434,10 @@
         {"name":"transaction_rows_total","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"updated_at","type":"DATETIME","not_null":true},
         {"name":"workspace_id","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_powerbi_publishes_dataset","columns":["dataset_id"],"origin":"index"},
@@ -2405,7 +2495,8 @@
         {"name":"test_id","type":"TEXT","not_null":true}
       ],
       "foreign_keys": [
-        {"columns":["instance_id"],"parent_table":"project_live_table_instances","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["instance_id"],"parent_table":"project_live_table_instances","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_project_live_table_attachments_instance","columns":["instance_id","state","retire_after"],"origin":"index"},
@@ -2441,6 +2532,7 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["table_id"],"parent_table":"project_live_tables","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
@@ -2632,6 +2724,9 @@
         {"name":"request_id","type":"TEXT","not_null":true},
         {"name":"timestamp","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["request_id"],"parent_table":"provisioning_requests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_provisioning_events_request","columns":["request_id"],"origin":"index"},
         {"name":"sqlite_autoindex_provisioning_events_1","columns":["id"],"unique":true,"origin":"primary_key"}
@@ -2663,6 +2758,9 @@
         {"name":"revision","type":"INTEGER","not_null":true,"default":"1"},
         {"name":"status","type":"TEXT","not_null":true,"default":"'pending'"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_provisioning_requests_pool","columns":["fleet_pool_id"],"origin":"index"},
@@ -2781,6 +2879,7 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["release_id"],"parent_table":"releases","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
@@ -2887,6 +2986,9 @@
         {"name":"name","type":"TEXT","not_null":true},
         {"name":"project_id","type":"TEXT","not_null":true},
         {"name":"updated_at","type":"DATETIME","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_reusable_blocks_project","columns":["project_id"],"origin":"index"},
@@ -3275,6 +3377,7 @@
         {"name":"scenario_id","type":"TEXT"}
       ],
       "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
@@ -3300,10 +3403,12 @@
       ],
       "foreign_keys": [
         {"columns":["pool_id"],"parent_table":"shared_data_pools","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["project_table_id"],"parent_table":"project_live_tables","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
         {"name":"idx_scenario_data_pool_bindings_pool","columns":["pool_id"],"origin":"index"},
+        {"name":"idx_scenario_data_pool_bindings_project_table_id","columns":["project_table_id"],"origin":"index"},
         {"name":"sqlite_autoindex_scenario_data_pool_bindings_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_scenario_data_pool_bindings_2","columns":["scenario_id","alias"],"unique":true,"origin":"unique_constraint"}
       ],
@@ -3334,8 +3439,13 @@
         {"name":"updated_at","type":"DATETIME","not_null":true},
         {"name":"updated_by","type":"TEXT"}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
         {"name":"idx_scenario_drafts_project","columns":["project_id","updated_at"],"origin":"index"},
+        {"name":"idx_scenario_drafts_scenario_id","columns":["scenario_id"],"origin":"index"},
         {"name":"sqlite_autoindex_scenario_drafts_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -3403,10 +3513,13 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["schedule_id"],"parent_table":"scenario_schedules","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
         {"name":"idx_scenario_schedule_approvals_project_id","columns":["project_id"],"origin":"index"},
+        {"name":"idx_scenario_schedule_approvals_scenario_id","columns":["scenario_id"],"origin":"index"},
         {"name":"idx_scenario_schedule_approvals_schedule_id","columns":["schedule_id"],"origin":"index"},
         {"name":"sqlite_autoindex_scenario_schedule_approvals_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ]
@@ -3433,12 +3546,17 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "foreign_keys": [
+        {"columns":["approval_id"],"parent_table":"scenario_schedule_approvals","parent_columns":["id"],"on_delete":"SET NULL"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["schedule_id"],"parent_table":"scenario_schedules","parent_columns":["id"],"on_delete":"NO ACTION"},
         {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
+        {"name":"idx_scenario_schedule_occurrences_approval_id","columns":["approval_id"],"origin":"index"},
         {"name":"idx_scenario_schedule_occurrences_project_time","columns":["project_id","planned_at"],"origin":"index"},
         {"name":"idx_scenario_schedule_occurrences_retention","columns":["planned_at","status"],"origin":"index"},
+        {"name":"idx_scenario_schedule_occurrences_scenario_id","columns":["scenario_id"],"origin":"index"},
         {"name":"idx_scenario_schedule_occurrences_status","columns":["status"],"origin":"index"},
         {"name":"idx_scenario_schedule_occurrences_test_id","columns":["test_id"],"origin":"index"},
         {"name":"sqlite_autoindex_scenario_schedule_occurrences_1","columns":["id"],"unique":true,"origin":"primary_key"},
@@ -3488,14 +3606,17 @@
       ],
       "foreign_keys": [
         {"columns":["last_run_test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
         {"columns":["release_id"],"parent_table":"releases","parent_columns":["id"],"on_delete":"NO ACTION"},
-        {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["timeslot_id"],"parent_table":"capacity_reservations","parent_columns":["id"],"on_delete":"NO ACTION"}
       ],
       "indexes": [
         {"name":"idx_scenario_schedules_last_run_test_id","columns":["last_run_test_id"],"origin":"index"},
         {"name":"idx_scenario_schedules_project_id","columns":["project_id"],"origin":"index"},
         {"name":"idx_scenario_schedules_release_id","columns":["release_id"],"origin":"index"},
         {"name":"idx_scenario_schedules_scenario_id_created_at","columns":["scenario_id","created_at"],"origin":"index"},
+        {"name":"idx_scenario_schedules_timeslot_id","columns":["timeslot_id"],"origin":"index"},
         {"name":"sqlite_autoindex_scenario_schedules_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
@@ -3739,7 +3860,12 @@
         {"name":"source","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
       "indexes": [
+        {"name":"idx_script_recordings_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_script_recordings_1","columns":["script_id"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -3791,6 +3917,38 @@
       ]
     },
     {
+      "name": "service_account_role_bindings",
+      "primary_key": ["service_account_id","scope_type","scope_id","role"],
+      "columns": [
+        {"name":"role","type":"TEXT","not_null":true},
+        {"name":"scope_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"scope_type","type":"TEXT","not_null":true},
+        {"name":"service_account_id","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["service_account_id"],"parent_table":"service_accounts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_service_account_role_bindings_scope_type_scope_id","columns":["scope_type","scope_id"],"origin":"index"},
+        {"name":"sqlite_autoindex_service_account_role_bindings_1","columns":["service_account_id","scope_type","scope_id","role"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "service_account_scopes",
+      "primary_key": ["service_account_id","ordinal"],
+      "columns": [
+        {"name":"ordinal","type":"INTEGER","not_null":true},
+        {"name":"scope","type":"TEXT","not_null":true},
+        {"name":"service_account_id","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["service_account_id"],"parent_table":"service_accounts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"sqlite_autoindex_service_account_scopes_1","columns":["service_account_id","ordinal"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
       "name": "service_accounts",
       "primary_key": ["id"],
       "columns": [
@@ -3798,19 +3956,14 @@
         {"name":"contact_email","type":"TEXT"},
         {"name":"created_at","type":"DATETIME","not_null":true},
         {"name":"description","type":"TEXT"},
-        {"name":"domain_roles_json","type":"TEXT"},
         {"name":"expires_at","type":"DATETIME"},
-        {"name":"global_roles_json","type":"TEXT"},
         {"name":"id","type":"TEXT"},
         {"name":"key_hash","type":"TEXT","not_null":true},
         {"name":"key_rotated_at","type":"DATETIME"},
         {"name":"last_used_at","type":"DATETIME"},
         {"name":"name","type":"TEXT","not_null":true},
         {"name":"owner_id","type":"TEXT"},
-        {"name":"project_roles_json","type":"TEXT"},
-        {"name":"repository_roles_json","type":"TEXT"},
         {"name":"rotation_interval_days","type":"INTEGER"},
-        {"name":"scopes_json","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "indexes": [
@@ -3940,7 +4093,7 @@
         {"name":"timestamp","type":"DATETIME"}
       ],
       "foreign_keys": [
-        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_test_history_test_time","columns":["test_id","timestamp"],"origin":"index"}
@@ -3988,7 +4141,7 @@
         {"name":"websocket_dropped_messages","type":"INTEGER"}
       ],
       "foreign_keys": [
-        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_test_interval_summaries_test_time","columns":["test_id","timestamp"],"origin":"index"}
@@ -4007,7 +4160,7 @@
         {"name":"updated_by","type":"TEXT"}
       ],
       "foreign_keys": [
-        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_test_notes_test_id","columns":["test_id"],"origin":"index"},
@@ -4030,7 +4183,7 @@
         {"name":"test_id","type":"TEXT","not_null":true}
       ],
       "foreign_keys": [
-        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"sqlite_autoindex_test_telemetry_policy_segments_1","columns":["test_id","sequence"],"unique":true,"origin":"primary_key"},
@@ -4106,7 +4259,8 @@
         {"columns":["folder_id"],"parent_table":"folders","parent_columns":["id"],"on_delete":"NO ACTION"},
         {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"NO ACTION"},
         {"columns":["release_id"],"parent_table":"releases","parent_columns":["id"],"on_delete":"NO ACTION"},
-        {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"NO ACTION"}
+        {"columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["timeslot_id"],"parent_table":"capacity_reservations","parent_columns":["id"],"on_delete":"SET NULL"}
       ],
       "indexes": [
         {"name":"idx_tests_application_id","columns":["application_id"],"origin":"index"},
@@ -4176,6 +4330,9 @@
         {"name":"id","type":"TEXT"},
         {"name":"payload_json","type":"TEXT","not_null":true},
         {"name":"project_id","type":"TEXT"}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
         {"name":"idx_usage_accounting_snapshots_generated_at_created_at","columns":["generated_at","created_at"],"descending":[true,true],"origin":"index"},

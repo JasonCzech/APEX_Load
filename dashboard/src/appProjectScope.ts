@@ -1,4 +1,5 @@
 import { appendTelemetryDiagnostic } from './components/monitoringTelemetryDiagnostics'
+import { ApiError } from './hooks/apiClient'
 import type { DashboardAuthStatus, Domain, Project, TelemetryDiagnosticEntry } from './types'
 
 export function dashboardSnapshotAudience(
@@ -99,6 +100,39 @@ export function appendProjectTelemetryDiagnostic(
     ...previous,
     [projectID]: appendTelemetryDiagnostic(previous[projectID] || [], next),
   }
+}
+
+export async function resolveScenarioDraftOwner(
+  getScenarioDraft: (projectId: string, draftId: string, options?: { signal?: AbortSignal }) => Promise<{ project_id?: string }>,
+  draftId: string,
+  candidateProjectIds: string[],
+  options?: { signal?: AbortSignal },
+): Promise<{ project_id: string }> {
+  const seen = new Set<string>()
+  for (const rawProjectId of candidateProjectIds) {
+    if (options?.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+    const projectId = rawProjectId.trim()
+    if (!projectId || seen.has(projectId)) continue
+    seen.add(projectId)
+    try {
+      const draft = await getScenarioDraft(projectId, draftId, options?.signal ? { signal: options.signal } : undefined)
+      return { project_id: draft.project_id?.trim() || projectId }
+    } catch (error: unknown) {
+      if (options?.signal?.aborted) {
+        throw error
+      }
+      if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+        continue
+      }
+      throw error
+    }
+  }
+  if (seen.size === 0) {
+    throw new Error('no accessible projects are available to locate this scenario draft')
+  }
+  throw new Error('the scenario draft was not found in your accessible projects')
 }
 
 export function telemetryDiagnosticsForProject(

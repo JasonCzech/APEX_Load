@@ -208,6 +208,7 @@ func TestHandleUsageAccountingSnapshotsCapturesAndListsPersistedSnapshots(t *tes
 		t.Fatalf("NewSQLiteStore returned error: %v", err)
 	}
 	defer store.Close()
+	saveReservationProjects(t, store, "project-a")
 	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
 	server.runner.mu.Lock()
 	server.runner.tests["test-a"] = &ManagedTest{

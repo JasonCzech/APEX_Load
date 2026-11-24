@@ -45,3 +45,28 @@ func classifyProjectIDConstraint(err error) error {
 	}
 	return err
 }
+
+// ErrReferenceConflict reports a write refused by a foreign key: it names a
+// row that does not exist, or deletes one that a NO ACTION reference still
+// names (data-model remediation WP4.5). The API answers it as a conflict
+// rather than an internal error.
+var ErrReferenceConflict = errors.New("the change names a record that does not exist, or removes one that another record still uses")
+
+type referenceConstraintError struct{ cause error }
+
+func (e *referenceConstraintError) Error() string {
+	return ErrReferenceConflict.Error() + ": " + e.cause.Error()
+}
+
+func (e *referenceConstraintError) Unwrap() []error { return []error{ErrReferenceConflict, e.cause} }
+
+// classifyReferenceConstraint wraps a foreign-key violation (SQLite 787,
+// PostgreSQL 23503) so callers can match ErrReferenceConflict; the driver
+// error stays reachable, so isForeignKeyConstraintErr still matches. Any
+// other error is returned unchanged.
+func classifyReferenceConstraint(err error) error {
+	if err == nil || errors.Is(err, ErrReferenceConflict) || !isForeignKeyConstraintErr(err) {
+		return err
+	}
+	return &referenceConstraintError{cause: err}
+}

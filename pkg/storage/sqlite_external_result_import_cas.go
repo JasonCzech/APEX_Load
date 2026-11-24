@@ -46,7 +46,7 @@ func (s *SQLiteStore) CreateExternalResultImportIfAbsent(result *ExternalResultI
 	created, err := tx.Exec(`INSERT INTO external_result_imports (id, provider, name, project_id, application_id, release_id, scenario_id, source, summary_json, raw_json, archive_record_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING`,
-		result.ID, result.Provider, result.Name, result.ProjectID, nullableString(result.ApplicationID), result.ReleaseID, result.ScenarioID,
+		result.ID, result.Provider, result.Name, result.ProjectID, nullableString(result.ApplicationID), nullableString(result.ReleaseID), nullableString(result.ScenarioID),
 		result.Source, summaryJSON, rawJSON, archiveRecordJSON, result.CreatedAt)
 	if err != nil {
 		return false, err

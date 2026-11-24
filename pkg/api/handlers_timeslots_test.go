@@ -23,6 +23,7 @@ func newTimeslotServer(t *testing.T) (*Server, storage.Store) {
 	if err := store.SaveProject(&storage.Project{ID: "proj-a", Name: "Project A", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatalf("SaveProject(proj-a): %v", err)
 	}
+	saveReservationProjects(t, store, "proj-ts", "proj-other", "proj-ha-binding", "project-a", "checkout")
 	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
 	// Registered after Store.Close so LIFO cleanup drains the server first.
 	t.Cleanup(func() {
@@ -145,7 +146,7 @@ func TestLaunchTimeslotRevalidation(t *testing.T) {
 	testID := "test-1"
 	sched := start.Add(30 * time.Minute)
 	mkReservation := func(id, state string, boundTo *string) {
-		if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+		if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 			ID: id, ProjectID: "p", StartAt: start, EndAt: end,
 			ApprovalState: state, BoundTestID: boundTo,
 			RequestedCapacity: &storage.CapacityReservationRequest{VUsers: &vus},
@@ -199,10 +200,10 @@ func TestPruneTimeslotRetention(t *testing.T) {
 	saveReservationProjects(t, store, "p")
 	t.Setenv("APEXLOAD_TIMESLOT_RETENTION_DAYS", "7")
 	now := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{ID: "old", ProjectID: "p", StartAt: now.Add(-30 * 24 * time.Hour), EndAt: now.Add(-29 * 24 * time.Hour), ApprovalState: "approved", UpdatedAt: now.Add(-29 * 24 * time.Hour)}); err != nil {
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{ID: "old", ProjectID: "p", StartAt: now.Add(-30 * 24 * time.Hour), EndAt: now.Add(-29 * 24 * time.Hour), ApprovalState: "approved", UpdatedAt: now.Add(-29 * 24 * time.Hour)}); err != nil {
 		t.Fatalf("save old: %v", err)
 	}
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{ID: "future", ProjectID: "p", StartAt: now.Add(24 * time.Hour), EndAt: now.Add(25 * time.Hour), ApprovalState: "approved", UpdatedAt: now}); err != nil {
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{ID: "future", ProjectID: "p", StartAt: now.Add(24 * time.Hour), EndAt: now.Add(25 * time.Hour), ApprovalState: "approved", UpdatedAt: now}); err != nil {
 		t.Fatalf("save future: %v", err)
 	}
 	server.pruneTimeslotRetention(now)
@@ -632,7 +633,7 @@ func TestCapacityReservationEnlargingApprovedRequiresReapproval(t *testing.T) {
 
 	// Seed an approved + bound reservation reserving 2 generators for 1h.
 	boundTest := "bound-test"
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID: "ts-grow", ProjectID: "proj-a",
 		StartAt: start, EndAt: start.Add(time.Hour),
 		ApprovalState:     "approved",
@@ -663,7 +664,7 @@ func TestCapacityReservationEnlargingApprovedRequiresReapproval(t *testing.T) {
 	}
 
 	// A cosmetic edit (timezone only, same window+capacity) must preserve approval.
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID: "ts-keep", ProjectID: "proj-a",
 		StartAt: start, EndAt: start.Add(time.Hour),
 		ApprovalState:     "approved",
@@ -693,7 +694,7 @@ func TestCapacityReservationInvalidationRejectsActiveBoundTest(t *testing.T) {
 	start := time.Date(2026, 8, 1, 9, 0, 0, 0, time.UTC)
 	testID := "active-bound-test"
 	status := "INITIALIZING"
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID: "ts-active", ProjectID: "proj-a",
 		StartAt: start, EndAt: start.Add(time.Hour),
 		ApprovalState: "approved", BoundTestID: &testID, BoundTestStatus: &status,
@@ -734,7 +735,7 @@ func TestCapacityReservationInvalidationRejectsActiveBoundTest(t *testing.T) {
 func TestCapacityReservationUpdateDoesNotResurrectConcurrentReject(t *testing.T) {
 	server, store := newTimeslotServer(t)
 	start := time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID:            "ts-race",
 		ProjectID:     "proj-a",
 		StartAt:       start,
@@ -765,7 +766,7 @@ func TestTerminalStatusReleasesCapacityReservationBinding(t *testing.T) {
 	start := time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
 	testID := "test-terminal"
 	status := "RUNNING"
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID:              "ts-terminal",
 		ProjectID:       "proj-a",
 		StartAt:         start,
@@ -812,7 +813,7 @@ func TestReservationBoundStatusRefreshedOnRead(t *testing.T) {
 		t.Fatalf("save test: %v", err)
 	}
 	queued := "QUEUED"
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID: "ts-r", ProjectID: "proj-a",
 		StartAt: now.Add(-time.Hour), EndAt: now.Add(time.Hour),
 		ApprovalState:     "approved",
@@ -854,7 +855,7 @@ func TestReservationBoundStatusRefreshedOnRead(t *testing.T) {
 func TestStandaloneBindEnforcesWindowAndCapacity(t *testing.T) {
 	server, store := newTimeslotServer(t)
 	now := time.Now()
-	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+	if err := saveBoundReservationFixture(store, &storage.CapacityReservation{
 		ID: "ts-bind", ProjectID: "proj-a",
 		StartAt: now.Add(-time.Hour), EndAt: now.Add(time.Hour),
 		ApprovalState:     "approved",

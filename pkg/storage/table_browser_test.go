@@ -120,7 +120,12 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 	if ref := column("project_secrets", "project_id").References; ref == nil || ref.Table != "projects" || !ref.Declared || ref.Column != "id" {
 		t.Errorf("project_secrets.project_id reference = %+v", ref)
 	}
-	if ref := column("tests", "timeslot_id").References; ref == nil || ref.Table != "capacity_reservations" || ref.Declared {
+	// A logical reference (schemacatalog.LogicalRefs) is shown undeclared;
+	// tests.timeslot_id has a foreign key since WP4.5.
+	if ref := column("capacity_reservations", "scenario_id").References; ref == nil || ref.Table != "scenarios" || ref.Declared {
+		t.Errorf("capacity_reservations.scenario_id reference = %+v", ref)
+	}
+	if ref := column("tests", "timeslot_id").References; ref == nil || ref.Table != "capacity_reservations" || !ref.Declared {
 		t.Errorf("tests.timeslot_id reference = %+v", ref)
 	}
 	if !column("schema_migrations", "version").Filterable || column("project_secrets", "provider").Filterable {

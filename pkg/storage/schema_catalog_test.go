@@ -82,13 +82,18 @@ func assertSchemaCatalogFacts(t *testing.T, catalog *SchemaCatalog) {
 		t.Errorf("dynatrace_connections UNIQUE(project_id, name) not read: %+v", catalog.Table("dynatrace_connections").Indexes)
 	}
 
-	// A table without a primary key, and a foreign key with no delete action.
+	// A table without a primary key, whose run key cascades (WP4.6), and a
+	// foreign key with no delete action.
 	history := catalog.Table("test_history")
 	if history == nil || len(history.PrimaryKey) != 0 {
 		t.Fatalf("test_history = %+v, want no primary key", history)
 	}
-	if len(history.ForeignKeys) != 1 || history.ForeignKeys[0].OnDelete != "NO ACTION" || history.ForeignKeys[0].ParentTable != "tests" {
+	if len(history.ForeignKeys) != 1 || history.ForeignKeys[0].OnDelete != "CASCADE" || history.ForeignKeys[0].ParentTable != "tests" {
 		t.Errorf("test_history foreign keys = %+v", history.ForeignKeys)
+	}
+	if policies := catalog.Table("domain_feature_policies"); policies == nil || len(policies.ForeignKeys) != 1 ||
+		policies.ForeignKeys[0].OnDelete != "NO ACTION" || policies.ForeignKeys[0].ParentTable != "domains" {
+		t.Errorf("domain_feature_policies foreign keys = %+v", policies)
 	}
 	if c := history.Column("test_id"); c == nil || !c.Nullable {
 		t.Errorf("test_history.test_id = %+v, want nullable", c)

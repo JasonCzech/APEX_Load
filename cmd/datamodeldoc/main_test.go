@@ -35,7 +35,7 @@ func TestReferencesWithoutAConstraintAreDashedAndOptional(t *testing.T) {
 	doc := render(loadTestSchema(t))
 	for _, line := range []string{
 		// Overview edges take their style from the schema, not from the spine list.
-		`capacity_reservations |o..o{ tests : "timeslot_id"`,
+		`scenario_schedule_approvals |o..o{ scenario_schedules : "pending_approval_id"`,
 		`execution_targets |o..o{ fleet_pools : "execution_target_id"`,
 		// NOT NULL DEFAULT '' still means "none" for a column with no constraint.
 		`cluster_connections |o..o{ fleet_pools : "cluster_id"`,

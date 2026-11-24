@@ -108,4 +108,49 @@ describe('NewTestReadiness browser evidence', () => {
     expect(apiMock.getScript).toHaveBeenCalledTimes(2)
     expect(container.textContent).toContain('Page timings and Web Vitals are captured for every browser group.')
   })
+
+  it('uses pre-supplied scripts prop without refetching via getScript', async () => {
+    const { ScenarioScriptDetailsProvider } = await import('./useScenarioScriptDetails')
+    apiMock.getScript.mockClear()
+
+    await act(async () => {
+      root.render(
+        <ScenarioScriptDetailsProvider>
+          <NewTestReadiness
+            projectId="p"
+            scripts={[{
+              id: 'shop',
+              name: 'Shop',
+              protocol: 'browser',
+              version: '1.0.0',
+              created_at: '',
+              script: {
+                name: 'Shop',
+                version: '1.0.0',
+                protocol: 'browser',
+                config: { base_url: '', browser: { capture_document_metrics: true } },
+                actions: [],
+              },
+            }]}
+            scenario={{ id: 's', updated_at: '', data_pools: [], scripts: [{ order: 0, name: 'Shop', script_id: 'shop', script_version: '1', vusers: 1 }] }}
+          />
+        </ScenarioScriptDetailsProvider>,
+      )
+    })
+
+    expect(apiMock.getScript).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Page timings and Web Vitals are captured for every browser group.')
+
+    apiMock.getScript.mockResolvedValueOnce({
+      script: { name: 'Shop', version: '2.0.0', protocol: 'browser', config: { browser: { capture_document_metrics: false } }, actions: [] },
+    })
+    const refreshBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('Refresh review'))!
+    expect(refreshBtn).toBeTruthy()
+    await act(async () => {
+      refreshBtn.click()
+    })
+    expect(apiMock.getScript).toHaveBeenCalledTimes(1)
+    expect(apiMock.getScript).toHaveBeenCalledWith('shop')
+    expect(container.textContent).toContain('captures no page timings')
+  })
 })

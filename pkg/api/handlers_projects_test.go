@@ -412,17 +412,25 @@ func TestDeleteProjectRetainsAndAttributesAuditHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAuditEvents returned error: %v", err)
 	}
-	if len(history) != 2 {
-		t.Fatalf("project audit history = %+v, want retained update plus delete", history)
+	// The retained update, the delete, and the record of the Key Vault
+	// value left in the provider (WP4.7, decision D3).
+	if len(history) != 3 {
+		t.Fatalf("project audit history = %+v, want retained update, delete and retained external secrets", history)
 	}
-	var deleteEvent *storage.AuditEvent
+	var deleteEvent, retainedEvent *storage.AuditEvent
 	for _, event := range history {
-		if event.Action == "project.delete" {
+		switch event.Action {
+		case "project.delete":
 			deleteEvent = event
+		case "project.external_secrets_retained":
+			retainedEvent = event
 		}
 	}
 	if deleteEvent == nil {
 		t.Fatalf("project.delete event missing from %+v", history)
+	}
+	if retainedEvent == nil || retainedEvent.ProjectID != projectID || retainedEvent.DomainID != domainID {
+		t.Fatalf("project.external_secrets_retained event = %+v", retainedEvent)
 	}
 	if deleteEvent.ProjectID != projectID || deleteEvent.DomainID != domainID {
 		t.Fatalf("project.delete scope = project %q domain %q, want %q/%q", deleteEvent.ProjectID, deleteEvent.DomainID, projectID, domainID)

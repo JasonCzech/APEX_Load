@@ -1892,9 +1892,6 @@ func deleteTestGraphTx(tx *storeTx, id, projectID string) error {
 		return err
 	}
 
-	if _, err := tx.Exec(`DELETE FROM test_history WHERE test_id = ?`, id); err != nil {
-		return err
-	}
 	// Keep the independently owned instance and an attachment cleanup tombstone.
 	// One hour is the maximum project retry window, so deletion cannot shorten it.
 	if _, err := tx.Exec(`UPDATE project_live_table_attachments SET state='detached',detached_at=?,retire_after=? WHERE test_id=? AND state='active'`, time.Now().UTC(), time.Now().UTC().Add(time.Hour), id); err != nil {
@@ -1922,18 +1919,6 @@ func deleteTestGraphTx(tx *storeTx, id, projectID string) error {
 	// Scoped by project so the subject index (project_id, kind, subject_id)
 	// serves it from its leading column, never a scan of every job.
 	if _, err := tx.Exec(`DELETE FROM feature_evaluation_jobs WHERE project_id = ? AND subject_id IN (?, ?)`, normalizeProjectID(projectID), id, id+EvaluationSubjectRequestedSuffix); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM test_notes WHERE test_id = ?`, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM test_telemetry_policy_segments WHERE test_id = ?`, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM test_interval_summaries WHERE test_id = ?`, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM grafana_dashboard_snapshots WHERE test_id = ?`, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM github_check_links WHERE test_id = ?`, id); err != nil {
@@ -1968,6 +1953,9 @@ func deleteTestGraphTx(tx *storeTx, id, projectID string) error {
 	if _, err := tx.Exec(`DELETE FROM archive_refresh_jobs WHERE test_id = ?`, id); err != nil {
 		return err
 	}
+	// Pure children of the run (test_history, test_notes,
+	// test_interval_summaries, test_telemetry_policy_segments,
+	// grafana_dashboard_snapshots) go with it by their cascading keys.
 	if _, err := tx.Exec(`DELETE FROM tests WHERE id = ?`, id); err != nil {
 		return err
 	}

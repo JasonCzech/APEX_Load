@@ -13,8 +13,8 @@ import "testing"
 // built from the earlier draft must be recreated. After the seal, a schema
 // change is a migration (WP3.2), never an edit of the baseline.
 const (
-	pinnedSQLiteBaselineFingerprint   = "b1a57f73d018e9b3e73ce0835b6d1dc29f213809f33c9eac3e0d6e337a5d6029"
-	pinnedPostgresBaselineFingerprint = "2316d8777e4e72a7a462711fc6be8bcb7bd8c39330146c7b11e17fc31b274aae"
+	pinnedSQLiteBaselineFingerprint   = "699a20128e6a9e4cf393411a46f187de0328770b40e68641f91700020498729c"
+	pinnedPostgresBaselineFingerprint = "f5e30aaa7859f4e6e128084d9a12e6f5d683d3f00da2f039193a293739587551"
 )
 
 func TestBaselineFingerprintsArePinned(t *testing.T) {

@@ -75,7 +75,7 @@ func (s *SQLiteStore) SaveExecutionPlanSchedule(schedule *ExecutionPlanSchedule)
 		actor_type=excluded.actor_type, actor_subject=excluded.actor_subject, actor_display_name=excluded.actor_display_name,
 		updated_at=excluded.updated_at
 		WHERE execution_plan_schedules.plan_id=excluded.plan_id AND execution_plan_schedules.project_id=excluded.project_id`,
-		schedule.ID, schedule.PlanID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, schedule.ReleaseID, schedule.RunNameTemplate,
+		schedule.ID, schedule.PlanID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), schedule.RunNameTemplate,
 		schedule.Enabled, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, schedule.LastRunRunID,
 		schedule.LastRunAt, schedule.NextRunAt, schedule.DisabledFrom, schedule.DisabledUntil, schedule.LastError,
 		schedule.ActorType, schedule.ActorSubject, schedule.ActorDisplayName, schedule.CreatedAt, schedule.UpdatedAt)
@@ -100,7 +100,9 @@ func (s *SQLiteStore) SaveExecutionPlanSchedule(schedule *ExecutionPlanSchedule)
 // an existing row. Operator create paths use this instead of the legacy UPSERT
 // so a concurrent writer cannot be silently overwritten.
 func (s *SQLiteStore) CreateExecutionPlanScheduleIfAbsent(schedule *ExecutionPlanSchedule) (bool, error) {
-	return createExecutionPlanScheduleIfAbsentWithExecutor(s.db, schedule)
+	return inPostgresWriteTxResult(s.db, func(e testSaveExecutor) (bool, error) {
+		return createExecutionPlanScheduleIfAbsentWithExecutor(e, schedule)
+	})
 }
 
 func createExecutionPlanScheduleIfAbsentWithExecutor(executor testSaveExecutor, schedule *ExecutionPlanSchedule) (bool, error) {
@@ -121,7 +123,7 @@ func createExecutionPlanScheduleIfAbsentWithExecutor(executor testSaveExecutor, 
 	result, err := executor.Exec(`INSERT INTO execution_plan_schedules (id, plan_id, project_id, revision, name, cron_expr, timezone, release_id, run_name_template, enabled, missed_run_policy, conflict_summary, next_required_action, last_run_run_id, last_run_at, next_run_at, disabled_from, disabled_until, last_error, actor_type, actor_subject, actor_display_name, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING`,
-		schedule.ID, schedule.PlanID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, schedule.ReleaseID, schedule.RunNameTemplate,
+		schedule.ID, schedule.PlanID, schedule.ProjectID, schedule.Revision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), schedule.RunNameTemplate,
 		schedule.Enabled, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, schedule.LastRunRunID,
 		schedule.LastRunAt, schedule.NextRunAt, schedule.DisabledFrom, schedule.DisabledUntil, schedule.LastError,
 		schedule.ActorType, schedule.ActorSubject, schedule.ActorDisplayName, schedule.CreatedAt, schedule.UpdatedAt)
@@ -155,7 +157,9 @@ func (s *SQLiteStore) CreateExecutionPlanScheduleIfAbsentAndLeaseTermHeld(schedu
 // its durable revision still matches the caller's snapshot. It never inserts,
 // which also prevents a stale scheduler from resurrecting a deleted row.
 func (s *SQLiteStore) UpdateExecutionPlanScheduleIfRevision(schedule *ExecutionPlanSchedule, expectedRevision int) (bool, error) {
-	return updateExecutionPlanScheduleIfRevisionWithExecutor(s.db, schedule, expectedRevision)
+	return inPostgresWriteTxResult(s.db, func(e testSaveExecutor) (bool, error) {
+		return updateExecutionPlanScheduleIfRevisionWithExecutor(e, schedule, expectedRevision)
+	})
 }
 
 func updateExecutionPlanScheduleIfRevisionWithExecutor(executor testSaveExecutor, schedule *ExecutionPlanSchedule, expectedRevision int) (bool, error) {
@@ -179,7 +183,7 @@ func updateExecutionPlanScheduleIfRevisionWithExecutor(executor testSaveExecutor
 	}
 	nextRevision := expectedRevision + 1
 	result, err := executor.Exec(`UPDATE execution_plan_schedules SET revision=?, name=?, cron_expr=?, timezone=?, release_id=?, run_name_template=?, enabled=?, missed_run_policy=?, conflict_summary=?, next_required_action=?, last_run_run_id=?, last_run_at=?, next_run_at=?, disabled_from=?, disabled_until=?, last_error=?, actor_type=?, actor_subject=?, actor_display_name=?, updated_at=? WHERE id=? AND plan_id=? AND project_id=? AND COALESCE(revision, 1)=?`,
-		nextRevision, schedule.Name, schedule.CronExpr, schedule.Timezone, schedule.ReleaseID, schedule.RunNameTemplate,
+		nextRevision, schedule.Name, schedule.CronExpr, schedule.Timezone, nullableString(schedule.ReleaseID), schedule.RunNameTemplate,
 		schedule.Enabled, schedule.MissedRunPolicy, schedule.ConflictSummary, schedule.NextRequiredAction, schedule.LastRunRunID,
 		schedule.LastRunAt, schedule.NextRunAt, schedule.DisabledFrom, schedule.DisabledUntil, schedule.LastError,
 		schedule.ActorType, schedule.ActorSubject, schedule.ActorDisplayName, schedule.UpdatedAt,
@@ -343,6 +347,9 @@ func bindExecutionPlanScheduleParent(executor testSaveExecutor, schedule *Execut
 		return err
 	}
 	schedule.ProjectID = normalizeProjectID(projectID)
+	if err := keyShareOwningProjectFirst(executor, schedule.ProjectID); err != nil {
+		return err
+	}
 	var existingPlanID string
 	if err := executor.QueryRow(`SELECT plan_id FROM execution_plan_schedules WHERE id = ?`, schedule.ID).Scan(&existingPlanID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -633,7 +640,9 @@ func normalizeExecutionPlanScheduleOccurrenceActor(occurrence *ExecutionPlanSche
 }
 
 func (s *SQLiteStore) CreateExecutionPlanScheduleOccurrenceIfAbsent(occurrence *ExecutionPlanScheduleOccurrence) (bool, error) {
-	return createExecutionPlanScheduleOccurrenceIfAbsentWithExecutor(s.db, occurrence)
+	return inPostgresWriteTxResult(s.db, func(e testSaveExecutor) (bool, error) {
+		return createExecutionPlanScheduleOccurrenceIfAbsentWithExecutor(e, occurrence)
+	})
 }
 
 func createExecutionPlanScheduleOccurrenceIfAbsentWithExecutor(executor testSaveExecutor, occurrence *ExecutionPlanScheduleOccurrence) (bool, error) {
@@ -655,7 +664,7 @@ func createExecutionPlanScheduleOccurrenceIfAbsentWithExecutor(executor testSave
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(schedule_id, planned_at) DO NOTHING`,
 		occurrence.ID, occurrence.ScheduleID, occurrence.PlanID, occurrence.ProjectID, occurrence.ScheduleRevision, 1, occurrence.TransitionToken,
-		occurrence.PlannedAt, occurrence.MaterializedAt, occurrence.Status, occurrence.ReasonCode, occurrence.RunID, occurrence.ApprovalID, occurrence.ConflictSummary,
+		occurrence.PlannedAt, occurrence.MaterializedAt, occurrence.Status, occurrence.ReasonCode, occurrence.RunID, nullableString(occurrence.ApprovalID), occurrence.ConflictSummary,
 		occurrence.ActorType, occurrence.ActorSubject, occurrence.ActorDisplayName, occurrence.CreatedAt, occurrence.UpdatedAt)
 	if err != nil {
 		occurrence.Revision = originalRevision
@@ -676,7 +685,9 @@ func createExecutionPlanScheduleOccurrenceIfAbsentWithExecutor(executor testSave
 // path. It atomically verifies that the parent schedule still names this exact
 // due occurrence before inserting the duplicate-prevention anchor.
 func (s *SQLiteStore) ClaimExecutionPlanScheduleOccurrenceIfCurrent(occurrence *ExecutionPlanScheduleOccurrence) (bool, error) {
-	return claimExecutionPlanScheduleOccurrenceIfCurrentWithExecutor(s.db, occurrence)
+	return inPostgresWriteTxResult(s.db, func(e testSaveExecutor) (bool, error) {
+		return claimExecutionPlanScheduleOccurrenceIfCurrentWithExecutor(e, occurrence)
+	})
 }
 
 func claimExecutionPlanScheduleOccurrenceIfCurrentWithExecutor(executor testSaveExecutor, occurrence *ExecutionPlanScheduleOccurrence) (bool, error) {
@@ -703,7 +714,7 @@ func claimExecutionPlanScheduleOccurrenceIfCurrentWithExecutor(executor testSave
 			AND next_run_at = ?
 		ON CONFLICT(schedule_id, planned_at) DO NOTHING`,
 		occurrence.ID, occurrence.ScheduleID, occurrence.PlanID, occurrence.ProjectID, occurrence.ScheduleRevision, 1, occurrence.TransitionToken,
-		occurrence.PlannedAt, occurrence.MaterializedAt, occurrence.Status, occurrence.ReasonCode, occurrence.RunID, occurrence.ApprovalID, occurrence.ConflictSummary,
+		occurrence.PlannedAt, occurrence.MaterializedAt, occurrence.Status, occurrence.ReasonCode, occurrence.RunID, nullableString(occurrence.ApprovalID), occurrence.ConflictSummary,
 		occurrence.ActorType, occurrence.ActorSubject, occurrence.ActorDisplayName, occurrence.CreatedAt, occurrence.UpdatedAt,
 		occurrence.ScheduleID, occurrence.ScheduleRevision, true, occurrence.PlannedAt)
 	if err != nil {
@@ -756,7 +767,9 @@ func (s *SQLiteStore) ClaimExecutionPlanScheduleOccurrenceIfCurrentAndLeaseTermH
 }
 
 func (s *SQLiteStore) CompareAndSwapExecutionPlanScheduleOccurrence(occurrence *ExecutionPlanScheduleOccurrence, expectedRevision int64) (bool, error) {
-	return compareAndSwapExecutionPlanScheduleOccurrenceWithExecutor(s.db, occurrence, expectedRevision)
+	return inPostgresWriteTxResult(s.db, func(e testSaveExecutor) (bool, error) {
+		return compareAndSwapExecutionPlanScheduleOccurrenceWithExecutor(e, occurrence, expectedRevision)
+	})
 }
 
 func compareAndSwapExecutionPlanScheduleOccurrenceWithExecutor(executor testSaveExecutor, occurrence *ExecutionPlanScheduleOccurrence, expectedRevision int64) (bool, error) {
@@ -782,7 +795,7 @@ func compareAndSwapExecutionPlanScheduleOccurrenceWithExecutor(executor testSave
 		WHERE id=? AND schedule_id=? AND planned_at=? AND COALESCE(revision, 1)=?
 			AND COALESCE(actor_type, 'legacy')=? AND COALESCE(actor_subject, 'controller:execution-plan-schedule-occurrence-legacy')=?
 			AND COALESCE(actor_display_name, '')=?`,
-		occurrence.MaterializedAt, occurrence.Status, occurrence.ReasonCode, occurrence.RunID, occurrence.ApprovalID, occurrence.ConflictSummary,
+		occurrence.MaterializedAt, occurrence.Status, occurrence.ReasonCode, occurrence.RunID, nullableString(occurrence.ApprovalID), occurrence.ConflictSummary,
 		occurrence.TransitionToken, occurrence.UpdatedAt, occurrence.ID, occurrence.ScheduleID, occurrence.PlannedAt, expectedRevision,
 		occurrence.ActorType, occurrence.ActorSubject, occurrence.ActorDisplayName)
 	if err != nil {
@@ -927,6 +940,9 @@ func bindExecutionPlanScheduleOccurrenceParent(executor testSaveExecutor, occurr
 	}
 	occurrence.PlanID = planID
 	occurrence.ProjectID = normalizeProjectID(projectID)
+	if err := keyShareOwningProjectFirst(executor, occurrence.ProjectID); err != nil {
+		return err
+	}
 	if occurrence.ScheduleRevision < 1 {
 		occurrence.ScheduleRevision = scheduleRevision
 	}
