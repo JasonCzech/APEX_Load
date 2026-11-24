@@ -72,7 +72,7 @@ func (s *SQLiteStore) ListProjectSharedAssetScripts(projectID string, references
 	}
 	rows, err := s.db.Query(`SELECT id, COALESCE(name, ''), `+actionColumns+`,
 		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND `+archiveIncarnationMatch(s.db.dialect, "a.incarnation", "scripts.created_at")+`)
-		FROM scripts WHERE COALESCE(NULLIF(project_id, ''), ?) = ? ORDER BY name, id`, DefaultProjectID, project)
+		FROM scripts WHERE project_id = ? ORDER BY name, id`, project)
 	if err != nil {
 		return nil, err
 	}

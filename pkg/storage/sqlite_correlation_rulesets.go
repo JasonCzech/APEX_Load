@@ -161,7 +161,7 @@ func (s *SQLiteStore) SaveCorrelationRuleset(ruleset *CorrelationRuleset) error 
 	}
 	var currentProjectID string
 	var currentUpdatedAt time.Time
-	err = tx.QueryRow(`SELECT COALESCE(project_id, ''), updated_at FROM correlation_rulesets WHERE id = ?`, ruleset.ID).Scan(&currentProjectID, &currentUpdatedAt)
+	err = tx.QueryRow(`SELECT project_id, updated_at FROM correlation_rulesets WHERE id = ?`, ruleset.ID).Scan(&currentProjectID, &currentUpdatedAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -181,10 +181,10 @@ func (s *SQLiteStore) SaveCorrelationRuleset(ruleset *CorrelationRuleset) error 
 			rules_projection_version=excluded.rules_projection_version,
 			rules_projected_at=excluded.rules_projected_at,
 			updated_at=excluded.updated_at
-		WHERE COALESCE(NULLIF(correlation_rulesets.project_id, ''), ?) = excluded.project_id`,
+		WHERE correlation_rulesets.project_id = excluded.project_id`,
 		ruleset.ID, ruleset.ProjectID, ruleset.Name, ruleset.Description, ruleset.Source,
 		string(rulesJSON), correlationRulesetProjectionVersion, ruleset.UpdatedAt,
-		ruleset.CreatedAt, ruleset.UpdatedAt, DefaultProjectID)
+		ruleset.CreatedAt, ruleset.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -226,7 +226,7 @@ func (s *SQLiteStore) UpdateCorrelationRulesetIfUnchanged(ruleset *CorrelationRu
 	var currentProjectID string
 	var currentUpdatedAt time.Time
 	var currentUpdatedRaw string
-	currentQuery := `SELECT COALESCE(project_id, ''), updated_at, CAST(updated_at AS TEXT) FROM correlation_rulesets WHERE id = ?`
+	currentQuery := `SELECT project_id, updated_at, CAST(updated_at AS TEXT) FROM correlation_rulesets WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		currentQuery += ` FOR UPDATE`
 	}
@@ -247,11 +247,11 @@ func (s *SQLiteStore) UpdateCorrelationRulesetIfUnchanged(ruleset *CorrelationRu
 			rules_projected_at = ?,
 			updated_at = ?
 		WHERE id = ?
-			AND COALESCE(NULLIF(project_id, ''), ?) = ?
+			AND project_id = ?
 			AND CAST(updated_at AS TEXT) = ?`,
 		ruleset.Name, ruleset.Description, ruleset.Source, string(rulesJSON),
 		correlationRulesetProjectionVersion, ruleset.UpdatedAt, ruleset.UpdatedAt,
-		ruleset.ID, DefaultProjectID, ruleset.ProjectID, currentUpdatedRaw)
+		ruleset.ID, ruleset.ProjectID, currentUpdatedRaw)
 	if err != nil {
 		return false, err
 	}
@@ -264,7 +264,7 @@ func (s *SQLiteStore) UpdateCorrelationRulesetIfUnchanged(ruleset *CorrelationRu
 
 func correlationRulesetSelect(dialect storeDialect) string {
 	byteLengthSQL := correlationRulesetJSONByteLengthSQL(dialect, "rules_json")
-	return fmt.Sprintf(`SELECT id, COALESCE(project_id, ''), name, COALESCE(description, ''),
+	return fmt.Sprintf(`SELECT id, project_id, name, COALESCE(description, ''),
 		COALESCE(source, ''),
 		CASE WHEN %s > %d THEN '' ELSE COALESCE(rules_json, '') END,
 		CASE WHEN %s > %d THEN 1 ELSE 0 END,
@@ -356,7 +356,7 @@ func (s *SQLiteStore) DeleteCorrelationRuleset(id string) error {
 	}
 	var projectID string
 	var updatedAt time.Time
-	err := s.db.QueryRow(`SELECT COALESCE(project_id, ''), updated_at
+	err := s.db.QueryRow(`SELECT project_id, updated_at
 		FROM correlation_rulesets WHERE id = ?`, id).Scan(&projectID, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -392,7 +392,7 @@ func (s *SQLiteStore) DeleteCorrelationRulesetIfUnchanged(id, expectedProjectID 
 		return false, err
 	}
 	defer tx.Rollback()
-	query := `SELECT COALESCE(project_id, ''), updated_at, CAST(updated_at AS TEXT)
+	query := `SELECT project_id, updated_at, CAST(updated_at AS TEXT)
 		FROM correlation_rulesets WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
@@ -411,9 +411,9 @@ func (s *SQLiteStore) DeleteCorrelationRulesetIfUnchanged(id, expectedProjectID 
 	}
 	result, err := tx.Exec(`DELETE FROM correlation_rulesets
 		WHERE id = ?
-			AND COALESCE(NULLIF(project_id, ''), ?) = ?
+			AND project_id = ?
 			AND CAST(updated_at AS TEXT) = ?`,
-		id, DefaultProjectID, expectedProjectID, updatedAtRaw)
+		id, expectedProjectID, updatedAtRaw)
 	if err != nil {
 		return false, err
 	}

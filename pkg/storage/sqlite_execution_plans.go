@@ -36,9 +36,9 @@ func saveExecutionPlanLocked(executor testSaveExecutor, plan *ExecutionPlan) err
 			entries_json=excluded.entries_json, run_mode=excluded.run_mode, timeslot_id=excluded.timeslot_id,
 			application_id=excluded.application_id, release_id=excluded.release_id, overlap_policy=excluded.overlap_policy,
 			status=excluded.status, updated_at=excluded.updated_at, revision=execution_plans.revision+1
-			WHERE COALESCE(NULLIF(execution_plans.project_id, ''), ?) = excluded.project_id`,
+			WHERE execution_plans.project_id = excluded.project_id`,
 		plan.ID, plan.ProjectID, plan.Revision, plan.Name, plan.Description, string(entriesJSON), plan.RunMode,
-		plan.TimeslotID, plan.ApplicationID, plan.ReleaseID, plan.OverlapPolicy, plan.Status, plan.CreatedAt, plan.UpdatedAt, DefaultProjectID)
+		plan.TimeslotID, plan.ApplicationID, plan.ReleaseID, plan.OverlapPolicy, plan.Status, plan.CreatedAt, plan.UpdatedAt)
 	if err != nil {
 		plan.Revision = originalRevision
 		return err
@@ -134,9 +134,9 @@ func compareAndSwapExecutionPlanLocked(executor testSaveExecutor, plan *Executio
 	result, err := executor.Exec(`UPDATE execution_plans SET
 			name = ?, description = ?, entries_json = ?, run_mode = ?,
 			timeslot_id = ?, application_id = ?, release_id = ?, overlap_policy = ?, status = ?, updated_at = ?, revision = revision + 1
-			WHERE id = ? AND revision = ? AND COALESCE(NULLIF(project_id, ''), ?) = ?`,
+			WHERE id = ? AND revision = ? AND project_id = ?`,
 		plan.Name, plan.Description, string(entriesJSON), plan.RunMode,
-		plan.TimeslotID, plan.ApplicationID, plan.ReleaseID, plan.OverlapPolicy, plan.Status, plan.UpdatedAt, plan.ID, expectedRevision, DefaultProjectID, plan.ProjectID)
+		plan.TimeslotID, plan.ApplicationID, plan.ReleaseID, plan.OverlapPolicy, plan.Status, plan.UpdatedAt, plan.ID, expectedRevision, plan.ProjectID)
 	if err != nil {
 		return false, err
 	}
@@ -195,7 +195,7 @@ func (s *SQLiteStore) CompareAndSwapExecutionPlanIfLeaseTermHeld(plan *Execution
 	return changed, err
 }
 
-const executionPlanSelect = `SELECT id, COALESCE(project_id, ''), COALESCE(revision, 1), name, COALESCE(description, ''),
+const executionPlanSelect = `SELECT id, project_id, COALESCE(revision, 1), name, COALESCE(description, ''),
 	COALESCE(entries_json, ''), COALESCE(run_mode, 'parallel'), timeslot_id, COALESCE(application_id, ''),
 	COALESCE(release_id, ''), COALESCE(overlap_policy, ''), COALESCE(status, 'draft'),
 	created_at, updated_at FROM execution_plans`
@@ -615,7 +615,7 @@ func bindExecutionPlanRunParent(executor testSaveExecutor, run *ExecutionPlanRun
 	// run transient, in-memory plans, so absence alone cannot reject a new run.
 	var planProjectID string
 	planFound := true
-	if err := executor.QueryRow(`SELECT COALESCE(project_id, '') FROM execution_plans WHERE id = ?`, run.PlanID).Scan(&planProjectID); err != nil {
+	if err := executor.QueryRow(`SELECT project_id FROM execution_plans WHERE id = ?`, run.PlanID).Scan(&planProjectID); err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -628,7 +628,7 @@ func bindExecutionPlanRunParent(executor testSaveExecutor, run *ExecutionPlanRun
 	// parent plan was transient and has no durable row. This prevents an upsert
 	// or CAS from relocating an existing run across aggregate/tenant boundaries.
 	var existingPlanID, existingProjectID string
-	err := executor.QueryRow(`SELECT COALESCE(plan_id, ''), COALESCE(project_id, '')
+	err := executor.QueryRow(`SELECT COALESCE(plan_id, ''), project_id
 		FROM execution_plan_runs WHERE id = ?`, run.ID).Scan(&existingPlanID, &existingProjectID)
 	switch {
 	case err == nil:
@@ -653,7 +653,7 @@ func bindExecutionPlanRunParent(executor testSaveExecutor, run *ExecutionPlanRun
 	return nil
 }
 
-const executionPlanRunSelect = `SELECT id, COALESCE(plan_id, ''), COALESCE(project_id, ''),
+const executionPlanRunSelect = `SELECT id, COALESCE(plan_id, ''), project_id,
 	COALESCE(run_mode, 'sequential'), COALESCE(status, 'running'), COALESCE(entries_json, ''),
 	COALESCE(transition_token, ''), COALESCE(revision, 1), created_at, updated_at, completed_at FROM execution_plan_runs`
 

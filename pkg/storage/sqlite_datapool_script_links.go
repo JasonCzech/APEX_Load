@@ -74,7 +74,7 @@ func validateScriptDataPoolLinksTx(tx *storeTx, projectID string, script *dsl.Sc
 	sort.Strings(poolIDs)
 	for _, poolID := range poolIDs {
 		var poolProjectID string
-		err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM shared_data_pools WHERE id = ?`, poolID).Scan(&poolProjectID)
+		err := tx.QueryRow(`SELECT project_id FROM shared_data_pools WHERE id = ?`, poolID).Scan(&poolProjectID)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && normalizeProjectID(poolProjectID) != project) {
 			// One answer for both, so a link cannot probe other projects' ids.
 			return fmt.Errorf("%w: data source %q links %q, which is not a data pool in this project", ErrScriptDataPoolLink, datasetByPool[poolID], poolID)
@@ -112,8 +112,8 @@ const maxDataPoolDeleteLinkNames = 3
 // included, that link the data pool. The caller holds the project row lock.
 func scriptsLinkingDataPoolTx(tx *storeTx, projectID, poolID string) ([]string, int, error) {
 	rows, err := tx.Query(`SELECT COALESCE(name, ''), COALESCE(data_sources, '') FROM scripts
-		WHERE COALESCE(NULLIF(project_id, ''), ?) = ? AND `+dataPoolLinkPrefilter+` ORDER BY name, id`,
-		DefaultProjectID, normalizeProjectID(projectID))
+		WHERE project_id = ? AND `+dataPoolLinkPrefilter+` ORDER BY name, id`,
+		normalizeProjectID(projectID))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -178,7 +178,7 @@ func (s *SQLiteStore) ListProjectDataPoolScriptLinks(projectID string) ([]DataPo
 	project := normalizeProjectID(strings.TrimSpace(projectID))
 	rows, err := s.db.Query(`SELECT id, COALESCE(name, ''), COALESCE(data_sources, ''),
 		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND `+archiveIncarnationMatch(s.db.dialect, "a.incarnation", "scripts.created_at")+`)
-		FROM scripts WHERE COALESCE(NULLIF(project_id, ''), ?) = ? AND `+dataPoolLinkPrefilter+` ORDER BY name, id`, DefaultProjectID, project)
+		FROM scripts WHERE project_id = ? AND `+dataPoolLinkPrefilter+` ORDER BY name, id`, project)
 	if err != nil {
 		return nil, err
 	}

@@ -113,9 +113,9 @@ func linkScriptsOnlyRunScenario(executor testSaveExecutor, test *TestRecord) err
 	// and a scenario must not pin) keeps no scenario.
 	for id := range scriptIDs {
 		var inProject bool
-		if err := executor.QueryRow(`SELECT EXISTS (SELECT 1 FROM scripts WHERE id = ? AND COALESCE(NULLIF(project_id, ''), ?) = ?
+		if err := executor.QueryRow(`SELECT EXISTS (SELECT 1 FROM scripts WHERE id = ? AND project_id = ?
 				AND LOWER(TRIM(COALESCE(generated_by, ''))) NOT IN (?, ?))`,
-			id, DefaultProjectID, normalizeProjectID(test.ProjectID), ciInlineScriptGenerator, ciLibraryScriptGenerator).Scan(&inProject); err != nil {
+			id, normalizeProjectID(test.ProjectID), ciInlineScriptGenerator, ciLibraryScriptGenerator).Scan(&inProject); err != nil {
 			return fmt.Errorf("check the scripts of run %s: %w", test.ID, err)
 		}
 		if !inProject {
@@ -309,7 +309,7 @@ var scenarioJSONUses = []struct {
 // executionPlanNamesScenarioTx reports whether an execution plan of the
 // project names the scenario in one of its entries.
 func executionPlanNamesScenarioTx(tx *storeTx, projectID, scenarioID string) (bool, error) {
-	return projectEntriesNameScenarioTx(tx, `SELECT COALESCE(entries_json, '') FROM execution_plans WHERE COALESCE(NULLIF(project_id, ''), ?) = ?`,
+	return projectEntriesNameScenarioTx(tx, `SELECT COALESCE(entries_json, '') FROM execution_plans WHERE project_id = ?`,
 		projectID, func(entriesJSON []byte) (bool, error) {
 			var entries []ExecutionPlanEntry
 			if err := json.Unmarshal(entriesJSON, &entries); err != nil {
@@ -327,7 +327,7 @@ func executionPlanNamesScenarioTx(tx *storeTx, projectID, scenarioID string) (bo
 // executionPlanRunNamesScenarioTx reports whether a plan run of the project
 // has an entry for the scenario that is still pending or running.
 func executionPlanRunNamesScenarioTx(tx *storeTx, projectID, scenarioID string) (bool, error) {
-	return projectEntriesNameScenarioTx(tx, `SELECT COALESCE(entries_json, '') FROM execution_plan_runs WHERE COALESCE(NULLIF(project_id, ''), ?) = ?`,
+	return projectEntriesNameScenarioTx(tx, `SELECT COALESCE(entries_json, '') FROM execution_plan_runs WHERE project_id = ?`,
 		projectID, func(entriesJSON []byte) (bool, error) {
 			var entries []ExecutionPlanRunEntry
 			if err := json.Unmarshal(entriesJSON, &entries); err != nil {
@@ -346,7 +346,7 @@ func executionPlanRunNamesScenarioTx(tx *storeTx, projectID, scenarioID string) 
 // and the run's project) and reports whether names says any row's entries
 // name the scenario; entries names cannot decode count as naming it.
 func projectEntriesNameScenarioTx(tx *storeTx, query, projectID string, names func([]byte) (bool, error)) (bool, error) {
-	rows, err := tx.Query(query, DefaultProjectID, normalizeProjectID(projectID))
+	rows, err := tx.Query(query, normalizeProjectID(projectID))
 	if err != nil {
 		return false, err
 	}

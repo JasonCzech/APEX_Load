@@ -86,7 +86,7 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 		return err
 	}
 	var projectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM tests WHERE id=?`, record.TestID).Scan(&projectID); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM tests WHERE id=?`, record.TestID).Scan(&projectID); err != nil {
 		return err
 	}
 	if err := enqueueConfluencePublicationTx(tx, record.TestID, projectID); err != nil {
@@ -353,7 +353,7 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 	// Validate the complete ownership chain rather than relying on the nullable
 	// foreign keys alone. This also makes the check portable to legacy databases
 	// whose release row may predate project_id backfills.
-	releaseQuery := `SELECT COALESCE(r.project_id, ''), COALESCE(a.project_id, ''), r.archived_at
+	releaseQuery := `SELECT r.project_id, a.project_id, r.archived_at
 		FROM releases r JOIN applications a ON a.id = r.application_id WHERE r.id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		releaseQuery += ` FOR UPDATE`
@@ -378,7 +378,7 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 		return fmt.Errorf("cannot create or update an SLA waiver for an archived release")
 	}
 
-	ownerQuery := `SELECT release_id, COALESCE(project_id, '') FROM release_sla_waivers WHERE id = ?`
+	ownerQuery := `SELECT release_id, project_id FROM release_sla_waivers WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		ownerQuery += ` FOR UPDATE`
 	}
@@ -401,8 +401,7 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 			expires_at=excluded.expires_at,
 			updated_at=excluded.updated_at
 		WHERE release_sla_waivers.release_id = excluded.release_id
-		  AND CASE WHEN TRIM(COALESCE(release_sla_waivers.project_id, '')) = '' THEN ? ELSE release_sla_waivers.project_id END
-		      = CASE WHEN TRIM(COALESCE(excluded.project_id, '')) = '' THEN ? ELSE excluded.project_id END`,
+		  AND release_sla_waivers.project_id = excluded.project_id`,
 		waiver.ID,
 		waiver.ReleaseID,
 		waiver.ProjectID,
@@ -413,8 +412,6 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 		waiver.ExpiresAt,
 		waiver.CreatedAt,
 		waiver.UpdatedAt,
-		DefaultProjectID,
-		DefaultProjectID,
 	)
 	if err != nil {
 		return err
@@ -434,7 +431,7 @@ func (s *SQLiteStore) ListReleaseSLAWaivers(releaseID string) ([]*ReleaseSLAWaiv
 	if releaseID == "" {
 		return nil, fmt.Errorf("release id is required")
 	}
-	rows, err := s.db.Query(`SELECT id, release_id, COALESCE(project_id, ''), scope, reason, COALESCE(approved_by, ''), status, expires_at, created_at, updated_at
+	rows, err := s.db.Query(`SELECT id, release_id, project_id, scope, reason, COALESCE(approved_by, ''), status, expires_at, created_at, updated_at
 		FROM release_sla_waivers WHERE release_id = ? ORDER BY created_at DESC`, releaseID)
 	if err != nil {
 		return nil, err
@@ -547,7 +544,7 @@ func (s *SQLiteStore) ListExternalResultImports(filter ExternalResultImportFilte
 		filter.Offset = 0
 	}
 	query := strings.Builder{}
-	query.WriteString(`SELECT id, provider, name, COALESCE(project_id, ''), COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(source, ''), COALESCE(summary_json, ''), COALESCE(raw_json, ''), COALESCE(archive_record_json, ''), created_at FROM external_result_imports WHERE 1 = 1`)
+	query.WriteString(`SELECT id, provider, name, project_id, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), COALESCE(source, ''), COALESCE(summary_json, ''), COALESCE(raw_json, ''), COALESCE(archive_record_json, ''), created_at FROM external_result_imports WHERE 1 = 1`)
 	args := make([]any, 0, 7)
 	if projectID := strings.TrimSpace(filter.ProjectID); projectID != "" {
 		query.WriteString(` AND project_id = ?`)

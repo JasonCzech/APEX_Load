@@ -849,7 +849,7 @@ func (s *SQLiteStore) DeleteCapacityReservation(id string) error {
 	return fmt.Errorf("capacity reservation changed concurrently; reload and retry")
 }
 
-const capacityReservationSelect = `SELECT id, COALESCE(project_id, ''), scenario_id, start_at, end_at,
+const capacityReservationSelect = `SELECT id, project_id, scenario_id, start_at, end_at,
 	COALESCE(timezone, ''), COALESCE(requested_capacity_json, ''), COALESCE(approval_state, 'pending'),
 	approval_id, bound_test_id, bound_test_status, COALESCE(conflict_summary, ''), created_at, updated_at
 	FROM capacity_reservations`

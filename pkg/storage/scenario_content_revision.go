@@ -108,8 +108,8 @@ func scenarioAuthoringProjectIDTx(tx *storeTx, id string) (string, error) {
 	// (a raw repair: supported writes refuse both), is not read as a
 	// complete scenario of this project.
 	var total, matched, foreign int
-	if err := tx.QueryRow(`SELECT COUNT(*), COUNT(s.id), COUNT(CASE WHEN s.id IS NOT NULL AND COALESCE(NULLIF(s.project_id, ''), ?) <> ? THEN 1 END)
-		FROM scenario_scripts ss LEFT JOIN scripts s ON s.id=ss.script_id WHERE ss.scenario_id=?`, DefaultProjectID, project, id).Scan(&total, &matched, &foreign); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*), COUNT(s.id), COUNT(CASE WHEN s.id IS NOT NULL AND s.project_id <> ? THEN 1 END)
+		FROM scenario_scripts ss LEFT JOIN scripts s ON s.id=ss.script_id WHERE ss.scenario_id=?`, project, id).Scan(&total, &matched, &foreign); err != nil {
 		return "", err
 	}
 	if total != matched || foreign != 0 {
@@ -158,7 +158,7 @@ func readScenarioAuthoringSnapshotTx(tx *storeTx, id string) (*ScenarioAuthoring
 	return &ScenarioAuthoringSnapshot{Scenario: scenario, Scripts: scripts, DataPools: pools, LibraryAssignment: placement, MonitorBindings: monitors, ProjectID: project, ContentRevision: revision}, nil
 }
 func readScenarioAuthoringPoolsTx(tx *storeTx, id, project string) ([]ScenarioDataPoolBinding, error) {
-	rows, err := tx.Query(`SELECT b.id,b.scenario_id,COALESCE(b.pool_id,''),b.alias,b.access_mode,b.selection_strategy,b.created_at,b.updated_at,p.id,COALESCE(p.project_id,''),COALESCE(b.live_options_json,'null'),COALESCE(b.scope,''),COALESCE(b.project_table_id,''),pt.project_id FROM scenario_data_pool_bindings b LEFT JOIN shared_data_pools p ON p.id=b.pool_id LEFT JOIN project_live_tables pt ON pt.id=b.project_table_id WHERE b.scenario_id=? ORDER BY b.alias,b.id`, id)
+	rows, err := tx.Query(`SELECT b.id,b.scenario_id,COALESCE(b.pool_id,''),b.alias,b.access_mode,b.selection_strategy,b.created_at,b.updated_at,p.id,p.project_id,COALESCE(b.live_options_json,'null'),COALESCE(b.scope,''),COALESCE(b.project_table_id,''),pt.project_id FROM scenario_data_pool_bindings b LEFT JOIN shared_data_pools p ON p.id=b.pool_id LEFT JOIN project_live_tables pt ON pt.id=b.project_table_id WHERE b.scenario_id=? ORDER BY b.alias,b.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -166,8 +166,7 @@ func readScenarioAuthoringPoolsTx(tx *storeTx, id, project string) ([]ScenarioDa
 	out := []ScenarioDataPoolBinding{}
 	for rows.Next() {
 		var b ScenarioDataPoolBinding
-		var poolID, projectOwner sql.NullString
-		var owner string
+		var poolID, owner, projectOwner sql.NullString
 		var liveOptions string
 		if err := rows.Scan(&b.ID, &b.ScenarioID, &b.PoolID, &b.Alias, &b.AccessMode, &b.SelectionStrategy, &b.CreatedAt, &b.UpdatedAt, &poolID, &owner, &liveOptions, &b.Scope, &b.ProjectTableID, &projectOwner); err != nil {
 			return nil, err
@@ -178,7 +177,7 @@ func readScenarioAuthoringPoolsTx(tx *storeTx, id, project string) ([]ScenarioDa
 		if b.Scope == "project" && (!projectOwner.Valid || projectOwner.String != project || b.AccessMode != "live" || b.PoolID != "") {
 			return nil, ErrScenarioAuthoringUnavailable
 		}
-		if (!poolID.Valid || normalizeProjectID(owner) != project) && !liveBindingHasNoSeedPool(b) {
+		if (!poolID.Valid || owner.String != project) && !liveBindingHasNoSeedPool(b) {
 			return nil, ErrScenarioAuthoringUnavailable
 		}
 		out = append(out, b)
@@ -203,7 +202,7 @@ func readScenarioAuthoringPlacementTx(tx *storeTx, id, project string) (*Library
 		if app.String == "" {
 			return nil, ErrScenarioAuthoringUnavailable
 		}
-		if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM applications WHERE id=?`, app.String).Scan(&owner); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id=?`, app.String).Scan(&owner); err != nil {
 			return nil, ErrScenarioAuthoringUnavailable
 		}
 		if normalizeProjectID(owner) != project {
@@ -211,18 +210,18 @@ func readScenarioAuthoringPlacementTx(tx *storeTx, id, project string) (*Library
 		}
 		assignment.Application = &LibraryAssignmentApplication{ID: app.String}
 	}
-	rows, err := tx.Query(`SELECT ar.release_id,r.id,r.application_id,COALESCE(r.project_id,'') FROM scenario_library_assignments_releases ar LEFT JOIN releases r ON r.id=ar.release_id WHERE ar.item_id=? ORDER BY ar.release_id`, id)
+	rows, err := tx.Query(`SELECT ar.release_id,r.id,r.application_id,r.project_id FROM scenario_library_assignments_releases ar LEFT JOIN releases r ON r.id=ar.release_id WHERE ar.item_id=? ORDER BY ar.release_id`, id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var releaseID, owner string
-		var actualID, releaseApp sql.NullString
+		var releaseID string
+		var actualID, releaseApp, owner sql.NullString
 		if err := rows.Scan(&releaseID, &actualID, &releaseApp, &owner); err != nil {
 			return nil, err
 		}
-		if !app.Valid || !actualID.Valid || !releaseApp.Valid || releaseApp.String != app.String || normalizeProjectID(owner) != project {
+		if !app.Valid || !actualID.Valid || !releaseApp.Valid || releaseApp.String != app.String || owner.String != project {
 			return nil, ErrScenarioAuthoringUnavailable
 		}
 		assignment.Releases = append(assignment.Releases, LibraryAssignmentRelease{ID: releaseID, ApplicationID: app.String})
@@ -350,7 +349,7 @@ func scenarioRequestedProjectIDTx(tx *storeTx, scenario *Scenario, scripts []Sce
 			return "", errors.New("scenario script id is required")
 		}
 		var owner string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM scripts WHERE id=?`, scriptID).Scan(&owner); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM scripts WHERE id=?`, scriptID).Scan(&owner); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", fmt.Errorf("scenario script %q does not exist", scriptID)
 			}

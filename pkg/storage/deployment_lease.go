@@ -389,7 +389,7 @@ func validateExistingTestStartIdentity(tx *storeTx, dialect storeDialect, test *
 	}
 	var refKey, projectID string
 	var startTime time.Time
-	if err := tx.QueryRow(`SELECT COALESCE(ref_key, ''), COALESCE(project_id, ''), start_time FROM tests WHERE id = ?`, test.ID).
+	if err := tx.QueryRow(`SELECT COALESCE(ref_key, ''), project_id, start_time FROM tests WHERE id = ?`, test.ID).
 		Scan(&refKey, &projectID, &startTime); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: test %q no longer exists", ErrTestStartIdentityChanged, test.ID)

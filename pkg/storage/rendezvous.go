@@ -47,7 +47,7 @@ func lockRendezvousRun(ctx context.Context, tx *storeTx, run, project string) er
 	if _, err := lockProjectForOwnedMutationContext(ctx, tx, project); err != nil {
 		return err
 	}
-	query := `SELECT COALESCE(project_id,''),status FROM tests WHERE id=?`
+	query := `SELECT project_id,status FROM tests WHERE id=?`
 	if tx.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}

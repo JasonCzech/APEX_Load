@@ -213,7 +213,86 @@ func baselineAddedObjects(dialect storeDialect) map[string]bool {
 			added["constraint:"+change.table+".apexload_fk_"+change.table+"_"+change.column] = true
 		}
 	}
+	if dialect == storeDialectPostgres {
+		for _, table := range append(append([]string(nil), projectIDNotNullTables...), projectIDNullableNotEmptyTables...) {
+			added[projectIDCheckConstraintKey(table)] = true
+		}
+	}
 	return added
+}
+
+// WP4.1: project_id is NOT NULL with a not-empty CHECK on
+// projectIDNotNullTables, and keeps NULL but refuses an empty string on
+// projectIDNullableNotEmptyTables (project_id_not_null_test.go). The
+// reference built every one of them nullable with no CHECK. On PostgreSQL
+// each CHECK is a <table>_project_id_check constraint object the reference
+// did not hold (baselineAddedObjects). The browser-baseline inventory index
+// leads on the bare column where the reference indexed the COALESCE.
+// intendedProjectIDCheckDefinition is the rendered text of each added
+// <table>_project_id_check constraint object.
+const intendedProjectIDCheckDefinition = "CHECK ((project_id <> ''::text))|validated=true"
+
+func projectIDCheckConstraintKey(table string) string {
+	return "constraint:" + table + "." + table + "_project_id_check"
+}
+
+var intendedProjectIDIndexChanges = map[storeDialect]map[string][][2]string{
+	storeDialectSQLite: {
+		"index:idx_tests_browser_baseline_inventory_v2": {
+			{"ON tests(project_id, COALESCE(application_id, '')", "ON tests(COALESCE(NULLIF(project_id, ''), 'unassigned'), COALESCE(application_id, '')"},
+		},
+		"catalog:tests": {
+			{`{"Name":"idx_tests_browser_baseline_inventory_v2","Columns":["project_id","","","status","id"],"Descending":[false,false,false,false,false],"Expressions":["",`,
+				`{"Name":"idx_tests_browser_baseline_inventory_v2","Columns":["","","","status","id"],"Descending":[false,false,false,false,false],"Expressions":["COALESCE(NULLIF(project_id, ''), 'unassigned')",`},
+		},
+	},
+	storeDialectPostgres: {
+		"index:idx_tests_browser_baseline_inventory_v2": {
+			{"USING btree (project_id, COALESCE(application_id, ''::text)", "USING btree (COALESCE(NULLIF(project_id, ''::text), 'unassigned'::text), COALESCE(application_id, ''::text)"},
+		},
+		"catalog:tests": {
+			{`{"Name":"idx_tests_browser_baseline_inventory_v2","Columns":["project_id","","","status","id"],"Descending":[false,false,false,false,false],"Expressions":["",`,
+				`{"Name":"idx_tests_browser_baseline_inventory_v2","Columns":["","","","status","id"],"Descending":[false,false,false,false,false],"Expressions":["COALESCE(NULLIF(project_id, ''::text), 'unassigned'::text)",`},
+		},
+	},
+}
+
+// withoutIntendedProjectIDConstraint respells a WP4.1 table's project_id as
+// the reference built it, after checking the constraint is there once.
+func withoutIntendedProjectIDConstraint(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	if changes, ok := intendedProjectIDIndexChanges[dialect][key]; ok {
+		definition = withoutPostgresIndexChanges(t, key, definition, changes)
+	}
+	prefix, table, ok := strings.Cut(key, ":")
+	if !ok || (prefix != "catalog" && prefix != "table") {
+		return definition
+	}
+	notNull := slices.Contains(projectIDNotNullTables, table)
+	if !notNull && !slices.Contains(projectIDNullableNotEmptyTables, table) {
+		return definition
+	}
+	respell := func(now, reference string) {
+		if got := strings.Count(definition, now); got != 1 {
+			t.Errorf("%s: %q appears %d times, want once", key, now, got)
+		}
+		definition = strings.Replace(definition, now, reference, 1)
+	}
+	switch {
+	case prefix == "catalog" && notNull:
+		columnType := "TEXT"
+		if dialect == storeDialectPostgres {
+			columnType = "text"
+		}
+		respell(`{"Name":"project_id","Type":"`+columnType+`","Nullable":false,`, `{"Name":"project_id","Type":"`+columnType+`","Nullable":true,`)
+	case prefix == "table" && dialect == storeDialectPostgres && notNull:
+		respell("\nproject_id|text|text|NO|", "\nproject_id|text|text|YES|")
+	case prefix == "table" && dialect != storeDialectPostgres && notNull:
+		respell("\nproject_id TEXT NOT NULL CHECK (project_id <> '')", "\nproject_id TEXT")
+	case prefix == "table" && dialect != storeDialectPostgres:
+		respell("\nproject_id TEXT CHECK (project_id <> '')", "\nproject_id TEXT")
+	}
+	return definition
 }
 
 // withoutIntendedAddedColumn takes an intendedAddedColumns entry's column,
@@ -259,6 +338,7 @@ func withoutIntendedAddedColumn(t *testing.T, dialect storeDialect, key, definit
 // to this schema from a session of another resolves this schema's tables.
 func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, definition string) string {
 	t.Helper()
+	definition = withoutIntendedProjectIDConstraint(t, dialect, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
 	// was auto-assigned (scripts_only_run_scenario.go): a column the baseline
 	// adds on purpose.
@@ -332,6 +412,15 @@ func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
 	for key := range added {
 		if _, ok := objects[key]; !ok {
 			differences = append(differences, "added object missing: "+key)
+		}
+	}
+	// Each WP4.1 CHECK is the not-empty test on project_id, validated.
+	if dialect == storeDialectPostgres {
+		for _, table := range append(append([]string(nil), projectIDNotNullTables...), projectIDNullableNotEmptyTables...) {
+			key := projectIDCheckConstraintKey(table)
+			if got, ok := objects[key]; ok && got != intendedProjectIDCheckDefinition {
+				differences = append(differences, fmt.Sprintf("added %s is %q, want %q", key, got, intendedProjectIDCheckDefinition))
+			}
 		}
 	}
 	for key := range objects {

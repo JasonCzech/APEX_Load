@@ -273,13 +273,13 @@ func TestScriptRecordingStatusRepairUsesBoundedDeterministicPages(t *testing.T) 
 	for index := 0; index < rowCount; index++ {
 		scriptID := fmt.Sprintf("status-page-%04d", index)
 		if _, err := tx.Exec(`INSERT INTO script_recordings
-			(script_id, schema_version, request_count, observations_json,
+			(script_id, project_id, schema_version, request_count, observations_json,
 				observations_projection_version, observations_projected_at,
 				correlation_observations_json, correlation_status_version,
 				correlation_observation_count, correlation_sidecar_version,
 				created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			scriptID,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			scriptID, DefaultProjectID,
 			scriptRecordingSchemaVersion,
 			1,
 			`[{"id":0}]`,
@@ -556,10 +556,10 @@ func TestScriptRecordingSidecarValidationUsesBoundedDeterministicPages(t *testin
 	for index := 0; index < rowCount; index++ {
 		scriptID := fmt.Sprintf("sidecar-page-%04d", index)
 		if _, err := tx.Exec(`INSERT INTO script_recordings
-			(script_id, schema_version, request_count, observations_json,
+			(script_id, project_id, schema_version, request_count, observations_json,
 				correlation_observations_json, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			scriptID,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			scriptID, DefaultProjectID,
 			scriptRecordingSchemaVersion,
 			1,
 			`[{"id":0}]`,
@@ -601,10 +601,10 @@ func TestScriptRecordingSidecarValidationPageHonorsAggregateByteBudget(t *testin
 	}
 	for index := 0; index < 3; index++ {
 		if _, err := store.db.Exec(`INSERT INTO script_recordings
-			(script_id, schema_version, request_count, observations_json,
+			(script_id, project_id, schema_version, request_count, observations_json,
 				correlation_observations_json, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			fmt.Sprintf("large-sidecar-%02d", index),
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			fmt.Sprintf("large-sidecar-%02d", index), DefaultProjectID,
 			scriptRecordingSchemaVersion,
 			1,
 			`[{"id":0}]`,
@@ -740,8 +740,8 @@ func TestScriptRecordingMigrationPurgesLegacyPlaintextSidecars(t *testing.T) {
 }
 
 // TestScriptRecordingMigrationBackfillsLegacyBindings proves that upgrading a
-// database whose script_recordings rows predate the project_id and
-// script_incarnation columns binds those rows to their live parent scripts
+// database whose script_recordings rows predate the script_incarnation
+// column binds those rows to their live parent scripts
 // instead of deleting them, while genuinely mismatched rows are still purged.
 func TestScriptRecordingMigrationBackfillsLegacyBindings(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "apexload.db")
@@ -776,17 +776,18 @@ func TestScriptRecordingMigrationBackfillsLegacyBindings(t *testing.T) {
 			t.Fatalf("SaveScript(%s): %v", parent.ID, err)
 		}
 	}
-	// Legacy rows: both binding columns are empty, exactly as an upgraded
-	// pre-existing database presents them.
-	seedRecording("legacy-default", "", "")
-	seedRecording("legacy-projected", "", "")
+	// Legacy rows: the incarnation is empty, as a row written before the
+	// column existed presents it. project_id is NOT NULL and never blank
+	// (WP4.1), so each names its script's project.
+	seedRecording("legacy-default", DefaultProjectID, "")
+	seedRecording("legacy-projected", "proj-a", "")
 	// A non-empty incarnation that does not match the live parent (script ID
 	// reuse) must still be purged.
-	seedRecording("stale-incarnation", "", "sha256:stale")
-	// A non-empty project that contradicts the parent's project must be purged.
+	seedRecording("stale-incarnation", DefaultProjectID, "sha256:stale")
+	// A project that contradicts the parent's project must be purged.
 	seedRecording("project-mismatch", "proj-a", "")
 	// A recording without a parent script must be purged.
-	seedRecording("orphan", "", "")
+	seedRecording("orphan", DefaultProjectID, "")
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -868,9 +869,9 @@ func TestScriptRecordingBindingRepairIsBoundedAcrossHighCardinality(t *testing.T
 	}
 	for _, parent := range parents {
 		if _, err := tx.Exec(`INSERT INTO script_recordings
-			(script_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			parent.ID,
+			(script_id, project_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			parent.ID, DefaultProjectID,
 			"apexload.recording.legacy",
 			"legacy-controller",
 			"scrubbed",
@@ -885,9 +886,9 @@ func TestScriptRecordingBindingRepairIsBoundedAcrossHighCardinality(t *testing.T
 		}
 	}
 	if _, err := tx.Exec(`INSERT INTO script_recordings
-		(script_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		"binding-page-orphan",
+		(script_id, project_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"binding-page-orphan", DefaultProjectID,
 		"apexload.recording.legacy",
 		"legacy-controller",
 		"scrubbed",
@@ -941,9 +942,9 @@ func TestScriptRecordingBindingRepairParentCASConverges(t *testing.T) {
 		}
 		now := time.Now().UTC()
 		if _, err := store.db.Exec(`INSERT INTO script_recordings
-			(script_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			"binding-cas-backfill",
+			(script_id, project_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			"binding-cas-backfill", DefaultProjectID,
 			"apexload.recording.legacy",
 			"legacy-controller",
 			"scrubbed",
@@ -981,7 +982,7 @@ func TestScriptRecordingBindingRepairParentCASConverges(t *testing.T) {
 			FROM script_recordings WHERE script_id = ?`, "binding-cas-backfill").Scan(&projectID, &incarnation); err != nil {
 			t.Fatal(err)
 		}
-		if projectID != "" || incarnation != "" {
+		if projectID != DefaultProjectID || incarnation != "" {
 			t.Fatalf("stale backfill mutated binding to (%q, %q)", projectID, incarnation)
 		}
 
@@ -1181,9 +1182,9 @@ func TestScriptRecordingObservationMigrationUsesBoundedDeterministicBatches(t *t
 	for index := 0; index < rowCount; index++ {
 		scriptID := fmt.Sprintf("batch-%04d", index)
 		if _, err := tx.Exec(`INSERT INTO script_recordings
-			(script_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			scriptID, "apexload.recording.legacy", "legacy-controller", "scrubbed", 1,
+			(script_id, project_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			scriptID, DefaultProjectID, "apexload.recording.legacy", "legacy-controller", "scrubbed", 1,
 			`[{"id":0,"request_url":"https://legacy.example/private"}]`, "[]", now, now); err != nil {
 			tx.Rollback()
 			t.Fatalf("seed legacy recording %d: %v", index, err)
@@ -1225,9 +1226,9 @@ func TestScriptRecordingObservationMigrationBatchHonorsAggregateByteBudget(t *te
 	}
 	for index := 0; index < 3; index++ {
 		if _, err := store.db.Exec(`INSERT INTO script_recordings
-			(script_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			fmt.Sprintf("large-%02d", index), "apexload.recording.legacy", "legacy-controller", "scrubbed", 1,
+			(script_id, project_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			fmt.Sprintf("large-%02d", index), DefaultProjectID, "apexload.recording.legacy", "legacy-controller", "scrubbed", 1,
 			string(payload), "[]", now, now); err != nil {
 			t.Fatal(err)
 		}
@@ -1488,9 +1489,9 @@ func TestRepairLegacyScriptRecordingsConvergesBindingInsertedDuringProjection(t 
 			AND NOT EXISTS (SELECT 1 FROM script_recordings WHERE script_id = 'a-late')
 		BEGIN
 			INSERT INTO script_recordings
-				(script_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
+				(script_id, project_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
 			VALUES
-				('a-late', 'apexload.recording.legacy', 'legacy-controller', 'scrubbed', 1,
+				('a-late', 'unassigned', 'apexload.recording.legacy', 'legacy-controller', 'scrubbed', 1,
 				 '[{"id":7,"request_url":"https://legacy.example/private"}]', '[]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 		END`); err != nil {
 		t.Fatal(err)

@@ -46,12 +46,14 @@ func TestExecutionLeadershipTakeoverRepairsLegacyRecordingWrittenAfterFollowerIn
 	defer legacyDB.Close()
 	now := time.Now().UTC()
 	legacyObservations := `[{"id":0,"request_url":"https://legacy.example/private","request_headers":{"Authorization":"Bearer secret"}}]`
-	// This is the actual pre-binding/pre-projection column list: it deliberately
-	// omits project_id, script_incarnation, and both projection metadata columns.
+	// The pre-projection column list: it omits both projection metadata
+	// columns. project_id is NOT NULL (WP4.1), so the row names its script's
+	// project and incarnation; only the projection is left for the repair.
 	if _, err := legacyDB.Exec(`INSERT INTO script_recordings
-		(script_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		script.ID, "apexload.recording.legacy", "legacy-controller", "scrubbed", 1,
+		(script_id, project_id, script_incarnation, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		script.ID, parent.ProjectID, storage.ScriptIncarnation(parent.ID, parent.ProjectID, parent.RefKey, parent.CreatedAt),
+		"apexload.recording.legacy", "legacy-controller", "scrubbed", 1,
 		legacyObservations, "[]", now, now); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +77,7 @@ func TestExecutionLeadershipTakeoverRepairsLegacyRecordingWrittenAfterFollowerIn
 		projectedAt       time.Time
 		updatedAt         time.Time
 	)
-	if err := legacyDB.QueryRow(`SELECT COALESCE(project_id, ''), COALESCE(script_incarnation, ''),
+	if err := legacyDB.QueryRow(`SELECT project_id, COALESCE(script_incarnation, ''),
 			COALESCE(observations_json, ''), COALESCE(observations_projection_version, 0),
 			observations_projected_at, updated_at
 		FROM script_recordings WHERE script_id = ?`, script.ID).Scan(
