@@ -1667,9 +1667,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		}
 	}
 
-	// Remove embedded service-account grants in the same transaction as the
-	// project and role-binding rows. These grants are JSON rather than rows, so
-	// a simple DELETE by project_id cannot cover them.
+	// Remove service-account grants on the project in the same transaction
+	// as the project and role-binding rows. Their scope_id is polymorphic, so
+	// no foreign key cascades them: they are deleted by scope.
 	if tx.dialect == storeDialectPostgres {
 		if err := lockAuthMutationTables(tx); err != nil {
 			return err
@@ -1829,126 +1829,14 @@ func lockProjectScenariosSQL(dialect storeDialect) string {
 }
 
 func deleteProjectServiceAccountGrants(tx *storeTx, projectID string) error {
-	rows, err := tx.Query(`SELECT id, COALESCE(project_roles_json, '') FROM service_accounts ORDER BY id`)
-	if err != nil {
-		return err
-	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer rows.Close()
-	type update struct {
-		id    string
-		roles string
-	}
-	updates := []update{}
-	for rows.Next() {
-		var id, encoded string
-		if err := rows.Scan(&id, &encoded); err != nil {
-			rows.Close()
-			return err
-		}
-		roles := map[string][]string{}
-		if strings.TrimSpace(encoded) != "" && strings.TrimSpace(encoded) != "null" {
-			if err := json.Unmarshal([]byte(encoded), &roles); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode service account %s project grants: %w", id, err)
-			}
-		}
-		if _, exists := roles[projectID]; !exists {
-			continue
-		}
-		delete(roles, projectID)
-		data, err := json.Marshal(roles)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		updates = append(updates, update{id: id, roles: string(data)})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, update := range updates {
-		if _, err := tx.Exec(`UPDATE service_accounts SET project_roles_json = ?, updated_at = ? WHERE id = ?`, update.roles, time.Now().UTC(), update.id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return deleteServiceAccountBindingsByScope(tx, serviceAccountScopeProject, projectID)
 }
 
 func deleteDomainServiceAccountGrants(tx *storeTx, domainID, repositoryID string) error {
-	rows, err := tx.Query(`SELECT id, COALESCE(domain_roles_json, ''), COALESCE(repository_roles_json, '') FROM service_accounts ORDER BY id`)
-	if err != nil {
+	if err := deleteServiceAccountBindingsByScope(tx, serviceAccountScopeDomain, domainID); err != nil {
 		return err
 	}
-	// Idempotent belt-and-braces: the explicit Close below is kept because it
-	// surfaces the Close error, which a bare defer discards. The defer covers
-	// the paths that never reach it — notably a panic in a scan helper, which
-	// the controller recovers, pinning this connection for the process's life.
-	defer rows.Close()
-	type update struct {
-		id              string
-		domainRoles     string
-		repositoryRoles string
-	}
-	updates := []update{}
-	for rows.Next() {
-		var id, encodedDomains, encodedRepositories string
-		if err := rows.Scan(&id, &encodedDomains, &encodedRepositories); err != nil {
-			rows.Close()
-			return err
-		}
-		domainRoles := map[string][]string{}
-		if strings.TrimSpace(encodedDomains) != "" && strings.TrimSpace(encodedDomains) != "null" {
-			if err := json.Unmarshal([]byte(encodedDomains), &domainRoles); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode service account %s domain grants: %w", id, err)
-			}
-		}
-		repositoryRoles := map[string][]string{}
-		if strings.TrimSpace(encodedRepositories) != "" && strings.TrimSpace(encodedRepositories) != "null" {
-			if err := json.Unmarshal([]byte(encodedRepositories), &repositoryRoles); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode service account %s repository grants: %w", id, err)
-			}
-		}
-		_, domainGrant := domainRoles[domainID]
-		_, repositoryGrant := repositoryRoles[repositoryID]
-		if !domainGrant && (!repositoryGrant || strings.TrimSpace(repositoryID) == "") {
-			continue
-		}
-		delete(domainRoles, domainID)
-		if strings.TrimSpace(repositoryID) != "" {
-			delete(repositoryRoles, repositoryID)
-		}
-		domainData, err := json.Marshal(domainRoles)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		repositoryData, err := json.Marshal(repositoryRoles)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		updates = append(updates, update{id: id, domainRoles: string(domainData), repositoryRoles: string(repositoryData)})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, update := range updates {
-		if _, err := tx.Exec(`UPDATE service_accounts SET domain_roles_json = ?, repository_roles_json = ?, updated_at = ? WHERE id = ?`,
-			update.domainRoles, update.repositoryRoles, time.Now().UTC(), update.id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return deleteServiceAccountBindingsByScope(tx, serviceAccountScopeRepository, repositoryID)
 }
 
 func (s *SQLiteStore) SaveFolder(folder *Folder) error {

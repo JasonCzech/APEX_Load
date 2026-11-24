@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 100,
-  "fingerprint": "2b5ab434e1c6f1a9e649b2fdb2151a83b0267398568b090173254ebefe18fafd",
+  "fingerprint": "175676e9575bca9107cca47697c5a4bfc8b131349e5cc2816862e7a33842f88f",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3874,6 +3874,38 @@
       ]
     },
     {
+      "name": "service_account_role_bindings",
+      "primary_key": ["service_account_id","scope_type","scope_id","role"],
+      "columns": [
+        {"name":"role","type":"TEXT","not_null":true},
+        {"name":"scope_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"scope_type","type":"TEXT","not_null":true},
+        {"name":"service_account_id","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["service_account_id"],"parent_table":"service_accounts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_service_account_role_bindings_scope_type_scope_id","columns":["scope_type","scope_id"],"origin":"index"},
+        {"name":"sqlite_autoindex_service_account_role_bindings_1","columns":["service_account_id","scope_type","scope_id","role"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "service_account_scopes",
+      "primary_key": ["service_account_id","ordinal"],
+      "columns": [
+        {"name":"ordinal","type":"INTEGER","not_null":true},
+        {"name":"scope","type":"TEXT","not_null":true},
+        {"name":"service_account_id","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["service_account_id"],"parent_table":"service_accounts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"sqlite_autoindex_service_account_scopes_1","columns":["service_account_id","ordinal"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
       "name": "service_accounts",
       "primary_key": ["id"],
       "columns": [
@@ -3881,19 +3913,14 @@
         {"name":"contact_email","type":"TEXT"},
         {"name":"created_at","type":"DATETIME","not_null":true},
         {"name":"description","type":"TEXT"},
-        {"name":"domain_roles_json","type":"TEXT"},
         {"name":"expires_at","type":"DATETIME"},
-        {"name":"global_roles_json","type":"TEXT"},
         {"name":"id","type":"TEXT"},
         {"name":"key_hash","type":"TEXT","not_null":true},
         {"name":"key_rotated_at","type":"DATETIME"},
         {"name":"last_used_at","type":"DATETIME"},
         {"name":"name","type":"TEXT","not_null":true},
         {"name":"owner_id","type":"TEXT"},
-        {"name":"project_roles_json","type":"TEXT"},
-        {"name":"repository_roles_json","type":"TEXT"},
         {"name":"rotation_interval_days","type":"INTEGER"},
-        {"name":"scopes_json","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "indexes": [

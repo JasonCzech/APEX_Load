@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "71220b7222c4353afc183e4cea5a6b31cce7c6fa3f855aad8fcd35ecbec70155",
+  "fingerprint": "552c7197948d2ea3f6a6a8dfba2e36d790b53776e70e7af7d31800dc39b2f35e",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3841,6 +3841,38 @@
       ]
     },
     {
+      "name": "service_account_role_bindings",
+      "primary_key": ["service_account_id","scope_type","scope_id","role"],
+      "columns": [
+        {"name":"role","type":"text","not_null":true},
+        {"name":"scope_id","type":"text","not_null":true,"default":"''::text"},
+        {"name":"scope_type","type":"text","not_null":true},
+        {"name":"service_account_id","type":"text","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_service_account_role_bindings_service_account_id","columns":["service_account_id"],"parent_table":"service_accounts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_service_account_role_bindings_scope_type_scope_id","columns":["scope_type","scope_id"],"origin":"index","definition":"USING btree (scope_type, scope_id)"},
+        {"name":"service_account_role_bindings_pkey","columns":["service_account_id","scope_type","scope_id","role"],"unique":true,"origin":"primary_key","definition":"USING btree (service_account_id, scope_type, scope_id, role)"}
+      ]
+    },
+    {
+      "name": "service_account_scopes",
+      "primary_key": ["service_account_id","ordinal"],
+      "columns": [
+        {"name":"ordinal","type":"bigint","not_null":true},
+        {"name":"scope","type":"text","not_null":true},
+        {"name":"service_account_id","type":"text","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_service_account_scopes_service_account_id","columns":["service_account_id"],"parent_table":"service_accounts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"service_account_scopes_pkey","columns":["service_account_id","ordinal"],"unique":true,"origin":"primary_key","definition":"USING btree (service_account_id, ordinal)"}
+      ]
+    },
+    {
       "name": "service_accounts",
       "primary_key": ["id"],
       "columns": [
@@ -3848,19 +3880,14 @@
         {"name":"contact_email","type":"text"},
         {"name":"created_at","type":"timestamp with time zone","not_null":true},
         {"name":"description","type":"text"},
-        {"name":"domain_roles_json","type":"text"},
         {"name":"expires_at","type":"timestamp with time zone"},
-        {"name":"global_roles_json","type":"text"},
         {"name":"id","type":"text","not_null":true},
         {"name":"key_hash","type":"text","not_null":true},
         {"name":"key_rotated_at","type":"timestamp with time zone"},
         {"name":"last_used_at","type":"timestamp with time zone"},
         {"name":"name","type":"text","not_null":true},
         {"name":"owner_id","type":"text"},
-        {"name":"project_roles_json","type":"text"},
-        {"name":"repository_roles_json","type":"text"},
         {"name":"rotation_interval_days","type":"bigint"},
-        {"name":"scopes_json","type":"text"},
         {"name":"updated_at","type":"timestamp with time zone","not_null":true}
       ],
       "indexes": [

@@ -73,6 +73,7 @@ var polymorphicRefs = map[columnRef]bool{
 	{"object_archive_states", "resource_id"}:       true,
 	{"authoring_mutation_receipts", "resource_id"}: true,
 	{"user_role_bindings", "scope_id"}:             true,
+	{"service_account_role_bindings", "scope_id"}:  true,
 	{"analysis_cleanup_jobs", "resource_id"}:       true,
 	{"feature_evaluation_jobs", "subject_id"}:      true,
 	// resource_type says what test_id holds: a run ID (test), a scenario ID
