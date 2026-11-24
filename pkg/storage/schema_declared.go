@@ -26,8 +26,9 @@ func sqlCodeOnly(statement string) string {
 
 var declaredUniqueIndex = regexp.MustCompile(`(?is)^\s*CREATE\s+UNIQUE\s+INDEX\b`)
 
-// declaredIndex is a baseline index, with its statement in SQLite spelling
-// (rewritten for PostgreSQL where it runs there).
+// declaredIndex is a baseline index, with the statement the dialect builds
+// before rewriteSQL: SQLite spelling, rewritten for PostgreSQL where it runs
+// there, or the index's PostgreSQL statement (schemaIndex.postgres).
 type declaredIndex struct {
 	name, table string
 	query       string
@@ -37,7 +38,7 @@ type declaredIndex struct {
 // declaredSchemaIndexes are the baseline's indexes: the index wave's
 // (schemaIndexes) and every CREATE INDEX among the baseline's table
 // statements (the project live tables', say, which create theirs inline).
-func declaredSchemaIndexes(storeDialect) []declaredIndex {
+func declaredSchemaIndexes(dialect storeDialect) []declaredIndex {
 	var indexes []declaredIndex
 	seen := map[string]bool{}
 	add := func(query string) {
@@ -50,7 +51,7 @@ func declaredSchemaIndexes(storeDialect) []declaredIndex {
 			unique: declaredUniqueIndex.MatchString(query)})
 	}
 	for _, index := range append([]schemaIndex{dataPoolRowsPageIndex}, schemaIndexes...) {
-		add(index.query)
+		add(index.statement(dialect))
 	}
 	for _, statement := range schemaCreateTableStatementsFor(storeDialectSQLite) {
 		add(statement)

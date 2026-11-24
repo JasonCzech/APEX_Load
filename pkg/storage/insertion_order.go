@@ -1,9 +1,12 @@
 package storage
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 )
 
 // insertSeqTable is a history table whose rows that share created_at list in
@@ -66,6 +69,45 @@ func (dialect storeDialect) newerThan(a, b string) string {
 		return "(" + a + "created_at, COALESCE(" + a + "insert_seq, 0), " + a + "id) > (" + b + "created_at, COALESCE(" + b + "insert_seq, 0), " + b + "id)"
 	}
 	return "(" + a + "created_at, " + a + "rowid) > (" + b + "created_at, " + b + "rowid)"
+}
+
+// listedAfter returns the keyset predicate "the row lists after the row whose
+// ID is id, in newestFirst order", with its arguments, for a read of table
+// that does not alias it. where (" WHERE ...", unqualified columns) and
+// whereArgs are the list's own filter: the cursor row is looked up through
+// them, so a cursor the reader may not list (another project's event, say)
+// answers exactly as an unknown ID does and reveals nothing. found is false
+// when no such row exists.
+//
+// On SQLite the cursor row's created_at is compared through a subquery, so
+// the bound is the stored value itself, whatever text form wrote it, and the
+// planner seeks its created_at index to it; a cursor out of scope makes the
+// subquery NULL, which matches nothing. PostgreSQL plans a subquery's result
+// as an unknown value and then expects a third of the table to match, so
+// there the cursor row is read first and its created_at, insert_seq and ID
+// are bound as constants: the planner sees how few rows precede the bound and
+// reads the newest-first index from the cursor. Either way the created_at
+// bound lets the scan start at the cursor and the row comparison settles the
+// rows that tie with it, as newerThan does.
+func (s *SQLiteStore) listedAfter(table insertSeqTable, id, where string, whereArgs []any) (predicate string, args []any, found bool, err error) {
+	t := string(table)
+	scoped := where + " AND id = ?"
+	scopedArgs := append(append([]any(nil), whereArgs...), id)
+	if s.db.dialect != storeDialectPostgres {
+		return t + ".created_at <= (SELECT created_at FROM " + t + scoped + ") AND EXISTS (SELECT 1 FROM " + t +
+			" anchor WHERE anchor.id = ? AND " + s.db.dialect.newerThan("anchor.", t+".") + ")", append(scopedArgs, id), true, nil
+	}
+	var createdAt time.Time
+	var seq int64
+	err = s.db.QueryRow(`SELECT created_at, COALESCE(insert_seq, 0) FROM `+t+scoped, scopedArgs...).Scan(&createdAt, &seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, false, nil
+	}
+	if err != nil {
+		return "", nil, false, err
+	}
+	return t + ".created_at <= ? AND (" + t + ".created_at, COALESCE(" + t + ".insert_seq, 0), " + t + ".id) < (?, ?, ?)",
+		[]any{createdAt, createdAt, seq, id}, true, nil
 }
 
 // postgresMigration adds insert_seq without rewriting the table: a volatile

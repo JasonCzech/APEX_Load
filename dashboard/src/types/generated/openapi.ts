@@ -76162,6 +76162,7 @@ export interface operations {
         "action"?: string;
         "actor_subject"?: string;
         "actor_type"?: string;
+        "after"?: string;
         "category"?: string;
         "created_after"?: string;
         "created_before"?: string;
@@ -77518,6 +77519,7 @@ export interface operations {
         "action"?: string;
         "actor_subject"?: string;
         "actor_type"?: string;
+        "after"?: string;
         "all"?: string;
         "category"?: string;
         "created_after"?: string;
@@ -127233,6 +127235,7 @@ export interface operations {
         "action"?: string;
         "actor_subject"?: string;
         "actor_type"?: string;
+        "after"?: string;
         "category"?: string;
         "created_after"?: string;
         "created_before"?: string;
@@ -132800,6 +132803,7 @@ export interface operations {
         "action"?: string;
         "actor_subject"?: string;
         "actor_type"?: string;
+        "after"?: string;
         "category"?: string;
         "created_after"?: string;
         "created_before"?: string;
@@ -163196,6 +163200,7 @@ export interface operations {
       "query"?: {
         "action"?: string;
         "actor_subject"?: string;
+        "after"?: string;
         "created_after"?: string;
         "created_before"?: string;
         "limit"?: number;

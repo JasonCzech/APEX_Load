@@ -10,6 +10,7 @@ package api
 // double-prune. A meta audit event records each prune for traceability.
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"strconv"
@@ -41,8 +42,10 @@ func auditRetentionInterval() time.Duration {
 }
 
 // pruneAuditRetention deletes audit events and usage snapshots older than the
-// configured retention window. It is a no-op when retention is disabled.
-func (s *Server) pruneAuditRetention(now time.Time) {
+// configured retention window. It is a no-op when retention is disabled. The
+// audit prune runs in batches and stops between them when ctx is done (server
+// shutdown); what it pruned by then is still recorded.
+func (s *Server) pruneAuditRetention(ctx context.Context, now time.Time) {
 	if s == nil || s.store == nil {
 		return
 	}
@@ -55,7 +58,7 @@ func (s *Server) pruneAuditRetention(now time.Time) {
 		return
 	}
 	cutoff := now.UTC().Add(-retention)
-	auditPruned, err := s.store.DeleteAuditEventsBefore(cutoff)
+	auditPruned, err := s.store.DeleteAuditEventsBefore(ctx, cutoff)
 	if err != nil {
 		slog.Warn("audit retention prune failed", "table", "audit_events", "error", err)
 	}
@@ -95,5 +98,5 @@ func (s *Server) startAuditRetentionCadence() {
 	if auditRetentionDays() <= 0 {
 		return
 	}
-	s.auditRetentionCancel = s.startLeaderPeriodicTask(auditRetentionInterval(), s.pruneAuditRetention)
+	s.auditRetentionCancel = s.startLeaderPeriodicTaskContext(auditRetentionInterval(), s.pruneAuditRetention)
 }

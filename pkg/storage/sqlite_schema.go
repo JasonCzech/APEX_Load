@@ -2074,9 +2074,23 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 // reporting. online defers the build on PostgreSQL to the online builder when
 // the table already exists (schema_online_indexes.go); SQLite ignores it.
 type schemaIndex struct {
-	query  string
-	name   string
-	online bool
+	query string
+	// postgres, when set, is the statement PostgreSQL builds instead of
+	// query: the index orders on insert_seq, a column only PostgreSQL has
+	// (insertion_order.go). It is written as PostgreSQL runs it and passes
+	// through rewriteSQL unchanged.
+	postgres string
+	name     string
+	online   bool
+}
+
+// statement is the CREATE INDEX statement of index on dialect, before
+// rewriteSQL.
+func (index schemaIndex) statement(dialect storeDialect) string {
+	if dialect == storeDialectPostgres && index.postgres != "" {
+		return index.postgres
+	}
+	return index.query
 }
 
 var dataPoolRowsPageIndex = schemaIndex{
@@ -2121,7 +2135,11 @@ var schemaIndexesBeforeIndexWave = []schemaIndex{
 	{query: `CREATE INDEX IF NOT EXISTS idx_dynatrace_operations_poll ON dynatrace_operations(collector_id,state,expires_at)`, name: "idx_dynatrace_operations_poll"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_appdynamics_inspections_poll ON appdynamics_inspections(collector_id,state,expires_at)`, name: "idx_appdynamics_inspections_poll"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_appdynamics_quota_expiry ON appdynamics_quota_leases(resource_key,expires_at)`, name: "idx_appdynamics_quota_expiry"},
-	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_scope_time ON object_activity_events(project_id,created_at,id)`, name: "idx_object_activity_scope_time"},
+	// On PostgreSQL the trailing insert_seq and id let a backward scan
+	// deliver ListObjectActivity's newest-first order (newestFirst), so a
+	// page, or a keyset page after a cursor, reads only the rows it returns.
+	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_scope_time ON object_activity_events(project_id,created_at,id)`, name: "idx_object_activity_scope_time",
+		postgres: `CREATE INDEX IF NOT EXISTS idx_object_activity_scope_time ON object_activity_events(project_id,created_at,insert_seq NULLS FIRST,id)`},
 	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_resource_time ON object_activity_events(project_id,resource_type,resource_id,created_at)`, name: "idx_object_activity_resource_time"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_summary ON object_activity_events(project_id,resource_type,resource_id,action,status,created_at)`, name: "idx_object_activity_summary"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_preparations_test ON preparations(test_id, expires_at)`, name: "idx_preparations_test"},
@@ -2235,7 +2253,11 @@ var schemaIndexesBeforeIndexWave = []schemaIndex{
 	// audit_events and usage_accounting_snapshots grow unbounded on a long-lived
 	// controller; index the hot ListAuditEvents path (ORDER BY created_at DESC plus
 	// frequent project/actor filters) and the retention-prune scan.
-	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at)`, name: "idx_audit_events_created"},
+	// On PostgreSQL idx_audit_events_created also carries insert_seq and id:
+	// read backward it delivers ListAuditEvents' newest-first order, and
+	// forward the retention batches' oldest-first order, with no sort.
+	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at)`, name: "idx_audit_events_created",
+		postgres: `CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at, insert_seq NULLS FIRST, id)`},
 	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_project_created ON audit_events(project_id, created_at)`, name: "idx_audit_events_project_created"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_actor_created ON audit_events(actor_subject, created_at)`, name: "idx_audit_events_actor_created"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_action_status_created ON audit_events(action, status, created_at)`, name: "idx_audit_events_action_status_created"},

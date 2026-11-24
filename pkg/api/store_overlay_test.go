@@ -2051,13 +2051,13 @@ func (o *sqliteStoreOverlay) DeleteArchiveVersionCleanupJob(a0 string) error {
 	return o.base().DeleteArchiveVersionCleanupJob(a0)
 }
 
-func (o *sqliteStoreOverlay) DeleteAuditEventsBefore(a0 time.Time) (int64, error) {
+func (o *sqliteStoreOverlay) DeleteAuditEventsBefore(a0 context.Context, a1 time.Time) (int64, error) {
 	if fake, ok := o.fake.(interface {
-		DeleteAuditEventsBefore(time.Time) (int64, error)
+		DeleteAuditEventsBefore(context.Context, time.Time) (int64, error)
 	}); ok {
-		return fake.DeleteAuditEventsBefore(a0)
+		return fake.DeleteAuditEventsBefore(a0, a1)
 	}
-	return o.base().DeleteAuditEventsBefore(a0)
+	return o.base().DeleteAuditEventsBefore(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) DeleteAuthoringSession(a0 string) error {
@@ -9190,13 +9190,13 @@ func (o *storeInterfaceOverlay) DeleteApplication(a0 string) error {
 	return o.base().DeleteApplication(a0)
 }
 
-func (o *storeInterfaceOverlay) DeleteAuditEventsBefore(a0 time.Time) (int64, error) {
+func (o *storeInterfaceOverlay) DeleteAuditEventsBefore(a0 context.Context, a1 time.Time) (int64, error) {
 	if fake, ok := o.fake.(interface {
-		DeleteAuditEventsBefore(time.Time) (int64, error)
+		DeleteAuditEventsBefore(context.Context, time.Time) (int64, error)
 	}); ok {
-		return fake.DeleteAuditEventsBefore(a0)
+		return fake.DeleteAuditEventsBefore(a0, a1)
 	}
-	return o.base().DeleteAuditEventsBefore(a0)
+	return o.base().DeleteAuditEventsBefore(a0, a1)
 }
 
 func (o *storeInterfaceOverlay) DeleteCapacityReservation(a0 string) error {

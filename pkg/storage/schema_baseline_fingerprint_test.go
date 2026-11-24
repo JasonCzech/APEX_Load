@@ -14,7 +14,7 @@ import "testing"
 // change is a migration (WP3.2), never an edit of the baseline.
 const (
 	pinnedSQLiteBaselineFingerprint   = "b9ad0abbe60b2353ac1d7e22d410c37f9ca29d0d4093c6ddf4d077900d743c96"
-	pinnedPostgresBaselineFingerprint = "53d54e5fc34dc2bc0fb52f89e59c93ed21a70e76ac3eb320619b04e81eed2073"
+	pinnedPostgresBaselineFingerprint = "abe01f8045711a1ebc0c8eb1460358e43b85df5963a2881cfecb3874b2ddd7da"
 )
 
 func TestBaselineFingerprintsArePinned(t *testing.T) {
