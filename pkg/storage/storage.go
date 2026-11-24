@@ -1538,6 +1538,14 @@ type TestRecord struct {
 	// never started under a durable execution fence. Archive recovery compares
 	// it with the archive provenance to identify a failed-over run's archive.
 	ExecutionGeneration uint64 `json:"-"`
+	// TerminalSummaryJSON is the finished run's summary (its compacted last
+	// metrics point and sparkline), an opaque JSON blob with a schema_version
+	// that the API package owns (data-model remediation WP5.3). It is written
+	// once, in the same statement that records the terminal status: a status
+	// write and a full-row save of a terminal run store it only while the row
+	// has none, and a write that leaves the run non-terminal clears it. Boot
+	// and HA reload read it instead of the interval history.
+	TerminalSummaryJSON string `json:"-"`
 
 	// Expected parent revisions are optional create-only compare-and-swap
 	// evidence. They are checked while the parent rows are locked in the same

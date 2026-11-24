@@ -991,7 +991,7 @@ func (a *runArtifacts) finalize(test *ManagedTest, finalStatus string, endTime t
 	// side effect. A crash after the local manifest commit is then recoverable by
 	// the orphan scanner without startup reconciliation rewriting the run FAILED.
 	if a.runner != nil && test != nil && archiveRecord != nil {
-		if err := a.runner.persistStoredTestStatus(test.ID, test.executionFence, finalStatus, &endTime, finalError); err != nil {
+		if err := a.runner.persistStoredTerminalTestStatusUnlocked(test, finalStatus, &endTime, finalError); err != nil {
 			if isStoredTestTransitionCancelled(err) {
 				// A deleted durable row is a tombstone. Keep the locally staged artifact
 				// unpublished and suppress every downstream terminal side effect.

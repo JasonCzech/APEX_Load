@@ -59,14 +59,18 @@ func readBaselineReference(t *testing.T, dialect storeDialect) baselineReference
 // function's SET search_path.
 var postgresFunctionSearchPathLine = regexp.MustCompile(`(?m)^\s*SET search_path TO .*\n`)
 
-// The column the baseline adds to tests, as the catalog JSON and the
-// canonical table text print it.
-const intendedTestsColumn = "scenario_auto_assigned"
+// The columns the baseline adds to tests, as the catalog JSON and the
+// canonical table text print them: scenario_auto_assigned (scripts-only run
+// scenarios) and terminal_summary_json (WP5.3, the finished-run summary).
+var intendedTestsColumns = []string{"scenario_auto_assigned", "terminal_summary_json"}
 
-var (
-	intendedTestsColumnJSON = regexp.MustCompile(`\{"Name":"scenario_auto_assigned"[^}]*\},?`)
-	intendedTestsColumnLine = regexp.MustCompile(`(?m)^[^\n]*scenario_auto_assigned[^\n]*\n`)
-)
+func intendedTestsColumnJSON(column string) *regexp.Regexp {
+	return regexp.MustCompile(`\{"Name":"` + regexp.QuoteMeta(column) + `"[^}]*\},?`)
+}
+
+func intendedTestsColumnLine(column string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[^\n]*` + regexp.QuoteMeta(column) + `[^\n]*\n`)
+}
 
 // intendedPostgresFloatColumns names, per table, the float columns the
 // baseline creates as DOUBLE PRECISION on PostgreSQL where the reference
@@ -559,14 +563,17 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 	definition = withoutWP45References(t, dialect, key, definition)
 	definition = withoutWP46DeleteActions(t, dialect, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
-	// was auto-assigned (scripts_only_run_scenario.go): a column the baseline
-	// adds on purpose.
+	// was auto-assigned (scripts_only_run_scenario.go), and
+	// tests.terminal_summary_json holds a finished run's summary (WP5.3):
+	// columns the baseline adds on purpose.
 	if strings.HasSuffix(key, ":tests") && !strings.HasPrefix(key, "relation:") {
-		if !strings.Contains(definition, intendedTestsColumn) {
-			t.Errorf("%s has no %s", key, intendedTestsColumn)
+		for _, column := range intendedTestsColumns {
+			if !strings.Contains(definition, column) {
+				t.Errorf("%s has no %s", key, column)
+			}
+			definition = intendedTestsColumnJSON(column).ReplaceAllString(definition, "")
+			definition = intendedTestsColumnLine(column).ReplaceAllString(definition, "")
 		}
-		definition = intendedTestsColumnJSON.ReplaceAllString(definition, "")
-		definition = intendedTestsColumnLine.ReplaceAllString(definition, "")
 		return definition
 	}
 	// An added column is taken out first; the table's other intended changes

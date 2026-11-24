@@ -361,7 +361,7 @@ func prepareTestSaveArgs(test *TestRecord) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []any{test.ID, test.RefKey, test.MaterializationKey, test.Name, test.Status, test.ApplicationID, test.ReleaseID, nullableString(test.ScenarioID), test.ProjectID, nullableStringPointer(test.FolderID), test.ScenarioMode, test.TerminationMode, test.ScriptShakeout, test.ResourceBaseline, test.StartDelay, assignmentJSON, test.TotalVUsers, test.Duration, test.StartTime, test.ScheduledStartAt, test.StartedAt, test.PendingSince, test.PausedAt, test.CumulativePause, test.CapacityWindowStartAt, test.CapacityWindowEndAt, test.BaselinePinned, test.BaselinePinnedAt, test.EndTime, test.Error, test.CreatedBySubject, test.CreatedByDisplayName, test.StartedBySubject, test.StartedByDisplayName, test.StoppedBySubject, test.StoppedByDisplayName, groupsJSON, dataPoolsJSON, runtimeSettingsJSON, goalConfigJSON, trafficProfileJSON, elkCaptureJSON, dynatraceCaptureJSON, startAuthorizationJSON, executionPlanApprovalJSON, executionPlanJSON, initialProvenanceValue, nullableStringPointer(test.TimeslotID), monitorBindingsJSON, traceContextJSON, jointEvidenceJSON, analysisPolicySelectionsJSON, nullableString(strings.TrimSpace(test.TelemetryAcceptancePolicyID)), nullableString(strings.TrimSpace(test.TelemetryBudgetPolicyID)), scenarioAutoAssignedValue(test)}, nil
+	return []any{test.ID, test.RefKey, test.MaterializationKey, test.Name, test.Status, test.ApplicationID, test.ReleaseID, nullableString(test.ScenarioID), test.ProjectID, nullableStringPointer(test.FolderID), test.ScenarioMode, test.TerminationMode, test.ScriptShakeout, test.ResourceBaseline, test.StartDelay, assignmentJSON, test.TotalVUsers, test.Duration, test.StartTime, test.ScheduledStartAt, test.StartedAt, test.PendingSince, test.PausedAt, test.CumulativePause, test.CapacityWindowStartAt, test.CapacityWindowEndAt, test.BaselinePinned, test.BaselinePinnedAt, test.EndTime, test.Error, test.CreatedBySubject, test.CreatedByDisplayName, test.StartedBySubject, test.StartedByDisplayName, test.StoppedBySubject, test.StoppedByDisplayName, groupsJSON, dataPoolsJSON, runtimeSettingsJSON, goalConfigJSON, trafficProfileJSON, elkCaptureJSON, dynatraceCaptureJSON, startAuthorizationJSON, executionPlanApprovalJSON, executionPlanJSON, initialProvenanceValue, nullableStringPointer(test.TimeslotID), monitorBindingsJSON, traceContextJSON, jointEvidenceJSON, analysisPolicySelectionsJSON, nullableString(strings.TrimSpace(test.TelemetryAcceptancePolicyID)), nullableString(strings.TrimSpace(test.TelemetryBudgetPolicyID)), scenarioAutoAssignedValue(test), terminalSummarySaveValue(test)}, nil
 }
 
 // validateTestPlacement locks and verifies every durable tenant-bearing parent
@@ -862,7 +862,7 @@ func (s *SQLiteStore) ListTestCapacityBindings(testIDs []string) ([]TestCapacity
 }
 
 func testSelectColumns() string {
-	return `SELECT id, COALESCE(ref_key, ''), COALESCE(materialization_key, ''), name, status, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), project_id, folder_id, COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(start_delay, ''), COALESCE(assignment_json, ''), total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, COALESCE(cumulative_pause_ns, 0), capacity_window_start_at, capacity_window_end_at, COALESCE(baseline_pinned, 0), baseline_pinned_at, end_time, error, COALESCE(created_by_subject, ''), COALESCE(created_by_display_name, ''), COALESCE(started_by_subject, ''), COALESCE(started_by_display_name, ''), COALESCE(stopped_by_subject, ''), COALESCE(stopped_by_display_name, ''), groups_json, COALESCE(data_pools_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(goal_config_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(elk_capture_json, ''), COALESCE(dynatrace_capture_json, ''), COALESCE(start_authorization_json, ''), COALESCE(execution_plan_approval_json, ''), COALESCE(execution_plan_json, ''), COALESCE(initial_provenance_json, ''), timeslot_id, COALESCE(continuity_checkpoint_json, ''), COALESCE(monitor_bindings_json,''), COALESCE(trace_context_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(execution_generation, 0), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, ''), COALESCE(scenario_auto_assigned, 0)`
+	return `SELECT id, COALESCE(ref_key, ''), COALESCE(materialization_key, ''), name, status, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), project_id, folder_id, COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(start_delay, ''), COALESCE(assignment_json, ''), total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, COALESCE(cumulative_pause_ns, 0), capacity_window_start_at, capacity_window_end_at, COALESCE(baseline_pinned, 0), baseline_pinned_at, end_time, error, COALESCE(created_by_subject, ''), COALESCE(created_by_display_name, ''), COALESCE(started_by_subject, ''), COALESCE(started_by_display_name, ''), COALESCE(stopped_by_subject, ''), COALESCE(stopped_by_display_name, ''), groups_json, COALESCE(data_pools_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(goal_config_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(elk_capture_json, ''), COALESCE(dynatrace_capture_json, ''), COALESCE(start_authorization_json, ''), COALESCE(execution_plan_approval_json, ''), COALESCE(execution_plan_json, ''), COALESCE(initial_provenance_json, ''), timeslot_id, COALESCE(continuity_checkpoint_json, ''), COALESCE(monitor_bindings_json,''), COALESCE(trace_context_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(execution_generation, 0), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, ''), COALESCE(scenario_auto_assigned, 0), COALESCE(terminal_summary_json, '')`
 }
 
 // rowScanner abstracts *sql.Row and *sql.Rows so scan helpers work with both
@@ -877,7 +877,7 @@ func scanTest(scanner rowScanner) (TestRecord, error) {
 	var test TestRecord
 	var groupsJSON, dataPoolsJSON, assignmentJSON, runtimeSettingsJSON, goalConfigJSON, trafficProfileJSON, elkCaptureJSON, dynatraceCaptureJSON, startAuthorizationJSON, executionPlanApprovalJSON, executionPlanJSON, initialProvenanceJSON, monitorBindingsJSON, traceContextJSON, jointEvidenceJSON, analysisPolicySelectionsJSON string
 	var executionGeneration int64
-	if err := scanner.Scan(&test.ID, &test.RefKey, &test.MaterializationKey, &test.Name, &test.Status, &test.ApplicationID, &test.ReleaseID, &test.ScenarioID, &test.ProjectID, &test.FolderID, &test.ScenarioMode, &test.TerminationMode, &test.ScriptShakeout, &test.ResourceBaseline, &test.StartDelay, &assignmentJSON, &test.TotalVUsers, &test.Duration, &test.StartTime, &test.ScheduledStartAt, &test.StartedAt, &test.PendingSince, &test.PausedAt, &test.CumulativePause, &test.CapacityWindowStartAt, &test.CapacityWindowEndAt, &test.BaselinePinned, &test.BaselinePinnedAt, &test.EndTime, &test.Error, &test.CreatedBySubject, &test.CreatedByDisplayName, &test.StartedBySubject, &test.StartedByDisplayName, &test.StoppedBySubject, &test.StoppedByDisplayName, &groupsJSON, &dataPoolsJSON, &runtimeSettingsJSON, &goalConfigJSON, &trafficProfileJSON, &elkCaptureJSON, &dynatraceCaptureJSON, &startAuthorizationJSON, &executionPlanApprovalJSON, &executionPlanJSON, &initialProvenanceJSON, &test.TimeslotID, &test.ContinuityCheckpoint, &monitorBindingsJSON, &traceContextJSON, &jointEvidenceJSON, &analysisPolicySelectionsJSON, &executionGeneration, &test.TelemetryAcceptancePolicyID, &test.TelemetryBudgetPolicyID, &test.ScenarioAutoAssigned); err != nil {
+	if err := scanner.Scan(&test.ID, &test.RefKey, &test.MaterializationKey, &test.Name, &test.Status, &test.ApplicationID, &test.ReleaseID, &test.ScenarioID, &test.ProjectID, &test.FolderID, &test.ScenarioMode, &test.TerminationMode, &test.ScriptShakeout, &test.ResourceBaseline, &test.StartDelay, &assignmentJSON, &test.TotalVUsers, &test.Duration, &test.StartTime, &test.ScheduledStartAt, &test.StartedAt, &test.PendingSince, &test.PausedAt, &test.CumulativePause, &test.CapacityWindowStartAt, &test.CapacityWindowEndAt, &test.BaselinePinned, &test.BaselinePinnedAt, &test.EndTime, &test.Error, &test.CreatedBySubject, &test.CreatedByDisplayName, &test.StartedBySubject, &test.StartedByDisplayName, &test.StoppedBySubject, &test.StoppedByDisplayName, &groupsJSON, &dataPoolsJSON, &runtimeSettingsJSON, &goalConfigJSON, &trafficProfileJSON, &elkCaptureJSON, &dynatraceCaptureJSON, &startAuthorizationJSON, &executionPlanApprovalJSON, &executionPlanJSON, &initialProvenanceJSON, &test.TimeslotID, &test.ContinuityCheckpoint, &monitorBindingsJSON, &traceContextJSON, &jointEvidenceJSON, &analysisPolicySelectionsJSON, &executionGeneration, &test.TelemetryAcceptancePolicyID, &test.TelemetryBudgetPolicyID, &test.ScenarioAutoAssigned, &test.TerminalSummaryJSON); err != nil {
 		return test, err
 	}
 	if executionGeneration > 0 {
@@ -1133,13 +1133,20 @@ func (s *SQLiteStore) ListTestsByContext(applicationID string, releaseID string,
 }
 
 func (s *SQLiteStore) UpdateTestStatus(id string, status string, endTime *time.Time, errStr string) error {
+	return s.UpdateTestStatusWithSummary(id, status, endTime, errStr, "")
+}
+
+// UpdateTestStatusWithSummary is UpdateTestStatus that also records a
+// terminal run's summary in the same statement (terminalSummaryStatusAssignment).
+func (s *SQLiteStore) UpdateTestStatusWithSummary(id string, status string, endTime *time.Time, errStr, summary string) error {
 	status = canonicalTestStatus(status)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ? WHERE id = ?`, status, endTime, errStr, id); err != nil {
+	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
+	if _, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+` WHERE id = ?`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id})...); err != nil {
 		return err
 	}
 	if strings.EqualFold(strings.TrimSpace(status), "FAILED") {
@@ -1162,14 +1169,21 @@ func (s *SQLiteStore) UpdateTestStatus(id string, status string, endTime *time.T
 }
 
 func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime *time.Time, errStr string) (TestStatusTransitionResult, error) {
+	return s.UpdateTestStatusIfActiveWithSummary(id, status, endTime, errStr, "")
+}
+
+// UpdateTestStatusIfActiveWithSummary is UpdateTestStatusIfActive that also
+// records a terminal run's summary in the same statement.
+func (s *SQLiteStore) UpdateTestStatusIfActiveWithSummary(id string, status string, endTime *time.Time, errStr, summary string) (TestStatusTransitionResult, error) {
 	status = canonicalTestStatus(status)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
-		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr, id, status}, activeRunStatusArgs)...)
+	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
+	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
+		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1230,6 +1244,13 @@ func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime
 // predicate is part of the UPDATE, so an ID deleted/recreated between a prior
 // read and this write cannot be changed by stale recovery work.
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, materializationKey, status string, endTime *time.Time, errStr string) (TestStatusTransitionResult, error) {
+	return s.UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(id, materializationKey, status, endTime, errStr, "")
+}
+
+// UpdateTestStatusIfActiveAndMaterializationKeyWithSummary is
+// UpdateTestStatusIfActiveAndMaterializationKey that also records a terminal
+// run's summary in the same statement.
+func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(id, materializationKey, status string, endTime *time.Time, errStr, summary string) (TestStatusTransitionResult, error) {
 	status = canonicalTestStatus(status)
 	materializationKey = strings.TrimSpace(materializationKey)
 	if materializationKey == "" {
@@ -1240,10 +1261,11 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, material
 		return "", err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
+	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
+	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
 		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
 		  AND (status = ? OR status IN `+activeRunStatusIn+`)`,
-		joinArgs([]any{status, endTime, errStr, id, materializationKey, status}, activeRunStatusArgs)...)
+		joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1272,6 +1294,13 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, material
 // transaction. Neither an ID reuse nor a superseded controller epoch can land
 // a stale execution-plan cleanup on a successor's test row.
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(id, materializationKey, status string, endTime *time.Time, errStr, leaseName, leaseOwnerID string, leaseGeneration uint64) (TestStatusTransitionResult, error) {
+	return s.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(id, materializationKey, status, endTime, errStr, "", leaseName, leaseOwnerID, leaseGeneration)
+}
+
+// UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary is
+// UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld that also
+// records a terminal run's summary in the same statement.
+func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(id, materializationKey, status string, endTime *time.Time, errStr, summary, leaseName, leaseOwnerID string, leaseGeneration uint64) (TestStatusTransitionResult, error) {
 	status = canonicalTestStatus(status)
 	materializationKey = strings.TrimSpace(materializationKey)
 	leaseName = strings.TrimSpace(leaseName)
@@ -1291,10 +1320,11 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	if !held {
 		return TestStatusTransitionFenced, nil
 	}
-	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
+	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
+	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
 		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
 		  AND (status = ? OR status IN `+activeRunStatusIn+`)`,
-		joinArgs([]any{status, endTime, errStr, id, materializationKey, status}, activeRunStatusArgs)...)
+		joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1351,6 +1381,13 @@ func (s *SQLiteStore) classifyMaterializationStatusTransition(id, materializatio
 // callback from an older controller epoch cannot terminalize a successor's
 // active run.
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status string, endTime *time.Time, errStr, leaseName, leaseOwnerID string) (TestStatusTransitionResult, error) {
+	return s.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, status, endTime, errStr, "", leaseName, leaseOwnerID)
+}
+
+// UpdateTestStatusIfActiveAndLeaseHeldWithSummary is
+// UpdateTestStatusIfActiveAndLeaseHeld that also records a terminal run's
+// summary in the same statement.
+func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string, status string, endTime *time.Time, errStr, summary, leaseName, leaseOwnerID string) (TestStatusTransitionResult, error) {
 	status = canonicalTestStatus(status)
 	leaseName = strings.TrimSpace(leaseName)
 	leaseOwnerID = strings.TrimSpace(leaseOwnerID)
@@ -1371,8 +1408,9 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status str
 		return TestStatusTransitionFenced, nil
 	}
 
-	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
-		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr, id, status}, activeRunStatusArgs)...)
+	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
+	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
+		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}

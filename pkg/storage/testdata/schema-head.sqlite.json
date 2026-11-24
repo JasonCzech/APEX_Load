@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 100,
-  "fingerprint": "175676e9575bca9107cca47697c5a4bfc8b131349e5cc2816862e7a33842f88f",
+  "fingerprint": "736417470d7dc495bfc1647056000572c7f08a781e22add7962362e828c6e464",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -4205,6 +4205,7 @@
         {"name":"telemetry_budget_policy_id","type":"TEXT"},
         {"name":"telemetry_checkpoint_json","type":"TEXT"},
         {"name":"telemetry_checkpoint_revision","type":"BIGINT","not_null":true,"default":"0"},
+        {"name":"terminal_summary_json","type":"TEXT"},
         {"name":"termination_mode","type":"TEXT","not_null":true,"default":"'duration'"},
         {"name":"timeslot_id","type":"TEXT"},
         {"name":"total_vusers","type":"INTEGER"},
