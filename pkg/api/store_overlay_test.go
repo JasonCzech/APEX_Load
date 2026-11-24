@@ -2719,6 +2719,15 @@ func (o *sqliteStoreOverlay) DeleteScriptAuthoringIfCurrent(a0 string, a1 storag
 	return o.base().DeleteScriptAuthoringIfCurrent(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) DeleteScriptDebugRun(a0 context.Context, a1 string, a2 string, a3 string) error {
+	if fake, ok := o.fake.(interface {
+		DeleteScriptDebugRun(context.Context, string, string, string) error
+	}); ok {
+		return fake.DeleteScriptDebugRun(a0, a1, a2, a3)
+	}
+	return o.base().DeleteScriptDebugRun(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) DeleteScriptIfUnchanged(a0 string, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteScriptIfUnchanged(string, time.Time) (bool, error)
@@ -4256,6 +4265,24 @@ func (o *sqliteStoreOverlay) GetScriptAuthoringSnapshotByRefKey(a0 string) (*sto
 		return fake.GetScriptAuthoringSnapshotByRefKey(a0)
 	}
 	return o.base().GetScriptAuthoringSnapshotByRefKey(a0)
+}
+
+func (o *sqliteStoreOverlay) GetScriptDebugRunFull(a0 context.Context, a1 string, a2 string, a3 string) (*storage.ScriptDebugRun, error) {
+	if fake, ok := o.fake.(interface {
+		GetScriptDebugRunFull(context.Context, string, string, string) (*storage.ScriptDebugRun, error)
+	}); ok {
+		return fake.GetScriptDebugRunFull(a0, a1, a2, a3)
+	}
+	return o.base().GetScriptDebugRunFull(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) GetScriptDebugRunMeta(a0 context.Context, a1 string, a2 string, a3 string) (*storage.ScriptDebugRunMeta, error) {
+	if fake, ok := o.fake.(interface {
+		GetScriptDebugRunMeta(context.Context, string, string, string) (*storage.ScriptDebugRunMeta, error)
+	}); ok {
+		return fake.GetScriptDebugRunMeta(a0, a1, a2, a3)
+	}
+	return o.base().GetScriptDebugRunMeta(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) GetScriptRecording(a0 string) (*storage.ScriptRecordingRecord, error) {
@@ -5852,6 +5879,15 @@ func (o *sqliteStoreOverlay) ListScriptAuthoringSnapshots(a0 string, a1 *string)
 	return o.base().ListScriptAuthoringSnapshots(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListScriptDebugRuns(a0 context.Context, a1 string, a2 string, a3 string, a4 int) ([]storage.ScriptDebugRunHeader, error) {
+	if fake, ok := o.fake.(interface {
+		ListScriptDebugRuns(context.Context, string, string, string, int) ([]storage.ScriptDebugRunHeader, error)
+	}); ok {
+		return fake.ListScriptDebugRuns(a0, a1, a2, a3, a4)
+	}
+	return o.base().ListScriptDebugRuns(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) ListScripts(a0 string, a1 *string) ([]*dsl.Script, error) {
 	if fake, ok := o.fake.(interface {
 		ListScripts(string, *string) ([]*dsl.Script, error)
@@ -6274,6 +6310,15 @@ func (o *sqliteStoreOverlay) PruneEntraAuth(a0 context.Context, a1 time.Time) er
 		return fake.PruneEntraAuth(a0, a1)
 	}
 	return o.base().PruneEntraAuth(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) PruneExpiredScriptDebugRuns(a0 context.Context, a1 time.Time) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		PruneExpiredScriptDebugRuns(context.Context, time.Time) (int64, error)
+	}); ok {
+		return fake.PruneExpiredScriptDebugRuns(a0, a1)
+	}
+	return o.base().PruneExpiredScriptDebugRuns(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) PruneManagementPolls(a0 string, a1 time.Time, a2 int) (int64, error) {
@@ -7780,6 +7825,15 @@ func (o *sqliteStoreOverlay) SaveScript(a0 *dsl.Script) error {
 		return fake.SaveScript(a0)
 	}
 	return o.base().SaveScript(a0)
+}
+
+func (o *sqliteStoreOverlay) SaveScriptDebugRun(a0 context.Context, a1 storage.ScriptDebugRun) (*storage.ScriptDebugRun, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SaveScriptDebugRun(context.Context, storage.ScriptDebugRun) (*storage.ScriptDebugRun, bool, error)
+	}); ok {
+		return fake.SaveScriptDebugRun(a0, a1)
+	}
+	return o.base().SaveScriptDebugRun(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) SaveScriptRecording(a0 *storage.ScriptRecordingRecord) error {

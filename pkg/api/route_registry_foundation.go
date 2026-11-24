@@ -82,4 +82,5 @@ var modularAPIRouteCatalogs = []apiRouteCatalog{
 	recordingProfileAPIRouteCatalog,
 	scriptLoadRunsAPIRouteCatalog,
 	scriptDebugConcurrencyAPIRouteCatalog,
+	scriptDebugSavedRunsAPIRouteCatalog,
 }

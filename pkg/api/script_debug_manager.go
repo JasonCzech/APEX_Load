@@ -170,6 +170,8 @@ type ScriptDebugSession struct {
 	// A terminal-looking status without this proof must be cleared/retired when
 	// cancellation reconciliation observes a lost fence.
 	terminalFenceEstablished bool
+	resolvedContentRevision  string
+	configuredIterations     int
 	retainedEventJSONBytes   int
 	eventJSONBytes           []int
 	executionContext         context.Context
@@ -206,6 +208,7 @@ type ScriptDebugManager struct {
 	// the manager read lock.
 	correlationBudgetMu            sync.Mutex
 	janitorCancel                  context.CancelFunc
+	savedRunPruner                 func(time.Time)
 	closed                         bool
 	closeOnce                      sync.Once
 	closeDone                      chan struct{}
@@ -233,6 +236,17 @@ func (m *ScriptDebugManager) setCompletionHook(hook replayCompletionHook) {
 
 func (m *ScriptDebugManager) setSessionIDReserver(reserve replaySessionIDReserver) {
 	m.reserveID = reserve
+}
+
+// SetSavedRunPruner registers a durable cleanup callback invoked after each
+// PruneExpired pass once manager locks are dropped.
+func (m *ScriptDebugManager) SetSavedRunPruner(fn func(time.Time)) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.savedRunPruner = fn
+	m.mu.Unlock()
 }
 
 func (m *ScriptDebugManager) StartJanitor(ctx context.Context) {
@@ -491,6 +505,8 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 		reservation:                  leaseSignal,
 		releaseID:                    releaseReservation,
 		workerDone:                   make(chan struct{}),
+		resolvedContentRevision:      strings.TrimSpace(req.ResolvedContentRevision),
+		configuredIterations:         iterations,
 	}
 	if req.StartPaused {
 		session.Status = ScriptDebugPaused
@@ -551,6 +567,7 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 			LiveTableSeeds:  req.LiveTableSeeds,
 			ReplaySessionID: sessionID,
 			GroupName:       groupName,
+			ScriptRevision:  session.resolvedContentRevision,
 			RuntimeProfile:  &session.RuntimeProfile,
 			Variables:       req.Variables,
 			RedactionRules:  req.RedactionRules,
@@ -765,8 +782,12 @@ func (m *ScriptDebugManager) PruneExpired() int {
 	now := m.retention.clock()
 	m.mu.Lock()
 	removed, releases := m.pruneExpiredLocked(now)
+	pruner := m.savedRunPruner
 	m.mu.Unlock()
 	releaseRetainedReplaySessionSignals(releases)
+	if pruner != nil {
+		pruner(now)
+	}
 	return removed
 }
 
@@ -1754,6 +1775,92 @@ func (m *ScriptDebugManager) ExportForProject(sessionID, projectID, format strin
 
 func (m *ScriptDebugManager) ExportForProjectChecked(sessionID, projectID, format string) ([]byte, string, bool, error) {
 	return m.exportForProjectChecked(sessionID, projectID, format)
+}
+
+type scriptDebugSaveSnapshot struct {
+	Session         *ScriptDebugSession
+	Iterations      int
+	ContentRevision string
+}
+
+var (
+	errScriptDebugReplayNotSavable           = errors.New("replay sessions cannot be saved; only debugger sessions are eligible")
+	errScriptDebugSessionNotTerminalOrFenced = errors.New("debug session must finish cleanly before it can be saved")
+	errScriptDebugDraftNotSavable            = errors.New("save the script to keep runs; export is available")
+	errScriptDebugEvidenceUnavailable        = errors.New("runtime evidence is unavailable for this session")
+	errScriptDebugConcurrencySaveNotEnabled  = errors.New("saving multi-VUser debug sessions is not available yet")
+)
+
+// SnapshotForSave validates that the session is an eligible terminal fenced
+// debugger session for a stored script and returns an isolated snapshot copy.
+func (m *ScriptDebugManager) SnapshotForSave(sessionID, projectID string) (scriptDebugSaveSnapshot, bool, error) {
+	if m == nil {
+		return scriptDebugSaveSnapshot{}, false, nil
+	}
+	now := m.retention.clock()
+	var pruneReleases []*replaySessionLeaseSignal
+	defer func() { releaseRetainedReplaySessionSignals(pruneReleases) }()
+	m.mu.Lock()
+	_, pruneReleases = m.pruneExpiredLocked(now)
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, false, nil
+	}
+
+	session.mu.Lock()
+	session.reconcileRuntimeStateLocked()
+	if session.reservation.failureOrExpired(time.Now()) != nil ||
+		!replaySessionProjectMatches(session.ProjectID, projectID) {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, false, nil
+	}
+	mode := normalizeReplaySessionMode(session.Mode)
+	if mode == "replay" || mode == "browser_replay" {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugReplayNotSavable
+	}
+	if !replaySessionStatusTerminal(session.Status) || !session.terminalFenceEstablished {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugSessionNotTerminalOrFenced
+	}
+	if strings.TrimSpace(session.ScriptID) == "" {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugDraftNotSavable
+	}
+	unavailable := session.RuntimeEvidenceUnavailable ||
+		(session.FinalReport != nil && session.FinalReport.RuntimeEvidenceUnavailable) ||
+		(session.concurrencySink != nil && session.concurrencySink.evidenceUnavailable.Load())
+	if unavailable {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugEvidenceUnavailable
+	}
+	if mode == "concurrency" {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugConcurrencySaveNotEnabled
+	}
+	if session.FinalReport == nil {
+		session.mu.Unlock()
+		m.mu.Unlock()
+		return scriptDebugSaveSnapshot{}, true, errScriptDebugEvidenceUnavailable
+	}
+	session.lastActivityAt = now
+	snapshot := session.snapshotLocked()
+	iterations := max(1, session.configuredIterations)
+	contentRevision := session.resolvedContentRevision
+	session.mu.Unlock()
+	m.mu.Unlock()
+	return scriptDebugSaveSnapshot{
+		Session:         snapshot,
+		Iterations:      iterations,
+		ContentRevision: contentRevision,
+	}, true, nil
 }
 
 func (m *ScriptDebugManager) exportForProject(sessionID, projectID, format string) ([]byte, string, bool) {

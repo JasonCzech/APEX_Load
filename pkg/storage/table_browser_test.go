@@ -482,6 +482,7 @@ func TestTableBrowserNeverShowsSecretShapedColumns(t *testing.T) {
 		"local_auth_sessions.expires_at": true,
 		// Content digests identify data; they unlock nothing.
 		"execution_plan_approvals.plan_content_hash": true, "github_script_links.content_hash": true,
+		"script_debug_runs.script_content_hash": true,
 		"live_table_journal.payload_hash": true, "live_tables.checkpoint_hash": true,
 		"live_tables.initial_checkpoint_hash": true, "monitor_collection_leases.identity_hash": true,
 		"monitor_collection_leases.scope_hash": true, "monitor_management_polls.identity_hash": true,

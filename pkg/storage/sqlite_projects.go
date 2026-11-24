@@ -1767,6 +1767,7 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM github_script_sync_target_owners WHERE project_id = ? OR script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM github_script_links WHERE script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM script_recordings WHERE script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id}},
+		{`DELETE FROM script_debug_runs WHERE project_id = ? OR script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM bruno_source_revisions WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM bruno_native_import_batches WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM bruno_source_artifacts WHERE project_id = ?`, []any{id}},

@@ -591,3 +591,153 @@ export interface ScriptDebugSessionResponse {
   preflight?: ReplayPreflight
   warnings?: string[]
 }
+
+export type ScriptDebugSavedRunMode = 'script_debug' | 'concurrency'
+
+export type ScriptDebugSavedRunOutcome = 'passed' | 'failed' | 'stopped'
+
+export interface ScriptDebugTrimmedCounts {
+  screenshots?: number
+  html?: number
+  network_bodies?: number
+  snapshots?: number
+  raw_output_lines?: number
+  debug_logs?: number
+  compacted_events?: number
+  dropped_passing_events?: number
+  dropped_failed_events?: number
+  dropped_logs?: number
+}
+
+export interface ScriptDebugSingleUserHeader {
+  outcome: ScriptDebugSavedRunOutcome | string
+  protocol: string
+  iterations: number
+  passed_actions: number
+  failed_actions: number
+  elapsed_ms: number
+  started_at: string
+  completed_at: string
+  evidence_trimmed: boolean
+  trimmed_counts?: ScriptDebugTrimmedCounts
+}
+
+export interface ScriptDebugSavedRunLocation {
+  phase: string
+  actionIndex: number
+  path: string[]
+}
+
+export interface ScriptDebugSavedRunTransactionDef {
+  key: string
+  name: string
+  kind: string
+  mode: string
+  phase: string
+  loopDepth: number
+  location?: ScriptDebugSavedRunLocation
+  start?: ScriptDebugSavedRunLocation
+  end?: ScriptDebugSavedRunLocation
+  children: ScriptDebugSavedRunTransactionDef[]
+}
+
+export interface ScriptDebugSavedRunInputRef {
+  name: string
+  source: string
+  selection: string
+  update?: string
+  startRow?: number
+  seed?: number
+}
+
+export interface ScriptDebugSavedRunClientContext {
+  script_name?: string
+  target?: string
+  failure_policy?: string
+  iterations?: number
+  data_source_count?: number
+  capture?: 'diagnostic' | 'errors' | 'script' | string
+  network_trace?: boolean
+  ignore_think_time?: boolean
+  after_failure?: 'test-run' | 'continue' | 'stop' | string
+  seed_variable_names?: string[]
+  runtime_override_paths?: string[]
+  transactions?: ScriptDebugSavedRunTransactionDef[]
+  inputs?: ScriptDebugSavedRunInputRef[]
+}
+
+export interface ScriptDebugSavedRunConfig {
+  group?: string
+  protocol?: string
+  iterations?: number
+  log_level?: string
+  continue_on_error?: boolean
+  runtime_override_fields?: string[]
+  script_content_revision?: string
+  [key: string]: unknown
+}
+
+export interface ScriptDebugSavedRunHeader {
+  id: string
+  project_id: string
+  script_id: string
+  source_session_id: string
+  name: string
+  note: string
+  mode: ScriptDebugSavedRunMode
+  outcome: ScriptDebugSavedRunOutcome | string
+  protocol: string
+  script_content_revision: string
+  script_content_hash: string
+  vusers: number
+  stop_mode: string
+  iterations: number
+  duration_ms: number
+  started_at: string
+  completed_at: string
+  header: ScriptDebugSingleUserHeader | Record<string, unknown>
+  evidence_bytes: number
+  created_by: string
+  created_at: string
+  expires_at: string
+}
+
+export interface ScriptDebugSavedRunMeta extends ScriptDebugSavedRunHeader {
+  config: ScriptDebugSavedRunConfig
+  summary?: ScriptDebugConcurrencySummary
+}
+
+export interface ScriptDebugSavedRunSaveRequest {
+  name: string
+  note?: string
+  client_context?: ScriptDebugSavedRunClientContext
+}
+
+export interface ScriptDebugSavedRunSaveResponse {
+  run: ScriptDebugSavedRunMeta
+  created: boolean
+}
+
+export interface ScriptDebugSavedRunListResponse {
+  script_id: string
+  runs: ScriptDebugSavedRunHeader[]
+  count: number
+  limit: number
+}
+
+export interface ScriptDebugSavedRunDetailResponse {
+  run: ScriptDebugSavedRunMeta
+}
+
+export interface ScriptDebugSavedRunEvidenceResponse {
+  run_id: string
+  script_id: string
+  project_id: string
+  mode: ScriptDebugSavedRunMode
+  header: ScriptDebugSingleUserHeader | Record<string, unknown>
+  evidence: {
+    session?: ScriptDebugSession
+    [key: string]: unknown
+  }
+  client_context?: ScriptDebugSavedRunClientContext | null
+}

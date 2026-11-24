@@ -105,3 +105,16 @@ func validateConcurrencyStartRequest(req *ScriptDebugStartRequest) error {
 	sort.Strings(bad)
 	return fmt.Errorf("concurrency runs cannot set %s", strings.Join(bad, ", "))
 }
+
+const (
+	defaultScriptDebugSavedRunMaxBytes = 4 << 20
+	ceilingScriptDebugSavedRunMaxBytes = 16 << 20
+)
+
+func resolveScriptDebugSavedRunMaxBytes() int {
+	limit := recordbridge.FirstConfiguredPositiveInt(defaultScriptDebugSavedRunMaxBytes, "APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES")
+	if limit > ceilingScriptDebugSavedRunMaxBytes {
+		return ceilingScriptDebugSavedRunMaxBytes
+	}
+	return limit
+}

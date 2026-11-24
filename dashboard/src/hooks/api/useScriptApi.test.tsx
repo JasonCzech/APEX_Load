@@ -965,4 +965,46 @@ describe('useScriptApi import wrappers', () => {
     expect(result.script).toBe(primary)
     expect(result.unsupported_elements).toEqual(['Timer [warning]: skipped'])
   })
+
+  it('calls saved debug run CRUD, evidence, and export endpoints with encoded paths and query params', async () => {
+    await api.saveScriptDebugSession('sess/1', { name: 'Baseline save', note: 'after fix' })
+    expect(request).toHaveBeenLastCalledWith('/script-debug/sessions/sess%2F1/save', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Baseline save', note: 'after fix' }),
+    })
+
+    await api.listScriptDebugRuns('script/1', { mode: 'script_debug', limit: 20 })
+    expect(request).toHaveBeenLastCalledWith('/scripts/script%2F1/debug/runs?mode=script_debug&limit=20')
+
+    await api.listScriptDebugRuns('script-1')
+    expect(request).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs')
+
+    await api.getScriptDebugRun('script-1', 'run/1')
+    expect(request).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs/run%2F1')
+
+    await api.getScriptDebugRunEvidence('script-1', 'run/1')
+    expect(request).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs/run%2F1/evidence')
+
+    const exportBlob = new Blob(['{}'], { type: 'application/json' })
+    ;(apiFetch as Mock).mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({ 'Content-Disposition': 'attachment; filename="script-debug-run-run-1.json"' }),
+      blob: async () => exportBlob,
+    })
+    await expect(api.exportScriptDebugRun('script-1', 'run-1', 'json')).resolves.toEqual({
+      blob: exportBlob,
+      filename: 'script-debug-run-run-1.json',
+    })
+    expect(apiFetch).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs/run-1/export?format=json')
+
+    ;(apiFetch as Mock).mockResolvedValueOnce({
+      ok: false,
+      statusText: 'Conflict',
+      json: async () => ({ error: 'CSV export requires concurrency mode' }),
+    })
+    await expect(api.exportScriptDebugRun('script-1', 'run-1', 'csv')).rejects.toThrow('CSV export requires concurrency mode')
+
+    await api.deleteScriptDebugRun('script-1', 'run/1')
+    expect(request).toHaveBeenLastCalledWith('/scripts/script-1/debug/runs/run%2F1', { method: 'DELETE' })
+  })
 })

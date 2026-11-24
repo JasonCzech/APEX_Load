@@ -75,7 +75,8 @@ The **Run configuration** tab in the right rail presents **Effective run configu
 When a debug run completes, fails, or stops, **Summary** opens in the main debug
 workspace. It shows the run outcome, source revision, elapsed time, and retained action
 counts, with **Export session** and (when retained traffic is available) **Download HAR**
-at the top of the summary and two tabs below: **Transactions** and a sortable, filterable **Errors and warnings** table.
+at the top of the summary and two tabs below: **Transactions** and a sortable, filterable **Errors and warnings** table. For a saved script, **Save run** sits beside **Export session** and **Download HAR**.
+
 **Inspect** opens an action's evidence, and the debugger's tabs return to the evidence
 views. To check the current draft, start a new run from the **Debug** menu.
 Editing the script leaves the completed snapshot intact and marks it as results
@@ -146,6 +147,15 @@ cannot separate them.
 Options apply to a new run, can be saved in a run profile, and appear in the
 completed summary and HAR metadata. Changing them does not enrich an earlier
 run. Native HAR file disposal and session access/expiry rules remain unchanged.
+
+## Saved debug runs
+
+Interactive debug sessions live in controller memory only for the session retention window (2 hours by default). Use **Save run** from the completion summary of a completed, failed, or stopped run of a stored script to persist a named snapshot in `script_debug_runs` for up to 90 days (up to 20 saved runs per script, pruned automatically by the leader controller when expired). Saving the same session twice returns the existing saved run. Draft runs and native `replay` canary sessions cannot be saved (`409`); use **Export session** instead. Once the live session expires from server memory (`404`), Save is unavailable and **Export session** remains available while the browser tab stays open.
+
+- **Single-user disclosure and secret masking:** Saving a single-user run stores what the debugger showed, including runtime variable values and unredacted request/response content. Values resolved through `{{secret.NAME}}` stay masked (`maskDebugSecrets`); there is no claim of general PII or credential redaction beyond secret-store masking. Client context sent with a save keeps transaction definitions, target, failure policy, iteration/data-source counts, think-time/capture flags, seed variable **names** only, and runtime override **paths** only — never variable values, override values, breakpoints, or script bodies.
+- **Size ceiling and trim order:** Evidence payloads default to a 4 MiB ceiling (`APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES`, hard cap 16 MiB). When a single-user snapshot exceeds that limit, the server trims and records counts in this order: browser screenshots, HTML snapshots, network entry bodies, raw output lines, debug/trace logs, compacting oldest passing events, then dropping oldest passing events; non-debug logs and failed events trim last. Reopening a trimmed run shows **"Some evidence was trimmed when this run was saved"** with the trimmed counts.
+- **Reopening and comparing:** **Saved runs** appears beside **Recent runs** in the debugger sidebar. Project editors can open a saved single-user run in read-only **Saved run** mode (with working **Transactions**, **Errors and warnings**, request/response drill-down, **Execution waterfall**, **Debug vs load**, **Export session**, and **Recording diff** when the script still has a recording), pick saved single-user runs in **Compare timing between runs**, or delete a saved run.
+- **Access and audit:** Project viewers see the saved run list and viewer-safe header facts (`outcome`, `protocol`, `iterations`, action counts, elapsed time, trimmed flag, timestamps, creator) and never receive single-user evidence, client context, error messages, or targets. Saving (`script_debug.run.save`), reading or exporting single-user evidence (`script_debug.run.evidence_read`), and deleting (`script_debug.run.delete`) emit audit events.
 
 ## Routes
 
@@ -255,6 +265,12 @@ Multi-VUser debug sessions use additional server-side capacity and safety ceilin
 - `APEXLOAD_DEBUG_CONCURRENCY_MAX_ITERATIONS` (default `100`, hard ceiling `1000`)
 - `APEXLOAD_DEBUG_CONCURRENCY_MAX_PER_PROJECT` (default `1` concurrent run per project)
 - `APEXLOAD_DEBUG_CONCURRENCY_MAX_ACTIVE` (default `2` concurrent runs controller-wide)
+
+Persisted snapshots saved via **Save run** (`script_debug_runs`) are retained separately:
+
+- Retention TTL: 90 days (pruned automatically by the leader controller)
+- Maximum saved runs per script: 20 across both modes
+- `APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES`: maximum saved evidence JSON size per run (default 4 MiB / `4194304` bytes, ceiling 16 MiB / `16777216` bytes)
 
 Setting very high values effectively disables pruning for local diagnostics, but production deployments should keep bounded retention.
 

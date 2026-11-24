@@ -74393,7 +74393,7 @@ paths:
           content:
             application/json:
               schema:
-                description: Operation-specific JSON response.
+                type: boolean
         "401":
           description: Authentication required or invalid.
           content:
@@ -266489,6 +266489,271 @@ paths:
       tags:
         - Script Debug
       x-handler: handleResumeScriptDebugSession
+  /api/v1/script-debug/sessions/{session_id}/save:
+    post:
+      summary: Save Script Debug Session
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      operationId: handleSaveScriptDebugSession
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client_context: {}
+                name:
+                  type: string
+                note:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  created:
+                    type: boolean
+                  run:
+                    type: object
+                    properties:
+                      completed_at:
+                        type: string
+                        format: date-time
+                      config: {}
+                      created_at:
+                        type: string
+                        format: date-time
+                      created_by:
+                        type: string
+                      duration_ms:
+                        type: integer
+                        format: int64
+                      evidence_bytes:
+                        type: integer
+                        format: int64
+                      expires_at:
+                        type: string
+                        format: date-time
+                      header: {}
+                      id:
+                        type: string
+                      iterations:
+                        type: integer
+                        format: int64
+                      mode:
+                        type: string
+                      name:
+                        type: string
+                      note:
+                        type: string
+                      outcome:
+                        type: string
+                      project_id:
+                        type: string
+                      protocol:
+                        type: string
+                      script_content_hash:
+                        type: string
+                      script_content_revision:
+                        type: string
+                      script_id:
+                        type: string
+                      source_session_id:
+                        type: string
+                      started_at:
+                        type: string
+                        format: date-time
+                      stop_mode:
+                        type: string
+                      summary: {}
+                      vusers:
+                        type: integer
+                        format: int64
+                    required:
+                      - completed_at
+                      - config
+                      - created_at
+                      - created_by
+                      - duration_ms
+                      - evidence_bytes
+                      - expires_at
+                      - header
+                      - id
+                      - iterations
+                      - mode
+                      - name
+                      - note
+                      - outcome
+                      - project_id
+                      - protocol
+                      - script_content_hash
+                      - script_content_revision
+                      - script_id
+                      - source_session_id
+                      - started_at
+                      - stop_mode
+                      - vusers
+                required:
+                  - created
+                  - run
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  created:
+                    type: boolean
+                  run:
+                    type: object
+                    properties:
+                      completed_at:
+                        type: string
+                        format: date-time
+                      config: {}
+                      created_at:
+                        type: string
+                        format: date-time
+                      created_by:
+                        type: string
+                      duration_ms:
+                        type: integer
+                        format: int64
+                      evidence_bytes:
+                        type: integer
+                        format: int64
+                      expires_at:
+                        type: string
+                        format: date-time
+                      header: {}
+                      id:
+                        type: string
+                      iterations:
+                        type: integer
+                        format: int64
+                      mode:
+                        type: string
+                      name:
+                        type: string
+                      note:
+                        type: string
+                      outcome:
+                        type: string
+                      project_id:
+                        type: string
+                      protocol:
+                        type: string
+                      script_content_hash:
+                        type: string
+                      script_content_revision:
+                        type: string
+                      script_id:
+                        type: string
+                      source_session_id:
+                        type: string
+                      started_at:
+                        type: string
+                        format: date-time
+                      stop_mode:
+                        type: string
+                      summary: {}
+                      vusers:
+                        type: integer
+                        format: int64
+                    required:
+                      - completed_at
+                      - config
+                      - created_at
+                      - created_by
+                      - duration_ms
+                      - evidence_bytes
+                      - expires_at
+                      - header
+                      - id
+                      - iterations
+                      - mode
+                      - name
+                      - note
+                      - outcome
+                      - project_id
+                      - protocol
+                      - script_content_hash
+                      - script_content_revision
+                      - script_id
+                      - source_session_id
+                      - started_at
+                      - stop_mode
+                      - vusers
+                required:
+                  - created
+                  - run
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Script Debug
+      x-handler: handleSaveScriptDebugSession
   /api/v1/script-debug/sessions/{session_id}/step:
     post:
       summary: Step Script Debug Session
@@ -304902,6 +305167,508 @@ paths:
       tags:
         - Scripts
       x-handler: handleScriptDebugConcurrencyPreflightStored
+  /api/v1/scripts/{id}/debug/runs:
+    get:
+      summary: List Script Debug Runs
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      operationId: handleListScriptDebugRuns
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                    format: int64
+                  limit:
+                    type: integer
+                    format: int64
+                  runs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        completed_at:
+                          type: string
+                          format: date-time
+                        created_at:
+                          type: string
+                          format: date-time
+                        created_by:
+                          type: string
+                        duration_ms:
+                          type: integer
+                          format: int64
+                        evidence_bytes:
+                          type: integer
+                          format: int64
+                        expires_at:
+                          type: string
+                          format: date-time
+                        header: {}
+                        id:
+                          type: string
+                        iterations:
+                          type: integer
+                          format: int64
+                        mode:
+                          type: string
+                        name:
+                          type: string
+                        note:
+                          type: string
+                        outcome:
+                          type: string
+                        project_id:
+                          type: string
+                        protocol:
+                          type: string
+                        script_content_hash:
+                          type: string
+                        script_content_revision:
+                          type: string
+                        script_id:
+                          type: string
+                        source_session_id:
+                          type: string
+                        started_at:
+                          type: string
+                          format: date-time
+                        stop_mode:
+                          type: string
+                        vusers:
+                          type: integer
+                          format: int64
+                      required:
+                        - completed_at
+                        - created_at
+                        - created_by
+                        - duration_ms
+                        - evidence_bytes
+                        - expires_at
+                        - header
+                        - id
+                        - iterations
+                        - mode
+                        - name
+                        - note
+                        - outcome
+                        - project_id
+                        - protocol
+                        - script_content_hash
+                        - script_content_revision
+                        - script_id
+                        - source_session_id
+                        - started_at
+                        - stop_mode
+                        - vusers
+                  script_id:
+                    type: string
+                required:
+                  - count
+                  - limit
+                  - runs
+                  - script_id
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: mode
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Scripts
+      x-handler: handleListScriptDebugRuns
+  /api/v1/scripts/{id}/debug/runs/{run_id}:
+    delete:
+      summary: Delete Script Debug Run
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      operationId: handleDeleteScriptDebugRun
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Scripts
+      x-handler: handleDeleteScriptDebugRun
+    get:
+      summary: Get Script Debug Run
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      operationId: handleGetScriptDebugRun
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run:
+                    type: object
+                    properties:
+                      completed_at:
+                        type: string
+                        format: date-time
+                      config: {}
+                      created_at:
+                        type: string
+                        format: date-time
+                      created_by:
+                        type: string
+                      duration_ms:
+                        type: integer
+                        format: int64
+                      evidence_bytes:
+                        type: integer
+                        format: int64
+                      expires_at:
+                        type: string
+                        format: date-time
+                      header: {}
+                      id:
+                        type: string
+                      iterations:
+                        type: integer
+                        format: int64
+                      mode:
+                        type: string
+                      name:
+                        type: string
+                      note:
+                        type: string
+                      outcome:
+                        type: string
+                      project_id:
+                        type: string
+                      protocol:
+                        type: string
+                      script_content_hash:
+                        type: string
+                      script_content_revision:
+                        type: string
+                      script_id:
+                        type: string
+                      source_session_id:
+                        type: string
+                      started_at:
+                        type: string
+                        format: date-time
+                      stop_mode:
+                        type: string
+                      summary: {}
+                      vusers:
+                        type: integer
+                        format: int64
+                    required:
+                      - completed_at
+                      - config
+                      - created_at
+                      - created_by
+                      - duration_ms
+                      - evidence_bytes
+                      - expires_at
+                      - header
+                      - id
+                      - iterations
+                      - mode
+                      - name
+                      - note
+                      - outcome
+                      - project_id
+                      - protocol
+                      - script_content_hash
+                      - script_content_revision
+                      - script_id
+                      - source_session_id
+                      - started_at
+                      - stop_mode
+                      - vusers
+                required:
+                  - run
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Scripts
+      x-handler: handleGetScriptDebugRun
+  /api/v1/scripts/{id}/debug/runs/{run_id}/evidence:
+    get:
+      summary: Get Script Debug Run Evidence
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      operationId: handleGetScriptDebugRunEvidence
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  client_context: {}
+                  evidence: {}
+                  header: {}
+                  mode:
+                    type: string
+                  project_id:
+                    type: string
+                  run_id:
+                    type: string
+                  script_id:
+                    type: string
+                required:
+                  - client_context
+                  - evidence
+                  - header
+                  - mode
+                  - project_id
+                  - run_id
+                  - script_id
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Scripts
+      x-handler: handleGetScriptDebugRunEvidence
+  /api/v1/scripts/{id}/debug/runs/{run_id}/export:
+    get:
+      summary: Export Script Debug Run
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      operationId: handleExportScriptDebugRun
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: string
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Scripts
+      x-handler: handleExportScriptDebugRun
   /api/v1/scripts/{id}/debug/sessions:
     post:
       summary: Start Script Debug Script

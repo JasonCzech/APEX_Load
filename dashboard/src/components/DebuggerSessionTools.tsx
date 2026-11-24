@@ -1,5 +1,11 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
-import type { BrowserReplayEvent, BrowserReplayReport, ScriptDebugBreakpoint, ReplayRuntimeSnapshot } from '../types/replay'
+import type {
+  BrowserReplayEvent,
+  BrowserReplayReport,
+  ScriptDebugBreakpoint,
+  ScriptDebugSavedRunHeader,
+  ReplayRuntimeSnapshot,
+} from '../types/replay'
 import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
 import type { ReplayOptionsState } from './scriptEditorState'
 import { compareRuns, eventLocation, readProfiles, safeProfile, variablesAt, type DebugRunRecord } from './debuggerExperience'
@@ -294,11 +300,48 @@ export function HistoricalEvidence({ report }: { report: BrowserReplayReport }) 
     {event.protocol_evidence && <details><summary>Protocol evidence</summary><SnapshotBodyPreview body={JSON.stringify(event.protocol_evidence, null, 2)} /></details>}<details><summary>Extracted variables</summary>{event.action_type === 'live_table' ? <SnapshotBodyPreview body={JSON.stringify(event.extractions || {}, null, 2)} /> : <ReplayExtractions event={event} />}</details>
   </> : <p>No retained executions.</p>}</div>
 }
-export function DebugRunHistory({ runs, current, currentRecord }: { runs: DebugRunRecord[]; current: BrowserReplayReport | null; currentRecord?: Omit<DebugRunRecord, 'report'> | null }) {
+export function DebugRunHistory({
+  runs,
+  current,
+  currentRecord,
+  savedRuns,
+  savedRunRecords,
+  loadingSavedRunId,
+  savedRunLoadError,
+  onLoadSavedRun,
+}: {
+  runs: DebugRunRecord[]
+  current: BrowserReplayReport | null
+  currentRecord?: Omit<DebugRunRecord, 'report'> | null
+  savedRuns?: readonly ScriptDebugSavedRunHeader[]
+  savedRunRecords?: Readonly<Record<string, DebugRunRecord>>
+  loadingSavedRunId?: string | null
+  savedRunLoadError?: string
+  onLoadSavedRun?: (runId: string) => Promise<void> | void
+}) {
   const [selectedId, setSelectedId] = useState(''), [pinnedBaselineId, setPinnedBaselineId] = useState<string | null>(null)
   const admittedRuns = useMemo(() => runs.map(run => run.report.runtime_evidence_unavailable
     ? { ...run, report: omitUnavailableReplayReport(run.report) } : run), [runs])
   const admittedCurrent = useMemo(() => current?.runtime_evidence_unavailable ? omitUnavailableReplayReport(current) : current, [current])
+  const admittableSavedRuns = useMemo(() => {
+    if (!savedRuns?.length) return []
+    const knownIds = new Set<string>()
+    if (admittedCurrent?.replay_session_id) knownIds.add(admittedCurrent.replay_session_id)
+    if (currentRecord?.id) knownIds.add(currentRecord.id)
+    for (const run of admittedRuns) {
+      knownIds.add(run.id)
+      if (run.report.replay_session_id) knownIds.add(run.report.replay_session_id)
+    }
+    return savedRuns.filter(saved => (
+      saved.mode === 'script_debug' &&
+      !knownIds.has(`saved:${saved.id}`) &&
+      (!saved.source_session_id || !knownIds.has(saved.source_session_id))
+    ))
+  }, [admittedCurrent, admittedRuns, currentRecord?.id, savedRuns])
+  const canCompareTiming = useMemo(
+    () => buildRunDiffOptions(admittedRuns, admittedCurrent, currentRecord).length + admittableSavedRuns.length > 1,
+    [admittedCurrent, admittedRuns, admittableSavedRuns.length, currentRecord],
+  )
   const selected = admittedRuns.find(r => r.id === selectedId) || admittedRuns[0]
   const baseline = admittedRuns.find(run => run.id === pinnedBaselineId) || selected
   const selectedConcurrencySummary = selected?.concurrencySummary || (selected?.id === currentRecord?.id ? currentRecord?.concurrencySummary : undefined)
@@ -365,7 +408,31 @@ export function DebugRunHistory({ runs, current, currentRecord }: { runs: DebugR
     if (!baseline?.concurrencySummary || !compareTarget?.summary || baseline.id === compareTarget.record?.id) return []
     return buildMultiVUserRunDiff(baseline.concurrencySummary, compareTarget.summary)
   }, [baseline?.concurrencySummary, baseline?.id, compareTarget])
-  if (!selected) return null
+  if (!selected) {
+    if (!canCompareTiming) return null
+    return (
+      <details className="debug-run-history" open>
+        <summary>Recent runs ({runs.length}) · Compare evidence</summary>
+        <details className="debug-run-diff-section" open>
+          <summary>Compare timing between runs</summary>
+          <LazyLoadBoundary title="The run comparison could not be loaded.">
+            <Suspense fallback={<p role="status">Loading the run comparison…</p>}>
+              <DebugRunDiffPanel
+                runs={admittedRuns}
+                current={admittedCurrent}
+                currentRecord={currentRecord}
+                savedRuns={admittableSavedRuns}
+                savedRunRecords={savedRunRecords}
+                loadingSavedRunId={loadingSavedRunId}
+                savedRunLoadError={savedRunLoadError}
+                onLoadSavedRun={onLoadSavedRun}
+              />
+            </Suspense>
+          </LazyLoadBoundary>
+        </details>
+      </details>
+    )
+  }
   return <details className="debug-run-history"><summary>Recent runs ({runs.length}) · Compare evidence</summary><p>Evidence stays in this editor session (up to 5 runs). Export to retain it before closing.</p><label>Inspect run<select value={selected.id} onChange={e => setSelectedId(e.target.value)}>{admittedRuns.map(r => { const vuCount = r.concurrency?.vusers ?? r.concurrencySummary?.vusers.planned; const vuText = vuCount && vuCount > 1 ? `${vuCount} VUsers` : '1 VUser'; return <option key={r.id} value={r.id}>{r.report.started_at} · {vuText} · {r.report.protocol} · {r.report.stopped ? 'Stopped' : r.report.success ? 'Passed' : 'Failed'}</option> })}</select></label><button type="button" aria-pressed={pinnedBaselineId === selected.id} onClick={() => setPinnedBaselineId(selected.id)}>Pin comparison baseline</button>
     <p><span className="ux-type-chip" data-testid="debug-history-vuser-badge">{selectedVUserLabel}</span> {selected.draft ? 'Unsaved draft' : 'Saved script'} · {selected.report.script_revision || selected.report.script_hash || 'Revision identity unavailable'} · {selected.target} · {selected.failurePolicy}</p>
     {concurrencyOnlyFailures && concurrencyOnlyFailures.items.length > 0 && (
@@ -382,12 +449,21 @@ export function DebugRunHistory({ runs, current, currentRecord }: { runs: DebugR
       </section>
     )}
     {Boolean(selected.report.dropped_event_count || selected.report.truncated_event_evidence_count) && <p className="debug-history-retention">{selected.report.dropped_event_count || 0} executions omitted · {selected.report.truncated_event_evidence_count || 0} execution details truncated in retained evidence.</p>}
-    {buildRunDiffOptions(admittedRuns, admittedCurrent, currentRecord).length > 1 && (
+    {canCompareTiming && (
       <details className="debug-run-diff-section" open>
         <summary>Compare timing between runs</summary>
         <LazyLoadBoundary title="The run comparison could not be loaded.">
           <Suspense fallback={<p role="status">Loading the run comparison…</p>}>
-            <DebugRunDiffPanel runs={admittedRuns} current={admittedCurrent} currentRecord={currentRecord} />
+            <DebugRunDiffPanel
+              runs={admittedRuns}
+              current={admittedCurrent}
+              currentRecord={currentRecord}
+              savedRuns={admittableSavedRuns}
+              savedRunRecords={savedRunRecords}
+              loadingSavedRunId={loadingSavedRunId}
+              savedRunLoadError={savedRunLoadError}
+              onLoadSavedRun={onLoadSavedRun}
+            />
           </Suspense>
         </LazyLoadBoundary>
       </details>

@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "8d5064aa0f95b63fc410315a77b476cbc3ea371aefd25fb23a5d34ee8c0090ca",
+  "fingerprint": "2316d8777e4e72a7a462711fc6be8bcb7bd8c39330146c7b11e17fc31b274aae",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3604,6 +3604,49 @@
       "indexes": [
         {"name":"schema_migrations_name_key","columns":["name"],"unique":true,"origin":"unique_constraint","definition":"USING btree (name)"},
         {"name":"schema_migrations_pkey","columns":["version"],"unique":true,"origin":"primary_key","definition":"USING btree (version)"}
+      ]
+    },
+    {
+      "name": "script_debug_runs",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"client_context_json","type":"text","not_null":true,"default":"'{}'::text"},
+        {"name":"completed_at","type":"timestamp with time zone","not_null":true},
+        {"name":"config_json","type":"text","not_null":true,"default":"'{}'::text"},
+        {"name":"created_at","type":"timestamp with time zone","not_null":true},
+        {"name":"created_by","type":"text","not_null":true,"default":"''::text"},
+        {"name":"duration_ms","type":"bigint","not_null":true,"default":"0"},
+        {"name":"evidence_bytes","type":"bigint","not_null":true,"default":"0"},
+        {"name":"evidence_json","type":"text","not_null":true},
+        {"name":"expires_at","type":"timestamp with time zone","not_null":true},
+        {"name":"header_json","type":"text","not_null":true},
+        {"name":"id","type":"text","not_null":true},
+        {"name":"iterations","type":"bigint","not_null":true,"default":"0"},
+        {"name":"mode","type":"text","not_null":true},
+        {"name":"name","type":"text","not_null":true},
+        {"name":"note","type":"text","not_null":true,"default":"''::text"},
+        {"name":"outcome","type":"text","not_null":true},
+        {"name":"project_id","type":"text","not_null":true},
+        {"name":"protocol","type":"text","not_null":true,"default":"''::text"},
+        {"name":"script_content_hash","type":"text","not_null":true,"default":"''::text"},
+        {"name":"script_content_revision","type":"text","not_null":true,"default":"''::text"},
+        {"name":"script_id","type":"text","not_null":true},
+        {"name":"source_session_id","type":"text","not_null":true},
+        {"name":"started_at","type":"timestamp with time zone","not_null":true},
+        {"name":"stop_mode","type":"text","not_null":true,"default":"''::text"},
+        {"name":"summary_json","type":"text","not_null":true,"default":"''::text"},
+        {"name":"vusers","type":"bigint","not_null":true,"default":"1"}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_script_debug_runs_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"name":"apexload_fk_script_debug_runs_script_id","columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_script_debug_runs_expires","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"},
+        {"name":"idx_script_debug_runs_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
+        {"name":"idx_script_debug_runs_script_created","columns":["script_id","created_at"],"origin":"index","definition":"USING btree (script_id, created_at)"},
+        {"name":"idx_script_debug_runs_source_session","columns":["source_session_id"],"unique":true,"origin":"index","definition":"USING btree (source_session_id)"},
+        {"name":"script_debug_runs_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ]
     },
     {

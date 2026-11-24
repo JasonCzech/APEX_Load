@@ -177,6 +177,7 @@ var intendedAddedTables = []struct {
 	{table: "run_report_verdicts", foreignKeys: []string{"test_id"}},
 	{table: "run_notification_claims", foreignKeys: []string{"test_id"}},
 	{table: "rca_auto_admissions", foreignKeys: []string{"test_id", "project_id"}, indexes: []string{"idx_rca_auto_admissions_project_id"}},
+	{table: "script_debug_runs", foreignKeys: []string{"project_id", "script_id"}, indexes: []string{"idx_script_debug_runs_project_id", "idx_script_debug_runs_source_session", "idx_script_debug_runs_script_created", "idx_script_debug_runs_expires"}},
 }
 
 // baselineAddedObjects are the objects the baseline creates that a fresh

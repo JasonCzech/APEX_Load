@@ -116,6 +116,7 @@ var schemaIndexWave = []schemaIndex{
 	{name: "idx_scenario_comparison_policies_project_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_comparison_policies_project_id ON scenario_comparison_policies(project_id)`},
 	{name: "idx_scenario_schedule_approvals_project_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_approvals_project_id ON scenario_schedule_approvals(project_id)`},
 	{name: "idx_scenario_schedules_project_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedules_project_id ON scenario_schedules(project_id)`},
+	{name: "idx_script_debug_runs_project_id", query: `CREATE INDEX IF NOT EXISTS idx_script_debug_runs_project_id ON script_debug_runs(project_id)`},
 	{name: "idx_telemetry_notification_events_project_id", query: `CREATE INDEX IF NOT EXISTS idx_telemetry_notification_events_project_id ON telemetry_notification_events(project_id)`},
 	{name: "idx_telemetry_notification_publications_project_id", query: `CREATE INDEX IF NOT EXISTS idx_telemetry_notification_publications_project_id ON telemetry_notification_publications(project_id)`},
 }

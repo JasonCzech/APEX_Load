@@ -42,7 +42,7 @@ var Domains = []Domain{
 		Tables: []string{"folders", "scripts", "script_recordings", "reusable_blocks", "correlation_rulesets", "object_repositories",
 			"authoring_sessions", "authoring_mutation_receipts", "import_assets", "direct_import_receipts",
 			"bruno_source_artifacts", "bruno_source_revisions", "bruno_native_import_batches", "grafana_import_sessions",
-			"protected_source_secret_sessions", "replay_session_leases", "replay_artifact_receipts"},
+			"protected_source_secret_sessions", "replay_session_leases", "replay_artifact_receipts", "script_debug_runs"},
 	},
 	{
 		Title:   "Scenarios & test data",

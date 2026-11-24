@@ -10,6 +10,8 @@ import TooltipButton from './ux/TooltipButton'
 import PanelToggle from './ux/PanelToggle'
 import { executionLabel, eventLocation, isDebugHttpLikeProtocol, type DebugRunRecord } from './debuggerExperience'
 import { DebugProfiles, DebugVariableWatches, DebugRunHistory, DebugBreakpointControls } from './DebuggerSessionTools'
+
+const DebugSavedRuns = lazy(() => import('./DebugSavedRuns'))
 import { DebugWaterfallPanel } from './DebugWaterfallPanel'
 import { replayFrameForEvent } from './waterfall/replaySourceFrame'
 import type { HTTP3UpgradeScope } from './HTTPVersionReplayEvidence'
@@ -41,6 +43,7 @@ import type {
   ScriptDebugConcurrencyProgress,
   ScriptDebugLogEntry,
   ScriptDebugLogLevel,
+  ScriptDebugSavedRunHeader,
   ScriptDebugSession,
   ScriptDebugAction,
   ScriptDebugBreakpoint,
@@ -158,6 +161,20 @@ export interface ScriptReplayDebuggerViewProps {
   dockExpandNonce?: number
   runHistory: DebugRunRecord[]
   runRecord: Omit<DebugRunRecord, 'report'> | null
+  savedRuns?: readonly ScriptDebugSavedRunHeader[]
+  savedRunsLoading?: boolean
+  savedRunsError?: string
+  canEditSavedRuns?: boolean
+  activeSavedRunId?: string | null
+  openingSavedRunId?: string | null
+  deletingSavedRunId?: string | null
+  onOpenSavedRun?: (run: ScriptDebugSavedRunHeader) => Promise<void> | void
+  onDeleteSavedRun?: (run: ScriptDebugSavedRunHeader) => Promise<void> | void
+  onRefreshSavedRuns?: () => void
+  savedRunDiffRecords?: Readonly<Record<string, DebugRunRecord>>
+  loadingSavedRunDiffId?: string | null
+  savedRunDiffError?: string
+  onLoadSavedRunForDiff?: (runId: string) => Promise<void> | void
   seedVariables: Record<string, string>
   followExecution: boolean
   onFollowExecution: (enabled: boolean) => void
@@ -294,7 +311,23 @@ export function ScriptReplayDebuggerView({
   onOpenHistory,
   hideFrameActions = false,
   dockExpandNonce = 0,
-  runHistory, runRecord, seedVariables, followExecution, onFollowExecution, onUpdateBreakpoints,
+  runHistory,
+  runRecord,
+  savedRuns,
+  savedRunsLoading = false,
+  savedRunsError = '',
+  canEditSavedRuns = true,
+  activeSavedRunId = null,
+  openingSavedRunId = null,
+  deletingSavedRunId = null,
+  onOpenSavedRun,
+  onDeleteSavedRun,
+  onRefreshSavedRuns,
+  savedRunDiffRecords,
+  loadingSavedRunDiffId = null,
+  savedRunDiffError = '',
+  onLoadSavedRunForDiff,
+  seedVariables, followExecution, onFollowExecution, onUpdateBreakpoints,
   actionProblemRows,
   addExtractorDefinition,
   onAddExtractor,
@@ -943,7 +976,36 @@ export function ScriptReplayDebuggerView({
                 <button type="button" className="btn btn-sm btn-ghost" disabled={!replaying || !currentDebugAction} onClick={goCurrent}>Go to current action</button>
               </div>
               <div className="debug-session-disclosures">
-              <DebugRunHistory key={scriptId || projectId || 'draft'} runs={runHistory} current={replayReport} currentRecord={runRecord} />
+              <DebugRunHistory
+                key={scriptId || projectId || 'draft'}
+                runs={runHistory}
+                current={replayReport}
+                currentRecord={runRecord}
+                savedRuns={canEditSavedRuns ? savedRuns : undefined}
+                savedRunRecords={savedRunDiffRecords}
+                loadingSavedRunId={loadingSavedRunDiffId}
+                savedRunLoadError={savedRunDiffError}
+                onLoadSavedRun={onLoadSavedRunForDiff}
+              />
+              {Boolean(scriptId) && savedRuns && onOpenSavedRun && onDeleteSavedRun && (
+                <LazyLoadBoundary title="Saved debug runs could not be loaded.">
+                  <Suspense fallback={null}>
+                    <DebugSavedRuns
+                      key={scriptId || projectId || 'draft'}
+                      runs={savedRuns}
+                      loading={savedRunsLoading}
+                      error={savedRunsError}
+                      canEdit={canEditSavedRuns}
+                      activeRunId={activeSavedRunId}
+                      openingRunId={openingSavedRunId}
+                      deletingRunId={deletingSavedRunId}
+                      onOpenRun={onOpenSavedRun}
+                      onDeleteRun={onDeleteSavedRun}
+                      onRefresh={onRefreshSavedRuns}
+                    />
+                  </Suspense>
+                </LazyLoadBoundary>
+              )}
               </div>
               </div>
               {!replayReport?.stopped && !replayFailingEvent && replayReport?.error && <p className="replay-report-error">{replayReport.error}</p>}

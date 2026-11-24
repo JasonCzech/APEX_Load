@@ -66616,6 +66616,43 @@ export interface operations {
       };
     };
   };
+  "handleDeleteScriptDebugRun": {
+    parameters: {
+      "path": {
+        "id": string;
+        "run_id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "204": {
+        content?: never;
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleDeleteServiceAccount": {
     parameters: {
       "path": {
@@ -77413,6 +77450,58 @@ export interface operations {
       };
     };
   };
+  "handleExportScriptDebugRun": {
+    parameters: {
+      "path": {
+        "id": string;
+        "run_id": string;
+      };
+      "query"?: {
+        "format"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": string;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleExportScriptDebugSession": {
     parameters: {
       "path": {
@@ -84302,7 +84391,7 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": unknown;
+          "application/json": boolean;
         };
       };
       "401": {
@@ -112793,6 +112882,119 @@ export interface operations {
       };
     };
   };
+  "handleGetScriptDebugRun": {
+    parameters: {
+      "path": {
+        "id": string;
+        "run_id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "run": {
+              "completed_at": string;
+              "config": unknown;
+              "created_at": string;
+              "created_by": string;
+              "duration_ms": number;
+              "evidence_bytes": number;
+              "expires_at": string;
+              "header": unknown;
+              "id": string;
+              "iterations": number;
+              "mode": string;
+              "name": string;
+              "note": string;
+              "outcome": string;
+              "project_id": string;
+              "protocol": string;
+              "script_content_hash": string;
+              "script_content_revision": string;
+              "script_id": string;
+              "source_session_id": string;
+              "started_at": string;
+              "stop_mode": string;
+              "summary"?: unknown;
+              "vusers": number;
+            };
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetScriptDebugRunEvidence": {
+    parameters: {
+      "path": {
+        "id": string;
+        "run_id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "client_context": unknown;
+            "evidence": unknown;
+            "header": unknown;
+            "mode": string;
+            "project_id": string;
+            "run_id": string;
+            "script_id": string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetScriptDebugSession": {
     parameters: {
       "path": {
@@ -135886,6 +136088,76 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListScriptDebugRuns": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "limit"?: number;
+        "mode"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "count": number;
+            "limit": number;
+            "runs": Array<{
+              "completed_at": string;
+              "created_at": string;
+              "created_by": string;
+              "duration_ms": number;
+              "evidence_bytes": number;
+              "expires_at": string;
+              "header": unknown;
+              "id": string;
+              "iterations": number;
+              "mode": string;
+              "name": string;
+              "note": string;
+              "outcome": string;
+              "project_id": string;
+              "protocol": string;
+              "script_content_hash": string;
+              "script_content_revision": string;
+              "script_id": string;
+              "source_session_id": string;
+              "started_at": string;
+              "stop_mode": string;
+              "vusers": number;
+            }>;
+            "script_id": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -201168,6 +201440,133 @@ export interface operations {
       };
     };
   };
+  "handleSaveScriptDebugSession": {
+    parameters: {
+      "path": {
+        "session_id": string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          "client_context"?: unknown;
+          "name"?: string;
+          "note"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "created": boolean;
+            "run": {
+              "completed_at": string;
+              "config": unknown;
+              "created_at": string;
+              "created_by": string;
+              "duration_ms": number;
+              "evidence_bytes": number;
+              "expires_at": string;
+              "header": unknown;
+              "id": string;
+              "iterations": number;
+              "mode": string;
+              "name": string;
+              "note": string;
+              "outcome": string;
+              "project_id": string;
+              "protocol": string;
+              "script_content_hash": string;
+              "script_content_revision": string;
+              "script_id": string;
+              "source_session_id": string;
+              "started_at": string;
+              "stop_mode": string;
+              "summary"?: unknown;
+              "vusers": number;
+            };
+          };
+        };
+      };
+      "201": {
+        content: {
+          "application/json": {
+            "created": boolean;
+            "run": {
+              "completed_at": string;
+              "config": unknown;
+              "created_at": string;
+              "created_by": string;
+              "duration_ms": number;
+              "evidence_bytes": number;
+              "expires_at": string;
+              "header": unknown;
+              "id": string;
+              "iterations": number;
+              "mode": string;
+              "name": string;
+              "note": string;
+              "outcome": string;
+              "project_id": string;
+              "protocol": string;
+              "script_content_hash": string;
+              "script_content_revision": string;
+              "script_id": string;
+              "source_session_id": string;
+              "started_at": string;
+              "stop_mode": string;
+              "summary"?: unknown;
+              "vusers": number;
+            };
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleScaleVUsers": {
     parameters: {
       "path": {
@@ -256026,6 +256425,9 @@ export interface paths {
   "/api/v1/script-debug/sessions/{session_id}/resume": {
     "post": operations["handleResumeScriptDebugSession_2"];
   };
+  "/api/v1/script-debug/sessions/{session_id}/save": {
+    "post": operations["handleSaveScriptDebugSession"];
+  };
   "/api/v1/script-debug/sessions/{session_id}/step": {
     "post": operations["handleStepScriptDebugSession_2"];
   };
@@ -256305,6 +256707,19 @@ export interface paths {
   };
   "/api/v1/scripts/{id}/debug/concurrency/preflight": {
     "post": operations["handleScriptDebugConcurrencyPreflightStored"];
+  };
+  "/api/v1/scripts/{id}/debug/runs": {
+    "get": operations["handleListScriptDebugRuns"];
+  };
+  "/api/v1/scripts/{id}/debug/runs/{run_id}": {
+    "get": operations["handleGetScriptDebugRun"];
+    "delete": operations["handleDeleteScriptDebugRun"];
+  };
+  "/api/v1/scripts/{id}/debug/runs/{run_id}/evidence": {
+    "get": operations["handleGetScriptDebugRunEvidence"];
+  };
+  "/api/v1/scripts/{id}/debug/runs/{run_id}/export": {
+    "get": operations["handleExportScriptDebugRun"];
   };
   "/api/v1/scripts/{id}/debug/sessions": {
     "post": operations["handleStartScriptDebugScript"];

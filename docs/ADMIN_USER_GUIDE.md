@@ -557,6 +557,14 @@ and is recommended when you want centralized secret rotation or separation
 between script authors and secret administrators. See
 [Parameters, data & secrets](APPLICATION_USER_GUIDE.md#parameterizing-and-data).
 
+#### Saved debug run evidence at rest
+
+When an editor clicks **Save run** on a finished debugger run of a stored script, the controller stores a persistent snapshot in `script_debug_runs` for 90 days (up to 20 saved runs per script; expired rows are pruned by the leader janitor):
+
+- **What single-user saves contain:** Single-user saved runs persist what the debugger displayed, including runtime values and request/response evidence, while values bound from project or application secrets (`{{secret.NAME}}`) remain masked. The script body, variable values in client context, and override values are never stored (revision/hash, seed variable names, and override paths only).
+- **Evidence cap:** `APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES` defaults to 4 MiB (`4194304` bytes) with a 16 MiB ceiling (`16777216` bytes), trimming media and oldest passing detail before failed events.
+- **Access control and auditing:** Only project editors and project/system administrators can save (`POST /api/v1/script-debug/sessions/{session_id}/save`), read full single-user evidence (`/evidence`), export (`/export`), or delete saved runs. Project viewers can list runs and inspect viewer-safe headers only — single-user evidence, client context, error messages, and targets are withheld. Save (`script_debug.run.save`), single-user evidence/export reads (`script_debug.run.evidence_read`), and deletes (`script_debug.run.delete`) are recorded in the audit log.
+
 ### Distributed execution
 
 The controller resolves only the logical names referenced by the selected
