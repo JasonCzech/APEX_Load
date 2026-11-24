@@ -7,6 +7,7 @@ import FormField from './FormField'
 import FormErrorSummary from './FormErrorSummary'
 import TabList from './TabList'
 import PageHeader from './PageHeader'
+import SortIndicator from '../SortIndicator'
 import BulkActions from './BulkActions'
 import RowActions from './RowActions'
 import { handleRadioKey } from '../tabKeyboard'
@@ -50,10 +51,18 @@ it('honors a handled key and provides shared navigation otherwise', async () => 
   await act(async () => tab.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true})))
   expect(select).toHaveBeenCalledOnce()
 })
-it('keeps the shared heading and route actions together', async () => {
+it('keeps the shared heading and route actions together with an explicit landmark role', async () => {
   await act(async () => root.render(<PageHeader title="Scripts" contextual><button>Create script</button></PageHeader>))
+  const topbar = container.querySelector('.main-topbar.contextual')!
+  expect(topbar.getAttribute('role')).toBe('region')
+  expect(topbar.getAttribute('aria-label')).toBe('Dashboard controls')
   expect(container.querySelector('#app-page-title')!.textContent).toBe('Scripts')
   expect(container.querySelector('.main-topbar.contextual button')).not.toBeNull()
+
+  await act(async () => root.render(<SortIndicator active direction="asc" />))
+  const icon = container.querySelector('.sort-icon')!
+  expect(icon.getAttribute('aria-hidden')).toBe('true')
+  expect(icon.getAttribute('aria-label')).toBeNull()
 })
 
 it('shows bulk actions only for a selection and keeps secondary row actions behind More', async () => {

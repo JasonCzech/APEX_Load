@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScenarioDataPoolBinding, SharedDataPool, StoredScript } from '../types'
-import { aliasForPool, bindingColumns, bindingForNeed, dataBindingErrors, dataBindingMismatches, describeDataBinding, formatDataSelectionStrategy, poolForImportAlias, scenarioDataNeeds, scenarioDataRequirements, tableChoicePatch, touchedDataBindingErrors } from './scenarioDataBindingModel'
+import { aliasForPool, bindingColumns, bindingForNeed, dataBindingErrors, dataBindingMismatches, describeDataBinding, formatDataSelectionStrategy, poolForImportAlias, scenarioDataNeeds, scenarioDataRequirements, tableChoicePatch, touchedDataBindingErrors, touchedDataBindingInvalidFields } from './scenarioDataBindingModel'
 const binding = (alias: string, pool_id = 'pool-1'): ScenarioDataPoolBinding => ({ alias, pool_id, access_mode: 'read_only', selection_strategy: 'sequential' })
 describe('scenario data bindings', () => {
   it('keeps project bindings explicit and rejects run-specific seed/output settings', () => {
@@ -130,5 +130,36 @@ describe('what the scripts need from bindings', () => {
     expect(formatDataSelectionStrategy('pop', 'live_table')).toBe('Remove next row')
     expect(formatDataSelectionStrategy('lease', 'project_table')).toBe('Lease a work item')
     expect(formatDataSelectionStrategy(undefined, 'data_pool')).toBe('—')
+  })
+
+  it('maps touched data binding errors to their exact invalid form fields', () => {
+    const untouched: ScenarioDataPoolBinding = { alias: '', pool_id: '', access_mode: 'read_only', selection_strategy: 'sequential' }
+    const fields = touchedDataBindingInvalidFields([
+      untouched,
+      { alias: '123bad', pool_id: '', access_mode: 'read_only', selection_strategy: 'sequential' },
+      { alias: 'dup', pool_id: 'pool-1', access_mode: 'read_only', selection_strategy: 'sequential' },
+      { alias: 'dup', pool_id: 'pool-2', access_mode: 'read_only', selection_strategy: 'sequential' },
+      {
+        alias: 'live_empty',
+        pool_id: '',
+        access_mode: 'live',
+        selection_strategy: 'next',
+        live_options: { seed_policy: 'original_seed', seed_run_id: '', end_mode: 'save_as_new', output_pool_name: '', columns: [] },
+      },
+      {
+        alias: 'proj_bad',
+        pool_id: '',
+        scope: 'project',
+        project_table_id: '',
+        access_mode: 'live',
+        selection_strategy: 'manual',
+      },
+    ])
+    expect(fields.get(0)).toBeUndefined()
+    expect(fields.get(1)).toEqual(new Set(['pool', 'alias']))
+    expect(fields.get(2)).toBeUndefined()
+    expect(fields.get(3)).toEqual(new Set(['alias']))
+    expect(fields.get(4)).toEqual(new Set(['seed_run_id', 'output_pool_name']))
+    expect(fields.get(5)).toEqual(new Set(['project_table']))
   })
 })

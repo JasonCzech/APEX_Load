@@ -378,14 +378,14 @@ export default function GroupPlacementEditor({
   return (
     <div className={`group-placement-editor ${compact ? 'compact' : ''}`}>
       {scope === 'group' && protocol === 'java_vuser' && <JavaHostPlacementEditor assignment={assignment} inventory={generatorInventory} onChange={onChange} />}
-      {scope === 'scenario' && <label className="scenario-field">
+      {scope === 'scenario' && <label className="scenario-field" data-scenario-field="placement.sharing_mode">
         <span>Generator sharing</span>
         <select aria-label="Generator sharing" value={assignment?.sharing_mode || 'shared'} onChange={event => onChange({ ...assignment, mode: assignment?.mode || 'auto', sharing_mode: event.target.value as 'shared' | 'dedicated' })}>
           <option value="shared">Shared capacity</option>
           <option value="dedicated">Dedicated generators</option>
         </select>
       </label>}
-      <div className="new-test-placement-toggle" role="radiogroup" aria-label={`${scope === 'scenario' ? 'Scenario' : 'Group'} generator placement`}>
+      <div className="new-test-placement-toggle" role="radiogroup" aria-label={`${scope === 'scenario' ? 'Scenario' : 'Group'} generator placement`} data-scenario-field="placement.mode">
         {allowInherit && (
           <label className={mode === 'inherit' ? 'selected' : ''}>
             <input type="radio" name={`${placementId}-mode`} checked={mode === 'inherit'} onChange={() => setMode('inherit')} />
@@ -435,7 +435,7 @@ export default function GroupPlacementEditor({
       {scope === 'scenario' && (mode === 'region_weighted' || mode === 'load_zone_weighted') && (() => {
         const weights = mode === 'region_weighted' ? assignment?.region_weights : assignment?.load_zone_weights
         return (
-          <div className="new-test-generator-picker weighted-placement-editor">
+          <div className="new-test-generator-picker weighted-placement-editor" data-scenario-field="placement.weights">
             <p className="scenario-assignment-copy secondary">
               {mode === 'region_weighted' ? 'Region' : 'Load-zone'} weights: {weightSummary(weights)}. Each weight must be greater than zero.
             </p>
@@ -465,7 +465,7 @@ export default function GroupPlacementEditor({
       })()}
 
       {mode === 'specific_hosts' && (
-        <div className="new-test-generator-picker">
+        <div className="new-test-generator-picker" data-scenario-field="placement.pinned_hosts">
           {rows.length === 0 ? (
             <div className="new-test-empty compact">No load generators are available.</div>
           ) : rows.map(generator => {
@@ -502,7 +502,7 @@ export default function GroupPlacementEditor({
       )}
 
       {mode === 'required_labels' && (
-        <div className="new-test-generator-picker">
+        <div className="new-test-generator-picker" data-scenario-field="placement.required_labels">
           {labelKeys.length === 0 ? (
             <div className="new-test-empty compact">No generator capabilities are available.</div>
           ) : labelKeys.map(key => (
@@ -522,13 +522,13 @@ export default function GroupPlacementEditor({
       )}
 
       {scope === 'scenario' && mode !== 'inherit' && (
-        <label className={`scenario-option-card ${assignment?.tolerate_generator_loss ? 'selected' : ''}`}>
+        <label className={`scenario-option-card ${assignment?.tolerate_generator_loss ? 'selected' : ''}`} data-scenario-field="placement.tolerate_generator_loss">
           <input type="checkbox" checked={Boolean(assignment?.tolerate_generator_loss)} onChange={event => setLossTolerance(event.target.checked)} />
           <div><strong>Tolerate generator loss</strong><span>Continue on surviving assigned generators when policy permits.</span></div>
         </label>
       )}
       {scope === 'scenario' && mode !== 'inherit' && assignment?.tolerate_generator_loss && (
-        <div className="recovery-spare-budget">
+        <div className="recovery-spare-budget" data-scenario-field="placement.recovery_spare_vusers">
           <div className="scenario-label-with-help">
             <label htmlFor={spareBudgetId}>Recovery spare VUser budget</label>
             <InfoPopover label="About recovery spare VUser budget" title="Recovery spare VUser budget" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
@@ -542,7 +542,7 @@ export default function GroupPlacementEditor({
         </div>
       )}
       {scope === 'scenario' && mode !== 'inherit' && (
-        <label className={`scenario-option-card ${assignment?.failover_policy === 'continue' ? 'selected' : ''}`}>
+        <label className={`scenario-option-card ${assignment?.failover_policy === 'continue' ? 'selected' : ''}`} data-scenario-field="placement.failover_continuity">
           <input
             type="checkbox"
             aria-label="Continue through controller failover"

@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from 'react'
 import type { JavaVuserConfig } from '../types/scripts'
 import { ExactStringListRows } from './ExactStringListRows'
 import { RuntimeSectionHeading } from './runtimeTabs/RuntimeHeadingContext'
+import { useRuntimeCompanionRail } from './runtime-settings/RuntimeCompanionRailContext'
 
 /** The script-owned Java Env settings that are editable in the RTS panel and
  * overridable per scenario group. Operator-owned runner fields (enablement,
@@ -73,6 +74,7 @@ export function JavaEnvSettingsFields({
   renderField,
   renderBoolean,
 }: JavaEnvSettingsFieldsProps) {
+  const companionRail = useRuntimeCompanionRail()
   const wrap = (key: string, label: string, control: ReactNode, alsoKeys: string[] = []) => (renderField
     ? renderField(`java_vuser.${key}`, label, control, true, undefined, alsoKeys.map(also => `java_vuser.${also}`))
     : control)
@@ -150,9 +152,11 @@ export function JavaEnvSettingsFields({
         </div>
           </div>
         ), ['jdk_home'])}
-        <div className="cell-muted">
-          Specified homes are trusted runner-local paths. The runner derives only bin/java (or bin/java.exe), requires Java 17 or newer, and never falls back silently.
-        </div>
+        {!companionRail && (
+          <div className="cell-muted">
+            Specified homes are trusted runner-local paths. The runner derives only bin/java (or bin/java.exe), requires Java 17 or newer, and never falls back silently.
+          </div>
+        )}
 
         {wrap('additional_vm_parameters', 'Additional VM parameters', (
         <div className="settings-field-block" data-catalog-path="config.java_vuser.additional_vm_parameters">
@@ -191,9 +195,11 @@ export function JavaEnvSettingsFields({
             addLabel="Add VM parameter"
             onChange={values => patch({ additional_vm_parameters: values })}
           />
-          <div className="cell-muted">
-            Each entry is one exact JVM argument token; spaces stay part of that argument. Launcher takeover, argfiles, agents, native hooks, custom loaders, and command-triggering error hooks are rejected.
-          </div>
+          {!companionRail && (
+            <div className="cell-muted">
+              Each entry is one exact JVM argument token; spaces stay part of that argument. Launcher takeover, argfiles, agents, native hooks, custom loaders, and command-triggering error hooks are rejected.
+            </div>
+          )}
           {listOverrideInherits && (
             <div className="cell-muted" role="note">
               Removing every entry inherits the script's VM parameters; an override cannot clear the list to empty.
@@ -278,12 +284,16 @@ export function JavaEnvSettingsFields({
             </label>
           </div>
         )}
-        <div className="cell-muted">
-          Shared JVMs run many VUsers of this group in each JVM, so one load generator holds thousands of Java VUsers instead of about 25. Each VUser keeps its own Actions instance, script classes, lr context and thread. They need a runner with shared JVMs enabled, Java 17 or 21, jar-only classpaths, exactly one init, action and end call, and no native code. Otherwise the group runs one JVM per VUser and the run manifest says why.
-        </div>
-        <div className="cell-muted">
-          LoadRunner threads run VUsers the way LoadRunner does with Run Vuser as a thread: libraries, their static state and native code load once per JVM, and only the script's own classes stay per VUser. That admits Java 8 middleware and native client libraries that shared JVMs refuse, but one VUser's crash or global change reaches the others in its JVM. It needs a runner whose operator enabled LoadRunner thread mode; otherwise the group runs one JVM per VUser.
-        </div>
+        {!companionRail && (
+          <>
+            <div className="cell-muted">
+              Shared JVMs run many VUsers of this group in each JVM, so one load generator holds thousands of Java VUsers instead of about 25. Each VUser keeps its own Actions instance, script classes, lr context and thread. They need a runner with shared JVMs enabled, Java 17 or 21, jar-only classpaths, exactly one init, action and end call, and no native code. Otherwise the group runs one JVM per VUser and the run manifest says why.
+            </div>
+            <div className="cell-muted">
+              LoadRunner threads run VUsers the way LoadRunner does with Run Vuser as a thread: libraries, their static state and native code load once per JVM, and only the script's own classes stay per VUser. That admits Java 8 middleware and native client libraries that shared JVMs refuse, but one VUser's crash or global change reaches the others in its JVM. It needs a runner whose operator enabled LoadRunner thread mode; otherwise the group runs one JVM per VUser.
+            </div>
+          </>
+        )}
         {!listOverrideInherits && (
           <div className="cell-muted" role="note">
             Saving this on an approved Java script needs a new authoring approval. A scenario group can choose JVM sharing for its runs without one, except LoadRunner threads, which needs the script approved again.
@@ -294,9 +304,11 @@ export function JavaEnvSettingsFields({
       {showBehavior && <div className="settings-sub-group">
         <RuntimeSectionHeading>Performance</RuntimeSectionHeading>
         {toggle('skip_parameter_evaluation', 'Skip automatic parameter evaluation')}
-        <div className="cell-muted">
-          Skips the automatic snapshot of data-source rows and named parameters that is otherwise injected before each Java action. Explicitly authored parameters are still delivered, and parameter rows are not advanced per invocation.
-        </div>
+        {!companionRail && (
+          <div className="cell-muted">
+            Skips the automatic snapshot of data-source rows and named parameters that is otherwise injected before each Java action. Explicitly authored parameters are still delivered, and parameter rows are not advanced per invocation.
+          </div>
+        )}
       </div>}
 
       {showBehavior && <div className="settings-sub-group" data-catalog-path="config.java_vuser.classpath">
@@ -311,9 +323,11 @@ export function JavaEnvSettingsFields({
           reorderable
           onChange={values => patch({ classpath: values })}
         />
-        <div className="cell-muted" data-catalog-path="config.java_vuser.classpath_assets">
-          Paths must already exist on every assigned runner and load in listed order, unless a JAR is attached below. Imported LoadRunner classpath entries are prepopulated here; the script's own classes go in apexload-script-classes.jar, compiled from its source in the import review.
-        </div>
+        {!companionRail && (
+          <div className="cell-muted" data-catalog-path="config.java_vuser.classpath_assets">
+            Paths must already exist on every assigned runner and load in listed order, unless a JAR is attached below. Imported LoadRunner classpath entries are prepopulated here; the script's own classes go in apexload-script-classes.jar, compiled from its source in the import review.
+          </div>
+        )}
         {classpathAssets.length > 0 && (
           <div className="java-env-classpath-assets" role="list" aria-label="Attached classpath JARs">
             {classpathAssets.map(asset => (

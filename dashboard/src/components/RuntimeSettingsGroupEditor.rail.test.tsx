@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
+import { RuntimeCompanionRailContext } from './runtime-settings/RuntimeCompanionRailContext'
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { openRuntimeView, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { ALL_RUNTIME_SECTION_PROTOCOLS, runtimeOverrideFieldPaths } from './runtimeSettingsModel'
@@ -364,5 +365,83 @@ describe('rail search on a JMS group', () => {
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button[data-canonical-group]')).toHaveLength(0)
+  })
+})
+
+describe('compact chrome, subtab sync, and companion rail context', () => {
+  const railHttpGroup: RuntimeEditorGroup = {
+    name: 'Checkout',
+    scriptId: 's-http',
+    protocol: 'http',
+    scriptConfig: {
+      base_url: 'https://shop.example.test',
+      think_time: { type: 'exponential', min_ms: 500, max_ms: 2000 },
+      http: { tls: { insecure_skip_verify: true } },
+    } as never,
+  }
+
+  it('renders scopeSelectorControl inside compact header, marks heading sr-only, and notifies onActiveViewChange', () => {
+    const onActiveViewChange = vi.fn()
+    mount({
+      groups: [railHttpGroup],
+      compactChrome: true,
+      scopeSelectorControl: (
+        <label className="scenario-field">
+          <span>Runtime scope</span>
+          <select aria-label="Runtime scope" defaultValue="scenario"><option value="scenario">Scenario defaults</option></select>
+        </label>
+      ),
+      onActiveViewChange,
+    })
+
+    const compactHeader = container.querySelector('.runtime-canonical-header-compact')
+    expect(compactHeader).toBeTruthy()
+    expect(compactHeader?.querySelector('select[aria-label="Runtime scope"]')).toBeTruthy()
+    expect(container.querySelector('h2.sr-only, h3.sr-only, h4.sr-only')?.textContent).toContain('Per-group runtime overrides')
+    expect(compactHeader?.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Runtime overrides')
+    expect(onActiveViewChange).toHaveBeenCalledWith('summary')
+
+    openRuntimeView(container, 'errors_logging_diagnostics')
+    expect(onActiveViewChange).toHaveBeenLastCalledWith('errors_logging_diagnostics')
+  })
+
+  it('suppresses static prose inside RuntimeCompanionRailContext while preserving read-only meta strip and alerts', () => {
+    const onActiveViewChange = vi.fn()
+    act(() => root.render(
+      <RuntimeCompanionRailContext.Provider value={true}>
+        <RuntimeSettingsGroupEditor
+          groups={[railHttpGroup]}
+          focusedIndex={0}
+          onFocusChange={() => {}}
+          overrides={[undefined]}
+          onChange={() => {}}
+          onApplyToGroups={() => {}}
+          compactChrome
+          onActiveViewChange={onActiveViewChange}
+        />
+      </RuntimeCompanionRailContext.Provider>,
+    ))
+
+    openRuntimeView(container, 'run_logic_pacing')
+    expect(container.textContent).not.toContain('TPS sets the group iteration rate')
+    expect(container.textContent).not.toContain('Applies in every pacing mode')
+    expect(container.textContent).not.toContain("Preserved from the script's source")
+    expect(container.textContent).not.toContain('Run logic blocks are read-only here')
+    const strip = container.querySelector('.runtime-readonly-meta-strip')
+    expect(strip).toBeTruthy()
+    expect(strip?.querySelector('[data-testid="run-logic-block-scheduling-preserved"]')).toBeTruthy()
+    expect(strip?.querySelector('[data-testid="run-logic-action-sequence-preserved"]')).toBeTruthy()
+    expect(strip?.querySelector('[data-testid="run-logic-blocks-summary"]')).toBeTruthy()
+
+    openRuntimeView(container, 'think_time')
+    expect(container.textContent).not.toContain('Exponential draws stop at')
+    expect(container.querySelector('[data-testid="think-time-exponential-cap-help"]')?.textContent).toContain('Cap: 8000 ms (8 s)')
+
+    openRuntimeView(container, 'errors_logging_diagnostics')
+    expect(container.querySelector('[data-testid="retry-on-hint"]')).toBeNull()
+    expect(container.textContent).not.toContain('Promote only non-sensitive categories.')
+
+    openRuntimeView(container, 'security_proxy_auth')
+    expect(container.querySelector('[data-testid="tls-skip-verify-warning"]')).toBeTruthy()
   })
 })

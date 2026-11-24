@@ -820,7 +820,7 @@ export function testIdForAppView(view: AppView): string | undefined {
 }
 
 export type UnscopedProjectAsset = {
-  kind: 'script' | 'scenario' | 'test'
+  kind: 'script' | 'scenario' | 'scenario-draft' | 'test'
   id: string
 }
 
@@ -828,6 +828,9 @@ export function projectAssetForAppView(view: AppView): UnscopedProjectAsset | nu
   if (view.page === 'scripts' && view.scriptId) return { kind: 'script', id: view.scriptId }
   if (view.page === 'new-test' && view.scenarioId) return { kind: 'scenario', id: view.scenarioId }
   if (view.page === 'tests' && view.scenarioId) return { kind: 'scenario', id: view.scenarioId }
+  if (view.page === 'tests' && view.scenarioView === 'builder' && !view.scenarioId && view.scenarioDraftId) {
+    return { kind: 'scenario-draft', id: view.scenarioDraftId }
+  }
   if (view.page === 'test' || view.page === 'report') return { kind: 'test', id: view.testId }
   if (view.page === 'command-center' && view.testId) return { kind: 'test', id: view.testId }
   return null
@@ -844,7 +847,9 @@ export function unscopedProjectAssetForAppView(view: AppView): UnscopedProjectAs
 export function scopeAppViewToProject(view: AppView, projectId: string): AppView {
   if (view.page === 'scripts') return scopeAppViewToWorkspace(view, { projectId })
   if (view.page === 'new-test') return scopeAppViewToWorkspace(view, { projectId })
-  if (view.page === 'tests' && view.scenarioId) return scopeAppViewToWorkspace(view, { projectId })
+  if (view.page === 'tests' && (view.scenarioId || (view.scenarioView === 'builder' && view.scenarioDraftId))) {
+    return scopeAppViewToWorkspace(view, { projectId })
+  }
   if (view.page === 'test') return scopeAppViewToWorkspace(view, { projectId })
   if (view.page === 'report') return scopeAppViewToWorkspace(view, { projectId })
   if (view.page === 'command-center') return scopeAppViewToWorkspace(view, { projectId })
@@ -853,7 +858,7 @@ export function scopeAppViewToProject(view: AppView, projectId: string): AppView
 
 export function recoveryViewForUnscopedProjectAsset(asset: UnscopedProjectAsset): AppView {
   if (asset.kind === 'script') return { page: 'scripts' }
-  if (asset.kind === 'scenario') return { page: 'tests' }
+  if (asset.kind === 'scenario' || asset.kind === 'scenario-draft') return { page: 'tests' }
   return { page: 'results' }
 }
 

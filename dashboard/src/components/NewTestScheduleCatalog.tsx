@@ -34,7 +34,7 @@ export default function NewTestScheduleCatalog({ scenarios, projectId, revision,
     return `${schedule.name} ${scenario ? scenarioIdentity(scenario) : schedule.scenario_id} ${schedule.next_required_action || ''}`.toLowerCase().includes(query.toLowerCase())
   }).sort((a, b) => (a.next_run_at || '9999').localeCompare(b.next_run_at || '9999') || a.name.localeCompare(b.name)), [current, query, scenarios])
   return <section className="new-test-step new-test-schedule-catalog" aria-label="All scenario schedules">
-    <div className="new-test-step-header"><div><h3>All scenario schedules</h3><p>Upcoming runs and required actions across this project.</p></div><button type="button" className="btn btn-secondary" onClick={() => setRefresh(value => value + 1)}>Refresh schedules</button></div>
+    <div className="new-test-step-header"><div><h2>All scenario schedules</h2><p>Upcoming runs and required actions across this project.</p></div><button type="button" className="btn btn-secondary" onClick={() => setRefresh(value => value + 1)}>Refresh schedules</button></div>
     <label className="new-test-catalog-search">Find a schedule<input type="search" autoComplete="off" className="settings-input" value={query} onChange={event => setQuery(event.target.value)} /></label>
     {!current ? <p role="status">Loading project schedules…</p> : <>
       {current.failures.length > 0 && <p role="alert">Some schedules could not be loaded: {current.failures.join('; ')}. Refresh to retry.</p>}

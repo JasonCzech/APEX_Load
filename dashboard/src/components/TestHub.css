@@ -505,8 +505,8 @@
 .scenario-wizard-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px;
+  gap: 10px;
+  padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-card);
@@ -614,7 +614,7 @@
 .scenario-run-settings-tab-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 /* Run Settings' one row of tabs (the shared underline tabs), on a baseline.
@@ -638,7 +638,7 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 .stepped-ramp-worksheet[data-settings-tab="advanced"] > .stepped-ramp-section[data-tab="advanced"] { display: grid; }
 
 .runtime-override-tab-panel {
-  margin-top: 14px;
+  margin-top: 8px;
 }
 
 .scenario-group-tabs {
@@ -1303,7 +1303,10 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
   position: static;
   grid-column: 1;
   grid-row: 1;
+  display: flex;
+  align-items: center;
   min-width: 0;
+  min-height: 24px;
   width: 100%;
   padding: 0;
   border: 0;
@@ -1312,6 +1315,12 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .scenario-script-select-button {
+    min-height: 44px;
+  }
 }
 
 .scenario-script-select-shell:not(.has-script) .scenario-script-select-button {
@@ -2253,6 +2262,15 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 
 .runtime-apply-row {
   margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.runtime-apply-row [data-override-path="websocket.callback_interval_ms"] {
+  flex: 0 1 260px;
+  max-width: 260px;
 }
 
 .runtime-apply-panel {
@@ -2386,7 +2404,10 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 .scenario-data-need-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .scenario-data-editor .scenario-data-table-choice { display: grid; gap: 6px; border: 0; padding: 0; margin: 12px 0 0; }
 .scenario-data-table-choice legend { margin-bottom: 4px; padding: 0; }
-.scenario-data-editor .scenario-data-table-choice label { flex-direction: row; align-items: baseline; gap: 8px; }
+.scenario-data-editor .scenario-data-table-choice label { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; }
+@media (pointer: coarse) {
+  .scenario-data-editor .scenario-data-table-choice label { min-height: 44px; padding: 6px 0; }
+}
 .scenario-data-editor .scenario-data-table-choice input { flex: 0 0 auto; width: auto; padding: 0; }
 .scenario-data-table-choice small { color: var(--text-secondary); }
 .scenario-data-mismatch { margin: 8px 0 0; padding: 6px 10px; border-left: 3px solid var(--warning); background: color-mix(in srgb, var(--warning) 8%, transparent); }
@@ -2619,13 +2640,33 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
   margin: 4px 0 0;
   padding-inline-start: 18px;
   display: grid;
-  gap: 2px;
+  gap: 4px;
 }
 
-@media (min-width: 1321px) {
+.scenario-review-blocker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.scenario-review-blocker-fix {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+@media (pointer: coarse) {
+  .scenario-review-blocker-fix {
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+}
+
+@media (min-width: 1121px) {
   body .scenario-builder-workspace.has-scenario-right-rail,
   body .scenario-builder-workspace.has-scenario-right-rail.stepped-ramp-layout {
-    grid-template-columns: minmax(0, 1.8fr) minmax(300px, 360px);
+    grid-template-columns: minmax(0, 1.8fr) minmax(290px, 350px);
     align-items: start;
   }
 
@@ -2655,7 +2696,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
   }
 }
 
-@media (max-width: 1320px) {
+@media (max-width: 1120px) {
   body .scenario-builder-workspace.has-scenario-right-rail,
   body .scenario-builder-workspace.has-scenario-right-rail.right-rail-collapsed,
   body .scenario-builder-workspace.has-scenario-right-rail.stepped-ramp-layout {

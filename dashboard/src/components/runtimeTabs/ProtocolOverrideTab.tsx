@@ -75,6 +75,8 @@ export interface ProtocolOverrideTabProps {
    * mode, so mode-specific fields (Event Hubs processor, SMTP) all show.
    */
   valuesKnown?: boolean
+  /** Suppresses inline catalog descriptions when paired with ScenarioRightRail Contextual help. */
+  companionRail?: boolean
 }
 
 /** A label or sub-heading without a leading protocol name ("Kafka TLS" → "TLS" inside the Kafka sub-section). */
@@ -145,7 +147,7 @@ function asRecord(value: unknown): Record<string, unknown> {
  * own render, so every renderField call has run before the host lists the
  * section's remaining overrides.
  */
-export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt, overridden, overrideValue, edit, renderField, paths, groupId, protocols = [], valuesKnown = true }: ProtocolOverrideTabProps): ReactNode {
+export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt, overridden, overrideValue, edit, renderField, paths, groupId, protocols = [], valuesKnown = true, companionRail = false }: ProtocolOverrideTabProps): ReactNode {
   const specs = PROTOCOL_OVERRIDE_FIELD_SPECS[section]
     .filter(spec => !paths || paths.includes(spec.path))
     .filter(spec => !groupId || protocolOverrideSpecGroup(spec) === groupId)
@@ -478,7 +480,9 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
                   const owns = spec.kind === 'map' || spec.kind === 'capabilities'
                   const wide = owns || spec.kind === 'textarea' || spec.kind === 'list' || spec.kind === 'brokers'
                   // A curated hint (the Solace message VPN) wins over the catalog description.
-                  const help = spec.help ?? runtimeConfigField(spec.path)?.description
+                  // When paired with ScenarioRightRail Contextual help, catalog descriptions
+                  // render in the companion panel instead of repeating in narrow grid cells.
+                  const help = companionRail ? undefined : (spec.help ?? runtimeConfigField(spec.path)?.description)
                   const body = help
                     ? <>{control(spec)}<small className="form-hint runtime-override-field-help" data-testid={`protocol-override-help-${spec.path}`} data-field-help={spec.path}>{help}</small></>
                     : control(spec)

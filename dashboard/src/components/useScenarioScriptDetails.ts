@@ -18,6 +18,8 @@ export interface ScenarioScriptDetailsResult {
 
 interface CacheEntry {
   version?: string
+  requestedVersion?: string
+  refreshed?: boolean
   stored: StoredScript
 }
 
@@ -25,6 +27,7 @@ interface ScriptDetailsCache {
   resolved: Map<string, CacheEntry>
   inFlight: Map<string, Promise<StoredScript | null>>
   epoch: Map<string, number>
+  supersededStored: Map<string, WeakSet<StoredScript>>
 }
 
 function createScriptDetailsCache(): ScriptDetailsCache {
@@ -32,6 +35,7 @@ function createScriptDetailsCache(): ScriptDetailsCache {
     resolved: new Map(),
     inFlight: new Map(),
     epoch: new Map(),
+    supersededStored: new Map(),
   }
 }
 
@@ -59,9 +63,35 @@ function inFlightKey(projectId: string | undefined, ref: ScenarioScriptRef): str
   return `${projectId ?? ''}::${ref.id}::${ref.version ?? ''}`
 }
 
+function markSupersededStored(cache: ScriptDetailsCache, key: string, stored?: StoredScript) {
+  if (!stored) return
+  let set = cache.supersededStored.get(key)
+  if (!set) {
+    set = new WeakSet()
+    cache.supersededStored.set(key, set)
+  }
+  set.add(stored)
+}
+
+function isStoredSuperseded(cache: ScriptDetailsCache, key: string, stored?: StoredScript): boolean {
+  return Boolean(stored && cache.supersededStored.get(key)?.has(stored))
+}
+
 function cacheHitForRef(cache: ScriptDetailsCache, projectId: string | undefined, ref: ScenarioScriptRef): StoredScript | null {
-  if (ref.stored?.script) return ref.stored
-  const cached = cache.resolved.get(cacheKey(projectId, ref.id))
+  const key = cacheKey(projectId, ref.id)
+  const cached = cache.resolved.get(key)
+  if (cached?.refreshed && cached.stored.script) {
+    if (
+      !ref.version
+      || cached.version === ref.version
+      || (cached.requestedVersion !== undefined && cached.requestedVersion === ref.version)
+      || (!cached.version && !cached.requestedVersion)
+    ) {
+      return cached.stored
+    }
+    return null
+  }
+  if (ref.stored?.script && !isStoredSuperseded(cache, key, ref.stored)) return ref.stored
   if (!cached || !cached.stored.script) return null
   if (ref.version && cached.version && cached.version !== ref.version) return null
   return cached.stored
@@ -109,6 +139,7 @@ export function useScenarioScriptDetails(
   latestRef.current = { uniqueRefs, projectId }
 
   const handledRefreshRef = useRef(refresh)
+  const refreshedKeysRef = useRef<{ refresh: number; keys: Set<string> }>({ refresh: 0, keys: new Set() })
   const [completed, setCompleted] = useState<{
     scope: string
     refresh: number
@@ -135,29 +166,34 @@ export function useScenarioScriptDetails(
     const { uniqueRefs: activeRefs, projectId: activeProject } = latestRef.current
     const isRefresh = refresh !== handledRefreshRef.current
     if (isRefresh) {
+      handledRefreshRef.current = refresh
+      const refreshedKeys = new Set<string>()
       for (const ref of activeRefs) {
         const key = cacheKey(activeProject, ref.id)
+        refreshedKeys.add(key)
+        markSupersededStored(cache, key, ref.stored)
         bumpCacheEpoch(cache, key)
         cache.resolved.delete(key)
         cache.inFlight.delete(inFlightKey(activeProject, ref))
       }
+      refreshedKeysRef.current = { refresh, keys: refreshedKeys }
     }
 
-    for (const ref of activeRefs) {
-      if (ref.stored?.script) {
+    if (!isRefresh) {
+      for (const ref of activeRefs) {
         const key = cacheKey(activeProject, ref.id)
-        bumpCacheEpoch(cache, key)
-        cache.resolved.set(key, {
-          version: ref.version || ref.stored.version,
-          stored: ref.stored,
-        })
+        if (ref.stored?.script && !isStoredSuperseded(cache, key, ref.stored) && !cache.resolved.get(key)?.refreshed) {
+          bumpCacheEpoch(cache, key)
+          cache.resolved.set(key, {
+            version: ref.version || ref.stored.version,
+            requestedVersion: ref.version,
+            stored: ref.stored,
+          })
+        }
       }
     }
 
     if (activeRefs.length === 0) {
-      if (isRefresh) {
-        handledRefreshRef.current = refresh
-      }
       if (refresh > 0 && (completedRef.current?.refresh !== refresh || completedRef.current?.scope !== scope)) {
         setCompleted({ scope, refresh, scriptsById: new Map(), unavailable: 0 })
       }
@@ -195,11 +231,16 @@ export function useScenarioScriptDetails(
           cache.inFlight.set(flight, request)
           void (async () => {
             try {
-              const detail = ref.stored?.script ? ref.stored : await api.getScript(ref.id)
+              const refWasRefreshed = isRefresh
+                || (refreshedKeysRef.current.refresh === refresh && refreshedKeysRef.current.keys.has(key))
+              const useInline = !refWasRefreshed && ref.stored?.script && !isStoredSuperseded(cache, key, ref.stored)
+              const detail = useInline ? ref.stored : await api.getScript(ref.id)
               if (detail?.script) {
                 if ((cache.epoch.get(key) ?? 0) === flightEpoch) {
                   cache.resolved.set(key, {
                     version: detail.version || ref.version,
+                    requestedVersion: ref.version,
+                    refreshed: refWasRefreshed,
                     stored: detail,
                   })
                 }
@@ -241,7 +282,6 @@ export function useScenarioScriptDetails(
         }
       }
 
-      handledRefreshRef.current = refresh
       setCompleted({ scope, refresh, scriptsById: byId, unavailable })
     })()
 
@@ -252,20 +292,20 @@ export function useScenarioScriptDetails(
     if (uniqueRefs.length === 0) {
       return { loading: false, scripts: [], scriptsById: new Map(), unavailable: 0 }
     }
-    if (syncHits) {
-      return {
-        loading: false,
-        scripts: [...syncHits.values()],
-        scriptsById: syncHits,
-        unavailable: 0,
-      }
-    }
     if (completed && completed.scope === scope && completed.refresh === refresh) {
       return {
         loading: false,
         scripts: [...completed.scriptsById.values()],
         scriptsById: completed.scriptsById,
         unavailable: completed.unavailable,
+      }
+    }
+    if (syncHits) {
+      return {
+        loading: false,
+        scripts: [...syncHits.values()],
+        scriptsById: syncHits,
+        unavailable: 0,
       }
     }
     return {

@@ -36,7 +36,7 @@ export function ScenarioMonitorBindings({ projectId, scenarioId, canEdit, scenar
     onDirtyChangeRef.current?.(dirty)
   }, [bindings.sources, enabled, loadedBindingsJson])
   if (!enabled) return null
-  return <fieldset disabled={busy || !canEdit} aria-label="Scenario monitor bindings">
+  return <fieldset disabled={busy || !canEdit} aria-label="Scenario monitor bindings" data-scenario-field="data.monitor_bindings">
     <legend>Run-bound monitors</legend><p>Save bindings separately. Required sources block Start when their collection path is unavailable. Missing required evidence makes the final result inconclusive.</p>
     {message && <p role="status">{message}</p>}
     {sources.map(source => { const binding = bindings.sources.find(b => b.source_id === source.id); return <div key={source.id}>

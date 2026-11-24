@@ -88,7 +88,7 @@ export default function DeploymentBanner() {
   const showDesktopPromotion = !desktopSurface && deployment.desktop_available
 
   return (
-    <div className="deployment-banner" aria-label="Deployment identity">
+    <div className="deployment-banner" role="group" aria-label="Deployment identity">
       <span className={`deployment-banner-chip ${deployment.kind}`} title={explanation}>
         <span className="deployment-banner-dot" aria-hidden="true" />
         {label}

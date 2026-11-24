@@ -3,7 +3,7 @@ import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
 import type { ScenarioAuthoringRouteState } from '../appRouting'
 import { useScenarioRunHistory } from './useScenarioRunHistory'
-import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 import MonitorRuleEditor from './MonitorRuleEditor'
 import ObjectArchiveControls from './ObjectArchiveControls'
 import LibraryAssignmentFilters from './LibraryAssignmentFilters'
@@ -28,16 +28,26 @@ import { handleRadioKey, handleTabKey } from './tabKeyboard'
 import DialogLayer from './ux/DialogLayer'
 import { clearRuntimeRowPath, runtimeRowTypedCredentialPaths, scenarioFormRuntimeRows, withoutRedactionMasks } from './draftCredentialGuard'
 import { assertDraftHasNoInlineCredentials, clearScenarioAuthoringDraft, parseScenarioDraftCheckpoint, readScenarioDraftCheckpoint, saveScenarioAuthoringDraft, scenarioDraftTargetForDraft, type ScenarioAuthoringDraft, type ScenarioDraftTarget } from './scenarioAuthoringDraft'
-import ScenarioRightRail from './ScenarioRightRail'
+import ScenarioRightRail, { type ScenarioFieldValueInfo } from './ScenarioRightRail'
 import {
+  defaultScenarioRightRailTab,
+  parseSelectedScenarioField,
+  readExplicitScenarioRightRailTab,
   readStoredScenarioRightRailOpen,
-  readStoredScenarioRightRailTab,
+  resolveScenarioFieldFromEventTarget,
+  RUNTIME_UNCATALOGED_FIELD_HELP,
   writeStoredScenarioRightRailOpen,
   writeStoredScenarioRightRailTab,
   type ConfiguredScenarioItem,
+  type RuntimeViewHelpId,
   type ScenarioRightRailTab,
   type ScenarioRunHelpSection,
 } from './scenarioContextualHelp'
+import { RuntimeCompanionRailContext } from './runtime-settings/RuntimeCompanionRailContext'
+import { runtimeFieldEffectiveDefault } from './runtime-settings/runtimeEffectiveDefaults'
+import { catalogFieldDisplayValue, isWholeValueSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
+import { type SelectedSettingTarget } from './settingsHelpCatalog'
+import { useSettingFieldSelection } from './useSettingFieldSelection'
 import type { ScenarioDraftSummary } from '../types/scenarioDrafts'
 import { scenarioScriptReadiness } from './scenarioScriptReadiness'
 import { flushSync } from 'react-dom'
@@ -64,7 +74,7 @@ import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import GroupPlacementEditor from './GroupPlacementEditor'
 import { isGroupPlacementInherited } from './assignmentLabels'
-import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatReviewErrorHandling, formatReviewTiming, resolveRuntimeOverrideFields, runtimeBrowserSettings, runtimeOverrideRowFromDraft, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, effectiveRuntimeValue, formatReviewErrorHandling, formatReviewTiming, resolveRuntimeOverrideFields, runtimeBrowserSettings, runtimeOverrideRowFromDraft, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { applyEffectiveRuntimeSettingsToGroupsWithReport, type RuntimeApplyReport } from './runtimeSettingsApply'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import { adaptScenarioShapeDefaults, availableScenarioModelFamilies, BROWSER_DEFAULT_GROUP_VUSERS, DEFAULT_GROUP_VUSERS, shapeFamilyFor, type ScenarioModelFamilyId,buildClosedVUserPlan, buildScenarioModelPreview, buildScenarioShapeCatalog, buildShapeStages, buildSteppedRampPlan, formatModelTimeLabel, getScenarioShapePreset, isGuidedClosedVUserOwned, MAX_STEPPED_RAMP_STEPS, remapClosedRampDownHistory, remapGoalDrivenIndexedState, ScenarioModelPreview, ScenarioSeed, ScenarioShapePreset, ScenarioSourceMode, ScenarioWizardStep, shapeStageStrategyFor, validateStageTimeline } from './scenarioWizardUtils'
@@ -254,6 +264,34 @@ function runtimeScopeGroupOptionLabel(name: string, runtimeSettings?: ScenarioRu
   const row = runtimeOverrideRowFromDraft(runtimeSettings)
   const count = row ? resolveRuntimeOverrideFields(row).length : 0
   return count > 0 ? `${name} — ${count} override${count === 1 ? '' : 's'}` : `${name} — inherits all`
+}
+
+function steppedRampErrorSection(message: string): ScenarioSettingsSection {
+  const separator = message.lastIndexOf(': ')
+  const detail = (separator >= 0 ? message.slice(separator + 2) : message).toLowerCase()
+  if (detail.includes('divide evenly')) return 'phases'
+  if (detail.includes('starting load') || detail.includes('ending load') || detail.includes('load levels must')) return 'composition'
+  return 'stages'
+}
+
+function closedVUserErrorSection(message: string): ScenarioSettingsSection {
+  const separator = message.lastIndexOf(': ')
+  const detail = (separator >= 0 ? message.slice(separator + 2) : message).toLowerCase()
+  if (detail.includes('peak load') || detail.includes('peak vusers')) return 'composition'
+  return 'phases'
+}
+
+function formatScenarioHelpRuntimeValue(value: unknown, unit?: string, emptyLabel = 'Inherited'): string {
+  if (value === undefined || value === null || value === '') return emptyLabel
+  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
+  if (Array.isArray(value)) return value.length === 0 ? emptyLabel : `${value.length} item${value.length === 1 ? '' : 's'}`
+  if (typeof value === 'object') return `${Object.keys(value as Record<string, unknown>).length} key${Object.keys(value as Record<string, unknown>).length === 1 ? '' : 's'}`
+  if (typeof value === 'number') {
+    const raw = String(value)
+    if (unit === 'pct') return `${raw}%`
+    return unit ? `${raw} ${unit}` : raw
+  }
+  return String(value)
 }
 
 function scenarioConflictReason(error: unknown): string {
@@ -918,7 +956,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // The variant a model-family click picked on the author's behalf. Until the
   // author picks a variant or reaches Run settings, another family replaces it.
   const autoPickedShapeRef = useRef('')
-  const wizardPanelRef = useRef<HTMLDivElement>(null)
+  const wizardPanelRef = useRef<HTMLDivElement | null>(null)
   // Run settings' tab row scrolls when its column is too narrow; its ends say so.
   const [runTabsScroller, setRunTabsScroller] = useState<HTMLDivElement | null>(null)
   const runTabEdges = useScrollEdges(runTabsScroller)
@@ -951,7 +989,34 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const activeCheckpointSavedAtRef = useRef('')
   const checkpointTargetRef = useRef<ScenarioDraftTarget>('new')
   const [rightRailOpen, setRightRailOpen] = useState<boolean>(() => readStoredScenarioRightRailOpen())
-  const [rightRailTab, setRightRailTab] = useState<ScenarioRightRailTab>(() => readStoredScenarioRightRailTab())
+  const hasExplicitRailTabRef = useRef<boolean>(Boolean(readExplicitScenarioRightRailTab()))
+  const [rightRailTab, setRightRailTab] = useState<ScenarioRightRailTab>(
+    () => readExplicitScenarioRightRailTab() ?? defaultScenarioRightRailTab(wizardStep, 'composition', false),
+  )
+  const [runtimeActiveView, setRuntimeActiveView] = useState<RuntimeViewHelpId>('summary')
+  const prevRuntimeViewRef = useRef<RuntimeViewHelpId>('summary')
+  const [selectedScenarioField, setSelectedScenarioField] = useState<SelectedSettingTarget | null>(null)
+  const handleSelectScenarioField = useCallback((target: SelectedSettingTarget) => {
+    setSelectedScenarioField(prev => (
+      prev?.key === target.key && prev?.rowIndex === target.rowIndex ? prev : target
+    ))
+  }, [])
+  const handleRuntimeActiveViewChange = useCallback((nextView: RuntimeViewHelpId) => {
+    setRuntimeActiveView(nextView)
+    if (nextView !== prevRuntimeViewRef.current) {
+      prevRuntimeViewRef.current = nextView
+      setSelectedScenarioField(null)
+    }
+  }, [])
+  const { callbackRef: scenarioMainCallbackRef } = useSettingFieldSelection(
+    handleSelectScenarioField,
+    '',
+    resolveScenarioFieldFromEventTarget,
+  )
+  const setScenarioMainRef = useCallback((node: HTMLDivElement | null) => {
+    wizardPanelRef.current = node
+    scenarioMainCallbackRef(node)
+  }, [scenarioMainCallbackRef])
   const [trafficSourceDirty, setTrafficSourceDirty] = useState(false)
   const [csvSourceDirty, setCsvSourceDirty] = useState(false)
   const [monitorBindingsDirty, setMonitorBindingsDirty] = useState(false)
@@ -960,6 +1025,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [expandedPlacementGroups, setExpandedPlacementGroups] = useState<Set<number>>(() => new Set())
   const [frozenVUserSliderMax, setFrozenVUserSliderMax] = useState<number | null>(null)
   const observerRoleSnapshotsRef = useRef(new Map<number, ObserverRoleClampSnapshot<LoadStageDraft>>())
+  const [inspectedStoredScenario, setInspectedStoredScenario] = useState<StoredScenario | null>(null)
   // Set when the current browser checkpoint was written by autosave rather
   // than by an explicit Save draft, so Discard can undo only autosaves.
   const autosaveSavedAtRef = useRef('')
@@ -2273,6 +2339,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // Reset every builder field to a pristine "new scenario" state. Does not touch
   // showForm/view or the persisted draft — callers decide those.
   const resetBuilderToBlank = useCallback(() => {
+    setInspectedStoredScenario(null)
     resetSharedBuilderState()
     setWizardStep('scripts')
     setMaxVisitedWizardIndex(0)
@@ -2443,6 +2510,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setMaxVisitedWizardIndex(scenarioWizardSteps.length - 1)
     setLoadModelValidation(null)
     setLoadModelValidationError('')
+    setInspectedStoredScenario(options?.inspect ? scenario : null)
     setInspectingScenario(Boolean(options?.inspect))
     setShowForm(!options?.inspect)
     setShowPlans(false)
@@ -3460,22 +3528,33 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       // author is told to re-enter them.
       const credentials = script.id !== targetGroup.script_id ? scenarioGroupWithoutMaskedCredentials(targetGroup) : { group: targetGroup, cleared: false }
       const scriptChanged = Boolean(targetGroup.script_id && targetGroup.script_id !== script.id)
-      if (scriptChanged) {
+      const switchingObserverToLoad = targetGroup.role === 'observer' && script.protocol !== 'browser'
+      const observerSnapshot = switchingObserverToLoad ? observerRoleSnapshotsRef.current.get(targetIndex) : undefined
+      if (scriptChanged || switchingObserverToLoad) {
         observerRoleSnapshotsRef.current.delete(targetIndex)
       }
       if (scriptChanged && targetGroup.parameterOverrides && Object.keys(targetGroup.parameterOverrides).length > 0) {
         setSavedInputWarnings([])
         setInputsNotice(`Parameter overrides for ${targetGroup.name || `Group ${targetIndex + 1}`} were cleared because the script changed.`)
       }
+      const restoredObserverPatch = switchingObserverToLoad
+        ? restoreObserverRoleSnapshot(targetGroup, observerSnapshot)
+        : {}
+      const effectiveGroupForVUsers = {
+        ...targetGroup,
+        ...restoredObserverPatch,
+        ...(switchingObserverToLoad ? { role: 'load' as const } : {}),
+      }
       updateScenarioGroup(targetIndex, {
         script_id: script.id,
         ...(scriptChanged ? { parameterOverrides: undefined, parameterOverridesScriptId: undefined } : {}),
-        vusers: vusersForScriptGroup(targetGroup, script, previousScript),
+        vusers: restoredObserverPatch.vusers !== undefined
+          ? restoredObserverPatch.vusers
+          : vusersForScriptGroup(effectiveGroupForVUsers, script, previousScript),
+        ...(restoredObserverPatch.stages ? { stages: restoredObserverPatch.stages } : {}),
         name,
         ...(credentials.cleared ? { runtimeSettings: credentials.group.runtimeSettings } : {}),
-        ...(targetGroup.role === 'observer' && script.protocol !== 'browser'
-          ? { role: 'load' as const }
-          : {}),
+        ...(switchingObserverToLoad ? { role: 'load' as const } : {}),
       })
       if (credentials.cleared) setSavedNotice(scriptChoiceClearedCredentialNotice(name || targetGroup.name || `Group ${targetIndex + 1}`, script.name || script.id))
       setScriptSelectionTargetIndex(null)
@@ -3742,12 +3821,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
 		if (steppedRampBlockingMessage) {
 			setLoadModelValidationError(steppedRampBlockingMessage)
-			setWizardStepAndRoute('run')
+			openRunSettingsTarget('scenario', steppedRampErrorSection(steppedRampBlockingMessage))
 			return
 		}
 		if (closedVUserBlockingMessage) {
 			setLoadModelValidationError(closedVUserBlockingMessage)
-			setWizardStepAndRoute('run')
+			openRunSettingsTarget('scenario', closedVUserErrorSection(closedVUserBlockingMessage))
 			return
 		}
 		if (goalDrivenBlockingMessage) {
@@ -3756,6 +3835,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 		}
     if (observerEnvelopeError) {
       setLoadModelValidationError(observerEnvelopeError)
+      if (observerEnvelopeError.toLowerCase().includes('browser-protocol script')) {
+        openScriptComposition()
+      } else {
+        openRunSettingsTarget('scenario', 'composition')
+      }
       return
     }
     if (aggregateEnvelopeError) {
@@ -3870,12 +3954,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
 		if (steppedRampBlockingMessage) {
 			setError(steppedRampBlockingMessage)
-			setWizardStepAndRoute('run')
+			openRunSettingsTarget('scenario', steppedRampErrorSection(steppedRampBlockingMessage))
 			return null
 		}
 		if (closedVUserBlockingMessage) {
 			setError(closedVUserBlockingMessage)
-			setWizardStepAndRoute('run')
+			openRunSettingsTarget('scenario', closedVUserErrorSection(closedVUserBlockingMessage))
 			return null
 		}
 		if (goalDrivenBlockingMessage) {
@@ -3884,6 +3968,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 		}
     if (observerEnvelopeError) {
       setError(observerEnvelopeError)
+      if (observerEnvelopeError.toLowerCase().includes('browser-protocol script')) {
+        openScriptComposition()
+      } else {
+        openRunSettingsTarget('scenario', 'composition')
+      }
       return null
     }
     if (aggregateEnvelopeError) {
@@ -4325,6 +4414,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     if (slaEditorError || jointEvidenceBlockingMessage) {
       setError(slaEditorError || jointEvidenceBlockingMessage)
       if (options?.syncRoute !== false) openRunSettingsTarget('scenario', 'advanced')
+      return false
+    }
+    if (editingId && scenarioIncompleteReason) {
+      setError(`Complete the scenario before saving changes: ${scenarioIncompleteReason}`)
       return false
     }
     if (scenarioIncompleteReason) return saveProjectDraft(scenarioIncompleteReason, options)
@@ -4823,7 +4916,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     [refresh, runGuarded, scenarioBuilderGuard.id],
   )
   const returnFromPrerequisiteScript = useCallback(
-    () => void runGuarded(() => setPrerequisiteScript(null), [scenarioBuilderGuard.id]),
+    () => void runGuarded(() => {
+      setPrerequisiteScript(null)
+      setScriptSelectionTargetIndex(null)
+    }, [scenarioBuilderGuard.id]),
     [runGuarded, scenarioBuilderGuard.id],
   )
   const scenarioDetourFallbackContribution = useMemo(() => {
@@ -5036,36 +5132,63 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 : bindingErrors[0] || blockingStageTimelineMessage || steppedRampBlockingMessage || closedVUserBlockingMessage || goalDrivenBlockingMessage
                   || observerEnvelopeError || aggregateEnvelopeError || assignmentValidationError || (scenarioGroupNameError ? 'give each group its own name.' : '')
   const draftSaveHelp = scenarioIncompleteReason
-    ? `Not complete yet: Save keeps it as a draft in this project, which can’t be launched.${editingId ? ' The saved scenario keeps its previous version until these changes are finished.' : ''} Next needed: ${scenarioIncompleteReason}`
+    ? editingId
+      ? `Not complete yet: Save as new draft keeps it as a draft in this project, which can’t be launched. The saved scenario keeps its previous version until these changes are finished. Next needed: ${scenarioIncompleteReason}`
+      : `Not complete yet: Save keeps it as a draft in this project, which can’t be launched. Next needed: ${scenarioIncompleteReason}`
     : ''
-  const reviewLaunchBlockers = useMemo(() => {
-    const blockers: string[] = []
-    if (!form.name.trim()) blockers.push('Enter a Scenario name.')
-    if (formGroups.length === 0 || formGroups.some(group => !group.script_id)) blockers.push('Choose a script for every group.')
-    if (scenarioGroupNameError) blockers.push(scenarioGroupNameError)
-    if (!(form.termination_mode === 'iterations' || isValidDurationInput(form.duration))) blockers.push('Set a valid scenario duration.')
-    if (goalSizingIncomplete) blockers.push('Set positive ART targets for every Goal-Driven group.')
-    if (sourcePending) blockers.push(sourcePendingMessage)
-    if (loadModelValidationLoading) blockers.push('Wait for load model validation to finish.')
-    else if (loadModelValidationError) blockers.push(loadModelValidationError)
-    else if (loadModelValidation?.status === 'blocked') blockers.push('Resolve blocked items in Load model validation.')
-    if (blockedScriptGroups.length > 0) blockers.push('Review and fix scripts that are not ready.')
-    if (bindingErrors.length > 0) blockers.push(...bindingErrors)
-    for (const msg of [
-      blockingStageTimelineMessage,
-      steppedRampBlockingMessage,
-      closedVUserBlockingMessage,
-      goalDrivenBlockingMessage,
-      monitorEditorError,
-      slaEditorError,
-      jointEvidenceBlockingMessage,
-      observerEnvelopeError,
-      aggregateEnvelopeError,
-      assignmentValidationError,
-    ]) {
-      if (msg) blockers.push(msg)
+  type ReviewBlockerTarget =
+    | { kind: 'scripts' }
+    | { kind: 'step'; step: ScenarioWizardStep }
+    | { kind: 'run'; tab: RunSettingsTab; section?: ScenarioSettingsSection }
+
+  const jumpToReviewBlocker = (target: ReviewBlockerTarget) => {
+    if (target.kind === 'scripts') {
+      openScriptComposition()
+      return
     }
-    return Array.from(new Set(blockers))
+    if (target.kind === 'run') {
+      openRunSettingsTarget(target.tab, target.section)
+      return
+    }
+    setWizardStepAndRoute(target.step)
+  }
+
+  const reviewLaunchBlockers = useMemo(() => {
+    const items: Array<{ message: string; fixLabel: string; target: ReviewBlockerTarget }> = []
+    const push = (message: string, fixLabel: string, target: ReviewBlockerTarget) => {
+      if (!message || items.some(item => item.message === message)) return
+      items.push({ message, fixLabel, target })
+    }
+    if (!form.name.trim()) push('Enter a Scenario name.', 'Fix', { kind: 'step', step: 'review' })
+    if (formGroups.length === 0 || formGroups.some(group => !group.script_id)) push('Choose a script for every group.', 'Fix in Start', { kind: 'scripts' })
+    if (scenarioGroupNameError) push(scenarioGroupNameError, 'Fix in Start', { kind: 'scripts' })
+    if (!(form.termination_mode === 'iterations' || isValidDurationInput(form.duration))) push('Set a valid scenario duration.', 'Fix timing', { kind: 'run', tab: 'scenario', section: 'phases' })
+    if (goalSizingIncomplete) push('Set positive ART targets for every Goal-Driven group.', 'Fix ART', { kind: 'run', tab: 'scenario', section: 'composition' })
+    if (sourcePending) push(sourcePendingMessage, 'Fix model', { kind: 'step', step: 'source' })
+    if (loadModelValidationLoading) push('Wait for load model validation to finish.', 'Review', { kind: 'step', step: 'review' })
+    else if (loadModelValidationError) push(loadModelValidationError, 'Fix', { kind: 'step', step: 'review' })
+    else if (loadModelValidation?.status === 'blocked') push('Resolve blocked items in Load model validation.', 'Fix', { kind: 'step', step: 'review' })
+    if (blockedScriptGroups.length > 0) push('Review and fix scripts that are not ready.', 'Fix in Start', { kind: 'scripts' })
+    for (const msg of bindingErrors) push(msg, 'Fix in Data', { kind: 'step', step: 'data' })
+    if (blockingStageTimelineMessage) push(blockingStageTimelineMessage, 'Fix stages', { kind: 'run', tab: 'scenario', section: 'stages' })
+    if (steppedRampBlockingMessage) push(steppedRampBlockingMessage, 'Fix ramp', { kind: 'run', tab: 'scenario', section: steppedRampErrorSection(steppedRampBlockingMessage) })
+    if (closedVUserBlockingMessage) push(closedVUserBlockingMessage, 'Fix timing', { kind: 'run', tab: 'scenario', section: closedVUserErrorSection(closedVUserBlockingMessage) })
+    if (goalDrivenBlockingMessage) push(goalDrivenBlockingMessage, 'Fix goal', { kind: 'run', tab: 'scenario', section: goalDrivenBlockingMessage.includes('Minimum') || goalDrivenBlockingMessage.includes('Maximum') ? 'advanced' : 'composition' })
+    if (monitorEditorError) push(monitorEditorError, 'Fix in Data', { kind: 'step', step: 'data' })
+    if (slaEditorError) push(slaEditorError, 'Fix SLAs', { kind: 'run', tab: 'scenario', section: 'advanced' })
+    if (jointEvidenceBlockingMessage) push(jointEvidenceBlockingMessage, 'Fix evidence', { kind: 'run', tab: 'scenario', section: 'advanced' })
+    if (observerEnvelopeError) {
+      push(
+        observerEnvelopeError,
+        observerEnvelopeError.toLowerCase().includes('browser-protocol script') ? 'Fix in Start' : 'Fix VUsers',
+        observerEnvelopeError.toLowerCase().includes('browser-protocol script')
+          ? { kind: 'scripts' }
+          : { kind: 'run', tab: 'scenario', section: 'composition' },
+      )
+    }
+    if (aggregateEnvelopeError) push(aggregateEnvelopeError, 'Fix VUsers', { kind: 'run', tab: 'scenario', section: 'composition' })
+    if (assignmentValidationError) push(assignmentValidationError, 'Fix placement', { kind: 'run', tab: 'infrastructure' })
+    return items
   }, [
     aggregateEnvelopeError,
     assignmentValidationError,
@@ -5094,16 +5217,28 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const configuredRailItems = useMemo<ConfiguredScenarioItem[]>(() => {
     const activeReleaseName = applicationContext?.releases.find(release => release.id === effectiveScenarioReleaseId)?.name
     const assignedScripts = formGroups.filter(group => group.script_id).length
-    const hasScriptsIssue = assignedScripts === 0 || assignedScripts < formGroups.length || Boolean(scenarioGroupNameError) || blockedScriptGroups.length > 0
+    const observerNeedsBrowserScript = observerEnvelopeError.toLowerCase().includes('browser-protocol script')
+    const hasScriptsIssue = assignedScripts === 0 || assignedScripts < formGroups.length || Boolean(scenarioGroupNameError) || blockedScriptGroups.length > 0 || observerNeedsBrowserScript
     const hasRunIssue = goalSizingIncomplete
       || !(form.termination_mode === 'iterations' || isValidDurationInput(form.duration))
-      || Boolean(blockingStageTimelineMessage || steppedRampBlockingMessage || closedVUserBlockingMessage || goalDrivenBlockingMessage || slaEditorError || jointEvidenceBlockingMessage || observerEnvelopeError || aggregateEnvelopeError || assignmentValidationError)
+      || Boolean(blockingStageTimelineMessage || steppedRampBlockingMessage || closedVUserBlockingMessage || goalDrivenBlockingMessage || slaEditorError || jointEvidenceBlockingMessage || (observerEnvelopeError && !observerNeedsBrowserScript) || aggregateEnvelopeError || assignmentValidationError)
     const monitorRuleCount = form.goal_config?.monitor_rules?.length || 0
     const parameterOverrideTotal = overrideCount(scenarioParameterOverrides)
     const dataParts: string[] = []
     if (scenarioBindings.length > 0) dataParts.push(dataPoolLabel)
     if (monitorRuleCount > 0) dataParts.push(`${monitorRuleCount} rule(s)`)
     if (parameterOverrideTotal > 0) dataParts.push(`${parameterOverrideTotal} parameter override(s)`)
+    const groupPlacementOverrides = formGroups.filter(group => !isGroupPlacementInherited(group.assignment)).length
+    const slaGroupOverrides = formGroups.filter(group => group.transactionResponseTimeSlaMs !== undefined).length
+    const placementModeLabel = rootAssignment.mode && rootAssignment.mode !== 'auto'
+      ? rootAssignment.mode.replace(/_/g, ' ')
+      : 'automatic'
+    const placementParts = [`Scenario: ${placementModeLabel}`]
+    if (rootAssignment.recovery_spare_vusers) placementParts.push(`${rootAssignment.recovery_spare_vusers} spare VUsers`)
+    if (groupPlacementOverrides > 0) placementParts.push(`${groupPlacementOverrides} group override${groupPlacementOverrides === 1 ? '' : 's'}`)
+    const slaParts: string[] = []
+    if (slaDefaultMs !== undefined) slaParts.push(`Default ${slaDefaultMs / 1000}s`)
+    if (slaGroupOverrides > 0) slaParts.push(`${slaGroupOverrides} group override${slaGroupOverrides === 1 ? '' : 's'}`)
     return [
       {
         id: 'name-scripts',
@@ -5130,18 +5265,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         runSection: blockingStageTimelineMessage
           ? 'stages'
           : steppedRampBlockingMessage
-            ? (steppedRampBlockingMessage.toLowerCase().includes('divide evenly')
-              ? 'phases'
-              : steppedRampBlockingMessage.toLowerCase().includes('load')
-                ? 'composition'
-                : 'stages')
+            ? steppedRampErrorSection(steppedRampBlockingMessage)
             : closedVUserBlockingMessage
-              ? (closedVUserBlockingMessage.toLowerCase().includes('peak') ? 'composition' : 'phases')
+              ? closedVUserErrorSection(closedVUserBlockingMessage)
               : goalDrivenBlockingMessage
                 ? (goalDrivenBlockingMessage.includes('Minimum') || goalDrivenBlockingMessage.includes('Maximum') ? 'advanced' : 'composition')
                 : (slaEditorError || jointEvidenceBlockingMessage)
                   ? 'advanced'
-                  : (goalSizingIncomplete || observerEnvelopeError || aggregateEnvelopeError)
+                  : (goalSizingIncomplete || (observerEnvelopeError && !observerNeedsBrowserScript) || aggregateEnvelopeError)
                     ? 'composition'
                     : assignmentValidationError
                       ? 'infrastructure'
@@ -5163,6 +5294,28 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         step: 'run',
         runSection: 'runtime',
         jumpLabel: 'Edit runtime',
+      },
+      {
+        id: 'placement',
+        label: 'Generator placement',
+        value: placementParts.join(' · '),
+        status: assignmentValidationError
+          ? 'attention'
+          : (rootAssignment.mode && rootAssignment.mode !== 'auto') || Boolean(rootAssignment.recovery_spare_vusers) || groupPlacementOverrides > 0 || rootAssignment.tolerate_generator_loss || rootAssignment.failover_policy === 'continue'
+            ? 'configured'
+            : 'default',
+        step: 'run',
+        runSection: 'infrastructure',
+        jumpLabel: 'Edit placement',
+      },
+      {
+        id: 'slas',
+        label: 'Transaction SLAs',
+        value: slaParts.length > 0 ? slaParts.join(' · ') : 'No response-time SLA configured',
+        status: slaEditorError ? 'attention' : slaParts.length > 0 ? 'configured' : 'default',
+        step: 'run',
+        runSection: 'advanced',
+        jumpLabel: 'Edit SLAs',
       },
       {
         id: 'data',
@@ -5204,10 +5357,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     loadModelValidationError,
     monitorEditorError,
     observerEnvelopeError,
+    rootAssignment.failover_policy,
+    rootAssignment.mode,
+    rootAssignment.recovery_spare_vusers,
+    rootAssignment.tolerate_generator_loss,
     scenarioBindings.length,
     scenarioGroupNameError,
     scenarioParameterOverrides,
     shapeLabel,
+    slaDefaultMs,
     slaEditorError,
     sourcePending,
     sourceStepComplete,
@@ -5225,6 +5383,342 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           : scenarioSettingsSection === 'stages'
             ? 'stages'
             : 'composition'
+  useEffect(() => {
+    setSelectedScenarioField(null)
+  }, [runtimeScope, scenarioSettingsSection, scenarioStartPath, showForm, runSettingsTab, wizardStep])
+  useEffect(() => {
+    if (!showForm || hasExplicitRailTabRef.current) return
+    setRightRailTab(defaultScenarioRightRailTab(wizardStep, currentRunHelpSection, showModelPreview))
+  }, [currentRunHelpSection, showForm, showModelPreview, wizardStep])
+
+  const describeScenarioFieldValue = (target: SelectedSettingTarget): ScenarioFieldValueInfo | null => {
+    const parsed = parseSelectedScenarioField(target)
+    if (!parsed) return null
+
+    if (parsed.kind === 'runtime-config') {
+      const meta = runtimeConfigField(`config.${parsed.path}`)
+      if (!meta) {
+        const fallback = RUNTIME_UNCATALOGED_FIELD_HELP[parsed.path]
+        if (!fallback) return null
+        const scenarioDefaultsDraft = runtimeSettingsFromForm(form)
+        const scenarioRow = runtimeOverrideRowFromDraft(scenarioDefaultsDraft)
+        const scenarioFields = scenarioRow ? resolveRuntimeOverrideFields(scenarioRow) : []
+        const hasPath = (fields: string[]) => {
+          if (parsed.path === 'env') return fields.some(field => field === 'env' || field.startsWith('env.'))
+          if (parsed.path === 'soap.ws_security.timestamp') {
+            return fields.some(field =>
+              field === 'soap' ||
+              field === 'soap.ws_security' ||
+              field === 'soap.ws_security.timestamp' ||
+              field === 'soap.ws_security.timestamp.ttl_seconds',
+            )
+          }
+          return fields.includes(parsed.path)
+        }
+        const scenarioOverrides = hasPath(scenarioFields)
+
+        const summarizeUnresolved = (
+          layers: Array<RuntimeSettingsOverride | undefined>,
+          scriptBase: ScriptConfig | undefined,
+          overriddenByAnyLayer: boolean,
+        ): { currentValueText: string; activeOptionValue?: string } => {
+          if (parsed.path === 'soap.ws_security.timestamp') {
+            const effSoap = effectiveRuntimeSection<{ ws_security?: { timestamp?: unknown } }>(
+              'soap',
+              layers,
+              scriptBase?.soap as { ws_security?: { timestamp?: unknown } } | undefined,
+            )
+            const sent = effSoap?.ws_security?.timestamp !== undefined
+            if (!overriddenByAnyLayer) {
+              return {
+                currentValueText: sent ? 'Inherited (Sent)' : (fallback.defaultValue ?? 'Inherit'),
+                activeOptionValue: '',
+              }
+            }
+            return {
+              currentValueText: sent ? 'Sent' : 'Not sent',
+              activeOptionValue: sent ? 'true' : 'false',
+            }
+          }
+          if (parsed.path === 'env') {
+            const effEnv = effectiveRuntimeSection<Record<string, string>>('env', layers)
+            const count = Object.keys(effEnv ?? {}).length
+            if (overriddenByAnyLayer || count > 0) {
+              return { currentValueText: `${count} key${count === 1 ? '' : 's'}` }
+            }
+            return { currentValueText: fallback.defaultValue ?? 'Inherited' }
+          }
+          if (parsed.path === 'redaction_rules') {
+            const effRules = effectiveRuntimeSection<unknown[]>('redaction_rules', layers)
+            const count = Array.isArray(effRules) ? effRules.length : 0
+            if (overriddenByAnyLayer || count > 0) {
+              return { currentValueText: `${count} rule${count === 1 ? '' : 's'}` }
+            }
+            return { currentValueText: fallback.defaultValue ?? 'Inherited' }
+          }
+          return { currentValueText: overriddenByAnyLayer ? 'Configured' : (fallback.defaultValue ?? 'Inherited') }
+        }
+
+        if (runtimeScope === 'defaults') {
+          const summary = summarizeUnresolved([scenarioRow], undefined, scenarioOverrides)
+          return {
+            currentValueText: summary.currentValueText,
+            defaultValueText: fallback.defaultValue,
+            statusBadge: scenarioOverrides ? 'Override' : 'Inherited',
+            scopeLabelOverride: 'Scenario runtime defaults',
+            activeOptionValue: summary.activeOptionValue,
+          }
+        }
+        const activeGroup = formGroups[runtimeGroupIndex]
+        const groupScript = findScriptById(scriptsById, activeGroup?.script_id)
+        const groupRow = runtimeOverrideRowFromDraft(activeGroup?.runtimeSettings)
+        const groupFields = groupRow ? resolveRuntimeOverrideFields(groupRow) : []
+        const groupOverrides = hasPath(groupFields)
+        const summary = summarizeUnresolved(
+          [groupRow, scenarioRow],
+          groupScript?.script?.config,
+          groupOverrides || scenarioOverrides,
+        )
+        const groupLabel = activeGroup?.name?.trim() || `Group ${runtimeGroupIndex + 1}`
+        return {
+          currentValueText: summary.currentValueText,
+          defaultValueText: fallback.defaultValue,
+          statusBadge: groupOverrides ? 'Override' : scenarioOverrides ? 'Configured' : 'Inherited',
+          scopeLabelOverride: `Group override · ${groupLabel}`,
+          activeOptionValue: summary.activeOptionValue,
+        }
+      }
+      const defaultRaw = runtimeFieldEffectiveDefault(parsed.path)
+      const defaultValueText = isWholeValueSensitiveCatalogField(meta)
+        ? 'None (sensitive)'
+        : formatScenarioHelpRuntimeValue(defaultRaw, meta.unit, 'Protocol / automatic default')
+      const scenarioDefaultsDraft = runtimeSettingsFromForm(form)
+      const scenarioRow = runtimeOverrideRowFromDraft(scenarioDefaultsDraft)
+      const sensitive = isWholeValueSensitiveCatalogField(meta)
+      const optionSelection = (activeRaw: unknown) => {
+        if (sensitive || !meta.options?.length) return {}
+        if (meta.type === 'string_list' || Array.isArray(activeRaw)) {
+          return { activeOptionValues: Array.isArray(activeRaw) ? activeRaw.map(String) : [] }
+        }
+        return { activeOptionValue: String(activeRaw ?? '') }
+      }
+
+      if (runtimeScope === 'defaults') {
+        const resolved = effectiveRuntimeValue(parsed.path, { scenario: scenarioRow, engine: engineDefaults })
+        const scenarioOverridesPath = resolved.provenance === 'scenario_default'
+        const hasValue = resolved.value !== undefined && resolved.value !== null && resolved.value !== ''
+        const rawDisplay = sensitive ? resolved.value : catalogFieldDisplayValue(meta, resolved.value)
+        const currentValueText = sensitive
+          ? (scenarioOverridesPath ? (hasValue ? 'Configured (masked)' : 'Unset') : 'Not set (inherits script / engine default)')
+          : scenarioOverridesPath
+            ? formatScenarioHelpRuntimeValue(rawDisplay, meta.unit, 'Unset')
+            : `Inherited (${defaultValueText})`
+        const activeRaw = scenarioOverridesPath ? resolved.value : defaultRaw
+        return {
+          currentValueText,
+          defaultValueText,
+          statusBadge: scenarioOverridesPath ? 'Override' : 'Inherited',
+          scopeLabelOverride: 'Scenario runtime defaults',
+          ...optionSelection(activeRaw),
+        }
+      }
+
+      const activeGroup = formGroups[runtimeGroupIndex]
+      const groupScript = findScriptById(scriptsById, activeGroup?.script_id)
+      const groupRow = runtimeOverrideRowFromDraft(activeGroup?.runtimeSettings)
+      const resolved = effectiveRuntimeValue(parsed.path, {
+        group: groupRow,
+        scenario: scenarioRow,
+        script: groupScript?.script?.config,
+        engine: engineDefaults,
+      })
+      const groupOverridesPath = resolved.provenance === 'group_override'
+      const scenarioOverridesPath = resolved.provenance === 'scenario_default'
+      const overriddenByLayer = groupOverridesPath || scenarioOverridesPath
+      const hasEffective = resolved.value !== undefined && resolved.value !== null && resolved.value !== ''
+      const maskedEffective = sensitive ? resolved.value : catalogFieldDisplayValue(meta, resolved.value)
+      const currentValueText = sensitive
+        ? (hasEffective ? 'Configured (masked)' : overriddenByLayer ? 'Unset' : 'Not set')
+        : overriddenByLayer
+          ? formatScenarioHelpRuntimeValue(maskedEffective, meta.unit, 'Unset')
+          : resolved.provenance === 'script' && hasEffective
+            ? formatScenarioHelpRuntimeValue(maskedEffective, meta.unit, 'Unset')
+            : `Inherited (${defaultValueText})`
+      const activeRaw = overriddenByLayer
+        ? resolved.value
+        : resolved.provenance === 'script' && hasEffective
+          ? resolved.value
+          : defaultRaw
+      const groupLabel = activeGroup?.name?.trim() || `Group ${runtimeGroupIndex + 1}`
+      return {
+        currentValueText,
+        defaultValueText,
+        statusBadge: groupOverridesPath ? 'Override' : scenarioOverridesPath ? 'Configured' : 'Inherited',
+        scopeLabelOverride: `Group override · ${groupLabel}`,
+        ...optionSelection(activeRaw),
+      }
+    }
+
+    const rowIdx = parsed.rowIndex ?? 0
+    const rowGroup = formGroups[rowIdx]
+    const activeReleaseName = applicationContext?.releases.find(release => release.id === effectiveScenarioReleaseId)?.name
+    switch (parsed.key) {
+      case 'scenario.name':
+      case 'review.scenario_name':
+        return { currentValueText: form.name.trim() || 'Not set', statusBadge: form.name.trim() ? 'Configured' : 'Needs attention' }
+      case 'scenario.release':
+      case 'review.release':
+        return { currentValueText: activeReleaseName || 'No release', statusBadge: activeReleaseName ? 'Configured' : 'Default' }
+      case 'scenario.start_path':
+        return {
+          currentValueText: scenarioStartPath === 'copy' ? 'Copy existing scenario' : 'New scenario',
+          activeOptionValue: scenarioStartPath,
+          statusBadge: 'Configured',
+        }
+      case 'group.name':
+        return { currentValueText: rowGroup?.name?.trim() || `Group ${rowIdx + 1}`, statusBadge: rowGroup?.name?.trim() ? 'Configured' : 'Default' }
+      case 'group.script': {
+        const script = findScriptById(scriptsById, rowGroup?.script_id)
+        return { currentValueText: script?.name || 'Not selected', statusBadge: script ? 'Configured' : 'Needs attention' }
+      }
+      case 'group.vusers': {
+        const vusers = isGuidedClosedVUser ? activeClosedVUserDefinition.peak_vusers : activeStageGroup.vusers
+        return { currentValueText: `${vusers} VUsers`, statusBadge: 'Configured' }
+      }
+      case 'group.role': {
+        const role = rowGroup?.role || 'load'
+        return { currentValueText: role === 'observer' ? 'Observer canary' : 'Load', activeOptionValue: role, statusBadge: role === 'observer' ? 'Configured' : 'Default' }
+      }
+      case 'group.initialization': {
+        const init = rowGroup?.initialization || 'at_runtime'
+        return {
+          currentValueText: init === 'at_once' ? 'Init/teardown once per group' : 'Init/teardown per VUser',
+          activeOptionValue: init,
+          statusBadge: init === 'at_once' ? 'Configured' : 'Default',
+        }
+      }
+      case 'model.family':
+        return {
+          currentValueText: activeModelFamily?.label || 'Not selected',
+          activeOptionValue: activeModelFamily?.id,
+          statusBadge: activeModelFamily ? 'Configured' : 'Default',
+        }
+      case 'model.preset':
+        return { currentValueText: selectedShape?.support.name || 'Not selected', statusBadge: selectedShape ? 'Configured' : 'Needs attention' }
+      case 'run.runtime_scope':
+        return {
+          currentValueText: runtimeScope === 'defaults' ? 'Scenario defaults' : (formGroups[runtimeGroupIndex]?.name || `Group ${runtimeGroupIndex + 1}`),
+          activeOptionValue: runtimeScope === 'defaults' ? 'defaults' : 'group',
+          statusBadge: runtimeScope === 'defaults' ? 'Default' : 'Configured',
+        }
+      case 'run.duration':
+        return {
+          currentValueText: form.termination_mode === 'iterations' ? 'Until iterations finish' : (form.duration || 'Not set'),
+          statusBadge: form.termination_mode === 'iterations' || isValidDurationInput(form.duration) ? 'Configured' : 'Needs attention',
+        }
+      case 'run.start_delay':
+        return { currentValueText: form.start_delay || 'None (0s)', statusBadge: form.start_delay ? 'Configured' : 'Default' }
+      case 'run.start_offset':
+        return { currentValueText: activeStageGroup.start_offset || '0s', statusBadge: activeStageGroup.start_offset ? 'Configured' : 'Default' }
+      case 'run.ramp_up': {
+        const val = isGuidedClosedVUser ? activeClosedVUserDefinition.ramp_up : (activeStageGroup.ramp_up || '0s')
+        return { currentValueText: val, statusBadge: val && val !== '0s' ? 'Configured' : 'Default' }
+      }
+      case 'run.sustain':
+        return { currentValueText: activeClosedVUserDefinition.sustain || 'Not set', statusBadge: 'Configured' }
+      case 'run.ramp_down': {
+        const val = isGuidedClosedVUser
+          ? (activeClosedVUserDefinition.ramp_down_enabled ? activeClosedVUserDefinition.ramp_down : 'Off')
+          : (activeStageGroup.ramp_down || '0s')
+        return { currentValueText: val, statusBadge: val && val !== '0s' && val !== 'Off' ? 'Configured' : 'Default' }
+      }
+      case 'run.ramp_down_enabled':
+        return { currentValueText: activeClosedVUserDefinition.ramp_down_enabled ? 'Enabled' : 'Disabled', statusBadge: activeClosedVUserDefinition.ramp_down_enabled ? 'Configured' : 'Default' }
+      case 'run.profile_scope': {
+        const scope = isSteppedRamp ? steppedRampConfig.scope : closedVUserConfig.scope
+        return { currentValueText: scope === 'group' ? 'Configure each group' : 'Each group (same profile)', activeOptionValue: scope, statusBadge: scope === 'group' ? 'Configured' : 'Default' }
+      }
+      case 'run.stepped_start_vusers':
+        return { currentValueText: `${activeSteppedRampDefinition.start_vusers} VUsers`, statusBadge: 'Configured' }
+      case 'run.stepped_end_vusers':
+        return { currentValueText: `${activeSteppedRampDefinition.end_vusers} VUsers`, statusBadge: 'Configured' }
+      case 'run.stepped_increment_by':
+        return {
+          currentValueText: activeSteppedRampDefinition.increment_by === 'vusers_per_step' ? 'VUsers per step' : 'Number of steps',
+          activeOptionValue: activeSteppedRampDefinition.increment_by,
+          statusBadge: 'Configured',
+        }
+      case 'run.stepped_count_or_size':
+        return {
+          currentValueText: activeSteppedRampDefinition.increment_by === 'vusers_per_step'
+            ? `${activeSteppedRampDefinition.vusers_per_step || 1} VUsers / step`
+            : `${activeSteppedRampDefinition.step_count || 1} steps`,
+          statusBadge: 'Configured',
+        }
+      case 'run.goal_target_tps':
+        return { currentValueText: `${activeGoalDrivenDefinition.target_tps} TPS (total ${form.goal_config?.target_average_tps || 0} TPS)`, statusBadge: 'Configured' }
+      case 'run.goal_art':
+        return {
+          currentValueText: activeGoalDrivenDefinition.art ? `${activeGoalDrivenDefinition.art.art_ms} ms` : 'Not set',
+          statusBadge: activeGoalDrivenDefinition.art ? 'Configured' : 'Needs attention',
+        }
+      case 'run.goal_guardrails':
+      case 'run.goal_ceilings':
+        return {
+          currentValueText: `${form.goal_config?.min_vusers ?? totalGoalDrivenEstimatedVUsers}–${form.goal_config?.max_vusers ?? Math.max(2, totalGoalDrivenEstimatedVUsers * 2)} VUsers`,
+          statusBadge: 'Configured',
+        }
+      case 'run.early_stop':
+        return {
+          currentValueText: form.goal_config?.early_stop?.enabled
+            ? `Enabled (${form.goal_config.early_stop.error_rate_pct ?? 5}% over ${form.goal_config.early_stop.breach_window || '1m'})`
+            : 'Disabled',
+          statusBadge: form.goal_config?.early_stop?.enabled ? 'Configured' : 'Default',
+        }
+      case 'run.script_shakeout':
+        return { currentValueText: form.script_shakeout ? 'Enabled' : 'Disabled', statusBadge: form.script_shakeout ? 'Configured' : 'Default' }
+      case 'run.resource_baseline':
+        return { currentValueText: form.resource_baseline ? 'Enabled' : 'Disabled', statusBadge: form.resource_baseline ? 'Configured' : 'Default' }
+      case 'run.transaction_sla_default':
+        return { currentValueText: slaDefaultMs ? `${slaDefaultMs / 1000}s` : 'Not set', statusBadge: slaEditorError ? 'Needs attention' : slaDefaultMs ? 'Configured' : 'Default' }
+      case 'run.transaction_sla_group': {
+        const overrideMs = rowGroup?.transactionResponseTimeSlaMs
+        return { currentValueText: overrideMs !== undefined ? `${overrideMs / 1000}s (override)` : 'Inherits default', statusBadge: overrideMs !== undefined ? 'Override' : 'Inherited' }
+      }
+      case 'run.joint_evidence':
+        return {
+          currentValueText: form.joint_evidence ? `${form.joint_evidence.population} · ${(form.joint_evidence.dimensions || []).length} dimensions` : 'Off',
+          statusBadge: jointEvidenceBlockingMessage ? 'Needs attention' : form.joint_evidence ? 'Configured' : 'Default',
+        }
+      case 'placement.sharing_mode':
+        return { currentValueText: rootAssignment.sharing_mode === 'dedicated' ? 'Dedicated generators' : 'Shared capacity', activeOptionValue: rootAssignment.sharing_mode || 'shared', statusBadge: rootAssignment.sharing_mode === 'dedicated' ? 'Configured' : 'Default' }
+      case 'placement.mode': {
+        const mode = rootAssignment.mode || 'auto'
+        return { currentValueText: mode.replace(/_/g, ' '), activeOptionValue: mode, statusBadge: mode === 'auto' ? 'Default' : 'Configured' }
+      }
+      case 'placement.recovery_spare_vusers':
+        return { currentValueText: `${rootAssignment.recovery_spare_vusers ?? 0} VUsers`, statusBadge: rootAssignment.recovery_spare_vusers ? 'Configured' : 'Default' }
+      case 'placement.tolerate_generator_loss':
+        return { currentValueText: rootAssignment.tolerate_generator_loss ? 'Enabled' : 'Disabled', statusBadge: rootAssignment.tolerate_generator_loss ? 'Configured' : 'Default' }
+      case 'placement.failover_continuity':
+        return { currentValueText: rootAssignment.failover_policy === 'continue' ? 'Enabled' : 'Disabled', statusBadge: rootAssignment.failover_policy === 'continue' ? 'Configured' : 'Default' }
+      case 'data.pool_source':
+        return { currentValueText: `${scenarioBindings.length} data binding${scenarioBindings.length === 1 ? '' : 's'}`, statusBadge: scenarioBindings.length ? 'Configured' : 'Default' }
+      case 'data.table_lifetime': {
+        const binding = scenarioBindings[rowIdx]
+        const choice = binding ? (binding.access_mode === 'live' ? (binding.scope === 'project' ? 'project' : 'run') : 'snapshot') : undefined
+        return { currentValueText: choice || 'Snapshot', activeOptionValue: choice, statusBadge: choice ? 'Configured' : 'Default' }
+      }
+      case 'data.monitor_rules': {
+        const rules = form.goal_config?.monitor_rules?.length || 0
+        return { currentValueText: `${rules} criterion${rules === 1 ? '' : ' criteria'}`, statusBadge: monitorEditorError ? 'Needs attention' : rules > 0 ? 'Configured' : 'Default' }
+      }
+      case 'review.validate_load_model':
+        return { currentValueText: validationLabel, statusBadge: loadModelValidationError ? 'Needs attention' : loadModelValidation ? 'Configured' : 'Default' }
+      default:
+        return { currentValueText: 'Configured in builder', statusBadge: 'Configured' }
+    }
+  }
   // Someone's unfinished changes to the scenario being edited here (not the draft this builder continues).
   const pendingScenarioDraft = showForm && editingId && !projectDraftRef.current ? projectDrafts.find(draft => draft.scenario_id === editingId) : undefined
   // Only offer "Start over" for a new build (not an edit) once there's progress to discard.
@@ -5343,11 +5837,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         </div>
       </div>
       <div className="scenario-option-grid">
-        <label className={`scenario-option-card ${form.script_shakeout ? 'selected' : ''}`}>
+        <label className={`scenario-option-card ${form.script_shakeout ? 'selected' : ''}`} data-scenario-field="run.script_shakeout">
           <input type="checkbox" checked={form.script_shakeout} onChange={event => setForm({ ...form, script_shakeout: event.target.checked })} />
           <div><strong>Script shakeout gate</strong><span>Execute init/actions once for each script group before full load.</span></div>
         </label>
-        <label className={`scenario-option-card ${form.resource_baseline ? 'selected' : ''}`}>
+        <label className={`scenario-option-card ${form.resource_baseline ? 'selected' : ''}`} data-scenario-field="run.resource_baseline">
           <input type="checkbox" checked={form.resource_baseline} onChange={event => setForm({ ...form, resource_baseline: event.target.checked })} />
           <div><strong>Resource baseline windows</strong><span>Capture 5m pre/post resource evidence around the run.</span></div>
         </label>
@@ -5355,7 +5849,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           const value = scenarioErrorHandlingSelectValue(form.runtime_settings, card.flag)
           const enabled = card.flag === 'continue_on_error' ? value !== 'false' : value === 'true'
           return (
-            <label key={card.flag} className={`scenario-option-card tri-state ${enabled ? 'selected' : ''}`}>
+            <label key={card.flag} className={`scenario-option-card tri-state ${enabled ? 'selected' : ''}`} data-scenario-field="run.assurance_flag">
               <div>
                 <strong>{card.title}</strong>
                 <span>{card.description}</span>
@@ -5381,7 +5875,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // and the telemetry budget policy that sets its live budgets.
   const storedBudgetChoice = scenarioBaseline?.projection.scenario.telemetry_budget_policy_id
   const renderTelemetryPolicy = () => (
-    <>
+    <div data-scenario-field="run.telemetry_policy">
       <TelemetryPolicySelect
         projectId={activeProjectId}
         subject="scenario"
@@ -5399,7 +5893,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         value={form.telemetry_budget_policy_id ?? ''}
         onChange={value => setForm(previous => ({ ...previous, telemetry_budget_policy_id: value || undefined }))}
       />
-    </>
+    </div>
   )
 
   // A scenario's joint evidence projection, captured by every run created
@@ -5420,7 +5914,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ...[...new Set([...promoted, ...chosenCategories])].map(name => ({ id: `property:${name}`, label: jointPropertyCategoryLabel(name), property: true, promoted: categoryPromoted(name) })),
     ]
     return (
-      <div className="scenario-subpanel" data-testid="joint-evidence">
+      <div className="scenario-subpanel" data-testid="joint-evidence" data-scenario-field="run.joint_evidence">
         <div className="scenario-assignment-header">
           <div>
             <h4>Joint evidence</h4>
@@ -5460,7 +5954,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }
 
   const renderProtectRun = () => (
-    <div className="scenario-subpanel" data-testid="protect-the-run">
+    <div className="scenario-subpanel" data-testid="protect-the-run" data-scenario-field="run.early_stop">
       <div className="scenario-assignment-header">
         <div>
           <div className="scenario-label-with-help">
@@ -5596,7 +6090,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                               type="button"
                               onClick={() => selectScriptFromLibrary(script)}
                             >
-                              {`Use for Group ${scriptSelectionTargetIndex + 1}`}
+                              {(() => {
+                                const customName = formGroups[scriptSelectionTargetIndex]?.name.trim()
+                                const groupNumber = scriptSelectionTargetIndex + 1
+                                return customName && customName !== `Group ${groupNumber}`
+                                  ? `Use for Group ${groupNumber} (${customName})`
+                                  : `Use for Group ${groupNumber}`
+                              })()}
                             </button>
                           </td>
                         </tr>
@@ -5637,7 +6137,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   </div></details>
                   <WorkloadShapeVisual entry={option.support} />
                   <div className="scenario-shape-actions">
-                    <button type="button" className={`btn btn-sm ${selectedShapeId === option.id ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={onUse ? undefined : selectedShapeId === option.id} onClick={() => onUse ? onUse() : selectShapeOption(option.id)}>{shapeFamilyFor(option.id) === 'goal' ? GOAL_TARGETS_ACTION : `Use ${option.support.name}`}</button>
+                    <button type="button" data-scenario-field="model.preset" className={`btn btn-sm ${selectedShapeId === option.id ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={onUse ? undefined : selectedShapeId === option.id} onClick={() => onUse ? onUse() : selectShapeOption(option.id)}>{shapeFamilyFor(option.id) === 'goal' ? GOAL_TARGETS_ACTION : `Use ${option.support.name}`}</button>
                     {option.templates.length > 0 && <details open={option.templates.some(template => template.id === selectedLoadModelTemplateId)}><summary>Starter templates</summary>{option.templates.map(template => (
                       <button key={template.id} type="button" className={`btn btn-sm ${selectedLoadModelTemplateId === template.id ? 'btn-primary' : 'btn-ghost'}`} onClick={() => applyLoadModelTemplate(template.id)}>
                         {template.name}
@@ -5781,7 +6281,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const renderScenarioNameField = () => (
     <div className="settings-grid scenario-core-grid scenario-name-release-row">
       {/* The note sits outside the label so it describes the field rather than naming it. */}
-      <div className="scenario-field">
+      <div className="scenario-field" data-scenario-field="scenario.name">
         <label className="scenario-field">
           <span>Scenario name</span>
           <input className="settings-input" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="Scenario name" aria-describedby={nameTakenBy ? 'scenario-name-taken' : undefined} />
@@ -5789,7 +6289,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         {nameTakenBy && <small id="scenario-name-taken" className="scenario-field-warning">Another scenario here is already named {nameTakenBy.name}{nameTakenBy.ref_key ? ` (${nameTakenBy.ref_key})` : ''}. Give this one a different name to tell them apart.</small>}
       </div>
       {applicationContext?.activeApplication && (
-        <div className="scenario-field">
+        <div className="scenario-field" data-scenario-field="scenario.release">
           <label className="scenario-field">
             <span>Release</span>
             <select className="settings-input" value={!canCreateReleasesAllowed && scenarioReleaseId === '__new__' ? scenarioReleaseLoadedRef.current : scenarioReleaseId} onChange={event => setScenarioReleaseId(event.target.value)}>
@@ -5833,7 +6333,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         <p className="scenario-assignment-copy secondary">No saved scenarios in this workspace yet.</p>
       ) : (
         <>
-              <label className="library-search scenario-clone-search">
+              <label className="library-search scenario-clone-search" data-scenario-field="group.clone_search">
                 <span>Search existing scenarios</span>
                 <input type="search" autoComplete="off" value={scenarioCloneQuery} onChange={event => setScenarioCloneQuery(event.target.value)} placeholder="Scenario, script, data pool, release…" />
               </label>
@@ -5930,7 +6430,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               <p className="scenario-shape-guidance-copy">{editingId ? `Using the load model saved with ${copiedModelScenario.name}.` : `Using the load model copied from ${copiedModelScenario.name}.`} Choose a model below only to replace it.</p>
             </div>
           )}
-          <div className="scenario-source-grid">
+          <div className="scenario-source-grid" data-scenario-field="model.family">
             {modelFamilies.map(family => (
               <button
                 key={family.id}
@@ -5981,7 +6481,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             </div>
           </div>
           {renderScenarioNameField()}
-          {showStartChoice && <div className="scenario-source-grid" role="group" aria-label="How to start this scenario">
+          {showStartChoice && <div className="scenario-source-grid" role="group" aria-label="How to start this scenario" data-scenario-field="scenario.start_path">
             <button type="button" aria-pressed={scenarioStartPath === 'new'} className={`scenario-source-card ${scenarioStartPath === 'new' ? 'selected' : ''}`} onClick={() => setScenarioStartPath('new')}>
               <span>New scenario</span>
               <strong>Add scripts</strong>
@@ -6017,7 +6517,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               <span role="columnheader" className="scenario-group-header-help">
                 <span>Role</span>
                 <InfoPopover label="About group role" title="Role" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
-                  <p><strong>Load</strong> groups scale with the workload curve. <strong>Observer</strong> canary groups stay bounded (1-5 VUsers) to diagnose latency or browser UX without skewing bulk traffic.</p>
+                  <p><strong>Load</strong> groups scale with the workload curve. <strong>Observer</strong> canary groups stay bounded (1–10 VUsers) to diagnose latency or browser UX without skewing bulk traffic.</p>
                 </InfoPopover>
               </span>
               <span role="columnheader"><span className="sr-only">Actions</span></span>
@@ -6032,10 +6532,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   key={`${group.script_id || 'script'}-${index}`}
                   className={`scenario-script-group-card scenario-group-row ${isSelectionTarget ? 'selecting-script' : ''}`}
                   role="row"
+                  data-scenario-row-index={index}
                   ref={node => { scriptGroupRefs.current[index] = node }}
                 >
                   <div className="scenario-group-cell" role="cell">
-                    <label className="scenario-field">
+                    <label className="scenario-field" data-scenario-field="group.name">
                       <span className="scenario-group-label">Group name</span>
                       <input
                         className="settings-input"
@@ -6053,6 +6554,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       <button
                         type="button"
                         className={`scenario-script-select-button ${selectedScript ? 'has-script' : ''}`}
+                        data-scenario-field="group.script"
                         onClick={() => chooseScriptForGroup(index)}
                         aria-label={selectedScript ? `${selectedScript.name}: change the script for ${groupLabel}` : `Add script to ${groupLabel}`}
                         aria-describedby={selectedScript ? `scenario-script-meta-${index}` : undefined}
@@ -6067,7 +6569,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     {selectedScript && <div className="scenario-script-readiness"><p>{readiness?.summary}</p><button type="button" className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => setReviewScriptId(selectedScript.id)}>Review script</button></div>}
                   </div>
                   <div className="scenario-group-cell" role="cell">
-                    <div className="scenario-field">
+                    <div className="scenario-field" data-scenario-field="group.initialization">
                       <div className="scenario-label-with-help scenario-group-label-row">
                         <label htmlFor={`scenario-group-init-${index}`} className="scenario-group-label">Initialization scope</label>
                         <InfoPopover label={`About initialization for ${groupLabel}`} title="Initialization" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
@@ -6081,11 +6583,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     </div>
                   </div>
                   <div className="scenario-group-cell" role="cell">
-                    <div className="scenario-field">
+                    <div className="scenario-field" data-scenario-field="group.role">
                       <div className="scenario-label-with-help scenario-group-label-row">
                         <label htmlFor={`scenario-group-role-${index}`} className="scenario-group-label">Role</label>
                         <InfoPopover label={`About role for ${groupLabel}`} title="Role" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
-                          <p>Load groups drive planned VUsers; Observer groups run 1-5 canary VUsers to capture latency or browser evidence alongside load.</p>
+                          <p>Load groups drive planned VUsers; Observer groups run 1–10 canary VUsers to capture latency or browser evidence alongside load.</p>
                         </InfoPopover>
                       </div>
                       <select
@@ -6170,8 +6672,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         {scenarioSettingsSection === 'phases' && <div className="scenario-subpanel">
           {!isGuidedClosedVUser && <div className="scenario-assignment-header"><div><h4>Run phases</h4><p>Set the run window and an optional delay before load begins.</p></div></div>}
           <div className="settings-grid scenario-core-grid">
-            {!isGuidedClosedVUser && <DurationField className="scenario-field" label="Duration" value={form.duration} disabled={form.termination_mode === 'iterations'} required showPresets onChange={value => isSteppedRamp ? updateSteppedRamp(undefined, undefined, value) : setForm(previous => ({ ...previous, duration: value, scenario_mode: 'goal_oriented' }))} />}
-            <DurationField className="scenario-field" label="Start delay" value={form.start_delay} allowEmpty compact onChange={value => setForm(previous => ({ ...previous, start_delay: value }))} />
+            {!isGuidedClosedVUser && <DurationField className="scenario-field" dataScenarioField="run.duration" label="Duration" value={form.duration} disabled={form.termination_mode === 'iterations'} required showPresets onChange={value => isSteppedRamp ? updateSteppedRamp(undefined, undefined, value) : setForm(previous => ({ ...previous, duration: value, scenario_mode: 'goal_oriented' }))} />}
+            <DurationField className="scenario-field" dataScenarioField="run.start_delay" label="Start delay" value={form.start_delay} allowEmpty compact onChange={value => setForm(previous => ({ ...previous, start_delay: value }))} />
           </div>
         </div>}
         {scenarioSettingsSection === 'advanced' && <>
@@ -6247,12 +6749,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 										aria-labelledby={formGroups.length > 1 ? `goal-group-tab-${activeGroupIndex}` : undefined}
 										className="settings-grid scenario-core-grid"
 									>
-										<label className="scenario-field"><span>Target TPS for {activeGroupLabel}</span><div className="stepped-ramp-unit-input"><input aria-label={`Target TPS for ${activeGroupLabel}`} className="settings-input" type="number" min={0.01} step="any" value={activeGoalDrivenDefinition.target_tps} onChange={event => updateGoalDriven({ target_tps: Number(event.target.value) })} /><span>TPS</span></div></label>
+										<label className="scenario-field" data-scenario-field="run.goal_target_tps"><span>Target TPS for {activeGroupLabel}</span><div className="stepped-ramp-unit-input"><input aria-label={`Target TPS for ${activeGroupLabel}`} className="settings-input" type="number" min={0.01} step="any" value={activeGoalDrivenDefinition.target_tps} onChange={event => updateGoalDriven({ target_tps: Number(event.target.value) })} /><span>TPS</span></div></label>
 									</div>
 									<div className="stepped-ramp-equation" aria-live="polite"><strong>{form.goal_config?.target_average_tps || 0} aggregate TPS</strong><span>Constant requested throughput for {formatModelTimeLabel(parseDurationToSeconds(form.duration))}</span></div>
 								</div>
 							</section>
-							<section className="stepped-ramp-section" data-tab="composition" aria-labelledby="goal-demand-title">
+							<section className="stepped-ramp-section" data-tab="composition" aria-labelledby="goal-demand-title" data-scenario-field="run.goal_art">
 								<div className="stepped-ramp-number">2</div>
 								<div className="stepped-ramp-section-body">
 									<h5 id="goal-demand-title">Estimate adaptive demand</h5>
@@ -6274,7 +6776,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 									<div className="stepped-ramp-equation" aria-live="polite"><strong>{activeGoalDrivenDefinition.art ? `${activeGoalDrivenDefinition.target_tps} TPS × ${(activeGoalDrivenDefinition.art.art_ms / 1000).toLocaleString()}s = ${goalDrivenEstimatedVUsers[activeGroupIndex]} seed VUsers` : 'Seed sizing unavailable — set ART'}</strong><span>{goalSizingIncomplete ? 'Complete response-time inputs for every group to estimate total seed VUsers.' : `${totalGoalDrivenEstimatedVUsers} total estimated seed VUsers · planning metadata, not a promised runtime curve`}</span></div>
 								</div>
 							</section>
-							<section className="stepped-ramp-section" data-tab="advanced" aria-labelledby="goal-guardrails-title">
+							<section className="stepped-ramp-section" data-tab="advanced" aria-labelledby="goal-guardrails-title" data-scenario-field="run.goal_guardrails">
 								<div className="stepped-ramp-number">3</div>
 								<div className="stepped-ramp-section-body">
 									<h5 id="goal-guardrails-title">Guardrails &amp; protection</h5>
@@ -6309,7 +6811,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 								<div className="stepped-ramp-section-body">
 									<h5 id="closed-target-title">Target load</h5>
 									<p>Choose the peak load and whether the same profile applies to every group.</p>
-									<div className="stepped-ramp-scope" role="radiogroup" tabIndex={-1} aria-label="Apply Closed VUser profile to" onKeyDown={handleRadioKey}>
+									<div className="stepped-ramp-scope" role="radiogroup" tabIndex={-1} aria-label="Apply Closed VUser profile to" data-scenario-field="run.profile_scope" onKeyDown={handleRadioKey}>
 										<button type="button" role="radio" aria-checked={closedVUserConfig.scope === 'scenario'} tabIndex={closedVUserConfig.scope === 'scenario' ? 0 : -1} className={closedVUserConfig.scope === 'scenario' ? 'active' : ''} onClick={() => updateClosedVUser(undefined, 'scenario')}><strong>Each group (same profile)</strong><span>Repeat this profile for every group</span></button>
 										<button type="button" role="radio" aria-checked={closedVUserConfig.scope === 'group'} tabIndex={closedVUserConfig.scope === 'group' ? 0 : -1} className={closedVUserConfig.scope === 'group' ? 'active' : ''} onClick={() => updateClosedVUser(undefined, 'group')}><strong>Configure each group</strong><span>Set independent peaks and phase lengths</span></button>
 									</div>
@@ -6319,7 +6821,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 										id={closedVUserConfig.scope === 'group' && formGroups.length > 1 ? 'closed-vuser-group-panel' : undefined}
 										aria-labelledby={closedVUserConfig.scope === 'group' && formGroups.length > 1 ? `closed-vuser-tab-${activeGroupIndex}` : undefined}
 									>
-										<label className="scenario-field stepped-ramp-primary-input">
+										<label className="scenario-field stepped-ramp-primary-input" data-scenario-field="group.vusers">
 											<span>Peak VUsers</span>
 												<div className="stepped-ramp-unit-input"><IntegerField label="Peak VUsers" unit="VUsers" min={1} max={closedVUserPeakMax} value={activeClosedVUserDefinition.peak_vusers} onCommit={peak => updateClosedVUser({ peak_vusers: peak })} /></div>
 										</label>
@@ -6332,11 +6834,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 									<h5 id="closed-phases-title">Run phases</h5>
 									<p>Ramp-up is continuous. Sustained time begins after the peak is reached.</p>
 									<div className="stepped-ramp-fields three">
-										<DurationField className="scenario-field" label="Ramp-up" value={activeClosedVUserDefinition.ramp_up} compact onChange={value => updateClosedVUser({ ramp_up: value })} />
-										<DurationField className="scenario-field" label="Sustained load" value={activeClosedVUserDefinition.sustain} compact onChange={value => updateClosedVUser({ sustain: value })} />
-										<DurationField className="scenario-field" label="Ramp-down" value={activeClosedVUserDefinition.ramp_down} compact disabled={!activeClosedVUserDefinition.ramp_down_enabled} onChange={value => updateClosedVUser({ ramp_down: value })} />
+										<DurationField className="scenario-field" dataScenarioField="run.ramp_up" label="Ramp-up" value={activeClosedVUserDefinition.ramp_up} compact onChange={value => updateClosedVUser({ ramp_up: value })} />
+										<DurationField className="scenario-field" dataScenarioField="run.sustain" label="Sustained load" value={activeClosedVUserDefinition.sustain} compact onChange={value => updateClosedVUser({ sustain: value })} />
+										<DurationField className="scenario-field" dataScenarioField="run.ramp_down" label="Ramp-down" value={activeClosedVUserDefinition.ramp_down} compact disabled={!activeClosedVUserDefinition.ramp_down_enabled} onChange={value => updateClosedVUser({ ramp_down: value })} />
 									</div>
-									<label className="stepped-ramp-toggle closed-vuser-ramp-toggle"><input type="checkbox" checked={activeClosedVUserDefinition.ramp_down_enabled} onChange={event => toggleClosedVUserRampDown(event.target.checked)} /><span><strong>Ramp down before stopping</strong><small>Continuously return this group to zero VUsers.</small></span></label>
+									<label className="stepped-ramp-toggle closed-vuser-ramp-toggle" data-scenario-field="run.ramp_down_enabled"><input type="checkbox" checked={activeClosedVUserDefinition.ramp_down_enabled} onChange={event => toggleClosedVUserRampDown(event.target.checked)} /><span><strong>Ramp down before stopping</strong><small>Continuously return this group to zero VUsers.</small></span></label>
 									{activeClosedVUserPlan.error ? <div className="settings-error-inline">{activeClosedVUserPlan.error}</div> : <div className="stepped-ramp-equation" aria-live="polite"><strong>{activeClosedVUserDefinition.peak_vusers} peak VUsers · {formatModelTimeLabel(activeClosedVUserPlan.totalSeconds)} total</strong><span>{formatModelTimeLabel(activeClosedVUserPlan.rampUpSeconds)} ramp-up · {formatModelTimeLabel(activeClosedVUserPlan.sustainSeconds)} sustained{activeClosedVUserPlan.rampDownSeconds > 0 ? ` · ${formatModelTimeLabel(activeClosedVUserPlan.rampDownSeconds)} ramp-down` : ' · immediate stop'}</span></div>}
 								</div>
 							</section>
@@ -6348,19 +6850,21 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 					</>
 				) : isSteppedRamp ? (
 					<div className="stepped-ramp-worksheet" data-settings-tab={scenarioSettingsSection}>
+						{(scenarioSettingsSection === 'composition' || scenarioSettingsSection === 'stages') && (
 						<div className="stepped-ramp-heading">
 							<span>Guided worksheet</span>
 							<h4>Stepped Ramp setup</h4>
 							<p>Define equal-duration load levels to compare throughput, latency, and errors as demand increases.</p>
 						</div>
+						)}
 						<section className="stepped-ramp-section" data-tab="composition" aria-labelledby="stepped-range-title">
 							<div className="stepped-ramp-number">1</div>
 							<div className="stepped-ramp-section-body">
 								<h5 id="stepped-range-title">Load range</h5>
 								<p>Set the initial and final load levels. Run phases controls total duration.</p>
 								<div className="stepped-ramp-fields three">
-									<label className="scenario-field"><span>Starting load level</span><div className="stepped-ramp-unit-input"><input className="settings-input" type="number" min={0} value={activeSteppedRampDefinition.start_vusers} onChange={event => updateSteppedRamp({ start_vusers: Math.max(0, Number(event.target.value) || 0) })} /><span>VUsers</span></div></label>
-									<label className="scenario-field"><span>Ending load level</span><div className="stepped-ramp-unit-input"><input className="settings-input" type="number" min={1} value={activeSteppedRampDefinition.end_vusers} onChange={event => updateSteppedRamp({ end_vusers: Math.max(0, Number(event.target.value) || 0) })} /><span>VUsers</span></div></label>
+									<label className="scenario-field" data-scenario-field="run.stepped_start_vusers"><span>Starting load level</span><div className="stepped-ramp-unit-input"><input className="settings-input" type="number" min={0} value={activeSteppedRampDefinition.start_vusers} onChange={event => updateSteppedRamp({ start_vusers: Math.max(0, Number(event.target.value) || 0) })} /><span>VUsers</span></div></label>
+									<label className="scenario-field" data-scenario-field="run.stepped_end_vusers"><span>Ending load level</span><div className="stepped-ramp-unit-input"><input className="settings-input" type="number" min={1} value={activeSteppedRampDefinition.end_vusers} onChange={event => updateSteppedRamp({ end_vusers: Math.max(0, Number(event.target.value) || 0) })} /><span>VUsers</span></div></label>
 								</div>
 							</div>
 						</section>
@@ -6369,11 +6873,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 							<div className="stepped-ramp-section-body">
 								<h5 id="stepped-increments-title">Create equal steps</h5>
 								<p>Choose how to define the load increase. The final increment may be smaller when the range is uneven.</p>
-								<div className="stepped-ramp-choice" role="radiogroup" tabIndex={-1} aria-label="Define ramp increments by" onKeyDown={handleRadioKey}>
+								<div className="stepped-ramp-choice" role="radiogroup" tabIndex={-1} aria-label="Define ramp increments by" data-scenario-field="run.stepped_increment_by" onKeyDown={handleRadioKey}>
 									<button type="button" role="radio" aria-checked={activeSteppedRampDefinition.increment_by === 'step_count'} tabIndex={activeSteppedRampDefinition.increment_by === 'step_count' ? 0 : -1} className={activeSteppedRampDefinition.increment_by === 'step_count' ? 'active' : ''} onClick={() => updateSteppedRamp({ increment_by: 'step_count' })}>Choose number of steps</button>
 									<button type="button" role="radio" aria-checked={activeSteppedRampDefinition.increment_by === 'vusers_per_step'} tabIndex={activeSteppedRampDefinition.increment_by === 'vusers_per_step' ? 0 : -1} className={activeSteppedRampDefinition.increment_by === 'vusers_per_step' ? 'active' : ''} onClick={() => updateSteppedRamp({ increment_by: 'vusers_per_step' })}>Choose VUsers per step</button>
 								</div>
-								<label className="scenario-field stepped-ramp-primary-input">
+								<label className="scenario-field stepped-ramp-primary-input" data-scenario-field="run.stepped_count_or_size">
 									<span>{activeSteppedRampDefinition.increment_by === 'step_count' ? 'Number of steps' : 'VUsers per step'}</span>
 									<input className="settings-input" type="number" min={1} max={activeSteppedRampDefinition.increment_by === 'step_count' ? Math.min(MAX_STEPPED_RAMP_STEPS, Math.max(1, activeSteppedRampDefinition.end_vusers - activeSteppedRampDefinition.start_vusers)) : undefined} value={activeSteppedRampDefinition.increment_by === 'step_count' ? activeSteppedRampDefinition.step_count || 1 : activeSteppedRampDefinition.vusers_per_step || 1} onChange={event => updateSteppedRamp(activeSteppedRampDefinition.increment_by === 'step_count' ? { step_count: Math.max(1, Number(event.target.value) || 1) } : { vusers_per_step: Math.max(1, Number(event.target.value) || 1) })} />
 								</label>
@@ -6391,7 +6895,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 							<div className="stepped-ramp-section-body">
 								<h5 id="stepped-protect-title">Apply the model</h5>
 								<p>Choose whether the same step model applies to every group or each group is configured independently.</p>
-								<div className="stepped-ramp-scope" role="radiogroup" tabIndex={-1} aria-label="Apply stepped ramp to" onKeyDown={handleRadioKey}>
+								<div className="stepped-ramp-scope" role="radiogroup" tabIndex={-1} aria-label="Apply stepped ramp to" data-scenario-field="run.profile_scope" onKeyDown={handleRadioKey}>
 									<button type="button" role="radio" aria-checked={steppedRampConfig.scope === 'scenario'} tabIndex={steppedRampConfig.scope === 'scenario' ? 0 : -1} className={steppedRampConfig.scope === 'scenario' ? 'active' : ''} onClick={() => updateSteppedRamp(undefined, 'scenario')}><strong>Each group (same profile)</strong><span>Apply the same ramp to every group</span></button>
 									<button type="button" role="radio" aria-checked={steppedRampConfig.scope === 'group'} tabIndex={steppedRampConfig.scope === 'group' ? 0 : -1} className={steppedRampConfig.scope === 'group' ? 'active' : ''} onClick={() => updateSteppedRamp(undefined, 'group')}><strong>Configure each group</strong><span>Set a different ramp for each group</span></button>
 								</div>
@@ -6406,7 +6910,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 							</div>
 						</section>
 						{renderGuidedScenarioExtras()}
+						{(scenarioSettingsSection === 'composition' || scenarioSettingsSection === 'stages') && (
 						<p className="scenario-assignment-copy secondary">Changes apply immediately. Review the total demand and duration in the preview, then continue.</p>
+						)}
 					</div>
 				) : <>
           <div className="scenario-settings-section-panel">
@@ -6431,7 +6937,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     <span className="scenario-assignment-copy secondary">{activeGroupScript?.name || 'Unassigned script'}</span>
                   </div>
                   <div className="settings-grid scenario-group-grid">
-                    {activeProfileMapping ? <div className="scenario-field"><span>Profile peak</span><strong>{formatProfileLoad(activeProfileMapping.peak_target, form.traffic_profile?.runtime_target)}</strong><small>{form.traffic_profile?.runtime_target === 'tps' ? `Starts with ${activeStageGroup.vusers} VUsers; the controller adds or removes VUsers to follow the profile.` : 'The profile sets this group’s VUsers over time.'}</small></div> : form.scenario_mode === 'goal_oriented' ? <div className="scenario-field"><span>Starting VUsers</span><strong>{activeStageGroup.vusers} VUsers</strong><small>The goal controller adds or removes VUsers from here to reach the throughput target.</small></div> : <div className="scenario-field">
+                    {activeProfileMapping ? <div className="scenario-field"><span>Profile peak</span><strong>{formatProfileLoad(activeProfileMapping.peak_target, form.traffic_profile?.runtime_target)}</strong><small>{form.traffic_profile?.runtime_target === 'tps' ? `Starts with ${activeStageGroup.vusers} VUsers; the controller adds or removes VUsers to follow the profile.` : 'The profile sets this group’s VUsers over time.'}</small></div> : form.scenario_mode === 'goal_oriented' ? <div className="scenario-field"><span>Starting VUsers</span><strong>{activeStageGroup.vusers} VUsers</strong><small>The goal controller adds or removes VUsers from here to reach the throughput target.</small></div> : <div className="scenario-field" data-scenario-field="group.vusers">
                       <label htmlFor="scenario-group-vusers-input">VUsers</label>
                       <div className="scenario-vuser-field">
                         <input
@@ -6494,29 +7000,29 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           {scenarioSettingsSection === 'phases' && <div className="scenario-subpanel">
             <div className="scenario-assignment-header"><div><h4>Run phases</h4><p>Set the run window and simple ramp timing. Use Ramp pattern when you need explicit load stages.</p></div></div>
             <div className="settings-grid scenario-core-grid">
-              <DurationField className="scenario-field" label="Duration" value={form.duration} disabled={form.termination_mode === 'iterations'} required showPresets onChange={value => {
+              <DurationField className="scenario-field" dataScenarioField="run.duration" label="Duration" value={form.duration} disabled={form.termination_mode === 'iterations'} required showPresets onChange={value => {
                 setForm(previous => ({ ...previous, duration: value }))
                 setLoadModelValidation(null)
                 setLoadModelValidationError('')
               }} />
-              <DurationField className="scenario-field" label="Start delay" value={form.start_delay} allowEmpty compact onChange={value => setForm(previous => ({ ...previous, start_delay: value }))} />
+              <DurationField className="scenario-field" dataScenarioField="run.start_delay" label="Start delay" value={form.start_delay} allowEmpty compact onChange={value => setForm(previous => ({ ...previous, start_delay: value }))} />
             </div>
-            {formGroups.length > 1 && <label className="scenario-field">
+            {formGroups.length > 1 && <label className="scenario-field" data-scenario-field="run.load_group">
               <span>Load group</span>
               <select className="settings-input" aria-label="Load group for run phases" value={activeGroupIndex} onChange={event => setStageGroupIndex(Number(event.target.value))}>
                 {formGroups.map((group, index) => <option key={`${group.script_id || 'group'}-${index}`} value={index}>{group.name || `Group ${index + 1}`}</option>)}
               </select>
             </label>}
             <div className="settings-grid scenario-group-grid">
-              <DurationField className="scenario-field" label="Start offset" value={activeStageGroup.start_offset || ''} allowEmpty compact onChange={value => updateScenarioGroup(activeGroupIndex, { start_offset: value })} />
-              <DurationField className="scenario-field" label="Ramp up" value={activeStageGroup.ramp_up} allowEmpty compact disabled={activeStageGroup.stages.length > 0 || Boolean(activeProfileMapping)} onChange={value => updateScenarioGroup(activeGroupIndex, { ramp_up: value })} />
-              <DurationField className="scenario-field" label="Ramp down" value={activeStageGroup.ramp_down} allowEmpty compact disabled={activeStageGroup.stages.length > 0 || Boolean(activeProfileMapping)} onChange={value => updateScenarioGroup(activeGroupIndex, { ramp_down: value })} />
+              <DurationField className="scenario-field" dataScenarioField="run.start_offset" label="Start offset" value={activeStageGroup.start_offset || ''} allowEmpty compact onChange={value => updateScenarioGroup(activeGroupIndex, { start_offset: value })} />
+              <DurationField className="scenario-field" dataScenarioField="run.ramp_up" label="Ramp up" value={activeStageGroup.ramp_up} allowEmpty compact disabled={activeStageGroup.stages.length > 0 || Boolean(activeProfileMapping)} onChange={value => updateScenarioGroup(activeGroupIndex, { ramp_up: value })} />
+              <DurationField className="scenario-field" dataScenarioField="run.ramp_down" label="Ramp down" value={activeStageGroup.ramp_down} allowEmpty compact disabled={activeStageGroup.stages.length > 0 || Boolean(activeProfileMapping)} onChange={value => updateScenarioGroup(activeGroupIndex, { ramp_down: value })} />
             </div>
             {(activeStageGroup.stages.length > 0 || activeProfileMapping) && <p className="scenario-assignment-copy secondary" role="note">{activeProfileMapping ? 'The traffic profile controls this group’s load changes.' : 'Explicit stages control this group’s load changes.'} Simple ramp timing is available when that pattern is removed.</p>}
           </div>}
           {scenarioSettingsSection === 'stages' && (
           <div className="scenario-subpanel">
-            {formGroups.length > 1 && <label className="scenario-field">
+            {formGroups.length > 1 && <label className="scenario-field" data-scenario-field="run.load_group">
               <span>Load group</span>
               <select className="settings-input" aria-label="Load group for advanced stages" value={activeGroupIndex} onChange={event => setStageGroupIndex(Number(event.target.value))}>
                 {formGroups.map((group, index) => <option key={`${group.script_id || 'group'}-${index}`} value={index}>{group.name || `Group ${index + 1}`}</option>)}
@@ -6561,13 +7067,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   </button>
                 </div>
                 {activeStageGroup.stages.map((stage, index) => (
-                  <div key={`${stage.name || 'stage'}-${index}`} className="scenario-stage-row">
-                    <input className="settings-input" aria-label={`Stage ${index + 1} name`} value={stage.name || ''} onChange={event => updateStage(index, { name: event.target.value })} placeholder="Stage name" />
-                    <select className="settings-input" aria-label={`Stage ${index + 1} type`} value={stage.type} onChange={event => updateStage(index, { type: event.target.value as LoadStageType })}>
+                  <div key={`${stage.name || 'stage'}-${index}`} className="scenario-stage-row" data-scenario-row-index={index}>
+                    <input className="settings-input" data-scenario-field="run.stage_name" aria-label={`Stage ${index + 1} name`} value={stage.name || ''} onChange={event => updateStage(index, { name: event.target.value })} placeholder="Stage name" />
+                    <select className="settings-input" data-scenario-field="run.stage_type" aria-label={`Stage ${index + 1} type`} value={stage.type} onChange={event => updateStage(index, { type: event.target.value as LoadStageType })}>
                       <option value="ramp_up">Ramp up</option>
                       <option value="hold">Hold</option>
                       <option value="ramp_down">Ramp down</option>
                     </select>
+                    <div data-scenario-field="run.stage_duration">
                     <DurationField
                       ariaLabel={`Stage ${index + 1} duration`}
                       value={stage.duration}
@@ -6576,8 +7083,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       showValidation={false}
                       onChange={value => updateStage(index, { duration: value })}
                     />
+                    </div>
                     <input
                       className="settings-input"
+                      data-scenario-field="run.stage_target"
                       aria-label={`Stage ${index + 1} target VUsers`}
                       type="number"
                       min={0}
@@ -6590,7 +7099,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       })}
                       placeholder="Target VUsers"
                     />
-                    <input className="settings-input" aria-label={`Stage ${index + 1} target TPS`} type="number" min={0} value={stage.target_tps ?? ''} onChange={event => updateStage(index, { target_tps: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="Target TPS" />
+                    <input className="settings-input" data-scenario-field="run.stage_target" aria-label={`Stage ${index + 1} target TPS`} type="number" min={0} value={stage.target_tps ?? ''} onChange={event => updateStage(index, { target_tps: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="Target TPS" />
                     <div className="scenario-stage-row-actions">
                       <button type="button" className="btn btn-sm btn-ghost" aria-label={`Duplicate stage ${index + 1}`} onClick={() => duplicateStage(index)}>Duplicate</button>
                       <button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove stage ${index + 1}`} onClick={() => removeStage(index)}>Remove</button>
@@ -6623,15 +7132,37 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           </div>
 						</>}
             </>)}
-            {runSettingsTab === 'runtime' && (
-              <>
-              <label className="scenario-field"><span>Runtime scope</span><select aria-label="Runtime scope" className="settings-input" value={runtimeScope === 'defaults' ? 'defaults' : String(runtimeGroupIndex)} onChange={event => { setRuntimeScope(event.target.value); if (event.target.value !== 'defaults') setRuntimeGroupIndex(Number(event.target.value)) }}><option value="defaults">Scenario defaults</option>{formGroups.map((group, index) => <option key={index} value={index}>{runtimeScopeGroupOptionLabel(group.name || `Group ${index + 1}`, group.runtimeSettings)}</option>)}</select></label>
-              {/* Distinct keys: the group and defaults editors never share state (an open apply panel, a tab). */}
+            {runSettingsTab === 'runtime' && (() => {
+              const runtimeScopeControl = (
+                <label className="scenario-field" data-scenario-field="run.runtime_scope">
+                  <span>Runtime scope</span>
+                  <select
+                    aria-label="Runtime scope"
+                    className="settings-input"
+                    value={runtimeScope === 'defaults' ? 'defaults' : String(runtimeGroupIndex)}
+                    onChange={event => {
+                      setRuntimeScope(event.target.value)
+                      if (event.target.value !== 'defaults') setRuntimeGroupIndex(Number(event.target.value))
+                    }}
+                  >
+                    <option value="defaults">Scenario defaults</option>
+                    {formGroups.map((group, index) => (
+                      <option key={index} value={index}>{runtimeScopeGroupOptionLabel(group.name || `Group ${index + 1}`, group.runtimeSettings)}</option>
+                    ))}
+                  </select>
+                </label>
+              )
+              return (
+              /* Distinct keys: the group and defaults editors never share state (an open apply panel, a tab). */
               <LazyLoadBoundary title="The runtime settings editor could not be loaded.">
                 <Suspense fallback={<LoadingState what="runtime settings" inline />}>
+                  <RuntimeCompanionRailContext.Provider value={true}>
                   {runtimeScope !== 'defaults' ? <RuntimeSettingsGroupEditor
                     key="group-overrides"
                     hideGroupSelector
+                    compactChrome
+                    scopeSelectorControl={runtimeScopeControl}
+                    onActiveViewChange={handleRuntimeActiveViewChange}
                     title={`Runtime overrides · ${formGroups[runtimeGroupIndex]?.name || `Group ${runtimeGroupIndex + 1}`}`}
                     draftScope={`${activeProjectId}:${editingId || 'new-scenario'}`}
                     groups={runtimeEditorGroups}
@@ -6644,6 +7175,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     onApplyToGroups={applyRuntimeToGroups}
                   /> : <RuntimeSettingsGroupEditor
                     key="scenario-defaults"
+                    compactChrome
+                    scopeSelectorControl={runtimeScopeControl}
+                    onActiveViewChange={handleRuntimeActiveViewChange}
                     draftScope={`${activeProjectId}:${editingId || 'new-scenario'}:defaults`}
                     title="Scenario runtime defaults"
                     overrideLabel="Scenario default"
@@ -6659,10 +7193,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     onChange={(_, next) => applyScenarioDefaultRuntime(next)}
                     onApplyToGroups={() => {}}
                   />}
+                  </RuntimeCompanionRailContext.Provider>
                 </Suspense>
               </LazyLoadBoundary>
-              </>
-            )}
+              )
+            })()}
             {runSettingsTab === 'infrastructure' && (
               <div className="scenario-subpanel">
             <div className="scenario-assignment-header">
@@ -6785,8 +7320,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             <p>{canManageDataPools
               ? "Name the data pool and its columns; add rows afterwards in the data pool's row editor, or import a CSV from the binding's preview."
               : 'Creating a data pool requires data-pool management permission. Ask an editor or a project administrator to create it in Shared assets › Test data.'}</p>
-            <label>New data pool name<input value={newPoolName} onChange={event => setNewPoolName(event.target.value)} /></label>
-            <label>Columns (parameter names, separated by commas)<input value={newPoolColumns} placeholder="customer_id, email" onChange={event => setNewPoolColumns(event.target.value)} /></label>
+            <label data-scenario-field="data.pool_source">New data pool name<input value={newPoolName} onChange={event => setNewPoolName(event.target.value)} /></label>
+            <label data-scenario-field="data.pool_source">Columns (parameter names, separated by commas)<input value={newPoolColumns} placeholder="customer_id, email" onChange={event => setNewPoolColumns(event.target.value)} /></label>
             <button className="btn btn-secondary" disabled={!canManageDataPools || poolCreating || !newPoolName.trim()} onClick={async () => {
               const project = activeProjectId
               const generation = scenarioDraftGenerationRef.current
@@ -6850,18 +7385,18 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             <h4>Review and validate</h4>
             <p>Validate modeled demand, capacity, data fit, and generator placement before saving.</p>
           </div>
-          <button type="button" className="btn btn-secondary" onClick={validateLoadModel} disabled={sourcePending || savePending || loadModelValidationLoading || Boolean(blockingStageTimelineMessage || goalDrivenBlockingMessage || slaEditorError || observerEnvelopeError || aggregateEnvelopeError || assignmentValidationError)}>
+          <button type="button" className="btn btn-secondary" data-scenario-field="review.validate_load_model" onClick={validateLoadModel} disabled={sourcePending || savePending || loadModelValidationLoading || Boolean(blockingStageTimelineMessage || goalDrivenBlockingMessage || slaEditorError || observerEnvelopeError || aggregateEnvelopeError || assignmentValidationError)}>
             {loadModelValidationLoading ? 'Validating…' : 'Validate load model'}
           </button>
         </div>
-        <div className="scenario-name-prompt">
+        <div className="scenario-name-prompt" data-scenario-field="review.scenario_name">
           <FormField className="scenario-field" label="Scenario name" htmlFor="scenario-review-name" hint="Validate load model is optional before saving unless you want capacity and feasibility checks first.">
             <input id="scenario-review-name" className="settings-input" value={form.name} placeholder="Scenario name" aria-label="Scenario name" aria-describedby={nameTakenBy ? 'scenario-review-name-taken' : undefined} onChange={event => setForm({ ...form, name: event.target.value })} />
           </FormField>
           {nameTakenBy && <small id="scenario-review-name-taken" className="scenario-field-warning">Another scenario here is already named {nameTakenBy.name}{nameTakenBy.ref_key ? ` (${nameTakenBy.ref_key})` : ''}. Give this one a different name to tell them apart.</small>}
         </div>
         {applicationContext?.activeApplication && (
-          <div className="scenario-field scenario-review-release">
+          <div className="scenario-field scenario-review-release" data-scenario-field="review.release">
             <label className="scenario-field">
               <span>Release</span>
               <select className="settings-input" value={!canCreateReleasesAllowed && scenarioReleaseId === '__new__' ? scenarioReleaseLoadedRef.current : scenarioReleaseId} onChange={event => setScenarioReleaseId(event.target.value)}>
@@ -6897,7 +7432,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           <div id="scenario-review-blockers" className="scenario-review-blockers" role="status">
             <strong>Before configuring a run:</strong>
             <ul>
-              {reviewLaunchBlockers.map((item, index) => <li key={`${index}:${item}`}>{item}</li>)}
+              {reviewLaunchBlockers.map((item, index) => (
+                <li key={`${index}:${item.message}`} className="scenario-review-blocker-row">
+                  <span>{item.message}</span>
+                  <button type="button" className="btn btn-sm btn-ghost scenario-review-blocker-fix" onClick={() => jumpToReviewBlocker(item.target)}>
+                    {item.fixLabel}
+                  </button>
+                </li>
+              ))}
             </ul>
           </div>
         )}
@@ -7025,6 +7567,22 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             {inspectReleaseName && <p className="scenario-inspect-release">Release: {inspectReleaseName}</p>}
           </div>
           <div className="scenario-builder-progress">
+            {canManageTests && editingId && (() => {
+              const targetScenario = scenarios.find(item => item.id === editingId) || inspectedStoredScenario
+              return (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!targetScenario || Boolean(targetScenario.archived_at) || openingScenarioId === editingId}
+                  title={targetScenario?.archived_at ? 'Restore this archived scenario from the library before editing it.' : undefined}
+                  onClick={() => {
+                    if (targetScenario) void openEdit(targetScenario, 'scripts', { supersede: true })
+                  }}
+                >
+                  {openingScenarioId === editingId ? 'Opening…' : 'Edit scenario'}
+                </button>
+              )
+            })()}
             <button type="button" className="btn btn-secondary" onClick={openScenarioLibrary}>
               Back to library
             </button>
@@ -7183,7 +7741,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       {authoringDraft && canManageTests && <section className="scenario-draft-recovery" aria-label="Unsaved work in this browser">
         <strong>{authoringDraft.form.name || 'Untitled draft'}</strong>
         <p>Unsaved builder work from {formatDisplayDateTime(authoringDraft.savedAt)}, kept in this browser. Resume it to save it to the project.</p>
-        <button type="button" className="btn btn-secondary" onClick={() => { if (scenarioBuilderDirty) runGuarded(resumeAuthoringDraft); else resumeAuthoringDraft() }}>Resume draft</button>
+        <button type="button" className="btn btn-secondary" onClick={() => void runGuarded(resumeAuthoringDraft)}>Resume draft</button>
         <button type="button" className="btn btn-ghost" onClick={() => { try { const discardedTarget = scenarioDraftTargetForDraft(authoringDraft); clearScenarioAuthoringDraft(activeProjectId || '', discardedTarget); if (discardedTarget === checkpointTargetRef.current) checkpointBaselineRef.current = ''; setAuthoringDraft(readScenarioDraftCheckpoint(activeProjectId || '')) } catch (cause) { setError(getErrorMessage(cause, 'Unable to discard the unsaved work.')) } }}>Discard</button>
       </section>}
       {showPlans && (
@@ -7255,7 +7813,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           </nav>
 
 		  <div className={`scenario-builder-workspace with-preview has-scenario-right-rail${rightRailOpen ? '' : ' right-rail-collapsed'} ${isSteppedRamp || isGuidedClosedVUser || isGoalDriven ? 'stepped-ramp-layout' : ''} ${showCompositionPreview ? 'scenario-composition-layout' : ''}`}>
-            <div className="scenario-builder-main" ref={wizardPanelRef} tabIndex={-1} role="region" aria-label={`Scenario step: ${wizardStep}`}>
+            <div className="scenario-builder-main" ref={setScenarioMainRef} tabIndex={-1} role="region" aria-label={`Scenario step: ${wizardStep}`}>
               <h3 className="sr-only">{`Step ${currentWizardIndex + 1}: ${scenarioWizardSteps[currentWizardIndex]?.label}`}</h3>
               {sourcePending && wizardStep === 'source' && !goalVariantOnNext && <p role="status" className="scenario-source-pending">{sourcePendingMessage}</p>}
               <ScenarioRuntimeRepairNotice form={form} onFormChange={setForm} disabled={savePending || !canManageTests} />
@@ -7283,17 +7841,27 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 return next
               })}
               onSelectTab={tab => {
+                hasExplicitRailTabRef.current = true
                 setRightRailTab(tab)
                 writeStoredScenarioRightRailTab(tab)
               }}
               step={wizardStep}
               runSection={currentRunHelpSection}
+              runtimeView={runtimeActiveView}
+              runtimeScope={runtimeScope === 'defaults' ? 'defaults' : 'group'}
               sourceMode={scenarioSourceMode}
               isGoalDriven={isGoalDriven}
               showModelPreview={showModelPreview}
               sourcePending={sourcePending}
               configuredItems={configuredRailItems}
+              selectedField={selectedScenarioField}
+              onClearSelection={() => setSelectedScenarioField(null)}
+              describeFieldValue={describeScenarioFieldValue}
               onJumpToStep={(targetStep, targetRunSection) => {
+                if (targetStep === 'scripts') {
+                  openScriptComposition()
+                  return
+                }
                 if (targetStep === 'run' && targetRunSection) {
                   if (targetRunSection === 'infrastructure') openRunSettingsTarget('infrastructure')
                   else if (targetRunSection === 'runtime') openRunSettingsTarget('runtime')
@@ -7364,14 +7932,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
           <FormErrorSummary issues={[
             { message: blockingStageTimelineMessage, onResolve: () => openRunSettingsTarget('scenario', 'stages') },
-            { message: steppedRampBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', steppedRampBlockingMessage.toLowerCase().includes('divide evenly') ? 'phases' : steppedRampBlockingMessage.toLowerCase().includes('load') ? 'composition' : 'stages') },
-            { message: closedVUserBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', closedVUserBlockingMessage.toLowerCase().includes('peak') ? 'composition' : 'phases') },
+            { message: steppedRampBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', steppedRampErrorSection(steppedRampBlockingMessage)) },
+            { message: closedVUserBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', closedVUserErrorSection(closedVUserBlockingMessage)) },
             { message: goalDrivenBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', goalDrivenBlockingMessage.includes('Minimum') || goalDrivenBlockingMessage.includes('Maximum') ? 'advanced' : 'composition') },
             { message: slaEditorError, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
             { message: jointEvidenceBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
             { message: monitorEditorError, onResolve: () => setWizardStepAndRoute('data') },
             { message: bindingErrors[0] || '', onResolve: () => setWizardStepAndRoute('data') },
-            ...[observerEnvelopeError, aggregateEnvelopeError].map(message => ({ message: message || '', onResolve: () => openRunSettingsTarget('scenario', 'composition') })),
+            { message: observerEnvelopeError, onResolve: () => observerEnvelopeError.toLowerCase().includes('browser-protocol script') ? openScriptComposition() : openRunSettingsTarget('scenario', 'composition') },
+            { message: aggregateEnvelopeError, onResolve: () => openRunSettingsTarget('scenario', 'composition') },
             { message: assignmentValidationError, onResolve: () => openRunSettingsTarget('infrastructure') },
             { message: scenarioGroupNameError, onResolve: openScriptComposition },
           ]} />
@@ -7387,7 +7956,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           <div className="scenario-builder-actions" aria-busy={savePending}>
             <span className="ux-draft-help scenario-builder-actions-note" title={nextStepBlockedReason || draftSaveHelp}>
               <span id="scenario-next-reason" role="status">{nextStepBlockedReason}</span>
-              {!nextStepBlockedReason && draftSaveHelp}
+              {!nextStepBlockedReason && draftSaveHelp && (
+                <span id={editingId && scenarioIncompleteReason ? 'scenario-save-incomplete-reason' : undefined}>{draftSaveHelp}</span>
+              )}
+              {nextStepBlockedReason && editingId && scenarioIncompleteReason && (
+                <span id="scenario-save-incomplete-reason" className="sr-only">{`Complete the scenario before updating it: ${scenarioIncompleteReason}`}</span>
+              )}
             </span>
             <button className="btn btn-secondary" onClick={guardedOpenScenarioLibrary}>Cancel</button>
             {builderHasProgress && (
@@ -7437,7 +8011,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 Save and configure run
               </button>
             )}
-            {!scenarioIncompleteReason && (
+            {(!scenarioIncompleteReason || Boolean(editingId && scenarioIncompleteReason)) && (
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -7452,14 +8026,21 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     openRunSettingsTarget('scenario', 'advanced')
                     return
                   }
-                  void saveProjectDraft('complete the draft or save it to the scenario library.')
+                  void saveProjectDraft(scenarioIncompleteReason || 'complete the draft or save it to the scenario library.')
                 }}
                 disabled={!canManageTests || savePending || (!builderHasProgress && !editingId)}
               >
-                Save draft
+                {editingId && scenarioIncompleteReason ? 'Save as new draft' : 'Save draft'}
               </button>
             )}
-            <button className="btn btn-secondary" onClick={() => void saveScenario()} disabled={!canManageTests || savePending || (!builderHasProgress && !editingId)}>{savePending ? 'Saving…' : 'Save scenario'}</button>
+            <button
+              className="btn btn-secondary"
+              aria-describedby={editingId && scenarioIncompleteReason ? 'scenario-save-incomplete-reason' : undefined}
+              onClick={() => void saveScenario()}
+              disabled={!canManageTests || savePending || (!builderHasProgress && !editingId) || Boolean(editingId && scenarioIncompleteReason)}
+            >
+              {savePending ? 'Saving…' : 'Save scenario'}
+            </button>
           </div>
 
         </fieldset>

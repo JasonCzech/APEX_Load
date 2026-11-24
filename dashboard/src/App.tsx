@@ -66,6 +66,7 @@ import {
 } from "./appRouting";
 import type { CommandCenterRouteView } from "./appRouting";
 import { appendBoundedMetricsHistory } from "./appMetricsHistory";
+import { resolveScenarioDraftOwner } from "./appProjectScope";
 import { mapExecutionMetricToHistoryPoint } from "./components/testExecutionMetricsModel";
 import AuthGate from "./components/AuthGate";
 import { clearPoolSessionNotes } from "./components/poolSessionOwner";
@@ -81,6 +82,7 @@ import { useDevView } from "./hooks/useDevView";
 import { useSystemApi } from "./hooks/api/useSystemApi";
 import { useRepositoryApi } from "./hooks/api/useRepositoryApi";
 import { useLibraryApi } from "./hooks/api/useLibraryApi";
+import { useProjectApi } from "./hooks/api/useProjectApi";
 import { useScriptApi } from "./hooks/api/useScriptApi";
 import { useTestApi } from "./hooks/api/useTestApi";
 import { useSharedTestList } from "./hooks/useSharedTestList";
@@ -513,6 +515,7 @@ function AppShell({
   const [featurePolicySignal, setFeaturePolicySignal] = useState(0);
   const testApi = useTestApi();
   const scriptApi = useScriptApi();
+  const projectApi = useProjectApi();
   const runReportEnabled = useMemo(() => isRunReportEnabled(), []);
   const activeTopbarContribution = useActiveTopbarContribution();
   const { hasDirtyGuard, runGuarded } = useNavigationGuardRunner();
@@ -1621,14 +1624,33 @@ function AppShell({
       message?: string;
     } | null>(null);
 
+  const verifiedInPageScopedAssetKeyRef = useRef("");
+  const draftProjectIdsKey = useMemo(
+    () => (projectsLoading ? "" : projects.map((project) => project.id).join("\u0000")),
+    [projects, projectsLoading],
+  );
+  const unscopedDraftProjectIds = useMemo(
+    () =>
+      unscopedRouteAssetKind === "scenario-draft" && draftProjectIdsKey
+        ? draftProjectIdsKey.split("\u0000")
+        : [],
+    [draftProjectIdsKey, unscopedRouteAssetKind],
+  );
+  const unscopedDraftProjectsLoading =
+    unscopedRouteAssetKind === "scenario-draft" ? projectsLoading : false;
+
   useEffect(() => {
     if (!unscopedRouteAssetKind || !unscopedRouteAssetID) {
       setUnscopedRouteScopeResolution(null);
       return;
     }
+    if (unscopedDraftProjectsLoading) {
+      return;
+    }
 
     const key = `${unscopedRouteAssetKind}:${unscopedRouteAssetID}`;
     let cancelled = false;
+    const abortController = new AbortController();
     setUnscopedRouteScopeResolution({ key, status: "resolving" });
 
     const ownerRequest =
@@ -1636,7 +1658,14 @@ function AppShell({
         ? scriptApi.getScript(unscopedRouteAssetID)
         : unscopedRouteAssetKind === "scenario"
           ? scriptApi.getScenario(unscopedRouteAssetID)
-          : testApi.getTest(unscopedRouteAssetID);
+          : unscopedRouteAssetKind === "scenario-draft"
+            ? resolveScenarioDraftOwner(
+                projectApi.getScenarioDraft,
+                unscopedRouteAssetID,
+                unscopedDraftProjectIds,
+                { signal: abortController.signal },
+              )
+            : testApi.getTest(unscopedRouteAssetID);
 
     void ownerRequest
       .then((asset) => {
@@ -1665,7 +1694,7 @@ function AppShell({
         });
       })
       .catch((error: unknown) => {
-        if (cancelled) return;
+        if (cancelled || abortController.signal.aborted) return;
         const detail =
           error instanceof Error && error.message
             ? ` ${error.message}`
@@ -1679,10 +1708,14 @@ function AppShell({
 
     return () => {
       cancelled = true;
+      abortController.abort();
     };
   }, [
+    projectApi,
     scriptApi,
     testApi,
+    unscopedDraftProjectIds,
+    unscopedDraftProjectsLoading,
     unscopedRouteAssetID,
     unscopedRouteAssetKind,
   ]);
@@ -1708,7 +1741,15 @@ function AppShell({
     scopedRouteAsset && requestedRouteProjectID
       ? `${scopedRouteAsset.kind}:${scopedRouteAsset.id}:${requestedRouteProjectID}`
       : "";
-  const verifiedInPageScopedAssetKeyRef = useRef("");
+  const scopedDraftProjectIds = useMemo(
+    () =>
+      scopedRouteAssetKind === "scenario-draft" && draftProjectIdsKey
+        ? draftProjectIdsKey.split("\u0000")
+        : [],
+    [draftProjectIdsKey, scopedRouteAssetKind],
+  );
+  const scopedDraftProjectsLoading =
+    scopedRouteAssetKind === "scenario-draft" ? projectsLoading : false;
   const [scopedRouteScopeResolution, setScopedRouteScopeResolution] =
     useState<{
       key: string;
@@ -1732,13 +1773,25 @@ function AppShell({
       setScopedRouteScopeResolution({ key, status: "resolved" });
       return;
     }
+    if (scopedDraftProjectsLoading) {
+      setScopedRouteScopeResolution({ key, status: "resolving" });
+      return;
+    }
     verifiedInPageScopedAssetKeyRef.current = "";
     let cancelled = false;
+    const abortController = new AbortController();
     setScopedRouteScopeResolution({ key, status: "resolving" });
     const ownerRequest =
       scopedRouteAssetKind === "script"
         ? scriptApi.getScript(scopedRouteAssetID)
-        : scriptApi.getScenario(scopedRouteAssetID);
+        : scopedRouteAssetKind === "scenario-draft"
+          ? resolveScenarioDraftOwner(
+              projectApi.getScenarioDraft,
+              scopedRouteAssetID,
+              [requestedRouteProjectID, ...scopedDraftProjectIds],
+              { signal: abortController.signal },
+            )
+          : scriptApi.getScenario(scopedRouteAssetID);
 
     void ownerRequest
       .then((asset) => {
@@ -1773,21 +1826,29 @@ function AppShell({
         setScopedRouteScopeResolution({ key, status: "resolved" });
       })
       .catch((cause: unknown) => {
-        if (cancelled) return;
+        if (cancelled || abortController.signal.aborted) return;
         const detail =
           cause instanceof Error && cause.message ? ` ${cause.message}` : "";
+        const assetLabel =
+          scopedRouteAssetKind === "scenario-draft"
+            ? "scenario draft"
+            : scopedRouteAssetKind;
         setScopedRouteScopeResolution({
           key,
           status: "error",
-          message: `The ${scopedRouteAssetKind} workspace could not be resolved.${detail}`,
+          message: `The ${assetLabel} workspace could not be resolved.${detail}`,
         });
       });
 
     return () => {
       cancelled = true;
+      abortController.abort();
     };
   }, [
+    projectApi,
     requestedRouteProjectID,
+    scopedDraftProjectIds,
+    scopedDraftProjectsLoading,
     scopedRouteAssetID,
     scopedRouteAssetKind,
     scriptApi,
@@ -2732,8 +2793,16 @@ function AppShell({
       const baseHash = viewToLocationHash(baseView);
       const nextScenarioId =
         route.view === "builder" || route.view === "inspect" ? route.scenarioId?.trim() : undefined;
+      const nextDraftId =
+        route.view === "builder" && !nextScenarioId
+          ? route.scenarioDraftId?.trim()
+          : undefined;
       if (nextScenarioId && effectiveProjectId) {
         const key = `scenario:${nextScenarioId}:${effectiveProjectId}`;
+        verifiedInPageScopedAssetKeyRef.current = key;
+        setScopedRouteScopeResolution({ key, status: "resolved" });
+      } else if (nextDraftId && effectiveProjectId) {
+        const key = `scenario-draft:${nextDraftId}:${effectiveProjectId}`;
         verifiedInPageScopedAssetKeyRef.current = key;
         setScopedRouteScopeResolution({ key, status: "resolved" });
       }
@@ -3869,6 +3938,7 @@ function AppShell({
               {topbarSecondaryActions.length > 0 && (
                 <div
                   className="topbar-action-group secondary"
+                  role="group"
                   aria-label="Contextual secondary actions"
                 >
                   {topbarSecondaryActions.map(action => <TopbarActionButton key={action.id} action={action} />)}
@@ -3877,6 +3947,7 @@ function AppShell({
               {topbarPrimaryActions.length > 0 && (
                 <div
                   className="topbar-action-group primary"
+                  role="group"
                   aria-label="Contextual primary actions"
                 >
                   {topbarPrimaryActions.map(action => <TopbarActionButton key={action.id} action={action} />)}
@@ -4018,7 +4089,8 @@ function AppShell({
                       >
                         {recoverableRouteAsset.kind === "script"
                           ? "Open script library"
-                          : recoverableRouteAsset.kind === "scenario"
+                          : recoverableRouteAsset.kind === "scenario" ||
+                              recoverableRouteAsset.kind === "scenario-draft"
                             ? "Open scenario library"
                             : "Open Results"}
                       </button>
@@ -4135,6 +4207,9 @@ function AppShell({
                       ? view.prefillStartLocal
                       : undefined
                   }
+                  effectiveAccessResources={visibleEffectiveAccessResources}
+                  effectiveAccessLoaded={!effectiveAccessChecking}
+                  effectiveAccessError={effectiveAccessError}
                   onSelectTest={openRun}
                   onOpenCommandCenter={navigateToCommandCenter}
                   onCreateRelease={createAndSelectRelease}

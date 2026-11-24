@@ -273,6 +273,56 @@ describe('CreateTestGroupsEditor', () => {
     expect(validateAggregateVUserDemand([{ vusers: 200, stages: patch.stages }])).toBeUndefined()
   })
 
+  it('preserves baseline stage proportions across backspacing and multi-digit typing in Peak VUsers', async () => {
+    const initialStages: LoadStageDraft[] = [
+      { type: 'ramp_up', duration: '1m', target_vusers: 10 },
+      { type: 'hold', duration: '3m', target_vusers: 50 },
+      { type: 'hold', duration: '2m', target_vusers: 100 },
+    ]
+    let currentGroups = [draftGroup({ scriptId: 'script-browser', vusers: 100, stages: initialStages })]
+    const renderGroups = () => root.render(
+      <CreateTestGroupsEditor
+        scenarioMode="vuser_driven"
+        groups={currentGroups}
+        scripts={scripts}
+        onAddGroup={vi.fn()}
+        onUpdateGroup={(index, patch) => {
+          currentGroups = currentGroups.map((group, idx) => (idx === index ? { ...group, ...patch } : group))
+          renderGroups()
+        }}
+        onRemoveGroup={vi.fn()}
+      />,
+    )
+    await act(async () => renderGroups())
+
+    const vusersInput = () => container.querySelector<HTMLInputElement>('input[type="number"]')!
+    // Backspacing all digits leaves the draft empty & aria-invalid without flattening stages to [1, 1, 1]
+    await act(async () => setInputValue(vusersInput(), ''))
+    expect(vusersInput().value).toBe('')
+    expect(vusersInput().getAttribute('aria-invalid')).toBe('true')
+    expect(currentGroups[0].stages?.map(stage => stage.target_vusers)).toEqual([10, 50, 100])
+
+    // Typing '1' -> '5' -> '0' (150) scales from the preserved baseline [10, 50, 100] -> [15, 75, 150]
+    await act(async () => setInputValue(vusersInput(), '1'))
+    expect(currentGroups[0].stages?.map(stage => stage.target_vusers)).toEqual([1, 1, 1])
+    await act(async () => setInputValue(vusersInput(), '15'))
+    await act(async () => setInputValue(vusersInput(), '150'))
+    expect(currentGroups[0].vusers).toBe(150)
+    expect(currentGroups[0].stages?.map(stage => stage.target_vusers)).toEqual([15, 75, 150])
+
+    // Blurring clears transient baseline, and blanking then blurring reverts cleanly to committed vusers
+    await act(async () => {
+      vusersInput().dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    await act(async () => setInputValue(vusersInput(), ''))
+    expect(vusersInput().value).toBe('')
+    await act(async () => {
+      vusersInput().dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(vusersInput().value).toBe('150')
+    expect(currentGroups[0].stages?.map(stage => stage.target_vusers)).toEqual([15, 75, 150])
+  })
+
   it('scales down to minimum 1 VUser without leaving 0-VUser cooldown stages non-zero', async () => {
     const onUpdateGroup = vi.fn()
     const stages: ScenarioDraftGroup['stages'] = [
