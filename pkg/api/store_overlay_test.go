@@ -8982,6 +8982,15 @@ func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndLeaseHeld(a0 string, a1 
 	return o.base().UpdateTestStatusIfActiveAndLeaseHeld(a0, a1, a2, a3, a4, a5)
 }
 
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(a0 string, a1 string, a2 *time.Time, a3 string, a4 string, a5 string, a6 string) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveAndLeaseHeldWithSummary(string, string, *time.Time, string, string, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().UpdateTestStatusIfActiveAndLeaseHeldWithSummary(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKey(a0 string, a1 string, a2 string, a3 *time.Time, a4 string) (storage.TestStatusTransitionResult, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateTestStatusIfActiveAndMaterializationKey(string, string, string, *time.Time, string) (storage.TestStatusTransitionResult, error)
@@ -8998,6 +9007,42 @@ func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKeyAndLea
 		return fake.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(a0, a1, a2, a3, a4, a5, a6, a7)
 	}
 	return o.base().UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(a0 string, a1 string, a2 string, a3 *time.Time, a4 string, a5 string, a6 string, a7 string, a8 uint64) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(string, string, string, *time.Time, string, string, string, string, uint64) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+	}
+	return o.base().UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(a0 string, a1 string, a2 string, a3 *time.Time, a4 string, a5 string) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(string, string, string, *time.Time, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(a0, a1, a2, a3, a4, a5)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveWithSummary(a0 string, a1 string, a2 *time.Time, a3 string, a4 string) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveWithSummary(string, string, *time.Time, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveWithSummary(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateTestStatusIfActiveWithSummary(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusWithSummary(a0 string, a1 string, a2 *time.Time, a3 string, a4 string) error {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusWithSummary(string, string, *time.Time, string, string) error
+	}); ok {
+		return fake.UpdateTestStatusWithSummary(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateTestStatusWithSummary(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) UpdateTestVUserScale(a0 storage.TestVUserScaleUpdate) (bool, error) {

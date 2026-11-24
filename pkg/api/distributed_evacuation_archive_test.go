@@ -184,6 +184,13 @@ func (s *evacuationTerminalGateStore) UpdateTestStatusIfActive(id, status string
 	return s.SQLiteStore.UpdateTestStatusIfActive(id, status, end, reason)
 }
 
+func (s *evacuationTerminalGateStore) UpdateTestStatusIfActiveWithSummary(id, status string, end *time.Time, reason, summary string) (storage.TestStatusTransitionResult, error) {
+	if s.blocked.Load() {
+		return "", errors.New("terminal database unavailable")
+	}
+	return s.SQLiteStore.UpdateTestStatusIfActiveWithSummary(id, status, end, reason, summary)
+}
+
 func TestFailClosedEvacuationRetainsSourcesUntilTerminalCommit(t *testing.T) {
 	s, run := archiveFailureFixture(t)
 	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())

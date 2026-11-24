@@ -60,6 +60,11 @@ func TestFollowerSnapshotReplacesKnownRunIncarnation(t *testing.T) {
 			row.InitialProvenance = map[string]any{"run_incarnation": "replacement"}
 			if mode == "queued replacement" {
 				row.Status, row.EndTime = "QUEUED", nil
+			} else {
+				// The replacement finished as a controller finishes a run: its
+				// terminal row carries its summary (WP5.3).
+				replacementPoint := &LiveMetrics{Timestamp: now, TotalTx: 7}
+				row.TerminalSummaryJSON = terminalRunSummaryJSON(&ManagedTest{ID: row.ID, LiveMetrics: replacementPoint, History: []*LiveMetrics{replacementPoint}})
 			}
 			if err := store.SaveTest(row); err != nil {
 				t.Fatal(err)

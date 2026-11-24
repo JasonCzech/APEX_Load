@@ -6223,7 +6223,7 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 		tr.mu.Unlock()
 		return nil
 	}
-	if err := tr.persistStoredTestStatus(test.ID, test.executionFence, "FAILED", &now, message); err != nil {
+	if err := tr.persistStoredTerminalTestStatus(test, "FAILED", &now, message); err != nil {
 		tr.mu.Unlock()
 		if isStoredTestTransitionCancelled(err) {
 			// A successor deleted the durable row while this stale startup path was
@@ -6315,7 +6315,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		tr.recordLocalArchiveFailure(test)
 		return nil
 	}
-	if err := tr.persistStoredTestStatus(test.ID, test.executionFence, finalStatus, &endTime, finalError); err != nil {
+	if err := tr.persistStoredTerminalTestStatus(test, finalStatus, &endTime, finalError); err != nil {
 		if isStoredTestTransitionCancelled(err) {
 			// Deletion is a durable tombstone. Treat it as cancellation of this stale
 			// completion, not as a successful terminal commit. Drop only this
