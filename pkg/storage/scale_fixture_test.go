@@ -402,7 +402,7 @@ func scaleOperations() []scaleOperation {
 				return f.seed.InsertExpiredAuditEvents(ctx, expiredAuditBatch(f))
 			},
 			run: func(f *scaleFixture, cutoff any) error {
-				deleted, err := f.store.DeleteAuditEventsBefore(cutoff.(time.Time))
+				deleted, err := f.store.DeleteAuditEventsBefore(context.Background(), cutoff.(time.Time))
 				if err == nil && int(deleted) != expiredAuditBatch(f) {
 					err = fmt.Errorf("retention deleted %d events, want the %d expired ones", deleted, expiredAuditBatch(f))
 				}

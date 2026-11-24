@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -294,9 +295,12 @@ type Store interface {
 	ListUserRoleBindings(userID string) ([]*UserRoleBinding, error)
 	SaveAuditEvent(event *AuditEvent) error
 	ListAuditEvents(filter AuditEventFilter) ([]*AuditEvent, error)
-	// DeleteAuditEventsBefore prunes audit rows created strictly before cutoff and
-	// returns how many were removed (retention enforcement).
-	DeleteAuditEventsBefore(cutoff time.Time) (int64, error)
+	// DeleteAuditEventsBefore prunes audit and object activity rows created
+	// strictly before cutoff, oldest first in bounded batches that prune both
+	// tables to the same instant, and returns how many audit rows were removed
+	// (retention enforcement). It stops between batches when ctx is done. On an
+	// error the count still covers the batches committed before it.
+	DeleteAuditEventsBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	SaveUsageAccountingSnapshot(snapshot *UsageAccountingSnapshot) error
 	ListUsageAccountingSnapshots(projectID string, limit int, offset int) ([]*UsageAccountingSnapshot, error)
 	// DeleteUsageAccountingSnapshotsBefore prunes snapshot rows created strictly
@@ -700,9 +704,17 @@ type GitHubEnterpriseStore interface {
 }
 
 type AuditEventFilter struct {
-	FleetOnly    bool
-	Limit        int
-	Offset       int
+	FleetOnly bool
+	Limit     int
+	Offset    int
+	// AfterID is a keyset cursor: the ID of the last event of the previous
+	// page. The list resumes with the event listed right after it (Offset, if
+	// any, counts from there), so rows written while a reader pages do not
+	// shift its pages. An ID that names no event the filter matches lists
+	// nothing, so a cursor outside the reader's scope reveals nothing; and
+	// retention, the only thing that deletes audit rows, has removed every
+	// older row with the cursor's.
+	AfterID      string
 	Action       string
 	ActorType    string
 	ActorSubject string

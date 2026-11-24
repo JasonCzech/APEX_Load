@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "5b6952f14eb6d1c712bf6eaeb44c66cc9322933fd0c90a4445ff8ecbedf670a2",
+  "fingerprint": "3715a74b31e832c133e84b249f2de7f99198f287eb54170d4e662a540c5a33c9",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -404,7 +404,7 @@
         {"name":"audit_events_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_audit_events_action_status_created","columns":["action","status","created_at"],"origin":"index","definition":"USING btree (action, status, created_at)"},
         {"name":"idx_audit_events_actor_created","columns":["actor_subject","created_at"],"origin":"index","definition":"USING btree (actor_subject, created_at)"},
-        {"name":"idx_audit_events_created","columns":["created_at"],"origin":"index","definition":"USING btree (created_at)"},
+        {"name":"idx_audit_events_created","columns":["created_at","insert_seq","id"],"origin":"index","definition":"USING btree (created_at, insert_seq NULLS FIRST, id)"},
         {"name":"idx_audit_events_project_created","columns":["project_id","created_at"],"origin":"index","definition":"USING btree (project_id, created_at)"},
         {"name":"idx_audit_events_resource_created","columns":["resource_type","resource_id","created_at"],"origin":"index","definition":"USING btree (resource_type, resource_id, created_at)"},
         {"name":"idx_audit_events_status_created","columns":["status","created_at"],"origin":"index","definition":"USING btree (status, created_at)"}
@@ -2273,7 +2273,7 @@
       "indexes": [
         {"name":"idx_object_activity_events_created_at","columns":["created_at"],"origin":"index","definition":"USING btree (created_at)"},
         {"name":"idx_object_activity_resource_time","columns":["project_id","resource_type","resource_id","created_at"],"origin":"index","definition":"USING btree (project_id, resource_type, resource_id, created_at)"},
-        {"name":"idx_object_activity_scope_time","columns":["project_id","created_at","id"],"origin":"index","definition":"USING btree (project_id, created_at, id)"},
+        {"name":"idx_object_activity_scope_time","columns":["project_id","created_at","insert_seq","id"],"origin":"index","definition":"USING btree (project_id, created_at, insert_seq NULLS FIRST, id)"},
         {"name":"idx_object_activity_summary","columns":["project_id","resource_type","resource_id","action","status","created_at"],"origin":"index","definition":"USING btree (project_id, resource_type, resource_id, action, status, created_at)"},
         {"name":"object_activity_events_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ]

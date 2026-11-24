@@ -123,7 +123,7 @@ func checkObjectActivityFiltersAndSummaries(t *testing.T, s *SQLiteStore) {
 	if v.Creator == nil || v.Creator.Action != "create" || v.LastModifier == nil || v.LastModifier.Action != "modify" || v.LastArchive == nil || v.LastArchive.Action != "archive" {
 		t.Fatalf("summary %#v", v)
 	}
-	if _, err = s.DeleteAuditEventsBefore(now.Add(2 * time.Second)); err != nil {
+	if _, err = s.DeleteAuditEventsBefore(t.Context(), now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	events, err = s.ListObjectActivity(ObjectActivityFilter{ProjectID: "default", ResourceType: "script"})
