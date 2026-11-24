@@ -521,6 +521,7 @@ export interface ScriptDebugSession {
   mode?: string
   script_id?: string
   project_id?: string
+  content_hash?: string
   status: BrowserReplaySession['status']
   group: string
   protocol: string
@@ -622,6 +623,30 @@ export interface ScriptDebugSingleUserHeader {
   trimmed_counts?: ScriptDebugTrimmedCounts
 }
 
+export interface ScriptDebugConcurrencyTrimmedCounts {
+  dropped_sampled_success_events?: number
+  dropped_info_debug_logs?: number
+  dropped_non_sample_failure_events?: number
+  dropped_error_warn_logs?: number
+  dropped_sample_failure_events?: number
+}
+
+export interface ScriptDebugConcurrencySavedHeader {
+  outcome: ScriptDebugSavedRunOutcome | string
+  protocol: string
+  vusers: number
+  stop_mode: string
+  duration_seconds?: number
+  target_iterations?: number
+  iterations: number
+  error_rate: number
+  elapsed_ms: number
+  started_at: string
+  completed_at: string
+  evidence_trimmed: boolean
+  trimmed_counts?: ScriptDebugConcurrencyTrimmedCounts
+}
+
 export interface ScriptDebugSavedRunLocation {
   phase: string
   actionIndex: number
@@ -695,7 +720,7 @@ export interface ScriptDebugSavedRunHeader {
   duration_ms: number
   started_at: string
   completed_at: string
-  header: ScriptDebugSingleUserHeader | Record<string, unknown>
+  header: ScriptDebugSingleUserHeader | ScriptDebugConcurrencySavedHeader | Record<string, unknown>
   evidence_bytes: number
   created_by: string
   created_at: string
@@ -734,9 +759,11 @@ export interface ScriptDebugSavedRunEvidenceResponse {
   script_id: string
   project_id: string
   mode: ScriptDebugSavedRunMode
-  header: ScriptDebugSingleUserHeader | Record<string, unknown>
+  header: ScriptDebugSingleUserHeader | ScriptDebugConcurrencySavedHeader | Record<string, unknown>
   evidence: {
     session?: ScriptDebugSession
+    events?: BrowserReplayEvent[]
+    logs?: ScriptDebugLogEntry[]
     [key: string]: unknown
   }
   client_context?: ScriptDebugSavedRunClientContext | null

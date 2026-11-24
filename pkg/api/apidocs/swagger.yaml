@@ -74393,7 +74393,7 @@ paths:
           content:
             application/json:
               schema:
-                type: boolean
+                description: Operation-specific JSON response.
         "401":
           description: Authentication required or invalid.
           content:
@@ -177099,6 +177099,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -180144,6 +180146,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -183251,6 +183255,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -186288,6 +186294,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -189313,6 +189321,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -192343,6 +192353,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -195374,6 +195386,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -251922,6 +251936,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -254968,6 +254984,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -258077,6 +258095,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -261115,6 +261135,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -264141,6 +264163,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -267437,6 +267461,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -270469,6 +270495,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -305606,6 +305634,9 @@ paths:
             application/json:
               schema:
                 type: string
+            text/csv:
+              schema:
+                type: string
         "400":
           description: Bad Request
           content:
@@ -310025,6 +310056,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -332664,6 +332697,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -375322,6 +375357,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:
@@ -441647,6 +441684,8 @@ paths:
                               type: string
                           required:
                             - result
+                      content_hash:
+                        type: string
                       continue_on_error:
                         type: boolean
                       current_action:

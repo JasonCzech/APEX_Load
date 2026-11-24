@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -464,8 +465,20 @@ func TestScriptDebugSavedRunSaveConflictStates(t *testing.T) {
 		{"replay session not savable", &ScriptDebugSession{ID: "c-replay", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "replay", Status: ScriptDebugCompleted, terminalFenceEstablished: true, FinalReport: finishedReport}},
 		{"runtime evidence unavailable", &ScriptDebugSession{ID: "c-unavail", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "script_debug", Status: ScriptDebugCompleted, terminalFenceEstablished: true, RuntimeEvidenceUnavailable: true, FinalReport: finishedReport}},
 		{"missing single-user report", &ScriptDebugSession{ID: "c-noreport", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "script_debug", Status: ScriptDebugFailed, terminalFenceEstablished: true, FinalReport: nil}},
-		{"PR 5a concurrency save not enabled", &ScriptDebugSession{ID: "c-conc", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugCompleted, terminalFenceEstablished: true}},
+		{"concurrency missing summary", &ScriptDebugSession{ID: "c-conc", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugCompleted, terminalFenceEstablished: true}},
+		{"concurrency draft script", &ScriptDebugSession{ID: "c-conc-draft", ProjectID: "proj-a", ScriptID: "", Mode: "concurrency", Status: ScriptDebugCompleted, terminalFenceEstablished: true, Concurrency: &ScriptDebugSessionConcurrency{Summary: &ScriptDebugConcurrencySummary{Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "passed"}}}},
+		{"concurrency runtime evidence unavailable", &ScriptDebugSession{ID: "c-conc-unavail", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugCompleted, terminalFenceEstablished: true, RuntimeEvidenceUnavailable: true, Concurrency: &ScriptDebugSessionConcurrency{Summary: &ScriptDebugConcurrencySummary{Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "passed"}}}},
 	}
+	concSinkUnavail := &ScriptDebugSession{
+		ID: "c-conc-sink-unavail", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugCompleted, terminalFenceEstablished: true,
+		Concurrency: &ScriptDebugSessionConcurrency{Summary: &ScriptDebugConcurrencySummary{Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "passed"}},
+	}
+	concSinkUnavail.concurrencySink = newScriptDebugConcurrencySink(server.scriptDebug, concSinkUnavail, 2, 1, now, 0, "info", nil, nil)
+	concSinkUnavail.concurrencySink.evidenceUnavailable.Store(true)
+	cases = append(cases, struct {
+		name    string
+		session *ScriptDebugSession
+	}{"concurrency sink evidence unavailable", concSinkUnavail})
 	for _, tc := range cases {
 		installSession(tc.session.ID, tc.session)
 		resp := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/"+tc.session.ID+"/save", "editor-a", "proj-a=editor", map[string]any{"name": tc.name})
@@ -835,5 +848,490 @@ func TestScriptDebugSavedRunSaveRequestDecoding(t *testing.T) {
 	}
 	if !out.Created || !strings.HasPrefix(out.Run.Name, "Decode Guard") {
 		t.Fatalf("expected default run name starting with script name, got %+v", out)
+	}
+}
+
+func TestScriptDebugSavedRunConcurrencyLifecycleReScrubAndExport(t *testing.T) {
+	server, store := newSavedRunsTestServer(t)
+	stored, err := server.runner.StoreScriptDurable(&dsl.Script{
+		ID:        "saved-conc-script-a",
+		Name:      "Checkout Concurrency",
+		Version:   "1",
+		Protocol:  "http",
+		ProjectID: "proj-a",
+		Actions:   []dsl.Action{{Name: "Checkout", Type: "request", Method: "POST", Target: "https://internal.invalid/checkout"}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScriptDurable: %v", err)
+	}
+
+	redactionCfg, err := engine.NewRedactionConfig([]engine.RedactionRule{{Name: "pan", Pattern: `4111-\d{4}`, Replacement: "[PAN]"}})
+	if err != nil {
+		t.Fatalf("NewRedactionConfig: %v", err)
+	}
+	redactionCfg = engine.WithSecretValueRedaction(redactionCfg, []string{"top-secret-bearer-token-99"})
+
+	now := time.Now().UTC()
+	end := now.Add(2400 * time.Millisecond)
+	vu0, vu1 := 0, 1
+	retention := newConcurrencyRetentionBuffer(64, 512<<10, 32, 64, 512<<10)
+	passEv, _ := retention.recordEvent("conc-sess-1", engine.ReplayActionEvent{
+		EventID: "ev-pass-1", EventIndex: 0, Phase: "action", ActionIndex: 0, ActionName: "Checkout", ActionType: "request",
+		Method: "POST", Target: "https://internal.invalid/checkout?t=top-secret-bearer-token-99", StatusCode: 200,
+		Headers: map[string]string{"Authorization": "Bearer top-secret-bearer-token-99", "X-Pan": "4111-1234"},
+		Body:    `{"card":"4111-1234","tok":"top-secret-bearer-token-99"}`,
+		Snapshot: &protocol.ErrorSnapshot{
+			RequestMethod: "POST", RequestURL: "https://internal.invalid/checkout",
+			RequestBody: `top-secret-bearer-token-99`, ResponseBody: `card=4111-1234`,
+		},
+		Success: true, DurationMs: 35, StartedAt: now, CompletedAt: now.Add(35 * time.Millisecond), VUserID: &vu0, RunIteration: 1,
+	}, false)
+	failEv, _ := retention.recordEvent("conc-sess-1", engine.ReplayActionEvent{
+		EventID: "ev-fail-sample", EventIndex: 1, Phase: "action", ActionIndex: 0, ActionName: "Checkout", ActionType: "request",
+		Method: "POST", Target: "https://internal.invalid/checkout", StatusCode: 500,
+		ErrorMessage: "HTTP 500 =cmd_formula_cell top-secret-bearer-token-99", Success: false, DurationMs: 90,
+		StartedAt: now.Add(100 * time.Millisecond), CompletedAt: now.Add(190 * time.Millisecond), VUserID: &vu1, RunIteration: 1,
+	}, true)
+	retention.appendLog("debug", "info", "http", "debug top-secret-bearer-token-99 card=4111-1234", "", &vu0, 1, &passEv, now)
+	retention.appendLog("debug", "error", "http", "fail 4111-1234", "", &vu1, 1, &failEv, now.Add(190*time.Millisecond))
+
+	sampledCnt := 2
+	summary := &ScriptDebugConcurrencySummary{
+		Schema:         defaultScriptDebugConcurrencySummarySchema,
+		Outcome:        "failed",
+		OutcomeReasons: []string{"token top-secret-bearer-token-99 failed"},
+		Config: ScriptDebugConcurrencyOptions{
+			VUsers:        4,
+			Stop:          ScriptDebugConcurrencyStop{Mode: "duration", DurationSeconds: 15},
+			RampUpSeconds: 2,
+			ThinkTime:     "script",
+			Capture:       ScriptDebugConcurrencyCapture{SampledVUsers: &sampledCnt},
+		},
+		ScriptID:        stored.ID,
+		ScriptName:      stored.Name,
+		ContentRevision: stored.ContentRevision,
+		ContentHash:     "sha256:conc-hash-1",
+		StartedAt:       &now,
+		CompletedAt:     &end,
+		ElapsedMs:       2400,
+		VUsers:          ScriptDebugConcurrencyVUserStats{Planned: 4, Started: 4, PeakActive: 4},
+		Iterations:      ScriptDebugConcurrencyIterationStats{Expected: 8, Started: 8, Completed: 8, Passed: 7, Failed: 1},
+		Totals:          ScriptDebugConcurrencyTotals{Requests: 8, RequestFailures: 1, Transactions: 8, ErrorRate: 0.125, ThroughputRPS: 3.33},
+		Requests: []ScriptDebugConcurrencyMetricRow{
+			{Name: "POST https://internal.invalid/checkout?t=top-secret-bearer-token-99", Phase: "action", Count: 8, Failures: 1, AvgMs: 42, P95Ms: 90},
+		},
+		VUserRows: []ScriptDebugConcurrencyVUserRow{{
+			VUserID:    0,
+			Sampled:    true,
+			InitFailed: true,
+			InitError:  "init failed top-secret-bearer-token-99 4111-1234",
+			FirstError: &ScriptDebugConcurrencyVUserFirstError{
+				Action:  "step 4111-1234",
+				Phase:   "action",
+				Message: "first fail top-secret-bearer-token-99",
+			},
+		}},
+		ErrorGroups: []ScriptDebugConcurrencyErrorGroup{{
+			Class: "http_5xx", Action: "Checkout", Phase: "action", StatusCode: 500,
+			Message: "failed top-secret-bearer-token-99 4111-1234", Count: 1,
+			VUsersAffected: []int{1}, FirstSeenOffsetMs: 100, LastSeenOffsetMs: 190,
+			SampleEventIDs: []string{"ev-fail-sample"},
+		}},
+		Evidence: ScriptDebugConcurrencyEvidenceStats{
+			SampledVUserIDs:       []int{0, 1},
+			EventsRetained:        2,
+			FailureEventsRetained: 1,
+			LogsRetained:          2,
+		},
+		Reconciliation: ScriptDebugConcurrencyReconciliation{Status: "consistent"},
+	}
+
+	sess := &ScriptDebugSession{
+		ID: "conc-sess-1", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugFailed,
+		Protocol: "http", Group: "Checkout Concurrency-debug", LogLevel: "debug", terminalFenceEstablished: true,
+		resolvedContentRevision: stored.ContentRevision, StartedAt: &now, CompletedAt: &end,
+		RuntimeOverrideFields: []string{"http.timeout"}, concurrencyRetention: retention,
+		Concurrency: &ScriptDebugSessionConcurrency{Config: summary.Config, Summary: summary},
+	}
+	sess.concurrencySink = newScriptDebugConcurrencySink(server.scriptDebug, sess, 4, 2, now, 2*time.Second, "debug", redactionCfg, retention)
+	server.scriptDebug.mu.Lock()
+	server.scriptDebug.sessions[sess.ID] = sess
+	server.scriptDebug.mu.Unlock()
+
+	clientCtx := map[string]any{
+		"script_name":            "Checkout Concurrency",
+		"target":                 "https://internal.invalid",
+		"failure_policy":         "Continue",
+		"iterations":             8,
+		"data_source_count":      1,
+		"capture":                "diagnostic",
+		"seed_variable_names":    []string{"seed_a"},
+		"runtime_override_paths": []string{"http.timeout"},
+	}
+	saveResp := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/conc-sess-1/save", "editor-a", "proj-a=editor", map[string]any{
+		"name":           "Conc baseline",
+		"note":           "Observed 1 race failure",
+		"client_context": clientCtx,
+	})
+	if saveResp.Code != http.StatusCreated {
+		t.Fatalf("save concurrency = %d %s", saveResp.Code, saveResp.Body.String())
+	}
+	var savedOut ScriptDebugSavedRunSaveResponse
+	if err := json.Unmarshal(saveResp.Body.Bytes(), &savedOut); err != nil {
+		t.Fatalf("decode saveOut: %v", err)
+	}
+	if !savedOut.Created || savedOut.Run.Mode != storage.ScriptDebugRunModeConcurrency || savedOut.Run.VUsers != 4 ||
+		savedOut.Run.StopMode != "duration" || savedOut.Run.Iterations != 8 || savedOut.Run.ScriptContentHash != "sha256:conc-hash-1" {
+		t.Fatalf("unexpected concurrency saved meta: %+v", savedOut.Run)
+	}
+
+	var savedHeader ScriptDebugConcurrencySavedHeader
+	if err := json.Unmarshal(savedOut.Run.Header, &savedHeader); err != nil {
+		t.Fatalf("unmarshal concurrency header: %v", err)
+	}
+	if savedHeader.Outcome != "failed" || savedHeader.VUsers != 4 || savedHeader.StopMode != "duration" ||
+		savedHeader.DurationSeconds != 15 || savedHeader.Iterations != 8 || savedHeader.ErrorRate != 0.125 {
+		t.Fatalf("unexpected concurrency saved header: %+v", savedHeader)
+	}
+
+	// Idempotent second save returns 200 OK with same ID.
+	dupResp := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/conc-sess-1/save", "editor-a", "proj-a=editor", map[string]any{"name": "Duplicate"})
+	if dupResp.Code != http.StatusOK {
+		t.Fatalf("duplicate save = %d %s, want 200", dupResp.Code, dupResp.Body.String())
+	}
+	var dupOut ScriptDebugSavedRunSaveResponse
+	if err := json.Unmarshal(dupResp.Body.Bytes(), &dupOut); err != nil || dupOut.Created || dupOut.Run.ID != savedOut.Run.ID {
+		t.Fatalf("unexpected duplicate save output: err=%v out=%+v", err, dupOut)
+	}
+
+	// GET evidence is re-scrubbed while live retention buffer stays unmutated.
+	evResp := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/scripts/"+stored.ID+"/debug/runs/"+savedOut.Run.ID+"/evidence", "editor-a", "proj-a=editor", nil)
+	if evResp.Code != http.StatusOK {
+		t.Fatalf("get concurrency evidence = %d %s", evResp.Code, evResp.Body.String())
+	}
+	evBody := evResp.Body.String()
+	if strings.Contains(evBody, "top-secret-bearer-token-99") || strings.Contains(evBody, "4111-1234") || !strings.Contains(evBody, "[PAN]") {
+		t.Fatalf("saved concurrency evidence failed save-time re-scrubbing: %s", evBody)
+	}
+	liveSnap, ok := server.scriptDebug.GetForProject("conc-sess-1", "proj-a")
+	if !ok || len(liveSnap.Events) != 2 || !strings.Contains(liveSnap.Events[0].Body, "4111-1234") {
+		t.Fatalf("saving concurrency session mutated live retention events: ok=%v events=%+v", ok, liveSnap)
+	}
+
+	// Export JSON & CSV on saved concurrency run.
+	jsonExp := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/scripts/"+stored.ID+"/debug/runs/"+savedOut.Run.ID+"/export?format=json", "editor-a", "proj-a=editor", nil)
+	if jsonExp.Code != http.StatusOK || !strings.Contains(jsonExp.Header().Get("Content-Disposition"), ".json") {
+		t.Fatalf("concurrency JSON export = %d header=%q body=%s", jsonExp.Code, jsonExp.Header().Get("Content-Disposition"), jsonExp.Body.String())
+	}
+	if strings.Contains(jsonExp.Body.String(), "top-secret-bearer-token-99") || !strings.Contains(jsonExp.Body.String(), defaultScriptDebugConcurrencyExportRunSchema) {
+		t.Fatalf("unexpected concurrency JSON export payload: %s", jsonExp.Body.String())
+	}
+
+	csvExp := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/scripts/"+stored.ID+"/debug/runs/"+savedOut.Run.ID+"/export?format=csv", "editor-a", "proj-a=editor", nil)
+	if csvExp.Code != http.StatusOK || !strings.Contains(csvExp.Header().Get("Content-Type"), "text/csv") || !strings.Contains(csvExp.Header().Get("Content-Disposition"), ".csv") {
+		t.Fatalf("concurrency CSV export = %d headers=%v body=%s", csvExp.Code, csvExp.Header(), csvExp.Body.String())
+	}
+	csvReader := csv.NewReader(bytes.NewReader(csvExp.Body.Bytes()))
+	csvReader.FieldsPerRecord = -1
+	csvRows, csvErr := csvReader.ReadAll()
+	if csvErr != nil || len(csvRows) < 10 {
+		t.Fatalf("parse concurrency CSV export failed: err=%v rows=%d", csvErr, len(csvRows))
+	}
+	if !strings.Contains(csvExp.Body.String(), "Requests") || !strings.Contains(csvExp.Body.String(), "ErrorGroups") {
+		t.Fatalf("CSV export missing expected sections: %s", csvExp.Body.String())
+	}
+	if strings.Contains(string(savedOut.Run.Summary), "top-secret-bearer-token-99") || strings.Contains(string(savedOut.Run.Summary), "4111-1234") || strings.Contains(csvExp.Body.String(), "top-secret-bearer-token-99") {
+		t.Fatalf("saved concurrency summary/CSV leaked unredacted token: summary=%s csv=%s", savedOut.Run.Summary, csvExp.Body.String())
+	}
+
+	if jsonExp.Header().Get("Cache-Control") != "no-store" || csvExp.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store on exports, got json=%q csv=%q", jsonExp.Header().Get("Cache-Control"), csvExp.Header().Get("Cache-Control"))
+	}
+
+	delResp := doSavedRunTrustedReq(t, server, http.MethodDelete, "/api/v1/scripts/"+stored.ID+"/debug/runs/"+savedOut.Run.ID, "editor-a", "proj-a=editor", nil)
+	if delResp.Code != http.StatusNoContent {
+		t.Fatalf("delete saved concurrency = %d %s", delResp.Code, delResp.Body.String())
+	}
+	audits, err := store.ListAuditEvents(storage.AuditEventFilter{ProjectID: "proj-a", Limit: 50})
+	if err != nil {
+		t.Fatalf("ListAuditEvents: %v", err)
+	}
+	actionCounts := map[string]int{}
+	for _, ev := range audits {
+		actionCounts[ev.Action]++
+	}
+	if actionCounts["script_debug.run.save"] != 2 || actionCounts["script_debug.run.evidence_read"] != 2 || actionCounts["script_debug.run.delete"] != 1 {
+		t.Fatalf("concurrency audit action counts = %+v, want save=2 evidence_read=2 delete=1", actionCounts)
+	}
+
+	// Verify scrubConcurrencySummaryForSave scrubs VUserRows.FirstError & Requests.Name while leaving Transactions.Name intact,
+	// and verify single-user StartChecked exposes matching sha256: ContentHash with concurrency sessions.
+	localSum := &ScriptDebugConcurrencySummary{
+		Transactions: []ScriptDebugConcurrencyMetricRow{{Name: "tx_4111-1234", Phase: "action"}},
+		Requests:     []ScriptDebugConcurrencyMetricRow{{Name: "req 4111-1234", Phase: "action"}},
+		VUserRows: []ScriptDebugConcurrencyVUserRow{{
+			FirstError: &ScriptDebugConcurrencyVUserFirstError{Action: "act 4111-1234", Message: "top-secret-bearer-token-99"},
+		}},
+	}
+	scrubConcurrencySummaryForSave(localSum, redactionCfg)
+	if localSum.Transactions[0].Name != "tx_4111-1234" || strings.Contains(localSum.Requests[0].Name, "4111-1234") ||
+		strings.Contains(localSum.VUserRows[0].FirstError.Action, "4111-1234") || strings.Contains(localSum.VUserRows[0].FirstError.Message, "top-secret-bearer-token-99") {
+		t.Fatalf("unexpected scrubConcurrencySummaryForSave result: %+v", localSum)
+	}
+	compactMeta := buildCompactConcurrencySessionMeta(&ScriptDebugSession{
+		ID:             "compact-redaction-1",
+		ContentHash:    "sha256:compacthash",
+		Group:          "grp 4111-1234",
+		RuntimeProfile: engine.ReplayRuntimeProfile{Name: "prof top-secret-bearer-token-99"},
+		FinalReport: &engine.ReplayReport{
+			Group:          "report-grp 4111-1234",
+			Error:          "top-secret-bearer-token-99",
+			RuntimeProfile: engine.ReplayRuntimeProfile{Name: "report-prof 4111-1234"},
+		},
+	}, redactionCfg)
+	if compactMeta == nil || compactMeta.FinalReport == nil ||
+		strings.Contains(compactMeta.RuntimeProfile.Name, "top-secret-bearer-token-99") ||
+		strings.Contains(compactMeta.FinalReport.RuntimeProfile.Name, "4111-1234") ||
+		strings.Contains(compactMeta.FinalReport.Error, "top-secret-bearer-token-99") ||
+		strings.Contains(compactMeta.FinalReport.Group, "4111-1234") ||
+		compactMeta.ContentHash != "sha256:compacthash" {
+		t.Fatalf("buildCompactConcurrencySessionMeta leaked unredacted fields: %+v", compactMeta)
+	}
+
+	singleSess, startErr := server.scriptDebug.StartChecked(stored.ID, stored.Script, ScriptDebugStartRequest{
+		ProjectID:       "proj-a",
+		ReplaySessionID: "single-hash-sess-1",
+	})
+	if startErr != nil {
+		t.Fatalf("StartChecked: %v", startErr)
+	}
+	concDigest, _ := scriptCorrelationActionGraphDigest(stored.Script)
+	if !strings.HasPrefix(singleSess.ContentHash, "sha256:") || singleSess.ContentHash != concDigest {
+		t.Fatalf("single-user ContentHash = %q, want %q", singleSess.ContentHash, concDigest)
+	}
+}
+
+func TestScriptDebugSavedRunConcurrencyTrimCascadeOrderAndSummaryEvidence(t *testing.T) {
+	t.Setenv("APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES", "2800")
+	server, _ := newSavedRunsTestServer(t)
+	stored, err := server.runner.StoreScriptDurable(&dsl.Script{
+		ID:        "saved-conc-trim-script",
+		Name:      "Conc Trim",
+		Version:   "1",
+		Protocol:  "http",
+		ProjectID: "proj-a",
+		Actions:   []dsl.Action{{Name: "Step", Type: "request", Method: "GET", Target: "https://internal.invalid/trim"}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScriptDurable: %v", err)
+	}
+
+	now := time.Now().UTC()
+	end := now.Add(2 * time.Second)
+	vu0, vu1 := 0, 1
+	retention := newConcurrencyRetentionBuffer(64, 512<<10, 32, 64, 512<<10)
+	bigPad := strings.Repeat("p", 350)
+	for i := 0; i < 6; i++ {
+		retention.recordEvent("conc-trim-1", engine.ReplayActionEvent{
+			EventID: fmt.Sprintf("ev-pass-%d", i), Phase: "action", ActionIndex: 0, ActionName: "Step", ActionType: "request",
+			Method: "GET", Target: "/trim", Body: bigPad, Success: true, DurationMs: 10, StartedAt: now, CompletedAt: now, VUserID: &vu0, RunIteration: i + 1,
+		}, false)
+	}
+	for i := 0; i < 6; i++ {
+		retention.appendLog("debug", "info", "http", fmt.Sprintf("info log %d %s", i, strings.Repeat("l", 140)), "", &vu0, i+1, nil, now)
+	}
+	for i := 0; i < 4; i++ {
+		retention.recordEvent("conc-trim-1", engine.ReplayActionEvent{
+			EventID: fmt.Sprintf("ev-fail-non-sample-%d", i), Phase: "action", ActionIndex: 0, ActionName: "Step", ActionType: "request",
+			Method: "GET", Target: "/trim", StatusCode: 500, ErrorMessage: "fail " + strings.Repeat("e", 220), Success: false, DurationMs: 20, StartedAt: now, CompletedAt: now, VUserID: &vu1, RunIteration: i + 1,
+		}, true)
+	}
+	sampleFailEv, _ := retention.recordEvent("conc-trim-1", engine.ReplayActionEvent{
+		EventID: "ev-sample-keep", Phase: "action", ActionIndex: 0, ActionName: "Step", ActionType: "request",
+		Method: "GET", Target: "/trim", StatusCode: 500, ErrorMessage: "group root cause", Success: false, DurationMs: 25, StartedAt: now, CompletedAt: now, VUserID: &vu1, RunIteration: 99,
+	}, true)
+	retention.appendLog("debug", "error", "http", "critical sample error log", "", &vu1, 99, &sampleFailEv, now)
+
+	sess := &ScriptDebugSession{
+		ID: "conc-trim-1", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugFailed,
+		Protocol: "http", Group: "Conc Trim-debug", LogLevel: "debug", terminalFenceEstablished: true,
+		resolvedContentRevision: stored.ContentRevision, StartedAt: &now, CompletedAt: &end, concurrencyRetention: retention,
+		Concurrency: &ScriptDebugSessionConcurrency{
+			Config: ScriptDebugConcurrencyOptions{VUsers: 2, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 5}},
+			Summary: &ScriptDebugConcurrencySummary{
+				Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "failed",
+				Config: ScriptDebugConcurrencyOptions{VUsers: 2, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 5}},
+				ScriptID: stored.ID, ScriptName: "Conc Trim", StartedAt: &now, CompletedAt: &end, ElapsedMs: 2000,
+				VUsers: ScriptDebugConcurrencyVUserStats{Planned: 2, Started: 2, PeakActive: 2},
+				ErrorGroups: []ScriptDebugConcurrencyErrorGroup{{
+					Class: "http_5xx", Action: "Step", Phase: "action", StatusCode: 500,
+					Message: "group root cause", Count: 5, SampleEventIDs: []string{"ev-sample-keep"},
+				}},
+				Evidence: ScriptDebugConcurrencyEvidenceStats{
+					SampledVUserIDs: []int{0, 1}, EventsRetained: 11, FailureEventsRetained: 5, LogsRetained: 7,
+				},
+			},
+		},
+	}
+	sess.concurrencySink = newScriptDebugConcurrencySink(server.scriptDebug, sess, 2, 1, now, 0, "debug", nil, retention)
+	server.scriptDebug.mu.Lock()
+	server.scriptDebug.sessions[sess.ID] = sess
+	server.scriptDebug.mu.Unlock()
+
+	resp := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/conc-trim-1/save", "editor-a", "proj-a=editor", map[string]any{"name": "Trimmed Conc"})
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("save trimmed concurrency = %d %s", resp.Code, resp.Body.String())
+	}
+	var saveOut ScriptDebugSavedRunSaveResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &saveOut); err != nil {
+		t.Fatalf("decode saveOut: %v", err)
+	}
+	if saveOut.Run.EvidenceBytes > 2800 {
+		t.Fatalf("saved concurrency evidence %d exceeded 2800 cap", saveOut.Run.EvidenceBytes)
+	}
+	var hdr ScriptDebugConcurrencySavedHeader
+	if err := json.Unmarshal(saveOut.Run.Header, &hdr); err != nil || !hdr.EvidenceTrimmed || hdr.TrimmedCounts == nil {
+		t.Fatalf("expected trimmed concurrency header, got err=%v hdr=%+v", err, hdr)
+	}
+	if hdr.TrimmedCounts.DroppedSampledSuccessEvents != 6 || hdr.TrimmedCounts.DroppedInfoDebugLogs != 6 {
+		t.Fatalf("expected all 6 passing events and 6 info logs dropped first, got %+v", hdr.TrimmedCounts)
+	}
+	if hdr.TrimmedCounts.DroppedNonSampleFailureEvents == 0 || hdr.TrimmedCounts.DroppedSampleFailureEvents != 0 {
+		t.Fatalf("expected non-sample failures trimmed before sample failures, got %+v", hdr.TrimmedCounts)
+	}
+	var updatedSummary ScriptDebugConcurrencySummary
+	if err := json.Unmarshal(saveOut.Run.Summary, &updatedSummary); err != nil {
+		t.Fatalf("unmarshal saved summary: %v", err)
+	}
+	if updatedSummary.Evidence.EventsDropped == 0 || updatedSummary.Evidence.FailureEventsDropped != hdr.TrimmedCounts.DroppedNonSampleFailureEvents {
+		t.Fatalf("expected summary.Evidence counts updated from trim, got %+v vs trimmed %+v", updatedSummary.Evidence, hdr.TrimmedCounts)
+	}
+	evResp := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/scripts/"+stored.ID+"/debug/runs/"+saveOut.Run.ID+"/evidence", "editor-a", "proj-a=editor", nil)
+	if !strings.Contains(evResp.Body.String(), "ev-sample-keep") || !strings.Contains(evResp.Body.String(), "critical sample error log") {
+		t.Fatalf("expected sample failure event & error log preserved, got %s", evResp.Body.String())
+	}
+
+	// Verify step 4 (error/warn logs trimmed before sample failures), step 5/cap 413, and 1 MiB summary cap 413.
+	t.Setenv("APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES", "1600")
+	step4Ret := newConcurrencyRetentionBuffer(32, 512<<10, 32, 32, 512<<10)
+	for i := 0; i < 4; i++ {
+		step4Ret.appendLog("debug", "error", "http", fmt.Sprintf("err-log-%d-%s", i, strings.Repeat("w", 420)), "", &vu1, i+1, &sampleFailEv, now)
+	}
+	step4Ret.recordEvent("conc-step4", engine.ReplayActionEvent{
+		EventID: "ev-sample-step4", Phase: "action", ActionIndex: 0, ActionName: "Step", ActionType: "request",
+		Method: "GET", Target: "/s4", StatusCode: 500, ErrorMessage: "sample fail", Success: false, DurationMs: 25, StartedAt: now, CompletedAt: now, VUserID: &vu1, RunIteration: 1,
+	}, true)
+	step4Sess := &ScriptDebugSession{
+		ID: "conc-step4", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugFailed,
+		Protocol: "http", Group: "g", LogLevel: "debug", terminalFenceEstablished: true, StartedAt: &now, CompletedAt: &end, concurrencyRetention: step4Ret,
+		Concurrency: &ScriptDebugSessionConcurrency{
+			Config: ScriptDebugConcurrencyOptions{VUsers: 2, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 1}},
+			Summary: &ScriptDebugConcurrencySummary{
+				Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "failed",
+				ScriptID: stored.ID, ScriptName: "Step4", StartedAt: &now, CompletedAt: &end, ElapsedMs: 500,
+				ErrorGroups: []ScriptDebugConcurrencyErrorGroup{{Class: "http_5xx", Action: "Step", Phase: "action", StatusCode: 500, Message: "sample fail", Count: 1, SampleEventIDs: []string{"ev-sample-step4"}}},
+			},
+		},
+	}
+	step4Sess.concurrencySink = newScriptDebugConcurrencySink(server.scriptDebug, step4Sess, 2, 1, now, 0, "debug", nil, step4Ret)
+	server.scriptDebug.mu.Lock()
+	server.scriptDebug.sessions[step4Sess.ID] = step4Sess
+	server.scriptDebug.mu.Unlock()
+	step4Resp := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/conc-step4/save", "editor-a", "proj-a=editor", map[string]any{"name": "Step4 Trim"})
+	if step4Resp.Code != http.StatusCreated {
+		t.Fatalf("step4 save = %d %s", step4Resp.Code, step4Resp.Body.String())
+	}
+	var step4Out ScriptDebugSavedRunSaveResponse
+	_ = json.Unmarshal(step4Resp.Body.Bytes(), &step4Out)
+	var step4Hdr ScriptDebugConcurrencySavedHeader
+	_ = json.Unmarshal(step4Out.Run.Header, &step4Hdr)
+	if step4Hdr.TrimmedCounts == nil || step4Hdr.TrimmedCounts.DroppedErrorWarnLogs == 0 || step4Hdr.TrimmedCounts.DroppedSampleFailureEvents != 0 {
+		t.Fatalf("expected error/warn logs trimmed while preserving sample failure, got %+v", step4Hdr.TrimmedCounts)
+	}
+
+	// Tight cap that even after stripping all events/logs cannot fit -> 413 Request Entity Too Large.
+	t.Setenv("APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES", "128")
+	server.scriptDebug.mu.Lock()
+	server.scriptDebug.sessions["conc-step4-too-small"] = &ScriptDebugSession{
+		ID: "conc-step4-too-small", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugFailed,
+		Protocol: "http", Group: "g", LogLevel: "debug", terminalFenceEstablished: true, StartedAt: &now, CompletedAt: &end,
+		Concurrency: step4Sess.Concurrency,
+	}
+	server.scriptDebug.mu.Unlock()
+	tooSmallResp := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/conc-step4-too-small/save", "editor-a", "proj-a=editor", map[string]any{"name": "Too Small"})
+	if tooSmallResp.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 when trimmed evidence still exceeds cap, got %d %s", tooSmallResp.Code, tooSmallResp.Body.String())
+	}
+
+	// Summary exceeding MaxSavedDebugRunSummaryBytes (1 MiB) -> 413 Request Entity Too Large.
+	t.Setenv("APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES", "2097152")
+	bigReason := strings.Repeat("R", storage.MaxSavedDebugRunSummaryBytes+1024)
+	server.scriptDebug.mu.Lock()
+	server.scriptDebug.sessions["conc-big-summary"] = &ScriptDebugSession{
+		ID: "conc-big-summary", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugFailed,
+		Protocol: "http", Group: "g", LogLevel: "debug", terminalFenceEstablished: true, StartedAt: &now, CompletedAt: &end,
+		Concurrency: &ScriptDebugSessionConcurrency{
+			Config: ScriptDebugConcurrencyOptions{VUsers: 2, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 1}},
+			Summary: &ScriptDebugConcurrencySummary{
+				Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "failed",
+				ScriptID: stored.ID, ScriptName: "Big Summary", OutcomeReasons: []string{bigReason},
+				StartedAt: &now, CompletedAt: &end, ElapsedMs: 500,
+			},
+		},
+	}
+	server.scriptDebug.mu.Unlock()
+	bigSummaryResp := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/conc-big-summary/save", "editor-a", "proj-a=editor", map[string]any{"name": "Big Summary"})
+	if bigSummaryResp.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 when summary exceeds 1 MiB cap, got %d %s", bigSummaryResp.Code, bigSummaryResp.Body.String())
+	}
+
+	// Verify Step 5 (sample failure event eviction + SampleEventIDs cleanup) and FinalReport strip fallback.
+	t.Setenv("APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES", "1050")
+	step5Ret := newConcurrencyRetentionBuffer(32, 512<<10, 32, 32, 512<<10)
+	step5Ret.recordEvent("conc-step5", engine.ReplayActionEvent{
+		EventID: "ev-sample-drop", Phase: "action", ActionIndex: 0, ActionName: "Step", ActionType: "request",
+		Method: "GET", Target: "/s5-drop", StatusCode: 500, ErrorMessage: "drop " + strings.Repeat("d", 420), Success: false, DurationMs: 25, StartedAt: now, CompletedAt: now, VUserID: &vu1, RunIteration: 1,
+	}, true)
+	step5Ret.recordEvent("conc-step5", engine.ReplayActionEvent{
+		EventID: "ev-sample-keep", Phase: "action", ActionIndex: 0, ActionName: "Step", ActionType: "request",
+		Method: "GET", Target: "/s5-keep", StatusCode: 500, ErrorMessage: "keep", Success: false, DurationMs: 25, StartedAt: now, CompletedAt: now, VUserID: &vu1, RunIteration: 2,
+	}, true)
+	step5Sess := &ScriptDebugSession{
+		ID: "conc-step5", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugFailed,
+		Protocol: "http", Group: "g", LogLevel: "info", terminalFenceEstablished: true, StartedAt: &now, CompletedAt: &end, concurrencyRetention: step5Ret,
+		FinalReport: &engine.ReplayReport{Group: "g", Protocol: "http", StartedAt: now, CompletedAt: end, Error: strings.Repeat("f", 260)},
+		Concurrency: &ScriptDebugSessionConcurrency{
+			Config: ScriptDebugConcurrencyOptions{VUsers: 2, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 1}},
+			Summary: &ScriptDebugConcurrencySummary{
+				Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "failed",
+				ScriptID: stored.ID, ScriptName: "Step5", StartedAt: &now, CompletedAt: &end, ElapsedMs: 500,
+				ErrorGroups: []ScriptDebugConcurrencyErrorGroup{{
+					Class: "http_5xx", Action: "Step", Phase: "action", StatusCode: 500, Message: "sample fail",
+					Count: 2, SampleEventIDs: []string{"ev-sample-drop", "ev-sample-keep"},
+				}},
+			},
+		},
+	}
+	step5Sess.concurrencySink = newScriptDebugConcurrencySink(server.scriptDebug, step5Sess, 2, 1, now, 0, "info", nil, step5Ret)
+	server.scriptDebug.mu.Lock()
+	server.scriptDebug.sessions[step5Sess.ID] = step5Sess
+	server.scriptDebug.mu.Unlock()
+	step5Resp := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/conc-step5/save", "editor-a", "proj-a=editor", map[string]any{"name": "Step5 Evict"})
+	if step5Resp.Code != http.StatusCreated {
+		t.Fatalf("step5 save = %d %s", step5Resp.Code, step5Resp.Body.String())
+	}
+	var step5Out ScriptDebugSavedRunSaveResponse
+	_ = json.Unmarshal(step5Resp.Body.Bytes(), &step5Out)
+	var step5Hdr ScriptDebugConcurrencySavedHeader
+	_ = json.Unmarshal(step5Out.Run.Header, &step5Hdr)
+	if step5Hdr.TrimmedCounts == nil || step5Hdr.TrimmedCounts.DroppedSampleFailureEvents == 0 {
+		t.Fatalf("expected sample failure eviction count > 0, got %+v", step5Hdr.TrimmedCounts)
+	}
+	var step5Summary ScriptDebugConcurrencySummary
+	_ = json.Unmarshal(step5Out.Run.Summary, &step5Summary)
+	for _, sampleID := range step5Summary.ErrorGroups[0].SampleEventIDs {
+		if sampleID == "ev-sample-drop" {
+			t.Fatalf("expected evicted sample event ID removed from ErrorGroups.SampleEventIDs, got %+v", step5Summary.ErrorGroups[0].SampleEventIDs)
+		}
 	}
 }

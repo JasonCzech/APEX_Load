@@ -191,10 +191,10 @@ type scriptDebugConcurrencySink struct {
 
 	plannedVUsers int
 	sampledVUsers int
-	runStartedAt  time.Time
-	rampUp        time.Duration
-	steadyStart   time.Time
-	scrubFn       func(string) string
+	runStartedAt time.Time
+	rampUp       time.Duration
+	steadyStart  time.Time
+	redaction    atomic.Pointer[engine.RedactionConfig]
 
 	evidenceUnavailable atomic.Bool
 	stoppedByOperator   atomic.Bool
@@ -253,15 +253,6 @@ func newScriptDebugConcurrencySink(
 	if runStartedAt.IsZero() {
 		runStartedAt = time.Now()
 	}
-	scrub := func(text string) string {
-		if text == "" {
-			return ""
-		}
-		if redaction != nil {
-			return redaction.ScrubText(text)
-		}
-		return text
-	}
 	sink := &scriptDebugConcurrencySink{
 		manager:         manager,
 		session:         session,
@@ -272,7 +263,6 @@ func newScriptDebugConcurrencySink(
 		runStartedAt:    runStartedAt,
 		rampUp:          rampUp,
 		steadyStart:     runStartedAt.Add(rampUp),
-		scrubFn:         scrub,
 		shards:          make([]concurrencyVUserShard, max(0, plannedVUsers)),
 		timelineBuckets: make(map[int]*concurrencyTimelineBucket),
 		timelineBudget:  newArchiveQuantileBudget(),
@@ -281,7 +271,28 @@ func newScriptDebugConcurrencySink(
 		errorSampleIDs:  make(map[concurrencyErrorGroupKey][]string),
 	}
 	sink.exactSamplesRemaining.Store(archiveGateQuantileBudgetBytes / archiveGateExactSampleBytes)
+	if redaction != nil {
+		sink.redaction.Store(redaction)
+	}
 	return sink
+}
+
+func (s *scriptDebugConcurrencySink) setRedactionConfig(cfg *engine.RedactionConfig) {
+	if s == nil || cfg == nil {
+		return
+	}
+	s.redaction.Store(cfg)
+}
+
+func (s *scriptDebugConcurrencySink) scrubText(text string) string {
+	if text == "" {
+		return ""
+	}
+	var cfg *engine.RedactionConfig
+	if s != nil {
+		cfg = s.redaction.Load()
+	}
+	return engine.ScrubSensitiveTextWithConfig(text, cfg)
 }
 
 func (s *scriptDebugConcurrencySink) setExecutionStart(startedAt time.Time) {
@@ -354,8 +365,8 @@ func (s *scriptDebugConcurrencySink) normalizedErrorMessage(statusCode int, msg 
 	if trimmed == "" {
 		trimmed = fmt.Sprintf("status %d", statusCode)
 	}
-	if s.scrubFn != nil && trimmed != "" {
-		trimmed = s.scrubFn(trimmed)
+	if trimmed != "" {
+		trimmed = s.scrubText(trimmed)
 	}
 	if idx := strings.IndexByte(trimmed, '\n'); idx >= 0 {
 		trimmed = strings.TrimSpace(trimmed[:idx])
@@ -756,10 +767,7 @@ func (s *scriptDebugConcurrencySink) OnVUserInitFailed(vuserID int, err error) {
 	}
 	msg := "vuser initialization failed"
 	if err != nil {
-		trimmed := strings.TrimSpace(err.Error())
-		if s.scrubFn != nil {
-			trimmed = s.scrubFn(trimmed)
-		}
+		trimmed := s.scrubText(strings.TrimSpace(err.Error()))
 		if trimmed != "" {
 			msg = trimmed
 		}
@@ -1234,10 +1242,7 @@ func (s *scriptDebugConcurrencySink) BuildSummary(
 			reasons = append(reasons, "Sink and engine metric reconciliation is inconsistent")
 		}
 		if workerErr != nil && len(reasons) == 0 {
-			msg := strings.TrimSpace(workerErr.Error())
-			if s.scrubFn != nil {
-				msg = s.scrubFn(msg)
-			}
+			msg := s.scrubText(strings.TrimSpace(workerErr.Error()))
 			reasons = append(reasons, msg)
 		}
 		if len(reasons) > 0 || workerErr != nil {
@@ -1577,10 +1582,7 @@ func (h *concurrencySlogHandler) Handle(_ context.Context, record slog.Record) e
 		if key == "group" && strings.TrimSpace(category) == "engine" {
 			return
 		}
-		valStr := val.String()
-		if h.sink.scrubFn != nil {
-			valStr = h.sink.scrubFn(valStr)
-		}
+		valStr := h.sink.scrubText(val.String())
 		kvParts = append(kvParts, key+"="+valStr)
 	}
 	for _, a := range h.attrs {
@@ -1591,10 +1593,7 @@ func (h *concurrencySlogHandler) Handle(_ context.Context, record slog.Record) e
 		return true
 	})
 
-	msg := strings.TrimSpace(record.Message)
-	if h.sink.scrubFn != nil && msg != "" {
-		msg = h.sink.scrubFn(msg)
-	}
+	msg := h.sink.scrubText(strings.TrimSpace(record.Message))
 	raw := strings.Join(kvParts, " ")
 
 	h.sink.retentionMu.Lock()

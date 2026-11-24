@@ -10,12 +10,14 @@ import { useDebugCompletionSummary } from './debugCompletionModel'
 import type { ScriptDebugSavedRunHeader } from '../types/replay'
 import {
   buildSavedRunClientContext,
+  CONCURRENCY_SAVE_DISCLOSURE,
   DRAFT_SAVE_DISABLED_REASON,
   EXPIRED_SAVE_DISABLED_REASON,
+  formatConcurrencyTrimmedEvidenceNotice,
   formatSavedRunDefaultName,
-  reconstructSingleUserSavedRun,
+  reconstructSavedDebugRun,
   SINGLE_USER_SAVE_DISCLOSURE,
-  type ReconstructedSingleUserSavedRun,
+  type ReconstructedSavedDebugRun,
 } from './savedDebugRunModel'
 import { downloadBrowserReplayHAR } from '../hooks/api/useBrowserHARApi'
 import { downloadBlob } from '../utils/fileUtils'
@@ -1374,7 +1376,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [savedDebugRunsNonce, setSavedDebugRunsNonce] = useState(0)
   const [openingSavedRunId, setOpeningSavedRunId] = useState<string | null>(null)
   const [deletingSavedRunId, setDeletingSavedRunId] = useState<string | null>(null)
-  const [openedSavedRun, setOpenedSavedRun] = useState<(ReconstructedSingleUserSavedRun & {
+  const [openedSavedRun, setOpenedSavedRun] = useState<(ReconstructedSavedDebugRun & {
     openedEditableActionsKey: string | null
     openedLayoutKey: string | null
   }) | null>(null)
@@ -5036,7 +5038,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       browserReplaySession.id === activeId || browserReplaySession.id === replayReport.replay_session_id
     ) ? browserReplaySession : null
     const concurrencySummary = matchingSession?.concurrency?.summary
-    const contentHash = concurrencySummary?.content_hash || replayReport.script_hash
+    const contentHash = concurrencySummary?.content_hash || matchingSession?.content_hash || replayReport.script_hash
     const record = structuredClone({
       ...currentRunRef.current,
       ...(concurrencySummary ? { concurrencySummary } : {}),
@@ -5108,7 +5110,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
   }, [api, projectId, savedDebugRunsNonce, scriptId, workspaceTab])
 
-  const fetchSingleUserSavedRunById = useCallback(async (runId: string): Promise<ReconstructedSingleUserSavedRun> => {
+  const fetchSavedRunById = useCallback(async (runId: string): Promise<ReconstructedSavedDebugRun> => {
     if (!scriptId) throw new Error('Save the script to open saved runs.')
     if (typeof api?.getScriptDebugRun !== 'function' || typeof api?.getScriptDebugRunEvidence !== 'function') {
       throw new Error('Saved debug run loading is unavailable.')
@@ -5117,7 +5119,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       api.getScriptDebugRun(scriptId, runId),
       api.getScriptDebugRunEvidence(scriptId, runId),
     ])
-    return reconstructSingleUserSavedRun(detailResp.run, evidenceResp)
+    return reconstructSavedDebugRun(detailResp.run, evidenceResp)
   }, [api, scriptId])
 
   const handleOpenSavedRun = useCallback(async (run: ScriptDebugSavedRunHeader) => {
@@ -5126,9 +5128,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setOpeningSavedRunId(run.id)
     setError('')
     try {
-      const reconstructed = await fetchSingleUserSavedRunById(run.id)
+      const reconstructed = await fetchSavedRunById(run.id)
       if (!editorMountedRef.current || editorResourceScopeRef.current !== scope || openSavedRunSeqRef.current !== seq) return
-      setSavedRunDiffRecords(prev => ({ ...prev, [run.id]: reconstructed.record }))
+      if (reconstructed.mode === 'script_debug') {
+        setSavedRunDiffRecords(prev => ({ ...prev, [run.id]: reconstructed.record }))
+      }
       const resolvedActionsKey = currentEditableActionsKey ?? (() => {
         const actionsKey = currentCorrelationEditableActionsKey(currentDraftScript, jsonDirty, jsonParseMessage)
         return actionsKey === null
@@ -5170,7 +5174,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     authoringBaseline?.projection.content_revision,
     currentDraftScript,
     currentEditableActionsKey,
-    fetchSingleUserSavedRunById,
+    fetchSavedRunById,
     jsonDirty,
     jsonParseMessage,
     setReplayScreenshotSelection,
@@ -5220,8 +5224,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setLoadingSavedRunDiffId(runId)
     setSavedRunDiffError('')
     try {
-      const reconstructed = await fetchSingleUserSavedRunById(runId)
+      const reconstructed = await fetchSavedRunById(runId)
       if (!editorMountedRef.current || editorResourceScopeRef.current !== scope) return
+      if (reconstructed.mode !== 'script_debug') {
+        throw new Error('Run diff comparison supports single-user saved debug runs only.')
+      }
       setSavedRunDiffRecords(prev => ({ ...prev, [runId]: reconstructed.record }))
     } catch (cause: unknown) {
       if (editorMountedRef.current && editorResourceScopeRef.current === scope) {
@@ -5232,7 +5239,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setLoadingSavedRunDiffId(prev => (prev === runId ? null : prev))
       }
     }
-  }, [fetchSingleUserSavedRunById])
+  }, [fetchSavedRunById])
 
   const buildConcurrencyRequestBody = useCallback((
     currentScript: ScriptDefinition,
@@ -10365,7 +10372,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const timer = window.setTimeout(warmRelevantChunks, 400)
     return () => window.clearTimeout(timer)
   }, [isBrowserScript, projectId, script.metadata?.import, workspaceTab])
-  const recordingDiff = !isBrowserScript && effectiveReplayReport && (!activeSavedRun || Boolean(scriptRecordingStatus?.exists)) ? (
+  const recordingDiff = !isBrowserScript
+    && !isConcurrencySession(effectiveBrowserReplaySession, activeSavedRun ? undefined : currentRunRef.current?.concurrency)
+    && effectiveReplayReport
+    && (!activeSavedRun || Boolean(scriptRecordingStatus?.exists)) ? (
     <LazyLoadBoundary title="The recording comparison panel could not be loaded.">
       <Suspense fallback={null}>
         <RecordingDiffPanel
@@ -10432,84 +10442,19 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       }
       const summarySession = activeSummarySnapshot.session
       const concurrencySummary = summarySession.concurrency?.summary
-      if (!activeSavedRun && isConcurrencySession(summarySession, currentRunRef.current?.concurrency) && concurrencySummary) {
-        return (
-          <LazyLoadBoundary title="The debug run summary could not be loaded.">
-            <Suspense fallback={<section className="concurrency-debug-summary" aria-label="Multi-VUser debug run summary"><LoadingState what="debug summary" /></section>}>
-              <DebugConcurrencySummary
-                key={activeSummarySnapshot.key}
-                snapshot={activeSummarySnapshot}
-                summary={concurrencySummary}
-                stale={!replayEvidenceMatchesCurrentDraft}
-                runtimeVariablesUnavailable={runtimeVariablesUnavailable}
-                loadComparison={scriptId ? {
-                  listLoadRuns: () => api.listScriptLoadRuns(scriptId),
-                  getLoadReport: testId => import('./debugLoadAmplificationModel').then(model => model.fetchAmplificationLoadReport(api.getTestArchiveReport, testId)),
-                } : undefined}
-                runHistory={debugRunHistory}
-                currentContentFingerprint={currentRunRef.current?.contentFingerprint || replayDocumentFingerprint || undefined}
-                onRerun={cfg => handleReplay({ concurrency: cfg })}
-                onEditAndRun={cfg => { setConcurrencyDialogInitialConfig(cfg); setConcurrencyDialogOpen(true) }}
-                onOpenTimeline={vuserId => {
-                  returnToDebugger()
-                  setDebugVUserFilter(typeof vuserId === 'number' ? vuserId : 'all')
-                  setDebuggerBottomTab('timeline')
-                  setDebugDockExpandNonce(value => value + 1)
-                }}
-                onFilterVUsersLogs={vuserIds => {
-                  returnToDebugger()
-                  setDebugVUserFilter(vuserIds.length === 1 ? vuserIds[0] : vuserIds.length > 1 ? vuserIds : 'all')
-                  setDebuggerBottomTab('console')
-                  setDebugDockExpandNonce(value => value + 1)
-                }}
-                onSelectEvent={index => { returnToDebugger(); setDebuggerTab('variables'); setExpandedReplayEvent(index) }}
-                onExportJSON={async () => {
-                  const sid = summarySession.id
-                  const base = `${sanitizeDownloadName(script.name, 'script')}-${sanitizeDownloadName(sid, 'concurrency-debug')}`
-                  if (api.exportScriptDebugSession) {
-                    const exported = await api.exportScriptDebugSession(sid, 'json')
-                    if (exported instanceof Blob) {
-                      await downloadBlob(exported, `${base}.json`)
-                      return
-                    }
-                    await exportGeneratedTextFile(String(exported), `${base}.json`, 'Exported multi-VUser debug JSON.')
-                    return
-                  }
-                  await handleDownloadBrowserReplayExport()
-                }}
-                onExportCSV={async () => {
-                  const sid = summarySession.id
-                  const base = `${sanitizeDownloadName(script.name, 'script')}-${sanitizeDownloadName(sid, 'concurrency-debug')}`
-                  const exported = await api.exportScriptDebugSession(sid, 'csv')
-                  const blob = exported instanceof Blob ? exported : new Blob([String(exported)], { type: 'text/csv;charset=utf-8' })
-                  await downloadBlob(blob, `${base}.csv`)
-                }}
-                onDownloadHAR={async () => {
-                  const content = await api.exportScriptDebugSession(summarySession.id, 'har')
-                  if (!(content instanceof Blob)) throw new Error('HAR export returned an invalid response.')
-                  await downloadBlob(content, `script-debug-${sanitizeDownloadName(summarySession.id, 'run')}.har`)
-                }}
-                onDownloadLog={async () => {
-                  const sid = summarySession.id
-                  const base = `${sanitizeDownloadName(script.name, 'script')}-${sanitizeDownloadName(sid, 'concurrency-debug')}`
-                  const content = await api.exportScriptDebugSession(sid, 'log')
-                  const text = content instanceof Blob ? await content.text() : String(content)
-                  await exportGeneratedTextFile(text, `${base}.log`, 'Exported multi-VUser debug log.')
-                }}
-                onReturnToDebugger={returnToDebugger}
-              />
-            </Suspense>
-          </LazyLoadBoundary>
-        )
-      }
+      const concurrencyBannerHeader = activeSavedRun?.mode === 'concurrency' ? activeSavedRun.concurrencyHeader : null
+      const singleBannerHeader = activeSavedRun?.mode === 'script_debug' ? activeSavedRun.singleHeader : null
       const savedRunBannerData = activeSavedRun ? {
         name: activeSavedRun.detail.name,
         note: activeSavedRun.detail.note,
         createdAt: activeSavedRun.detail.created_at,
         createdBy: activeSavedRun.detail.created_by,
         expiresAt: activeSavedRun.detail.expires_at,
-        evidenceTrimmed: activeSavedRun.singleHeader?.evidence_trimmed,
-        trimmedCounts: activeSavedRun.singleHeader?.trimmed_counts,
+        evidenceTrimmed: singleBannerHeader?.evidence_trimmed ?? concurrencyBannerHeader?.evidence_trimmed,
+        trimmedCounts: singleBannerHeader?.trimmed_counts,
+        trimmedNotice: concurrencyBannerHeader?.evidence_trimmed
+          ? formatConcurrencyTrimmedEvidenceNotice(concurrencyBannerHeader.trimmed_counts)
+          : undefined,
         onCloseSaved: () => {
           setOpenedSavedRun(null)
           setReplayScreenshotSelection(null)
@@ -10519,7 +10464,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         ? Boolean(activeSavedRun.session.runtime_evidence_unavailable)
         : runtimeVariablesUnavailable
       const summaryStale = !effectiveEvidenceMatchesCurrentDraft
-      const singleSaveConfig = !activeSavedRun && canEditSavedDebugRuns ? (() => {
+      const buildSaveRunConfig = (disclosureText: string) => {
+        if (activeSavedRun || !canEditSavedDebugRuns) return null
         const isDraftOrUnsaved = !scriptId || activeSummarySnapshot.draft
         const isReplaySession =
           summarySession.mode === 'replay' || nativeReplaySessionIdsRef.current.has(summarySession.id)
@@ -10542,7 +10488,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           canSave,
           disabledReason,
           defaultName: formatSavedRunDefaultName(activeSummarySnapshot.scriptName || script.name),
-          disclosureText: SINGLE_USER_SAVE_DISCLOSURE,
+          disclosureText,
           savedRunName: savedBySessionId[summarySession.id] || null,
           onSave: async ({ name, note }: { name: string; note: string }) => {
             if (typeof api?.saveScriptDebugSession !== 'function') {
@@ -10556,10 +10502,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 client_context: buildSavedRunClientContext({
                   scriptName: activeSummarySnapshot.scriptName || script.name,
                   target: activeRunRecord?.target ?? debugRunTarget((activeRunRecord?.options || replayOptions).runtimeOverrides, script.config),
-                  failurePolicy: activeRunRecord?.failurePolicy ?? (debugContinuesAfterFailure(replayOptions, script) ? 'Continue on error' : 'Stop on failure'),
+                  failurePolicy: activeRunRecord?.failurePolicy ?? (debugContinuesAfterFailure(replayOptions, script) ? 'Continue on error' : 'Stop on error'),
                   iterations: activeRunRecord?.iterations,
                   dataSourceCount: activeRunRecord?.dataSourceCount ?? (script.data_sources?.length || 0),
                   options: activeRunRecord?.options || replayOptions,
+                  multiVUser: isConcurrencySession(summarySession, activeRunRecord?.concurrency),
                   seedVariableNames: Object.keys(replaySeedVariables),
                   transactions: activeSummarySnapshot.transactions,
                   inputs: activeRunRecord?.inputs,
@@ -10576,7 +10523,88 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             }
           },
         }
-      })() : null
+      }
+      if (isConcurrencySession(summarySession, activeSavedRun ? undefined : currentRunRef.current?.concurrency) && concurrencySummary) {
+        const exportConcurrency = async (format: 'json' | 'csv') => {
+          if (activeSavedRun) {
+            if (!scriptId || typeof api?.exportScriptDebugRun !== 'function') {
+              throw new Error('Exporting saved debug runs is unavailable.')
+            }
+            const { blob, filename } = await api.exportScriptDebugRun(scriptId, activeSavedRun.detail.id, format)
+            await downloadBlob(blob, filename)
+            return
+          }
+          const sid = summarySession.id
+          const base = `${sanitizeDownloadName(script.name, 'script')}-${sanitizeDownloadName(sid, 'concurrency-debug')}`
+          if (format === 'json' && !api.exportScriptDebugSession) {
+            await handleDownloadBrowserReplayExport()
+            return
+          }
+          const exported = await api.exportScriptDebugSession(sid, format)
+          if (exported instanceof Blob) {
+            await downloadBlob(exported, `${base}.${format}`)
+            return
+          }
+          if (format === 'json') {
+            await exportGeneratedTextFile(String(exported), `${base}.json`, 'Exported multi-VUser debug JSON.')
+          } else {
+            await downloadBlob(new Blob([String(exported)], { type: 'text/csv;charset=utf-8' }), `${base}.csv`)
+          }
+        }
+        return (
+          <LazyLoadBoundary title="The debug run summary could not be loaded.">
+            <Suspense fallback={<section className="concurrency-debug-summary" aria-label="Multi-VUser debug run summary"><LoadingState what="debug summary" /></section>}>
+              <DebugConcurrencySummary
+                key={activeSummarySnapshot.key}
+                snapshot={activeSummarySnapshot}
+                summary={concurrencySummary}
+                stale={summaryStale}
+                readOnlySaved={Boolean(activeSavedRun)}
+                runtimeVariablesUnavailable={summaryUnavailable}
+                saveRun={buildSaveRunConfig(CONCURRENCY_SAVE_DISCLOSURE)}
+                savedRun={savedRunBannerData}
+                loadComparison={scriptId ? {
+                  listLoadRuns: () => api.listScriptLoadRuns(scriptId),
+                  getLoadReport: testId => import('./debugLoadAmplificationModel').then(model => model.fetchAmplificationLoadReport(api.getTestArchiveReport, testId)),
+                } : undefined}
+                runHistory={debugRunHistory}
+                currentContentFingerprint={activeSavedRun ? undefined : (currentRunRef.current?.contentFingerprint || replayDocumentFingerprint || undefined)}
+                onRerun={activeSavedRun ? undefined : (cfg => handleReplay({ concurrency: cfg }))}
+                onEditAndRun={activeSavedRun ? undefined : (cfg => { setConcurrencyDialogInitialConfig(cfg); setConcurrencyDialogOpen(true) })}
+                onOpenTimeline={vuserId => {
+                  returnToDebugger()
+                  setDebugVUserFilter(typeof vuserId === 'number' ? vuserId : 'all')
+                  setDebuggerBottomTab('timeline')
+                  setDebugDockExpandNonce(value => value + 1)
+                }}
+                onFilterVUsersLogs={vuserIds => {
+                  returnToDebugger()
+                  setDebugVUserFilter(vuserIds.length === 1 ? vuserIds[0] : vuserIds.length > 1 ? vuserIds : 'all')
+                  setDebuggerBottomTab('console')
+                  setDebugDockExpandNonce(value => value + 1)
+                }}
+                onSelectEvent={index => { returnToDebugger(); setDebuggerTab('variables'); setExpandedReplayEvent(index) }}
+                onExportJSON={() => exportConcurrency('json')}
+                onExportCSV={() => exportConcurrency('csv')}
+                onDownloadHAR={activeSavedRun ? undefined : async () => {
+                  const content = await api.exportScriptDebugSession(summarySession.id, 'har')
+                  if (!(content instanceof Blob)) throw new Error('HAR export returned an invalid response.')
+                  await downloadBlob(content, `script-debug-${sanitizeDownloadName(summarySession.id, 'run')}.har`)
+                }}
+                onDownloadLog={activeSavedRun ? undefined : async () => {
+                  const sid = summarySession.id
+                  const base = `${sanitizeDownloadName(script.name, 'script')}-${sanitizeDownloadName(sid, 'concurrency-debug')}`
+                  const content = await api.exportScriptDebugSession(sid, 'log')
+                  const text = content instanceof Blob ? await content.text() : String(content)
+                  await exportGeneratedTextFile(text, `${base}.log`, 'Exported multi-VUser debug log.')
+                }}
+                onReturnToDebugger={returnToDebugger}
+              />
+            </Suspense>
+          </LazyLoadBoundary>
+        )
+      }
+      const singleSaveConfig = buildSaveRunConfig(SINGLE_USER_SAVE_DISCLOSURE)
       return <LazyLoadBoundary title="The debug run summary could not be loaded."><Suspense fallback={<section className="debug-completion-summary" aria-label="Debug run summary"><LoadingState what="debug summary" /></section>}><DebugCompletionSummary key={activeSummarySnapshot.key}
         snapshot={activeSummarySnapshot} stale={summaryStale}
         unavailable={summaryUnavailable}
@@ -12604,7 +12632,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             followExecution={followExecution}
             onFollowExecution={changeFollowExecution}
             onUpdateBreakpoints={pushDebugBreakpoints}
-            concurrencyProgress={concurrencyProgress}
+            concurrencyProgress={activeSavedRun ? null : concurrencyProgress}
             onStopReplay={() => { void handleStopReplay() }}
             replayVariableDiffs={replayVariableDiffs}
             replayVariableInspector={replayVariableInspector}

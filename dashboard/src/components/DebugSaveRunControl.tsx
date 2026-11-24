@@ -20,6 +20,7 @@ export interface DebugSavedRunBannerData {
   expiresAt?: string
   evidenceTrimmed?: boolean
   trimmedCounts?: ScriptDebugTrimmedCounts | null
+  trimmedNotice?: string
   onCloseSaved?: () => void
 }
 
@@ -211,7 +212,7 @@ export function DebugSavedRunBanner({ savedRun }: { savedRun: DebugSavedRunBanne
       </div>
       {savedRun.evidenceTrimmed && (
         <p className="warning-message" role="status">
-          {formatTrimmedEvidenceNotice(savedRun.trimmedCounts)}
+          {savedRun.trimmedNotice || formatTrimmedEvidenceNotice(savedRun.trimmedCounts)}
         </p>
       )}
     </div>

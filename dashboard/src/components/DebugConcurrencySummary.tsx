@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bar,
   CartesianGrid,
@@ -49,6 +49,13 @@ import ExportableChart from './ExportableChart'
 import PercentileQualityMark from './PercentileQualityMark'
 import { formatMs, formatMsValue, formatNumber, formatPct } from './runReport/runReportModel'
 import TabList from './ux/TabList'
+import {
+  DebugSavedRunBanner,
+  DebugSaveRunForm,
+  DebugSaveRunTrigger,
+  type DebugSavedRunBannerData,
+  type DebugSaveRunConfig,
+} from './DebugSaveRunControl'
 import './DebugCompletionSummary.css'
 import './DebugConcurrencySummary.css'
 
@@ -58,7 +65,8 @@ export interface DebugConcurrencySummaryProps {
   stale: boolean
   readOnlySaved?: boolean
   runtimeVariablesUnavailable?: boolean
-  recordingDiff?: ReactNode
+  saveRun?: DebugSaveRunConfig | null
+  savedRun?: DebugSavedRunBannerData | null
   loadComparison?: DebugLoadComparisonSource
   runHistory?: readonly DebugRunRecord[]
   currentContentFingerprint?: string
@@ -70,7 +78,7 @@ export interface DebugConcurrencySummaryProps {
   onExportJSON: () => Promise<void> | void
   onExportCSV: () => Promise<void> | void
   onDownloadHAR?: () => Promise<void>
-  onDownloadLog: () => Promise<void> | void
+  onDownloadLog?: () => Promise<void> | void
   onReturnToDebugger?: () => void
 }
 
@@ -156,6 +164,7 @@ function MetricTableSection({
           <span>{filterLabel}</span>
           <input
             type="search"
+            autoComplete="off"
             value={filterValue}
             placeholder={filterPlaceholder}
             onChange={event => onFilterChange(event.target.value)}
@@ -262,6 +271,8 @@ export default function DebugConcurrencySummary({
   stale,
   readOnlySaved = false,
   runtimeVariablesUnavailable = false,
+  saveRun,
+  savedRun,
   loadComparison,
   runHistory = [],
   currentContentFingerprint,
@@ -280,6 +291,19 @@ export default function DebugConcurrencySummary({
   const [activeTab, setActiveTab] = useState<ConcurrencySummaryTab>('overview')
   const [busyAction, setBusyAction] = useState<'' | 'json' | 'csv' | 'har' | 'log' | 'rerun'>('')
   const [actionError, setActionError] = useState('')
+  const propSavedName = saveRun?.savedRunName ?? null
+  const [saveFormOpen, setSaveFormOpen] = useState(false)
+  const [savedName, setSavedName] = useState<string | null>(null)
+  const [prevPropSavedName, setPrevPropSavedName] = useState<string | null>(propSavedName)
+  if (prevPropSavedName !== propSavedName) {
+    setPrevPropSavedName(propSavedName)
+    if (!propSavedName && savedName) {
+      setSavedName(null)
+      setSaveFormOpen(false)
+    }
+  }
+  const resolvedSavedName = propSavedName || savedName
+  const isSavedView = Boolean(readOnlySaved || savedRun)
   const [txFilter, setTxFilter] = useState('')
   const [reqFilter, setReqFilter] = useState('')
   const [vuserSortKey, setVUserSortKey] = useState<ConcurrencyVUserSortKey>('vuser_id')
@@ -376,7 +400,7 @@ export default function DebugConcurrencySummary({
             <h2 ref={headingRef} tabIndex={-1}>Debug summary</h2>
             <span className={`concurrency-outcome-pill ${outcomeTone}`}>{outcomeLabel}</span>
             {snapshot.draft && <span className="ux-type-chip">Draft</span>}
-            {readOnlySaved && <span className="ux-type-chip">Saved run</span>}
+            {isSavedView && <span className="ux-type-chip">Saved run</span>}
           </div>
           <p className="concurrency-summary-subtitle" role="status">
             {summary.script_name || snapshot.scriptName || 'Script'} · {summary.vusers.planned} VUsers · Started {startedLabel}
@@ -384,7 +408,7 @@ export default function DebugConcurrencySummary({
         </div>
 
         <div className="debug-summary-actions">
-          {!readOnlySaved && onRerun && (
+          {!isSavedView && onRerun && (
             <button
               type="button"
               className="btn btn-primary"
@@ -394,7 +418,7 @@ export default function DebugConcurrencySummary({
               {busyAction === 'rerun' ? 'Starting…' : 'Re-run'}
             </button>
           )}
-          {!readOnlySaved && onEditAndRun && (
+          {!isSavedView && onEditAndRun && (
             <button
               type="button"
               className="btn btn-secondary"
@@ -420,7 +444,15 @@ export default function DebugConcurrencySummary({
           >
             {busyAction === 'csv' ? 'Exporting…' : 'Export CSV'}
           </button>
-          {onDownloadHAR && (
+          {!isSavedView && saveRun && (
+            <DebugSaveRunTrigger
+              saveRun={saveRun}
+              formOpen={saveFormOpen}
+              onToggleForm={() => setSaveFormOpen(prev => !prev)}
+              savedName={resolvedSavedName}
+            />
+          )}
+          {!isSavedView && onDownloadHAR && (
             <button
               type="button"
               className="btn btn-secondary"
@@ -431,14 +463,16 @@ export default function DebugConcurrencySummary({
               {busyAction === 'har' ? 'Downloading…' : 'Download HAR'}
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={Boolean(busyAction)}
-            onClick={() => void runAsyncAction('log', onDownloadLog)}
-          >
-            {busyAction === 'log' ? 'Downloading…' : 'Download log'}
-          </button>
+          {!isSavedView && onDownloadLog && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={Boolean(busyAction)}
+              onClick={() => void runAsyncAction('log', onDownloadLog)}
+            >
+              {busyAction === 'log' ? 'Downloading…' : 'Download log'}
+            </button>
+          )}
           {onReturnToDebugger && (
             <button type="button" className="btn btn-ghost" onClick={onReturnToDebugger}>
               Return to debugger
@@ -446,6 +480,21 @@ export default function DebugConcurrencySummary({
           )}
         </div>
       </header>
+
+      {savedRun && <DebugSavedRunBanner savedRun={savedRun} />}
+      {!savedRun && saveRun && !saveRun.canSave && saveRun.disabledReason && (
+        <p className="debug-save-disabled-note" role="status">{saveRun.disabledReason}</p>
+      )}
+      {!savedRun && saveRun && saveRun.canSave && saveFormOpen && !resolvedSavedName && (
+        <DebugSaveRunForm
+          saveRun={saveRun}
+          onCancel={() => setSaveFormOpen(false)}
+          onSaved={name => {
+            setSavedName(name)
+            setSaveFormOpen(false)
+          }}
+        />
+      )}
 
       {actionError && <p role="alert" className="error-message">{actionError}</p>}
 
@@ -930,9 +979,9 @@ export default function DebugConcurrencySummary({
                           itemSorter={preserveChartItemOrder}
                         />
                         <Legend />
-                        <Bar yAxisId="left" dataKey="requests" name="Requests/s" fill="var(--accent, #2563eb)" radius={[2, 2, 0, 0]} />
-                        <Bar yAxisId="left" dataKey="failures" name="Failures/s" fill="var(--danger, #dc2626)" radius={[2, 2, 0, 0]} />
-                        <Line yAxisId="right" type="monotone" dataKey="active_vusers" name="Active VUsers" stroke="var(--success, #16a34a)" strokeWidth={2} dot={false} />
+                        <Bar yAxisId="left" dataKey="requests" name="Requests/s" fill="var(--accent, #2563eb)" radius={[2, 2, 0, 0]} isAnimationActive={false} />
+                        <Bar yAxisId="left" dataKey="failures" name="Failures/s" fill="var(--danger, #dc2626)" radius={[2, 2, 0, 0]} isAnimationActive={false} />
+                        <Line yAxisId="right" type="monotone" dataKey="active_vusers" name="Active VUsers" stroke="var(--success, #16a34a)" strokeWidth={2} dot={false} isAnimationActive={false} />
                       </ComposedChart>
                     </ResponsiveContainer>
                   </div>
@@ -963,7 +1012,7 @@ export default function DebugConcurrencySummary({
                           formatter={value => [typeof value === 'number' ? formatMs(value) : String(value), metricHeader('p95')]}
                         />
                         <Legend />
-                        <Line type="monotone" dataKey="request_p95_ms" name={metricHeader('p95')} stroke="var(--warning, #d97706)" strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="request_p95_ms" name={metricHeader('p95')} stroke="var(--warning, #d97706)" strokeWidth={2} dot={false} isAnimationActive={false} />
                       </ComposedChart>
                     </ResponsiveContainer>
                   </div>

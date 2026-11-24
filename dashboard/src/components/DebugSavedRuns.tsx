@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { ScriptDebugSavedRunHeader } from '../types/replay'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 import {
+  extractConcurrencyHeader,
   extractSingleUserHeader,
   formatSavedRunKindLabel,
   formatSavedRunOutcomeLabel,
@@ -86,18 +87,26 @@ export default function DebugSavedRuns({
         <ul className="debug-saved-runs-list">
           {runs.map(run => {
             const singleHeader = run.mode === 'script_debug' ? extractSingleUserHeader(run.header) : null
+            const concurrencyHeader = run.mode === 'concurrency' ? extractConcurrencyHeader(run.header) : null
             const outcomeLabel = formatSavedRunOutcomeLabel(run.outcome)
             const outcomeClass = outcomeLabel.toLowerCase()
             const isActive = activeRunId === run.id
             const isConfirming = confirmDeleteId === run.id
             const isBusy = openingRunId === run.id || deletingRunId === run.id
-            const canOpenRow = canEdit && run.mode === 'script_debug'
+            const canOpenRow = canEdit && (run.mode === 'script_debug' || run.mode === 'concurrency')
 
             const metaParts = [formatDisplayDateTime(run.created_at, { milliseconds: false })]
             if (run.created_by) metaParts.push(run.created_by)
             if (singleHeader) {
               metaParts.push(`${singleHeader.passed_actions} passed, ${singleHeader.failed_actions} failed`)
               if (singleHeader.evidence_trimmed) metaParts.push('Trimmed')
+            } else if (concurrencyHeader) {
+              const errPct = concurrencyHeader.error_rate * 100
+              const errLabel = errPct === 0
+                ? '0% errors'
+                : `${errPct < 0.1 ? errPct.toFixed(2) : errPct.toFixed(1)}% errors`
+              metaParts.push(`${concurrencyHeader.iterations.toLocaleString()} iterations, ${errLabel}`)
+              if (concurrencyHeader.evidence_trimmed) metaParts.push('Trimmed')
             }
 
             return (

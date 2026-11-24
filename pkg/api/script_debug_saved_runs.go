@@ -32,6 +32,8 @@ const (
 	maxClientCtxInputs          = 500
 )
 
+var errSavedDebugRunEvidenceTooLarge = errors.New("saved debug evidence exceeds byte cap")
+
 type ScriptDebugSavedRunLocation struct {
 	Phase       string   `json:"phase"`
 	ActionIndex int      `json:"actionIndex"`
@@ -145,6 +147,42 @@ type ScriptDebugSavedRunEvidenceResponse struct {
 
 type scriptDebugSavedSessionPayload struct {
 	Session *ScriptDebugSession `json:"session"`
+}
+
+type ScriptDebugConcurrencyTrimmedCounts struct {
+	DroppedSampledSuccessEvents   int `json:"dropped_sampled_success_events,omitempty"`
+	DroppedInfoDebugLogs          int `json:"dropped_info_debug_logs,omitempty"`
+	DroppedNonSampleFailureEvents int `json:"dropped_non_sample_failure_events,omitempty"`
+	DroppedErrorWarnLogs          int `json:"dropped_error_warn_logs,omitempty"`
+	DroppedSampleFailureEvents    int `json:"dropped_sample_failure_events,omitempty"`
+}
+
+func (c ScriptDebugConcurrencyTrimmedCounts) any() bool {
+	return c.DroppedSampledSuccessEvents > 0 || c.DroppedInfoDebugLogs > 0 ||
+		c.DroppedNonSampleFailureEvents > 0 || c.DroppedErrorWarnLogs > 0 ||
+		c.DroppedSampleFailureEvents > 0
+}
+
+type ScriptDebugConcurrencySavedHeader struct {
+	Outcome          string                               `json:"outcome"`
+	Protocol         string                               `json:"protocol"`
+	VUsers           int                                  `json:"vusers"`
+	StopMode         string                               `json:"stop_mode"`
+	DurationSeconds  int                                  `json:"duration_seconds,omitempty"`
+	TargetIterations int                                  `json:"target_iterations,omitempty"`
+	Iterations       int64                                `json:"iterations"`
+	ErrorRate        float64                              `json:"error_rate"`
+	ElapsedMS        int64                                `json:"elapsed_ms"`
+	StartedAt        time.Time                            `json:"started_at"`
+	CompletedAt      time.Time                            `json:"completed_at"`
+	EvidenceTrimmed  bool                                 `json:"evidence_trimmed"`
+	TrimmedCounts    *ScriptDebugConcurrencyTrimmedCounts `json:"trimmed_counts,omitempty"`
+}
+
+type scriptDebugSavedConcurrencyEvidencePayload struct {
+	Session *ScriptDebugSession        `json:"session"`
+	Events  []engine.ReplayActionEvent `json:"events,omitempty"`
+	Logs    []ScriptDebugLogEntry      `json:"logs,omitempty"`
 }
 
 func (s *Server) configureSavedScriptDebugRunPruner(store storage.Store) {
@@ -894,9 +932,416 @@ func trimSingleUserEvidenceToCap(session *ScriptDebugSession, maxBytes int) ([]b
 		}
 	}
 	if len(encoded) > maxBytes {
-		return nil, counts, fmt.Errorf("saved debug evidence exceeds %d byte cap", maxBytes)
+		return nil, counts, fmt.Errorf("saved debug evidence exceeds %d byte cap: %w", maxBytes, errSavedDebugRunEvidenceTooLarge)
 	}
 	return encoded, counts, nil
+}
+
+func scrubConcurrencySavedLog(entry ScriptDebugLogEntry, redaction *engine.RedactionConfig) ScriptDebugLogEntry {
+	out := cloneScriptDebugLogEntry(entry)
+	out.Category = engine.ScrubSensitiveTextWithConfig(entry.Category, redaction)
+	out.Phase = engine.ScrubSensitiveTextWithConfig(entry.Phase, redaction)
+	out.ActionName = engine.ScrubSensitiveTextWithConfig(entry.ActionName, redaction)
+	out.Message = engine.ScrubSensitiveTextWithConfig(entry.Message, redaction)
+	out.Raw = engine.ScrubSensitiveTextWithConfig(entry.Raw, redaction)
+	return out
+}
+
+func scrubConcurrencySummaryForSave(summary *ScriptDebugConcurrencySummary, redaction *engine.RedactionConfig) {
+	if summary == nil {
+		return
+	}
+	summary.ScriptName = engine.ScrubSensitiveTextWithConfig(summary.ScriptName, redaction)
+	for i := range summary.OutcomeReasons {
+		summary.OutcomeReasons[i] = engine.ScrubSensitiveTextWithConfig(summary.OutcomeReasons[i], redaction)
+	}
+	for i := range summary.Warnings {
+		summary.Warnings[i] = engine.ScrubSensitiveTextWithConfig(summary.Warnings[i], redaction)
+	}
+	for i := range summary.Requests {
+		summary.Requests[i].Name = engine.ScrubSensitiveTextWithConfig(summary.Requests[i].Name, redaction)
+	}
+	for i := range summary.ErrorGroups {
+		summary.ErrorGroups[i].Action = engine.ScrubSensitiveTextWithConfig(summary.ErrorGroups[i].Action, redaction)
+		summary.ErrorGroups[i].Message = engine.ScrubSensitiveTextWithConfig(summary.ErrorGroups[i].Message, redaction)
+	}
+	for i := range summary.VUserRows {
+		summary.VUserRows[i].InitError = engine.ScrubSensitiveTextWithConfig(summary.VUserRows[i].InitError, redaction)
+		if summary.VUserRows[i].FirstError != nil {
+			summary.VUserRows[i].FirstError.Action = engine.ScrubSensitiveTextWithConfig(summary.VUserRows[i].FirstError.Action, redaction)
+			summary.VUserRows[i].FirstError.Message = engine.ScrubSensitiveTextWithConfig(summary.VUserRows[i].FirstError.Message, redaction)
+		}
+	}
+	summary.Reconciliation.Note = engine.ScrubSensitiveTextWithConfig(summary.Reconciliation.Note, redaction)
+}
+
+func buildCompactConcurrencySessionMeta(session *ScriptDebugSession, redaction *engine.RedactionConfig) *ScriptDebugSession {
+	if session == nil {
+		return nil
+	}
+	var reportCopy *engine.ReplayReport
+	if session.FinalReport != nil {
+		reportCopy = cloneBrowserReplayReport(session.FinalReport)
+		if reportCopy != nil {
+			reportCopy.Events = nil
+			reportCopy.FinalVariables = nil
+			reportCopy.Snapshots = nil
+			reportCopy.Group = engine.ScrubSensitiveTextWithConfig(reportCopy.Group, redaction)
+			reportCopy.Error = engine.ScrubSensitiveTextWithConfig(reportCopy.Error, redaction)
+			reportCopy.RuntimeProfile.Name = engine.ScrubSensitiveTextWithConfig(reportCopy.RuntimeProfile.Name, redaction)
+		}
+	}
+	profileCopy := cloneEngineReplayRuntimeProfile(&session.RuntimeProfile)
+	profileCopy.Name = engine.ScrubSensitiveTextWithConfig(profileCopy.Name, redaction)
+	return &ScriptDebugSession{
+		SessionIncarnation:         session.SessionIncarnation,
+		StateRevision:              session.StateRevision,
+		RuntimeState:               session.RuntimeState,
+		RuntimeEvidenceUnavailable: session.RuntimeEvidenceUnavailable,
+		HAR:                        session.HAR,
+		ID:                         session.ID,
+		Mode:                       storage.ScriptDebugRunModeConcurrency,
+		ScriptID:                   session.ScriptID,
+		ProjectID:                  session.ProjectID,
+		ContentHash:                session.ContentHash,
+		Status:                     session.Status,
+		Group:                      engine.ScrubSensitiveTextWithConfig(session.Group, redaction),
+		Protocol:                   session.Protocol,
+		LogLevel:                   session.LogLevel,
+		RuntimeOverrideFields:      append([]string(nil), session.RuntimeOverrideFields...),
+		RuntimeProfile:             profileCopy,
+		Preflight:                  cloneReplayPreflight(session.Preflight),
+		StartedAt:                  cloneReplaySessionTime(session.StartedAt),
+		CompletedAt:                cloneReplaySessionTime(session.CompletedAt),
+		CurrentEventIndex:          session.CurrentEventIndex,
+		Breakpoints:                append([]ScriptDebugBreakpoint(nil), session.Breakpoints...),
+		BreakOnFailure:             session.BreakOnFailure,
+		RunID:                      session.RunID,
+		ContinueOnError:            session.ContinueOnError,
+		DroppedEventCount:          session.DroppedEventCount,
+		FinalReport:                reportCopy,
+		Error:                      engine.ScrubSensitiveTextWithConfig(session.Error, redaction),
+	}
+}
+
+// trimConcurrencyEventsPass drops oldest matching events in batches until the
+// payload fits within maxBytes or no matching events remain.
+func trimConcurrencyEventsPass(
+	payload *scriptDebugSavedConcurrencyEvidencePayload,
+	encoded []byte,
+	maxBytes int,
+	match func(engine.ReplayActionEvent) bool,
+) ([]byte, int, error) {
+	if len(encoded) <= maxBytes || payload == nil || len(payload.Events) == 0 {
+		return encoded, 0, nil
+	}
+	var err error
+	dropped := 0
+	for len(encoded) > maxBytes && len(payload.Events) > 0 {
+		excess := len(encoded) - maxBytes
+		freed := 0
+		kept := make([]engine.ReplayActionEvent, 0, len(payload.Events))
+		batchDropped := 0
+		for i, ev := range payload.Events {
+			if match(ev) && freed < excess {
+				freed += max(128, engine.ReplayActionEventRetentionBytes(ev))
+				batchDropped++
+				continue
+			}
+			kept = append(kept, payload.Events[i])
+		}
+		if batchDropped == 0 {
+			break
+		}
+		payload.Events = kept
+		if payload.Session != nil {
+			payload.Session.DroppedEventCount += batchDropped
+		}
+		dropped += batchDropped
+		encoded, err = json.Marshal(payload)
+		if err != nil {
+			return nil, dropped, err
+		}
+	}
+	return encoded, dropped, nil
+}
+
+// trimConcurrencyLogsPass drops oldest matching log entries in batches until the
+// payload fits within maxBytes or no matching logs remain.
+func trimConcurrencyLogsPass(
+	payload *scriptDebugSavedConcurrencyEvidencePayload,
+	encoded []byte,
+	maxBytes int,
+	match func(ScriptDebugLogEntry) bool,
+) ([]byte, int, error) {
+	if len(encoded) <= maxBytes || payload == nil || len(payload.Logs) == 0 {
+		return encoded, 0, nil
+	}
+	var err error
+	dropped := 0
+	for len(encoded) > maxBytes && len(payload.Logs) > 0 {
+		excess := len(encoded) - maxBytes
+		freed := 0
+		kept := make([]ScriptDebugLogEntry, 0, len(payload.Logs))
+		batchDropped := 0
+		for i, entry := range payload.Logs {
+			if match(entry) && freed < excess {
+				est := max(160, len(entry.Message)+len(entry.Raw)+128)
+				freed += est
+				batchDropped++
+				continue
+			}
+			kept = append(kept, payload.Logs[i])
+		}
+		if batchDropped == 0 {
+			break
+		}
+		payload.Logs = kept
+		dropped += batchDropped
+		encoded, err = json.Marshal(payload)
+		if err != nil {
+			return nil, dropped, err
+		}
+	}
+	return encoded, dropped, nil
+}
+
+func isConcurrencyInfoOrDebugLog(entry ScriptDebugLogEntry) bool {
+	lvl := strings.ToLower(strings.TrimSpace(entry.Level))
+	return lvl == "" || lvl == "trace" || lvl == "debug" || lvl == "info"
+}
+
+func buildAndTrimConcurrencyEvidenceForSave(
+	session *ScriptDebugSession,
+	redaction *engine.RedactionConfig,
+	maxEvidenceBytes int,
+) (scriptDebugSavedConcurrencyEvidencePayload, []byte, *ScriptDebugConcurrencySummary, ScriptDebugConcurrencyTrimmedCounts, error) {
+	var counts ScriptDebugConcurrencyTrimmedCounts
+	if session == nil || session.Concurrency == nil || session.Concurrency.Summary == nil {
+		return scriptDebugSavedConcurrencyEvidencePayload{}, nil, nil, counts, errScriptDebugEvidenceUnavailable
+	}
+	clonedConc := cloneScriptDebugSessionConcurrency(session.Concurrency, false)
+	summary := clonedConc.Summary
+	scrubConcurrencySummaryForSave(summary, redaction)
+
+	sampleFailureIDs := make(map[string]struct{})
+	for _, eg := range summary.ErrorGroups {
+		for _, id := range eg.SampleEventIDs {
+			if id != "" {
+				sampleFailureIDs[id] = struct{}{}
+			}
+		}
+	}
+
+	var events []engine.ReplayActionEvent
+	if len(session.Events) > 0 {
+		events = make([]engine.ReplayActionEvent, len(session.Events))
+		for i, ev := range session.Events {
+			events[i] = engine.ScrubReplayActionEvent(ev, redaction)
+		}
+	}
+	var logs []ScriptDebugLogEntry
+	if len(session.Logs) > 0 {
+		logs = make([]ScriptDebugLogEntry, len(session.Logs))
+		for i, entry := range session.Logs {
+			logs[i] = scrubConcurrencySavedLog(entry, redaction)
+		}
+	}
+
+	payload := scriptDebugSavedConcurrencyEvidencePayload{
+		Session: buildCompactConcurrencySessionMeta(session, redaction),
+		Events:  events,
+		Logs:    logs,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return payload, nil, summary, counts, err
+	}
+
+	// WP5 multi-VUser trim order:
+	// 1. Sampled-VUser success events (oldest first)
+	if len(encoded) > maxEvidenceBytes {
+		var dropped int
+		encoded, dropped, err = trimConcurrencyEventsPass(&payload, encoded, maxEvidenceBytes, func(ev engine.ReplayActionEvent) bool {
+			return ev.Success
+		})
+		counts.DroppedSampledSuccessEvents += dropped
+		if err != nil {
+			return payload, nil, summary, counts, err
+		}
+	}
+	// 2. Info / debug / trace logs (oldest first)
+	if len(encoded) > maxEvidenceBytes {
+		var dropped int
+		encoded, dropped, err = trimConcurrencyLogsPass(&payload, encoded, maxEvidenceBytes, isConcurrencyInfoOrDebugLog)
+		counts.DroppedInfoDebugLogs += dropped
+		if err != nil {
+			return payload, nil, summary, counts, err
+		}
+	}
+	// 3. Failure events not referenced as error group samples (oldest first)
+	if len(encoded) > maxEvidenceBytes {
+		var dropped int
+		encoded, dropped, err = trimConcurrencyEventsPass(&payload, encoded, maxEvidenceBytes, func(ev engine.ReplayActionEvent) bool {
+			if ev.Success {
+				return false
+			}
+			_, isSample := sampleFailureIDs[ev.EventID]
+			return !isSample
+		})
+		counts.DroppedNonSampleFailureEvents += dropped
+		if err != nil {
+			return payload, nil, summary, counts, err
+		}
+	}
+	// 4. Last resort: remaining warn/error logs and sample failure events (oldest first)
+	if len(encoded) > maxEvidenceBytes {
+		var dropped int
+		encoded, dropped, err = trimConcurrencyLogsPass(&payload, encoded, maxEvidenceBytes, func(ScriptDebugLogEntry) bool { return true })
+		counts.DroppedErrorWarnLogs += dropped
+		if err != nil {
+			return payload, nil, summary, counts, err
+		}
+	}
+	if len(encoded) > maxEvidenceBytes {
+		var dropped int
+		encoded, dropped, err = trimConcurrencyEventsPass(&payload, encoded, maxEvidenceBytes, func(ev engine.ReplayActionEvent) bool {
+			return !ev.Success
+		})
+		counts.DroppedSampleFailureEvents += dropped
+		if err != nil {
+			return payload, nil, summary, counts, err
+		}
+	}
+	if len(encoded) > maxEvidenceBytes && payload.Session != nil && payload.Session.FinalReport != nil {
+		payload.Session.FinalReport = nil
+		encoded, err = json.Marshal(payload)
+		if err != nil {
+			return payload, nil, summary, counts, err
+		}
+	}
+	if len(encoded) > maxEvidenceBytes {
+		return payload, nil, summary, counts, fmt.Errorf("saved debug evidence exceeds %d byte cap: %w", maxEvidenceBytes, errSavedDebugRunEvidenceTooLarge)
+	}
+
+	remainingFailures := 0
+	if counts.DroppedSampleFailureEvents > 0 {
+		retainedIDs := make(map[string]struct{}, len(payload.Events))
+		for _, ev := range payload.Events {
+			if ev.EventID != "" {
+				retainedIDs[ev.EventID] = struct{}{}
+			}
+			if !ev.Success {
+				remainingFailures++
+			}
+		}
+		for i := range summary.ErrorGroups {
+			if len(summary.ErrorGroups[i].SampleEventIDs) == 0 {
+				continue
+			}
+			keptIDs := summary.ErrorGroups[i].SampleEventIDs[:0]
+			for _, id := range summary.ErrorGroups[i].SampleEventIDs {
+				if _, ok := retainedIDs[id]; ok {
+					keptIDs = append(keptIDs, id)
+				}
+			}
+			if len(keptIDs) == 0 {
+				summary.ErrorGroups[i].SampleEventIDs = nil
+			} else {
+				summary.ErrorGroups[i].SampleEventIDs = keptIDs
+			}
+		}
+	} else {
+		for _, ev := range payload.Events {
+			if !ev.Success {
+				remainingFailures++
+			}
+		}
+	}
+	summary.Evidence.EventsRetained = len(payload.Events)
+	summary.Evidence.FailureEventsRetained = remainingFailures
+	summary.Evidence.LogsRetained = len(payload.Logs)
+	summary.Evidence.EventsDropped += counts.DroppedSampledSuccessEvents + counts.DroppedNonSampleFailureEvents + counts.DroppedSampleFailureEvents
+	summary.Evidence.FailureEventsDropped += counts.DroppedNonSampleFailureEvents + counts.DroppedSampleFailureEvents
+	summary.Evidence.LogsDropped += counts.DroppedInfoDebugLogs + counts.DroppedErrorWarnLogs
+
+	return payload, encoded, summary, counts, nil
+}
+
+// ComputeConcurrencySavedRunHeader derives the viewer-safe header for a saved multi-VUser debug run.
+func ComputeConcurrencySavedRunHeader(session *ScriptDebugSession, summary *ScriptDebugConcurrencySummary, trimmedCounts ScriptDebugConcurrencyTrimmedCounts) ScriptDebugConcurrencySavedHeader {
+	var (
+		outcome          = sessionOutcomeLabel(session)
+		protocolName     string
+		vusers           = 1
+		stopMode         = "duration"
+		durationSeconds  int
+		targetIterations int
+		iterations       int64
+		errorRate        float64
+		elapsedMS        int64
+		startedAt        time.Time
+		completedAt      time.Time
+	)
+	if session != nil {
+		protocolName = session.Protocol
+		if session.StartedAt != nil {
+			startedAt = *session.StartedAt
+		}
+		if session.CompletedAt != nil {
+			completedAt = *session.CompletedAt
+		}
+	}
+	if summary != nil {
+		if strings.TrimSpace(summary.Outcome) != "" {
+			outcome = strings.TrimSpace(summary.Outcome)
+		}
+		if summary.Config.VUsers > 0 {
+			vusers = summary.Config.VUsers
+		}
+		if strings.TrimSpace(summary.Config.Stop.Mode) != "" {
+			stopMode = strings.TrimSpace(summary.Config.Stop.Mode)
+		}
+		durationSeconds = summary.Config.Stop.DurationSeconds
+		targetIterations = summary.Config.Stop.IterationsPerVUser
+		iterations = summary.Iterations.Completed
+		errorRate = summary.Totals.ErrorRate
+		if summary.StartedAt != nil && !summary.StartedAt.IsZero() {
+			startedAt = *summary.StartedAt
+		}
+		if summary.CompletedAt != nil && !summary.CompletedAt.IsZero() {
+			completedAt = *summary.CompletedAt
+		}
+		if summary.ElapsedMs > 0 {
+			elapsedMS = int64(summary.ElapsedMs)
+		}
+	}
+	startedAt = startedAt.UTC()
+	completedAt = completedAt.UTC()
+	if elapsedMS <= 0 && !startedAt.IsZero() && !completedAt.IsZero() {
+		if delta := completedAt.Sub(startedAt).Milliseconds(); delta > 0 {
+			elapsedMS = delta
+		}
+	}
+	header := ScriptDebugConcurrencySavedHeader{
+		Outcome:          outcome,
+		Protocol:         protocolName,
+		VUsers:           vusers,
+		StopMode:         stopMode,
+		DurationSeconds:  durationSeconds,
+		TargetIterations: targetIterations,
+		Iterations:       iterations,
+		ErrorRate:        errorRate,
+		ElapsedMS:        elapsedMS,
+		StartedAt:        startedAt,
+		CompletedAt:      completedAt,
+		EvidenceTrimmed:  trimmedCounts.any(),
+	}
+	if header.EvidenceTrimmed {
+		cp := trimmedCounts
+		header.TrimmedCounts = &cp
+	}
+	return header
 }
 
 func writeSnapshotSaveError(w http.ResponseWriter, err error) {
@@ -904,8 +1349,7 @@ func writeSnapshotSaveError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errScriptDebugReplayNotSavable),
 		errors.Is(err, errScriptDebugSessionNotTerminalOrFenced),
 		errors.Is(err, errScriptDebugDraftNotSavable),
-		errors.Is(err, errScriptDebugEvidenceUnavailable),
-		errors.Is(err, errScriptDebugConcurrencySaveNotEnabled):
+		errors.Is(err, errScriptDebugEvidenceUnavailable):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		writeError(w, http.StatusConflict, err.Error())
@@ -966,34 +1410,135 @@ func (s *Server) handleSaveScriptDebugSession(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	headerObj := ComputeSingleUserSavedRunHeader(snap.Session, snap.Iterations, ScriptDebugTrimmedCounts{})
 	maxEvidenceBytes := resolveScriptDebugSavedRunMaxBytes()
-	evidenceJSON, trimmedCounts, err := trimSingleUserEvidenceToCap(snap.Session, maxEvidenceBytes)
-	if err != nil {
-		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
-		return
-	}
-	if trimmedCounts.any() {
-		headerObj.EvidenceTrimmed = true
-		countsCopy := trimmedCounts
-		headerObj.TrimmedCounts = &countsCopy
+	mode := normalizeReplaySessionMode(snap.Session.Mode)
+	contentRevision := strings.TrimSpace(snap.ContentRevision)
+
+	var (
+		storageMode     = storage.ScriptDebugRunModeSingle
+		outcome         string
+		protocolName    string
+		vusers          = 1
+		stopMode        = "natural"
+		iterations      = 1
+		durationMS      int64
+		startedAt       time.Time
+		completedAt     time.Time
+		scriptHash      string
+		evidenceTrimmed bool
+		headerJSON      []byte
+		configObj       map[string]any
+		summaryJSON     json.RawMessage
+		evidenceJSON    []byte
+	)
+
+	if mode == storage.ScriptDebugRunModeConcurrency {
+		concPayload, trimmedEvidenceJSON, concSummary, concTrimmedCounts, trimErr := buildAndTrimConcurrencyEvidenceForSave(snap.Session, snap.Redaction, maxEvidenceBytes)
+		if trimErr != nil {
+			switch {
+			case errors.Is(trimErr, errSavedDebugRunEvidenceTooLarge):
+				writeError(w, http.StatusRequestEntityTooLarge, trimErr.Error())
+			case errors.Is(trimErr, errScriptDebugEvidenceUnavailable):
+				writeError(w, http.StatusConflict, trimErr.Error())
+			default:
+				writeError(w, http.StatusInternalServerError, "failed to encode saved concurrency evidence")
+			}
+			return
+		}
+		summaryBytes, marshalErr := json.Marshal(concSummary)
+		if marshalErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encode saved concurrency summary")
+			return
+		}
+		if len(summaryBytes) > storage.MaxSavedDebugRunSummaryBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("saved debug summary exceeds %d byte cap", storage.MaxSavedDebugRunSummaryBytes))
+			return
+		}
+		concHeader := ComputeConcurrencySavedRunHeader(snap.Session, concSummary, concTrimmedCounts)
+		headerJSON, err = json.Marshal(concHeader)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encode saved run header")
+			return
+		}
+		if contentRevision == "" {
+			contentRevision = strings.TrimSpace(concSummary.ContentRevision)
+		}
+		storageMode = storage.ScriptDebugRunModeConcurrency
+		outcome = concHeader.Outcome
+		protocolName = concHeader.Protocol
+		vusers = concHeader.VUsers
+		stopMode = concHeader.StopMode
+		iterations = int(concHeader.Iterations)
+		durationMS = concHeader.ElapsedMS
+		startedAt = concHeader.StartedAt
+		completedAt = concHeader.CompletedAt
+		scriptHash = strings.TrimSpace(concSummary.ContentHash)
+		if scriptHash == "" {
+			scriptHash = strings.TrimSpace(snap.Session.ContentHash)
+		}
+		evidenceTrimmed = concHeader.EvidenceTrimmed
+		summaryJSON = json.RawMessage(summaryBytes)
+		evidenceJSON = trimmedEvidenceJSON
+		groupName := snap.Session.Group
+		if concPayload.Session != nil && concPayload.Session.Group != "" {
+			groupName = concPayload.Session.Group
+		}
+		configObj = map[string]any{
+			"group":                   groupName,
+			"protocol":                concHeader.Protocol,
+			"iterations":              concHeader.Iterations,
+			"vusers":                  concHeader.VUsers,
+			"stop_mode":               concHeader.StopMode,
+			"concurrency":             concSummary.Config,
+			"log_level":               snap.Session.LogLevel,
+			"continue_on_error":       snap.Session.ContinueOnError,
+			"runtime_override_fields": snap.Session.RuntimeOverrideFields,
+			"script_content_revision": contentRevision,
+		}
+	} else {
+		headerObj := ComputeSingleUserSavedRunHeader(snap.Session, snap.Iterations, ScriptDebugTrimmedCounts{})
+		var trimmedCounts ScriptDebugTrimmedCounts
+		evidenceJSON, trimmedCounts, err = trimSingleUserEvidenceToCap(snap.Session, maxEvidenceBytes)
+		if err != nil {
+			if errors.Is(err, errSavedDebugRunEvidenceTooLarge) {
+				writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+			} else {
+				writeError(w, http.StatusInternalServerError, "failed to encode saved debug evidence")
+			}
+			return
+		}
+		if trimmedCounts.any() {
+			headerObj.EvidenceTrimmed = true
+			countsCopy := trimmedCounts
+			headerObj.TrimmedCounts = &countsCopy
+		}
+		headerJSON, err = json.Marshal(headerObj)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encode saved run header")
+			return
+		}
+		outcome = headerObj.Outcome
+		protocolName = headerObj.Protocol
+		iterations = headerObj.Iterations
+		durationMS = headerObj.ElapsedMS
+		startedAt = headerObj.StartedAt
+		completedAt = headerObj.CompletedAt
+		evidenceTrimmed = headerObj.EvidenceTrimmed
+		scriptHash = strings.TrimSpace(snap.Session.ContentHash)
+		if scriptHash == "" && snap.Session.FinalReport != nil {
+			scriptHash = strings.TrimSpace(snap.Session.FinalReport.ScriptHash)
+		}
+		configObj = map[string]any{
+			"group":                   snap.Session.Group,
+			"protocol":                headerObj.Protocol,
+			"iterations":              headerObj.Iterations,
+			"log_level":               snap.Session.LogLevel,
+			"continue_on_error":       snap.Session.ContinueOnError,
+			"runtime_override_fields": snap.Session.RuntimeOverrideFields,
+			"script_content_revision": contentRevision,
+		}
 	}
 
-	headerJSON, err := json.Marshal(headerObj)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to encode saved run header")
-		return
-	}
-
-	configObj := map[string]any{
-		"group":                   snap.Session.Group,
-		"protocol":                headerObj.Protocol,
-		"iterations":              headerObj.Iterations,
-		"log_level":               snap.Session.LogLevel,
-		"continue_on_error":       snap.Session.ContinueOnError,
-		"runtime_override_fields": snap.Session.RuntimeOverrideFields,
-		"script_content_revision": snap.ContentRevision,
-	}
 	configJSON, err := json.Marshal(configObj)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode saved run config")
@@ -1012,10 +1557,6 @@ func (s *Server) handleSaveScriptDebugSession(w http.ResponseWriter, r *http.Req
 	}
 
 	_, actorSubject, _ := s.resolveAuditActor(r)
-	scriptHash := ""
-	if snap.Session.FinalReport != nil {
-		scriptHash = strings.TrimSpace(snap.Session.FinalReport.ScriptHash)
-	}
 	record := storage.ScriptDebugRun{
 		ScriptDebugRunMeta: storage.ScriptDebugRunMeta{
 			ScriptDebugRunHeader: storage.ScriptDebugRunHeader{
@@ -1025,24 +1566,25 @@ func (s *Server) handleSaveScriptDebugSession(w http.ResponseWriter, r *http.Req
 				SourceSessionID:       snap.Session.ID,
 				Name:                  name,
 				Note:                  req.Note,
-				Mode:                  storage.ScriptDebugRunModeSingle,
-				Outcome:               headerObj.Outcome,
-				Protocol:              headerObj.Protocol,
-				ScriptContentRevision: snap.ContentRevision,
+				Mode:                  storageMode,
+				Outcome:               outcome,
+				Protocol:              protocolName,
+				ScriptContentRevision: contentRevision,
 				ScriptContentHash:     scriptHash,
-				VUsers:                1,
-				StopMode:              "natural",
-				Iterations:            headerObj.Iterations,
-				DurationMS:            headerObj.ElapsedMS,
-				StartedAt:             headerObj.StartedAt,
-				CompletedAt:           headerObj.CompletedAt,
+				VUsers:                vusers,
+				StopMode:              stopMode,
+				Iterations:            iterations,
+				DurationMS:            durationMS,
+				StartedAt:             startedAt,
+				CompletedAt:           completedAt,
 				Header:                json.RawMessage(headerJSON),
 				EvidenceBytes:         int64(len(evidenceJSON)),
 				CreatedBy:             actorSubject,
 				CreatedAt:             now,
 				ExpiresAt:             now.Add(storage.DefaultSavedDebugRunTTL),
 			},
-			Config: json.RawMessage(configJSON),
+			Config:  json.RawMessage(configJSON),
+			Summary: summaryJSON,
 		},
 		Evidence:      json.RawMessage(evidenceJSON),
 		ClientContext: clientCtxJSON,
@@ -1068,7 +1610,7 @@ func (s *Server) handleSaveScriptDebugSession(w http.ResponseWriter, r *http.Req
 		"source_session_id": saved.SourceSessionID,
 		"mode":              saved.Mode,
 		"evidence_bytes":    saved.EvidenceBytes,
-		"trimmed":           headerObj.EvidenceTrimmed,
+		"trimmed":           evidenceTrimmed,
 		"created":           created,
 	})
 	resp := ScriptDebugSavedRunSaveResponse{
@@ -1169,6 +1711,7 @@ func (s *Server) handleGetScriptDebugRunEvidence(w http.ResponseWriter, r *http.
 			"surface":   "evidence",
 		})
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, ScriptDebugSavedRunEvidenceResponse{
 		RunID:         run.ID,
 		ScriptID:      run.ScriptID,
@@ -1207,15 +1750,15 @@ func (s *Server) handleExportScriptDebugRun(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusConflict, errScriptDebugCSVConcurrencyOnly.Error())
 			return
 		}
-		s.recordAuditEvent(r, "script_debug.run.evidence_read", "success", "script_debug_run", run.ID, run.ProjectID, map[string]any{
-			"script_id": run.ScriptID,
-			"mode":      run.Mode,
-			"surface":   "export",
-		})
 		var decoded struct {
 			Session json.RawMessage `json:"session"`
 		}
-		_ = json.Unmarshal(run.Evidence, &decoded)
+		if len(run.Evidence) > 0 {
+			if unmarshalErr := json.Unmarshal(run.Evidence, &decoded); unmarshalErr != nil {
+				writeError(w, http.StatusInternalServerError, "failed to decode saved debug evidence")
+				return
+			}
+		}
 		payload, marshalErr := json.MarshalIndent(map[string]any{
 			"schema_version": "apexload.script_debug_saved_export.v1",
 			"saved_run":      run.ScriptDebugRunMeta,
@@ -1226,13 +1769,84 @@ func (s *Server) handleExportScriptDebugRun(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusInternalServerError, "failed to encode saved debug export")
 			return
 		}
+		s.recordAuditEvent(r, "script_debug.run.evidence_read", "success", "script_debug_run", run.ID, run.ProjectID, map[string]any{
+			"script_id": run.ScriptID,
+			"mode":      run.Mode,
+			"surface":   "export",
+			"format":    format,
+		})
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"script-debug-run-%s.json\"", sanitizeHeaderFilename(run.ID)))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(payload)
 		return
 	}
-	writeError(w, http.StatusConflict, errScriptDebugConcurrencySaveNotEnabled.Error())
+
+	var summary ScriptDebugConcurrencySummary
+	if len(run.Summary) > 0 {
+		if unmarshalErr := json.Unmarshal(run.Summary, &summary); unmarshalErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to decode saved concurrency summary")
+			return
+		}
+	}
+	if format == "csv" {
+		exportSess := &ScriptDebugSession{
+			ID:     run.SourceSessionID,
+			Status: run.Outcome,
+			Concurrency: &ScriptDebugSessionConcurrency{
+				Config:  summary.Config,
+				Summary: &summary,
+			},
+		}
+		csvBytes := buildConcurrencySessionExportCSV(exportSess)
+		s.recordAuditEvent(r, "script_debug.run.evidence_read", "success", "script_debug_run", run.ID, run.ProjectID, map[string]any{
+			"script_id": run.ScriptID,
+			"mode":      run.Mode,
+			"surface":   "export",
+			"format":    format,
+		})
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"script-debug-run-%s.csv\"", sanitizeHeaderFilename(run.ID)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(csvBytes)
+		return
+	}
+
+	var decoded scriptDebugSavedConcurrencyEvidencePayload
+	if len(run.Evidence) > 0 {
+		if unmarshalErr := json.Unmarshal(run.Evidence, &decoded); unmarshalErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to decode saved concurrency evidence")
+			return
+		}
+	}
+	payload, marshalErr := json.MarshalIndent(map[string]any{
+		"schema_version": "apexload.script_debug_saved_export.v1",
+		"schema":         defaultScriptDebugConcurrencyExportRunSchema,
+		"saved_run":      run.ScriptDebugRunMeta,
+		"client_context": run.ClientContext,
+		"session":        decoded.Session,
+		"config":         summary.Config,
+		"summary":        summary,
+		"events":         decoded.Events,
+		"logs":           decoded.Logs,
+	}, "", "  ")
+	if marshalErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encode saved concurrency export")
+		return
+	}
+	s.recordAuditEvent(r, "script_debug.run.evidence_read", "success", "script_debug_run", run.ID, run.ProjectID, map[string]any{
+		"script_id": run.ScriptID,
+		"mode":      run.Mode,
+		"surface":   "export",
+		"format":    format,
+	})
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"script-debug-run-%s.json\"", sanitizeHeaderFilename(run.ID)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 func (s *Server) handleDeleteScriptDebugRun(w http.ResponseWriter, r *http.Request) {

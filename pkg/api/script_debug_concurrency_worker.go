@@ -274,6 +274,7 @@ func (m *ScriptDebugManager) StartConcurrencyChecked(
 		Mode:                         "concurrency",
 		ScriptID:                     scriptID,
 		ProjectID:                    normalizeProjectID(preparedScript.ProjectID),
+		ContentHash:                  contentHash,
 		Status:                       ScriptDebugRunning,
 		Group:                        groupName,
 		Protocol:                     preparedScript.Protocol,
@@ -395,7 +396,7 @@ func (m *ScriptDebugManager) StartConcurrencyChecked(
 	}
 
 	if compiledRedaction := mge.GroupRedactionConfig(0); compiledRedaction != nil {
-		sink.scrubFn = compiledRedaction.ScrubText
+		sink.setRedactionConfig(compiledRedaction)
 	}
 	execStart := m.retention.clock()
 
@@ -806,10 +807,7 @@ func (m *ScriptDebugManager) finalizeConcurrencyWorker(
 		serverReason := strings.TrimSpace(session.concurrencyStopReason)
 		cleanErr := ""
 		if runErr != nil && !errors.Is(runErr, context.Canceled) {
-			cleanErr = runErr.Error()
-			if sink.scrubFn != nil {
-				cleanErr = sink.scrubFn(cleanErr)
-			}
+			cleanErr = sink.scrubText(runErr.Error())
 		}
 
 		report := &engine.ReplayReport{

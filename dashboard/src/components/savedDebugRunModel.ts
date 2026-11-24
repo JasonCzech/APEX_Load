@@ -1,6 +1,12 @@
 import type { DashboardAuthStatus } from '../types/auth'
 import type {
+  BrowserReplayEvent,
   BrowserReplayReport,
+  ScriptDebugConcurrencyOptions,
+  ScriptDebugConcurrencySavedHeader,
+  ScriptDebugConcurrencySummary,
+  ScriptDebugConcurrencyTrimmedCounts,
+  ScriptDebugLogEntry,
   ScriptDebugLogLevel,
   ScriptDebugSavedRunClientContext,
   ScriptDebugSavedRunEvidenceResponse,
@@ -19,6 +25,9 @@ import { DEFAULT_REPLAY_OPTIONS, type ReplayOptionsState } from './scriptEditorS
 
 export const SINGLE_USER_SAVE_DISCLOSURE =
   'Saves what this run showed, including runtime values. Secret-store values stay hidden. Project editors can open it for 90 days.'
+
+export const CONCURRENCY_SAVE_DISCLOSURE =
+  'Saves the summary, sampled VUser events, failures, and logs, re-scrubbed for secrets. Raw HAR and unsampled logs stay in session export only. Project editors can open it for 90 days.'
 
 export const DRAFT_SAVE_DISABLED_REASON = 'Save the script to keep runs; export is available'
 
@@ -229,30 +238,66 @@ export function extractSingleUserHeader(
   return candidate as ScriptDebugSingleUserHeader
 }
 
-export function formatTrimmedEvidenceCounts(counts?: ScriptDebugTrimmedCounts | null): string {
-  if (!counts) return ''
+function formatCountParts(entries: Array<[number | undefined, string, string]>): string {
   const parts: string[] = []
-  const plural = (n: number | undefined, singular: string, pluralWord: string) => {
-    if (typeof n === 'number' && n > 0) parts.push(`${n} ${n === 1 ? singular : pluralWord}`)
+  for (const [count, singular, pluralWord] of entries) {
+    if (typeof count === 'number' && count > 0) {
+      parts.push(`${count} ${count === 1 ? singular : pluralWord}`)
+    }
   }
-  plural(counts.screenshots, 'screenshot', 'screenshots')
-  plural(counts.html, 'HTML snapshot', 'HTML snapshots')
-  plural(counts.network_bodies, 'network body', 'network bodies')
-  plural(counts.snapshots, 'snapshot', 'snapshots')
-  plural(counts.raw_output_lines, 'raw output line', 'raw output lines')
-  plural(counts.debug_logs, 'debug log', 'debug logs')
-  plural(counts.compacted_events, 'compacted event', 'compacted events')
-  plural(counts.dropped_passing_events, 'dropped passing event', 'dropped passing events')
-  plural(counts.dropped_failed_events, 'dropped failed event', 'dropped failed events')
-  plural(counts.dropped_logs, 'dropped log', 'dropped logs')
   return parts.join(', ')
 }
 
-export function formatTrimmedEvidenceNotice(counts?: ScriptDebugTrimmedCounts | null): string {
-  const details = formatTrimmedEvidenceCounts(counts)
+function formatTrimmedNoticeFromDetails(details: string): string {
   return details
     ? `Some evidence was trimmed when this run was saved (${details}).`
     : 'Some evidence was trimmed when this run was saved.'
+}
+
+export function formatTrimmedEvidenceCounts(counts?: ScriptDebugTrimmedCounts | null): string {
+  return counts
+    ? formatCountParts([
+        [counts.screenshots, 'screenshot', 'screenshots'],
+        [counts.html, 'HTML snapshot', 'HTML snapshots'],
+        [counts.network_bodies, 'network body', 'network bodies'],
+        [counts.snapshots, 'snapshot', 'snapshots'],
+        [counts.raw_output_lines, 'raw output line', 'raw output lines'],
+        [counts.debug_logs, 'debug log', 'debug logs'],
+        [counts.compacted_events, 'compacted event', 'compacted events'],
+        [counts.dropped_passing_events, 'dropped passing event', 'dropped passing events'],
+        [counts.dropped_failed_events, 'dropped failed event', 'dropped failed events'],
+        [counts.dropped_logs, 'dropped log', 'dropped logs'],
+      ])
+    : ''
+}
+
+export function formatTrimmedEvidenceNotice(counts?: ScriptDebugTrimmedCounts | null): string {
+  return formatTrimmedNoticeFromDetails(formatTrimmedEvidenceCounts(counts))
+}
+
+export function extractConcurrencyHeader(header: unknown): ScriptDebugConcurrencySavedHeader | null {
+  if (!header || typeof header !== 'object') return null
+  const candidate = header as Partial<ScriptDebugConcurrencySavedHeader>
+  if (typeof candidate.vusers !== 'number' || typeof candidate.iterations !== 'number' || typeof candidate.error_rate !== 'number') {
+    return null
+  }
+  return candidate as ScriptDebugConcurrencySavedHeader
+}
+
+export function formatConcurrencyTrimmedEvidenceCounts(counts?: ScriptDebugConcurrencyTrimmedCounts | null): string {
+  return counts
+    ? formatCountParts([
+        [counts.dropped_sampled_success_events, 'sampled passing event', 'sampled passing events'],
+        [counts.dropped_info_debug_logs, 'info/debug log', 'info/debug logs'],
+        [counts.dropped_non_sample_failure_events, 'non-sample failure event', 'non-sample failure events'],
+        [counts.dropped_error_warn_logs, 'error/warn log', 'error/warn logs'],
+        [counts.dropped_sample_failure_events, 'sample failure event', 'sample failure events'],
+      ])
+    : ''
+}
+
+export function formatConcurrencyTrimmedEvidenceNotice(counts?: ScriptDebugConcurrencyTrimmedCounts | null): string {
+  return formatTrimmedNoticeFromDetails(formatConcurrencyTrimmedEvidenceCounts(counts))
 }
 
 export function formatSavedRunKindLabel(run: Pick<ScriptDebugSavedRunHeader, 'mode' | 'vusers'>): string {
@@ -272,6 +317,7 @@ export function formatSavedRunOutcomeLabel(outcome: string): 'Passed' | 'Failed'
 }
 
 export interface ReconstructedSingleUserSavedRun {
+  mode: 'script_debug'
   detail: ScriptDebugSavedRunMeta
   singleHeader: ScriptDebugSingleUserHeader | null
   session: ScriptDebugSession
@@ -280,6 +326,21 @@ export interface ReconstructedSingleUserSavedRun {
   record: DebugRunRecord
 }
 
+export interface ReconstructedConcurrencySavedRun {
+  mode: 'concurrency'
+  detail: ScriptDebugSavedRunMeta
+  concurrencyHeader: ScriptDebugConcurrencySavedHeader | null
+  session: ScriptDebugSession
+  report: BrowserReplayReport
+  summary: ScriptDebugConcurrencySummary
+  snapshot: DebugCompletionSnapshot
+  record: DebugRunRecord
+}
+
+export type ReconstructedSavedDebugRun =
+  | ReconstructedSingleUserSavedRun
+  | ReconstructedConcurrencySavedRun
+
 function normalizeLogLevel(level?: string): ScriptDebugLogLevel {
   if (level === 'trace' || level === 'debug' || level === 'info' || level === 'warn' || level === 'error') {
     return level
@@ -287,28 +348,35 @@ function normalizeLogLevel(level?: string): ScriptDebugLogLevel {
   return DEFAULT_REPLAY_OPTIONS.logLevel
 }
 
-export function reconstructSingleUserSavedRun(
-  detail: ScriptDebugSavedRunMeta,
-  evidenceResp: ScriptDebugSavedRunEvidenceResponse,
-): ReconstructedSingleUserSavedRun {
+function buildSavedRunShell(args: {
+  detail: ScriptDebugSavedRunMeta
+  evidenceResp: ScriptDebugSavedRunEvidenceResponse
+  defaultMode: string
+  sessionEvents: BrowserReplayEvent[]
+  reportEvents: BrowserReplayEvent[]
+  logs: ScriptDebugLogEntry[]
+  startedAt: string
+  completedAt: string
+  scriptNameOverride?: string
+  concurrency?: ScriptDebugSession['concurrency']
+  concurrencyConfig?: ScriptDebugConcurrencyOptions
+  concurrencySummary?: ScriptDebugConcurrencySummary
+  defaultIgnoreThinkTime?: boolean
+}) {
+  const { detail, evidenceResp, defaultMode, sessionEvents, reportEvents, logs, startedAt, completedAt } = args
   const rawSession = (evidenceResp.evidence?.session || {}) as Partial<ScriptDebugSession>
   const clientCtx = evidenceResp.client_context || undefined
   const rawReport = (rawSession.report || null) as Partial<BrowserReplayReport> | null
-  const sessionEvents = Array.isArray(rawSession.events)
-    ? rawSession.events
-    : (Array.isArray(rawReport?.events) ? rawReport.events : [])
-  const reportEvents = Array.isArray(rawReport?.events) ? rawReport.events : sessionEvents
-  const group = rawReport?.group || rawSession.group || (typeof detail.config?.group === 'string' ? detail.config.group : '') || 'default'
+  const configMap = (detail.config || {}) as Record<string, unknown>
+  const group = rawReport?.group || rawSession.group || (typeof configMap.group === 'string' ? configMap.group : '') || 'default'
   const protocol = rawReport?.protocol || rawSession.protocol || detail.protocol || 'http'
-  const startedAt = rawReport?.started_at || rawSession.started_at || detail.started_at
-  const completedAt = rawReport?.completed_at || rawSession.completed_at || detail.completed_at
   const status: ScriptDebugSession['status'] =
     rawSession.status ||
     (detail.outcome === 'stopped' ? 'stopped' : detail.outcome === 'failed' ? 'failed' : 'completed')
 
   const report: BrowserReplayReport = {
     ...(rawReport || {}),
-    replay_session_id: rawReport?.replay_session_id || rawSession.id || detail.source_session_id,
+    replay_session_id: rawReport?.replay_session_id || rawSession.id || detail.source_session_id || detail.id,
     group,
     protocol,
     started_at: startedAt,
@@ -321,34 +389,36 @@ export function reconstructSingleUserSavedRun(
   const session: ScriptDebugSession = {
     ...rawSession,
     id: rawSession.id || detail.source_session_id || detail.id,
-    mode: rawSession.mode || detail.mode || 'script_debug',
+    mode: rawSession.mode || detail.mode || defaultMode,
     script_id: rawSession.script_id || detail.script_id,
     project_id: rawSession.project_id || detail.project_id,
     status,
     group,
     protocol,
-    log_level: normalizeLogLevel(rawSession.log_level || (typeof detail.config?.log_level === 'string' ? detail.config.log_level : undefined)),
+    log_level: normalizeLogLevel(rawSession.log_level || (typeof configMap.log_level === 'string' ? configMap.log_level : undefined)),
     started_at: startedAt,
     completed_at: completedAt,
     current_event_index: typeof rawSession.current_event_index === 'number' ? rawSession.current_event_index : reportEvents.length,
     events: sessionEvents,
-    logs: Array.isArray(rawSession.logs) ? rawSession.logs : [],
+    logs,
     raw_output: Array.isArray(rawSession.raw_output) ? rawSession.raw_output : [],
+    ...(args.concurrency ? { concurrency: args.concurrency } : {}),
     report,
   }
 
   const transactions = clientCtx
     ? (Array.isArray(clientCtx.transactions) ? clientCtx.transactions.map(restoreTransactionDefinition) : [])
     : undefined
-  const scriptName = clientCtx?.script_name || detail.name
-  const iterations = clientCtx?.iterations || detail.iterations || 1
+  const scriptName = args.scriptNameOverride || clientCtx?.script_name || detail.name
   const capture = clientCtx?.capture
   const afterFailure = clientCtx?.after_failure
   const options: ReplayOptionsState = {
     ...DEFAULT_REPLAY_OPTIONS,
     groupName: group,
     logLevel: session.log_level,
-    ignoreThinkTime: typeof clientCtx?.ignore_think_time === 'boolean' ? clientCtx.ignore_think_time : true,
+    ignoreThinkTime: typeof clientCtx?.ignore_think_time === 'boolean'
+      ? clientCtx.ignore_think_time
+      : (args.defaultIgnoreThinkTime ?? true),
     capture: capture === 'diagnostic' || capture === 'errors' || capture === 'script' ? capture : DEFAULT_REPLAY_OPTIONS.capture,
     networkTrace: typeof clientCtx?.network_trace === 'boolean' ? clientCtx.network_trace : true,
     afterFailure: afterFailure === 'test-run' || afterFailure === 'continue' || afterFailure === 'stop' ? afterFailure : DEFAULT_REPLAY_OPTIONS.afterFailure,
@@ -356,8 +426,6 @@ export function reconstructSingleUserSavedRun(
     runtimeOverrides: undefined,
     runId: '',
   }
-
-  const singleHeader = extractSingleUserHeader(evidenceResp.header ?? detail.header)
 
   const snapshot: DebugCompletionSnapshot = {
     key: `saved:${detail.id}`,
@@ -377,19 +445,98 @@ export function reconstructSingleUserSavedRun(
     target: clientCtx?.target || '',
     draft: false,
     ...(typeof clientCtx?.data_source_count === 'number' ? { dataSourceCount: clientCtx.data_source_count } : {}),
-    failurePolicy: clientCtx?.failure_policy || (detail.config?.continue_on_error ? 'Continue' : 'Stop'),
+    failurePolicy: clientCtx?.failure_policy || (configMap.continue_on_error ? 'Continue on error' : 'Stop on error'),
     ...(Array.isArray(clientCtx?.inputs) ? { inputs: clientCtx.inputs.map(item => ({ ...item })) } : {}),
-    iterations,
+    iterations: clientCtx?.iterations || detail.iterations || 1,
     ...(transactions ? { transactions } : {}),
+    ...(args.concurrencyConfig ? { concurrency: args.concurrencyConfig } : {}),
+    ...(args.concurrencySummary ? { concurrencySummary: args.concurrencySummary } : {}),
     ...(detail.script_content_hash ? { contentHash: detail.script_content_hash } : {}),
   }
 
-  return {
+  return { session, report, snapshot, record }
+}
+
+export function reconstructSingleUserSavedRun(
+  detail: ScriptDebugSavedRunMeta,
+  evidenceResp: ScriptDebugSavedRunEvidenceResponse,
+): ReconstructedSingleUserSavedRun {
+  const rawSession = (evidenceResp.evidence?.session || {}) as Partial<ScriptDebugSession>
+  const rawReport = (rawSession.report || null) as Partial<BrowserReplayReport> | null
+  const sessionEvents = Array.isArray(rawSession.events)
+    ? rawSession.events
+    : (Array.isArray(rawReport?.events) ? rawReport.events : [])
+  const reportEvents = Array.isArray(rawReport?.events) ? rawReport.events : sessionEvents
+  const shell = buildSavedRunShell({
     detail,
-    singleHeader,
-    session,
-    report,
-    snapshot,
-    record,
+    evidenceResp,
+    defaultMode: 'script_debug',
+    sessionEvents,
+    reportEvents,
+    logs: Array.isArray(rawSession.logs) ? rawSession.logs : [],
+    startedAt: rawReport?.started_at || rawSession.started_at || detail.started_at,
+    completedAt: rawReport?.completed_at || rawSession.completed_at || detail.completed_at,
+  })
+  return {
+    mode: 'script_debug',
+    detail,
+    singleHeader: extractSingleUserHeader(evidenceResp.header ?? detail.header),
+    ...shell,
   }
+}
+
+export function reconstructConcurrencySavedRun(
+  detail: ScriptDebugSavedRunMeta,
+  evidenceResp: ScriptDebugSavedRunEvidenceResponse,
+): ReconstructedConcurrencySavedRun {
+  const rawSession = (evidenceResp.evidence?.session || {}) as Partial<ScriptDebugSession>
+  const rawReport = (rawSession.report || null) as Partial<BrowserReplayReport> | null
+  const configMap = (detail.config || {}) as Record<string, unknown>
+  const summary = detail.summary || rawSession.concurrency?.summary
+  if (!summary) {
+    throw new Error('Saved multi-VUser debug run is missing its summary.')
+  }
+  const concurrencyConfig = summary.config || rawSession.concurrency?.config || (configMap.concurrency as ScriptDebugConcurrencyOptions | undefined)
+  const sessionEvents = Array.isArray(evidenceResp.evidence?.events)
+    ? (evidenceResp.evidence.events as BrowserReplayEvent[])
+    : (Array.isArray(rawSession.events) ? rawSession.events : (Array.isArray(rawReport?.events) ? rawReport.events : []))
+  const logs = Array.isArray(evidenceResp.evidence?.logs)
+    ? (evidenceResp.evidence.logs as ScriptDebugLogEntry[])
+    : (Array.isArray(rawSession.logs) ? rawSession.logs : [])
+  const shell = buildSavedRunShell({
+    detail,
+    evidenceResp,
+    defaultMode: 'concurrency',
+    sessionEvents,
+    reportEvents: sessionEvents,
+    logs,
+    startedAt: summary.started_at || rawSession.started_at || detail.started_at,
+    completedAt: summary.completed_at || rawSession.completed_at || detail.completed_at,
+    scriptNameOverride: summary.script_name,
+    concurrency: {
+      ...(rawSession.concurrency || {}),
+      config: concurrencyConfig,
+      summary,
+    },
+    concurrencyConfig,
+    concurrencySummary: summary,
+    defaultIgnoreThinkTime: concurrencyConfig?.think_time === 'ignore',
+  })
+  return {
+    mode: 'concurrency',
+    detail,
+    concurrencyHeader: extractConcurrencyHeader(evidenceResp.header ?? detail.header),
+    summary,
+    ...shell,
+  }
+}
+
+export function reconstructSavedDebugRun(
+  detail: ScriptDebugSavedRunMeta,
+  evidenceResp: ScriptDebugSavedRunEvidenceResponse,
+): ReconstructedSavedDebugRun {
+  if (detail.mode === 'concurrency' || evidenceResp.mode === 'concurrency') {
+    return reconstructConcurrencySavedRun(detail, evidenceResp)
+  }
+  return reconstructSingleUserSavedRun(detail, evidenceResp)
 }

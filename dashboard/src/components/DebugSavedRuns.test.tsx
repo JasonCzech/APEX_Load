@@ -187,4 +187,64 @@ describe('DebugSavedRuns', () => {
 
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Permission denied')
   })
+
+  it('displays concurrency saved run headers and enforces viewer vs editor controls', async () => {
+    const conc = makeSavedHeader({
+      id: 'run-conc-1',
+      name: 'Race check',
+      mode: 'concurrency',
+      outcome: 'failed',
+      vusers: 10,
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        vusers: 10,
+        stop_mode: 'iterations',
+        iterations: 40,
+        error_rate: 0.125,
+        elapsed_ms: 3500,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:03.5Z',
+        evidence_trimmed: true,
+      },
+    })
+    const onOpenRun = vi.fn()
+    await act(async () => {
+      root.render(
+        <DebugSavedRuns
+          runs={[conc]}
+          canEdit
+          onOpenRun={onOpenRun}
+          onDeleteRun={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Race check')
+    expect(container.textContent).toContain('10 VUsers')
+    expect(container.textContent).toContain('40 iterations, 12.5% errors')
+    expect(container.textContent).toContain('Trimmed')
+
+    const openBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open Race check"]')!
+    expect(openBtn).toBeTruthy()
+    act(() => {
+      openBtn.click()
+    })
+    expect(onOpenRun).toHaveBeenCalledWith(conc)
+
+    await act(async () => {
+      root.render(
+        <DebugSavedRuns
+          runs={[conc]}
+          canEdit={false}
+          onOpenRun={vi.fn()}
+          onDeleteRun={vi.fn()}
+        />,
+      )
+    })
+    expect(container.textContent).toContain('10 VUsers')
+    expect(container.textContent).toContain('40 iterations, 12.5% errors')
+    expect(container.querySelector('button[aria-label="Open Race check"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Delete Race check"]')).toBeNull()
+  })
 })

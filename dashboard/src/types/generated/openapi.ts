@@ -77465,6 +77465,7 @@ export interface operations {
       "200": {
         content: {
           "application/json": string;
+          "text/csv": string;
         };
       };
       "400": {
@@ -84391,7 +84392,7 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": boolean;
+          "application/json": unknown;
         };
       };
       "401": {
@@ -113210,6 +113211,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -114219,6 +114221,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -143655,6 +143658,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -144660,6 +144664,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -194089,6 +194094,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -195094,6 +195100,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -212306,6 +212313,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -214761,6 +214769,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -217212,6 +217221,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -219667,6 +219677,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -220792,6 +220803,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -221806,6 +221818,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -223732,6 +223745,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -224732,6 +224746,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -244387,6 +244402,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -245406,6 +245422,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -246425,6 +246442,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -247444,6 +247462,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;

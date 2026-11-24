@@ -108,6 +108,7 @@ type ScriptDebugSession struct {
 	Mode                       string                     `json:"mode,omitempty"`
 	ScriptID                   string                     `json:"script_id,omitempty"`
 	ProjectID                  string                     `json:"project_id,omitempty"`
+	ContentHash                string                     `json:"content_hash,omitempty"`
 	Status                     string                     `json:"status"`
 	Group                      string                     `json:"group"`
 	Protocol                   string                     `json:"protocol"`
@@ -485,6 +486,7 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 		Mode:                         normalizeReplaySessionMode(req.Mode),
 		ScriptID:                     scriptID,
 		ProjectID:                    normalizeProjectID(script.ProjectID),
+		ContentHash:                  actionGraphDigest,
 		Status:                       ScriptDebugRunning,
 		Group:                        groupName,
 		Protocol:                     script.Protocol,
@@ -1781,6 +1783,7 @@ type scriptDebugSaveSnapshot struct {
 	Session         *ScriptDebugSession
 	Iterations      int
 	ContentRevision string
+	Redaction       *engine.RedactionConfig
 }
 
 var (
@@ -1788,7 +1791,6 @@ var (
 	errScriptDebugSessionNotTerminalOrFenced = errors.New("debug session must finish cleanly before it can be saved")
 	errScriptDebugDraftNotSavable            = errors.New("save the script to keep runs; export is available")
 	errScriptDebugEvidenceUnavailable        = errors.New("runtime evidence is unavailable for this session")
-	errScriptDebugConcurrencySaveNotEnabled  = errors.New("saving multi-VUser debug sessions is not available yet")
 )
 
 // SnapshotForSave validates that the session is an eligible terminal fenced
@@ -1841,17 +1843,22 @@ func (m *ScriptDebugManager) SnapshotForSave(sessionID, projectID string) (scrip
 		return scriptDebugSaveSnapshot{}, true, errScriptDebugEvidenceUnavailable
 	}
 	if mode == "concurrency" {
-		session.mu.Unlock()
-		m.mu.Unlock()
-		return scriptDebugSaveSnapshot{}, true, errScriptDebugConcurrencySaveNotEnabled
-	}
-	if session.FinalReport == nil {
+		if session.Concurrency == nil || session.Concurrency.Summary == nil {
+			session.mu.Unlock()
+			m.mu.Unlock()
+			return scriptDebugSaveSnapshot{}, true, errScriptDebugEvidenceUnavailable
+		}
+	} else if session.FinalReport == nil {
 		session.mu.Unlock()
 		m.mu.Unlock()
 		return scriptDebugSaveSnapshot{}, true, errScriptDebugEvidenceUnavailable
 	}
 	session.lastActivityAt = now
 	snapshot := session.snapshotLocked()
+	var redaction *engine.RedactionConfig
+	if session.concurrencySink != nil {
+		redaction = session.concurrencySink.redaction.Load()
+	}
 	iterations := max(1, session.configuredIterations)
 	contentRevision := session.resolvedContentRevision
 	session.mu.Unlock()
@@ -1860,6 +1867,7 @@ func (m *ScriptDebugManager) SnapshotForSave(sessionID, projectID string) (scrip
 		Session:         snapshot,
 		Iterations:      iterations,
 		ContentRevision: contentRevision,
+		Redaction:       redaction,
 	}, true, nil
 }
 
@@ -2296,6 +2304,7 @@ func (s *ScriptDebugSession) snapshotBaseLocked() *ScriptDebugSession {
 		Mode:                       s.Mode,
 		ScriptID:                   s.ScriptID,
 		ProjectID:                  s.ProjectID,
+		ContentHash:                s.ContentHash,
 		Status:                     s.Status,
 		Group:                      s.Group,
 		Protocol:                   s.Protocol,

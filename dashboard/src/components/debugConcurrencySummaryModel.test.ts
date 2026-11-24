@@ -318,5 +318,18 @@ describe('debugConcurrencySummaryModel', () => {
     expect(result.baselineRun?.id).toBe('single-pass')
     expect(result.items.map(i => i.action)).toEqual(['POST /checkout'])
     expect(result.items[0].vusersAffected).toEqual([0, 2])
+
+    // Cross-scheme legacy script_hash (unprefixed) falls through to script_revision cleanly.
+    const crossScheme = findConcurrencyOnlyFailures({
+      summary: { ...baseline, content_hash: 'sha256:action-graph-1', content_revision: 'rev-42' },
+      history: [{
+        ...matchingSingle,
+        draft: false,
+        contentFingerprint: undefined,
+        report: { ...passingSingleReport, script_hash: 'deadbeef01234567', script_revision: 'rev-42' },
+      }],
+    })
+    expect(crossScheme.baselineRun?.id).toBe('single-pass')
+    expect(crossScheme.items.map(i => i.action)).toEqual(['POST /checkout'])
   })
 })

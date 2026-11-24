@@ -328,4 +328,114 @@ describe('DebugConcurrencySummary', () => {
     await act(async () => { inspectBtn.click() })
     expect(onSelectEvent).toHaveBeenCalledWith(0)
   })
+
+  it('supports saving a finished multi-VUser run and rendering read-only saved runs with trim notice', async () => {
+    const summary = makeConcurrencySummary()
+    const snapshot: DebugCompletionSnapshot = {
+      key: 'sess-conc-save',
+      scriptName: 'Race script',
+      draft: false,
+      session: {
+        id: 'sess-conc-save',
+        mode: 'concurrency',
+        group: 'Race-debug',
+        protocol: 'http',
+        status: 'failed',
+        log_level: 'info',
+        current_event_index: 0,
+        concurrency: { config: summary.config, summary },
+        har: { eligible: true, available: true, retained_request_count: 1, limitations: '' },
+      },
+      report: {
+        replay_session_id: 'sess-conc-save',
+        group: 'Race-debug',
+        protocol: 'http',
+        started_at: '2026-11-24T12:00:00Z',
+        completed_at: '2026-11-24T12:00:04Z',
+        success: false,
+        events: [],
+      },
+    }
+    const onSave = vi.fn().mockResolvedValue({ name: 'Race snapshot' })
+
+    await act(async () => {
+      root.render(
+        <DebugConcurrencySummary
+          snapshot={snapshot}
+          summary={summary}
+          stale={false}
+          saveRun={{
+            canSave: true,
+            defaultName: 'Race script · 2026-11-24',
+            disclosureText: 'Saves the summary, sampled VUser events, failures, and logs, re-scrubbed for secrets.',
+            onSave,
+          }}
+          onRerun={vi.fn()}
+          onEditAndRun={vi.fn()}
+          onOpenTimeline={vi.fn()}
+          onFilterVUsersLogs={vi.fn()}
+          onSelectEvent={vi.fn()}
+          onExportJSON={vi.fn()}
+          onExportCSV={vi.fn()}
+          onDownloadHAR={vi.fn()}
+          onDownloadLog={vi.fn()}
+        />,
+      )
+    })
+
+    const saveTrigger = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Save run')!
+    await act(async () => { saveTrigger.click() })
+    const form = host.querySelector<HTMLFormElement>('form[aria-label="Save debug run"]')!
+    expect(form.textContent).toContain('re-scrubbed for secrets')
+    const nameInput = form.querySelector<HTMLInputElement>('input[type="text"]')!
+    nameInput.value = 'Race snapshot'
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(onSave).toHaveBeenCalledTimes(1)
+
+    const onCloseSaved = vi.fn()
+    await act(async () => {
+      root.render(
+        <DebugConcurrencySummary
+          snapshot={{ ...snapshot, key: 'saved:race-1' }}
+          summary={summary}
+          stale={false}
+          readOnlySaved
+          savedRun={{
+            name: 'Race snapshot',
+            note: 'Captured under 4 VUsers',
+            createdBy: 'editor@example.com',
+            createdAt: '2026-11-24T12:00:05Z',
+            expiresAt: '2027-02-22T12:00:05Z',
+            evidenceTrimmed: true,
+            trimmedNotice: 'Some evidence was trimmed when this run was saved (2 sampled passing events).',
+            onCloseSaved,
+          }}
+          onOpenTimeline={vi.fn()}
+          onFilterVUsersLogs={vi.fn()}
+          onSelectEvent={vi.fn()}
+          onExportJSON={vi.fn()}
+          onExportCSV={vi.fn()}
+        />,
+      )
+    })
+
+    expect(host.textContent).toContain('Saved run')
+    expect(host.textContent).toContain('Race snapshot')
+    expect(host.textContent).toContain('2 sampled passing events')
+    const labels = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).map(b => b.textContent?.trim())
+    expect(labels).toContain('Export JSON')
+    expect(labels).toContain('Export CSV')
+    expect(labels).not.toContain('Re-run')
+    expect(labels).not.toContain('Edit & run')
+    expect(labels).not.toContain('Download HAR')
+    expect(labels).not.toContain('Download log')
+    expect(labels).not.toContain('Save run')
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Close saved run')!.click()
+    })
+    expect(onCloseSaved).toHaveBeenCalledTimes(1)
+  })
 })

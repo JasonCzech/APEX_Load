@@ -1702,3 +1702,49 @@ func TestReplayUnredactedDebugMasksOnlySecretStoreWSSecurityPasswords(t *testing
 		t.Fatalf("unredacted debug must keep the script-sourced WS-Security password: %+v", report.Snapshots)
 	}
 }
+
+func TestScrubReplayActionEventClonesAndRedactsWithoutMutatingInput(t *testing.T) {
+	cfg, err := NewRedactionConfig([]RedactionRule{{Name: "acct", Pattern: `acct-\d{4}`, Replacement: "[ACCT]"}})
+	if err != nil {
+		t.Fatalf("NewRedactionConfig: %v", err)
+	}
+	cfg = WithSecretValueRedaction(cfg, []string{"runtime-secret-token-xyz"})
+
+	orig := ReplayActionEvent{
+		EventID:      "ev-1",
+		ActionName:   "Charge",
+		ActionType:   "request",
+		Method:       "POST",
+		Target:       "https://api.example.test/pay?token=runtime-secret-token-xyz",
+		Headers:      map[string]string{"Authorization": "Bearer runtime-secret-token-xyz", "X-Acct": "acct-9988"},
+		Body:         `{"secret":"runtime-secret-token-xyz","acct":"acct-9988"}`,
+		ErrorMessage: "failed for runtime-secret-token-xyz acct-9988",
+		Extractions:  map[string]string{"tok": "runtime-secret-token-xyz", "id": "acct-9988"},
+		Snapshot: &protocol.ErrorSnapshot{
+			RequestMethod:   "POST",
+			RequestURL:      "https://api.example.test/pay?token=runtime-secret-token-xyz",
+			RequestHeaders:  map[string]string{"Authorization": "Bearer runtime-secret-token-xyz"},
+			RequestBody:     "body runtime-secret-token-xyz acct-9988",
+			ResponseBody:    "resp runtime-secret-token-xyz acct-9988",
+			ResponseHeaders: map[string]string{"Set-Cookie": "sid=runtime-secret-token-xyz"},
+		},
+	}
+
+	scrubbed := ScrubReplayActionEvent(orig, cfg)
+	if !strings.Contains(orig.Body, "runtime-secret-token-xyz") || !strings.Contains(orig.Snapshot.ResponseBody, "acct-9988") {
+		t.Fatalf("ScrubReplayActionEvent mutated input event: %+v", orig)
+	}
+	raw, err := json.Marshal(scrubbed)
+	if err != nil {
+		t.Fatalf("marshal scrubbed event: %v", err)
+	}
+	if strings.Contains(string(raw), "runtime-secret-token-xyz") || strings.Contains(string(raw), "acct-9988") {
+		t.Fatalf("scrubbed event retained secret or custom-rule match: %s", raw)
+	}
+	if !strings.Contains(string(raw), "[ACCT]") {
+		t.Fatalf("expected custom replacement [ACCT] in scrubbed event: %s", raw)
+	}
+	if got := ScrubSensitiveTextWithConfig("bearer runtime-secret-token-xyz acct-1234", cfg); strings.Contains(got, "runtime-secret-token-xyz") || strings.Contains(got, "acct-1234") || !strings.Contains(got, "[ACCT]") {
+		t.Fatalf("ScrubSensitiveTextWithConfig unexpected result: %q", got)
+	}
+}

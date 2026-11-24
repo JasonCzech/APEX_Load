@@ -474,7 +474,9 @@ function recordMatchesScriptContent(
   }
   const candHash = candidate.contentHash || candidate.report.script_hash || ''
   if (currentContentHash && candHash) {
-    return candHash === currentContentHash
+    if (candHash.startsWith('sha256:') === currentContentHash.startsWith('sha256:')) {
+      return candHash === currentContentHash
+    }
   }
   const candRev = candidate.report.script_revision || ''
   if (!candidate.draft && currentRevision && candRev) {

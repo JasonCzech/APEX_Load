@@ -6,10 +6,16 @@ import { debugSummaryModel } from './debugCompletionModel'
 import {
   buildSavedRunClientContext,
   canEditProjectDebugRuns,
+  CONCURRENCY_SAVE_DISCLOSURE,
+  extractConcurrencyHeader,
+  formatConcurrencyTrimmedEvidenceCounts,
+  formatConcurrencyTrimmedEvidenceNotice,
   formatSavedRunDefaultName,
   formatSavedRunKindLabel,
   formatTrimmedEvidenceCounts,
   formatTrimmedEvidenceNotice,
+  reconstructConcurrencySavedRun,
+  reconstructSavedDebugRun,
   reconstructSingleUserSavedRun,
   utf8ByteLength,
 } from './savedDebugRunModel'
@@ -302,5 +308,203 @@ describe('savedDebugRunModel', () => {
     expect(utf8ByteLength(ctx.failure_policy || '')).toBeLessThanOrEqual(128)
     expect(utf8ByteLength(ctx.seed_variable_names?.[0] || '')).toBeLessThanOrEqual(256)
     expect(utf8ByteLength(ctx.runtime_override_paths?.[0] || '')).toBeLessThanOrEqual(256)
+  })
+
+  it('extracts concurrency header, formats trimmed counts, and reconstructs saved multi-VUser runs', () => {
+    expect(CONCURRENCY_SAVE_DISCLOSURE).toContain('re-scrubbed for secrets')
+    const detail: ScriptDebugSavedRunMeta = {
+      id: 'saved-conc-1',
+      project_id: 'proj-1',
+      script_id: 'script-1',
+      source_session_id: 'sess-conc-1',
+      name: 'Race baseline',
+      note: 'Saw contention under 4 VUsers',
+      mode: 'concurrency',
+      outcome: 'failed',
+      protocol: 'http',
+      script_content_revision: 'rev-9',
+      script_content_hash: 'sha256:conc',
+      vusers: 4,
+      stop_mode: 'iterations',
+      iterations: 8,
+      duration_ms: 2100,
+      started_at: '2026-06-02T10:00:00Z',
+      completed_at: '2026-06-02T10:00:02.1Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        vusers: 4,
+        stop_mode: 'iterations',
+        target_iterations: 2,
+        iterations: 8,
+        error_rate: 0.25,
+        elapsed_ms: 2100,
+        started_at: '2026-06-02T10:00:00Z',
+        completed_at: '2026-06-02T10:00:02.1Z',
+        evidence_trimmed: true,
+        trimmed_counts: {
+          dropped_sampled_success_events: 3,
+          dropped_info_debug_logs: 1,
+        },
+      },
+      evidence_bytes: 4096,
+      created_by: 'editor@example.com',
+      created_at: '2026-06-02T10:00:03Z',
+      expires_at: '2026-08-31T10:00:03Z',
+      config: {
+        log_level: 'info',
+        concurrency: {
+          vusers: 4,
+          capture: { sampled_vusers: 2 },
+          think_time: 'script',
+          stop: { mode: 'iterations', iterations_per_vuser: 2 },
+        },
+      },
+      summary: {
+        schema: 'apexload.script_debug_concurrency_summary.v1',
+        script_name: 'Checkout race',
+        outcome: 'failed',
+        started_at: '2026-06-02T10:00:00Z',
+        completed_at: '2026-06-02T10:00:02.1Z',
+        elapsed_ms: 2100,
+        ramp_up_ms: 0,
+        steady_state_ms: 2100,
+        config: {
+          vusers: 4,
+          capture: { sampled_vusers: 2 },
+          think_time: 'script',
+          stop: { mode: 'iterations', iterations_per_vuser: 2 },
+        },
+        vusers: { planned: 4, started: 4, peak_active: 4, init_failures: 0 },
+        iterations: { expected: 8, started: 8, completed: 8, passed: 6, failed: 2, interrupted: 0 },
+        totals: { requests: 16, request_failures: 2, request_interrupted: 0, transactions: 8, transaction_failures: 2, transaction_interrupted: 0, error_rate: 0.125, bytes_sent: 0, bytes_received: 0, throughput_rps: 7.6, steady_state_rps: 7.6 },
+        transactions: [],
+        requests: [],
+        vuser_rows: [],
+        error_groups: [],
+        timeline: [],
+        reconciliation: {
+          status: 'consistent',
+          sink_transactions: 8,
+          engine_transactions: 8,
+          sink_transaction_failures: 2,
+          engine_transaction_errors: 2,
+          sink_iterations_completed: 8,
+          engine_iterations_completed: 8,
+          engine_dropped_results: 0,
+        },
+        evidence: {
+          events_retained: 2,
+          events_dropped: 0,
+          failure_events_retained: 1,
+          failure_events_dropped: 0,
+          logs_retained: 1,
+          logs_dropped: 0,
+          sampled_vuser_ids: [0, 1],
+        },
+      },
+    }
+
+    const evidenceResp: ScriptDebugSavedRunEvidenceResponse = {
+      run_id: 'saved-conc-1',
+      script_id: 'script-1',
+      project_id: 'proj-1',
+      mode: 'concurrency',
+      header: detail.header,
+      evidence: {
+        session: {
+          id: 'sess-conc-1',
+          mode: 'concurrency',
+          status: 'failed',
+          group: 'Race-debug',
+          protocol: 'http',
+          log_level: 'info',
+          current_event_index: 1,
+        },
+        events: [
+          {
+            event_id: 'ev-c-1',
+            event_index: 0,
+            action_index: 0,
+            phase: 'action',
+            action_name: 'Submit',
+            action_type: 'request',
+            target: '/submit',
+            started_at: '2026-06-02T10:00:00Z',
+            completed_at: '2026-06-02T10:00:00.5Z',
+            duration_ms: 500,
+            status_code: 500,
+            success: false,
+            vuser_id: 1,
+            run_iteration: 1,
+          },
+        ],
+        logs: [
+          { id: 'log-c-1', timestamp: '2026-06-02T10:00:00.5Z', level: 'error', category: 'action', message: 'race failed [REDACTED]', vuser_id: 1 },
+        ],
+      },
+      client_context: {
+        script_name: 'Checkout race',
+        target: 'https://shop.example.test',
+        failure_policy: 'Continue on error',
+        iterations: 2,
+      },
+    }
+
+    const reconstructed = reconstructSavedDebugRun(detail, evidenceResp)
+    expect(reconstructed.mode).toBe('concurrency')
+    if (reconstructed.mode !== 'concurrency') throw new Error('Expected concurrency mode')
+    expect(reconstructed.snapshot.key).toBe('saved:saved-conc-1')
+    expect(reconstructed.session.events).toHaveLength(1)
+    expect(reconstructed.session.logs).toHaveLength(1)
+    expect(reconstructed.record.concurrency?.vusers).toBe(4)
+    expect(reconstructed.record.options.ignoreThinkTime).toBe(false)
+
+    const ignoreThinkDetail: ScriptDebugSavedRunMeta = {
+      ...detail,
+      summary: {
+        ...detail.summary!,
+        config: { ...detail.summary!.config, think_time: 'ignore' },
+      },
+    }
+    expect(reconstructConcurrencySavedRun(ignoreThinkDetail, evidenceResp).record.options.ignoreThinkTime).toBe(true)
+    expect(extractConcurrencyHeader(detail.header)?.vusers).toBe(4)
+    expect(formatConcurrencyTrimmedEvidenceCounts(reconstructed.concurrencyHeader?.trimmed_counts)).toBe(
+      '3 sampled passing events, 1 info/debug log',
+    )
+    expect(formatConcurrencyTrimmedEvidenceNotice(reconstructed.concurrencyHeader?.trimmed_counts)).toBe(
+      'Some evidence was trimmed when this run was saved (3 sampled passing events, 1 info/debug log).',
+    )
+
+    const withoutSummary = { ...detail, summary: undefined }
+    expect(() => reconstructConcurrencySavedRun(withoutSummary, evidenceResp)).toThrow('missing its summary')
+
+    const concCtx = buildSavedRunClientContext({
+      scriptName: 'Pacing Multi',
+      multiVUser: true,
+      options: {
+        ...DEFAULT_REPLAY_OPTIONS,
+        runtimeOverrides: {
+          log_level: '',
+          auto_transactions: '',
+          override_fields: ['pacing.delay_ms', 'http.timeout'],
+        },
+      },
+    })
+    expect(concCtx.runtime_override_paths).toEqual(['pacing.delay_ms', 'http.timeout'])
+
+    const singleCtx = buildSavedRunClientContext({
+      scriptName: 'Pacing Single',
+      multiVUser: false,
+      options: {
+        ...DEFAULT_REPLAY_OPTIONS,
+        runtimeOverrides: {
+          log_level: '',
+          auto_transactions: '',
+          override_fields: ['pacing.delay_ms', 'http.timeout'],
+        },
+      },
+    })
+    expect(singleCtx.runtime_override_paths).toEqual(['http.timeout'])
   })
 })

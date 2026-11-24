@@ -24738,4 +24738,243 @@ describe('ScriptEditor', () => {
       container.remove()
     }
   })
+
+  it('reopens a saved multi-VUser debug run read-only, shows Fails only under concurrency, displays trimmed notice, and exports CSV/JSON via saved run endpoint', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Saved Concurrency Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'GET race', type: 'request', method: 'GET', target: '/race' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-conc-saved', 'project-1')
+    const config = {
+      vusers: 4,
+      stop: { mode: 'iterations' as const, iterations_per_vuser: 2 },
+      ramp_up_seconds: 1,
+      think_time: 'ignore' as const,
+      capture: { sampled_vusers: 2 },
+    }
+    const summaryPayload = {
+      schema: 'apexload.script_debug_concurrency_summary.v1',
+      outcome: 'failed' as const,
+      outcome_reasons: ['Race conflict under 4 VUsers'],
+      config,
+      script_id: 'script-conc-saved',
+      script_name: 'Saved Concurrency Check',
+      content_hash: 'sha256:conc-saved-1',
+      content_revision: pair.projection.content_revision,
+      started_at: '2026-11-24T10:00:00Z',
+      completed_at: '2026-11-24T10:00:02Z',
+      elapsed_ms: 2000,
+      ramp_up_ms: 1000,
+      steady_state_ms: 1000,
+      vusers: { planned: 4, started: 4, peak_active: 4, init_failures: 0 },
+      iterations: { expected: 8, started: 8, completed: 8, passed: 6, failed: 2, interrupted: 0 },
+      totals: { requests: 8, request_failures: 2, request_interrupted: 0, transactions: 8, transaction_failures: 2, transaction_interrupted: 0, error_rate: 0.25, bytes_sent: 0, bytes_received: 0, throughput_rps: 4, steady_state_rps: 4 },
+      requests: [{ name: 'GET race', phase: 'action', count: 8, failures: 2, interrupted: 0, min_ms: 10, avg_ms: 25, p50_ms: 20, p90_ms: 40, p95_ms: 50, p99_ms: 60, max_ms: 70, bytes: 0 }],
+      error_groups: [{ class: 'http_5xx', action: 'GET race', phase: 'action', status_code: 500, message: 'HTTP 500', count: 2, vusers_affected: [1, 3], first_seen_offset_ms: 50, last_seen_offset_ms: 200 }],
+      vuser_rows: [],
+      timeline: [],
+      evidence: { sampled_vuser_ids: [0, 1], events_retained: 1, events_dropped: 2, failure_events_retained: 1, failure_events_dropped: 0, logs_retained: 1, logs_dropped: 1 },
+      reconciliation: { status: 'consistent' as const, sink_transactions: 8, engine_transactions: 8, sink_transaction_failures: 2, engine_transaction_errors: 2, sink_iterations_completed: 8, engine_iterations_completed: 8, engine_dropped_results: 0 },
+    }
+    const savedConcurrencyHeader = {
+      id: 'saved-conc-1',
+      project_id: 'project-1',
+      script_id: 'script-conc-saved',
+      source_session_id: 'sess-conc-saved-src',
+      name: '4 VUser Race Snapshot',
+      note: 'Captured race failure',
+      mode: 'concurrency' as const,
+      outcome: 'failed' as const,
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:conc-saved-1',
+      vusers: 4,
+      stop_mode: 'iterations',
+      iterations: 8,
+      duration_ms: 2000,
+      started_at: '2026-11-24T10:00:00Z',
+      completed_at: '2026-11-24T10:00:02Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        vusers: 4,
+        stop_mode: 'iterations',
+        iterations: 8,
+        error_rate: 0.25,
+        elapsed_ms: 2000,
+        started_at: '2026-11-24T10:00:00Z',
+        completed_at: '2026-11-24T10:00:02Z',
+        evidence_trimmed: true,
+        trimmed_counts: { dropped_sampled_success_events: 2 },
+      },
+      evidence_bytes: 1024,
+      created_by: 'editor@example.test',
+      created_at: '2026-11-24T10:01:00Z',
+      expires_at: '2027-02-22T10:01:00Z',
+    }
+
+    replaySessionIdMock.mockReturnValueOnce('live-single-pass-before-conc-saved')
+    const singlePassReport = {
+      replay_session_id: 'live-single-pass-before-conc-saved',
+      group: 'Saved Concurrency Check-debug',
+      protocol: 'http',
+      started_at: '2026-11-24T09:58:00Z',
+      completed_at: '2026-11-24T09:58:00.05Z',
+      success: true,
+      events: [{
+        event_id: 'ev-single-pass-1',
+        action_index: 0,
+        event_index: 0,
+        phase: 'action',
+        action_name: 'GET race',
+        action_type: 'request',
+        method: 'GET',
+        target: '/race',
+        started_at: '2026-11-24T09:58:00Z',
+        completed_at: '2026-11-24T09:58:00.05Z',
+        duration_ms: 50,
+        status_code: 200,
+        success: true,
+      }],
+    }
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse(singlePassReport, {
+        ...unavailableRuntimeMetadata('live-single-pass-before-conc-saved', 'completed', '2'),
+        id: 'live-single-pass-before-conc-saved',
+        content_hash: 'sha256:conc-saved-1',
+        report: { ...singlePassReport, script_hash: 'deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567' },
+      }),
+      replay_session_id: 'live-single-pass-before-conc-saved',
+      debug_session_id: 'live-single-pass-before-conc-saved',
+    })
+
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-conc-saved',
+      runs: [savedConcurrencyHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: {
+        ...savedConcurrencyHeader,
+        config: { protocol: 'http', concurrency: config },
+        summary: summaryPayload,
+      },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: savedConcurrencyHeader.id,
+      script_id: 'script-conc-saved',
+      project_id: 'project-1',
+      mode: 'concurrency',
+      header: savedConcurrencyHeader.header,
+      evidence: {
+        session: {
+          id: savedConcurrencyHeader.source_session_id,
+          mode: 'concurrency',
+          status: 'failed',
+          group: 'Saved Concurrency Check-debug',
+          protocol: 'http',
+          log_level: 'info',
+          current_event_index: 1,
+          concurrency: { config, summary: summaryPayload },
+        },
+        events: [{
+          event_id: 'ev-conc-1',
+          event_index: 0,
+          action_index: 0,
+          phase: 'action',
+          action_name: 'GET race',
+          action_type: 'request',
+          method: 'GET',
+          target: '/race',
+          started_at: '2026-11-24T10:00:00Z',
+          completed_at: '2026-11-24T10:00:00.05Z',
+          duration_ms: 50,
+          status_code: 500,
+          success: false,
+          vuser_id: 1,
+          run_iteration: 1,
+        }],
+        logs: [{ id: 'log-conc-1', timestamp: '2026-11-24T10:00:00.05Z', level: 'error', category: 'action', message: 'race failed', vuser_id: 1 }],
+      },
+      client_context: { script_name: 'Saved Concurrency Check', iterations: 2, ignore_think_time: true },
+    })
+    apiMock.exportScriptDebugRun.mockResolvedValue({
+      blob: new Blob(['csv-or-json'], { type: 'text/csv' }),
+      filename: 'saved-conc-export.csv',
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-conc-saved"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open 4 VUser Race Snapshot"]')!.click()
+      })
+      await flushLazy()
+
+      await vi.waitFor(async () => {
+        await flushLazy()
+        expect(container.querySelector('[data-testid="concurrency-debug-summary"]')).not.toBeNull()
+      }, { timeout: 3000 })
+      const summaryEl = container.querySelector('[data-testid="concurrency-debug-summary"]')!
+      expect(summaryEl).not.toBeNull()
+      expect(summaryEl.textContent).toContain('Saved run')
+      expect(summaryEl.textContent).toContain('4 VUser Race Snapshot')
+      expect(summaryEl.textContent).toContain('2 sampled passing events')
+      expect(summaryEl.textContent).toContain('Fails only under concurrency')
+      expect(summaryEl.textContent).toContain('GET race')
+
+      const btnLabels = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).map(b => b.textContent?.trim())
+      expect(btnLabels).not.toContain('Re-run')
+      expect(btnLabels).not.toContain('Edit & run')
+      expect(btnLabels).not.toContain('Download HAR')
+      expect(btnLabels).not.toContain('Download log')
+
+      const exportCsvBtn = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Export CSV')!
+      await act(async () => {
+        exportCsvBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-conc-saved', 'saved-conc-1', 'csv')
+
+      const exportJsonBtn = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Export JSON')!
+      await act(async () => {
+        exportJsonBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-conc-saved', 'saved-conc-1', 'json')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
 })

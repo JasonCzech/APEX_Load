@@ -3296,6 +3296,17 @@ func scrubReplayActionEvent(event *ReplayActionEvent, config *RedactionConfig) {
 	event.CorrelationEvidence = nil
 }
 
+// ScrubReplayActionEvent returns a scrubbed clone of event using config (or
+// default credential/JWT redaction when config is nil).
+func ScrubReplayActionEvent(event ReplayActionEvent, config *RedactionConfig) ReplayActionEvent {
+	cloned := cloneReplayActionEvent(event)
+	if cloned == nil {
+		return ReplayActionEvent{}
+	}
+	scrubReplayActionEvent(cloned, config)
+	return *cloned
+}
+
 func scrubReplayDebugAction(action *ReplayDebugAction, config *RedactionConfig) {
 	if action == nil {
 		return
