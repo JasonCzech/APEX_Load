@@ -917,7 +917,7 @@ func (s *SQLiteStore) buildBaselineSteps() error {
 		{"generator pool pointers", s.alignGeneratorMetadataPoolPointers},
 	}
 	for _, index := range schemaIndexes {
-		steps = append(steps, baselineStep{index.name, exec(index.query)})
+		steps = append(steps, baselineStep{index.name, exec(index.statement(s.db.dialect))})
 	}
 	steps = append(steps,
 		baselineStep{"default domain", s.ensureDefaultDomainHierarchy},
@@ -1154,7 +1154,7 @@ func computeBaselineFingerprint(dialect storeDialect) string {
 	}
 	write("index", dataPoolRowsPageIndex.name, rewriteSQL(dataPoolRowsPageIndex.query, dialect))
 	for _, index := range schemaIndexes {
-		write("index", index.name, rewriteSQL(index.query, dialect))
+		write("index", index.name, rewriteSQL(index.statement(dialect), dialect))
 	}
 	if dialect == storeDialectPostgres {
 		specs, err := postgresForeignKeySpecs()

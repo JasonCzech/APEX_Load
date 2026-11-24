@@ -54,6 +54,22 @@ func assertQueryAvoidsSort(tb testing.TB, store *SQLiteStore, query string, args
 	}
 }
 
+// assertQueryAvoidsSortOutsideSubplans is assertQueryAvoidsSort for a
+// PostgreSQL plan that may sort inside a SubPlan or InitPlan, such as a
+// correlated LIMIT 1 lookup per returned row, but not in the scan that
+// produces the rows. On SQLite it is assertQueryAvoidsSort.
+func assertQueryAvoidsSortOutsideSubplans(tb testing.TB, store *SQLiteStore, query string, args []any) {
+	tb.Helper()
+	plan, err := explainStorageQuery(store, query, args)
+	if err != nil {
+		tb.Fatalf("explain query: %v\nquery: %s", err, query)
+		return
+	}
+	if sort := plan.sortStepOutsideSubplans(); sort != "" {
+		tb.Fatalf("query plan sorts outside its subplans (%s)\nquery: %s\nplan:\n%s", sort, query, plan.text)
+	}
+}
+
 // storageQueryPlan is one explained statement.
 type storageQueryPlan struct {
 	dialect storeDialect
@@ -68,11 +84,14 @@ type storageQueryPlan struct {
 }
 
 type postgresPlanNode struct {
-	NodeType     string             `json:"Node Type"`
-	IndexName    string             `json:"Index Name"`
-	RelationName string             `json:"Relation Name"`
-	Plans        []postgresPlanNode `json:"Plans"`
-	depth        int
+	NodeType           string             `json:"Node Type"`
+	IndexName          string             `json:"Index Name"`
+	RelationName       string             `json:"Relation Name"`
+	ParentRelationship string             `json:"Parent Relationship"`
+	Plans              []postgresPlanNode `json:"Plans"`
+	depth              int
+	// inSubplan is set for a node of a SubPlan or InitPlan, at any depth.
+	inSubplan bool
 }
 
 func (p storageQueryPlan) usesIndex(indexName string) bool {
@@ -94,9 +113,19 @@ func (p storageQueryPlan) usesIndex(indexName string) bool {
 }
 
 func (p storageQueryPlan) sortStep() string {
+	return p.sortStepWhere(func(postgresPlanNode) bool { return true })
+}
+
+// sortStepOutsideSubplans is sortStep ignoring PostgreSQL sorts inside a
+// SubPlan or InitPlan.
+func (p storageQueryPlan) sortStepOutsideSubplans() string {
+	return p.sortStepWhere(func(node postgresPlanNode) bool { return !node.inSubplan })
+}
+
+func (p storageQueryPlan) sortStepWhere(counts func(postgresPlanNode) bool) string {
 	if p.dialect == storeDialectPostgres {
 		for _, node := range p.postgresNodes {
-			if node.NodeType == "Sort" || node.NodeType == "Incremental Sort" {
+			if (node.NodeType == "Sort" || node.NodeType == "Incremental Sort") && counts(node) {
 				return node.NodeType
 			}
 		}
@@ -126,9 +155,10 @@ func explainPostgres(store *SQLiteStore, query string, args []any) ([]postgresPl
 	}
 	var nodes []postgresPlanNode
 	var lines []string
-	var walk func(node postgresPlanNode, depth int)
-	walk = func(node postgresPlanNode, depth int) {
+	var walk func(node postgresPlanNode, depth int, inSubplan bool)
+	walk = func(node postgresPlanNode, depth int, inSubplan bool) {
 		node.depth = depth
+		node.inSubplan = inSubplan || node.ParentRelationship == "SubPlan" || node.ParentRelationship == "InitPlan"
 		nodes = append(nodes, node)
 		line := strings.Repeat("  ", depth) + node.NodeType
 		if node.RelationName != "" {
@@ -139,10 +169,10 @@ func explainPostgres(store *SQLiteStore, query string, args []any) ([]postgresPl
 		}
 		lines = append(lines, line)
 		for _, child := range node.Plans {
-			walk(child, depth+1)
+			walk(child, depth+1, node.inSubplan)
 		}
 	}
-	walk(explained[0].Plan, 0)
+	walk(explained[0].Plan, 0, false)
 	return nodes, strings.Join(lines, "\n"), nil
 }
 
@@ -276,6 +306,13 @@ func checkPlanAssertionHelpers(t *testing.T, f *scaleFixture) {
 			wantFailure: "query plan sorts",
 		},
 		{
+			name: "avoids sort outside subplans fails: ordering no index provides",
+			check: func(tb testing.TB) {
+				assertQueryAvoidsSortOutsideSubplans(tb, store, `SELECT id, name FROM tests ORDER BY name`, nil)
+			},
+			wantFailure: "query plan sorts outside its subplans",
+		},
+		{
 			name: "fails on a statement that cannot be explained",
 			check: func(tb testing.TB) {
 				assertQueryUsesIndex(tb, store, `SELECT id FROM no_such_table_scale_fixture`, nil, "idx_tests_ref_key")
@@ -322,6 +359,21 @@ func checkPlanAssertionHelpers(t *testing.T, f *scaleFixture) {
 	if store.db.dialect != storeDialectPostgres {
 		return
 	}
+	// A sort inside a correlated subquery counts for assertQueryAvoidsSort
+	// but not for assertQueryAvoidsSortOutsideSubplans.
+	t.Run("avoids sort outside subplans: sort inside a SubPlan", func(t *testing.T) {
+		query := `SELECT id, (SELECT s.name FROM scripts s WHERE s.project_id = tests.project_id ORDER BY s.name LIMIT 1) FROM tests WHERE id = ?`
+		strict := &planAssertionRecorder{TB: t}
+		assertQueryAvoidsSort(strict, store, query, []any{runID})
+		if len(strict.failures) == 0 {
+			t.Fatal("assertQueryAvoidsSort passed a plan whose subplan sorts")
+		}
+		outside := &planAssertionRecorder{TB: t}
+		assertQueryAvoidsSortOutsideSubplans(outside, store, query, []any{runID})
+		if len(outside.failures) > 0 {
+			t.Fatalf("assertQueryAvoidsSortOutsideSubplans failed on a sort inside a subplan:\n%s", strings.Join(outside.failures, "\n"))
+		}
+	})
 	// PostgreSQL refreshes statistics for exactly the tables in the plan.
 	// Each of these defeats a FROM/JOIN/UPDATE/INTO text match: the CTE
 	// name, the comma-joined table, DO UPDATE SET, EXTRACT(... FROM col) and

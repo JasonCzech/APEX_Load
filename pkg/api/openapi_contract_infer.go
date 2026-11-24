@@ -2488,7 +2488,11 @@ func applyObjectActivityContract(route discoveredRoute, contract *inferredRouteC
 		return
 	}
 	contract.QueryParameters = nil
-	for _, name := range []string{"action", "actor_subject", "created_after", "created_before", "limit", "offset", "q", "resource_id", "resource_type"} {
-		contract.QueryParameters = append(contract.QueryParameters, oasParameter{Name: name, In: "query", Description: "Project activity filter or pagination.", Schema: queryParameterSchema(route, name, false)})
+	for _, name := range []string{"action", "actor_subject", "after", "created_after", "created_before", "limit", "offset", "q", "resource_id", "resource_type"} {
+		description := "Project activity filter or pagination."
+		if name == "after" {
+			description = "Keyset cursor: the id of the last event of the previous page. The page starts right after it; offset, if also given, counts from there. An unknown id lists nothing."
+		}
+		contract.QueryParameters = append(contract.QueryParameters, oasParameter{Name: name, In: "query", Description: description, Schema: queryParameterSchema(route, name, false)})
 	}
 }

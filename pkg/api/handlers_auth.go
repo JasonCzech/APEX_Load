@@ -3070,6 +3070,9 @@ func parseAuditEventFilter(w http.ResponseWriter, r *http.Request, defaultLimit 
 		Status:        strings.TrimSpace(r.URL.Query().Get("status")),
 		CreatedAfter:  parseOptionalQueryTime(r.URL.Query().Get("created_after")),
 		CreatedBefore: parseOptionalQueryTime(r.URL.Query().Get("created_before")),
+		// after is a keyset cursor, the id of the last event of the previous
+		// page; offset, if also given, counts from it.
+		AfterID: strings.TrimSpace(r.URL.Query().Get("after")),
 	}, true
 }
 

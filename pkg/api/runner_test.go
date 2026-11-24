@@ -1012,8 +1012,10 @@ func (s *metricsStoreSpy) DeleteUserRoleBinding(id string) error { return nil }
 func (s *metricsStoreSpy) ListUserRoleBindings(userID string) ([]*storage.UserRoleBinding, error) {
 	return nil, nil
 }
-func (s *metricsStoreSpy) CountActiveGlobalRoleHolders(role string) (int, error)   { return 0, nil }
-func (s *metricsStoreSpy) DeleteAuditEventsBefore(cutoff time.Time) (int64, error) { return 0, nil }
+func (s *metricsStoreSpy) CountActiveGlobalRoleHolders(role string) (int, error) { return 0, nil }
+func (s *metricsStoreSpy) DeleteAuditEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return 0, nil
+}
 func (s *metricsStoreSpy) SaveAuditEvent(event *storage.AuditEvent) error {
 	if event != nil {
 		clone := *event

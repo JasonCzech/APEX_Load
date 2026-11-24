@@ -85,6 +85,42 @@ var intendedPostgresFloatColumns = map[string][]string{
 	},
 }
 
+// intendedPostgresIndexChanges are the PostgreSQL indexes the baseline
+// builds with insert_seq and id after created_at where the reference built
+// created_at alone (WP5.8: a backward scan then delivers the newest-first
+// history order and the keyset pages after a cursor without a sort). Each
+// entry maps an object key to the text it holds now and the reference's text;
+// the now text must appear exactly once.
+var intendedPostgresIndexChanges = map[string][][2]string{
+	"index:idx_audit_events_created": {
+		{"USING btree (created_at, insert_seq NULLS FIRST, id)", "USING btree (created_at)"},
+	},
+	"catalog:audit_events": {
+		{`{"Name":"idx_audit_events_created","Columns":["created_at","insert_seq","id"],"Descending":[false,false,false],"Expressions":["","",""],`,
+			`{"Name":"idx_audit_events_created","Columns":["created_at"],"Descending":[false],"Expressions":[""],`},
+	},
+	"index:idx_object_activity_scope_time": {
+		{"USING btree (project_id, created_at, insert_seq NULLS FIRST, id)", "USING btree (project_id, created_at, id)"},
+	},
+	"catalog:object_activity_events": {
+		{`{"Name":"idx_object_activity_scope_time","Columns":["project_id","created_at","insert_seq","id"],"Descending":[false,false,false,false],"Expressions":["","","",""],`,
+			`{"Name":"idx_object_activity_scope_time","Columns":["project_id","created_at","id"],"Descending":[false,false,false],"Expressions":["","",""],`},
+	},
+}
+
+// withoutPostgresIndexChanges respells the indexes of an
+// intendedPostgresIndexChanges object as the reference built them.
+func withoutPostgresIndexChanges(t *testing.T, key, definition string, changes [][2]string) string {
+	t.Helper()
+	for _, change := range changes {
+		if got := strings.Count(definition, change[0]); got != 1 {
+			t.Errorf("%s: %q appears %d times, want once", key, change[0], got)
+		}
+		definition = strings.Replace(definition, change[0], change[1], 1)
+	}
+	return definition
+}
+
 // intendedPostgresFloatTable returns the table of a catalog: or table:
 // object key, when intendedPostgresFloatColumns names it.
 func intendedPostgresFloatTable(key string) (string, bool) {
@@ -136,6 +172,9 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 		return definition
 	}
 	if dialect == storeDialectPostgres {
+		if changes, ok := intendedPostgresIndexChanges[key]; ok {
+			definition = withoutPostgresIndexChanges(t, key, definition, changes)
+		}
 		if table, ok := intendedPostgresFloatTable(key); ok {
 			return withoutPostgresDoublePrecision(t, key, definition, intendedPostgresFloatColumns[table])
 		}
