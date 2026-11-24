@@ -1390,10 +1390,10 @@ func (s *SQLiteStore) saveProject(project *Project, provisionLegacyHierarchy boo
 	if err := lockProjectPlacement(tx, project.DomainID, project.CategoryID); err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO projects (id, domain_id, category_id, name, settings_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET domain_id=excluded.domain_id, category_id=excluded.category_id, name=excluded.name, settings_json=excluded.settings_json, updated_at=excluded.updated_at`,
-		project.ID, project.DomainID, project.CategoryID, project.Name, string(settingsJSON), project.CreatedAt, project.UpdatedAt)
+	_, err = tx.Exec(`INSERT INTO projects (`+projectRowColumns+`)
+		VALUES (`+projectRowPlaceholders+`)
+		ON CONFLICT(id) DO UPDATE SET `+projectUpdateFromExcluded,
+		projectRowValues(project, settingsJSON)...)
 	if err != nil {
 		return err
 	}
@@ -1443,8 +1443,8 @@ func (s *SQLiteStore) UpdateProjectIfUnchanged(project *Project, expectedUpdated
 		return false, nil
 	}
 	project.UpdatedAt = localVersionTimestamp()
-	result, err := tx.Exec(`UPDATE projects SET domain_id = ?, category_id = ?, name = ?, settings_json = ?, updated_at = ?
-		WHERE id = ? AND CAST(updated_at AS TEXT) = ?`, project.DomainID, project.CategoryID, project.Name, string(settingsJSON), project.UpdatedAt, project.ID, currentUpdatedRaw)
+	result, err := tx.Exec(`UPDATE projects SET `+projectUpdateFromArgs+`
+		WHERE id = ? AND CAST(updated_at AS TEXT) = ?`, append(projectUpdateValues(project, settingsJSON), project.ID, currentUpdatedRaw)...)
 	if err != nil {
 		return false, err
 	}
@@ -1456,44 +1456,22 @@ func (s *SQLiteStore) UpdateProjectIfUnchanged(project *Project, expectedUpdated
 }
 
 func (s *SQLiteStore) GetProject(id string) (*Project, error) {
-	var project Project
-	var settingsJSON string
-	err := s.db.QueryRow(`SELECT id, COALESCE(domain_id, ''), COALESCE(category_id, ''), name, COALESCE(settings_json, ''), created_at, updated_at FROM projects WHERE id = ?`, id).Scan(
-		&project.ID, &project.DomainID, &project.CategoryID, &project.Name, &settingsJSON, &project.CreatedAt, &project.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	project.DomainID = normalizeDomainID(project.DomainID)
-	project.CategoryID = normalizeRepositoryCategoryID(project.CategoryID)
-	if settingsJSON != "" && settingsJSON != "null" {
-		if err := json.Unmarshal([]byte(settingsJSON), &project.Settings); err != nil {
-			return nil, fmt.Errorf("unmarshal project settings: %w", err)
-		}
-	}
-	return &project, nil
+	return scanProjectRow(s.db.QueryRow(`SELECT `+projectSelectColumns+` FROM projects WHERE id = ?`, id))
 }
 
 func (s *SQLiteStore) ListProjects() ([]*Project, error) {
-	rows, err := s.db.Query(`SELECT id, COALESCE(domain_id, ''), COALESCE(category_id, ''), name, COALESCE(settings_json, ''), created_at, updated_at FROM projects ORDER BY name ASC`)
+	rows, err := s.db.Query(`SELECT ` + projectSelectColumns + ` FROM projects ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var projects []*Project
 	for rows.Next() {
-		var project Project
-		var settingsJSON string
-		if err := rows.Scan(&project.ID, &project.DomainID, &project.CategoryID, &project.Name, &settingsJSON, &project.CreatedAt, &project.UpdatedAt); err != nil {
+		project, err := scanProjectRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		project.DomainID = normalizeDomainID(project.DomainID)
-		project.CategoryID = normalizeRepositoryCategoryID(project.CategoryID)
-		if settingsJSON != "" && settingsJSON != "null" {
-			if err := json.Unmarshal([]byte(settingsJSON), &project.Settings); err != nil {
-				return nil, fmt.Errorf("unmarshal project settings: %w", err)
-			}
-		}
-		projects = append(projects, &project)
+		projects = append(projects, project)
 	}
 	return projects, rows.Err()
 }

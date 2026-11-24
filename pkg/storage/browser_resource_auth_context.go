@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -113,21 +112,7 @@ func (s *SQLiteStore) getServiceAccountByQueryContext(ctx context.Context, query
 }
 
 func (s *SQLiteStore) GetProjectContext(ctx context.Context, id string) (*Project, error) {
-	var project Project
-	var settingsJSON string
-	err := s.db.QueryRowContext(ctx, `SELECT id, COALESCE(domain_id, ''), COALESCE(category_id, ''), name, COALESCE(settings_json, ''), created_at, updated_at FROM projects WHERE id = ?`, id).Scan(
-		&project.ID, &project.DomainID, &project.CategoryID, &project.Name, &settingsJSON, &project.CreatedAt, &project.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	project.DomainID = normalizeDomainID(project.DomainID)
-	project.CategoryID = normalizeRepositoryCategoryID(project.CategoryID)
-	if settingsJSON != "" && settingsJSON != "null" {
-		if err := json.Unmarshal([]byte(settingsJSON), &project.Settings); err != nil {
-			return nil, fmt.Errorf("unmarshal project settings: %w", err)
-		}
-	}
-	return &project, nil
+	return scanProjectRow(s.db.QueryRowContext(ctx, `SELECT `+projectSelectColumns+` FROM projects WHERE id = ?`, id))
 }
 
 func (s *SQLiteStore) GetRepositoryCategoryContext(ctx context.Context, id string) (*RepositoryCategory, error) {

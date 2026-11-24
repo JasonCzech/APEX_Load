@@ -382,6 +382,12 @@ erDiagram
 | `replay_session_leases` | `session_id` | `project_id` → `projects` (no constraint) | 7 |
 | `replay_artifact_receipts` | `session_id` | `project_id` → `projects` (no constraint) | 9 |
 
+Notes on table names:
+
+- `bruno_source_artifacts`: Despite the name, holds the retained source files of every import format, not only Bruno; `source_format` says which.
+- `bruno_source_revisions`: Despite the name, holds the import source history of scripts from every import format, not only Bruno, one row per import or re-import; `source_format` says which.
+- `bruno_native_import_batches`: Bruno only: the receipt of one native Bruno collection import, which can create several scripts.
+
 ## Scenarios & test data
 
 A scenario has no project column of its own: its project is the project of the scripts in its ordered scenario_scripts groups. Shared data pools and project live tables are bound to a scenario through scenario_data_pool_bindings.
@@ -757,6 +763,10 @@ erDiagram
 | `baseline_comparison_snapshots` | `id` | `test_id` → `tests`; `project_id` → `projects` (no constraint) | 5 |
 | `usage_accounting_snapshots` | `id` | `project_id` → `projects` (no constraint) | 5 |
 | `test_telemetry_policy_segments` | `test_id`, `sequence` | `test_id` → `tests` | 10 |
+
+Notes on table names:
+
+- `tests`: Holds runs: one row per run of a scenario (or of scripts run on their own), with its status, timing and frozen settings. A test definition is a scenario.
 
 ## Run analysis & live state
 
@@ -1168,7 +1178,7 @@ erDiagram
 
 ## APM & observability connections
 
-Per-project connections to Dynatrace, Elastic and Prometheus, and the Grafana and native dashboards a project has imported or defined. AppDynamics monitoring is retired; the appdynamics_* tables preserve historical retained records only. Inspections and operations are durable records of the calls made through a connection.
+Per-project connections to Dynatrace, Elastic and Prometheus, and the Grafana and native dashboards a project has imported or defined. AppDynamics monitoring is retired: appdynamics_connections preserves historical records only, while the other appdynamics_* tables hold current data of other integrations (see the notes below). Inspections and operations are durable records of the calls made through a connection.
 
 ```mermaid
 erDiagram
@@ -1273,6 +1283,12 @@ erDiagram
 | `grafana_dashboard_snapshots` | `test_id` | `test_id` → `tests`; `project_id` → `projects` (no constraint) | 4 |
 | `dashboard_definitions` | `id` | `project_id` → `projects` (no constraint) | 10 |
 | `dashboard_definition_revisions` | `definition_id`, `revision` | `definition_id` → `dashboard_definitions` (no constraint); `project_id` → `projects` (no constraint) | 9 |
+
+Notes on table names:
+
+- `appdynamics_inspections`: Despite the name, holds the inspections (connection tests, discovery and previews) of Prometheus connections. AppDynamics monitoring is retired: rows whose `provider` is `appdynamics` are historical records only.
+- `appdynamics_quota_pools`: Despite the name, holds the shared request-quota pools of the Prometheus, Elastic and Dynatrace integrations, one per monitored account; no AppDynamics data.
+- `appdynamics_quota_leases`: Despite the name, holds the executors admitted to each pool in `appdynamics_quota_pools` by the Prometheus, Elastic and Dynatrace integrations; no AppDynamics data.
 
 ## GitHub integration
 

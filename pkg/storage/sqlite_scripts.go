@@ -56,24 +56,12 @@ func (s *SQLiteStore) SaveScript(script *dsl.Script) error {
 		return fmt.Errorf("script %q belongs to another project", script.ID)
 	}
 
-	query := `INSERT INTO scripts (id, ref_key, name, protocol, version, project_id, folder_id, generated_by, generated_from, metadata_json, goal_config_json, config, data_sources, parameters, init, actions, teardown, created_at, updated_at)
-			  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			  ON CONFLICT(id) DO UPDATE SET
-			  ref_key=CASE WHEN TRIM(COALESCE(excluded.ref_key, '')) = '' THEN scripts.ref_key ELSE excluded.ref_key END,
-			  name=excluded.name, protocol=excluded.protocol, version=excluded.version,
-			  folder_id=excluded.folder_id,
-			  generated_by=excluded.generated_by, generated_from=excluded.generated_from,
-			  metadata_json=excluded.metadata_json, goal_config_json=excluded.goal_config_json,
-			  config=excluded.config, data_sources=excluded.data_sources, parameters=excluded.parameters,
-			  init=excluded.init, actions=excluded.actions, teardown=excluded.teardown,
-			  updated_at=excluded.updated_at
+	query := `INSERT INTO scripts (` + scriptRowColumns + `)
+			  VALUES (` + scriptRowPlaceholders + `)
+			  ON CONFLICT(id) DO UPDATE SET ` + scriptBodyFromExcluded + `
 			  WHERE scripts.project_id=excluded.project_id`
 
-	result, err := tx.Exec(query,
-		script.ID, script.RefKey, script.Name, script.Protocol, script.Version, script.ProjectID, script.FolderID,
-		script.GeneratedBy, script.GeneratedFrom,
-		encoded.metadata, encoded.goals, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown,
-		script.CreatedAt, script.UpdatedAt)
+	result, err := tx.Exec(query, scriptRowValues(script, encoded)...)
 	if err != nil {
 		return err
 	}
@@ -141,13 +129,9 @@ func (s *SQLiteStore) createScriptAuthoringIfAbsent(script *dsl.Script, completi
 	if err := CheckAuthoringReceiptFault(AuthoringReceiptFaultPostClaimPreResourceInsert, AuthoringPurposeScriptCreate, script.ID); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAuthoringReceiptFaultBeforeCommit, err)
 	}
-	result, err := tx.Exec(`INSERT INTO scripts (id, ref_key, name, protocol, version, project_id, folder_id, generated_by, generated_from, metadata_json, goal_config_json, config, data_sources, parameters, init, actions, teardown, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO NOTHING`,
-		script.ID, script.RefKey, script.Name, script.Protocol, script.Version, script.ProjectID, script.FolderID,
-		script.GeneratedBy, script.GeneratedFrom,
-		encoded.metadata, encoded.goals, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown,
-		script.CreatedAt, script.UpdatedAt)
+	result, err := tx.Exec(`INSERT INTO scripts (`+scriptRowColumns+`)
+		VALUES (`+scriptRowPlaceholders+`)
+		ON CONFLICT(id) DO NOTHING`, scriptRowValues(script, encoded)...)
 	if err != nil {
 		// An id conflict is DO NOTHING, so the only unique index left to
 		// violate is the reference key's.

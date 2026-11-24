@@ -669,13 +669,36 @@ PostgreSQL integer width: every schema `INTEGER` column is created as
 `BIGINT`. The one-time `int4` widening of earlier releases is gone with the
 other upgrade steps, because no earlier database is upgraded.
 
-Upgrades and HA: every controller replica of a deployment moves to this
-release together, on the same new database. A rolling upgrade from an earlier
-build is not possible: the new build refuses the old database, and an earlier
-build refuses the new one (`database schema version 100 is newer than
-supported version 98`) before it changes anything. Back up before upgrading;
-nothing is backed up automatically. Later releases add numbered migrations
-after the baseline that run once at startup, each in its own transaction.
+Upgrades and HA:
+
+- **A database created before the new schema cannot be upgraded.** A
+  database an earlier build created (ledger versions 1 to 98, or APEX Load
+  tables without a ledger) is refused and left unchanged; its data is not
+  carried over. Start the new build on a new, empty database, or a new
+  PostgreSQL schema. Keep the old database, and the earlier build, for as long
+  as you need its data.
+- **All replicas move together.** Every controller replica of a deployment
+  moves to this release at once, on the same new database. A rolling upgrade
+  from an earlier build is not possible: the new build refuses the old
+  database, and an earlier build refuses the new one (`database schema version
+  100 is newer than supported version 98`) before it changes anything.
+- **No rollback across a schema version without a restore.** A build refuses
+  a database whose schema version is above its own, so going back to an
+  earlier release means its own earlier database or a restored backup.
+- **Back up before upgrading.** Nothing is backed up automatically, not
+  before the baseline is built and not before a later release's migrations
+  run (see [PostgreSQL Backup And Restore](#postgresql-backup-and-restore);
+  for SQLite, stop the controller and copy the database file with its `-wal`
+  file, if there is one).
+
+Later releases add numbered migrations after the baseline that run once at
+startup, each in its own transaction (see **Schema migrations after the
+baseline** above). No release has one yet: until the first does, every
+install is fresh. Support for changing an installed database beyond running
+a migration's own statements (SQLite table rebuilds, retiring objects,
+statement-level validation, migration-declared triggers, functions and online
+indexes, and checks that make a rolling upgrade across a migration safe) is
+added with the first migration that needs it.
 
 The controller also refuses to start with `APEXLOAD_CONTROLLER_HA=true` unless
 `APEXLOAD_STORE=postgres`. The store backend is selected by `APEXLOAD_STORE`,
