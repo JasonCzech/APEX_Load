@@ -2667,6 +2667,15 @@ func serviceAccountOutlivesCaller(target *time.Time, ceiling *time.Time) bool {
 	return ceiling != nil && (target == nil || target.After(*ceiling))
 }
 
+// serviceAccountUpdateIsPureDeactivation reports whether an update only sets
+// active=false.
+func serviceAccountUpdateIsPureDeactivation(req AuthServiceAccountUpdateRequest) bool {
+	return req.Active != nil && !*req.Active &&
+		req.Name == nil && req.Description == nil && req.OwnerID == nil && req.ContactEmail == nil &&
+		req.GlobalRoles == nil && req.ProjectRoles == nil && req.DomainRoles == nil && req.RepositoryRoles == nil &&
+		req.Scopes == nil && req.ExpiresAt == nil && req.RotationIntervalDays == nil
+}
+
 // rejectServiceAccountOutlivingCaller writes a 403 and returns true when the
 // caller is an expiring service account and target would outlive it.
 func (s *Server) rejectServiceAccountOutlivingCaller(w http.ResponseWriter, r *http.Request, target *time.Time) bool {
@@ -2735,9 +2744,13 @@ func (s *Server) handleUpdateServiceAccount(w http.ResponseWriter, r *http.Reque
 	if !applyServiceAccountUpdate(w, account, req) {
 		return
 	}
-	// Checked on the resulting expiry, so an expiring caller can neither extend
-	// an account past its own expiry nor re-permission a longer-lived one.
-	if s.rejectServiceAccountOutlivingCaller(w, r, account.ExpiresAt) {
+	// Checked on the resulting account, so an expiring caller can neither extend
+	// an account past its own expiry nor re-permission or re-enable a
+	// longer-lived one. A pure deactivation grants nothing, so it is exempt: the
+	// recovery key can still disable a compromised key. Any other field in the
+	// same request (roles, scopes, expiry…) keeps the check, so permissions
+	// cannot be staged on a disabled account for a later re-enable.
+	if !serviceAccountUpdateIsPureDeactivation(req) && s.rejectServiceAccountOutlivingCaller(w, r, account.ExpiresAt) {
 		return
 	}
 	account.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)

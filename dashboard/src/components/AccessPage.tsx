@@ -438,6 +438,8 @@ export default function AccessPage({
   // offboarded; a system administrator can then explicitly restore it.
   const [offboardedConflict, setOffboardedConflict] = useState(false)
   const [restoreOffboarded, setRestoreOffboarded] = useState(false)
+  const onboardSubjectRef = useRef("")
+  onboardSubjectRef.current = userForm.subject.trim()
   const [editUserForm, setEditUserForm] = useState<UserForm>(EMPTY_USER_FORM)
   const [onboardDirty, setOnboardDirty] = useState({ subject: false, email: false })
   const [onboardTouched, setOnboardTouched] = useState({ subject: false, email: false })
@@ -1170,6 +1172,7 @@ export default function AccessPage({
       setUserActionMessage('')
       return false
     }
+    const submittedSubject = userForm.subject.trim()
     const tracker = {
       promise: Promise.resolve(false),
       fromGuard: Boolean(options?.fromGuard),
@@ -1228,7 +1231,7 @@ export default function AccessPage({
           } catch (error: unknown) {
             if (!tracker.cancelledByDiscard && mountedRef.current) {
               const message = getErrorMessage(error, 'Unable to create user')
-              if (entra && canManageUserLifecycle && /offboarded/i.test(message)) setOffboardedConflict(true)
+              if (entra && canManageUserLifecycle && /offboarded/i.test(message) && onboardSubjectRef.current === submittedSubject) setOffboardedConflict(true)
               setUserActionError(message)
               setUserActionMessage('')
             }
@@ -3385,6 +3388,9 @@ export default function AccessPage({
                   {entra && authStatus?.graph_enabled && <EntraDirectorySearch kind="users" onSelect={item => {
                     setUserForm(previous => ({ ...previous, subject: item.id, displayName: item.display_name }))
                     setOnboardDirty(previous => ({ ...previous, subject: true }))
+                    // A restore applies only to the identity that was refused.
+                    setOffboardedConflict(false)
+                    setRestoreOffboarded(false)
                   }} />}
                   <FormField
                     label={entra ? "Entra object ID" : "Subject"}

@@ -95,6 +95,22 @@ func (s *Server) clearEntraCookie(w http.ResponseWriter, settings AuthSettings, 
 	s.clearAuthCookie(w, settings, entraCookie(settings, name), "/")
 }
 
+// clearLegacyEntraCookies removes Entra cookies a browser still holds under
+// their names and paths from before the __Host- prefix: the session at "/" and
+// the browser binding and callback status at "/api/v1/auth". They are
+// ignored once the prefix is in use; clearing them on sign-in and sign-out just
+// stops browsers sending stale values until they expire.
+func (s *Server) clearLegacyEntraCookies(w http.ResponseWriter, r *http.Request, settings AuthSettings) {
+	if entraCookie(settings, entraSessionCookie) == entraSessionCookie {
+		return // No prefix in use, so the current names are the legacy names.
+	}
+	for name, path := range map[string]string{entraSessionCookie: "/", entraBrowserCookie: "/api/v1/auth", entraStatusCookie: "/api/v1/auth"} {
+		if _, err := r.Cookie(name); err == nil {
+			s.clearAuthCookie(w, settings, name, path)
+		}
+	}
+}
+
 func (s *Server) consumeEntraCallbackStatus(w http.ResponseWriter, r *http.Request, settings AuthSettings) string {
 	if _, err := r.Cookie(entraCookie(settings, entraStatusCookie)); err != nil {
 		return ""
@@ -254,6 +270,7 @@ func (s *Server) handleEntraCallback(w http.ResponseWriter, r *http.Request, set
 		return
 	}
 	s.clearEntraCookie(w, settings, entraStatusCookie)
+	s.clearLegacyEntraCookies(w, r, settings)
 	http.Redirect(w, r, sanitizeReturnTo(attempt.ReturnTo), http.StatusSeeOther)
 }
 
@@ -375,6 +392,7 @@ func (s *Server) handleEntraLogout(w http.ResponseWriter, r *http.Request, setti
 	s.clearEntraCookie(w, settings, entraSessionCookie)
 	s.clearEntraCookie(w, settings, entraBrowserCookie)
 	s.clearEntraCookie(w, settings, entraStatusCookie)
+	s.clearLegacyEntraCookies(w, r, settings)
 	s.recordAuditEvent(r, "auth.oidc.logout", "success", "auth_session", "", "", nil)
 	destination := "/?signed_out=1"
 	if settings.SingleSignOut != nil && *settings.SingleSignOut {

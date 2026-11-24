@@ -1119,7 +1119,7 @@ function AppShell({
       projects: projectsAuthorized ? domainProjects : NO_VISIBLE_PROJECTS,
       projectsLoading,
       projectsError,
-      activeProject,
+      activeProject: projectsAuthorized ? activeProject : null,
       setActiveProject,
 			removeProject,
       refreshProjects,

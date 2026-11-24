@@ -255,7 +255,7 @@ func loginRateLimitClientIP(r *http.Request, settings AuthSettings) net.IP {
 	}
 	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(hops) - 1; i >= 0; i-- {
-		hop := net.ParseIP(strings.TrimSpace(hops[i]))
+		hop := parseForwardedHop(hops[i])
 		if hop == nil {
 			break
 		}
@@ -264,6 +264,20 @@ func loginRateLimitClientIP(r *http.Request, settings AuthSettings) net.IP {
 		}
 	}
 	return peer
+}
+
+// parseForwardedHop parses one X-Forwarded-For entry. Some ingresses (Azure
+// Application Gateway among them) append the client port ("ip:port", or
+// "[v6]:port" for IPv6), so a bare net.ParseIP would reject the hop.
+func parseForwardedHop(raw string) net.IP {
+	hop := strings.TrimSpace(raw)
+	if ip := net.ParseIP(hop); ip != nil {
+		return ip
+	}
+	if host, _, err := net.SplitHostPort(hop); err == nil {
+		return net.ParseIP(host)
+	}
+	return net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(hop, "["), "]"))
 }
 
 func requestSourceIP(r *http.Request) net.IP {

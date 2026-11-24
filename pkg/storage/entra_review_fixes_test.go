@@ -107,3 +107,58 @@ func TestProjectDeleteRemovesMappingsLeftWithoutGrants(t *testing.T) {
 		t.Fatal("project row survived deletion")
 	}
 }
+
+// A successful sign-in Graph refresh clears a scheduled failure, makes the user
+// due again, never advances attempted_at, and blocks an older in-flight
+// scheduled attempt from publishing a stale result over it.
+func TestLoginGraphRefreshBookkeeping(t *testing.T) {
+	store := newAuthPhase1SQLiteStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	d := EntraDirectory{Generation: 7}
+	failedAt, retryAt := now.Add(-time.Minute), now.Add(5*time.Minute)
+	if _, err := store.db.Exec(`INSERT INTO entra_graph_refreshes (generation, user_id, observation_sequence, attempted_at, next_attempt_at, error_code)
+		VALUES (7, 'failed', 1, ?, ?, 'permission_denied')`, failedAt, retryAt); err != nil {
+		t.Fatal(err)
+	}
+	mark := func(userID string, sequence int64) {
+		t.Helper()
+		tx, err := store.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := markEntraGraphRefreshedAtLogin(ctx, tx, d, userID, []EntraObservation{{Kind: "graph_group", Available: true, Sequence: sequence, IssuedAt: now}}, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(userID string) (seq int64, attempted, next time.Time, code string) {
+		t.Helper()
+		if err := store.db.QueryRow(`SELECT observation_sequence, attempted_at, next_attempt_at, error_code FROM entra_graph_refreshes
+			WHERE generation = 7 AND user_id = ?`, userID).Scan(&seq, &attempted, &next, &code); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	mark("failed", 3)
+	if seq, attempted, next, code := read("failed"); seq != 3 || code != "" || !attempted.Equal(failedAt) || next.After(now) {
+		t.Fatalf("failed row after sign-in = seq %d code %q attempted %s next %s", seq, code, attempted, next)
+	}
+	mark("fresh", 4)
+	if seq, attempted, _, code := read("fresh"); seq != 4 || code != "" || !attempted.Equal(entraGraphNeverAttempted) {
+		t.Fatalf("new row after sign-in = seq %d code %q attempted %s", seq, code, attempted)
+	}
+	// An older in-flight scheduled attempt (sequence 2) must not overwrite it.
+	if _, err := store.db.Exec(`INSERT INTO entra_graph_refreshes (generation, user_id, observation_sequence, attempted_at, next_attempt_at, error_code)
+		VALUES (7, 'failed', 2, ?, ?, 'unavailable') ON CONFLICT(generation, user_id) DO UPDATE SET observation_sequence = excluded.observation_sequence,
+		attempted_at = excluded.attempted_at, next_attempt_at = excluded.next_attempt_at, error_code = excluded.error_code
+		WHERE entra_graph_refreshes.observation_sequence < excluded.observation_sequence`, now, retryAt); err != nil {
+		t.Fatal(err)
+	}
+	if seq, _, _, code := read("failed"); seq != 3 || code != "" {
+		t.Fatalf("stale scheduled publish applied over sign-in: seq %d code %q", seq, code)
+	}
+}

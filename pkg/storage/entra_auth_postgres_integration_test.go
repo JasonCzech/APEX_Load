@@ -62,9 +62,11 @@ func TestEntraRepositoryGrantRacesDomainDeletionPostgres(t *testing.T) {
 	if err := finishEntraPostgresWrite(t, ctx, done); err != nil {
 		t.Fatal(err)
 	}
+	// The repository grant was the mapping's only grant, so pruning it removes
+	// the mapping too; a surviving grant or empty mapping would be a defect.
 	got, err := store.GetDirectoryRoleMapping(ctx, EntraDirectory{Cloud: "public", TenantID: "tenant"}, mapping.ID)
-	if err != nil || len(got.Grants) != 0 || got.Revision != 2 {
-		t.Fatalf("repository disappeared while leaving its Entra grant: %+v, %v", got, err)
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("repository disappeared while leaving its Entra grant or an empty mapping: %+v, %v", got, err)
 	}
 }
 
@@ -391,9 +393,10 @@ func TestEntraDomainAndProjectPruneShareLockOrderPostgres(t *testing.T) {
 	if err != nil || len(remaining.ProjectRoles)+len(remaining.DomainRoles)+len(remaining.RepositoryRoles) != 0 {
 		t.Fatalf("service-account prune lost a scope removal: %+v, %v", remaining, err)
 	}
+	// Both scopes were pruned, so the mapping has no grants left and is removed.
 	got, err := store.GetDirectoryRoleMapping(ctx, EntraDirectory{Cloud: mapping.Cloud, TenantID: mapping.TenantID}, mapping.ID)
-	if err != nil || len(got.Grants) != 0 || got.Revision != 3 {
-		t.Fatalf("directory scope prune: %+v, %v", got, err)
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("directory scope prune left an empty mapping: %+v, %v", got, err)
 	}
 }
 

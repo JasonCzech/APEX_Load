@@ -285,7 +285,9 @@ previous Entra sessions and writes an `auth.entra.offline_recovery` audit event.
    Use the key to restore normal administrator access as in Path A. The
    recovery key cannot create, rotate or edit a service account that would
    outlive its own one-hour expiry (the API returns `403`), so rotate or
-   re-create the break-glass key from a restored administrator session. Verify two
+   re-create the break-glass key from a restored administrator session. It can
+   still disable a compromised key: an update that only sets `active` to `false`
+   is allowed. Verify two
    independent administrator sign-ins, then delete the temporary service account
    and remove the key file. Restart the remaining replicas and verify readiness
    before restoring public ingress.

@@ -208,18 +208,28 @@ export default function AuthGate({
         ? "Your Microsoft account has no APEX Load access. Contact an administrator."
         : ""
     : "";
-  // Landing-card wording for Entra callback outcomes, which the server reports
-  // through session_status. A failed callback (cancelled at Microsoft, wrong
-  // tenant or account, or an expired sign-in attempt) arrives as "invalid".
-  const entraSignInMessage = microsoft && state.status === "ready"
+  // Landing-card wording for Entra sign-in outcomes, which the server reports
+  // through session_status. "invalid" covers both a failed callback (cancelled
+  // at Microsoft, wrong tenant or account, an expired sign-in attempt) and a
+  // session cookie that no longer verifies.
+  const currentEntraSignInMessage = microsoft && state.status === "ready"
     ? state.auth.session_status === "invalid"
-      ? "Microsoft sign-in did not complete. Sign in with Microsoft again, using your work account for this organization."
+      ? "Your Microsoft sign-in did not complete or is no longer valid. Sign in with Microsoft again, using your work account for this organization."
       : state.auth.session_status === "unavailable"
         ? "Microsoft sign-in is temporarily unavailable. Try again in a few minutes."
         : state.auth.session_status === "expired"
           ? "Your APEX Load session has expired. Sign in with Microsoft again to continue."
           : ""
     : "";
+  // The server's callback-outcome status is one-shot (cleared on the first
+  // status read), so the next poll reports "missing". Keep the last outcome on
+  // the landing card until the user signs in or starts a new sign-in.
+  const [stickyEntraSignInMessage, setStickyEntraSignInMessage] = useState("");
+  if (currentEntraSignInMessage && currentEntraSignInMessage !== stickyEntraSignInMessage) {
+    setStickyEntraSignInMessage(currentEntraSignInMessage);
+  }
+  const entraSignInMessage = currentEntraSignInMessage
+    || (microsoft && state.status === "ready" && !state.auth.authenticated && state.auth.session_status === "missing" ? stickyEntraSignInMessage : "");
 
   const blockedMessage =
     state.status === "ready" && state.auth.mode === "oidc"
@@ -281,8 +291,18 @@ export default function AuthGate({
       clearRecentApiFailures();
       if (localLogin) reloadAuthentication();
       else {
-        navigating = true;
-        window.location.assign(payload?.redirect_url ? resolveApiResourceUrl(payload.redirect_url) : microsoft ? "/?signed_out=1" : loginUrl);
+        const destination = payload?.redirect_url ? resolveApiResourceUrl(payload.redirect_url) : microsoft ? "/?signed_out=1" : loginUrl;
+        try {
+          window.location.assign(destination);
+          navigating = true;
+        } catch {
+          // The server already cleared the session; only the redirect failed.
+          if (microsoft) {
+            setLoginError("You are signed out of APEX Load, but the browser could not open the sign-out page. Reload the page to continue.");
+            return;
+          }
+          throw new Error("The sign-out redirect could not be opened.");
+        }
       }
     } catch (cause: unknown) {
       if (localLogin || microsoft) {
@@ -380,6 +400,7 @@ export default function AuthGate({
     if (state.status !== "ready" || !state.auth.login_url) return;
     setLoginPending(true);
     setLoginError("");
+    setStickyEntraSignInMessage("");
     try {
       const loginURL = new URL(resolveApiResourceUrl(state.auth.login_url));
       if (typeof window !== "undefined") {

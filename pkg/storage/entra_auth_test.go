@@ -57,6 +57,7 @@ func testEntraLegacyWriteGeneration(t *testing.T, store *SQLiteStore) {
 		assertDenied("session revocation", err)
 		_, err = store.DeleteLegacyUser(ctx, 0, user.ID)
 		assertDenied("delete", err)
+		assertDenied("last seen", store.UpdateLegacyUserIdentitySeen(ctx, 0, user.ID, user.Subject, "unexpected update", "", now, now))
 	}
 	if unchanged, err := store.GetUser(user.ID); err != nil || !unchanged.Active || unchanged.SessionEpoch != 0 || unchanged.DisplayName != "" || len(unchanged.Bindings) != 1 {
 		t.Fatalf("legacy activity changed after cutover: %+v, %v", unchanged, err)
@@ -70,6 +71,15 @@ func testEntraLegacyWriteGeneration(t *testing.T, store *SQLiteStore) {
 	}
 	if changed, err := store.UpdateLegacyUserActive(ctx, generation, user.ID, false, now); err != nil || !changed {
 		t.Fatalf("legacy mutation under restored provider = %t, %v", changed, err)
+	}
+	if err := store.UpdateLegacyUserIdentitySeen(ctx, generation, user.ID, user.Subject, "Seen", "", now, now); err != nil {
+		t.Fatalf("last-seen update under restored provider: %v", err)
+	}
+	if err := store.UpdateLegacyUserIdentitySeen(ctx, generation, user.ID, "renamed-subject", "Seen", "", now, now); !errors.Is(err, ErrUserConcurrentChange) {
+		t.Fatalf("last-seen update for a changed subject = %v", err)
+	}
+	if seen, err := store.GetUser(user.ID); err != nil || seen.DisplayName != "Seen" {
+		t.Fatalf("last-seen update not persisted: %+v, %v", seen, err)
 	}
 }
 

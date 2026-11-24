@@ -60,6 +60,8 @@ func TestLoginRateLimitClientIPTrustsForwardedForOnlyFromTrustedProxies(t *testi
 		{"no proxies configured uses peer", "10.1.2.3:4000", "198.51.100.1", "10.1.2.3", AuthSettings{}},
 		{"trusted proxy without header uses peer", "10.1.2.3:4000", "", "10.1.2.3", settings},
 		{"malformed hop falls back to peer", "10.1.2.3:4000", "not-an-ip", "10.1.2.3", settings},
+		{"hop with port (Application Gateway)", "10.1.2.3:4000", "198.51.100.1:51234", "198.51.100.1", settings},
+		{"bracketed IPv6 hop with port", "10.1.2.3:4000", "[2001:db8::1]:443", "2001:db8::1", settings},
 	} {
 		if got := loginRateLimitClientIP(request(tc.remote, tc.forwarded), tc.settings); got == nil || got.String() != tc.want {
 			t.Errorf("%s: client = %v, want %s", tc.name, got, tc.want)
@@ -103,14 +105,45 @@ func TestEntraCookieNameUsesHostPrefixWhenSecure(t *testing.T) {
 }
 
 func TestEntraGraphPermanentErrorsBackOffLonger(t *testing.T) {
-	for _, code := range []string{"permission_denied", "credential_unavailable", "invalid_object_id"} {
+	for _, code := range []string{"permission_denied", "invalid_object_id"} {
 		if !entraGraphPermanentError(code) {
 			t.Errorf("%s should back off for %s", code, entraGraphPermanentRetry)
 		}
 	}
-	for _, code := range []string{"throttled", "unavailable", "invalid_response"} {
+	// Shared-token failures pause refresh app-wide for a minute instead.
+	for _, code := range []string{"throttled", "unavailable", "invalid_response", "credential_unavailable"} {
 		if entraGraphPermanentError(code) {
 			t.Errorf("%s is transient", code)
+		}
+	}
+}
+
+func TestGraphRetryAfterIsCapped(t *testing.T) {
+	if got := graphRetryAfter("86400"); got != maxGraphRetryAfter {
+		t.Fatalf("Retry-After of a day = %s, want cap %s", got, maxGraphRetryAfter)
+	}
+	if got := graphRetryAfter("30"); got != 30*time.Second {
+		t.Fatalf("Retry-After 30 = %s", got)
+	}
+	if got := graphRetryAfter(""); got != time.Minute {
+		t.Fatalf("missing Retry-After = %s", got)
+	}
+}
+
+func TestServiceAccountPureDeactivationIsTheOnlyExemptUpdate(t *testing.T) {
+	no, yes := false, true
+	never := ""
+	if !serviceAccountUpdateIsPureDeactivation(AuthServiceAccountUpdateRequest{Active: &no}) {
+		t.Fatal("a pure deactivation was not exempt")
+	}
+	for name, req := range map[string]AuthServiceAccountUpdateRequest{
+		"activation":           {Active: &yes},
+		"deactivate and roles": {Active: &no, GlobalRoles: &[]string{RoleSystemAdmin}},
+		"deactivate and never": {Active: &no, ExpiresAt: &never},
+		"roles only":           {GlobalRoles: &[]string{RoleViewer}},
+	} {
+		if serviceAccountUpdateIsPureDeactivation(req) {
+			t.Errorf("%s was exempt from the outlive rule", name)
 		}
 	}
 }

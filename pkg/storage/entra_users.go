@@ -274,6 +274,11 @@ func (s *SQLiteStore) LinkEntraUser(ctx context.Context, in EntraUserMutation) e
 	}
 	d := in.Directory
 	if err := checkEntraUserTarget(tx, d, in.ObjectID, false); err != nil {
+		// Linking cannot restore an offboarded identity, so report the plain
+		// conflict rather than the onboarding-only "restore it explicitly" text.
+		if errors.Is(err, ErrEntraIdentityOffboarded) {
+			return ErrDirectoryConflict
+		}
 		return err
 	}
 	subject := "entra:" + d.TenantID + ":" + in.ObjectID

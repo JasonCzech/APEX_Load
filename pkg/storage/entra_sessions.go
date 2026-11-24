@@ -419,10 +419,22 @@ func (s *SQLiteStore) PruneEntraAuth(ctx context.Context, now time.Time) error {
 	return err
 }
 
-// markEntraGraphRefreshedAtLogin records a successful login-time Graph refresh
-// in entra_graph_refreshes, so a user whose last scheduled attempt failed stops
-// counting as failed in diagnostics once a sign-in refreshed them. The sequence
-// guard keeps a newer scheduled result from being overwritten.
+// entraGraphNeverAttempted is the attempted_at recorded for a refresh row that
+// a sign-in created: the leader has not attempted this user, so any open manual
+// sync still counts them as pending.
+var entraGraphNeverAttempted = time.Unix(0, 0).UTC()
+
+// markEntraGraphRefreshedAtLogin records a successful sign-in Graph refresh in
+// the refresh bookkeeping:
+//   - it clears a previous scheduled failure, so diagnostics stop counting the
+//     user as failed;
+//   - it raises observation_sequence to the sign-in's, so an older scheduled
+//     attempt still in flight cannot publish a stale error over it;
+//   - it makes the user due now (next_attempt_at), so a manual sync is not
+//     held back by a permanent-error backoff the sign-in has cleared.
+//
+// attempted_at is never advanced here (a new row gets entraGraphNeverAttempted):
+// manual-sync completion stays defined by the leader's own refresh attempts.
 func markEntraGraphRefreshedAtLogin(ctx context.Context, tx *storeTx, d EntraDirectory, userID string, observations []EntraObservation, now time.Time) error {
 	for _, observation := range observations {
 		if observation.Kind != "graph_group" || !observation.Available || observation.Sequence == 0 {
@@ -430,9 +442,9 @@ func markEntraGraphRefreshedAtLogin(ctx context.Context, tx *storeTx, d EntraDir
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO entra_graph_refreshes (generation, user_id, observation_sequence, attempted_at, next_attempt_at, error_code)
 			VALUES (?, ?, ?, ?, ?, '') ON CONFLICT(generation, user_id) DO UPDATE SET observation_sequence = excluded.observation_sequence,
-			attempted_at = excluded.attempted_at, next_attempt_at = excluded.next_attempt_at, error_code = excluded.error_code
+			next_attempt_at = excluded.next_attempt_at, error_code = ''
 			WHERE entra_graph_refreshes.observation_sequence < excluded.observation_sequence`,
-			d.Generation, userID, observation.Sequence, observation.IssuedAt, now); err != nil {
+			d.Generation, userID, observation.Sequence, entraGraphNeverAttempted, now); err != nil {
 			return err
 		}
 	}

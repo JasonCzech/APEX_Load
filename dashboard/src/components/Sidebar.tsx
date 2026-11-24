@@ -248,11 +248,16 @@ export default function Sidebar({
   const isDevDashboard = authStatus?.mode === 'dev'
   const isDevUserPreview = isDevDashboard && devViewMode === 'user'
   const groupedProjects = authStatus?.provider === 'entra'
-  const renderProjectOption = (project: Project) => (
+  // A project can be switched to only once its domain is known (the workspace
+  // scope is domain + project), so projects whose domain has not loaded are
+  // listed but disabled rather than silently doing nothing on click.
+  const renderProjectOption = (project: Project, unavailable = false) => (
     <button
       key={project.id}
       className={`project-menu-item ${activeProject?.id === project.id ? 'active' : ''}`}
       aria-current={activeProject?.id === project.id ? 'true' : undefined}
+      disabled={unavailable}
+      title={unavailable ? 'This project’s domain details are not available yet.' : undefined}
       onClick={() => {
         onProjectChange?.(project)
         setProjectOpen(false)
@@ -631,15 +636,15 @@ export default function Sidebar({
                       if (matches.length === 0) return null
                       return <div key={domain.id} role="group" aria-label={domain.name}>
                         <p className="project-menu-empty" aria-hidden="true">{domain.name}</p>
-                        {matches.map(renderProjectOption)}
+                        {matches.map(project => renderProjectOption(project))}
                       </div>
                     })}
                     {ungrouped.length > 0 && <div key="__ungrouped" role="group" aria-label="Other projects">
-                      <p className="project-menu-empty" aria-hidden="true">Other projects</p>
-                      {ungrouped.map(renderProjectOption)}
+                      <p className="project-menu-empty">Other projects (domain details unavailable)</p>
+                      {ungrouped.map(project => renderProjectOption(project, true))}
                     </div>}
                   </>
-                })() : projects.map(renderProjectOption)}
+                })() : projects.map(project => renderProjectOption(project))}
             </div>
             {canCreateProjects && !isDevUserPreview && onCreateProject && (
               <button
