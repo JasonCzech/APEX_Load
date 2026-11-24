@@ -52,10 +52,9 @@ var appSettingsVisibleKeys = []string{
 	"analysis_volume_identity_v1", "internal:monitor-management:retention-cursor:v1",
 }
 
-// appSettingsVisiblePrefixes are key families of counters, annotations and
-// per-run state.
+// appSettingsVisiblePrefixes are key families of counters and recorder state.
 var appSettingsVisiblePrefixes = []string{
-	"refseq:", "report:annotations:", "report:verdict:", "run:notifications:", "import.browser_recorder.locator.v1.",
+	"refseq:", "import.browser_recorder.locator.v1.",
 }
 
 // redactedColumns are redacted although their names look harmless: the value

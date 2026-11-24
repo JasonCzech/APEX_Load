@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ---- helpers -------------------------------------------------------------
@@ -757,10 +758,24 @@ func isUniqueConstraintErr(err error) bool {
 		strings.Contains(message, "duplicate key")
 }
 
-// isForeignKeyConstraintErr matches both dialects' foreign-key violation text.
+// isForeignKeyConstraintErr matches both dialects' foreign-key violation by
+// error code: SQLite's extended SQLITE_CONSTRAINT_FOREIGNKEY (787) and
+// PostgreSQL's foreign_key_violation (23503).
 func isForeignKeyConstraintErr(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key constraint")
+	if err == nil {
+		return false
+	}
+	var coded interface{ Code() int }
+	if errors.As(err, &coded) && coded.Code() == sqliteConstraintForeignKey {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
+
+// sqliteConstraintForeignKey is SQLITE_CONSTRAINT_FOREIGNKEY, the extended
+// result code of a foreign-key violation.
+const sqliteConstraintForeignKey = 787
 
 const generatorMetadataSelect = `SELECT generator_id, COALESCE(target, ''), fleet_pool_id, COALESCE(region, ''),
 	COALESCE(provider_id, ''), COALESCE(provider_status, ''), COALESCE(cordoned, 0), COALESCE(tags_json, ''), created_at, updated_at
