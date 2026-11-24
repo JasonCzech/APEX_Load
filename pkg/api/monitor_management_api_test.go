@@ -42,7 +42,7 @@ func managementAPIFixture(t *testing.T) (*Server, storage.Store, *storage.Monito
 	for _, err := range []error{
 		store.SaveScript(&dsl.Script{ID: "management-script", ProjectID: "proj-a", Name: "script", Protocol: "http", CreatedAt: now}),
 		store.SaveScenario(&storage.Scenario{ID: "management-scenario", Name: "scenario", Duration: "1m", CreatedAt: now}, []storage.ScenarioScript{{ScriptID: "management-script"}}),
-		store.SaveMonitoringCollector(&storage.MonitoringCollector{ID: "management-collector", ProjectID: "proj-a", Name: "collector", TokenHash: hashAPIKey("management-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"kafka-offsets"}}),
+		store.CreateMonitoringCollector(&storage.MonitoringCollector{ID: "management-collector", ProjectID: "proj-a", Name: "collector", TokenHash: hashAPIKey("management-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"kafka-offsets"}}),
 	} {
 		if err != nil {
 			t.Fatal(err)

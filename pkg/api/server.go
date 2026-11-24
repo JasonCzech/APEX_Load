@@ -2661,6 +2661,16 @@ func stopBackgroundWorkerWithDone(ctx context.Context, cancelSlot *context.Cance
 // If the Server is nil, interval is non-positive, or shutdown has already begun,
 // it cancels the context immediately and returns nil.
 func (s *Server) startLeaderPeriodicTask(interval time.Duration, step func(now time.Time)) context.CancelFunc {
+	if step == nil {
+		return nil
+	}
+	return s.startLeaderPeriodicTaskContext(interval, func(_ context.Context, now time.Time) { step(now) })
+}
+
+// startLeaderPeriodicTaskContext is startLeaderPeriodicTask for a step that
+// takes the task's context, which the returned cancel func (and so server
+// shutdown) cancels, so a long step can stop part way.
+func (s *Server) startLeaderPeriodicTaskContext(interval time.Duration, step func(ctx context.Context, now time.Time)) context.CancelFunc {
 	if s == nil || interval <= 0 || step == nil {
 		return nil
 	}
@@ -2674,7 +2684,7 @@ func (s *Server) startLeaderPeriodicTask(interval time.Duration, step func(now t
 				return
 			case <-ticker.C:
 				if s.isExecutionLeader() {
-					step(time.Now().UTC())
+					step(ctx, time.Now().UTC())
 				}
 			}
 		}

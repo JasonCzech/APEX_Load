@@ -124,7 +124,9 @@ func (s *Server) exportAllAccessEvents(w http.ResponseWriter, r *http.Request, f
 		if len(events) < filter.Limit {
 			break
 		}
-		filter.Offset += len(events)
+		// Keyset paging: rows written while the export runs cannot shift a
+		// later page, and each page starts at the last one's end.
+		filter.AfterID = events[len(events)-1].ID
 	}
 	writer.Flush()
 	if err == nil {

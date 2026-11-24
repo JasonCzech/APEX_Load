@@ -181,7 +181,7 @@ func (s *SQLiteStore) replaceLibraryAssignment(kind, id, projectID string, appli
 			return nil, nil, nil, "", err
 		}
 		var appProject string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, *applicationID).Scan(&appProject); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, *applicationID).Scan(&appProject); err != nil {
 			return nil, nil, nil, "", err
 		}
 		if normalizeProjectID(appProject) != projectID {
@@ -199,7 +199,7 @@ func (s *SQLiteStore) replaceLibraryAssignment(kind, id, projectID string, appli
 	}
 	var owner string
 	if kind == "script" {
-		err = tx.QueryRow(`SELECT COALESCE(project_id, '') FROM scripts WHERE id = ?`, id).Scan(&owner)
+		err = tx.QueryRow(`SELECT project_id FROM scripts WHERE id = ?`, id).Scan(&owner)
 	} else {
 		owner, _, err = storedScenarioProjectIDTx(tx, id)
 	}

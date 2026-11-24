@@ -167,6 +167,35 @@ and logs `database refused` with a `cause` field.
 10. `corrupt`: the SQLite database file is damaged. Restore it from a backup, or keep the file
    for SQLite's `.recover` command (`sqlite3 <file> .recover`), and start on a new database; in
    the desktop app, **Start fresh** moves the damaged file aside.
+11. `pending_migrations_read_only`: the database is this build's, with schema migrations still
+   to apply, but the controller may not change it (a read-only file or folder, `mode=ro` in
+   `APEXLOAD_DB`, a PostgreSQL login that may only read, a read-only session, or a standby).
+   Nothing was applied. Start once where the controller may write (a login that
+   owns the schema, on the primary); later starts may be read-only again. This never offers
+   Start fresh.
+
+A start that fails with `schema migration N (name) failed and was rolled back` names the
+migration and the statement that failed; nothing of that migration was kept and the ledger is
+unchanged, so the next start runs it again once the cause is fixed. One that says the migration
+`needs a privilege this login lacks` ran with a login that writes rows but does not own the
+schema: start once with the schema owner.
+
+#### The database page lists schema differences
+**Symptom:** Settings › Platform › Database browser shows "N differences from this build's
+schema", and the controller logged `the database schema differs from this build's schema`.
+
+**Why this happens:** every start compares the live schema with this build's golden catalog
+and runs the revision-tracking checks. A difference (an index or trigger dropped by hand, a
+partial restore, a table of another application in the same schema) never stops the start.
+
+**Solutions:** start the controller once with `APEXLOAD_SCHEMA_REPAIR=1`. It re-creates the
+missing indexes (on PostgreSQL with `CREATE INDEX CONCURRENTLY`, after the start), triggers and
+PostgreSQL trigger functions of the baseline, and reports everything
+else; an object this controller may not create (read-only database or login, standby, a table
+the login does not own) is reported with the reason and not marked repairable, so start the
+repair with the schema owner. The list is what this replica saw at its start. Without repair mode, a PostgreSQL schema
+whose revision-tracking function was dropped is refused (`trigger_functions_changed`) and the
+message says to use repair mode. Fix any other difference by hand.
 
 See [Upgrade And Migration Policy](docs/ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy)
 for every cause.

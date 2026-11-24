@@ -8,8 +8,10 @@ import {
   databaseBrowserApi,
   formatBytes,
   groupTablesByDomain,
+  orderDrift,
   parseJsonValue,
   referenceTarget,
+  schemaStatusListLimit,
   toGridRows,
   type DatabaseBrowserCapabilities,
   type DatabaseCatalog,
@@ -219,6 +221,7 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
     return (
       <section className="database-browser" aria-label="Database browser">
         <p className="settings-notice" role="status">{caps.disabled_reason || 'The database browser is off.'}</p>
+        <SchemaDriftStatus caps={caps} />
       </section>
     )
   }
@@ -245,6 +248,7 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
           {(caps.pending_migrations ?? 0) > 0 && (
             <p className="settings-error-inline" role="alert">{caps.pending_migrations} schema migration{caps.pending_migrations === 1 ? ' is' : 's are'} pending.</p>
           )}
+          <SchemaDriftStatus caps={caps} />
         </div>
       </header>
       <div className="database-browser-layout">
@@ -384,5 +388,74 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
         </div>
       </div>
     </section>
+  )
+}
+
+/**
+ * Where the live schema differed from this build's when the controller
+ * started (schema drift). Drift never stops the controller; a start with
+ * APEXLOAD_SCHEMA_REPAIR=1 re-creates what is marked repairable.
+ */
+function SchemaDriftStatus({ caps }: { caps: DatabaseBrowserCapabilities }) {
+  const [showAll, setShowAll] = useState(false)
+  const drift = useMemo(() => orderDrift(caps.drift ?? []), [caps.drift])
+  if (drift.length === 0) return null
+  const checked = caps.drift_checked_at ? new Date(caps.drift_checked_at) : undefined
+  const asOf = checked && !Number.isNaN(checked.getTime())
+    ? ` Checked when this controller started (${checked.toLocaleString()}); other replicas check for themselves.`
+    : ''
+  // A comparison that could not run is not a difference to fix: it is said
+  // on its own, whenever there is one, so the list below is not read as
+  // complete.
+  const unverified = drift.filter(item => item.problem === 'unverified')
+  const notCompared = unverified.length > 0 && (
+    <p className="settings-notice">
+      {unverified.length === drift.length ? 'The schema could not be compared with this build\'s: ' : 'Part of the schema could not be checked, so the list below may be incomplete: '}
+      {unverified.map(item => item.detail).filter(Boolean).join('; ')}.{unverified.length === drift.length ? asOf : ''}
+    </p>
+  )
+  if (unverified.length === drift.length) {
+    return (
+      <div className="database-browser-schema-status" aria-label="Schema status">
+        {notCompared}
+      </div>
+    )
+  }
+  const listed = drift.filter(item => item.problem !== 'unverified')
+  const differences = listed.length
+  const shown = showAll ? listed : listed.slice(0, schemaStatusListLimit)
+  const repairable = listed.filter(item => item.repairable).length
+  return (
+    <div className="database-browser-schema-status" aria-label="Schema status">
+      {notCompared}
+      <details>
+        <summary>
+          {differences} difference{differences === 1 ? '' : 's'} from this build's schema
+          {repairable > 0 ? ` (${repairable} repairable)` : ''}
+        </summary>
+        <p className="settings-notice">
+          The controller started anyway.{' '}
+          {repairable > 0
+            ? 'Start it once with APEXLOAD_SCHEMA_REPAIR=1 to re-create the repairable ones; the rest need a fix by hand.'
+            : 'These need a fix by hand.'}
+          {asOf}
+        </p>
+        <ul>
+          {shown.map((item, index) => (
+            <li key={`${item.kind}:${item.table ?? ''}:${item.name ?? ''}:${index}`}>
+              {item.problem} {item.kind.replace('_', ' ')}{' '}
+              {item.table || item.name ? <code>{[item.table, item.name].filter(Boolean).join('.')}</code> : null}
+              {item.repairable ? ' (repairable)' : ''}
+              {item.detail ? <small> {item.detail}</small> : null}
+            </li>
+          ))}
+        </ul>
+        {listed.length > shown.length && (
+          <button type="button" className="btn btn-sm btn-secondary" onClick={() => setShowAll(true)}>
+            {listed.length - shown.length} more
+          </button>
+        )}
+      </details>
+    </div>
   )
 }

@@ -175,7 +175,7 @@ func TestPostgresRunbookGrantExampleWorksAsPrinted(t *testing.T) {
 	if err := store.SaveAuditEvent(&AuditEvent{ID: "runbook", Action: "a", ActorType: "user", ActorSubject: "s", Status: "ok", CreatedAt: time.Now()}); err != nil {
 		t.Fatalf("audit insert: %v", err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO scripts (id, name) VALUES ('runbook', 'x')`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO scripts (id, name, project_id) VALUES ('runbook', 'x', 'unassigned')`); err != nil {
 		t.Fatalf("script insert: %v", err)
 	}
 }

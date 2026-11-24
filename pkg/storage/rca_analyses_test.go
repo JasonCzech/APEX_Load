@@ -339,8 +339,10 @@ func TestRCALegacyRunWithoutProjectBelongsToTheDefaultProject(t *testing.T) {
 	if err := s.SaveTest(&TestRecord{ID: "legacy-run", Name: "legacy", Status: "COMPLETE", StartTime: now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`UPDATE tests SET project_id = NULL WHERE id = ?`, "legacy-run"); err != nil {
-		t.Fatal(err)
+	// SaveTest stores the default project; the column refuses the legacy
+	// NULL spelling (WP4.1).
+	if _, err := s.db.Exec(`UPDATE tests SET project_id = NULL WHERE id = ?`, "legacy-run"); err == nil {
+		t.Fatal("a run's project was set to NULL")
 	}
 	if _, created, err := s.CreateRCAAnalysis(DefaultProjectID, "legacy-run", digestA, []byte(`{}`), now); err != nil || !created {
 		t.Fatalf("legacy run: %v %v", created, err)

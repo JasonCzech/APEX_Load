@@ -209,7 +209,7 @@ func TestPostgresTriggerFunctionsBumpTheirOwnSchemasCounters(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	postgresEdgeExec(t, other, `INSERT INTO `+quotePostgresIdentifier(a)+`.scripts (id, name) VALUES ('edge-cross', 'x')`)
+	postgresEdgeExec(t, other, `INSERT INTO `+quotePostgresIdentifier(a)+`.scripts (id, name, project_id) VALUES ('edge-cross', 'x', 'unassigned')`)
 	afterA, afterB := revisions(a), revisions(b)
 	if afterA[0] == beforeA[0] || afterA[1] == beforeA[1] || afterB != beforeB {
 		t.Fatalf("a write to %s.scripts from a %s session: %s revisions %v -> %v, %s revisions %v -> %v", a, b, a, beforeA, afterA, b, beforeB, afterB)
@@ -404,7 +404,7 @@ func TestPostgresQuotedMixedCaseSchema(t *testing.T) {
 	if logged := warnings(); logged != "" {
 		t.Errorf("restart warnings:\n%s", logged)
 	}
-	if _, err := store.db.Exec(`INSERT INTO scripts (id, name) VALUES ('edge', 'x')`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO scripts (id, name, project_id) VALUES ('edge', 'x', 'unassigned')`); err != nil {
 		t.Errorf("insert script: %v", err)
 	}
 }

@@ -68,12 +68,277 @@ var (
 	intendedTestsColumnLine = regexp.MustCompile(`(?m)^[^\n]*scenario_auto_assigned[^\n]*\n`)
 )
 
+// intendedPostgresFloatColumns names, per table, the float columns the
+// baseline creates as DOUBLE PRECISION on PostgreSQL where the reference
+// commit created real (WP3.6: the rewriter now widens DDL REAL, so the
+// PostgreSQL columns hold the 8-byte floats SQLite REAL does). Each named
+// column is respelled as the reference's real in the table's "catalog:"
+// object (LoadSchemaCatalog's JSON) and "table:" object (information_schema
+// column rows: data type, udt name, nullability, defaults, numeric
+// precision). Keying on names, not counts, means a double precision column
+// anywhere else, or a named column of another type, still fails.
+var intendedPostgresFloatColumns = map[string][]string{
+	"scenario_scripts": {"transaction_response_time_sla_ms"},
+	"test_interval_summaries": {
+		"avg_response_ms", "controller_fanout_lag_ms", "error_pct", "generator_processing_lag_ms",
+		"p50_ms", "p90_ms", "p95_ms", "p99_ms", "sample_age_ms", "tps", "transport_lag_ms",
+	},
+}
+
+// intendedPostgresIndexChanges are the PostgreSQL indexes the baseline
+// builds with insert_seq and id after created_at where the reference built
+// created_at alone (WP5.8: a backward scan then delivers the newest-first
+// history order and the keyset pages after a cursor without a sort). Each
+// entry maps an object key to the text it holds now and the reference's text;
+// the now text must appear exactly once.
+var intendedPostgresIndexChanges = map[string][][2]string{
+	"index:idx_audit_events_created": {
+		{"USING btree (created_at, insert_seq NULLS FIRST, id)", "USING btree (created_at)"},
+	},
+	"catalog:audit_events": {
+		{`{"Name":"idx_audit_events_created","Columns":["created_at","insert_seq","id"],"Descending":[false,false,false],"Expressions":["","",""],`,
+			`{"Name":"idx_audit_events_created","Columns":["created_at"],"Descending":[false],"Expressions":[""],`},
+	},
+	"index:idx_object_activity_scope_time": {
+		{"USING btree (project_id, created_at, insert_seq NULLS FIRST, id)", "USING btree (project_id, created_at, id)"},
+	},
+	"catalog:object_activity_events": {
+		{`{"Name":"idx_object_activity_scope_time","Columns":["project_id","created_at","insert_seq","id"],"Descending":[false,false,false,false],"Expressions":["","","",""],`,
+			`{"Name":"idx_object_activity_scope_time","Columns":["project_id","created_at","id"],"Descending":[false,false,false],"Expressions":["","",""],`},
+	},
+}
+
+// withoutPostgresIndexChanges respells the indexes of an
+// intendedPostgresIndexChanges object as the reference built them.
+func withoutPostgresIndexChanges(t *testing.T, key, definition string, changes [][2]string) string {
+	t.Helper()
+	for _, change := range changes {
+		if got := strings.Count(definition, change[0]); got != 1 {
+			t.Errorf("%s: %q appears %d times, want once", key, change[0], got)
+		}
+		definition = strings.Replace(definition, change[0], change[1], 1)
+	}
+	return definition
+}
+
+// intendedPostgresFloatTable returns the table of a catalog: or table:
+// object key, when intendedPostgresFloatColumns names it.
+func intendedPostgresFloatTable(key string) (string, bool) {
+	for _, prefix := range []string{"catalog:", "table:"} {
+		if table, ok := strings.CutPrefix(key, prefix); ok {
+			_, named := intendedPostgresFloatColumns[table]
+			return table, named
+		}
+	}
+	return "", false
+}
+
+// withoutPostgresDoublePrecision spells each named column of the object as
+// the reference's real column, after checking it appears exactly once as
+// double precision.
+func withoutPostgresDoublePrecision(t *testing.T, key, definition string, columns []string) string {
+	t.Helper()
+	for _, column := range columns {
+		name := regexp.QuoteMeta(column)
+		pattern := regexp.MustCompile(`"Name":"` + name + `","Type":"double precision"`)
+		replacement := `"Name":"` + column + `","Type":"real"`
+		if strings.HasPrefix(key, "table:") {
+			pattern = regexp.MustCompile(`(?m)^` + name + `\|double precision\|float8\|(YES|NO)\|([^|\n]*)\|([^|\n]*)\|53\|`)
+			replacement = column + "|real|float4|${1}|${2}|${3}|24|"
+		}
+		if got := len(pattern.FindAllString(definition, -1)); got != 1 {
+			t.Errorf("%s: column %s appears %d times as double precision, want once", key, column, got)
+		}
+		definition = pattern.ReplaceAllString(definition, replacement)
+	}
+	return definition
+}
+
+// intendedAddedColumns are the columns the baseline adds to a reference
+// table on purpose, each with its foreign key to a parent's id and its index
+// leading on it (data-model remediation phase 4: scenarios.project_id,
+// WP4.2). withoutIntendedObjectChange takes the column, foreign key and
+// index out of the table's "catalog:" and "table:" objects, and
+// baselineAddedObjects lists the index (and on PostgreSQL the constraint and
+// relation) objects they create.
+var intendedAddedColumns = []struct{ table, column, parent, index string }{
+	{table: "scenarios", column: "project_id", parent: "projects", index: "idx_scenarios_project_id_updated_at"},
+}
+
+// intendedAddedTables are tables the baseline adds on purpose, each with its
+// foreign-key columns and its declared indexes. The per-run app_settings key
+// families became run-owned tables (data-model remediation WP4.3).
+var intendedAddedTables = []struct {
+	table       string
+	foreignKeys []string
+	indexes     []string
+}{
+	{table: "run_report_annotations", foreignKeys: []string{"test_id"}},
+	{table: "run_report_verdicts", foreignKeys: []string{"test_id"}},
+	{table: "run_notification_claims", foreignKeys: []string{"test_id"}},
+	{table: "rca_auto_admissions", foreignKeys: []string{"test_id", "project_id"}, indexes: []string{"idx_rca_auto_admissions_project_id"}},
+}
+
+// baselineAddedObjects are the objects the baseline creates that a fresh
+// install of the reference commit did not, from intendedAddedColumns and
+// intendedAddedTables. Each added table has a text primary key: SQLite backs
+// it with its first autoindex, PostgreSQL with <table>_pkey.
+func baselineAddedObjects(dialect storeDialect) map[string]bool {
+	added := map[string]bool{}
+	for _, change := range intendedAddedTables {
+		added["catalog:"+change.table] = true
+		added["table:"+change.table] = true
+		indexes := append([]string(nil), change.indexes...)
+		if dialect == storeDialectPostgres {
+			indexes = append(indexes, change.table+"_pkey")
+			added["relation:"+change.table] = true
+			added["constraint:"+change.table+"."+change.table+"_pkey"] = true
+			for _, column := range change.foreignKeys {
+				added["constraint:"+change.table+".apexload_fk_"+change.table+"_"+column] = true
+			}
+		} else {
+			indexes = append(indexes, "sqlite_autoindex_"+change.table+"_1")
+		}
+		for _, index := range indexes {
+			added["index:"+index] = true
+			if dialect == storeDialectPostgres {
+				added["relation:"+index] = true
+			}
+		}
+	}
+	for _, change := range intendedAddedColumns {
+		added["index:"+change.index] = true
+		if dialect == storeDialectPostgres {
+			added["relation:"+change.index] = true
+			added["constraint:"+change.table+".apexload_fk_"+change.table+"_"+change.column] = true
+		}
+	}
+	if dialect == storeDialectPostgres {
+		for _, table := range append(append([]string(nil), projectIDNotNullTables...), projectIDNullableNotEmptyTables...) {
+			added[projectIDCheckConstraintKey(table)] = true
+		}
+	}
+	return added
+}
+
+// WP4.1: project_id is NOT NULL with a not-empty CHECK on
+// projectIDNotNullTables, and keeps NULL but refuses an empty string on
+// projectIDNullableNotEmptyTables (project_id_not_null_test.go). The
+// reference built every one of them nullable with no CHECK. On PostgreSQL
+// each CHECK is a <table>_project_id_check constraint object the reference
+// did not hold (baselineAddedObjects). The browser-baseline inventory index
+// leads on the bare column where the reference indexed the COALESCE.
+// intendedProjectIDCheckDefinition is the rendered text of each added
+// <table>_project_id_check constraint object.
+const intendedProjectIDCheckDefinition = "CHECK ((project_id <> ''::text))|validated=true"
+
+func projectIDCheckConstraintKey(table string) string {
+	return "constraint:" + table + "." + table + "_project_id_check"
+}
+
+var intendedProjectIDIndexChanges = map[storeDialect]map[string][][2]string{
+	storeDialectSQLite: {
+		"index:idx_tests_browser_baseline_inventory_v2": {
+			{"ON tests(project_id, COALESCE(application_id, '')", "ON tests(COALESCE(NULLIF(project_id, ''), 'unassigned'), COALESCE(application_id, '')"},
+		},
+		"catalog:tests": {
+			{`{"Name":"idx_tests_browser_baseline_inventory_v2","Columns":["project_id","","","status","id"],"Descending":[false,false,false,false,false],"Expressions":["",`,
+				`{"Name":"idx_tests_browser_baseline_inventory_v2","Columns":["","","","status","id"],"Descending":[false,false,false,false,false],"Expressions":["COALESCE(NULLIF(project_id, ''), 'unassigned')",`},
+		},
+	},
+	storeDialectPostgres: {
+		"index:idx_tests_browser_baseline_inventory_v2": {
+			{"USING btree (project_id, COALESCE(application_id, ''::text)", "USING btree (COALESCE(NULLIF(project_id, ''::text), 'unassigned'::text), COALESCE(application_id, ''::text)"},
+		},
+		"catalog:tests": {
+			{`{"Name":"idx_tests_browser_baseline_inventory_v2","Columns":["project_id","","","status","id"],"Descending":[false,false,false,false,false],"Expressions":["",`,
+				`{"Name":"idx_tests_browser_baseline_inventory_v2","Columns":["","","","status","id"],"Descending":[false,false,false,false,false],"Expressions":["COALESCE(NULLIF(project_id, ''::text), 'unassigned'::text)",`},
+		},
+	},
+}
+
+// withoutIntendedProjectIDConstraint respells a WP4.1 table's project_id as
+// the reference built it, after checking the constraint is there once.
+func withoutIntendedProjectIDConstraint(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	if changes, ok := intendedProjectIDIndexChanges[dialect][key]; ok {
+		definition = withoutPostgresIndexChanges(t, key, definition, changes)
+	}
+	prefix, table, ok := strings.Cut(key, ":")
+	if !ok || (prefix != "catalog" && prefix != "table") {
+		return definition
+	}
+	notNull := slices.Contains(projectIDNotNullTables, table)
+	if !notNull && !slices.Contains(projectIDNullableNotEmptyTables, table) {
+		return definition
+	}
+	respell := func(now, reference string) {
+		if got := strings.Count(definition, now); got != 1 {
+			t.Errorf("%s: %q appears %d times, want once", key, now, got)
+		}
+		definition = strings.Replace(definition, now, reference, 1)
+	}
+	switch {
+	case prefix == "catalog" && notNull:
+		columnType := "TEXT"
+		if dialect == storeDialectPostgres {
+			columnType = "text"
+		}
+		respell(`{"Name":"project_id","Type":"`+columnType+`","Nullable":false,`, `{"Name":"project_id","Type":"`+columnType+`","Nullable":true,`)
+	case prefix == "table" && dialect == storeDialectPostgres && notNull:
+		respell("\nproject_id|text|text|NO|", "\nproject_id|text|text|YES|")
+	case prefix == "table" && dialect != storeDialectPostgres && notNull:
+		respell("\nproject_id TEXT NOT NULL CHECK (project_id <> '')", "\nproject_id TEXT")
+	case prefix == "table" && dialect != storeDialectPostgres:
+		respell("\nproject_id TEXT CHECK (project_id <> '')", "\nproject_id TEXT")
+	}
+	return definition
+}
+
+// withoutIntendedAddedColumn takes an intendedAddedColumns entry's column,
+// foreign key and index out of its table's object, after checking each is
+// there once, the column is NOT NULL and (on PostgreSQL) the foreign key has
+// its apexload_fk_<table>_<column> name.
+func withoutIntendedAddedColumn(t *testing.T, dialect storeDialect, key, definition, table, column, parent, index string) string {
+	t.Helper()
+	name := regexp.QuoteMeta(column)
+	strip := func(what string, pattern *regexp.Regexp, check func(match string) bool) {
+		matches := pattern.FindAllString(definition, -1)
+		if len(matches) != 1 {
+			t.Errorf("%s: the added %s appears %d times, want once", key, what, len(matches))
+		} else if check != nil && !check(matches[0]) {
+			t.Errorf("%s: the added %s is not as intended: %s", key, what, matches[0])
+		}
+		definition = pattern.ReplaceAllString(definition, "")
+	}
+	if strings.HasPrefix(key, "table:") {
+		strip("column "+column, regexp.MustCompile(`(?m)^[ \t]*`+name+`[ |][^\n]*\n`), func(line string) bool {
+			if dialect == storeDialectPostgres {
+				return strings.HasPrefix(strings.TrimSpace(line), column+"|text|text|NO|")
+			}
+			return strings.Contains(line, "NOT NULL") && strings.Contains(line, "REFERENCES "+parent+"(id)")
+		})
+		return definition
+	}
+	strip("column "+column, regexp.MustCompile(`\{"Name":"`+name+`","Type":[^}]*\},?`), func(match string) bool {
+		return strings.Contains(match, `"Nullable":false`)
+	})
+	strip("foreign key "+column, regexp.MustCompile(`,?\{"Name":"[^"]*","Columns":\["`+name+`"\],"ParentTable":"`+regexp.QuoteMeta(parent)+`"[^}]*\}`), func(match string) bool {
+		return dialect != storeDialectPostgres || strings.Contains(match, `"Name":"apexload_fk_`+table+`_`+column+`"`)
+	})
+	definition = strings.ReplaceAll(definition, `"ForeignKeys":[]`, `"ForeignKeys":null`)
+	definition = strings.ReplaceAll(definition, `"ForeignKeys":[,`, `"ForeignKeys":[`)
+	strip("index "+index, regexp.MustCompile(`\{"Name":"`+regexp.QuoteMeta(index)+`"[^}]*\},?`), nil)
+	return definition
+}
+
 // withoutIntendedObjectChange undoes a change the baseline makes to an object
 // on purpose, after checking it is there: each PostgreSQL trigger function
 // keeps the schema's search_path (SET search_path FROM CURRENT), so a write
 // to this schema from a session of another resolves this schema's tables.
 func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, definition string) string {
 	t.Helper()
+	definition = withoutIntendedProjectIDConstraint(t, dialect, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
 	// was auto-assigned (scripts_only_run_scenario.go): a column the baseline
 	// adds on purpose.
@@ -84,6 +349,21 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 		definition = intendedTestsColumnJSON.ReplaceAllString(definition, "")
 		definition = intendedTestsColumnLine.ReplaceAllString(definition, "")
 		return definition
+	}
+	// An added column is taken out first; the table's other intended changes
+	// below still apply to what is left.
+	for _, change := range intendedAddedColumns {
+		if key == "catalog:"+change.table || key == "table:"+change.table {
+			definition = withoutIntendedAddedColumn(t, dialect, key, definition, change.table, change.column, change.parent, change.index)
+		}
+	}
+	if dialect == storeDialectPostgres {
+		if changes, ok := intendedPostgresIndexChanges[key]; ok {
+			definition = withoutPostgresIndexChanges(t, key, definition, changes)
+		}
+		if table, ok := intendedPostgresFloatTable(key); ok {
+			return withoutPostgresDoublePrecision(t, key, definition, intendedPostgresFloatColumns[table])
+		}
 	}
 	if dialect != storeDialectPostgres || !strings.HasPrefix(key, "function:") {
 		return definition
@@ -128,8 +408,23 @@ func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
 			differences = append(differences, "changed: "+key+"\n    now: "+strings.ReplaceAll(got, "\n", "\n         "))
 		}
 	}
+	added := baselineAddedObjects(dialect)
+	for key := range added {
+		if _, ok := objects[key]; !ok {
+			differences = append(differences, "added object missing: "+key)
+		}
+	}
+	// Each WP4.1 CHECK is the not-empty test on project_id, validated.
+	if dialect == storeDialectPostgres {
+		for _, table := range append(append([]string(nil), projectIDNotNullTables...), projectIDNullableNotEmptyTables...) {
+			key := projectIDCheckConstraintKey(table)
+			if got, ok := objects[key]; ok && got != intendedProjectIDCheckDefinition {
+				differences = append(differences, fmt.Sprintf("added %s is %q, want %q", key, got, intendedProjectIDCheckDefinition))
+			}
+		}
+	}
 	for key := range objects {
-		if _, ok := reference.Objects[key]; !ok {
+		if _, ok := reference.Objects[key]; !ok && !added[key] {
 			differences = append(differences, "unexpected: "+key)
 		}
 	}

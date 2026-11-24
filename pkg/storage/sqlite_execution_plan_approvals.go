@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const executionPlanApprovalColumns = `id, plan_id, COALESCE(project_id, ''), policy, status, COALESCE(requested_by, ''),
+const executionPlanApprovalColumns = `id, plan_id, project_id, policy, status, COALESCE(requested_by, ''),
 	requested_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(decision_reason, ''), COALESCE(required_role, ''),
 	COALESCE(plan_content_hash, ''), COALESCE(run_id, ''), created_at, updated_at FROM execution_plan_approvals`
 
@@ -35,7 +35,7 @@ func saveExecutionPlanApprovalWithExecutor(executor testSaveExecutor, approval *
 		return errors.New("execution plan approval status is required")
 	}
 	var projectID string
-	if err := executor.QueryRow(`SELECT COALESCE(project_id, '') FROM execution_plans WHERE id = ?`, approval.PlanID).Scan(&projectID); err != nil {
+	if err := executor.QueryRow(`SELECT project_id FROM execution_plans WHERE id = ?`, approval.PlanID).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("execution plan not found: " + approval.PlanID)
 		}

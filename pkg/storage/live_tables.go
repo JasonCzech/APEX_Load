@@ -192,7 +192,7 @@ func (s *SQLiteStore) InitializeLiveTable(ctx context.Context, r LiveTableRecord
 		return nil, err
 	}
 	var projectID, status string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(project_id,''),status FROM tests WHERE id=?`, r.TestID).Scan(&projectID, &status); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT project_id,status FROM tests WHERE id=?`, r.TestID).Scan(&projectID, &status); err != nil {
 		return nil, err
 	}
 	if normalizeProjectID(projectID) != r.ProjectID {

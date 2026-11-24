@@ -45,7 +45,7 @@ func TestTerminationModeSQLiteDefaultsAcrossRestart(t *testing.T) {
 func checkTerminationModeColumnDefaults(t *testing.T, s *SQLiteStore) {
 	t.Helper()
 	now := time.Now().UTC()
-	if _, err := s.db.Exec(`INSERT INTO scenarios (id, name, duration, created_at, updated_at) VALUES ('defaulted', 'Defaulted', '1m', ?, ?)`, now, now); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES ('defaulted', 'unassigned', 'Defaulted', '1m', ?, ?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 	defaulted, _, err := s.GetScenario("defaulted")

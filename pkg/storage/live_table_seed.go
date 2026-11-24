@@ -410,7 +410,7 @@ func (s *SQLiteStore) SaveLiveTableSnapshotAsPool(ctx context.Context, in LiveTa
 		return nil, err
 	}
 	var existingProject, existingName string
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(project_id,''),name FROM shared_data_pools WHERE id=?`, in.PoolID).Scan(&existingProject, &existingName)
+	err = tx.QueryRowContext(ctx, `SELECT project_id,name FROM shared_data_pools WHERE id=?`, in.PoolID).Scan(&existingProject, &existingName)
 	switch {
 	case err == nil:
 		if normalizeProjectID(existingProject) != normalizeProjectID(in.ProjectID) || existingName != name {

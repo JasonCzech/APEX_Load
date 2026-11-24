@@ -50,30 +50,18 @@ func (s *SQLiteStore) SaveScript(script *dsl.Script) error {
 		return err
 	}
 	var existingProjectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM scripts WHERE id = ?`, script.ID).Scan(&existingProjectID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := tx.QueryRow(`SELECT project_id FROM scripts WHERE id = ?`, script.ID).Scan(&existingProjectID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	} else if err == nil && normalizeProjectID(existingProjectID) != script.ProjectID {
 		return fmt.Errorf("script %q belongs to another project", script.ID)
 	}
 
-	query := `INSERT INTO scripts (id, ref_key, name, protocol, version, project_id, folder_id, generated_by, generated_from, metadata_json, goal_config_json, config, data_sources, parameters, init, actions, teardown, created_at, updated_at)
-			  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			  ON CONFLICT(id) DO UPDATE SET
-			  ref_key=CASE WHEN TRIM(COALESCE(excluded.ref_key, '')) = '' THEN scripts.ref_key ELSE excluded.ref_key END,
-			  name=excluded.name, protocol=excluded.protocol, version=excluded.version,
-			  folder_id=excluded.folder_id,
-			  generated_by=excluded.generated_by, generated_from=excluded.generated_from,
-			  metadata_json=excluded.metadata_json, goal_config_json=excluded.goal_config_json,
-			  config=excluded.config, data_sources=excluded.data_sources, parameters=excluded.parameters,
-			  init=excluded.init, actions=excluded.actions, teardown=excluded.teardown,
-			  updated_at=excluded.updated_at
+	query := `INSERT INTO scripts (` + scriptRowColumns + `)
+			  VALUES (` + scriptRowPlaceholders + `)
+			  ON CONFLICT(id) DO UPDATE SET ` + scriptBodyFromExcluded + `
 			  WHERE scripts.project_id=excluded.project_id`
 
-	result, err := tx.Exec(query,
-		script.ID, script.RefKey, script.Name, script.Protocol, script.Version, script.ProjectID, script.FolderID,
-		script.GeneratedBy, script.GeneratedFrom,
-		encoded.metadata, encoded.goals, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown,
-		script.CreatedAt, script.UpdatedAt)
+	result, err := tx.Exec(query, scriptRowValues(script, encoded)...)
 	if err != nil {
 		return err
 	}
@@ -141,13 +129,9 @@ func (s *SQLiteStore) createScriptAuthoringIfAbsent(script *dsl.Script, completi
 	if err := CheckAuthoringReceiptFault(AuthoringReceiptFaultPostClaimPreResourceInsert, AuthoringPurposeScriptCreate, script.ID); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAuthoringReceiptFaultBeforeCommit, err)
 	}
-	result, err := tx.Exec(`INSERT INTO scripts (id, ref_key, name, protocol, version, project_id, folder_id, generated_by, generated_from, metadata_json, goal_config_json, config, data_sources, parameters, init, actions, teardown, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO NOTHING`,
-		script.ID, script.RefKey, script.Name, script.Protocol, script.Version, script.ProjectID, script.FolderID,
-		script.GeneratedBy, script.GeneratedFrom,
-		encoded.metadata, encoded.goals, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown,
-		script.CreatedAt, script.UpdatedAt)
+	result, err := tx.Exec(`INSERT INTO scripts (`+scriptRowColumns+`)
+		VALUES (`+scriptRowPlaceholders+`)
+		ON CONFLICT(id) DO NOTHING`, scriptRowValues(script, encoded)...)
 	if err != nil {
 		// An id conflict is DO NOTHING, so the only unique index left to
 		// violate is the reference key's.
@@ -292,7 +276,7 @@ func (s *SQLiteStore) updateScriptConditional(
 		return nil, err
 	}
 	if rulesetID != "" {
-		rulesetQuery := `SELECT COALESCE(project_id, ''), updated_at
+		rulesetQuery := `SELECT project_id, updated_at
 			FROM correlation_rulesets WHERE id = ?`
 		if s.db.dialect == storeDialectPostgres {
 			rulesetQuery += ` FOR UPDATE`
@@ -315,7 +299,7 @@ func (s *SQLiteStore) updateScriptConditional(
 	}
 	var currentUpdatedAt, currentCreatedAt time.Time
 	var currentUpdatedRaw, currentProjectID, currentRevision string
-	readQuery := `SELECT updated_at, CAST(updated_at AS TEXT), COALESCE(project_id, ''), created_at, COALESCE(content_revision, '') FROM scripts WHERE id = ?`
+	readQuery := `SELECT updated_at, CAST(updated_at AS TEXT), project_id, created_at, COALESCE(content_revision, '') FROM scripts WHERE id = ?`
 	if tx.dialect == storeDialectPostgres {
 		readQuery += ` FOR UPDATE`
 	}
@@ -437,7 +421,7 @@ func validateScriptObjectRepositoryProjectsTx(tx *storeTx, projectID string, scr
 			return err
 		}
 		var repositoryProjectID string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM object_repositories WHERE id = ?`, repositoryID).Scan(&repositoryProjectID); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM object_repositories WHERE id = ?`, repositoryID).Scan(&repositoryProjectID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("object repository %q referenced by script does not exist", repositoryID)
 			}
@@ -689,9 +673,9 @@ func (s *SQLiteStore) SaveAuthoringSession(session *AuthoringSession) error {
 			review_state_json=excluded.review_state_json,
 			updated_at=excluded.updated_at,
 			last_accessed_at=excluded.last_accessed_at
-		WHERE COALESCE(NULLIF(authoring_sessions.project_id, ''), ?) = excluded.project_id
+		WHERE authoring_sessions.project_id = excluded.project_id
 			AND LOWER(TRIM(authoring_sessions.status)) NOT IN `+authoringSessionApprovalIn,
-		joinArgs([]any{session.ID, session.ProjectID, session.Source, session.Name, session.Status, string(draftJSON), string(reviewStateJSON), session.CreatedAt, session.UpdatedAt, session.LastAccessedAt, DefaultProjectID}, authoringSessionApprovalArgs)...)
+		joinArgs([]any{session.ID, session.ProjectID, session.Source, session.Name, session.Status, string(draftJSON), string(reviewStateJSON), session.CreatedAt, session.UpdatedAt, session.LastAccessedAt}, authoringSessionApprovalArgs)...)
 	if err != nil {
 		return err
 	}
@@ -701,7 +685,7 @@ func (s *SQLiteStore) SaveAuthoringSession(session *AuthoringSession) error {
 	}
 	if affected != 1 {
 		var currentProjectID, currentStatus string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id, ''), status FROM authoring_sessions WHERE id = ?`, session.ID).Scan(&currentProjectID, &currentStatus); err != nil {
+		if err := tx.QueryRow(`SELECT project_id, status FROM authoring_sessions WHERE id = ?`, session.ID).Scan(&currentProjectID, &currentStatus); err != nil {
 			return err
 		}
 		if normalizeProjectID(currentProjectID) != session.ProjectID {
@@ -847,9 +831,9 @@ func (s *SQLiteStore) CompareAndSwapAuthoringSession(session *AuthoringSession, 
 		source = ?, name = ?, status = ?, draft_json = ?, review_state_json = ?,
 		updated_at = ?, last_accessed_at = ?
 		WHERE id = ? AND updated_at = ? AND status = ?
-		AND COALESCE(NULLIF(project_id, ''), ?) = ?`,
+		AND project_id = ?`,
 		session.Source, session.Name, session.Status, string(draftJSON), string(reviewStateJSON),
-		session.UpdatedAt, session.LastAccessedAt, session.ID, expectedUpdatedAt, expectedStatus, DefaultProjectID, session.ProjectID)
+		session.UpdatedAt, session.LastAccessedAt, session.ID, expectedUpdatedAt, expectedStatus, session.ProjectID)
 	if err != nil {
 		return false, err
 	}
@@ -883,7 +867,7 @@ func (s *SQLiteStore) DeleteAuthoringSessionUnlessApproving(id string) (bool, er
 func (s *SQLiteStore) GetAuthoringSession(id string) (*AuthoringSession, error) {
 	var session AuthoringSession
 	var draftJSON, reviewStateJSON string
-	err := s.db.QueryRow(`SELECT id, COALESCE(project_id, ''), source, name, status, COALESCE(draft_json, ''), COALESCE(review_state_json, ''), created_at, updated_at, last_accessed_at FROM authoring_sessions WHERE id = ?`, id).Scan(
+	err := s.db.QueryRow(`SELECT id, project_id, source, name, status, COALESCE(draft_json, ''), COALESCE(review_state_json, ''), created_at, updated_at, last_accessed_at FROM authoring_sessions WHERE id = ?`, id).Scan(
 		&session.ID, &session.ProjectID, &session.Source, &session.Name, &session.Status, &draftJSON, &reviewStateJSON, &session.CreatedAt, &session.UpdatedAt, &session.LastAccessedAt)
 	if err != nil {
 		return nil, err
@@ -899,7 +883,7 @@ func (s *SQLiteStore) GetAuthoringSession(id string) (*AuthoringSession, error) 
 // before the caller has been authorized for the session's project.
 func (s *SQLiteStore) GetAuthoringSessionProjectID(id string) (string, error) {
 	var projectID string
-	if err := s.db.QueryRow(`SELECT COALESCE(project_id, '') FROM authoring_sessions WHERE id = ?`, strings.TrimSpace(id)).Scan(&projectID); err != nil {
+	if err := s.db.QueryRow(`SELECT project_id FROM authoring_sessions WHERE id = ?`, strings.TrimSpace(id)).Scan(&projectID); err != nil {
 		return "", err
 	}
 	return normalizeProjectID(projectID), nil
@@ -942,7 +926,7 @@ func (s *SQLiteStore) listAuthoringSessions(projectID string, limit, offset int)
 		return nil, err
 	}
 	args := []any{}
-	query := `SELECT id, COALESCE(project_id, ''), source, name, status, COALESCE(draft_json, ''), COALESCE(review_state_json, ''), created_at, updated_at, last_accessed_at FROM authoring_sessions`
+	query := `SELECT id, project_id, source, name, status, COALESCE(draft_json, ''), COALESCE(review_state_json, ''), created_at, updated_at, last_accessed_at FROM authoring_sessions`
 	if !allProjects {
 		query += ` WHERE project_id = ?`
 		args = append(args, normalizeProjectID(projectFilter))

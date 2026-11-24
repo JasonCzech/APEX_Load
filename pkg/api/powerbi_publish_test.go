@@ -682,6 +682,9 @@ func TestApplyPowerBIVerdictOverride(t *testing.T) {
 	}
 	defer store.Close()
 
+	if err := store.SaveTest(&storage.TestRecord{ID: "test-1", ProjectID: storage.DefaultProjectID, Name: "test-1", Status: "COMPLETE", StartTime: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
 	report := &RunArchiveReport{Verdict: &ReportVerdict{Status: reportVerdictFail, Failed: true}}
 	applyPowerBIVerdictOverride(store, report, "test-1")
 	if report.Verdict.Status != reportVerdictFail {

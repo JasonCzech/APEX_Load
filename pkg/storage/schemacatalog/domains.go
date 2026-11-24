@@ -46,7 +46,7 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "Scenarios & test data",
-		Summary: "A scenario has no project column of its own: its project is the project of the scripts in its ordered scenario_scripts groups. Shared data pools and project live tables are bound to a scenario through scenario_data_pool_bindings.",
+		Summary: "A scenario belongs to the project in its project_id, and every script in its ordered scenario_scripts groups belongs to that project too; a scenario with no scripts keeps its project. Shared data pools and project live tables are bound to a scenario through scenario_data_pool_bindings.",
 		Tables: []string{"scenarios", "scenario_scripts", "scenario_drafts", "scenario_comparison_policies", "scenario_data_pool_bindings",
 			"monitor_bindings", "shared_data_pools", "shared_data_pool_rows", "project_live_tables",
 			"project_live_table_instances", "project_live_table_attachments", "project_live_table_journal",
@@ -65,12 +65,12 @@ var Domains = []Domain{
 		Summary: "A run is a row in tests. It references its scenario, release and application, and also keeps a copy of the groups, pools, goals and plan it started with, so later edits to the scenario do not change its history. Interval summaries are the per-interval metrics written while the run is live. Telemetry policy segments record each policy change made while a run is live, in order, without rewriting earlier ones.",
 		Tables: []string{"tests", "test_history", "test_interval_summaries", "test_notes", "run_annotations", "preparations",
 			"run_rendezvous", "threshold_evaluations", "threshold_incidents", "baseline_comparison_snapshots",
-			"usage_accounting_snapshots", "test_telemetry_policy_segments"},
+			"usage_accounting_snapshots", "test_telemetry_policy_segments", "run_report_annotations", "run_report_verdicts"},
 	},
 	{
 		Title:   "Run analysis & live state",
 		Summary: "Root-cause analyses are revisioned per run, with critiques and evidence revisions. Run live tables hold shared mutable data while a run executes, journal every change, and can be finalized into a shared data pool.",
-		Tables: []string{"rca_analyses", "rca_critiques", "rca_evidence_revisions", "runtime_secret_provisioning_attempts",
+		Tables: []string{"rca_analyses", "rca_critiques", "rca_evidence_revisions", "rca_auto_admissions", "runtime_secret_provisioning_attempts",
 			"live_tables", "live_table_journal", "live_table_finalizations"},
 	},
 	{
@@ -79,7 +79,7 @@ var Domains = []Domain{
 		Tables: []string{"run_archives", "archive_finalization_jobs", "archive_refresh_jobs", "archive_cleanup_jobs",
 			"archive_version_cleanup_jobs", "run_archive_collection_intents", "run_archive_failures",
 			"run_archive_replica_holds", "run_evidence_receipts", "telemetry_notification_events",
-			"telemetry_notification_deliveries", "telemetry_notification_publications"},
+			"telemetry_notification_deliveries", "telemetry_notification_publications", "run_notification_claims"},
 	},
 	{
 		Title:   "Execution infrastructure",
@@ -98,7 +98,7 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "APM & observability connections",
-		Summary: "Per-project connections to Dynatrace, Elastic and Prometheus, and the Grafana and native dashboards a project has imported or defined. AppDynamics monitoring is retired; the appdynamics_* tables preserve historical retained records only. Inspections and operations are durable records of the calls made through a connection.",
+		Summary: "Per-project connections to Dynatrace, Elastic and Prometheus, and the Grafana and native dashboards a project has imported or defined. AppDynamics monitoring is retired: appdynamics_connections preserves historical records only, while the other appdynamics_* tables hold current data of other integrations (see the notes below). Inspections and operations are durable records of the calls made through a connection.",
 		Tables: []string{"dynatrace_connections", "dynatrace_operations", "appdynamics_connections", "appdynamics_inspections",
 			"appdynamics_quota_pools", "appdynamics_quota_leases", "elk_connections", "elastic_inspections",
 			"prometheus_connections", "grafana_dashboards", "grafana_dashboard_snapshots", "dashboard_definitions",

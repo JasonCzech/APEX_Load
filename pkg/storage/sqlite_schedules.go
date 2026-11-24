@@ -469,26 +469,14 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 	if affected != 1 {
 		return use.deletedOr(fmt.Errorf("scenario %q does not exist", schedule.ScenarioID))
 	}
-	var scenarioCount, distinctProjects int
-	var minProjectID, maxProjectID string
-	if err := executor.QueryRow(`SELECT COUNT(DISTINCT sc.id),
-		COUNT(DISTINCT COALESCE(NULLIF(s.project_id, ''), ?)),
-		COALESCE(MIN(COALESCE(NULLIF(s.project_id, ''), ?)), ?),
-		COALESCE(MAX(COALESCE(NULLIF(s.project_id, ''), ?)), ?)
-		FROM scenarios sc
-		LEFT JOIN scenario_scripts ss ON ss.scenario_id = sc.id
-		LEFT JOIN scripts s ON s.id = ss.script_id
-		WHERE sc.id = ?`, DefaultProjectID, DefaultProjectID, DefaultProjectID, DefaultProjectID, DefaultProjectID, schedule.ScenarioID).
-		Scan(&scenarioCount, &distinctProjects, &minProjectID, &maxProjectID); err != nil {
+	var scenarioProjectID string
+	if err := executor.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, schedule.ScenarioID).Scan(&scenarioProjectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("scenario %q does not exist", schedule.ScenarioID)
+		}
 		return err
 	}
-	if scenarioCount != 1 {
-		return fmt.Errorf("scenario %q does not exist", schedule.ScenarioID)
-	}
-	if distinctProjects != 1 || normalizeProjectID(minProjectID) != normalizeProjectID(maxProjectID) {
-		return fmt.Errorf("scenario %q scripts span multiple projects", schedule.ScenarioID)
-	}
-	schedule.ProjectID = normalizeProjectID(minProjectID)
+	schedule.ProjectID = normalizeProjectID(scenarioProjectID)
 	schedule.ReleaseID = strings.TrimSpace(schedule.ReleaseID)
 	if schedule.ReleaseID != "" {
 		lockedRelease, err := executor.Exec(`UPDATE releases SET updated_at = updated_at WHERE id = ?`, schedule.ReleaseID)
@@ -504,7 +492,7 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 		}
 		var releaseProjectID, applicationProjectID string
 		var archivedAt sql.NullTime
-		if err := executor.QueryRow(`SELECT COALESCE(r.project_id, ''), COALESCE(a.project_id, ''), r.archived_at
+		if err := executor.QueryRow(`SELECT r.project_id, a.project_id, r.archived_at
 			FROM releases r JOIN applications a ON a.id = r.application_id WHERE r.id = ?`, schedule.ReleaseID).
 			Scan(&releaseProjectID, &applicationProjectID, &archivedAt); err != nil {
 			return err
@@ -535,12 +523,12 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 }
 
 func (s *SQLiteStore) GetScenarioSchedule(id string) (*ScenarioSchedule, error) {
-	row := s.db.QueryRow(`SELECT id, scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT id, scenario_id, project_id, COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules WHERE id = ?`, id)
 	return scanScenarioSchedule(row)
 }
 
 func (s *SQLiteStore) ListScenarioSchedules(scenarioID string) ([]*ScenarioSchedule, error) {
-	rows, err := s.db.Query(`SELECT id, scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules WHERE scenario_id = ? ORDER BY created_at ASC`, scenarioID)
+	rows, err := s.db.Query(`SELECT id, scenario_id, project_id, COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules WHERE scenario_id = ? ORDER BY created_at ASC`, scenarioID)
 	if err != nil {
 		return nil, err
 	}
@@ -549,7 +537,7 @@ func (s *SQLiteStore) ListScenarioSchedules(scenarioID string) ([]*ScenarioSched
 }
 
 func (s *SQLiteStore) ListAllScenarioSchedules() ([]*ScenarioSchedule, error) {
-	rows, err := s.db.Query(`SELECT id, scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, scenario_id, project_id, COALESCE(revision, 1), name, cron_expr, COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(timeslot_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(approval_policy, ''), COALESCE(missed_run_policy, ''), COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(pending_approval_id, ''), COALESCE(owner_subject, ''), COALESCE(owner_display_name, ''), COALESCE(governance_json, ''), COALESCE(blackout_windows_json, ''), COALESCE(maintenance_windows_json, ''), COALESCE(availability_windows_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(last_run_test_id, ''), last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''), created_at, updated_at FROM scenario_schedules ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -699,7 +687,7 @@ func (s *SQLiteStore) DeleteScenarioScheduleGuardedIfLeaseTermHeld(id, leaseName
 	return out, nil
 }
 
-const scenarioScheduleOccurrenceColumns = `id, schedule_id, scenario_id, COALESCE(project_id, ''), COALESCE(schedule_revision, 1),
+const scenarioScheduleOccurrenceColumns = `id, schedule_id, scenario_id, project_id, COALESCE(schedule_revision, 1),
 	COALESCE(revision, 1), COALESCE(transition_token, ''), planned_at, materialized_at, status,
 	COALESCE(reason_code, ''), COALESCE(test_id, ''), COALESCE(approval_id, ''), COALESCE(conflict_summary, ''), created_at, updated_at
 	FROM scenario_schedule_occurrences`
@@ -1248,7 +1236,7 @@ func (s *SQLiteStore) ListScenarioScheduleOccurrencesByTimeRange(projectID strin
 	query := `SELECT ` + scenarioScheduleOccurrenceColumns + ` WHERE planned_at >= ? AND planned_at < ?`
 	args := []any{from.UTC(), to.UTC()}
 	if !allProjects {
-		query += ` AND COALESCE(project_id, '') = ?`
+		query += ` AND project_id = ?`
 		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY planned_at DESC`
@@ -1390,7 +1378,7 @@ func bindScenarioScheduleOccurrenceParent(executor testSaveExecutor, occurrence 
 	}
 	var scenarioID, projectID string
 	var scheduleRevision int
-	if err := executor.QueryRow(`SELECT scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1) FROM scenario_schedules WHERE id = ?`, occurrence.ScheduleID).
+	if err := executor.QueryRow(`SELECT scenario_id, project_id, COALESCE(revision, 1) FROM scenario_schedules WHERE id = ?`, occurrence.ScheduleID).
 		Scan(&scenarioID, &projectID, &scheduleRevision); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("scenario schedule %q does not exist", occurrence.ScheduleID)
@@ -1411,7 +1399,7 @@ func bindScenarioScheduleApprovalParent(executor testSaveExecutor, approval *Sce
 	}
 	var scenarioID, projectID string
 	var scheduleRevision int
-	if err := executor.QueryRow(`SELECT scenario_id, COALESCE(project_id, ''), COALESCE(revision, 1) FROM scenario_schedules WHERE id = ?`, approval.ScheduleID).
+	if err := executor.QueryRow(`SELECT scenario_id, project_id, COALESCE(revision, 1) FROM scenario_schedules WHERE id = ?`, approval.ScheduleID).
 		Scan(&scenarioID, &projectID, &scheduleRevision); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("scenario schedule %q does not exist", approval.ScheduleID)
@@ -1427,7 +1415,7 @@ func bindScenarioScheduleApprovalParent(executor testSaveExecutor, approval *Sce
 }
 
 func (s *SQLiteStore) GetScenarioScheduleApproval(id string) (*ScenarioScheduleApproval, error) {
-	row := s.db.QueryRow(`SELECT id, schedule_id, scenario_id, COALESCE(project_id, ''), COALESCE(schedule_revision, 1), policy, status, COALESCE(requested_by, ''), requested_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(decision_reason, ''), COALESCE(required_role, ''), created_at, updated_at FROM scenario_schedule_approvals WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT id, schedule_id, scenario_id, project_id, COALESCE(schedule_revision, 1), policy, status, COALESCE(requested_by, ''), requested_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(decision_reason, ''), COALESCE(required_role, ''), created_at, updated_at FROM scenario_schedule_approvals WHERE id = ?`, id)
 	return scanScenarioScheduleApproval(row)
 }
 
@@ -1447,7 +1435,7 @@ func (s *SQLiteStore) ListScenarioScheduleApprovalsPage(scheduleID string, limit
 }
 
 func (s *SQLiteStore) listScenarioScheduleApprovalsPage(scheduleID string, limit, offset int) ([]*ScenarioScheduleApproval, error) {
-	query := `SELECT id, schedule_id, scenario_id, COALESCE(project_id, ''), COALESCE(schedule_revision, 1), policy, status, COALESCE(requested_by, ''), requested_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(decision_reason, ''), COALESCE(required_role, ''), created_at, updated_at FROM scenario_schedule_approvals WHERE schedule_id = ? ORDER BY requested_at DESC`
+	query := `SELECT id, schedule_id, scenario_id, project_id, COALESCE(schedule_revision, 1), policy, status, COALESCE(requested_by, ''), requested_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(decision_reason, ''), COALESCE(required_role, ''), created_at, updated_at FROM scenario_schedule_approvals WHERE schedule_id = ? ORDER BY requested_at DESC`
 	args := []any{scheduleID}
 	if limit > 0 {
 		query += ` LIMIT ? OFFSET ?`

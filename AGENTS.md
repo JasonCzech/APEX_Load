@@ -230,6 +230,69 @@ requirement — not optional. When adding or modifying code:
 - Use table-driven tests where multiple input/output combinations exist.
 - Do not mock internal packages unless required for isolation; prefer testing against real implementations.
 
+## Schema Changes
+The product is a fresh install: the controller builds one baseline schema (version 100,
+`baseline`, with a per-dialect fingerprint in `schema_migrations`) in an empty database, opens
+a database already at the baseline, migrates one whose ledger is the baseline plus pending
+migrations, and refuses anything else without changing it (repair mode,
+`APEXLOAD_SCHEMA_REPAIR=1`, is the one opt-in change: it re-creates missing baseline indexes,
+triggers and trigger functions). The migration registry (`schemaMigrations`,
+`pkg/storage/schema_migration_runner.go`) stays empty until the baseline is sealed (data-model
+remediation WP3.7). Each dialect's baseline is built from `schemaCreateTableStatementsFor(dialect)`,
+which declares boolean columns through `dialect.booleanColumnDDL` (`pkg/storage/dialect_schema.go`),
+then put through `rewriteSQL`; PostgreSQL also gets the foreign keys in `postgresForeignKeySpecs`.
+
+**Before the seal: edit the baseline.**
+1. Change the table in `schemaCreateTableStatementsFor` and its indexes in `schemaIndexes`
+   (`pkg/storage/sqlite_schema.go`); triggers and functions in their installers. Declare a
+   new boolean column with `dialect.booleanColumnDDL`, add its `rewriteSQL` entry, and run
+   `TestPostgresSchemaBooleanColumnsRewriteToBoolean`.
+2. Update the pinned fingerprints in `pkg/storage/schema_baseline_fingerprint_test.go` on
+   purpose, and say in the change that development databases built from the earlier draft
+   must be recreated.
+3. Regenerate the golden catalogs `pkg/storage/testdata/schema-head.sqlite.json` and
+   `schema-head.postgres.json` with `-update-schema-head-catalog` (commands in
+   `pkg/storage/schema_golden_test.go`) and review the diff. When the change adds, removes or
+   renames an index, first regenerate `pkg/storage/baseline_postgres_index_names.txt` with
+   `go test -tags postgres_integration ./pkg/storage -run 'TestPostgresBaselineIndexNamesAreCurrent$'
+   -update-baseline-index-names` (with `APEXLOAD_TEST_POSTGRES_URL` set): a PostgreSQL build
+   refuses an index the list does not name.
+4. The baseline reference (`pkg/storage/testdata/baseline_reference_*.json`) records what
+   `origin/main` built before WP3.1 and is never regenerated: list a deliberate difference from
+   it in `pkg/storage/schema_baseline_test.go` (`baselineRemovedObjects`,
+   `withoutIntendedObjectChange`, `intendedAddedColumns` for a column added with its foreign
+   key and index, `baselineIntendedRowChanges`) so
+   `TestBaselineMatchesMainFreshInstall` keeps passing.
+5. Recreate your development database: the edited baseline refuses one built from the earlier
+   draft (`fingerprint_mismatch`). Point `APEXLOAD_DB` at a new file or use a new PostgreSQL
+   schema; in the desktop app use Start fresh. Never repair a database by hand to match.
+
+**After the seal: one migration per change.** Append one `schemaMigration` (next version from
+101, a unique name) with explicit SQLite and PostgreSQL statements, sent as written with no
+rewriting, and a named Go data step when existing rows need one; pin its fingerprints in
+`pinnedSchemaMigrationFingerprints`. A shipped migration is never edited, reordered or removed;
+fix one with a new one. The baseline itself stays frozen.
+
+**Either way, in the same change:**
+- the Go struct field, and the table's column list and its values (the core tables keep one
+  list each in `pkg/storage/core_table_columns.go`, plus their select and scan helpers);
+- the authored-column lists the content-revision triggers watch (`scriptAuthoredColumns`,
+  `scenarioAuthoredColumns` and its child-table lists) when the column is authored content;
+- the table's domain and every `*_id` column's classification for `cmd/datamodeldoc`
+  (`pkg/storage/schemacatalog/domains.go`, `cmd/datamodeldoc/domains.go`), then
+  `go generate ./pkg/storage` to regenerate `docs/DATA_MODEL.md`, and the dashboard bundle
+  (`git add -f pkg/api/static`) because Help embeds it.
+
+**The migration author handles existing rows.** The runner runs each pending migration once,
+in its own transaction (statements, data step, ledger row); a failure rolls it back and fails
+the start. It does not classify statements, defer constraints or back anything up: a new
+constraint on a populated table ships with a data step that makes the rows valid, or it fails
+the start. Hardening for changing an installed database is deliberately not built yet: SQLite
+table rebuilds, retiring tables, indexes and other objects, statement-level validation of
+migration SQL, migration-declared triggers, functions and online indexes, and checks for a
+rolling upgrade. Add the parts it needs with the first migration that needs them; until then
+a SQLite constraint change writes its own rebuild statements.
+
 ## Commit Policy
 Before any commit, agents **must** obtain an independent, adversarial code review of the
 exact changes being committed (isolated via staged diff, commit diff, or explicit file scope)

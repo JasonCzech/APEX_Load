@@ -11,7 +11,15 @@ import (
 	"time"
 )
 
-func (s *SQLiteStore) SaveMonitoringCollector(collector *MonitoringCollector) error {
+// ErrMonitoringCollectorExists reports that CreateMonitoringCollector found its
+// id taken, in any project. The caller answers with that alone, never naming
+// the owner.
+var ErrMonitoringCollectorExists = errors.New("a monitoring collector with this id already exists")
+
+// CreateMonitoringCollector inserts a new collector. It never overwrites: when
+// the id is already taken it returns ErrMonitoringCollectorExists and changes
+// nothing.
+func (s *SQLiteStore) CreateMonitoringCollector(collector *MonitoringCollector) error {
 	if collector == nil {
 		return fmt.Errorf("monitoring collector is required")
 	}
@@ -46,22 +54,14 @@ func (s *SQLiteStore) SaveMonitoringCollector(collector *MonitoringCollector) er
 	if collector.ProjectID, err = lockProjectForOwnedMutation(tx, collector.ProjectID); err != nil {
 		return err
 	}
-	var currentProjectID string
-	err = tx.QueryRow(`SELECT project_id FROM monitoring_collectors WHERE id = ?`, collector.ID).Scan(&currentProjectID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err == nil && normalizeProjectID(currentProjectID) != collector.ProjectID {
-		return fmt.Errorf("monitoring collector %q belongs to another project", collector.ID)
-	}
+	// Create-only: a taken id, in any project, is refused and left untouched.
+	// Edits go through PatchMonitoringCollector, heartbeats through
+	// UpdateMonitoringCollectorHealth and rotation through
+	// UpdateMonitoringCollectorTokenHashIfUnchanged.
 	result, err := tx.Exec(`INSERT INTO monitoring_collectors (
 			id, project_id, name, description, token_hash, health, last_seen_at, allowed_metric_packs_json, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			name=excluded.name, description=excluded.description,
-			token_hash=excluded.token_hash, health=excluded.health, last_seen_at=excluded.last_seen_at,
-			allowed_metric_packs_json=excluded.allowed_metric_packs_json, updated_at=excluded.updated_at
-		WHERE monitoring_collectors.project_id = excluded.project_id`,
+		ON CONFLICT(id) DO NOTHING`,
 		collector.ID, collector.ProjectID, collector.Name, collector.Description, collector.TokenHash,
 		collector.Health, collector.LastSeenAt, packsJSON, collector.CreatedAt, collector.UpdatedAt)
 	if err != nil {
@@ -72,12 +72,12 @@ func (s *SQLiteStore) SaveMonitoringCollector(collector *MonitoringCollector) er
 		return err
 	}
 	if affected != 1 {
-		return fmt.Errorf("monitoring collector %q belongs to another project", collector.ID)
+		return fmt.Errorf("%w: %q", ErrMonitoringCollectorExists, collector.ID)
 	}
 	return tx.Commit()
 }
 
-const monitoringCollectorSelect = `SELECT id, COALESCE(project_id, ''), name, COALESCE(description, ''),
+const monitoringCollectorSelect = `SELECT id, project_id, name, COALESCE(description, ''),
 	COALESCE(token_hash, ''), COALESCE(health, 'unreachable'), last_seen_at, COALESCE(allowed_metric_packs_json, ''),
 	created_at, updated_at FROM monitoring_collectors`
 

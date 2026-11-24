@@ -268,7 +268,7 @@ func TestDeleteAuditAndUsageBefore(t *testing.T) {
 		}
 	}
 
-	auditPruned, err := store.DeleteAuditEventsBefore(cutoff)
+	auditPruned, err := store.DeleteAuditEventsBefore(t.Context(), cutoff)
 	if err != nil || auditPruned != 1 {
 		t.Fatalf("DeleteAuditEventsBefore = %d (err=%v), want 1", auditPruned, err)
 	}

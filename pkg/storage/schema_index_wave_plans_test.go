@@ -48,6 +48,12 @@ type schemaQueryPlanCase struct {
 	// postgresScans says why PostgreSQL cannot use the index for the
 	// statement as written; the row is asserted on SQLite only.
 	postgresScans string
+	// postgresSubplanSorts says why a PostgreSQL plan may sort inside a
+	// SubPlan or InitPlan; noSort then holds for the rest of the plan.
+	postgresSubplanSorts string
+	// sqliteSorts says why SQLite may sort where PostgreSQL reads the order
+	// from the index.
+	sqliteSorts string
 }
 
 func runSchemaQueryPlans(t *testing.T, f *scaleFixture) {
@@ -74,7 +80,11 @@ func runSchemaQueryPlans(t *testing.T, f *scaleFixture) {
 			} else {
 				assertQueryUsesIndex(t, f.store, tc.query, tc.args, tc.index)
 			}
-			if tc.noSort && !(postgres && tc.postgresSorts != "") {
+			switch {
+			case !tc.noSort, postgres && tc.postgresSorts != "", !postgres && tc.sqliteSorts != "":
+			case postgres && tc.postgresSubplanSorts != "":
+				assertQueryAvoidsSortOutsideSubplans(t, f.store, tc.query, tc.args)
+			default:
 				assertQueryAvoidsSort(t, f.store, tc.query, tc.args)
 			}
 		})
@@ -118,6 +128,32 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 	activeStatuses := []any{"QUEUED", "PENDING", "INITIALIZING", "STARTING", "RUNNING", "PAUSED", "STOPPING", "SHAKEOUT"}
 	statusPlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(activeStatuses)), ", ")
 	windowStart := f.seed.Epoch.Add(-729 * 24 * time.Hour)
+	// Keyset cursors part way down each history, as a reader paging it holds.
+	auditCursor := scalarString(t, f, `SELECT id FROM audit_events WHERE project_id = ? ORDER BY `+f.store.db.dialect.newestFirst("")+` LIMIT 1 OFFSET 50`, project)
+	activityCursor := scalarString(t, f, `SELECT id FROM object_activity_events WHERE project_id = ? ORDER BY `+f.store.db.dialect.newestFirst("")+` LIMIT 1 OFFSET 50`, project)
+	listQuery := func(query string, args []any, found bool, err error) (string, []any) {
+		t.Helper()
+		if err != nil || !found {
+			t.Fatalf("list query: found %t, %v", found, err)
+		}
+		return query, args
+	}
+	auditList := func(filter AuditEventFilter) string {
+		query, _ := listQuery(f.store.auditEventsListQuery(filter))
+		return query
+	}
+	auditArgs := func(filter AuditEventFilter) []any {
+		_, args := listQuery(f.store.auditEventsListQuery(filter))
+		return args
+	}
+	activityList := func(filter ObjectActivityFilter) string {
+		query, _ := listQuery(f.store.objectActivityListQuery(filter))
+		return query
+	}
+	activityArgs := func(filter ObjectActivityFilter) []any {
+		_, args := listQuery(f.store.objectActivityListQuery(filter))
+		return args
+	}
 	return []schemaQueryPlanCase{
 		// tests. Each statement is the one the named method builds.
 		{name: "ListTests(project)", query: testSelectColumns() + ` FROM tests WHERE project_id = ? ORDER BY start_time DESC`, args: []any{project}, index: "idx_tests_project_id_start_time_id", noSort: true,
@@ -147,7 +183,23 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 		// Tables seedIndexWavePlanTables fills.
 		{name: "ListScenarioSchedules", query: `SELECT id, created_at FROM scenario_schedules WHERE scenario_id = ? ORDER BY created_at ASC`, args: []any{scenario}, index: "idx_scenario_schedules_scenario_id_created_at", noSort: true},
 		{name: "VisitBaselineComparisons", query: `SELECT id, payload, created_at FROM baseline_comparison_snapshots WHERE project_id = ? AND test_id = ? ORDER BY created_at DESC LIMIT ?`, args: []any{run.ProjectID, run.ID, 20}, index: "idx_baseline_comparison_snapshots_test_id_created_at", noSort: true},
-		{name: "DeleteAuditEventsBefore: object activity", query: `DELETE FROM object_activity_events WHERE created_at < ?`, args: []any{windowStart}, index: "idx_object_activity_events_created_at"},
+		{name: "DeleteAuditEventsBefore bound: object activity", query: auditRetentionBoundQuery(f.store.db.dialect, objectActivityTable), args: []any{windowStart}, index: "idx_object_activity_events_created_at"},
+		{name: "DeleteAuditEventsBefore: object activity", query: auditRetentionDeleteStatement(f.store.db.dialect, objectActivityTable, 2, false), args: []any{windowStart, windowStart, windowStart}, index: "idx_object_activity_events_created_at"},
+		{name: "DeleteAuditEventsBefore tie: object activity", query: auditRetentionDeleteStatement(f.store.db.dialect, objectActivityTable, 2, true), args: []any{windowStart, windowStart, windowStart}, index: "idx_object_activity_events_created_at"},
+		{name: "DeleteAuditEventsBefore bound: audit events", query: auditRetentionBoundQuery(f.store.db.dialect, auditEventsTable), args: []any{windowStart}, index: "idx_audit_events_created"},
+		{name: "DeleteAuditEventsBefore: audit events", query: auditRetentionDeleteStatement(f.store.db.dialect, auditEventsTable, 2, false), args: []any{windowStart, windowStart, windowStart}, index: "idx_audit_events_created"},
+		{name: "DeleteAuditEventsBefore tie: audit events", query: auditRetentionDeleteStatement(f.store.db.dialect, auditEventsTable, 2, true), args: []any{windowStart, windowStart, windowStart}, index: "idx_audit_events_created"},
+		{name: "ListAuditEvents", query: auditList(AuditEventFilter{Limit: 51}), args: auditArgs(AuditEventFilter{Limit: 51}), index: "idx_audit_events_created", noSort: true},
+		{name: "ListAuditEvents after cursor", query: auditList(AuditEventFilter{Limit: 51, AfterID: auditCursor}), args: auditArgs(AuditEventFilter{Limit: 51, AfterID: auditCursor}), index: "idx_audit_events_created", noSort: true},
+		{name: "ListAuditEvents(project) after cursor", query: auditList(AuditEventFilter{Limit: 51, ProjectID: project, AfterID: auditCursor}), args: auditArgs(AuditEventFilter{Limit: 51, ProjectID: project, AfterID: auditCursor}), index: "idx_audit_events_project_created", noSort: true,
+			postgresSorts: "a filtered read uses its filter index, which ends at created_at: PostgreSQL sorts only rows that tie on created_at (Incremental Sort) and still starts at the cursor; giving every filter index insert_seq is for the deferred audit index diet to decide"},
+		{name: "ListObjectActivity(project)", query: activityList(ObjectActivityFilter{ProjectID: project, Limit: 51}), args: activityArgs(ObjectActivityFilter{ProjectID: project, Limit: 51}), index: "idx_object_activity_scope_time", noSort: true,
+			postgresIndexes: []string{"idx_object_activity_scope_time", "idx_object_activity_events_created_at"},
+			postgresSorts:   "the fixture deals activity rows to its fifty projects in turn, so a project's newest page lies among the table's newest few thousand rows: PostgreSQL costs a backward scan of the created_at index plus a sort of created_at ties a little under the backward scan of idx_object_activity_scope_time, which it reads after a cursor (next case)",
+			sqliteSorts:     "idx_object_activity_scope_time keeps id between created_at and the rowid, so SQLite sorts rows that tie on created_at (LAST TERM OF ORDER BY) after seeking the project"},
+		{name: "ListObjectActivity(project) after cursor", query: activityList(ObjectActivityFilter{ProjectID: project, Limit: 51, AfterID: activityCursor}), args: activityArgs(ObjectActivityFilter{ProjectID: project, Limit: 51, AfterID: activityCursor}), index: "idx_object_activity_scope_time", noSort: true,
+			postgresSubplanSorts: "the deleted flag is a LIMIT 1 lookup per returned row over one object's history, through idx_object_activity_resource_time",
+			sqliteSorts:          "idx_object_activity_scope_time keeps id between created_at and the rowid, so SQLite sorts rows that tie on created_at (LAST TERM OF ORDER BY) after seeking the cursor"},
 		{name: "DataPoolRowsRevision", query: `SELECT id, COALESCE(status, ''), COALESCE(version, 1), data_json FROM shared_data_pool_rows WHERE pool_id = ? ORDER BY id ASC`, args: []any{indexWavePlanPoolID(0)}, index: "idx_shared_data_pool_rows_pool_id_id", noSort: true,
 			postgresIndexes: []string{"idx_shared_data_pool_rows_pool_id_id", "idx_shared_data_pool_rows_pool_created_id"},
 			postgresSorts:   "with 400 rows per pool PostgreSQL reads them through either pool_id index and sorts in memory; the (pool_id, id) order pays off for SQLite and for pools of many thousands of rows"},

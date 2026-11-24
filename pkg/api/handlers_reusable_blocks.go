@@ -7,6 +7,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -64,7 +65,12 @@ func (s *Server) handleCreateReusableBlock(w http.ResponseWriter, r *http.Reques
 		Kind:      component.Kind,
 		Component: string(payload),
 	}
-	if err := s.store.SaveReusableBlock(block); err != nil {
+	if err := s.store.CreateReusableBlock(block); err != nil {
+		// The id is minted above, so a taken id is a collision, not a client error.
+		if errors.Is(err, storage.ErrReusableBlockExists) {
+			writeError(w, http.StatusConflict, storage.ErrReusableBlockExists.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

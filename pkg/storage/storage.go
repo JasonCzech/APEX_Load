@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -166,7 +167,9 @@ type Store interface {
 	DeleteCorrelationRuleset(id string) error
 
 	// Monitoring collectors (restricted-network agent control plane).
-	SaveMonitoringCollector(collector *MonitoringCollector) error
+	// CreateMonitoringCollector is create-only: a taken id is refused with
+	// ErrMonitoringCollectorExists (edits use the PATCH/rotation methods).
+	CreateMonitoringCollector(collector *MonitoringCollector) error
 	GetMonitoringCollector(id string) (*MonitoringCollector, error)
 	ListMonitoringCollectors(projectID string, limit int, offset int) ([]*MonitoringCollector, error)
 	DeleteMonitoringCollector(id string) error
@@ -190,7 +193,9 @@ type Store interface {
 	GetGrafanaDashboardSnapshot(testID, projectID string) (*GrafanaDashboardSnapshot, error)
 
 	// Reusable blocks: user-saved authoring components, scoped per project.
-	SaveReusableBlock(block *ReusableBlock) error
+	// CreateReusableBlock is create-only: a taken id is refused with
+	// ErrReusableBlockExists. Blocks have no update path.
+	CreateReusableBlock(block *ReusableBlock) error
 	GetReusableBlock(id string) (*ReusableBlock, error)
 	ListReusableBlocks(projectID string) ([]*ReusableBlock, error)
 	DeleteReusableBlock(id string) error
@@ -294,9 +299,12 @@ type Store interface {
 	ListUserRoleBindings(userID string) ([]*UserRoleBinding, error)
 	SaveAuditEvent(event *AuditEvent) error
 	ListAuditEvents(filter AuditEventFilter) ([]*AuditEvent, error)
-	// DeleteAuditEventsBefore prunes audit rows created strictly before cutoff and
-	// returns how many were removed (retention enforcement).
-	DeleteAuditEventsBefore(cutoff time.Time) (int64, error)
+	// DeleteAuditEventsBefore prunes audit and object activity rows created
+	// strictly before cutoff, oldest first in bounded batches that prune both
+	// tables to the same instant, and returns how many audit rows were removed
+	// (retention enforcement). It stops between batches when ctx is done. On an
+	// error the count still covers the batches committed before it.
+	DeleteAuditEventsBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	SaveUsageAccountingSnapshot(snapshot *UsageAccountingSnapshot) error
 	ListUsageAccountingSnapshots(projectID string, limit int, offset int) ([]*UsageAccountingSnapshot, error)
 	// DeleteUsageAccountingSnapshotsBefore prunes snapshot rows created strictly
@@ -700,9 +708,17 @@ type GitHubEnterpriseStore interface {
 }
 
 type AuditEventFilter struct {
-	FleetOnly    bool
-	Limit        int
-	Offset       int
+	FleetOnly bool
+	Limit     int
+	Offset    int
+	// AfterID is a keyset cursor: the ID of the last event of the previous
+	// page. The list resumes with the event listed right after it (Offset, if
+	// any, counts from there), so rows written while a reader pages do not
+	// shift its pages. An ID that names no event the filter matches lists
+	// nothing, so a cursor outside the reader's scope reveals nothing; and
+	// retention, the only thing that deletes audit rows, has removed every
+	// older row with the cursor's.
+	AfterID      string
 	Action       string
 	ActorType    string
 	ActorSubject string
@@ -882,6 +898,12 @@ type Scenario struct {
 	// JointEvidence is the scenario's joint evidence v4 projection (JSON
 	// blob), carried to every run created from the scenario.
 	JointEvidence any `json:"joint_evidence,omitempty"`
+	// ProjectID is the project that owns the scenario (scenarios.project_id,
+	// WP4.2). Every script of the scenario belongs to it, and a scenario
+	// with no scripts keeps it. A write that leaves it empty keeps the
+	// stored project, or for a new scenario takes its scripts' project (the
+	// default project when it has none). It never changes once stored.
+	ProjectID string `json:"project_id,omitempty"`
 	// TelemetryAcceptancePolicyID names the project telemetry acceptance
 	// policy every run created from the scenario inherits; empty uses the
 	// project's default.

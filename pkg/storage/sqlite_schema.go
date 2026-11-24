@@ -41,6 +41,35 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
  format_version INTEGER NOT NULL,
  envelope TEXT NOT NULL,
  created_at DATETIME NOT NULL)`,
+		// Per-run report commentary, the run's analyst verdict, once-only
+		// notification claims and the RCA automatic-admission retry intent.
+		// Each row belongs to one run and goes with it.
+		`CREATE TABLE IF NOT EXISTS run_report_annotations (
+ test_id TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
+ profile TEXT NOT NULL,
+ payload_json TEXT NOT NULL,
+ updated_at DATETIME NOT NULL,
+ updated_by TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(test_id,profile))`,
+		`CREATE TABLE IF NOT EXISTS run_report_verdicts (
+ test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
+ payload_json TEXT NOT NULL,
+ updated_at DATETIME NOT NULL,
+ updated_by TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS run_notification_claims (
+ test_id TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL,
+ claimed_at DATETIME NOT NULL,
+ marker TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(test_id,kind))`,
+		`CREATE TABLE IF NOT EXISTS rca_auto_admissions (
+ test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
+ project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ incarnation TEXT NOT NULL,
+ start_time DATETIME NOT NULL,
+ end_time DATETIME,
+ token TEXT NOT NULL,
+ version INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS telemetry_notification_deliveries (
  event_id TEXT NOT NULL REFERENCES telemetry_notification_events(id) ON DELETE CASCADE,
  destination TEXT NOT NULL,
@@ -297,7 +326,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS applications (
 			id TEXT PRIMARY KEY,
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			name TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL
@@ -306,7 +335,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			group_id TEXT,
 			application_id TEXT NOT NULL,
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			name TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
@@ -316,7 +345,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS release_sla_waivers (
 			id TEXT PRIMARY KEY,
 			release_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			scope TEXT NOT NULL,
 			reason TEXT NOT NULL,
 			approved_by TEXT,
@@ -328,6 +357,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS scenarios (
 			id TEXT PRIMARY KEY,
+			project_id TEXT NOT NULL REFERENCES projects(id),
 			content_revision TEXT,
 			ref_key TEXT,
 			materialization_key TEXT,
@@ -352,7 +382,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS scenario_schedules (
 			id TEXT PRIMARY KEY,
 			scenario_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			revision INTEGER DEFAULT 1,
 			name TEXT NOT NULL,
 			cron_expr TEXT NOT NULL,
@@ -389,7 +419,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			schedule_id TEXT NOT NULL,
 			scenario_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			schedule_revision INTEGER DEFAULT 1,
 			revision INTEGER NOT NULL DEFAULT 1,
 			transition_token TEXT,
@@ -410,7 +440,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			schedule_id TEXT NOT NULL,
 			scenario_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			schedule_revision INTEGER DEFAULT 1,
 			policy TEXT NOT NULL,
 			status TEXT NOT NULL,
@@ -496,7 +526,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			description TEXT,
 			schema_json TEXT,
 			columns_json TEXT,
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			rows_revision BIGINT NOT NULL DEFAULT 0,
 			row_count BIGINT NOT NULL DEFAULT 0,
 			created_at DATETIME NOT NULL,
@@ -628,7 +658,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			name TEXT,
 			protocol TEXT,
 			version TEXT,
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			folder_id TEXT REFERENCES folders(id),
 			generated_by TEXT,
 			generated_from TEXT,
@@ -735,7 +765,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			application_id TEXT REFERENCES applications(id),
 			release_id TEXT REFERENCES releases(id),
 			scenario_id TEXT REFERENCES scenarios(id),
-			project_id TEXT REFERENCES projects(id),
+			project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id),
 			folder_id TEXT REFERENCES folders(id),
 			scenario_mode TEXT,
  termination_mode TEXT NOT NULL DEFAULT 'duration',
@@ -1098,7 +1128,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS github_sync_jobs (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			kind TEXT,
 			status TEXT,
 			owner TEXT,
@@ -1263,7 +1293,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS usage_accounting_snapshots (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT CHECK (project_id <> ''),
 			generated_at DATETIME NOT NULL,
 			payload_json TEXT NOT NULL,
 			created_at DATETIME NOT NULL
@@ -1272,7 +1302,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			provider TEXT NOT NULL,
 			name TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			application_id TEXT REFERENCES applications(id),
 			release_id TEXT,
 			scenario_id TEXT,
@@ -1284,7 +1314,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS script_recordings (
 			script_id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			script_incarnation TEXT,
 			schema_version TEXT,
 			action_graph_digest TEXT,
@@ -1304,7 +1334,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS authoring_sessions (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			source TEXT NOT NULL,
 			name TEXT NOT NULL,
 			status TEXT NOT NULL,
@@ -1540,7 +1570,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			revision INTEGER NOT NULL DEFAULT 1,
 			attempt_token TEXT,
 			fleet_pool_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT CHECK (project_id <> ''),
 			status TEXT NOT NULL DEFAULT 'pending',
 			desired_count INTEGER NOT NULL DEFAULT 0,
 			execution_target_id TEXT,
@@ -1603,7 +1633,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS execution_plans (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			revision INTEGER NOT NULL DEFAULT 1,
 			name TEXT NOT NULL,
 			description TEXT,
@@ -1620,7 +1650,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS execution_plan_runs (
 			id TEXT PRIMARY KEY,
 			plan_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			run_mode TEXT NOT NULL DEFAULT 'sequential',
 			status TEXT NOT NULL DEFAULT 'running',
 			entries_json TEXT,
@@ -1633,7 +1663,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS execution_plan_schedules (
 			id TEXT PRIMARY KEY,
 			plan_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			revision INTEGER DEFAULT 1,
 			name TEXT NOT NULL,
 			cron_expr TEXT NOT NULL,
@@ -1660,7 +1690,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS execution_plan_approvals (
 			id TEXT PRIMARY KEY,
 			plan_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			policy TEXT NOT NULL,
 			status TEXT NOT NULL,
 			requested_by TEXT,
@@ -1679,7 +1709,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id TEXT PRIMARY KEY,
 			schedule_id TEXT NOT NULL,
 			plan_id TEXT NOT NULL,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			schedule_revision INTEGER DEFAULT 1,
 			revision INTEGER NOT NULL DEFAULT 1,
 			transition_token TEXT NOT NULL DEFAULT '',
@@ -1700,7 +1730,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS object_repositories (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			name TEXT NOT NULL,
 			description TEXT,
 			source TEXT,
@@ -1711,7 +1741,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS correlation_rulesets (
 			id TEXT PRIMARY KEY,
-			project_id TEXT,
+			project_id TEXT NOT NULL CHECK (project_id <> ''),
 			name TEXT NOT NULL,
 			description TEXT,
 			source TEXT,
@@ -2073,9 +2103,23 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 // reporting. online defers the build on PostgreSQL to the online builder when
 // the table already exists (schema_online_indexes.go); SQLite ignores it.
 type schemaIndex struct {
-	query  string
-	name   string
-	online bool
+	query string
+	// postgres, when set, is the statement PostgreSQL builds instead of
+	// query: the index orders on insert_seq, a column only PostgreSQL has
+	// (insertion_order.go). It is written as PostgreSQL runs it and passes
+	// through rewriteSQL unchanged.
+	postgres string
+	name     string
+	online   bool
+}
+
+// statement is the CREATE INDEX statement of index on dialect, before
+// rewriteSQL.
+func (index schemaIndex) statement(dialect storeDialect) string {
+	if dialect == storeDialectPostgres && index.postgres != "" {
+		return index.postgres
+	}
+	return index.query
 }
 
 var dataPoolRowsPageIndex = schemaIndex{
@@ -2101,6 +2145,7 @@ var schemaIndexesAfterIndexWave = []schemaIndex{
 	{name: "idx_admin_support_requests_status_created_at_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_status_created_at_id ON admin_support_requests(status, created_at DESC, id DESC)`},
 	{name: "idx_admin_support_requests_created_at_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_created_at_id ON admin_support_requests(created_at DESC, id DESC)`},
 	{name: "idx_admin_support_requests_idempotency_key_hash", query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_support_requests_idempotency_key_hash ON admin_support_requests(idempotency_key_hash)`},
+	{name: "idx_rca_auto_admissions_project_id", query: `CREATE INDEX IF NOT EXISTS idx_rca_auto_admissions_project_id ON rca_auto_admissions(project_id)`},
 }
 
 var schemaIndexesBeforeIndexWave = []schemaIndex{
@@ -2120,7 +2165,11 @@ var schemaIndexesBeforeIndexWave = []schemaIndex{
 	{query: `CREATE INDEX IF NOT EXISTS idx_dynatrace_operations_poll ON dynatrace_operations(collector_id,state,expires_at)`, name: "idx_dynatrace_operations_poll"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_appdynamics_inspections_poll ON appdynamics_inspections(collector_id,state,expires_at)`, name: "idx_appdynamics_inspections_poll"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_appdynamics_quota_expiry ON appdynamics_quota_leases(resource_key,expires_at)`, name: "idx_appdynamics_quota_expiry"},
-	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_scope_time ON object_activity_events(project_id,created_at,id)`, name: "idx_object_activity_scope_time"},
+	// On PostgreSQL the trailing insert_seq and id let a backward scan
+	// deliver ListObjectActivity's newest-first order (newestFirst), so a
+	// page, or a keyset page after a cursor, reads only the rows it returns.
+	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_scope_time ON object_activity_events(project_id,created_at,id)`, name: "idx_object_activity_scope_time",
+		postgres: `CREATE INDEX IF NOT EXISTS idx_object_activity_scope_time ON object_activity_events(project_id,created_at,insert_seq NULLS FIRST,id)`},
 	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_resource_time ON object_activity_events(project_id,resource_type,resource_id,created_at)`, name: "idx_object_activity_resource_time"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_summary ON object_activity_events(project_id,resource_type,resource_id,action,status,created_at)`, name: "idx_object_activity_summary"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_preparations_test ON preparations(test_id, expires_at)`, name: "idx_preparations_test"},
@@ -2143,6 +2192,7 @@ var schemaIndexesBeforeIndexWave = []schemaIndex{
 	{query: `CREATE INDEX IF NOT EXISTS idx_releases_project_group_updated ON releases(project_id, group_id, updated_at DESC, id)`, name: "idx_releases_project_group_updated"},
 	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_scripts_ref_key ON scripts(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_scripts_ref_key"},
 	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_scenarios_ref_key ON scenarios(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_scenarios_ref_key"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_scenarios_project_id_updated_at ON scenarios(project_id, updated_at DESC)`, name: "idx_scenarios_project_id_updated_at"},
 	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_tests_ref_key ON tests(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_tests_ref_key"},
 	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_run_archives_ref_key ON run_archives(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_run_archives_ref_key"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_archive_cleanup_jobs_updated ON archive_cleanup_jobs(updated_at)`, name: "idx_archive_cleanup_jobs_updated"},
@@ -2233,7 +2283,11 @@ var schemaIndexesBeforeIndexWave = []schemaIndex{
 	// audit_events and usage_accounting_snapshots grow unbounded on a long-lived
 	// controller; index the hot ListAuditEvents path (ORDER BY created_at DESC plus
 	// frequent project/actor filters) and the retention-prune scan.
-	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at)`, name: "idx_audit_events_created"},
+	// On PostgreSQL idx_audit_events_created also carries insert_seq and id:
+	// read backward it delivers ListAuditEvents' newest-first order, and
+	// forward the retention batches' oldest-first order, with no sort.
+	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at)`, name: "idx_audit_events_created",
+		postgres: `CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at, insert_seq NULLS FIRST, id)`},
 	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_project_created ON audit_events(project_id, created_at)`, name: "idx_audit_events_project_created"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_actor_created ON audit_events(actor_subject, created_at)`, name: "idx_audit_events_actor_created"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_action_status_created ON audit_events(action, status, created_at)`, name: "idx_audit_events_action_status_created"},
@@ -2284,12 +2338,36 @@ func (s *SQLiteStore) init() error {
 	case schemaStartEmpty:
 		// A lock timeout rolls the whole build back, so it is retried whole.
 		// A concurrent start that built the baseline first leaves this one
-		// a database at the baseline.
+		// a database at the baseline, perhaps with migrations pending.
 		err := run("baseline", s.buildBaseline)
-		if errors.Is(err, errBaselineBuiltConcurrently) {
-			err = s.startAtBaseline()
+		concurrent := errors.Is(err, errBaselineBuiltConcurrently)
+		if concurrent {
+			err = nil
+		} else if err == nil {
+			s.boot.freshInstall = true
 		}
 		if err != nil {
+			return err
+		}
+		// The registry's migrations follow the baseline, each in its own
+		// transaction (WP3.2); a fresh database ends at the newest.
+		applied, err := s.migratePending()
+		if err != nil {
+			return err
+		}
+		// The build ran the every-start steps itself; they run again only
+		// when something changed the database since.
+		if concurrent || applied > 0 {
+			if err := s.startAtBaseline(); err != nil {
+				return err
+			}
+		}
+	case schemaStartPending:
+		// The baseline plus a prefix of the registry: migrate, never refuse.
+		if _, err := s.migratePending(); err != nil {
+			return err
+		}
+		if err := s.startAtBaseline(); err != nil {
 			return err
 		}
 	case schemaStartAtBaseline:
@@ -2301,7 +2379,50 @@ func (s *SQLiteStore) init() error {
 	}
 	// TimescaleDB is optional configuration, not part of the baseline: it is
 	// set up on the first start with it enabled and is a catalog read after.
-	return run("timescaledb", s.applyTimescaleDB)
+	if err := run("timescaledb", s.applyTimescaleDB); err != nil {
+		return err
+	}
+	// Index work for the online builder, then the comparison with the
+	// golden catalog (and, in repair mode, the repairs). On an up-to-date
+	// restart neither issues a statement beyond the catalog init() read.
+	if err := s.queueOnlineSchemaWork(); err != nil {
+		return err
+	}
+	s.verifySchemaAgainstGolden()
+	// A revision-tracking function repair mode was to re-create and could
+	// not refuses the start after all.
+	return s.requireTrackingFunctions()
+}
+
+// migratePending runs the pending migrations (a store that may not write
+// was refused by inspectSchemaStart already). On a database that existed, a
+// repair-mode start first re-creates what the baseline lacks (a dropped
+// revision-tracking function a migration's writes would need, say).
+func (s *SQLiteStore) migratePending() (int, error) {
+	if s.boot.repair && !s.boot.freshInstall && len(s.boot.pendingMigrations) > 0 {
+		live, err := s.bootCatalog()
+		if err != nil {
+			return 0, fmt.Errorf("read schema catalog: %w", err)
+		}
+		if s.repairSchema(live) {
+			s.schemaChanged()
+		}
+	}
+	return s.runPendingSchemaMigrations()
+}
+
+// mayNotApplyMigrations reports whether the store may not write at all (a
+// read-only SQLite file or open; a PostgreSQL standby, read-only session or
+// login that may only read), and why.
+func (s *SQLiteStore) mayNotApplyMigrations() (bool, string, error) {
+	if s.db.dialect == storeDialectPostgres {
+		mayWrite, reason, err := s.postgresMayWriteRows()
+		return !mayWrite, reason, err
+	}
+	if s.readOnlyOpen {
+		return true, "the database is opened read-only", nil
+	}
+	return false, "", nil
 }
 
 // backfillKubernetesExecutionTargets transactionally projects every legacy
@@ -2512,6 +2633,8 @@ func (s *SQLiteStore) applyTimescaleDB() error {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return fmt.Errorf("failed to apply TimescaleDB setup (%q): %w", stmt, err)
 		}
+		// Hypertables get indexes and triggers of TimescaleDB's own.
+		s.schemaChanged()
 	}
 	return nil
 }
@@ -2595,7 +2718,7 @@ func ensureLegacyProjectHierarchyTx(tx *storeTx, projectID string, now time.Time
 		return fmt.Errorf("create legacy application for project %s: %w", projectID, err)
 	}
 	var applicationProjectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM applications WHERE id = ?`, applicationID).Scan(&applicationProjectID); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM applications WHERE id = ?`, applicationID).Scan(&applicationProjectID); err != nil {
 		return fmt.Errorf("validate legacy application %s for project %s: %w", applicationID, projectID, err)
 	}
 	applicationProjectID = normalizeProjectID(applicationProjectID)
@@ -2607,7 +2730,7 @@ func ensureLegacyProjectHierarchyTx(tx *storeTx, projectID string, now time.Time
 	}
 	var releaseApplicationID, releaseProjectID string
 	var releaseArchivedAt *time.Time
-	if err := tx.QueryRow(`SELECT application_id, COALESCE(project_id, ''), archived_at FROM releases WHERE id = ?`, releaseID).
+	if err := tx.QueryRow(`SELECT application_id, project_id, archived_at FROM releases WHERE id = ?`, releaseID).
 		Scan(&releaseApplicationID, &releaseProjectID, &releaseArchivedAt); err != nil {
 		return fmt.Errorf("validate legacy release %s for project %s: %w", releaseID, projectID, err)
 	}

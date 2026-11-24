@@ -578,7 +578,7 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 		return nil
 	}
 	refs := make([]ScenarioScriptRef, 0, len(scripts))
-	projectID, singleProject := tr.scenarioProjectIDFromScriptsLocked(scripts)
+	projectID, _ := tr.storedScenarioProjectIDLocked(scenario, scripts)
 	rootRuntime, rootUnreadable, rootDecodeErr := decodeStoredRuntimeSettingsChecked(scenario.RuntimeSettings)
 	var runtimeIssues []string
 	rootIssue := storedRuntimeSettingsIssue("scenario", rootRuntime, rootDecodeErr)
@@ -623,16 +623,12 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 			slog.Warn("stored scenario runtime settings cannot be used; the scenario cannot run until they are saved again", "scenario_id", scenario.ID, "issue", issue)
 		}
 	}
-	derivedProjectID := ""
-	if singleProject {
-		derivedProjectID = projectID
-	}
 	return &StoredScenario{
 		ID:                          scenario.ID,
 		RefKey:                      scenario.RefKey,
 		Name:                        scenario.Name,
 		WorkloadShapeID:             scenario.WorkloadShapeID,
-		ProjectID:                   derivedProjectID,
+		ProjectID:                   projectID,
 		Duration:                    scenario.Duration,
 		StartDelay:                  scenario.StartDelay,
 		TerminationMode:             scenario.TerminationMode,
@@ -656,6 +652,19 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 		RuntimeSettingsIssues:       runtimeIssues,
 		unreadableRuntimeSettings:   rootUnreadable,
 	}
+}
+
+// storedScenarioProjectIDLocked is a stored scenario's project: its
+// scenarios.project_id column (data-model remediation WP4.2), so a scenario
+// with no scripts keeps its project. Only a store that does not keep the
+// column (an in-memory test double) returns a scenario without one; its
+// cached scripts' project stands in then ("" and false when they name none
+// or span projects).
+func (tr *TestRunner) storedScenarioProjectIDLocked(scenario *storage.Scenario, scripts []storage.ScenarioScript) (string, bool) {
+	if scenario != nil && strings.TrimSpace(scenario.ProjectID) != "" {
+		return normalizeProjectID(scenario.ProjectID), true
+	}
+	return tr.scenarioProjectIDFromScriptsLocked(scripts)
 }
 
 func (tr *TestRunner) scenarioProjectIDFromScriptsLocked(scripts []storage.ScenarioScript) (string, bool) {
@@ -1993,6 +2002,7 @@ func storedScenarioToStorage(stored *StoredScenario) *storage.Scenario {
 	}
 	return &storage.Scenario{
 		ID:                          stored.ID,
+		ProjectID:                   stored.ProjectID,
 		RefKey:                      stored.RefKey,
 		Name:                        stored.Name,
 		WorkloadShapeID:             stored.WorkloadShapeID,

@@ -70,11 +70,24 @@ func prepareScenarioForSave(scenario *Scenario) ([]byte, []byte, []byte, []byte,
 	return assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON, nil
 }
 
-// projectIDForScenarioScriptsTx derives the scenario tenant from its scripts.
-// Scenarios have no project_id column, so every durable writer must preserve
-// this invariant rather than trusting an API-layer cache.
-func projectIDForScenarioScriptsTx(tx *storeTx, scripts []ScenarioScript) (string, error) {
-	projectID := ""
+// ErrScenarioScriptProjectMismatch is a scenario write naming a script of
+// another project: every script of a scenario belongs to the scenario's
+// project (scenarios.project_id, data-model remediation WP4.2).
+var ErrScenarioScriptProjectMismatch = errors.New("scenario script belongs to another project")
+
+// scenarioScriptProjectMismatch is the error for one script whose project is
+// not the scenario's.
+func scenarioScriptProjectMismatch(scriptID, scriptProjectID, scenarioProjectID string) error {
+	return fmt.Errorf("%w: script %q belongs to project %q, not the scenario's project %q",
+		ErrScenarioScriptProjectMismatch, scriptID, scriptProjectID, scenarioProjectID)
+}
+
+// projectIDForScenarioScriptsTx checks, inside the write's transaction, that
+// every script of a scenario write exists, is active and belongs to the
+// scenario's project, and returns that project. The API cache is never
+// trusted for this.
+func projectIDForScenarioScriptsTx(tx *storeTx, projectID string, scripts []ScenarioScript) (string, error) {
+	projectID = normalizeProjectID(strings.TrimSpace(projectID))
 	ordered := append([]ScenarioScript(nil), scripts...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ScriptID < ordered[j].ScriptID })
 	for _, scenarioScript := range ordered {
@@ -86,74 +99,46 @@ func projectIDForScenarioScriptsTx(tx *storeTx, scripts []ScenarioScript) (strin
 			return "", err
 		}
 		var candidate string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM scripts WHERE id = ?`, scriptID).Scan(&candidate); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM scripts WHERE id = ?`, scriptID).Scan(&candidate); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", fmt.Errorf("scenario script %q does not exist", scriptID)
 			}
 			return "", err
 		}
-		candidate = normalizeProjectID(candidate)
-		if projectID == "" {
-			projectID = candidate
-			continue
-		}
-		if candidate != projectID {
-			return "", errors.New("scenario scripts span multiple projects")
+		if candidate = normalizeProjectID(candidate); candidate != projectID {
+			return "", scenarioScriptProjectMismatch(scriptID, candidate, projectID)
 		}
 	}
-	return normalizeProjectID(projectID), nil
+	return projectID, nil
 }
 
+// storedScenarioProjectIDTx is the stored scenario's project
+// (scenarios.project_id) and whether the scenario exists.
 func storedScenarioProjectIDTx(tx *storeTx, scenarioID string) (string, bool, error) {
-	var exists int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM scenarios WHERE id = ?`, scenarioID).Scan(&exists); err != nil {
-		return "", false, err
-	}
-	if exists == 0 {
-		return "", false, nil
-	}
-	rows, err := tx.Query(`SELECT COALESCE(s.project_id, '')
-		FROM scenario_scripts ss
-		JOIN scripts s ON s.id = ss.script_id
-		WHERE ss.scenario_id = ?`, scenarioID)
-	if err != nil {
-		return "", false, err
-	}
-	defer rows.Close()
-	projectID := ""
-	for rows.Next() {
-		var candidate string
-		if err := rows.Scan(&candidate); err != nil {
-			return "", false, err
+	var projectID string
+	if err := tx.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, scenarioID).Scan(&projectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
 		}
-		candidate = normalizeProjectID(candidate)
-		if projectID == "" {
-			projectID = candidate
-			continue
-		}
-		if projectID != candidate {
-			return "", false, errors.New("stored scenario scripts span multiple projects")
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return "", false, err
 	}
 	return normalizeProjectID(projectID), true, nil
 }
 
-func validateScenarioProjectRewriteTx(tx *storeTx, scenarioID string, scripts []ScenarioScript) error {
-	requestedProjectID, err := projectIDForScenarioScriptsTx(tx, scripts)
-	if err != nil {
-		return err
-	}
-	currentProjectID, exists, err := storedScenarioProjectIDTx(tx, scenarioID)
+// validateScenarioProjectRewriteTx checks a write of scenario (whose
+// ProjectID is already resolved) against the stored row: the project never
+// changes, and every script belongs to it.
+func validateScenarioProjectRewriteTx(tx *storeTx, scenario *Scenario, scripts []ScenarioScript) error {
+	requestedProjectID := normalizeProjectID(strings.TrimSpace(scenario.ProjectID))
+	currentProjectID, exists, err := storedScenarioProjectIDTx(tx, scenario.ID)
 	if err != nil {
 		return err
 	}
 	if exists && currentProjectID != requestedProjectID {
 		return fmt.Errorf("scenario project ownership cannot change from %q to %q", currentProjectID, requestedProjectID)
 	}
-	return nil
+	_, err = projectIDForScenarioScriptsTx(tx, requestedProjectID, scripts)
+	return err
 }
 
 func validateScenarioScriptJSON(scenarioID string, scripts []ScenarioScript) error {
@@ -175,7 +160,7 @@ func validateScenarioScriptJSON(scenarioID string, scripts []ScenarioScript) err
 }
 
 func saveScenarioTx(tx *storeTx, scenario *Scenario, scripts []ScenarioScript, assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON []byte) error {
-	if _, err := lockScenarioMutationProjectTx(tx, scenario.ID, scripts); err != nil {
+	if _, err := lockScenarioMutationProjectTx(tx, scenario, scripts); err != nil {
 		return err
 	}
 	if err := ensureObjectActiveTx(tx, "scenario", scenario.ID); err != nil {
@@ -184,15 +169,13 @@ func saveScenarioTx(tx *storeTx, scenario *Scenario, scripts []ScenarioScript, a
 	if err := validateScenarioScriptJSON(scenario.ID, scripts); err != nil {
 		return err
 	}
-	if err := validateScenarioProjectRewriteTx(tx, scenario.ID, scripts); err != nil {
+	if err := validateScenarioProjectRewriteTx(tx, scenario, scripts); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO scenarios (id, ref_key, name, workload_shape_id, duration, start_delay, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, assignment_json, goal_config_json, runtime_settings_json, traffic_profile_json, joint_evidence_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET ref_key=CASE WHEN TRIM(COALESCE(excluded.ref_key, '')) = '' THEN scenarios.ref_key ELSE excluded.ref_key END, name=excluded.name, duration=excluded.duration, start_delay=excluded.start_delay, scenario_mode=excluded.scenario_mode, termination_mode=excluded.termination_mode,
-		shakeout_enabled=excluded.shakeout_enabled, resource_baseline_enabled=excluded.resource_baseline_enabled,
-		workload_shape_id=excluded.workload_shape_id, assignment_json=excluded.assignment_json, goal_config_json=excluded.goal_config_json, runtime_settings_json=excluded.runtime_settings_json, traffic_profile_json=excluded.traffic_profile_json, joint_evidence_json=excluded.joint_evidence_json, telemetry_acceptance_policy_id=excluded.telemetry_acceptance_policy_id, telemetry_budget_policy_id=excluded.telemetry_budget_policy_id, updated_at=excluded.updated_at`,
-		scenario.ID, scenario.RefKey, scenario.Name, scenario.WorkloadShapeID, scenario.Duration, scenario.StartDelay, scenario.ScenarioMode, scenario.TerminationMode, scenario.ScriptShakeout, scenario.ResourceBaseline, string(assignmentJSON), string(goalJSON), string(runtimeJSON), string(trafficJSON), string(jointJSON), scenarioTelemetryPolicyValue(scenario), scenarioTelemetryBudgetPolicyValue(scenario), scenario.CreatedAt, scenario.UpdatedAt); err != nil {
+	if _, err := tx.Exec(`INSERT INTO scenarios (`+scenarioRowColumns+`)
+		VALUES (`+scenarioRowPlaceholders+`)
+		ON CONFLICT(id) DO UPDATE SET `+scenarioUpdateFromExcluded,
+		scenarioRowValues(scenario, assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON)...); err != nil {
 		return err
 	}
 	return replaceScenarioScriptsTx(tx, scenario.ID, scripts)
@@ -252,7 +235,7 @@ func (s *SQLiteStore) CreateScenarioWithDataPoolBindingsIfAbsent(scenario *Scena
 		return false, err
 	}
 	defer tx.Rollback()
-	if _, err := lockScenarioCreateProjectTx(tx, scenario.ID, scripts); err != nil {
+	if _, err := lockScenarioCreateProjectTx(tx, scenario, scripts); err != nil {
 		return false, err
 	}
 	applied, err := createScenarioWithBindingsTx(tx, scenario, scripts, bindings, assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON)
@@ -266,13 +249,20 @@ func createScenarioWithBindingsTx(tx *storeTx, scenario *Scenario, scripts []Sce
 	if err := validateScenarioScriptJSON(scenario.ID, scripts); err != nil {
 		return false, err
 	}
-	if _, err := projectIDForScenarioScriptsTx(tx, scripts); err != nil {
+	if strings.TrimSpace(scenario.ProjectID) == "" {
+		projectID, err := scenarioRequestedProjectIDTx(tx, scenario, scripts, false)
+		if err != nil {
+			return false, err
+		}
+		scenario.ProjectID = projectID
+	}
+	if _, err := projectIDForScenarioScriptsTx(tx, scenario.ProjectID, scripts); err != nil {
 		return false, err
 	}
-	result, err := tx.Exec(`INSERT INTO scenarios (id, ref_key, name, workload_shape_id, duration, start_delay, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, assignment_json, goal_config_json, runtime_settings_json, traffic_profile_json, joint_evidence_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	result, err := tx.Exec(`INSERT INTO scenarios (`+scenarioRowColumns+`)
+		VALUES (`+scenarioRowPlaceholders+`)
 		ON CONFLICT(id) DO NOTHING`,
-		scenario.ID, scenario.RefKey, scenario.Name, scenario.WorkloadShapeID, scenario.Duration, scenario.StartDelay, scenario.ScenarioMode, scenario.TerminationMode, scenario.ScriptShakeout, scenario.ResourceBaseline, string(assignmentJSON), string(goalJSON), string(runtimeJSON), string(trafficJSON), string(jointJSON), scenarioTelemetryPolicyValue(scenario), scenarioTelemetryBudgetPolicyValue(scenario), scenario.CreatedAt, scenario.UpdatedAt)
+		scenarioRowValues(scenario, assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON)...)
 	if err != nil {
 		return false, err
 	}
@@ -312,7 +302,7 @@ func (s *SQLiteStore) updateScenarioWithDataPoolBindings(scenario *Scenario, scr
 		return false, "", err
 	}
 	defer tx.Rollback()
-	if _, err := lockScenarioMutationProjectTx(tx, scenario.ID, scripts); err != nil {
+	if _, err := lockScenarioMutationProjectTx(tx, scenario, scripts); err != nil {
 		return false, "", err
 	}
 	if err := guardScenarioWriterTx(tx, scenario.ID, guard); err != nil {
@@ -321,7 +311,7 @@ func (s *SQLiteStore) updateScenarioWithDataPoolBindings(scenario *Scenario, scr
 	if err := validateScenarioScriptJSON(scenario.ID, scripts); err != nil {
 		return false, "", err
 	}
-	if err := validateScenarioProjectRewriteTx(tx, scenario.ID, scripts); err != nil {
+	if err := validateScenarioProjectRewriteTx(tx, scenario, scripts); err != nil {
 		return false, "", err
 	}
 	if err := ensureObjectActiveTx(tx, "scenario", scenario.ID); err != nil {
@@ -338,9 +328,9 @@ func (s *SQLiteStore) updateScenarioWithDataPoolBindings(scenario *Scenario, scr
 	if !currentUpdatedAt.Equal(expectedUpdatedAt) {
 		return false, "", nil
 	}
-	result, err := tx.Exec(`UPDATE scenarios SET ref_key = ?, name = ?, workload_shape_id = ?, duration = ?, start_delay = ?, scenario_mode = ?, termination_mode = ?, shakeout_enabled = ?, resource_baseline_enabled = ?, assignment_json = ?, goal_config_json = ?, runtime_settings_json = ?, traffic_profile_json = ?, joint_evidence_json = ?, telemetry_acceptance_policy_id = ?, telemetry_budget_policy_id = ?, updated_at = ?
+	result, err := tx.Exec(`UPDATE scenarios SET `+scenarioUpdateFromArgs+`
 		WHERE id = ? AND CAST(updated_at AS TEXT) = ?`,
-		scenario.RefKey, scenario.Name, scenario.WorkloadShapeID, scenario.Duration, scenario.StartDelay, scenario.ScenarioMode, scenario.TerminationMode, scenario.ScriptShakeout, scenario.ResourceBaseline, string(assignmentJSON), string(goalJSON), string(runtimeJSON), string(trafficJSON), string(jointJSON), scenarioTelemetryPolicyValue(scenario), scenarioTelemetryBudgetPolicyValue(scenario), scenario.UpdatedAt, scenario.ID, currentUpdatedRaw)
+		append(scenarioUpdateValues(scenario, assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON), scenario.ID, currentUpdatedRaw)...)
 	if err != nil {
 		return false, "", err
 	}
@@ -390,40 +380,30 @@ func (s *SQLiteStore) SaveScenarioWithDataPoolBindings(scenario *Scenario, scrip
 }
 
 func (s *SQLiteStore) GetScenario(id string) (*Scenario, []ScenarioScript, error) {
-	var scenario Scenario
-	var assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON string
-	err := s.db.QueryRow(`SELECT id, COALESCE(ref_key, ''), name, COALESCE(workload_shape_id, ''), duration, COALESCE(start_delay, ''), COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(assignment_json, ''), COALESCE(goal_config_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, ''), created_at, updated_at, (SELECT archived_at FROM object_archive_states a WHERE a.resource_type='scenario' AND a.resource_id=scenarios.id AND `+archiveIncarnationMatch(s.db.dialect, "a.incarnation", "scenarios.created_at")+`) FROM scenarios WHERE id = ?`, id).Scan(
-		&scenario.ID, &scenario.RefKey, &scenario.Name, &scenario.WorkloadShapeID, &scenario.Duration, &scenario.StartDelay, &scenario.ScenarioMode, &scenario.TerminationMode, &scenario.ScriptShakeout, &scenario.ResourceBaseline, &assignmentJSON, &goalJSON, &runtimeJSON, &trafficJSON, &jointJSON, &scenario.TelemetryAcceptancePolicyID, &scenario.TelemetryBudgetPolicyID, &scenario.CreatedAt, &scenario.UpdatedAt, &scenario.ArchivedAt)
+	scenario, err := scanScenarioRow(s.db.QueryRow(`SELECT `+scenarioSelectColumns(s.db.dialect)+` FROM scenarios WHERE id = ?`, id))
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := decodeScenarioJSON(&scenario, assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON); err != nil {
 		return nil, nil, err
 	}
 	scripts, err := s.listScenarioScripts(id)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &scenario, scripts, nil
+	return scenario, scripts, nil
 }
 
 func (s *SQLiteStore) ListScenarios() ([]*Scenario, error) {
-	rows, err := s.db.Query(`SELECT id, COALESCE(ref_key, ''), name, COALESCE(workload_shape_id, ''), duration, COALESCE(start_delay, ''), COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(assignment_json, ''), COALESCE(goal_config_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, ''), created_at, updated_at, (SELECT archived_at FROM object_archive_states a WHERE a.resource_type='scenario' AND a.resource_id=scenarios.id AND ` + archiveIncarnationMatch(s.db.dialect, "a.incarnation", "scenarios.created_at") + `) FROM scenarios ORDER BY updated_at DESC`)
+	rows, err := s.db.Query(`SELECT ` + scenarioSelectColumns(s.db.dialect) + ` FROM scenarios ORDER BY updated_at DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var scenarios []*Scenario
 	for rows.Next() {
-		var scenario Scenario
-		var assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON string
-		if err := rows.Scan(&scenario.ID, &scenario.RefKey, &scenario.Name, &scenario.WorkloadShapeID, &scenario.Duration, &scenario.StartDelay, &scenario.ScenarioMode, &scenario.TerminationMode, &scenario.ScriptShakeout, &scenario.ResourceBaseline, &assignmentJSON, &goalJSON, &runtimeJSON, &trafficJSON, &jointJSON, &scenario.TelemetryAcceptancePolicyID, &scenario.TelemetryBudgetPolicyID, &scenario.CreatedAt, &scenario.UpdatedAt, &scenario.ArchivedAt); err != nil {
+		scenario, err := scanScenarioRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		if err := decodeScenarioJSON(&scenario, assignmentJSON, goalJSON, runtimeJSON, trafficJSON, jointJSON); err != nil {
-			return nil, err
-		}
-		scenarios = append(scenarios, &scenario)
+		scenarios = append(scenarios, scenario)
 	}
 	return scenarios, rows.Err()
 }
@@ -779,7 +759,7 @@ func validateScenarioDataPoolProjectsTx(tx *storeTx, scenarioID string, bindings
 			return errors.New("data pool id is required")
 		}
 		var poolProjectID string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM shared_data_pools WHERE id = ?`, poolID).Scan(&poolProjectID); err != nil {
+		if err := tx.QueryRow(`SELECT project_id FROM shared_data_pools WHERE id = ?`, poolID).Scan(&poolProjectID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("data pool %q does not exist", poolID)
 			}

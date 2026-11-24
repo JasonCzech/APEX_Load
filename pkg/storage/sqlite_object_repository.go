@@ -45,7 +45,7 @@ func (s *SQLiteStore) SaveObjectRepository(repo *ObjectRepository) error {
 		return err
 	}
 	var currentProjectID string
-	err = tx.QueryRow(`SELECT COALESCE(project_id, '') FROM object_repositories WHERE id = ?`, repo.ID).Scan(&currentProjectID)
+	err = tx.QueryRow(`SELECT project_id FROM object_repositories WHERE id = ?`, repo.ID).Scan(&currentProjectID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -59,9 +59,9 @@ func (s *SQLiteStore) SaveObjectRepository(repo *ObjectRepository) error {
 			name=excluded.name, description=excluded.description,
 			source=excluded.source, objects_json=excluded.objects_json,
 			auto_promote_on_heal=excluded.auto_promote_on_heal, updated_at=excluded.updated_at
-		WHERE COALESCE(NULLIF(object_repositories.project_id, ''), ?) = excluded.project_id`,
+		WHERE object_repositories.project_id = excluded.project_id`,
 		repo.ID, repo.ProjectID, repo.Name, repo.Description, repo.Source, string(objectsJSON),
-		repo.AutoPromoteOnHeal, repo.CreatedAt, repo.UpdatedAt, DefaultProjectID)
+		repo.AutoPromoteOnHeal, repo.CreatedAt, repo.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func (s *SQLiteStore) updateObjectRepositoryIfUnchangedContext(
 	var currentProjectID string
 	var currentUpdatedAt time.Time
 	var currentUpdatedRaw string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(project_id, ''), updated_at, CAST(updated_at AS TEXT) FROM object_repositories WHERE id = ?`, repo.ID).Scan(&currentProjectID, &currentUpdatedAt, &currentUpdatedRaw); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT project_id, updated_at, CAST(updated_at AS TEXT) FROM object_repositories WHERE id = ?`, repo.ID).Scan(&currentProjectID, &currentUpdatedAt, &currentUpdatedRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -187,7 +187,7 @@ func (s *SQLiteStore) updateObjectRepositoryIfUnchangedContext(
 	return true, tx.Commit()
 }
 
-const objectRepositorySelect = `SELECT id, COALESCE(project_id, ''), name, COALESCE(description, ''),
+const objectRepositorySelect = `SELECT id, project_id, name, COALESCE(description, ''),
 	COALESCE(source, ''), COALESCE(objects_json, ''), COALESCE(auto_promote_on_heal, 0), created_at, updated_at FROM object_repositories`
 
 func scanObjectRepository(row capacityRowScanner) (*ObjectRepository, error) {
@@ -277,7 +277,7 @@ func (s *SQLiteStore) DeleteObjectRepositoryIfUnreferencedAndUnchanged(id string
 		return false, err
 	}
 	defer tx.Rollback()
-	query := `SELECT COALESCE(project_id, ''), updated_at, CAST(updated_at AS TEXT) FROM object_repositories WHERE id = ?`
+	query := `SELECT project_id, updated_at, CAST(updated_at AS TEXT) FROM object_repositories WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
@@ -294,7 +294,7 @@ func (s *SQLiteStore) DeleteObjectRepositoryIfUnreferencedAndUnchanged(id string
 		return false, nil
 	}
 	rows, err := tx.Query(`SELECT COALESCE(init, ''), COALESCE(actions, ''), COALESCE(teardown, '')
-		FROM scripts WHERE COALESCE(NULLIF(project_id, ''), ?) = ?`, DefaultProjectID, normalizeProjectID(projectID))
+		FROM scripts WHERE project_id = ?`, normalizeProjectID(projectID))
 	if err != nil {
 		return false, err
 	}

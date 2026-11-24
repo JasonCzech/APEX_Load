@@ -148,9 +148,57 @@ func canonicalSQLiteTableDefinition(statement string) string {
 // order.
 func canonicalCatalogTable(t *testing.T, table *CatalogTable) string {
 	t.Helper()
-	copied := *table
-	copied.Columns = append([]CatalogColumn(nil), table.Columns...)
+	// The reference was captured with the catalog's fields of the time, in
+	// their order; the ones added later (full PostgreSQL types, foreign key
+	// ON UPDATE and deferral, index collations and definitions) are left
+	// out, so the frozen hashes still apply. The database's own
+	// definitions, also in the reference, cover what they describe.
+	type column struct {
+		Name               string
+		Type               string
+		Nullable           bool
+		Default            string
+		HasDefault         bool
+		PrimaryKeyPosition int
+	}
+	type foreignKey struct {
+		Name          string
+		Columns       []string
+		ParentTable   string
+		ParentColumns []string
+		OnDelete      string
+	}
+	type index struct {
+		Name        string
+		Columns     []string
+		Descending  []bool
+		Expressions []string
+		Unique      bool
+		Partial     bool
+		Expression  bool
+		Predicate   string
+		Origin      string
+		Invalid     bool
+	}
+	type catalogTable struct {
+		Name        string
+		Columns     []column
+		PrimaryKey  []string
+		ForeignKeys []foreignKey
+		Indexes     []index
+		Triggers    []string
+	}
+	copied := catalogTable{Name: table.Name, PrimaryKey: table.PrimaryKey, Triggers: table.Triggers}
+	for _, c := range table.Columns {
+		copied.Columns = append(copied.Columns, column{c.Name, c.Type, c.Nullable, c.Default, c.HasDefault, c.PrimaryKeyPosition})
+	}
 	sort.Slice(copied.Columns, func(i, j int) bool { return copied.Columns[i].Name < copied.Columns[j].Name })
+	for _, k := range table.ForeignKeys {
+		copied.ForeignKeys = append(copied.ForeignKeys, foreignKey{k.Name, k.Columns, k.ParentTable, k.ParentColumns, k.OnDelete})
+	}
+	for _, x := range table.Indexes {
+		copied.Indexes = append(copied.Indexes, index{x.Name, x.Columns, x.Descending, x.Expressions, x.Unique, x.Partial, x.Expression, x.Predicate, x.Origin, x.Invalid})
+	}
 	encoded, err := json.Marshal(copied)
 	if err != nil {
 		t.Fatal(err)

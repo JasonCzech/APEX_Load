@@ -81,10 +81,16 @@ const (
 	// (a schema renamed after its build, a function replaced or repointed),
 	// so writes would bump no counter or another schema's.
 	SchemaRefusalTriggerFunctionsChanged SchemaRefusalCause = "trigger_functions_changed"
+	// SchemaRefusalPendingMigrationsReadOnly: the database is this build's
+	// baseline with schema migrations still to apply, but the controller may
+	// not change it (a read-only file or open, a read-only PostgreSQL login
+	// or session, a standby). Nothing was applied.
+	SchemaRefusalPendingMigrationsReadOnly SchemaRefusalCause = "pending_migrations_read_only"
 )
 
 // SchemaRefusalReason says, for hot_journal and cannot_inspect, what stopped
-// the check; empty for other causes.
+// the check, and for trigger_functions_changed whether the functions are
+// only missing; empty for other causes.
 type SchemaRefusalReason string
 
 const (
@@ -108,6 +114,10 @@ const (
 	// SchemaRefusalReasonReadOnlyOpen: a hot journal in a database the DSN
 	// opens read-only (mode=ro); the file itself may be writable.
 	SchemaRefusalReasonReadOnlyOpen SchemaRefusalReason = "read_only_open"
+	// SchemaRefusalReasonFunctionsMissing: PostgreSQL revision-tracking
+	// functions are missing (nothing renamed or replaced), or repair mode
+	// could not re-create them; repair mode is the remedy.
+	SchemaRefusalReasonFunctionsMissing SchemaRefusalReason = "functions_missing"
 )
 
 // SchemaRefusalError is the error a start returns when it refuses the
@@ -160,7 +170,7 @@ func (e *SchemaRefusalError) Is(target error) bool { return target == ErrSchemaS
 func (e *SchemaRefusalError) StartsFreshInstead() bool {
 	switch e.Cause {
 	case SchemaRefusalNewerBuild, SchemaRefusalMissingSchema, SchemaRefusalSchemaNotUsable, SchemaRefusalHotJournal, SchemaRefusalCannotInspect,
-		SchemaRefusalTriggerFunctionsChanged:
+		SchemaRefusalTriggerFunctionsChanged, SchemaRefusalPendingMigrationsReadOnly:
 		return false
 	}
 	return true
@@ -193,7 +203,13 @@ type schemaStart int
 
 const (
 	schemaStartEmpty schemaStart = iota + 1
+	// schemaStartAtBaseline: the ledger records the baseline and every
+	// migration of this build (the database is at head).
 	schemaStartAtBaseline
+	// schemaStartPending: the ledger records the baseline and a strict
+	// prefix of this build's migrations; init() applies the rest (WP3.2).
+	// It is never a refusal.
+	schemaStartPending
 )
 
 // schemaRelation is one named relation of the database: SQLite tables,
@@ -406,16 +422,28 @@ func (s *SQLiteStore) inspectSchemaStart() (schemaStart, error) {
 		case row.Version == baselineSchemaVersion && row.Name == release.Name && row.Fingerprint != release.Fingerprint:
 			return 0, s.refuseSchemaStart(SchemaRefusalFingerprintMismatch,
 				fmt.Sprintf("its baseline (schema version %d) has fingerprint %s, but this build's baseline is %s: it was built from a different draft of the baseline", row.Version, row.Fingerprint, release.Fingerprint))
+		case row.Name == release.Name && row.Fingerprint != release.Fingerprint:
+			// The same migration, applied from another draft of it (a
+			// development build): like a baseline draft, a new database
+			// answers it.
+			return 0, s.refuseSchemaStart(SchemaRefusalFingerprintMismatch,
+				fmt.Sprintf("its schema migration %d (%s) has fingerprint %s, but this build's is %s: it was applied from a different draft of that migration", row.Version, row.Name, row.Fingerprint, release.Fingerprint))
 		case row.Name != release.Name || row.Fingerprint != release.Fingerprint:
 			return 0, s.refuseSchemaStart(SchemaRefusalForeignLedger,
 				fmt.Sprintf("schema migration %d identity mismatch: found %q/%s, want %q/%s", row.Version, row.Name, row.Fingerprint, release.Name, release.Fingerprint))
 		}
 	}
-	if len(ledger) != len(releases) {
-		// The registry holds only the baseline until migrations ship (WP3.2).
-		return 0, s.refuseSchemaStart(SchemaRefusalForeignLedger,
-			fmt.Sprintf("its schema_migrations ledger records %d of this build's %d schema versions", len(ledger), len(releases)))
+	// Every row is one of this build's releases, none newer than its newest.
+	// The ledger must be the baseline and then the migrations in order with
+	// no gap (WP3.2): a strict prefix of the releases has migrations pending,
+	// anything else is refused.
+	for i, row := range ledger {
+		if want := releases[i]; row.Version != want.Version {
+			return 0, s.refuseSchemaStart(SchemaRefusalForeignLedger,
+				fmt.Sprintf("its schema_migrations ledger records version %d without version %d (%s) before it: the versions must run without a gap", row.Version, want.Version, want.Name))
+		}
 	}
+	pending := pendingSchemaMigrations(len(ledger))
 	// The ledger says baseline; the tables must be there too.
 	present := map[string]bool{}
 	for _, table := range tables {
@@ -431,24 +459,70 @@ func (s *SQLiteStore) inspectSchemaStart() (schemaStart, error) {
 		return 0, s.refuseSchemaStart(SchemaRefusalIncompleteBaseline,
 			fmt.Sprintf("its ledger records the baseline, but %d of the baseline's tables are missing (%s)", len(missing), sampleTableNames(missing)))
 	}
+	if len(pending) != 0 && s.boot != nil {
+		// A store that may not write is refused as such before anything
+		// else (a trigger function check, repair mode): their remedies are
+		// not its to carry out.
+		s.boot.pendingMigrations = pending
+		readOnly, reason, err := s.mayNotApplyMigrations()
+		if err != nil {
+			return 0, err
+		}
+		if readOnly {
+			return 0, s.refusePendingOnReadOnly(errors.New(reason))
+		}
+	}
 	if s.db.dialect == storeDialectPostgres {
 		problems, err := s.postgresTriggerFunctionProblems()
 		if err != nil {
 			return 0, err
 		}
+		// A function that does not exist at all (dropped, with its
+		// triggers) is what repair mode re-creates (WP3.3): with
+		// APEXLOAD_SCHEMA_REPAIR=1 only those are not a refusal.
+		var changed, absent []string
+		for _, problem := range problems {
+			if strings.HasSuffix(problem, postgresTriggerFunctionMissing) {
+				absent = append(absent, strings.TrimSuffix(problem, postgresTriggerFunctionMissing))
+			} else {
+				changed = append(changed, problem)
+			}
+		}
+		if s.boot != nil && s.boot.repair && len(changed) == 0 {
+			s.boot.missingFunctions = absent
+			problems = nil
+		}
+		if len(problems) != 0 && len(changed) == 0 {
+			// Only missing: nothing was renamed or replaced, and repair mode
+			// is the whole remedy.
+			refusal := s.refuseSchemaStart(SchemaRefusalTriggerFunctionsChanged,
+				fmt.Sprintf("%d of its revision-tracking trigger functions are missing: %s", len(absent), strings.Join(absent, ", "))).(*SchemaRefusalError)
+			refusal.Reason = SchemaRefusalReasonFunctionsMissing
+			refusal.Remedy = "Start once with " + schemaRepairEnv + "=1 (with a login that may create functions in the schema and owns its tables), which re-creates the missing functions and their triggers; then start as usual."
+			return 0, refusal
+		}
 		if len(problems) != 0 {
 			refusal := s.refuseSchemaStart(SchemaRefusalTriggerFunctionsChanged,
 				fmt.Sprintf("%d of its revision-tracking trigger functions differ from the baseline: %s", len(problems), strings.Join(problems, "; "))).(*SchemaRefusalError)
 			var functions []string
-			for _, problem := range problems {
+			for _, problem := range changed {
 				functions = append(functions, strings.SplitN(problem, " ", 2)[0])
 			}
-			if statements := s.postgresTriggerFunctionRemedy(functions); statements != "" {
+			if statements := s.postgresTriggerFunctionRemedy(functions); statements != "" && len(functions) != 0 {
 				refusal.Remedy = "A schema renamed or restored under another name after its build: run " + statements +
 					" A function whose body was replaced: restore the schema from a backup, or point the controller at a new, empty schema. Then start again."
 			}
+			if len(absent) != 0 {
+				refusal.Remedy += " A missing function (" + strings.Join(absent, ", ") + "): start once with " + schemaRepairEnv + "=1, which re-creates it and its triggers."
+			}
 			return 0, refusal
 		}
+	}
+	if s.boot != nil {
+		s.boot.pendingMigrations = pending
+	}
+	if len(pending) != 0 {
+		return schemaStartPending, nil
 	}
 	return schemaStartAtBaseline, nil
 }
@@ -546,6 +620,8 @@ func (s *SQLiteStore) refuseSchemaStart(cause SchemaRefusalCause, detail string)
 		remedy = "Open it once with the program that last wrote it (or the sqlite3 shell, as a user who may write the file and its directory) so it checkpoints and closes cleanly; then start again. A start never opens it in a way that could change it before knowing it is APEX Load's."
 	case SchemaRefusalCorrupt:
 		remedy = "Restore it from a backup, or keep the file for SQLite's .recover command (sqlite3 <file> .recover), and " + strings.ToLower(fresh[:1]) + fresh[1:]
+	case SchemaRefusalPendingMigrationsReadOnly:
+		remedy = "Start this build once where it may change the database: a writable database file without mode=ro in APEXLOAD_DB, or a PostgreSQL login that owns the schema on the primary. It applies the pending migrations; later starts may then be read-only."
 	case SchemaRefusalHotJournal:
 		remedy = "Let the program that last wrote it recover it (open it with that program, or with the sqlite3 shell, which rolls the journal back), keeping its -journal file next to it; then start again."
 	}
@@ -699,7 +775,9 @@ func (s *SQLiteStore) buildBaseline() error {
 	if err != nil {
 		return err
 	}
-	if start == schemaStartAtBaseline {
+	if start == schemaStartAtBaseline || start == schemaStartPending {
+		// A concurrent start built the baseline (and perhaps some
+		// migrations) first: this start migrates what is left.
 		finished = true
 		_ = build.rollback()
 		return errBaselineBuiltConcurrently
@@ -839,7 +917,7 @@ func (s *SQLiteStore) buildBaselineSteps() error {
 		{"generator pool pointers", s.alignGeneratorMetadataPoolPointers},
 	}
 	for _, index := range schemaIndexes {
-		steps = append(steps, baselineStep{index.name, exec(index.query)})
+		steps = append(steps, baselineStep{index.name, exec(index.statement(s.db.dialect))})
 	}
 	steps = append(steps,
 		baselineStep{"default domain", s.ensureDefaultDomainHierarchy},
@@ -941,8 +1019,9 @@ func (s *SQLiteStore) backfillReleaseGroups() error {
 // start. None issues DDL: each checks or repairs rows that a current write
 // path can still leave behind (see each function), and writes only when it
 // has something to change. Schema drift (missing tracking triggers, trigger
-// functions in another schema, rows without a content revision) is logged,
-// not repaired.
+// functions in another schema, rows without a content revision, differences
+// from the golden catalog) is reported by verifySchemaAgainstGolden, and
+// repaired only in repair mode (schema_repair.go).
 func (s *SQLiteStore) startAtBaseline() error {
 	if err := s.requirePostgresTableReads(); err != nil {
 		return err
@@ -960,7 +1039,8 @@ func (s *SQLiteStore) startAtBaseline() error {
 			return err
 		}
 	}
-	s.reportSchemaTrackingDrift()
+	// Drift is checked after every start path, with the golden catalog
+	// (verifySchemaAgainstGolden).
 	return nil
 }
 
@@ -1074,7 +1154,7 @@ func computeBaselineFingerprint(dialect storeDialect) string {
 	}
 	write("index", dataPoolRowsPageIndex.name, rewriteSQL(dataPoolRowsPageIndex.query, dialect))
 	for _, index := range schemaIndexes {
-		write("index", index.name, rewriteSQL(index.query, dialect))
+		write("index", index.name, rewriteSQL(index.statement(dialect), dialect))
 	}
 	if dialect == storeDialectPostgres {
 		specs, err := postgresForeignKeySpecs()

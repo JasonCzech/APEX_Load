@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -1917,52 +1918,149 @@ func auditEventInsert(event *AuditEvent) (string, []any, error) {
 		}, nil
 }
 
+// auditRetentionBatchRows bounds each retention DELETE statement, so a prune
+// of a long-neglected log holds its locks, and writes its WAL or undo, in
+// slices instead of one statement over every expired row.
+const auditRetentionBatchRows = 5000
+
+// auditRetentionTables are the tables retention prunes, in the order each
+// batch deletes from them.
+var auditRetentionTables = []insertSeqTable{objectActivityTable, auditEventsTable}
+
+// auditRetentionBoundQuery reads the created_at of the
+// auditRetentionBatchRows-th oldest row of table created before the bound
+// cutoff. SQLite returns the stored text, so binding it back compares with
+// the stored values exactly, whatever text form wrote them.
+func auditRetentionBoundQuery(dialect storeDialect, table insertSeqTable) string {
+	column := "created_at"
+	if dialect != storeDialectPostgres {
+		column = "CAST(created_at AS TEXT)"
+	}
+	return `SELECT ` + column + ` FROM ` + string(table) + ` WHERE created_at < ? ORDER BY created_at LIMIT 1 OFFSET ` + strconv.Itoa(auditRetentionBatchRows-1)
+}
+
+// auditRetentionDeleteStatement deletes the rows of table created before the
+// cutoff and before each of bounds further created_at bounds, all bound in
+// that order. With tie set it deletes instead the oldest
+// auditRetentionBatchRows of the rows created before the cutoff and at or
+// before each bound, oldest first in the order the history lists them.
+func auditRetentionDeleteStatement(dialect storeDialect, table insertSeqTable, bounds int, tie bool) string {
+	if !tie {
+		return `DELETE FROM ` + string(table) + ` WHERE created_at < ?` + strings.Repeat(` AND created_at < ?`, bounds)
+	}
+	key := "rowid"
+	if dialect == storeDialectPostgres {
+		key = "id"
+	}
+	return `DELETE FROM ` + string(table) + ` WHERE ` + key + ` IN (SELECT ` + key + ` FROM ` + string(table) +
+		` WHERE created_at < ?` + strings.Repeat(` AND created_at <= ?`, bounds) + ` ORDER BY ` + dialect.oldestFirst("") +
+		` LIMIT ` + strconv.Itoa(auditRetentionBatchRows) + `)`
+}
+
 // DeleteAuditEventsBefore prunes the object activity timeline and the audit log
-// to the same cutoff in one transaction, so a failure (or a concurrent reader)
-// never sees activity pruned while the audit rows for the same events are kept.
-func (s *SQLiteStore) DeleteAuditEventsBefore(cutoff time.Time) (int64, error) {
+// to the same cutoff in batches, oldest first, checking ctx between batches.
+// Each batch is one transaction with one time bound for both tables: the
+// cutoff, or the created_at of either table's 5,000th-oldest expired row when
+// that is earlier. It deletes the rows older than the bound from each table
+// (activity first, then audit), at most auditRetentionBatchRows per
+// statement, so between batches and after a failure both tables are pruned
+// to the same instant and no remaining row of either is older than a deleted
+// one. When rows sharing the bound's created_at are the oldest left, so there
+// is nothing older to delete, the batch deletes the oldest
+// auditRetentionBatchRows rows at or before the bound from each table
+// instead. Batches committed before a failure stay deleted, and the next prune
+// resumes from the oldest row left. It returns the number of audit rows
+// removed, including those of committed batches when it also returns an
+// error.
+func (s *SQLiteStore) DeleteAuditEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	cutoff = cutoff.UTC()
+	var pruned int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return pruned, err
+		}
+		audit, more, err := s.deleteAuditRetentionBatch(cutoff)
+		if err != nil {
+			return pruned, err
+		}
+		pruned += audit
+		if !more {
+			return pruned, nil
+		}
+	}
+}
+
+// deleteAuditRetentionBatch runs one retention transaction. It returns the
+// audit rows it deleted and whether a table had more expired rows than one
+// batch takes, so another batch is due.
+func (s *SQLiteStore) deleteAuditRetentionBatch(cutoff time.Time) (int64, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM object_activity_events WHERE created_at < ?`, cutoff.UTC()); err != nil {
-		return 0, err
+	var bounds []any
+	for _, table := range auditRetentionTables {
+		var bound any
+		var err error
+		if s.db.dialect == storeDialectPostgres {
+			var at time.Time
+			err = tx.QueryRow(auditRetentionBoundQuery(s.db.dialect, table), cutoff).Scan(&at)
+			bound = at
+		} else {
+			var text string
+			err = tx.QueryRow(auditRetentionBoundQuery(s.db.dialect, table), cutoff).Scan(&text)
+			bound = text
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		bounds = append(bounds, bound)
 	}
-	result, err := tx.Exec(`DELETE FROM audit_events WHERE created_at < ?`, cutoff.UTC())
-	if err != nil {
-		return 0, err
+	args := append([]any{cutoff}, bounds...)
+	deleteFromEach := func(tie bool) ([]int64, error) {
+		deleted := make([]int64, len(auditRetentionTables))
+		for i, table := range auditRetentionTables {
+			result, err := tx.Exec(auditRetentionDeleteStatement(s.db.dialect, table, len(bounds), tie), args...)
+			if err != nil {
+				return nil, err
+			}
+			if deleted[i], err = result.RowsAffected(); err != nil {
+				return nil, err
+			}
+		}
+		return deleted, nil
 	}
-	affected, err := result.RowsAffected()
+	deleted, err := deleteFromEach(false)
 	if err != nil {
-		return 0, err
+		return 0, false, err
+	}
+	if len(bounds) > 0 && deleted[0] == 0 && deleted[1] == 0 {
+		// The oldest rows left share the bound's created_at.
+		if deleted, err = deleteFromEach(true); err != nil {
+			return 0, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return affected, nil
+	return deleted[1], len(bounds) > 0, nil
 }
 
+// ListAuditEvents lists audit events newest first. With AfterID set it
+// resumes after that event (keyset paging) and Offset counts from there.
 func (s *SQLiteStore) ListAuditEvents(filter AuditEventFilter) ([]*AuditEvent, error) {
-	return s.listAuditEvents(filter, s.db.dialect.newestFirst(""))
-}
-
-// listAuditEvents reads audit events in the given ORDER BY, newestFirst for
-// every reader except the legacy object activity backfill.
-func (s *SQLiteStore) listAuditEvents(filter AuditEventFilter, order string) ([]*AuditEvent, error) {
-	if filter.Limit <= 0 {
-		filter.Limit = 100
+	query, args, found, err := s.auditEventsListQuery(filter)
+	if err != nil {
+		return nil, err
 	}
-	if filter.Offset < 0 {
-		filter.Offset = 0
+	if !found {
+		return []*AuditEvent{}, nil
 	}
-	where, args := buildAuditEventFilterWhere(filter)
-	query := strings.Builder{}
-	query.WriteString(`SELECT id, action, actor_type, actor_subject, actor_display_name, COALESCE(project_id, ''), COALESCE(domain_id, ''), resource_type, resource_id, status, details_json, created_at FROM audit_events`)
-	query.WriteString(where)
-	query.WriteString(` ORDER BY ` + order + ` LIMIT ? OFFSET ?`)
-	args = append(args, filter.Limit, filter.Offset)
-	rows, err := s.db.Query(query.String(), args...)
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1980,6 +2078,32 @@ func (s *SQLiteStore) listAuditEvents(filter AuditEventFilter, order string) ([]
 		events = append(events, &event)
 	}
 	return events, rows.Err()
+}
+
+// auditEventsListQuery is the statement ListAuditEvents runs for filter;
+// found is false when filter.AfterID names no event, so the list is empty.
+func (s *SQLiteStore) auditEventsListQuery(filter AuditEventFilter) (query string, args []any, found bool, err error) {
+	if filter.Limit <= 0 {
+		filter.Limit = 100
+	}
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
+	where, args := buildAuditEventFilterWhere(filter)
+	var statement strings.Builder
+	statement.WriteString(`SELECT id, action, actor_type, actor_subject, actor_display_name, COALESCE(project_id, ''), COALESCE(domain_id, ''), resource_type, resource_id, status, details_json, created_at FROM audit_events`)
+	statement.WriteString(where)
+	if after := strings.TrimSpace(filter.AfterID); after != "" {
+		predicate, cursorArgs, found, err := s.listedAfter(auditEventsTable, after, where, args)
+		if err != nil || !found {
+			return "", nil, false, err
+		}
+		statement.WriteString(` AND ` + predicate)
+		args = append(args, cursorArgs...)
+	}
+	statement.WriteString(` ORDER BY ` + s.db.dialect.newestFirst("") + ` LIMIT ? OFFSET ?`)
+	args = append(args, filter.Limit, filter.Offset)
+	return statement.String(), args, true, nil
 }
 
 func (s *SQLiteStore) CountAuditEvents(filter AuditEventFilter) (int, error) {

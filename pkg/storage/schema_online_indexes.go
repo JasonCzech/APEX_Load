@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"regexp"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,19 +24,32 @@ import (
 // write to the table until the build ends, which on tests or audit_events of
 // a live install is minutes of stalled runs. Index changes to a live table are
 // therefore left to this builder, which runs after init() has returned and
-// released the initialization lock. It knows three kinds of change:
+// released the initialization lock. It knows two kinds of change:
 //
-//   - create: an online index (schemaIndex.online) missing from a table.
-//   - rebuild: a declared index the catalog shows with indisvalid false,
-//     the leftover of a CREATE INDEX CONCURRENTLY that failed or was
-//     cancelled. The planner never uses it and IF NOT EXISTS would keep it.
-//   - drop: an index that is to be removed.
+//   - create: an index missing from its table.
+//   - rebuild: a declared, non-unique index the catalog shows with
+//     indisvalid false and no build in progress, the leftover of a CREATE
+//     INDEX CONCURRENTLY that failed or was cancelled. The planner never
+//     uses it and IF NOT EXISTS would keep it. An invalid UNIQUE index is
+//     not rebuilt (dropping it would drop the part of the constraint it
+//     still enforces, and a build failing on duplicates would fail every
+//     start): it is drift, for an operator to fix.
 //
-// Since the fresh baseline (WP3.1) init() queues nothing: it builds every
-// index of an empty database inside the baseline transaction, where the
-// tables are empty, and issues no DDL against a database at the baseline.
-// So nothing queues a task yet: the builder has no producer until WP3.2 wires
-// the online indexes of migrations after the baseline to it.
+// An index being built in another session (any role: a backend running
+// CREATE INDEX or REINDEX, from pg_stat_progress_create_index, that holds
+// or waits for the build's lock on the table, from pg_locks; see
+// postgresIndexBuildsCTE) is left to that session.
+//
+// The baseline builds every index of an empty database inside its
+// transaction, where the tables are empty. What init() queues:
+//
+//   - a rebuild of any baseline index the catalog shows invalid;
+//   - in repair mode (APEXLOAD_SCHEMA_REPAIR=1, schema_repair.go), a missing
+//     baseline index.
+//
+// A baseline index dropped by hand is drift (schema_golden.go): reported, and
+// re-created only in repair mode. (Online indexes of migrations are added
+// with the first real migration.)
 //
 // The builder works one index at a time on its own session (a connection
 // outside the store's pool), with
@@ -64,7 +76,6 @@ type onlineSchemaAction string
 const (
 	onlineSchemaCreate  onlineSchemaAction = "create"
 	onlineSchemaRebuild onlineSchemaAction = "rebuild"
-	onlineSchemaDrop    onlineSchemaAction = "drop"
 )
 
 // onlineSchemaTask is one index change init() left to the builder.
@@ -72,9 +83,12 @@ type onlineSchemaTask struct {
 	action onlineSchemaAction
 	name   string
 	table  string
-	// query is the declared CREATE INDEX IF NOT EXISTS statement (create and
-	// rebuild only), in SQLite spelling like every schemaIndexes entry.
+	// query is the declared CREATE INDEX IF NOT EXISTS statement in
+	// SQLite spelling, like every schemaIndexes entry.
 	query string
+	// repair marks a missing index repair mode queued: only a start in
+	// repair mode queues it again.
+	repair bool
 }
 
 // postgresOnlineIndexLockClass is the first key of the two-key advisory lock
@@ -88,14 +102,45 @@ const postgresOnlineIndexLockClass int32 = 1095779404
 // builder or inject a failure; production never sets it.
 var onlineSchemaTaskTestHook atomic.Pointer[func(context.Context, onlineSchemaTask) error]
 
-// onlineSchemaBuilder holds the tasks init() queued and runs them once. At
-// the fresh baseline init() queues none (WP3.2 adds what it needs).
+// onlineSchemaBuilder holds the tasks init() queued and runs them once.
 type onlineSchemaBuilder struct {
-	mu      sync.Mutex
-	tasks   []onlineSchemaTask
+	mu    sync.Mutex
+	tasks []onlineSchemaTask
+	// active are the tasks of the run in flight not finished yet
+	// (table.name), for SchemaStatus.
+	active  map[string]bool
+	queued  map[string]bool
 	closed  bool
 	cancel  context.CancelFunc
 	running sync.WaitGroup
+	// lastErr is the error of the last run (tests only).
+	lastErr error
+}
+
+func (b *onlineSchemaBuilder) queue(task onlineSchemaTask) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.queued == nil {
+		b.queued = map[string]bool{}
+	}
+	// init() retries a step after a lock timeout; queue each index once.
+	if b.queued[task.name] {
+		return
+	}
+	b.queued[task.name] = true
+	b.tasks = append(b.tasks, task)
+}
+
+// queuedNames are the indexes init() queued and the builder has not started
+// on yet, keyed table.name.
+func (b *onlineSchemaBuilder) queuedNames() map[string]bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	names := make(map[string]bool, len(b.tasks))
+	for _, task := range b.tasks {
+		names[task.table+"."+task.name] = true
+	}
+	return names
 }
 
 // start runs fn with the queued tasks in a tracked goroutine, unless there are
@@ -104,17 +149,61 @@ func (b *onlineSchemaBuilder) start(fn func(context.Context, []onlineSchemaTask)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	tasks := b.tasks
-	b.tasks = nil
+	b.tasks, b.queued = nil, nil
 	if b.closed || len(tasks) == 0 {
 		return
+	}
+	b.active = map[string]bool{}
+	for _, task := range tasks {
+		b.active[task.table+"."+task.name] = true
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	b.cancel = cancel
 	b.running.Add(1)
 	go func() {
 		defer b.running.Done()
-		_ = fn(ctx, tasks) // every failure is logged; the next start retries
+		err := fn(ctx, tasks) // every failure is logged; the next start retries
+		b.mu.Lock()
+		b.lastErr = err
+		b.active = nil
+		b.mu.Unlock()
 	}()
+}
+
+// finished drops a task from the active ones.
+func (b *onlineSchemaBuilder) finished(task onlineSchemaTask) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.active, task.table+"."+task.name)
+}
+
+// activeNames are the tasks queued or in flight, keyed table.name.
+func (b *onlineSchemaBuilder) activeNames() map[string]bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	names := map[string]bool{}
+	for key := range b.active {
+		names[key] = true
+	}
+	for _, task := range b.tasks {
+		names[task.table+"."+task.name] = true
+	}
+	return names
+}
+
+// wait blocks until a started run has returned and reports its error.
+func (b *onlineSchemaBuilder) wait() error {
+	b.running.Wait()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lastErr
+}
+
+// waitForOnlineSchemaBuilder blocks until the online builder of this store
+// has finished and returns the error of its run. Tests call it after opening
+// a store that had index work pending.
+func (s *SQLiteStore) waitForOnlineSchemaBuilder() error {
+	return s.onlineSchema.wait()
 }
 
 // close stops a run in flight and waits for it. The builder session sends
@@ -175,15 +264,29 @@ func (s *SQLiteStore) runOnlineSchemaTasks(ctx context.Context, tasks []onlineSc
 			slog.Warn("online index builder could not set client_connection_check_interval; continuing without it", "error", err)
 		}
 	}
-	var locked bool
-	if err := observedQueryRowContext(ctx, conn, storeDialectPostgres,
-		`SELECT pg_try_advisory_lock($1, hashtext(current_schema()))`, postgresOnlineIndexLockClass).Scan(&locked); err != nil {
-		slog.Warn("online index builder could not take its lock; the next start retries", "pending", len(tasks), "error", err)
-		return err
-	}
-	if !locked {
-		slog.Info("another controller is building this schema's indexes; this one leaves them to it", "pending", len(tasks))
-		return nil
+	// Another controller holding the lock may be building other indexes
+	// (an older build, or work this one found later): this builder waits for
+	// the lock and then does what is still left (a task already done is
+	// skipped).
+	for waited := false; ; waited = true {
+		var locked bool
+		if err := observedQueryRowContext(ctx, conn, storeDialectPostgres,
+			`SELECT pg_try_advisory_lock($1, hashtext(current_schema()))`, postgresOnlineIndexLockClass).Scan(&locked); err != nil {
+			slog.Warn("online index builder could not take its lock; the next start retries", "pending", len(tasks), "error", err)
+			return err
+		}
+		if locked {
+			break
+		}
+		if !waited {
+			slog.Info("another controller holds this schema's index builder lock; this one waits for it and then builds what is still pending",
+				"pending", len(tasks), "retry_every", onlineBuilderLockRetryInterval)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(onlineBuilderLockRetryInterval):
+		}
 	}
 	slog.Info("building schema indexes online", "pending", len(tasks))
 	var first error
@@ -191,15 +294,41 @@ func (s *SQLiteStore) runOnlineSchemaTasks(ctx context.Context, tasks []onlineSc
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.runOnlineSchemaTask(ctx, conn, pid, task); err != nil {
-			slog.Warn("online schema index change failed; the next start retries it",
+		err := s.runOnlineSchemaTask(ctx, conn, pid, task)
+		s.onlineSchema.finished(task)
+		if err != nil {
+			retry := "the next start retries it"
+			if task.repair {
+				retry = "the next start in repair mode retries it"
+			}
+			slog.Warn("online schema index change failed; "+retry,
 				"index", task.name, "table", task.table, "action", task.action, "error", err)
+			s.recordOnlineBuildFailure(task, err, retry)
 			if first == nil {
 				first = fmt.Errorf("%s index %s: %w", task.action, task.name, err)
 			}
 		}
 	}
 	return first
+}
+
+// recordOnlineBuildFailure adds a failed build to the drift this start
+// recorded: the comparison left the queued index out, and the status must
+// not read clean while it is missing or invalid.
+func (s *SQLiteStore) recordOnlineBuildFailure(task onlineSchemaTask, err error, retry string) {
+	record := s.schemaDrift.Load()
+	var drift []SchemaDrift
+	checkedAt := time.Now().UTC()
+	if record != nil {
+		drift, checkedAt = append([]SchemaDrift{}, record.drift...), record.checkedAt
+	}
+	problem := "missing"
+	if task.action == onlineSchemaRebuild {
+		problem = "changed"
+	}
+	drift = append(drift, SchemaDrift{Kind: "index", Table: task.table, Name: task.name, Problem: problem,
+		Detail: fmt.Sprintf("the online index builder's %s failed (%v); %s", task.action, err, retry)})
+	s.schemaDrift.Store(&schemaDriftRecord{drift: drift, checkedAt: checkedAt})
 }
 
 // openOnlineSchemaSession opens the builder's session on a connection of its
@@ -252,6 +381,9 @@ var (
 	// onlineBuildWaitLogInterval is how often a running builder statement is
 	// logged with what blocks it.
 	onlineBuildWaitLogInterval = 30 * time.Second
+	// onlineBuilderLockRetryInterval is how often a builder that found the
+	// builder lock held tries it again.
+	onlineBuilderLockRetryInterval = 5 * time.Second
 )
 
 // logOnlineBuildWhileRunning logs every onlineBuildWaitLogInterval, until
@@ -301,21 +433,30 @@ const (
 	postgresIndexInvalid
 )
 
-func postgresIndexStateOf(ctx context.Context, conn *sql.Conn, name string) (postgresIndexState, error) {
+// postgresIndexStateOf is the state of the index name on table. An index
+// of that name on another table is an error: the name is taken, and the
+// declared index cannot be built (index names are unique per schema).
+// building reports a CREATE INDEX of it in progress in any session.
+func postgresIndexStateOf(ctx context.Context, conn *sql.Conn, name, table string) (state postgresIndexState, building bool, err error) {
 	var valid bool
-	err := observedQueryRowContext(ctx, conn, storeDialectPostgres, `SELECT x.indisvalid FROM pg_catalog.pg_index x
+	var onTable string
+	err = observedQueryRowContext(ctx, conn, storeDialectPostgres, postgresIndexBuildsCTE+`SELECT x.indisvalid, t.relname, `+postgresIndexBuildInProgressSQL+`
+		FROM pg_catalog.pg_index x
 		JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid
+		JOIN pg_catalog.pg_class t ON t.oid = x.indrelid
 		JOIN pg_catalog.pg_namespace n ON n.oid = i.relnamespace
-		WHERE n.nspname = current_schema() AND i.relname = $1`, name).Scan(&valid)
+		WHERE n.nspname = current_schema() AND i.relname = $1`, name).Scan(&valid, &onTable, &building)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return postgresIndexAbsent, nil
+		return postgresIndexAbsent, false, nil
 	case err != nil:
-		return postgresIndexAbsent, err
+		return postgresIndexAbsent, false, err
+	case table != "" && onTable != table:
+		return postgresIndexAbsent, false, fmt.Errorf("the index name %s is taken by an index on table %s, so the declared index on %s cannot be built; rename or drop the other index", name, onTable, table)
 	case valid:
-		return postgresIndexValid, nil
+		return postgresIndexValid, building, nil
 	default:
-		return postgresIndexInvalid, nil
+		return postgresIndexInvalid, building, nil
 	}
 }
 
@@ -330,7 +471,7 @@ func (s *SQLiteStore) runOnlineSchemaTask(ctx context.Context, conn *sql.Conn, p
 		slog.Warn("TimescaleDB hypertable: changing the index without CONCURRENTLY, which blocks writes to the table while it runs; not verified on a live TimescaleDB",
 			"index", task.name, "table", task.table, "action", task.action)
 	}
-	state, err := postgresIndexStateOf(ctx, conn, task.name)
+	state, building, err := postgresIndexStateOf(ctx, conn, task.name, task.table)
 	if err != nil {
 		return err
 	}
@@ -340,17 +481,18 @@ func (s *SQLiteStore) runOnlineSchemaTask(ctx context.Context, conn *sql.Conn, p
 		_, err := observedExecContext(ctx, conn, storeDialectPostgres, statement)
 		return err
 	}
-	if task.action == onlineSchemaDrop {
-		if state == postgresIndexAbsent {
-			return nil
-		}
-		return exec(onlineIndexDropStatement(task.name, plain))
-	}
 	switch state {
 	case postgresIndexValid:
 		// Another replica built it since this one's init() looked.
 		return nil
 	case postgresIndexInvalid:
+		if building {
+			// Another session (an operator's CREATE INDEX CONCURRENTLY)
+			// is building it right now: an invalid index is its build in
+			// progress, not a leftover.
+			slog.Info("an index build is in progress in another session; the builder leaves it", "index", task.name, "table", task.table)
+			return nil
+		}
 		if err := exec(onlineIndexDropStatement(task.name, plain)); err != nil {
 			return fmt.Errorf("drop invalid leftover: %w", err)
 		}
@@ -363,7 +505,7 @@ func (s *SQLiteStore) runOnlineSchemaTask(ctx context.Context, conn *sql.Conn, p
 		return err
 	}
 	// IF NOT EXISTS succeeds on a name another session holds, valid or not.
-	state, err = postgresIndexStateOf(ctx, conn, task.name)
+	state, _, err = postgresIndexStateOf(ctx, conn, task.name, task.table)
 	if err != nil {
 		return err
 	}
@@ -373,7 +515,13 @@ func (s *SQLiteStore) runOnlineSchemaTask(ctx context.Context, conn *sql.Conn, p
 	return nil
 }
 
+// onlineSchemaTableIsHypertable reports whether table is a TimescaleDB
+// hypertable, from the catalog when this start's drift check read it
+// (whatever APEXLOAD_TIMESCALEDB says), else from the configuration.
 func (s *SQLiteStore) onlineSchemaTableIsHypertable(table string) bool {
+	if found := s.hypertables.Load(); found != nil {
+		return (*found)[table]
+	}
 	if !s.timescaleDB {
 		return false
 	}
@@ -387,7 +535,7 @@ func (s *SQLiteStore) onlineSchemaTableIsHypertable(table string) bool {
 
 var createIndexIfNotExistsPrefix = regexp.MustCompile(`(?is)^(\s*CREATE\s+(?:UNIQUE\s+)?)INDEX\s+IF\s+NOT\s+EXISTS\b`)
 
-// onlineIndexCreateStatement renders a declared index for the builder:
+// onlineIndexCreateStatement renders a baseline index for the builder:
 // rewritten for PostgreSQL and, unless plain, built CONCURRENTLY.
 func onlineIndexCreateStatement(query string, plain bool) (string, error) {
 	statement := rewriteSQL(query, storeDialectPostgres)
@@ -411,62 +559,87 @@ func onlineIndexDropStatement(name string, plain bool) string {
 // progress.
 const schemaPendingIndexBuilding = "building"
 
+// postgresIndexBuildsCTE reads, once per statement, the index builds in
+// progress in this database in other sessions: a backend with a row in
+// pg_stat_progress_create_index (it is running CREATE INDEX or REINDEX;
+// every role sees the pid) holding, or waiting for, the lock such a build
+// takes on its table (ShareUpdateExclusiveLock for CONCURRENTLY, ShareLock
+// otherwise; pg_locks shows every role's locks). index_relid is NULL for
+// another role's build, which then counts for every index of its table.
+// Ordinary readers, ANALYZE and (auto)VACUUM have no progress row and do
+// not count.
+const postgresIndexBuildsCTE = `WITH builds AS MATERIALIZED (SELECT l.relation, p.index_relid
+	FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_stat_progress_create_index p ON p.pid = l.pid
+	WHERE l.locktype = 'relation' AND l.pid <> pg_backend_pid()
+		AND l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = current_database())
+		AND l.mode IN ('ShareUpdateExclusiveLock', 'ShareLock')) `
+
+// postgresIndexBuildInProgressSQL is true (for pg_index x, in a statement
+// that starts with postgresIndexBuildsCTE) while another session builds the
+// index.
+const postgresIndexBuildInProgressSQL = `EXISTS (SELECT 1 FROM builds b WHERE b.relation = x.indrelid
+	AND (b.index_relid IS NULL OR b.index_relid = 0 OR b.index_relid = x.indexrelid))`
+
 // SchemaPendingIndex is an index change the online builder has not made yet.
 type SchemaPendingIndex struct {
 	Name  string `json:"name"`
 	Table string `json:"table"`
-	// Action is create (missing), building (a build is in progress: the
-	// index is invalid and pg_stat_progress_create_index reports it), rebuild
-	// (invalid with no build running: the leftover of one that failed) or
-	// drop (retired but still present).
+	// Action is create (a missing index the builder was given in repair
+	// mode and is about to make), building (a build is in progress:
+	// the index is invalid and another session holds its build lock), or
+	// rebuild (a non-unique declared index left invalid by a build that
+	// failed). A missing index nothing will build, and an invalid UNIQUE
+	// index, are drift, not pending.
 	Action string `json:"action"`
 }
 
-// pendingSchemaIndexes reads, in one statement, which declared indexes the
-// PostgreSQL catalog lacks or shows invalid and which retired ones it still
-// shows. SQLite builds and drops every index in init(), so nothing is ever
-// pending there.
+// pendingSchemaIndexes reads, in one statement, the index work the online
+// builder has queued, is doing or will do: indexes it was given (repair
+// mode), builds in progress,
+// and non-unique declared indexes left invalid. SQLite builds every index in
+// init(), so nothing is ever pending there.
 func (s *SQLiteStore) pendingSchemaIndexes(ctx context.Context) ([]SchemaPendingIndex, error) {
 	if s.db.dialect != storeDialectPostgres {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT i.relname, x.indisvalid,
-			EXISTS (SELECT 1 FROM pg_catalog.pg_stat_progress_create_index p WHERE p.index_relid = x.indexrelid)
+	rows, err := s.db.QueryContext(ctx, postgresIndexBuildsCTE+`SELECT i.relname, x.indisvalid, `+postgresIndexBuildInProgressSQL+`, t.relname
 		FROM pg_catalog.pg_index x
 		JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid
+		JOIN pg_catalog.pg_class t ON t.oid = x.indrelid
 		JOIN pg_catalog.pg_namespace n ON n.oid = i.relnamespace
 		WHERE n.nspname = current_schema()`)
 	if err != nil {
 		return nil, fmt.Errorf("read index validity: %w", err)
 	}
+	// Keyed by table and name: an index of the declared name on another
+	// table is not the declared index.
 	valid := map[string]bool{}
 	building := map[string]bool{}
 	if err := collectRows(rows, func(rows *sql.Rows) error {
-		var name string
+		var name, table string
 		var ok, inProgress bool
-		if err := rows.Scan(&name, &ok, &inProgress); err != nil {
+		if err := rows.Scan(&name, &ok, &inProgress, &table); err != nil {
 			return err
 		}
-		valid[name] = ok
-		building[name] = inProgress
+		valid[table+"."+name] = ok
+		building[table+"."+name] = inProgress
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("read index validity: %w", err)
 	}
+	active := s.onlineSchema.activeNames()
 	var pending []SchemaPendingIndex
-	for _, index := range append(append([]schemaIndex(nil), schemaIndexes...), dataPoolRowsPageIndex) {
-		match := createIndexIfNotExistsPattern.FindStringSubmatch(index.query)
-		if match == nil {
-			continue
-		}
-		ok, present := valid[index.name]
+	for _, index := range declaredSchemaIndexes(storeDialectPostgres) {
+		key := index.table + "." + index.name
+		ok, present := valid[key]
 		switch {
+		case !present && active[key]:
+			pending = append(pending, SchemaPendingIndex{Name: index.name, Table: index.table, Action: string(onlineSchemaCreate)})
 		case !present:
-			pending = append(pending, SchemaPendingIndex{Name: index.name, Table: strings.ToLower(match[2]), Action: string(onlineSchemaCreate)})
-		case !ok && building[index.name]:
-			pending = append(pending, SchemaPendingIndex{Name: index.name, Table: strings.ToLower(match[2]), Action: schemaPendingIndexBuilding})
-		case !ok:
-			pending = append(pending, SchemaPendingIndex{Name: index.name, Table: strings.ToLower(match[2]), Action: string(onlineSchemaRebuild)})
+		case !ok && building[key]:
+			pending = append(pending, SchemaPendingIndex{Name: index.name, Table: index.table, Action: schemaPendingIndexBuilding})
+		case !ok && !index.unique:
+			pending = append(pending, SchemaPendingIndex{Name: index.name, Table: index.table, Action: string(onlineSchemaRebuild)})
 		}
 	}
 	sort.Slice(pending, func(i, j int) bool { return pending[i].Name < pending[j].Name })

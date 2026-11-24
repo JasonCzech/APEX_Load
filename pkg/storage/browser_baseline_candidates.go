@@ -26,8 +26,9 @@ type BrowserBaselineCandidateQuery struct {
 
 const MaxBrowserBaselineCandidatePage = 128
 
-// Shared with the expression index; DefaultProjectID is a compile-time constant.
-const browserBaselineProjectExpression = "COALESCE(NULLIF(project_id, ''), '" + DefaultProjectID + "')"
+// Shared with idx_tests_browser_baseline_inventory_v2; tests.project_id is
+// NOT NULL and never blank (WP4.1), so the bare column is the project.
+const browserBaselineProjectExpression = "project_id"
 
 // ListBrowserBaselineCandidates pages the completed inventory by canonical ID.
 // SQLite retains legacy timestamp offsets as text. Completion order and the

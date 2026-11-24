@@ -45065,6 +45065,12 @@ paths:
           required: false
           schema:
             type: string
+        - name: after
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
         - name: category
           in: query
           description: Handler-defined query parameter.
@@ -45198,6 +45204,12 @@ paths:
           schema:
             type: string
         - name: actor_type
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: after
           in: query
           description: Handler-defined query parameter.
           required: false
@@ -48161,6 +48173,12 @@ paths:
           required: false
           schema:
             type: string
+        - name: after
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
         - name: category
           in: query
           description: Handler-defined query parameter.
@@ -48300,6 +48318,12 @@ paths:
           schema:
             type: string
         - name: actor_type
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: after
           in: query
           description: Handler-defined query parameter.
           required: false
@@ -83008,6 +83032,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
           content:
@@ -91467,6 +91497,12 @@ paths:
         - name: actor_subject
           in: query
           description: Project activity filter or pagination.
+          required: false
+          schema:
+            type: string
+        - name: after
+          in: query
+          description: 'Keyset cursor: the id of the last event of the previous page. The page starts right after it; offset, if also given, counts from there. An unknown id lists nothing.'
           required: false
           schema:
             type: string
@@ -339081,6 +339117,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
           content:
@@ -459541,6 +459583,30 @@ paths:
                     type: string
                   disabled_reason:
                     type: string
+                  drift:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        detail:
+                          type: string
+                        kind:
+                          type: string
+                        name:
+                          type: string
+                        problem:
+                          type: string
+                        repairable:
+                          type: boolean
+                        table:
+                          type: string
+                      required:
+                        - kind
+                        - problem
+                  drift_checked_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   enabled:
                     type: boolean
                   max_page_size:

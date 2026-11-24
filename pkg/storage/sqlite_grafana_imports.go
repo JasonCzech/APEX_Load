@@ -172,7 +172,7 @@ func (s *SQLiteStore) SaveGrafanaDashboardSnapshot(snapshot *GrafanaDashboardSna
 		return err
 	}
 	defer tx.Rollback()
-	query := `SELECT COALESCE(project_id, '') FROM tests WHERE id = ?`
+	query := `SELECT project_id FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}

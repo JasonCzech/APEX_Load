@@ -441,11 +441,11 @@ func resolveLibraryTransferRequestProjectID(req LibraryTransferRequest, path str
 		}
 		actualProjectID = normalizeProjectID(script.ProjectID)
 	case "scenario":
-		_, scripts, err := getPublishedImportScenario(store, lookupID)
+		scenario, scripts, err := getPublishedImportScenario(store, lookupID)
 		if err != nil {
 			return "", http.StatusNotFound, "scenario not found"
 		}
-		resolved, status, message := resolveProjectIDFromScenarioScripts(scripts, store)
+		resolved, status, message := storedScenarioProjectID(scenario, scripts, store)
 		if status != 0 {
 			return "", status, message
 		}

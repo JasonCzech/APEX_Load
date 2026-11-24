@@ -78,7 +78,7 @@ var schemaLintAllowanceCounts = map[string]int{
 	schemaLintRuleScopeForeignKey: 57,
 	schemaLintRulePrimaryKey:      2,
 	schemaLintRuleDeclaredIndex:   0,
-	schemaLintRuleDialectParity:   14,
+	schemaLintRuleDialectParity:   4,
 }
 
 // schemaLintBaselineTables freezes the 165 tables of schema release v92, the
@@ -218,20 +218,10 @@ var schemaLintAllowances = map[schemaLintKey]string{
 	{schemaLintRulePrimaryKey, "test_interval_summaries"}: "interval rows are deleted per run, not per row; README non-goal: no key until replication needs one",
 
 	// L7: deliberate or known SQLite/PostgreSQL differences.
-	{schemaLintRuleDialectParity, "column:audit_events.insert_seq=postgres-only"}:                           "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
-	{schemaLintRuleDialectParity, "column:object_activity_events.insert_seq=postgres-only"}:                 "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
-	{schemaLintRuleDialectParity, "type:scenario_scripts.transaction_response_time_sla_ms=float8/float4"}:   "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.avg_response_ms=float8/float4"}:             "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.controller_fanout_lag_ms=float8/float4"}:    "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.error_pct=float8/float4"}:                   "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.generator_processing_lag_ms=float8/float4"}: "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.p50_ms=float8/float4"}:                      "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.p90_ms=float8/float4"}:                      "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.p95_ms=float8/float4"}:                      "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.p99_ms=float8/float4"}:                      "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.sample_age_ms=float8/float4"}:               "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.tps=float8/float4"}:                         "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
-	{schemaLintRuleDialectParity, "type:test_interval_summaries.transport_lag_ms=float8/float4"}:            "SQLite REAL is an 8-byte float but the rewriter leaves PostgreSQL REAL (4-byte); parity gap with no work package yet",
+	{schemaLintRuleDialectParity, "column:audit_events.insert_seq=postgres-only"}:                                                                                 "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
+	{schemaLintRuleDialectParity, "column:object_activity_events.insert_seq=postgres-only"}:                                                                       "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
+	{schemaLintRuleDialectParity, "index:audit_events.idx_audit_events_created=(created_at)/(created_at,insert_seq,id)"}:                                          "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq) carried into the keyset index (WP5.8); SQLite rowid already numbers rows in insertion order",
+	{schemaLintRuleDialectParity, "index:object_activity_events.idx_object_activity_scope_time=(project_id,created_at,id)/(project_id,created_at,insert_seq,id)"}: "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq) carried into the keyset index (WP5.8); SQLite rowid already numbers rows in insertion order",
 }
 
 // schemaLintDeclaredIndexPattern names the index a CREATE INDEX statement makes.

@@ -170,7 +170,7 @@ func TestMonitoringCollectorRotationConflictDoesNotReturnPlaintextToken(t *testi
 	collector := &storage.MonitoringCollector{
 		ID: "collector-a", ProjectID: project.ID, Name: "Collector A", TokenHash: hashAPIKey("old-token"), Health: "unreachable",
 	}
-	if err := store.SaveMonitoringCollector(collector); err != nil {
+	if err := store.CreateMonitoringCollector(collector); err != nil {
 		t.Fatal(err)
 	}
 	server := NewServer(ServerConfig{Store: sqliteOverlay(&losingCollectorRotationStore{SQLiteStore: store})})

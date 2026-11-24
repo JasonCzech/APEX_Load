@@ -437,15 +437,13 @@ func orphanDuplicateFactChecks() []orphanAuditCheck {
 		}
 	}
 	return []orphanAuditCheck{
-		// A blank project_id is the legacy spelling of the default project, so
-		// both sides are compared as readers resolve them; a difference only in
-		// how the default project is spelled is WP4.1's normalisation, not a
-		// disagreement.
+		// project_id is NOT NULL and never blank on both tables (WP4.1), so
+		// the two columns compare directly.
 		fact("releases.project_id", "releases", "project_id",
 			"releases.project_id differs from the project of the release's application",
 			`releases JOIN applications application_row ON application_row.id = releases.application_id
-				WHERE COALESCE(NULLIF(releases.project_id, ''), ?) <> COALESCE(NULLIF(application_row.project_id, ''), ?)`,
-			"releases.id", DefaultProjectID, DefaultProjectID),
+				WHERE releases.project_id <> application_row.project_id`,
+			"releases.id"),
 		// Missing reservations and missing runs are the orphan checks of
 		// tests.timeslot_id and capacity_reservations.bound_test_id; these two
 		// see only pairs whose rows both exist.
@@ -466,8 +464,7 @@ func orphanDuplicateFactChecks() []orphanAuditCheck {
 			"shared_data_pools.id"),
 		// Copies of a value the row's owner holds through a foreign key on
 		// another column (WP4.4 round 2): the owner is authoritative, so these
-		// rows are live and only the copy disagrees. A blank project_id is the
-		// default project on both sides, as readers resolve it.
+		// rows are live and only the copy disagrees.
 		fact("scenario_schedule_occurrences.scenario_id", "scenario_schedule_occurrences", "scenario_id",
 			"scenario_schedule_occurrences.scenario_id differs from its schedule's scenario",
 			`scenario_schedule_occurrences JOIN scenario_schedules schedule_row ON schedule_row.id = scenario_schedule_occurrences.schedule_id
@@ -476,8 +473,17 @@ func orphanDuplicateFactChecks() []orphanAuditCheck {
 		fact("scenario_schedule_occurrences.project_id", "scenario_schedule_occurrences", "project_id",
 			"scenario_schedule_occurrences.project_id differs from its schedule's project",
 			`scenario_schedule_occurrences JOIN scenario_schedules schedule_row ON schedule_row.id = scenario_schedule_occurrences.schedule_id
-				WHERE COALESCE(NULLIF(scenario_schedule_occurrences.project_id, ''), ?) <> COALESCE(NULLIF(schedule_row.project_id, ''), ?)`,
-			"scenario_schedule_occurrences.id", DefaultProjectID, DefaultProjectID),
+				WHERE scenario_schedule_occurrences.project_id <> schedule_row.project_id`,
+			"scenario_schedule_occurrences.id"),
+		// Every script of a scenario is in the scenario's project
+		// (scenarios.project_id, WP4.2); supported writes refuse a group
+		// row that breaks it, so one here was written by hand.
+		fact("scenario_scripts.script_id", "scenario_scripts", "script_id",
+			"scenario_scripts.script_id names a script of another project than its scenario's",
+			`scenario_scripts JOIN scenarios scenario_row ON scenario_row.id = scenario_scripts.scenario_id
+				JOIN scripts script_row ON script_row.id = scenario_scripts.script_id
+				WHERE script_row.project_id <> scenario_row.project_id`,
+			"scenario_scripts.scenario_id"),
 		fact("execution_plan_schedule_occurrences.plan_id", "execution_plan_schedule_occurrences", "plan_id",
 			"execution_plan_schedule_occurrences.plan_id differs from its schedule's plan",
 			`execution_plan_schedule_occurrences JOIN execution_plan_schedules schedule_row ON schedule_row.id = execution_plan_schedule_occurrences.schedule_id
@@ -486,20 +492,22 @@ func orphanDuplicateFactChecks() []orphanAuditCheck {
 		fact("execution_plan_schedule_occurrences.project_id", "execution_plan_schedule_occurrences", "project_id",
 			"execution_plan_schedule_occurrences.project_id differs from its schedule's project",
 			`execution_plan_schedule_occurrences JOIN execution_plan_schedules schedule_row ON schedule_row.id = execution_plan_schedule_occurrences.schedule_id
-				WHERE COALESCE(NULLIF(execution_plan_schedule_occurrences.project_id, ''), ?) <> COALESCE(NULLIF(schedule_row.project_id, ''), ?)`,
-			"execution_plan_schedule_occurrences.id", DefaultProjectID, DefaultProjectID),
+				WHERE execution_plan_schedule_occurrences.project_id <> schedule_row.project_id`,
+			"execution_plan_schedule_occurrences.id"),
 		// Project delete removes live tables by their own project_id but runs
-		// by the run's, so a disagreement outlives one or the other.
+		// by the run's, so a disagreement outlives one or the other. A blank
+		// project_id on the copy is the default project, as readers resolve
+		// it; the run's is never blank (WP4.1).
 		fact("live_tables.project_id", "live_tables", "project_id",
 			"live_tables.project_id differs from its run's project",
 			`live_tables JOIN tests test_row ON test_row.id = live_tables.test_id
-				WHERE COALESCE(NULLIF(live_tables.project_id, ''), ?) <> COALESCE(NULLIF(test_row.project_id, ''), ?)`,
-			"live_tables.id", DefaultProjectID, DefaultProjectID),
+				WHERE COALESCE(NULLIF(live_tables.project_id, ''), ?) <> test_row.project_id`,
+			"live_tables.id", DefaultProjectID),
 		fact("grafana_dashboard_snapshots.project_id", "grafana_dashboard_snapshots", "project_id",
 			"grafana_dashboard_snapshots.project_id differs from its run's project",
 			`grafana_dashboard_snapshots JOIN tests test_row ON test_row.id = grafana_dashboard_snapshots.test_id
-				WHERE COALESCE(NULLIF(grafana_dashboard_snapshots.project_id, ''), ?) <> COALESCE(NULLIF(test_row.project_id, ''), ?)`,
-			"grafana_dashboard_snapshots.test_id", DefaultProjectID, DefaultProjectID),
+				WHERE COALESCE(NULLIF(grafana_dashboard_snapshots.project_id, ''), ?) <> test_row.project_id`,
+			"grafana_dashboard_snapshots.test_id", DefaultProjectID),
 	}
 }
 

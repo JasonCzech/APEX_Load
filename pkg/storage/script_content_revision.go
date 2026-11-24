@@ -98,7 +98,7 @@ func validateScriptAuthoringPrecondition(expected ScriptAuthoringPrecondition) e
 }
 
 func scriptSelectColumns(dialect storeDialect) string {
-	return `id, COALESCE(ref_key, ''), name, protocol, version, COALESCE(project_id, ''), folder_id, generated_by, generated_from,
+	return `id, COALESCE(ref_key, ''), name, protocol, version, project_id, folder_id, generated_by, generated_from,
  COALESCE(metadata_json, ''), COALESCE(goal_config_json, ''), config, data_sources, COALESCE(parameters, ''), init, actions, teardown,
  created_at, updated_at, (SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND ` + archiveIncarnationMatch(dialect, "a.incarnation", "scripts.created_at") + `), COALESCE(content_revision, '')`
 }
@@ -107,22 +107,19 @@ type scriptRowScanner interface{ Scan(...any) error }
 
 func scanScriptAuthoringRow(row scriptRowScanner) (*ScriptAuthoringSnapshot, error) {
 	var script dsl.Script
-	var metadata, goals, config, data, parameters, init, actions, teardown, revision string
-	if err := row.Scan(&script.ID, &script.RefKey, &script.Name, &script.Protocol, &script.Version,
-		&script.ProjectID, &script.FolderID, &script.GeneratedBy, &script.GeneratedFrom,
-		&metadata, &goals, &config, &data, &parameters, &init, &actions, &teardown,
-		&script.CreatedAt, &script.UpdatedAt, &script.ArchivedAt, &revision); err != nil {
+	var encoded storedScriptJSON
+	var revision string
+	if err := row.Scan(append(scriptRowScanTargets(&script, &encoded), &script.ArchivedAt, &revision)...); err != nil {
 		return nil, err
 	}
 	if !ValidScriptContentRevision(revision) {
 		return nil, ErrScriptAuthoringUnavailable
 	}
-	if err := decodeStoredScriptJSON(&script, metadata, goals, config, data, parameters, init, actions, teardown); err != nil {
+	if err := encoded.decodeInto(&script); err != nil {
 		return nil, fmt.Errorf("decode script %s: %w", script.ID, err)
 	}
 	recognizeLegacyCredentialPreservingImport(&script)
-	size := len(metadata) + len(goals) + len(config) + len(data) + len(parameters) + len(init) + len(actions) + len(teardown)
-	return &ScriptAuthoringSnapshot{Script: &script, ContentRevision: revision, ContentBytes: size}, nil
+	return &ScriptAuthoringSnapshot{Script: &script, ContentRevision: revision, ContentBytes: encoded.size()}, nil
 }
 
 func readScriptAuthoringSnapshotTx(tx *storeTx, id string) (*ScriptAuthoringSnapshot, error) {
@@ -289,7 +286,7 @@ func (s *SQLiteStore) ListScriptAuthoringSnapshots(projectID string, folderID *s
 // claimScriptAuthoringTx locks the parent before any authored child write.
 // Parent identity/ownership are checked independently of the nonce.
 func claimScriptAuthoringTx(tx *storeTx, id string, expected ScriptAuthoringPrecondition) error {
-	query := `SELECT COALESCE(project_id, ''), created_at, COALESCE(content_revision, '') FROM scripts WHERE id = ?`
+	query := `SELECT project_id, created_at, COALESCE(content_revision, '') FROM scripts WHERE id = ?`
 	if tx.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
@@ -366,7 +363,7 @@ func (s *SQLiteStore) deleteScriptConditional(id string, expectedUpdatedAt time.
 	}
 	defer tx.Rollback()
 	var project string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM scripts WHERE id=?`, id).Scan(&project); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM scripts WHERE id=?`, id).Scan(&project); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, ErrScriptAuthoringNotFound
 		}
@@ -378,7 +375,7 @@ func (s *SQLiteStore) deleteScriptConditional(id string, expectedUpdatedAt time.
 	if err := lockRequiredPlacementParent(tx, `UPDATE projects SET updated_at=updated_at WHERE id=?`, normalizeProjectID(project), "script", "project"); err != nil {
 		return false, err
 	}
-	query := `SELECT COALESCE(project_id,''),updated_at FROM scripts WHERE id=?`
+	query := `SELECT project_id,updated_at FROM scripts WHERE id=?`
 	if tx.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}

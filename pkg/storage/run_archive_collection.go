@@ -74,7 +74,7 @@ func (s *SQLiteStore) PrepareRunArchiveCollection(testID, projectID string, star
 			return nil, false, err
 		}
 	}
-	query := `SELECT COALESCE(project_id, ''), start_time, status FROM tests WHERE id = ?`
+	query := `SELECT project_id, start_time, status FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
@@ -145,7 +145,7 @@ func (s *SQLiteStore) PrepareRunArchiveCollection(testID, projectID string, star
 
 const archiveCollectionColumns = `c.test_id, c.project_id, c.test_start_time, c.intent_token, c.sources_json, c.cache_limit_bytes, c.cached_sources_json, c.attempts, c.exhausted, c.resolved, c.created_at, c.updated_at`
 const currentArchiveCollection = ` FROM run_archive_collection_intents c JOIN tests t ON t.id = c.test_id
- WHERE c.project_id = COALESCE(NULLIF(t.project_id, ''), 'unassigned') AND c.test_start_time = t.start_time`
+ WHERE c.project_id = t.project_id AND c.test_start_time = t.start_time`
 
 type collectionRowScanner interface{ Scan(...any) error }
 
@@ -234,7 +234,7 @@ func (s *SQLiteStore) ClaimRunArchiveCollectionAttempt(testID, token string, att
 	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET attempts = attempts + 1, updated_at = ?
  WHERE test_id = ? AND intent_token = ? AND attempts = ? AND exhausted = 0 AND resolved = 0
  AND EXISTS(SELECT 1 FROM tests t WHERE t.id = run_archive_collection_intents.test_id AND t.start_time = run_archive_collection_intents.test_start_time
- AND COALESCE(NULLIF(t.project_id,''),'unassigned') = run_archive_collection_intents.project_id AND t.status IN `+terminalRunStatusIn+` AND t.end_time IS NOT NULL)
+ AND t.project_id = run_archive_collection_intents.project_id AND t.status IN `+terminalRunStatusIn+` AND t.end_time IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM run_archives a WHERE a.test_id = run_archive_collection_intents.test_id)
  AND NOT EXISTS(SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = run_archive_collection_intents.test_id)`, joinArgs([]any{time.Now().UTC(), testID, token, attempts}, terminalRunStatusArgs)...)
 	if err != nil {
@@ -266,7 +266,7 @@ func (s *SQLiteStore) ExhaustRunArchiveCollection(testID, token string, attempts
 		}
 	}
 	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET exhausted = 1, updated_at = ? WHERE test_id = ? AND intent_token = ? AND attempts = ? AND exhausted = 0 AND resolved = 0 AND EXISTS(SELECT 1 FROM tests t WHERE t.id = run_archive_collection_intents.test_id AND t.start_time = run_archive_collection_intents.test_start_time
- AND COALESCE(NULLIF(t.project_id,''),'unassigned') = run_archive_collection_intents.project_id AND t.status IN `+terminalRunStatusIn+` AND t.end_time IS NOT NULL)
+ AND t.project_id = run_archive_collection_intents.project_id AND t.status IN `+terminalRunStatusIn+` AND t.end_time IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM run_archives a WHERE a.test_id = run_archive_collection_intents.test_id)
  AND NOT EXISTS(SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = run_archive_collection_intents.test_id)`, joinArgs([]any{time.Now().UTC(), testID, token, attempts}, terminalRunStatusArgs)...)
 	if err != nil {
@@ -317,7 +317,7 @@ func (s *SQLiteStore) ReconcileExhaustedRunArchiveFailures(leaseName, owner stri
 			JOIN tests t ON t.id = f.test_id
 			WHERE f.reason = ? AND c.exhausted = 1 AND c.resolved = 0
 			AND c.project_id = f.project_id AND c.test_start_time = f.test_start_time
-			AND COALESCE(NULLIF(t.project_id, ''), 'unassigned') = f.project_id
+			AND t.project_id = f.project_id
 			AND t.start_time = f.test_start_time
 			AND t.end_time = f.test_end_time AND t.status = f.test_status
 			AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = f.test_id)

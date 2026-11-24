@@ -17,7 +17,7 @@ func bumpArchiveRefreshJobTx(tx *storeTx, dialect storeDialect, testID string) (
 	if testID == "" {
 		return nil, errors.New("archive refresh test id is required")
 	}
-	projectQuery := `SELECT COALESCE(project_id, '') FROM tests WHERE id = ?`
+	projectQuery := `SELECT project_id FROM tests WHERE id = ?`
 	if dialect == storeDialectPostgres {
 		projectQuery += ` FOR UPDATE`
 	}
@@ -145,7 +145,7 @@ func (s *SQLiteStore) RebindArchiveRefreshToFinalization(testID string, refreshT
 		return nil, false, err
 	}
 	defer tx.Rollback()
-	testQuery := `SELECT COALESCE(project_id, '') FROM tests WHERE id = ?`
+	testQuery := `SELECT project_id FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 	}

@@ -51,7 +51,7 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 			return false, err
 		}
 	}
-	query := `SELECT COALESCE(project_id, ''), start_time, end_time, status FROM tests WHERE id = ?`
+	query := `SELECT project_id, start_time, end_time, status FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
@@ -83,7 +83,7 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 		return false, nil
 	}
 	_, err = tx.Exec(`INSERT INTO run_archive_failures (test_id, project_id, test_start_time, test_end_time, test_status, reason, recorded_at)
-		SELECT id, COALESCE(NULLIF(project_id, ''), 'unassigned'), start_time, end_time, status, ?, ? FROM tests WHERE id = ?
+		SELECT id, project_id, start_time, end_time, status, ?, ? FROM tests WHERE id = ?
         ON CONFLICT(test_id) DO UPDATE SET project_id = excluded.project_id, test_start_time = excluded.test_start_time,
         test_end_time = excluded.test_end_time, test_status = excluded.test_status, reason = excluded.reason, recorded_at = excluded.recorded_at
         WHERE run_archive_failures.project_id <> excluded.project_id OR run_archive_failures.test_start_time <> excluded.test_start_time
@@ -109,7 +109,7 @@ func (s *SQLiteStore) GetRunArchiveFailure(testID string) (*RunArchiveFailure, e
 	var failure RunArchiveFailure
 	err := s.db.QueryRow(`SELECT f.test_id, f.project_id, f.test_start_time, f.test_end_time, f.test_status, f.reason, f.recorded_at
 		FROM run_archive_failures f JOIN tests t ON t.id = f.test_id
-		WHERE f.test_id = ? AND f.project_id = COALESCE(NULLIF(t.project_id, ''), 'unassigned')
+		WHERE f.test_id = ? AND f.project_id = t.project_id
 		AND f.test_start_time = t.start_time AND f.test_end_time = t.end_time AND f.test_status = t.status
 		AND (f.reason <> ? OR t.started_at IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = f.test_id)
@@ -139,7 +139,7 @@ func recordUnconfirmedTerminalArchive(tx *storeTx, id, status string) error {
 		return err
 	}
 	_, err := tx.Exec(`INSERT INTO run_archive_failures (test_id, project_id, test_start_time, test_end_time, test_status, reason, recorded_at)
- SELECT id, COALESCE(NULLIF(project_id, ''), 'unassigned'), start_time, end_time, status, ?, ? FROM tests
+ SELECT id, project_id, start_time, end_time, status, ?, ? FROM tests
  WHERE id = ? AND status = ? AND end_time IS NOT NULL AND started_at IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = tests.id)
  AND NOT EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = tests.id)

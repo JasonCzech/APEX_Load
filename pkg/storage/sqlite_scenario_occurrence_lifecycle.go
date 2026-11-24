@@ -35,7 +35,7 @@ type lockedScenarioScheduleOccurrenceCorrelation struct {
 // inverse lock order that can deadlock a concurrent resolution.
 func lockScenarioScheduleOccurrenceCorrelation(tx *storeTx, testID string) (*lockedScenarioScheduleOccurrenceCorrelation, error) {
 	var testProjectID, testScenarioID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, ''), COALESCE(scenario_id, '') FROM tests WHERE id = ?`, testID).
+	if err := tx.QueryRow(`SELECT project_id, COALESCE(scenario_id, '') FROM tests WHERE id = ?`, testID).
 		Scan(&testProjectID, &testScenarioID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -62,7 +62,7 @@ func lockScenarioScheduleOccurrenceCorrelation(tx *storeTx, testID string) (*loc
 		Scan(&correlation.occurrenceID, &correlation.scheduleID); err != nil {
 		return nil, err
 	}
-	scheduleQuery := `SELECT scenario_id, COALESCE(project_id, ''), COALESCE(last_run_test_id, '') FROM scenario_schedules WHERE id = ?`
+	scheduleQuery := `SELECT scenario_id, project_id, COALESCE(last_run_test_id, '') FROM scenario_schedules WHERE id = ?`
 	if tx.dialect == storeDialectPostgres {
 		scheduleQuery += ` FOR UPDATE`
 	}
@@ -75,7 +75,7 @@ func lockScenarioScheduleOccurrenceCorrelation(tx *storeTx, testID string) (*loc
 		return nil, err
 	}
 
-	occurrenceQuery := `SELECT scenario_id, COALESCE(project_id, ''), LOWER(TRIM(COALESCE(status, ''))), COALESCE(revision, 1)
+	occurrenceQuery := `SELECT scenario_id, project_id, LOWER(TRIM(COALESCE(status, ''))), COALESCE(revision, 1)
 		FROM scenario_schedule_occurrences WHERE id = ? AND schedule_id = ? AND test_id = ?`
 	if tx.dialect == storeDialectPostgres {
 		occurrenceQuery += ` FOR UPDATE`
@@ -135,7 +135,7 @@ func reconcileQueuedScenarioScheduleOccurrenceForTestDeletion(tx *storeTx, testI
 		result, err := tx.Exec(`UPDATE scenario_schedules SET
 			last_run_test_id = NULL, last_run_at = NULL, last_error = ?, next_required_action = 'operator_decision_required',
 			updated_at = ?, revision = COALESCE(revision, 1) + 1
-			WHERE id = ? AND scenario_id = ? AND COALESCE(project_id, '') = ? AND COALESCE(last_run_test_id, '') = ?`,
+			WHERE id = ? AND scenario_id = ? AND project_id = ? AND COALESCE(last_run_test_id, '') = ?`,
 			scenarioScheduleOccurrenceTestDeletedError, deletedAt, correlation.scheduleID,
 			correlation.scheduleScenarioID, correlation.scheduleProjectID, testID)
 		if err != nil {
@@ -212,7 +212,7 @@ func reconcileQueuedScenarioScheduleOccurrenceForTest(tx *storeTx, testID string
 	case scenarioScheduleOccurrenceStarted:
 		result, err := tx.Exec(`UPDATE scenario_schedules SET
 			last_run_test_id = ?, last_run_at = ?, updated_at = ?, revision = COALESCE(revision, 1) + 1
-			WHERE id = ? AND scenario_id = ? AND COALESCE(project_id, '') = ?`,
+			WHERE id = ? AND scenario_id = ? AND project_id = ?`,
 			testID, lifecycleAt, lifecycleAt, correlation.scheduleID, correlation.scheduleScenarioID, correlation.scheduleProjectID)
 		if err != nil {
 			return err
@@ -258,7 +258,7 @@ func reconcileQueuedScenarioScheduleOccurrenceForTest(tx *storeTx, testID string
 			}
 			query := `UPDATE scenario_schedules SET
 				last_error = ?, next_required_action = ?, updated_at = ?, revision = COALESCE(revision, 1) + 1
-				WHERE id = ? AND scenario_id = ? AND COALESCE(project_id, '') = ? AND COALESCE(last_run_test_id, '') = ?`
+				WHERE id = ? AND scenario_id = ? AND project_id = ? AND COALESCE(last_run_test_id, '') = ?`
 			if materializedPrelaunchAbort {
 				// The scheduler advanced next_run_at before releasing the lifecycle
 				// gate, but this exact run never crossed the backend boundary. Keep the
@@ -266,7 +266,7 @@ func reconcileQueuedScenarioScheduleOccurrenceForTest(tx *storeTx, testID string
 				// successful-start timestamp.
 				query = `UPDATE scenario_schedules SET
 					last_run_at = NULL, last_error = ?, next_required_action = ?, updated_at = ?, revision = COALESCE(revision, 1) + 1
-					WHERE id = ? AND scenario_id = ? AND COALESCE(project_id, '') = ? AND COALESCE(last_run_test_id, '') = ?`
+					WHERE id = ? AND scenario_id = ? AND project_id = ? AND COALESCE(last_run_test_id, '') = ?`
 			}
 			result, err := tx.Exec(query, failure, nextRequiredAction, lifecycleAt, correlation.scheduleID,
 				correlation.scheduleScenarioID, correlation.scheduleProjectID, testID)

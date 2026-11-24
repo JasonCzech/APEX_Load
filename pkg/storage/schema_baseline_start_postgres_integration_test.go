@@ -127,7 +127,7 @@ func TestPostgresRestartAtBaselineReportsTrackingDrift(t *testing.T) {
 	logged := warnings()
 	for _, want := range []string{
 		"trigger " + trigger + " on scripts calls " + other + ".apexload_bump_scheduler_content_revision, a function in another schema",
-		"trigger " + missing.name + " on " + missing.table + " is missing",
+		"missing trigger " + missing.table + " " + missing.name,
 	} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("restart did not report %q; logged:\n%s", want, logged)

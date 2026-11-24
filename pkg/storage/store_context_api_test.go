@@ -156,11 +156,19 @@ var dialectWrapperBypassExemptions = map[string]string{
 //	                           DDL is rewritten by onlineIndexCreateStatement).
 //	schema_baseline.go       — the SAVEPOINT that opens a store transaction
 //	                           inside the baseline build (no SQL to rewrite).
+//	schema_migration_runner.go — a migration's statements, data step and ledger
+//	                           row, which are per-dialect SQL sent as written
+//	                           (WP3.2: no rewriteSQL by design).
+//	schema_repair.go         — repair mode's statements: a migration's as
+//	                           written, the baseline's already rewritten the
+//	                           way the baseline build runs them.
 var observedHelperCallers = map[string]string{
 	"sqlite_auth.go":             "SQLite-only pinned auth connection",
 	"postgres_initialization.go": "PostgreSQL-native initialization lock",
 	"schema_online_indexes.go":   "PostgreSQL-native online index builder session",
 	"schema_baseline.go":         "SAVEPOINT inside the baseline build transaction",
+	"schema_migration_runner.go": "per-dialect migration SQL sent without rewriting",
+	"schema_repair.go":           "repair statements already in each dialect's spelling",
 }
 
 // restrictedStoreDBMethods maps storeDB methods that skip rewriteSQL to the

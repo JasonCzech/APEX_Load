@@ -31,14 +31,14 @@ func TestRCAAutoAdmissionRecoveryAndConditionalAcknowledgement(t *testing.T) {
 	}
 	defer second.Close()
 	list, _, err := second.ListRCAAutoAdmissions(ctx, "", 4)
-	if err != nil || len(list) != 1 || list[0].Raw != initial.Raw {
+	if err != nil || len(list) != 1 || list[0].Token != initial.Token {
 		t.Fatalf("recovery: %+v %v", list, err)
 	}
 	next, err := second.EnsureRCAAutoAdmission(ctx, "retry-run")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.Raw == initial.Raw {
+	if next.Token == initial.Token {
 		t.Fatal("new attachment must replace acknowledgement token")
 	}
 	if err := second.FinishRCAAutoAdmission(ctx, *initial); err != nil {
@@ -85,7 +85,7 @@ func TestRCAAutoAdmissionKeysetBoundsAndCancellation(t *testing.T) {
 		}
 	}
 	// Future versions are preserved, yet still advance the cursor.
-	if err := store.SaveSetting(rcaAutoAdmissionKey("retry-00"), `{"version":2}`); err != nil {
+	if _, err := store.db.Exec(`UPDATE rca_auto_admissions SET version=2 WHERE test_id=?`, "retry-00"); err != nil {
 		t.Fatal(err)
 	}
 	cursor := ""
@@ -127,8 +127,9 @@ func TestRCAAutoAdmissionPublicationFencesAndLegacyProject(t *testing.T) {
 			ctx := context.Background()
 			telemetryOutboxFixture(t, store, "fenced-run")
 			if legacy {
-				if _, err := store.db.Exec(`UPDATE tests SET project_id=NULL WHERE id='fenced-run'`); err != nil {
-					t.Fatal(err)
+				// The legacy NULL spelling cannot be stored (WP4.1).
+				if _, err := store.db.Exec(`UPDATE tests SET project_id=NULL WHERE id='fenced-run'`); err == nil {
+					t.Fatal("a run's project was set to NULL")
 				}
 			}
 			intent, err := store.EnsureRCAAutoAdmission(ctx, "fenced-run")

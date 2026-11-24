@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ---- helpers -------------------------------------------------------------
@@ -757,10 +758,24 @@ func isUniqueConstraintErr(err error) bool {
 		strings.Contains(message, "duplicate key")
 }
 
-// isForeignKeyConstraintErr matches both dialects' foreign-key violation text.
+// isForeignKeyConstraintErr matches both dialects' foreign-key violation by
+// error code: SQLite's extended SQLITE_CONSTRAINT_FOREIGNKEY (787) and
+// PostgreSQL's foreign_key_violation (23503).
 func isForeignKeyConstraintErr(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key constraint")
+	if err == nil {
+		return false
+	}
+	var coded interface{ Code() int }
+	if errors.As(err, &coded) && coded.Code() == sqliteConstraintForeignKey {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
+
+// sqliteConstraintForeignKey is SQLITE_CONSTRAINT_FOREIGNKEY, the extended
+// result code of a foreign-key violation.
+const sqliteConstraintForeignKey = 787
 
 const generatorMetadataSelect = `SELECT generator_id, COALESCE(target, ''), fleet_pool_id, COALESCE(region, ''),
 	COALESCE(provider_id, ''), COALESCE(provider_status, ''), COALESCE(cordoned, 0), COALESCE(tags_json, ''), created_at, updated_at
@@ -849,7 +864,7 @@ func (s *SQLiteStore) SaveProvisioningRequest(req *ProvisioningRequest) error {
 			reason=excluded.reason,
 			requested_by_subject=excluded.requested_by_subject, updated_at=excluded.updated_at,
 			completed_at=excluded.completed_at`,
-		req.ID, req.Revision, req.AttemptToken, req.FleetPoolID, req.ProjectID, req.Status, req.DesiredCount,
+		req.ID, req.Revision, req.AttemptToken, req.FleetPoolID, nullableString(req.ProjectID), req.Status, req.DesiredCount,
 		req.ExecutionTargetID, req.ProviderOperationID, req.IdempotencyKey, req.ObservedCount, req.ReadyCount,
 		req.PendingCount, req.DrainingCount, req.FailedCount, req.DeadlineAt, req.LastError, req.Reason,
 		req.RequestedBySubject, req.CreatedAt, req.UpdatedAt, req.CompletedAt)
@@ -918,7 +933,7 @@ func (s *SQLiteStore) CreateProvisioningRequestIfAbsent(req *ProvisioningRequest
 		execution_target_id, provider_operation_id, idempotency_key, observed_count, ready_count, pending_count,
 		draining_count, failed_count, deadline_at, last_error, reason, requested_by_subject, created_at, updated_at, completed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
-		req.ID, req.Revision, req.AttemptToken, req.FleetPoolID, req.ProjectID, req.Status, req.DesiredCount,
+		req.ID, req.Revision, req.AttemptToken, req.FleetPoolID, nullableString(req.ProjectID), req.Status, req.DesiredCount,
 		req.ExecutionTargetID, req.ProviderOperationID, req.IdempotencyKey, req.ObservedCount, req.ReadyCount,
 		req.PendingCount, req.DrainingCount, req.FailedCount, req.DeadlineAt, req.LastError, req.Reason,
 		req.RequestedBySubject, req.CreatedAt, req.UpdatedAt, req.CompletedAt)
@@ -989,7 +1004,7 @@ func transitionProvisioningRequestWithExecutor(exec interface {
 		execution_target_id=?, provider_operation_id=?, idempotency_key=?, observed_count=?, ready_count=?, pending_count=?,
 		draining_count=?, failed_count=?, deadline_at=?, last_error=?, reason=?, requested_by_subject=?, updated_at=?, completed_at=?
 		WHERE id=? AND COALESCE(revision, 1)=? AND COALESCE(attempt_token, '')=?`,
-		req.Revision, req.AttemptToken, req.FleetPoolID, req.ProjectID, req.Status, req.DesiredCount,
+		req.Revision, req.AttemptToken, req.FleetPoolID, nullableString(req.ProjectID), req.Status, req.DesiredCount,
 		req.ExecutionTargetID, req.ProviderOperationID, req.IdempotencyKey, req.ObservedCount, req.ReadyCount,
 		req.PendingCount, req.DrainingCount, req.FailedCount, req.DeadlineAt, req.LastError,
 		req.Reason, req.RequestedBySubject, req.UpdatedAt, req.CompletedAt,
@@ -1004,6 +1019,8 @@ func transitionProvisioningRequestWithExecutor(exec interface {
 	return affected == 1, nil
 }
 
+// project_id is NULL for a project-less request (WP4.1: never empty); the
+// Go value spells that as "".
 const provisioningRequestSelect = `SELECT id, COALESCE(revision, 1), COALESCE(attempt_token, ''), fleet_pool_id, COALESCE(project_id, ''), COALESCE(status, 'pending'),
 	desired_count, COALESCE(execution_target_id, ''), COALESCE(provider_operation_id, ''), COALESCE(idempotency_key, ''),
 	COALESCE(observed_count, 0), COALESCE(ready_count, 0), COALESCE(pending_count, 0), COALESCE(draining_count, 0),

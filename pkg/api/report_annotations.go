@@ -107,8 +107,24 @@ func reportCommentarySectionOrder(profile ...string) []reportCommentarySection {
 	}
 }
 
-func reportAnnotationsSettingKey(testID, profile string) string {
-	return fmt.Sprintf("report:annotations:%s:%s", strings.TrimSpace(testID), normalizeReportProfileID(profile))
+// reportAnnotationsSchemaVersion versions the stored commentary document
+// (R13). A stored document of another version is refused, not guessed at.
+const reportAnnotationsSchemaVersion = 1
+
+// storedReportAnnotations is the stored form of ReportAnnotations: the same
+// fields plus the document's schema version, which the API never returns.
+type storedReportAnnotations struct {
+	SchemaVersion int `json:"schema_version"`
+	*ReportAnnotations
+}
+
+// reportRecordStore returns the run-owned report tables of a store.
+func reportRecordStore(store storage.Store) (storage.RunReportStore, error) {
+	records, ok := store.(storage.RunReportStore)
+	if !ok {
+		return nil, fmt.Errorf("storage backend does not support report commentary")
+	}
+	return records, nil
 }
 
 // normalizeReportProfileID resolves an incoming profile id to a known report
@@ -128,24 +144,51 @@ func loadReportAnnotations(store storage.Store, testID, profile string) (*Report
 	if store == nil {
 		return nil, nil
 	}
-	raw, err := store.GetSetting(reportAnnotationsSettingKey(testID, profile))
+	records, err := reportRecordStore(store)
 	if err != nil {
 		return nil, err
 	}
+	raw, err := records.GetRunReportAnnotations(strings.TrimSpace(testID), normalizeReportProfileID(profile))
+	if err != nil {
+		return nil, err
+	}
+	ann, err := decodeStoredReportAnnotations(raw)
+	if err != nil || ann == nil {
+		return nil, err
+	}
+	if ann.SectionComments == nil {
+		ann.SectionComments = map[string]string{}
+	}
+	return ann, nil
+}
+
+// decodeStoredReportAnnotations decodes a stored commentary document, or
+// returns nil for an empty one.
+func decodeStoredReportAnnotations(raw string) (*ReportAnnotations, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
 	if len(raw) > reportAnnotationsMaxStoredBytes {
 		return nil, fmt.Errorf("stored report annotations exceed %d bytes", reportAnnotationsMaxStoredBytes)
 	}
-	var ann ReportAnnotations
-	if err := json.Unmarshal([]byte(raw), &ann); err != nil {
+	stored := storedReportAnnotations{ReportAnnotations: &ReportAnnotations{}}
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
 		return nil, fmt.Errorf("decode report annotations: %w", err)
 	}
-	if ann.SectionComments == nil {
-		ann.SectionComments = map[string]string{}
+	if stored.SchemaVersion != reportAnnotationsSchemaVersion {
+		return nil, fmt.Errorf("unsupported report annotations schema version %d", stored.SchemaVersion)
 	}
-	return &ann, nil
+	return stored.ReportAnnotations, nil
+}
+
+func reportAnnotationsRecord(ann *ReportAnnotations, payload []byte) storage.RunReportRecord {
+	return storage.RunReportRecord{
+		TestID:      strings.TrimSpace(ann.TestID),
+		Profile:     normalizeReportProfileID(ann.Profile),
+		PayloadJSON: string(payload),
+		UpdatedAt:   ann.UpdatedAt,
+		UpdatedBy:   ann.UpdatedBy,
+	}
 }
 
 func validateReportAnnotationsRequest(profile string, req *reportAnnotationsRequest) error {
@@ -214,11 +257,15 @@ func saveReportAnnotations(store storage.Store, ann *ReportAnnotations) error {
 	if ann == nil {
 		return fmt.Errorf("nil annotations")
 	}
+	records, err := reportRecordStore(store)
+	if err != nil {
+		return err
+	}
 	data, err := marshalReportAnnotations(ann)
 	if err != nil {
 		return err
 	}
-	return store.SaveSetting(reportAnnotationsSettingKey(ann.TestID, ann.Profile), string(data))
+	return records.SaveRunReportAnnotations(reportAnnotationsRecord(ann, data))
 }
 
 // saveReportAnnotationsIfUnchanged protects the full-document editor from
@@ -232,16 +279,16 @@ func saveReportAnnotationsIfUnchanged(store storage.Store, ann *ReportAnnotation
 	if ann == nil {
 		return false, fmt.Errorf("nil annotations")
 	}
-	cas, ok := store.(settingsCompareAndSwapper)
-	if !ok {
-		return false, fmt.Errorf("storage backend does not support report annotation compare-and-swap")
+	records, err := reportRecordStore(store)
+	if err != nil {
+		return false, err
 	}
 	data, err := marshalReportAnnotations(ann)
 	if err != nil {
 		return false, err
 	}
-	key := reportAnnotationsSettingKey(ann.TestID, ann.Profile)
-	currentRaw, err := store.GetSetting(key)
+	record := reportAnnotationsRecord(ann, data)
+	currentRaw, err := records.GetRunReportAnnotations(record.TestID, record.Profile)
 	if err != nil {
 		return false, err
 	}
@@ -250,19 +297,19 @@ func saveReportAnnotationsIfUnchanged(store storage.Store, ann *ReportAnnotation
 			return false, nil
 		}
 	} else {
-		var current ReportAnnotations
-		if err := json.Unmarshal([]byte(currentRaw), &current); err != nil {
+		current, err := decodeStoredReportAnnotations(currentRaw)
+		if err != nil {
 			return false, fmt.Errorf("decode current report annotations: %w", err)
 		}
 		if expectedUpdatedAt.IsZero() || !current.UpdatedAt.Equal(expectedUpdatedAt) {
 			return false, nil
 		}
 	}
-	return cas.CompareAndSwapSetting(key, currentRaw, string(data))
+	return records.CompareAndSwapRunReportAnnotations(record, currentRaw)
 }
 
 func marshalReportAnnotations(ann *ReportAnnotations) ([]byte, error) {
-	data, err := json.Marshal(ann)
+	data, err := json.Marshal(storedReportAnnotations{SchemaVersion: reportAnnotationsSchemaVersion, ReportAnnotations: ann})
 	if err != nil {
 		return nil, fmt.Errorf("encode report annotations: %w", err)
 	}

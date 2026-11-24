@@ -132,6 +132,20 @@ func TestHelpSubsetRejectsWhatHelpCannotDraw(t *testing.T) {
 	}
 }
 
+func TestMisnamedTablesCarryANote(t *testing.T) {
+	doc := render(loadTestSchema(t))
+	for _, name := range []string{"tests", "bruno_source_artifacts", "bruno_source_revisions", "bruno_native_import_batches", "appdynamics_inspections", "appdynamics_quota_pools", "appdynamics_quota_leases"} {
+		if !strings.Contains(doc, "- `"+name+"`: "+tableNotes[name]+"\n") {
+			t.Errorf("doc has no note for %s", name)
+		}
+	}
+	s := loadTestSchema(t)
+	delete(s.tables, "appdynamics_quota_leases")
+	if err := validate(s); err == nil || !strings.Contains(err.Error(), "tableNotes appdynamics_quota_leases: no such table") {
+		t.Fatalf("validate() = %v, want a note for a missing table", err)
+	}
+}
+
 func TestCommittedDocIsFresh(t *testing.T) {
 	got, err := os.ReadFile("../../" + defaultOut)
 	if err != nil {
