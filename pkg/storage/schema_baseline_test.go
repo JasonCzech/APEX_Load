@@ -218,7 +218,66 @@ func baselineAddedObjects(dialect storeDialect) map[string]bool {
 			added[projectIDCheckConstraintKey(table)] = true
 		}
 	}
+	// WP4.5: the foreign keys it declared (constraint objects on
+	// PostgreSQL) and the index leading on each new child column.
+	for _, key := range wp45ForeignKeys {
+		if dialect == storeDialectPostgres {
+			added["constraint:"+key.table+"."+postgresForeignKeyConstraintName(postgresForeignKeySpec{table: key.table, column: key.column})] = true
+		}
+	}
+	for _, index := range wp45AddedIndexes {
+		added["index:"+index.index] = true
+		if dialect == storeDialectPostgres {
+			added["relation:"+index.index] = true
+		}
+	}
 	return added
+}
+
+// withoutWP45References takes the WP4.5 foreign keys and indexes out of a
+// table's "catalog:" object and, on SQLite, the FOREIGN KEY clauses out of
+// its "table:" object, after checking each is there once with its approved
+// delete action (owned_references_test.go).
+func withoutWP45References(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	prefix, table, ok := strings.Cut(key, ":")
+	if !ok || (prefix != "catalog" && prefix != "table") {
+		return definition
+	}
+	strip := func(what string, pattern *regexp.Regexp, replacement string) {
+		if got := len(pattern.FindAllString(definition, -1)); got != 1 {
+			t.Errorf("%s: the WP4.5 %s appears %d times, want once", key, what, got)
+		}
+		definition = pattern.ReplaceAllString(definition, replacement)
+	}
+	for _, fk := range wp45ForeignKeys {
+		if fk.table != table {
+			continue
+		}
+		column, parent := regexp.QuoteMeta(fk.column), regexp.QuoteMeta(fk.parent)
+		switch {
+		case prefix == "catalog":
+			strip("foreign key "+fk.column, regexp.MustCompile(`,?\{"Name":"[^"]*","Columns":\["`+column+`"\],"ParentTable":"`+parent+`","ParentColumns":\["id"\],"OnDelete":"`+regexp.QuoteMeta(fk.onDelete)+`"\}`), "")
+		case dialect != storeDialectPostgres:
+			// canonicalSQLiteTableDefinition puts each clause on a line.
+			clause := `FOREIGN KEY\(` + column + `\) REFERENCES ` + parent + `\(id\)`
+			if fk.onDelete != "NO ACTION" {
+				clause += ` ON DELETE ` + regexp.QuoteMeta(fk.onDelete)
+			}
+			strip("foreign key clause "+fk.column, regexp.MustCompile(`\n`+clause+`\n`), "\n")
+		}
+	}
+	if prefix == "catalog" {
+		for _, index := range wp45AddedIndexes {
+			if index.table == table {
+				strip("index "+index.index, regexp.MustCompile(`,?\{"Name":"`+regexp.QuoteMeta(index.index)+`"[^}]*\}`), "")
+			}
+		}
+		definition = strings.ReplaceAll(definition, `"ForeignKeys":[]`, `"ForeignKeys":null`)
+		definition = strings.ReplaceAll(definition, `"ForeignKeys":[,`, `"ForeignKeys":[`)
+		definition = strings.ReplaceAll(definition, `"Indexes":[,`, `"Indexes":[`)
+	}
+	return definition
 }
 
 // WP4.1: project_id is NOT NULL with a not-empty CHECK on
@@ -339,6 +398,7 @@ func withoutIntendedAddedColumn(t *testing.T, dialect storeDialect, key, definit
 func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, definition string) string {
 	t.Helper()
 	definition = withoutIntendedProjectIDConstraint(t, dialect, key, definition)
+	definition = withoutWP45References(t, dialect, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
 	// was auto-assigned (scripts_only_run_scenario.go): a column the baseline
 	// adds on purpose.

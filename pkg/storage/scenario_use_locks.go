@@ -261,6 +261,47 @@ func withScenarioUseLocks(executor testSaveExecutor, scenarioIDs []string, write
 	return write(executor)
 }
 
+// inPostgresWriteTxResult is inPostgresWriteTx for a write that returns a
+// value. The schedule, occurrence and plan-approval writers use it so their
+// binds run in a transaction, where keyShareOwningProjectFirst takes the
+// project's key share before the INSERT's other keys (PostgreSQL checks a
+// row's foreign keys in constraint order, and plan_id or approval_id sorts
+// before project_id): an autocommit INSERT would key-share the plan and
+// then wait for a project that project delete holds while it waits to
+// delete that plan.
+func inPostgresWriteTxResult[T any](executor testSaveExecutor, write func(testSaveExecutor) (T, error)) (T, error) {
+	var result T
+	err := inPostgresWriteTx(executor, func(e testSaveExecutor) error {
+		var err error
+		result, err = write(e)
+		return err
+	})
+	return result, err
+}
+
+// withProjectAndScenarioUseLocks is withScenarioUseLocks for a write of a
+// project-owned row: on PostgreSQL it first key-shares the owning project
+// (keyShareOwningProjectFirst), in the same transaction, so the write never
+// holds a scenario or parent row that project delete is waiting for while it
+// waits for the project.
+func withProjectAndScenarioUseLocks(executor testSaveExecutor, projectID string, scenarioIDs []string, write func(testSaveExecutor) error) error {
+	if db, ok := executor.(*storeDB); ok && db.dialect == storeDialectPostgres {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if err := withProjectAndScenarioUseLocks(tx, projectID, scenarioIDs, write); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		return tx.Commit()
+	}
+	if err := keyShareOwningProjectFirst(executor, projectID); err != nil {
+		return err
+	}
+	return withScenarioUseLocks(executor, scenarioIDs, write)
+}
+
 // lockScenarioUsesIn takes the scenario use locks when executor is a
 // transaction; inPostgresWriteTx gives a PostgreSQL write one.
 func lockScenarioUsesIn(executor testSaveExecutor, scenarioIDs ...string) error {

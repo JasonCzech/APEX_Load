@@ -1404,6 +1404,26 @@ func brunoOpenAPIComponentSchemas() map[string]oasSchema {
 			Required: []string{"batch_id", "scripts", "count", "created", "idempotent_replay"},
 		},
 		"BrunoCommitResponse": {Ref: "#/components/schemas/BrunoNativeBatchCommitResponse"},
+		"CapacityReservationReferencedResponse": {
+			Type:        "object",
+			Description: "The reservation is the timeslot of scenario schedules or execution plans, named in references; remove the timeslot from them first. A delete that lost a race to a new reference has no references.",
+			Properties: map[string]oasSchema{
+				"error": {Type: "string"},
+				"references": {
+					Type: "array",
+					Items: &oasSchema{
+						Type: "object",
+						Properties: map[string]oasSchema{
+							"kind": {Type: "string", Enum: []string{"scenario_schedule", "execution_plan"}},
+							"id":   {Type: "string"},
+							"name": {Type: "string"},
+						},
+						Required: []string{"kind", "id", "name"},
+					},
+				},
+			},
+			Required: []string{"error"},
+		},
 		"BrunoCommitErrorResponse": {
 			Type:        "object",
 			Description: "Bruno commit failure, including retry and partial secret-migration recovery state when applicable.",
@@ -1570,6 +1590,8 @@ func responseSchemasForRoute(method, path string, responses map[string]oasRespon
 		setJSONResponseSchema(responses, "200", "JMeterImportReviewResponse")
 	case method == http.MethodGet && path == "/api/v1/system/readiness":
 		return systemReadinessOpenAPIResponses()
+	case method == http.MethodDelete && path == "/api/v1/capacity/timeslots/{id}":
+		setJSONResponseSchema(responses, "409", "CapacityReservationReferencedResponse")
 	case method == http.MethodGet && path == "/api/v1/projects/{id}/releases":
 		setJSONResponseSchema(responses, "200", "ReleaseFamilyListResponse")
 	case method == http.MethodPost && path == "/api/v1/projects/{id}/releases":

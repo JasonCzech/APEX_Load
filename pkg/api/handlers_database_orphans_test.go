@@ -22,7 +22,7 @@ import (
 const orphanAuditStatementMarker = "apexload:orphan-audit"
 
 // newOrphanAuditTestServer returns a server whose store holds one orphan that
-// the repair policy clears (generator_metadata.fleet_pool_id) and one that is
+// the repair policy clears (execution_plan_schedules.last_run_run_id) and one that is
 // report only (fleet_pools.domain_id).
 func newOrphanAuditTestServer(t *testing.T) (*Server, *storage.SQLiteStore, *sql.DB) {
 	t.Helper()
@@ -41,8 +41,10 @@ func newOrphanAuditTestServer(t *testing.T) (*Server, *storage.SQLiteStore, *sql
 		query string
 		args  []any
 	}{
-		{`INSERT INTO generator_metadata (generator_id, fleet_pool_id, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-			[]any{"gen-orphan", "missing-pool", now, now}},
+		{`INSERT INTO execution_plans (id, project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+			[]any{"plan-orphans", storage.DefaultProjectID, "plan", now, now}},
+		{`INSERT INTO execution_plan_schedules (id, plan_id, project_id, name, cron_expr, last_run_run_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[]any{"sched-orphan", "plan-orphans", storage.DefaultProjectID, "nightly", "0 0 * * *", "missing-run", now, now}},
 		{`INSERT INTO fleet_pools (id, name, cloud_provider, domain_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
 			[]any{"pool-orphan-domain", "orphan", "local", "missing-domain", now, now}},
 	} {
@@ -133,8 +135,8 @@ func TestDatabaseOrphanAuditEndpointReturnsFindings(t *testing.T) {
 	for _, check := range report.Checks {
 		found[check.Name] = check
 	}
-	if check := found["generator_metadata.fleet_pool_id"]; check.Count != 1 || check.Repair != storage.OrphanRepairClear || len(check.SampleIDs) != 1 || check.SampleIDs[0] != "gen-orphan" {
-		t.Errorf("generator_metadata.fleet_pool_id = %+v", check)
+	if check := found["execution_plan_schedules.last_run_run_id"]; check.Count != 1 || check.Repair != storage.OrphanRepairClear || len(check.SampleIDs) != 1 || check.SampleIDs[0] != "sched-orphan" {
+		t.Errorf("execution_plan_schedules.last_run_run_id = %+v", check)
 	}
 	if check := found["fleet_pools.domain_id"]; check.Count != 1 || check.Repair != storage.OrphanRepairReportOnly {
 		t.Errorf("fleet_pools.domain_id = %+v", check)
@@ -171,7 +173,7 @@ func TestDatabaseOrphanRepairEndpoint(t *testing.T) {
 	admin := databaseBrowserAdmin()
 	pointer := func() sql.NullString {
 		var value sql.NullString
-		if err := raw.QueryRow(`SELECT fleet_pool_id FROM generator_metadata WHERE generator_id = 'gen-orphan'`).Scan(&value); err != nil {
+		if err := raw.QueryRow(`SELECT last_run_run_id FROM execution_plan_schedules WHERE id = 'sched-orphan'`).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
@@ -185,7 +187,7 @@ func TestDatabaseOrphanRepairEndpoint(t *testing.T) {
 	}
 
 	// Dry run is the default: nothing changes and nothing is audited.
-	response := serveOrphanAudit(server, orphanRepairRequest(t, `{"reference":"generator_metadata.fleet_pool_id"}`, admin))
+	response := serveOrphanAudit(server, orphanRepairRequest(t, `{"reference":"execution_plan_schedules.last_run_run_id"}`, admin))
 	if response.Code != http.StatusOK {
 		t.Fatalf("dry run status = %d: %s", response.Code, response.Body.String())
 	}
@@ -196,7 +198,7 @@ func TestDatabaseOrphanRepairEndpoint(t *testing.T) {
 	if !result.DryRun || result.Matched != 1 || result.Affected != 0 || len(result.SelectedIDs) != 1 {
 		t.Errorf("dry run = %+v", result)
 	}
-	if got := pointer(); !got.Valid || got.String != "missing-pool" {
+	if got := pointer(); !got.Valid || got.String != "missing-run" {
 		t.Errorf("dry run changed the pointer to %+v", got)
 	}
 	if events := repairEvents(); len(events) != 0 {
@@ -212,8 +214,8 @@ func TestDatabaseOrphanRepairEndpoint(t *testing.T) {
 		{`{"reference":"fleet_pools.domain_id","dry_run":false}`, admin, http.StatusConflict},
 		{`{"reference":"no_such.reference","dry_run":false}`, admin, http.StatusNotFound},
 		{`{"reference":"","dry_run":false}`, admin, http.StatusBadRequest},
-		{`{"reference":"generator_metadata.fleet_pool_id","dry_run":false,"batch_size":100000}`, admin, http.StatusBadRequest},
-		{`{"reference":"generator_metadata.fleet_pool_id","dry_run":false}`,
+		{`{"reference":"execution_plan_schedules.last_run_run_id","dry_run":false,"batch_size":100000}`, admin, http.StatusBadRequest},
+		{`{"reference":"execution_plan_schedules.last_run_run_id","dry_run":false}`,
 			authResolution{ServiceAccount: &AuthenticatedServiceAccount{ID: "svc", Name: "CI", Scopes: []string{"*"}}}, http.StatusForbidden},
 	} {
 		if got := serveOrphanAudit(server, orphanRepairRequest(t, tc.body, tc.resolution)); got.Code != tc.want {
@@ -225,7 +227,7 @@ func TestDatabaseOrphanRepairEndpoint(t *testing.T) {
 	}
 
 	// Applied: the pointer is cleared and one audit event names the admin.
-	response = serveOrphanAudit(server, orphanRepairRequest(t, `{"reference":"generator_metadata.fleet_pool_id","dry_run":false}`, admin))
+	response = serveOrphanAudit(server, orphanRepairRequest(t, `{"reference":"execution_plan_schedules.last_run_run_id","dry_run":false}`, admin))
 	if response.Code != http.StatusOK {
 		t.Fatalf("repair status = %d: %s", response.Code, response.Body.String())
 	}
@@ -240,7 +242,7 @@ func TestDatabaseOrphanRepairEndpoint(t *testing.T) {
 	}
 	events := repairEvents()
 	if len(events) != 1 || events[0].ID != result.AuditEventID || events[0].ActorSubject != "admin@example.test" ||
-		events[0].Status != "success" || events[0].ResourceID != "generator_metadata.fleet_pool_id" {
+		events[0].Status != "success" || events[0].ResourceID != "execution_plan_schedules.last_run_run_id" {
 		t.Fatalf("repair audit events = %+v", events)
 	}
 	if events[0].Details["affected"] != float64(1) || events[0].Details["action"] != "clear" {
@@ -318,7 +320,7 @@ func TestOrphanBootAuditLogsOneWarningPerFinding(t *testing.T) {
 	if len(warnings) != 2 {
 		t.Fatalf("warnings = %d, want 2:\n%s", len(warnings), logs.String())
 	}
-	for _, check := range []string{"check=generator_metadata.fleet_pool_id", "check=fleet_pools.domain_id"} {
+	for _, check := range []string{"check=execution_plan_schedules.last_run_run_id", "check=fleet_pools.domain_id"} {
 		if !strings.Contains(logs.String(), check) {
 			t.Errorf("no warning for %s:\n%s", check, logs.String())
 		}

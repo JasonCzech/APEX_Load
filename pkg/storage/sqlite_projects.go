@@ -1668,6 +1668,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM baseline_comparison_snapshots WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM scenario_comparison_policies WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM import_assets WHERE project_id = ?`, []any{id}},
+		// Bindings name project live tables (project_table_id), so they go
+		// before the tables.
+		{`DELETE FROM scenario_data_pool_bindings WHERE scenario_id IN (` + scenarioSubquery + `) OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM project_live_table_operator_receipts WHERE instance_id IN (SELECT id FROM project_live_table_instances WHERE project_id=?)`, []any{id}},
 		{`DELETE FROM project_live_table_journal WHERE instance_id IN (SELECT id FROM project_live_table_instances WHERE project_id=?)`, []any{id}},
 		{`DELETE FROM project_live_table_attachments WHERE project_id=?`, []any{id}},
@@ -1703,7 +1706,6 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		// Recurring scenario governance and the scenario itself.
 		{`DELETE FROM scenario_schedule_approvals WHERE project_id = ? OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id}},
 		{`DELETE FROM scenario_schedules WHERE project_id = ? OR scenario_id IN (` + scenarioSubquery + `)`, []any{id, id}},
-		{`DELETE FROM scenario_data_pool_bindings WHERE scenario_id IN (` + scenarioSubquery + `) OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id}},
 		// The scenarios are locked here, where the scenario_scripts trigger
 		// locks them (scenario_use_locks.go, step 5), so a scenario with no
 		// scripts is locked in the same order as one with scripts.
@@ -1725,8 +1727,8 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM correlation_rulesets WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM monitoring_collectors WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM grafana_dashboards WHERE project_id = ?`, []any{id}},
-		{`DELETE FROM dashboard_definitions WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM dashboard_definition_revisions WHERE project_id = ?`, []any{id}},
+		{`DELETE FROM dashboard_definitions WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM grafana_import_sessions WHERE project_id = ?`, []any{id}},
 
 		// Execution-plan schedules, approvals, occurrences, and run state.

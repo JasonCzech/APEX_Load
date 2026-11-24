@@ -80,16 +80,6 @@ type guardedScenarioScheduleDeletePersistence interface {
 	DeleteScenarioScheduleOccurrenceGuarded(id string) (storage.ScheduleOccurrenceDeleteResult, error)
 }
 
-// revisionGuardedScenarioScheduleDeletePersistence is used only for
-// compensation after a non-atomic schedule+approval write. An ordinary
-// guarded delete protects occurrence anchors, but it is not sufficient here:
-// another request may have advanced the schedule while the approval write was
-// in flight. The revision predicate prevents compensation from deleting that
-// newer durable state.
-type revisionGuardedScenarioScheduleDeletePersistence interface {
-	DeleteScenarioScheduleGuardedIfRevision(id string, expectedRevision int) (storage.ScheduleDeleteResult, error)
-}
-
 type leaseTermFencedScenarioScheduleDeletePersistence interface {
 	DeleteScenarioScheduleGuardedIfLeaseTermHeld(id, leaseName, leaseOwnerID string, leaseGeneration uint64) (storage.ScheduleDeleteResult, error)
 }

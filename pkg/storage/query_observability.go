@@ -161,7 +161,7 @@ func observedExecContext(ctx context.Context, runner statementRunner, dialect st
 	started := time.Now()
 	result, err := runner.ExecContext(ctx, statement, args...)
 	recordStatement(dialect, QueryOperationExec, statement, started, err)
-	return result, classifyProjectIDConstraint(err)
+	return result, classifyReferenceConstraint(classifyProjectIDConstraint(err))
 }
 
 func observedQueryContext(ctx context.Context, runner statementRunner, dialect storeDialect, statement string, args ...any) (*sql.Rows, error) {

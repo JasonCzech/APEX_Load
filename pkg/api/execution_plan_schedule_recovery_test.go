@@ -15,6 +15,7 @@ func newExecutionPlanScheduleRecoveryFixture(t *testing.T, runMode string) (*sto
 		t.Fatalf("NewSQLiteStore: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	saveReservationProjects(t, store, "project-a")
 	now := time.Date(2026, time.July, 14, 12, 0, 0, 0, time.UTC)
 	plannedAt := now.Add(-time.Minute)
 	plan := &storage.ExecutionPlan{

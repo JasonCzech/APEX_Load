@@ -34,6 +34,11 @@ func validExecutionRunMode(mode string) bool {
 	return mode == "parallel" || mode == "sequential"
 }
 
+// A store foreign-key refusal of a record the request names (a timeslot,
+// release or application removed meanwhile) answers 409 (writeError,
+// storage.ErrReferenceConflict).
+//
+// OpenAPI-Responses: 409
 func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Request) {
 	service := s.executionPlanDomainService()
 	if !service.StorageConfigured() {
@@ -140,6 +145,11 @@ func (s *Server) handleGetExecutionPlan(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, maskExecutionPlanForResponse(plan))
 }
 
+// A store foreign-key refusal of a record the request names (a timeslot,
+// release or application removed meanwhile) answers 409 (writeError,
+// storage.ErrReferenceConflict).
+//
+// OpenAPI-Responses: 409
 func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Request) {
 	service := s.executionPlanDomainService()
 	if !service.StorageConfigured() {

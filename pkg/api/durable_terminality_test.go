@@ -783,6 +783,7 @@ func TestExecutionPlanScheduleOccurrenceFinalizeRetriesBeforeAdvancing(t *testin
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	now := time.Date(2026, time.July, 14, 12, 0, 0, 0, time.UTC)
+	saveReservationProjects(t, store, "project-a")
 	plan := &storage.ExecutionPlan{ID: "plan-scheduled-durable", ProjectID: "project-a", Name: "Scheduled", RunMode: "parallel", CreatedAt: now, UpdatedAt: now}
 	if err := store.SaveExecutionPlan(plan); err != nil {
 		t.Fatalf("SaveExecutionPlan: %v", err)

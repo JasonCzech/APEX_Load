@@ -67,6 +67,7 @@ func TestScenarioOccurrenceResolutionAtomicallyAdvancesParentAndOccurrence(t *te
 func TestExecutionPlanOccurrenceResolutionAtomicallyAdvancesParentAndOccurrence(t *testing.T) {
 	store := openTimeslotStore(t)
 	now := time.Date(2026, 7, 19, 12, 0, 0, 0, time.UTC)
+	seedReferenceProjects(t, store, "project-resolution")
 	plan := &ExecutionPlan{ID: "plan-resolution", ProjectID: "project-resolution", Name: "Resolution", CreatedAt: now, UpdatedAt: now}
 	if err := store.SaveExecutionPlan(plan); err != nil {
 		t.Fatal(err)

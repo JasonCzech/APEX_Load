@@ -294,7 +294,7 @@ func seedIndexWavePlanTables(t *testing.T, f *scaleFixture) {
 	seeded = nil
 	for n, run := range runs {
 		for k := range 2 {
-			seeded = append(seeded, []any{fmt.Sprintf("plan-bcs-%06d-%d", n, k), "unused", run, "{}", at(2*n + k)})
+			seeded = append(seeded, []any{fmt.Sprintf("plan-bcs-%06d-%d", n, k), DefaultProjectID, run, "{}", at(2*n + k)})
 		}
 	}
 	planBulkInsert(t, f, "baseline_comparison_snapshots", []string{"id", "project_id", "test_id", "payload", "created_at"}, seeded)

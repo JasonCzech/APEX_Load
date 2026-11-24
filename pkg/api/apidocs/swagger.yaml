@@ -1129,6 +1129,32 @@ components:
         - path
         - role
         - sha256
+    CapacityReservationReferencedResponse:
+      type: object
+      description: The reservation is the timeslot of scenario schedules or execution plans, named in references; remove the timeslot from them first. A delete that lost a race to a new reference has no references.
+      properties:
+        error:
+          type: string
+        references:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              kind:
+                type: string
+                enum:
+                  - scenario_schedule
+                  - execution_plan
+              name:
+                type: string
+            required:
+              - kind
+              - id
+              - name
+      required:
+        - error
     EnterpriseArchiveCollectionMember:
       type: object
       description: One independent member. A successful conversion includes response; a failed conversion includes error. Settings, fidelity, and capabilities belong only to this member.
@@ -62641,6 +62667,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CapacityReservationReferencedResponse'
         "503":
           description: Service Unavailable
           content:
@@ -74596,6 +74628,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
           content:

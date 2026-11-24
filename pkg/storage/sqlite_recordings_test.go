@@ -272,6 +272,7 @@ func TestScriptRecordingStatusRepairUsesBoundedDeterministicPages(t *testing.T) 
 	}
 	for index := 0; index < rowCount; index++ {
 		scriptID := fmt.Sprintf("status-page-%04d", index)
+		seedRecordingParentScript(t, tx, scriptID)
 		if _, err := tx.Exec(`INSERT INTO script_recordings
 			(script_id, project_id, schema_version, request_count, observations_json,
 				observations_projection_version, observations_projected_at,
@@ -555,6 +556,7 @@ func TestScriptRecordingSidecarValidationUsesBoundedDeterministicPages(t *testin
 	}
 	for index := 0; index < rowCount; index++ {
 		scriptID := fmt.Sprintf("sidecar-page-%04d", index)
+		seedRecordingParentScript(t, tx, scriptID)
 		if _, err := tx.Exec(`INSERT INTO script_recordings
 			(script_id, project_id, schema_version, request_count, observations_json,
 				correlation_observations_json, created_at, updated_at)
@@ -600,6 +602,7 @@ func TestScriptRecordingSidecarValidationPageHonorsAggregateByteBudget(t *testin
 		t.Fatalf("large sidecar fixture = %d bytes, exceeds per-row cap", len(largeSidecar))
 	}
 	for index := 0; index < 3; index++ {
+		seedRecordingParentScript(t, store.db, fmt.Sprintf("large-sidecar-%02d", index))
 		if _, err := store.db.Exec(`INSERT INTO script_recordings
 			(script_id, project_id, schema_version, request_count, observations_json,
 				correlation_observations_json, created_at, updated_at)
@@ -679,12 +682,6 @@ func TestScriptRecordingMigrationPurgesLegacyPlaintextSidecars(t *testing.T) {
 		store.Close()
 		t.Fatalf("seed malformed observations: %v", err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO script_recordings
-		(script_id, project_id, script_incarnation, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, "orphan", DefaultProjectID, "sha256:orphan", scriptRecordingSchemaVersion, "test", "scrubbed", 1, `[{"id":0}]`, "enc:v3:opaque", now, now); err != nil {
-		store.Close()
-		t.Fatalf("seed orphan: %v", err)
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -716,13 +713,6 @@ func TestScriptRecordingMigrationPurgesLegacyPlaintextSidecars(t *testing.T) {
 	}
 	if malformed != "[]" {
 		t.Fatalf("malformed observations were not cleared: %q", malformed)
-	}
-	var orphanCount int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM script_recordings WHERE script_id = 'orphan'`).Scan(&orphanCount); err != nil {
-		t.Fatal(err)
-	}
-	if orphanCount != 0 {
-		t.Fatalf("orphan recording count = %d, want 0", orphanCount)
 	}
 	if err := store.migrateLegacyScriptRecordingObservations(); err != nil {
 		t.Fatalf("second observation migration run: %v", err)
@@ -786,8 +776,8 @@ func TestScriptRecordingMigrationBackfillsLegacyBindings(t *testing.T) {
 	seedRecording("stale-incarnation", DefaultProjectID, "sha256:stale")
 	// A project that contradicts the parent's project must be purged.
 	seedRecording("project-mismatch", "proj-a", "")
-	// A recording without a parent script must be purged.
-	seedRecording("orphan", DefaultProjectID, "")
+	// A recording without a parent script cannot be stored: script_id
+	// references scripts and cascades (WP4.5).
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -824,7 +814,7 @@ func TestScriptRecordingMigrationBackfillsLegacyBindings(t *testing.T) {
 			t.Fatalf("loaded sidecar(%s) = %q, want retained ciphertext", scriptID, loaded.EncryptedCorrelationObservations)
 		}
 	}
-	for _, scriptID := range []string{"stale-incarnation", "project-mismatch", "orphan"} {
+	for _, scriptID := range []string{"stale-incarnation", "project-mismatch"} {
 		var count int
 		if err := store.db.QueryRow(`SELECT COUNT(*) FROM script_recordings WHERE script_id = ?`, scriptID).Scan(&count); err != nil {
 			t.Fatal(err)
@@ -884,22 +874,6 @@ func TestScriptRecordingBindingRepairIsBoundedAcrossHighCardinality(t *testing.T
 			tx.Rollback()
 			t.Fatalf("seed recording %s: %v", parent.ID, err)
 		}
-	}
-	if _, err := tx.Exec(`INSERT INTO script_recordings
-		(script_id, project_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		"binding-page-orphan", DefaultProjectID,
-		"apexload.recording.legacy",
-		"legacy-controller",
-		"scrubbed",
-		1,
-		`[{"id":0}]`,
-		"[]",
-		now,
-		now,
-	); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
@@ -1005,6 +979,7 @@ func TestScriptRecordingBindingRepairParentCASConverges(t *testing.T) {
 
 	t.Run("delete", func(t *testing.T) {
 		store := newRecordingTestStore(t)
+		seedReferenceProjects(t, store, "wrong-project")
 		if err := store.SaveScript(&dsl.Script{ID: "binding-cas-delete", Name: "binding-cas-delete", Protocol: "http"}); err != nil {
 			t.Fatal(err)
 		}
@@ -1181,6 +1156,7 @@ func TestScriptRecordingObservationMigrationUsesBoundedDeterministicBatches(t *t
 	}
 	for index := 0; index < rowCount; index++ {
 		scriptID := fmt.Sprintf("batch-%04d", index)
+		seedRecordingParentScript(t, tx, scriptID)
 		if _, err := tx.Exec(`INSERT INTO script_recordings
 			(script_id, project_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1225,6 +1201,7 @@ func TestScriptRecordingObservationMigrationBatchHonorsAggregateByteBudget(t *te
 		t.Fatal(err)
 	}
 	for index := 0; index < 3; index++ {
+		seedRecordingParentScript(t, store.db, fmt.Sprintf("large-%02d", index))
 		if _, err := store.db.Exec(`INSERT INTO script_recordings
 			(script_id, project_id, schema_version, source, sensitivity, request_count, observations_json, correlation_observations_json, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1538,6 +1515,7 @@ func TestRepairLegacyScriptRecordingsConvergesBindingInsertedDuringProjection(t 
 
 func TestScriptRecordingStartupMigrationCASPreservesRefreshedRow(t *testing.T) {
 	store := newRecordingTestStore(t)
+	seedReferenceProjects(t, store, "wrong-project")
 	if err := store.SaveScript(&dsl.Script{ID: "migration-cas", Name: "migration-cas", Protocol: "http"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1830,4 +1808,17 @@ func bindRecordingToLiveScript(t *testing.T, store *SQLiteStore, record *ScriptR
 
 func storage_obs(i int) ScriptRecordingObservation {
 	return ScriptRecordingObservation{ID: i, RequestURL: "/step"}
+}
+
+// seedRecordingParentScript stores the script a seeded recording belongs to:
+// script_recordings.script_id references scripts (WP4.5).
+func seedRecordingParentScript(t *testing.T, exec interface {
+	Exec(string, ...any) (sql.Result, error)
+}, scriptID string) {
+	t.Helper()
+	now := time.Now().UTC()
+	if _, err := exec.Exec(`INSERT INTO scripts (id, name, protocol, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		scriptID, scriptID, "http", DefaultProjectID, now, now); err != nil {
+		t.Fatalf("seed parent script %s: %v", scriptID, err)
+	}
 }
