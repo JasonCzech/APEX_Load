@@ -8,6 +8,7 @@ import { readStoredJSON, writeStoredJSON } from '../utils/browserStorage'
 import {
   DEBUG_CONCURRENCY_STORAGE_KEY,
   DEFAULT_CONCURRENCY_DIALOG_DRAFT,
+  concurrencyDialogDraftFromConfig,
   normalizeConcurrencyDialogDraft,
   toConcurrencyOptions,
   type ConcurrencyDialogDraft,
@@ -23,6 +24,7 @@ import './DebugConcurrencyRunDialog.css'
 export interface DebugConcurrencyRunDialogProps {
   scriptName: string
   protocol: string
+  initialConfig?: ScriptDebugConcurrencyOptions | null
   onPreflight: (concurrency: ScriptDebugConcurrencyOptions) => Promise<ScriptDebugConcurrencyPreflightResponse>
   onStart: (concurrency: ScriptDebugConcurrencyOptions) => Promise<void>
   onClose: () => void
@@ -44,6 +46,7 @@ function attachIssueToField(issue: string): 'vusers' | 'stopValue' | 'rampUp' | 
 
 export default function DebugConcurrencyRunDialog({
   scriptName,
+  initialConfig,
   onPreflight,
   onStart,
   onClose,
@@ -55,6 +58,14 @@ export default function DebugConcurrencyRunDialog({
   const preflightSeqRef = useRef(0)
 
   const [draft, setDraft] = useState<ConcurrencyDialogDraft>(() => {
+    const fromConfig = concurrencyDialogDraftFromConfig(initialConfig)
+    if (fromConfig) {
+      return normalizeConcurrencyDialogDraft(fromConfig, {
+        max_vusers: 500,
+        max_duration_seconds: 3600,
+        max_iterations: 1000,
+      })
+    }
     const stored = readStoredJSON<unknown>(DEBUG_CONCURRENCY_STORAGE_KEY, null)
     return normalizeConcurrencyDialogDraft(stored, null)
   })
@@ -83,9 +94,9 @@ export default function DebugConcurrencyRunDialog({
   })
 
   const limits = preflight?.limits
-  const maxVUsers = limits?.max_vusers ?? 50
-  const maxDurationSeconds = limits?.max_duration_seconds ?? 600
-  const maxIterations = limits?.max_iterations ?? 100
+  const maxVUsers = limits?.max_vusers ?? Math.max(50, initialConfig?.vusers ?? 50)
+  const maxDurationSeconds = limits?.max_duration_seconds ?? Math.max(600, initialConfig?.stop.mode === 'duration' ? (initialConfig.stop.duration_seconds ?? 600) : 600)
+  const maxIterations = limits?.max_iterations ?? Math.max(100, initialConfig?.stop.mode === 'iterations' ? (initialConfig.stop.iterations_per_vuser ?? 100) : 100)
   const maxSampled = Math.min(10, Math.max(1, draft.vusers))
 
   const rampExceedsDuration = draft.stopMode === 'duration' && draft.rampUpSeconds >= draft.durationSeconds

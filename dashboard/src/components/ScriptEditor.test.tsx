@@ -107,6 +107,7 @@ const apiMock = {
   stepScriptDebugSession: vi.fn(),
   stopScriptDebugSession: vi.fn(),
   getScriptDebugSession: vi.fn(),
+  exportScriptDebugSession: vi.fn(),
   updateScriptDebugBreakpoints: vi.fn(),
   diagnoseScriptReplay: vi.fn(),
   diagnoseCorrelations: vi.fn(),
@@ -16569,6 +16570,166 @@ describe('ScriptEditor', () => {
       await flushReact()
       expect(findInputByLabelText(container, 'Break on failure')?.disabled).toBe(false)
       expect(strip.textContent).toContain('Completed')
+    })
+
+    it('auto-opens concurrency Debug summary on completion, exports CSV, and prefills Edit & run', async () => {
+      const config = {
+        vusers: 6,
+        stop: { mode: 'iterations' as const, iterations_per_vuser: 2 },
+        ramp_up_seconds: 1,
+        think_time: 'ignore' as const,
+        capture: { sampled_vusers: 3 },
+      }
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-summary-session'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: { config },
+            events: [],
+          },
+        }
+      })
+      const summaryPayload = {
+        schema: 'apexload.script_debug_concurrency_summary.v1',
+        outcome: 'failed',
+        outcome_reasons: ['Requests failed on concurrent checkout'],
+        config,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        started_at: '2026-11-24T00:00:00Z',
+        completed_at: '2026-11-24T00:00:02Z',
+        elapsed_ms: 2000,
+        ramp_up_ms: 1000,
+        steady_state_ms: 1000,
+        vusers: { planned: 6, started: 6, peak_active: 6, init_failures: 0 },
+        iterations: { expected: 12, started: 12, completed: 12, passed: 10, failed: 2, interrupted: 0 },
+        totals: { requests: 12, request_failures: 2, request_interrupted: 0, transactions: 12, transaction_failures: 2, transaction_interrupted: 0, error_rate: 0.1667, bytes_sent: 0, bytes_received: 0, throughput_rps: 6, steady_state_rps: 6 },
+        requests: [{ name: 'Get homepage', phase: 'action', count: 12, failures: 2, interrupted: 0, min_ms: 10, avg_ms: 25, p50_ms: 20, p90_ms: 40, p95_ms: 50, p99_ms: 60, max_ms: 70, bytes: 0 }],
+        error_groups: [{ class: 'http_5xx', action: 'Get homepage', phase: 'action', status_code: 500, message: 'HTTP 500', count: 2, vusers_affected: [0, 2], first_seen_offset_ms: 50, last_seen_offset_ms: 200 }],
+        evidence: { sampled_vuser_ids: [0, 1, 2], events_retained: 2, events_dropped: 0, failure_events_retained: 2, failure_events_dropped: 0, logs_retained: 2, logs_dropped: 0 },
+        reconciliation: { status: 'consistent', sink_transactions: 12, engine_transactions: 12, sink_transaction_failures: 2, engine_transaction_errors: 2, sink_iterations_completed: 12, engine_iterations_completed: 12, engine_dropped_results: 0 },
+      }
+      apiMock.getScriptDebugSession.mockImplementation(async (id: string) => ({
+        session: {
+          ...unavailableRuntimeMetadata(id, 'completed', '2'),
+          id,
+          mode: 'concurrency',
+          group: 'Checkout Flow-debug',
+          protocol: 'http',
+          status: 'completed',
+          started_at: '2026-11-24T00:00:00Z',
+          completed_at: '2026-11-24T00:00:02Z',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: { config, summary: summaryPayload },
+          report: {
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            success: false,
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:02Z',
+            replay_session_id: id,
+            events: [],
+          },
+          events: [],
+        },
+      }))
+      apiMock.exportScriptDebugSession.mockResolvedValueOnce(new Blob(['section,name\nOverview,ok\n'], { type: 'text/csv' }))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!.click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await flushReact()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as { replay_session_id?: string }
+      const sid = String(sentPayload.replay_session_id)
+      const terminalReport = {
+        group: 'Checkout Flow-debug',
+        protocol: 'http',
+        success: false,
+        started_at: '2026-11-24T00:00:00Z',
+        completed_at: '2026-11-24T00:00:02Z',
+        replay_session_id: sid,
+        events: [],
+      }
+      const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+      await act(async () => {
+        socket()({
+          type: 'script_debug_completed',
+          debug_session_id: sid,
+          report: terminalReport,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'completed', '2'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'completed',
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:02Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            report: terminalReport,
+            concurrency: {
+              config,
+              summary: summaryPayload,
+            },
+            events: [],
+          },
+        })
+      })
+      await flushReact()
+      await vi.waitFor(async () => {
+        await flushReact()
+        expect(container.querySelector('[data-testid="concurrency-debug-summary"]')).not.toBeNull()
+      }, { timeout: 3000 })
+
+      const summaryEl = container.querySelector('[data-testid="concurrency-debug-summary"]')!
+      expect(summaryEl.textContent).toContain('Failed')
+      expect(summaryEl.textContent).toContain('6 VUsers')
+
+      const exportCsvBtn = Array.from(summaryEl!.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Export CSV'))!
+      await act(async () => { exportCsvBtn.click() })
+      await flushReact()
+      expect(apiMock.exportScriptDebugSession).toHaveBeenCalledWith(sid, 'csv')
+
+      const editAndRunBtn = Array.from(summaryEl!.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Edit & run'))!
+      await act(async () => { editAndRunBtn.click() })
+      await flushReact()
+      const reopenDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(reopenDialog).not.toBeNull()
+      const dialogInputByLabel = (labelText: string) => {
+        const label = Array.from(reopenDialog.querySelectorAll<HTMLLabelElement>('label')).find(l => l.textContent?.includes(labelText))
+        const forId = label?.getAttribute('for')
+        return forId ? reopenDialog.querySelector<HTMLInputElement>(`[id="${forId}"]`) : label?.querySelector('input')
+      }
+      expect(dialogInputByLabel('VUsers')?.value).toBe('6')
+      expect(dialogInputByLabel('Iterations per VUser')?.value).toBe('2')
     })
 
     it('clears concurrency progress strip to Stopped when session polling expires with 404', async () => {

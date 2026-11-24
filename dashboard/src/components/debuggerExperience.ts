@@ -1,4 +1,11 @@
-import type { BrowserReplayEvent, BrowserReplayReport, ScriptDebugBreakpoint, ScriptDebugConcurrencyOptions, ScriptDebugSession } from '../types/replay'
+import type {
+  BrowserReplayEvent,
+  BrowserReplayReport,
+  ScriptDebugBreakpoint,
+  ScriptDebugConcurrencyOptions,
+  ScriptDebugConcurrencySummary,
+  ScriptDebugSession,
+} from '../types/replay'
 import type { ScriptDefinition } from '../types/scripts'
 import type { DebugTransactionDefinition } from './debugTransactionModel'
 import type { ReplayOptionsState } from './scriptEditorState'
@@ -22,6 +29,12 @@ export interface DebugRunRecord {
   iterations?: number
   /** Multi-VUser run configuration when started via "Run with multiple VUsers…". */
   concurrency?: ScriptDebugConcurrencyOptions
+  /** Aggregate multi-VUser summary attached once a concurrency run finishes. */
+  concurrencySummary?: ScriptDebugConcurrencySummary
+  /** Editor document fingerprint at run start for matching script content across runs. */
+  contentFingerprint?: string
+  /** Server-reported script content hash when available. */
+  contentHash?: string
 }
 /**
  * Whether the debugger treats a protocol as HTTP-like (HTTP, SOAP, Java over

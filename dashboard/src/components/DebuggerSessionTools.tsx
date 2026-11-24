@@ -3,6 +3,8 @@ import type { BrowserReplayEvent, BrowserReplayReport, ScriptDebugBreakpoint, Re
 import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
 import type { ReplayOptionsState } from './scriptEditorState'
 import { compareRuns, eventLocation, readProfiles, safeProfile, variablesAt, type DebugRunRecord } from './debuggerExperience'
+import { buildMultiVUserRunDiff, findConcurrencyOnlyFailures } from './debugConcurrencySummaryModel'
+import { formatConcurrencyVUserLabel } from './debugConcurrencyModel'
 import { debugRunConfiguration } from './debugRunConfigurationModel'
 import { omitUnavailableReplayReport, RUNTIME_VARIABLE_EVIDENCE_UNAVAILABLE } from './runtimeVariableEvidence'
 import BrowserReplayDebugger from './BrowserReplayDebugger'
@@ -299,10 +301,86 @@ export function DebugRunHistory({ runs, current, currentRecord }: { runs: DebugR
   const admittedCurrent = useMemo(() => current?.runtime_evidence_unavailable ? omitUnavailableReplayReport(current) : current, [current])
   const selected = admittedRuns.find(r => r.id === selectedId) || admittedRuns[0]
   const baseline = admittedRuns.find(run => run.id === pinnedBaselineId) || selected
-  const diff = useMemo(() => baseline && admittedCurrent ? compareRuns(baseline.report, admittedCurrent) : [], [baseline, admittedCurrent])
+  const selectedConcurrencySummary = selected?.concurrencySummary || (selected?.id === currentRecord?.id ? currentRecord?.concurrencySummary : undefined)
+  const selectedVUserCount = selected?.concurrency?.vusers ?? selectedConcurrencySummary?.vusers.planned
+  const selectedVUserLabel = selectedVUserCount && selectedVUserCount > 1 ? `${selectedVUserCount} VUsers` : '1 VUser'
+  const concurrencyOnlyFailures = useMemo(() => {
+    const selectedUsesCurrent = selected?.id === currentRecord?.id
+    const selectedFingerprint = selected?.contentFingerprint || (selectedUsesCurrent ? currentRecord?.contentFingerprint : undefined)
+    const selectedHash = selected?.contentHash || (selectedUsesCurrent ? currentRecord?.contentHash : undefined)
+    const selectedEvents = selectedUsesCurrent && admittedCurrent ? admittedCurrent.events : selected?.report.events
+    if (selectedConcurrencySummary) {
+      return findConcurrencyOnlyFailures({
+        summary: selectedConcurrencySummary,
+        currentContentFingerprint: selectedFingerprint,
+        currentContentHash: selectedHash,
+        currentScriptRevision: selected?.report.script_revision,
+        currentEvents: selectedEvents,
+        history: admittedRuns,
+      })
+    }
+    if (currentRecord?.concurrencySummary) {
+      return findConcurrencyOnlyFailures({
+        summary: currentRecord.concurrencySummary,
+        currentContentFingerprint: currentRecord.contentFingerprint,
+        currentContentHash: currentRecord.contentHash,
+        currentScriptRevision: admittedCurrent?.script_revision,
+        currentEvents: admittedCurrent?.events,
+        history: admittedRuns,
+      })
+    }
+    return null
+  }, [admittedCurrent, admittedRuns, currentRecord, selected, selectedConcurrencySummary])
+  const compareTarget = useMemo(() => {
+    const canCompareSelectedHistorical = Boolean(
+      pinnedBaselineId
+      && baseline
+      && selected
+      && pinnedBaselineId !== selected.id
+      && (!currentRecord?.concurrencySummary || !admittedCurrent)
+      && (selectedConcurrencySummary || !admittedCurrent),
+    )
+    if (canCompareSelectedHistorical && selected) {
+      return {
+        label: 'selected run' as const,
+        heading: 'Selected configuration' as const,
+        record: selected,
+        report: selected.report,
+        summary: selectedConcurrencySummary,
+      }
+    }
+    if (admittedCurrent) {
+      return {
+        label: 'current run' as const,
+        heading: 'Current configuration' as const,
+        record: currentRecord,
+        report: admittedCurrent,
+        summary: currentRecord?.concurrencySummary,
+      }
+    }
+    return null
+  }, [admittedCurrent, baseline, currentRecord, pinnedBaselineId, selected, selectedConcurrencySummary])
+  const diff = useMemo(() => baseline && compareTarget ? compareRuns(baseline.report, compareTarget.report) : [], [baseline, compareTarget])
+  const multiVUserSummaryDeltas = useMemo(() => {
+    if (!baseline?.concurrencySummary || !compareTarget?.summary || baseline.id === compareTarget.record?.id) return []
+    return buildMultiVUserRunDiff(baseline.concurrencySummary, compareTarget.summary)
+  }, [baseline?.concurrencySummary, baseline?.id, compareTarget])
   if (!selected) return null
-  return <details className="debug-run-history"><summary>Recent runs ({runs.length}) · Compare evidence</summary><p>Evidence stays in this editor session (up to 5 runs). Export to retain it before closing.</p><label>Inspect run<select value={selected.id} onChange={e => setSelectedId(e.target.value)}>{admittedRuns.map(r => <option key={r.id} value={r.id}>{r.report.started_at} · {r.report.protocol} · {r.report.stopped ? 'Stopped' : r.report.success ? 'Passed' : 'Failed'}</option>)}</select></label><button type="button" aria-pressed={pinnedBaselineId === selected.id} onClick={() => setPinnedBaselineId(selected.id)}>Pin comparison baseline</button>
-    <p>{selected.draft ? 'Unsaved draft' : 'Saved script'} · {selected.report.script_revision || selected.report.script_hash || 'Revision identity unavailable'} · {selected.target} · {selected.failurePolicy}</p>
+  return <details className="debug-run-history"><summary>Recent runs ({runs.length}) · Compare evidence</summary><p>Evidence stays in this editor session (up to 5 runs). Export to retain it before closing.</p><label>Inspect run<select value={selected.id} onChange={e => setSelectedId(e.target.value)}>{admittedRuns.map(r => { const vuCount = r.concurrency?.vusers ?? r.concurrencySummary?.vusers.planned; const vuText = vuCount && vuCount > 1 ? `${vuCount} VUsers` : '1 VUser'; return <option key={r.id} value={r.id}>{r.report.started_at} · {vuText} · {r.report.protocol} · {r.report.stopped ? 'Stopped' : r.report.success ? 'Passed' : 'Failed'}</option> })}</select></label><button type="button" aria-pressed={pinnedBaselineId === selected.id} onClick={() => setPinnedBaselineId(selected.id)}>Pin comparison baseline</button>
+    <p><span className="ux-type-chip" data-testid="debug-history-vuser-badge">{selectedVUserLabel}</span> {selected.draft ? 'Unsaved draft' : 'Saved script'} · {selected.report.script_revision || selected.report.script_hash || 'Revision identity unavailable'} · {selected.target} · {selected.failurePolicy}</p>
+    {concurrencyOnlyFailures && concurrencyOnlyFailures.items.length > 0 && (
+      <section className="concurrency-only-failures" aria-label="Fails only under concurrency" data-testid="history-concurrency-only-failures">
+        <h4>Fails only under concurrency</h4>
+        <ul className="concurrency-only-list">
+          {concurrencyOnlyFailures.items.map((item, idx) => (
+            <li key={`${item.phase}:${item.action}:${item.message}:${idx}`} className="concurrency-only-item">
+              <strong>{item.action}</strong> ({item.phase}) · {item.count} {item.count === 1 ? 'failure' : 'failures'} — {item.message}
+              {item.vusersAffected.length > 0 && ` · VUsers: ${item.vusersAffected.map(id => formatConcurrencyVUserLabel(id)).join(', ')}`}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
     {Boolean(selected.report.dropped_event_count || selected.report.truncated_event_evidence_count) && <p className="debug-history-retention">{selected.report.dropped_event_count || 0} executions omitted · {selected.report.truncated_event_evidence_count || 0} execution details truncated in retained evidence.</p>}
     {buildRunDiffOptions(admittedRuns, admittedCurrent, currentRecord).length > 1 && (
       <details className="debug-run-diff-section" open>
@@ -315,7 +393,7 @@ export function DebugRunHistory({ runs, current, currentRecord }: { runs: DebugR
       </details>
     )}
     <HistoricalEvidence key={selected.id} report={selected.report} />
-    {admittedCurrent && <details><summary>Compare baseline with current run</summary><p>Baseline: {baseline.report.started_at} · Current: {admittedCurrent.started_at}</p><div className="debug-history-columns"><section><h4>Baseline configuration</h4><SnapshotBodyPreview body={JSON.stringify(debugRunConfiguration(baseline, baseline.report), null, 2)} /></section><section><h4>Current configuration</h4><SnapshotBodyPreview body={JSON.stringify(debugRunConfiguration(currentRecord, admittedCurrent), null, 2)} /></section></div>{diff.filter(row => row.fields.length).map(row => <details key={row.key}><summary>{(row.after || row.before)!.action_name} · {eventLocation((row.after || row.before)!)} · {row.fields.join(', ')}</summary><div className="debug-history-columns"><SnapshotBodyPreview body={JSON.stringify(row.before || null, null, 2)} /><SnapshotBodyPreview body={JSON.stringify(row.after || null, null, 2)} /></div></details>)}{diff.every(row => !row.fields.length) && <p>No outcome, request, response, assertion or variable differences in retained evidence.</p>}</details>}
+    {compareTarget && <details><summary>Compare baseline with {compareTarget.label}</summary><p>Baseline: {baseline.report.started_at} · {compareTarget.label === 'selected run' ? 'Selected' : 'Current'}: {compareTarget.report.started_at}</p><div className="debug-history-columns"><section><h4>Baseline configuration</h4><SnapshotBodyPreview body={JSON.stringify(debugRunConfiguration(baseline, baseline.report), null, 2)} /></section><section><h4>{compareTarget.heading}</h4><SnapshotBodyPreview body={JSON.stringify(debugRunConfiguration(compareTarget.record, compareTarget.report), null, 2)} /></section></div>{multiVUserSummaryDeltas.length > 0 && <section aria-label="Multi-VUser metric deltas"><h4>Multi-VUser summary deltas</h4><ul>{multiVUserSummaryDeltas.map(row => <li key={row.key}><strong>{row.name}</strong> ({row.kind} · {row.phase}): count {row.baselineCount} → {row.currentCount} ({row.countDelta >= 0 ? `+${row.countDelta}` : row.countDelta}), failures {row.baselineFailures} → {row.currentFailures} ({row.failuresDelta >= 0 ? `+${row.failuresDelta}` : row.failuresDelta}), P95 {row.baselineP95Ms.toFixed(1)} → {row.currentP95Ms.toFixed(1)} ms ({row.p95DeltaMs >= 0 ? `+${row.p95DeltaMs.toFixed(1)}` : row.p95DeltaMs.toFixed(1)} ms)</li>)}</ul></section>}{diff.filter(row => row.fields.length).map(row => <details key={row.key}><summary>{(row.after || row.before)!.action_name} · {eventLocation((row.after || row.before)!)} · {row.fields.join(', ')}</summary><div className="debug-history-columns"><SnapshotBodyPreview body={JSON.stringify(row.before || null, null, 2)} /><SnapshotBodyPreview body={JSON.stringify(row.after || null, null, 2)} /></div></details>)}{multiVUserSummaryDeltas.length === 0 && diff.every(row => !row.fields.length) && <p>No outcome, request, response, assertion or variable differences in retained evidence.</p>}</details>}
   </details>
 }
 

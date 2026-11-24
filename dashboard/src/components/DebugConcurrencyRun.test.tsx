@@ -487,4 +487,46 @@ describe('DebugConcurrencyStatusStrip', () => {
     expect(vusersInput().getAttribute('aria-invalid')).toBeNull()
     expect(startBtn().disabled).toBe(true)
   })
+
+  it('preserves raised Edit & run initialConfig values before preflight limits arrive', async () => {
+    vi.useFakeTimers()
+    const onPreflight = vi.fn().mockResolvedValue(makePreflightResponse({
+      limits: {
+        max_vusers: 200,
+        max_duration_seconds: 1200,
+        max_iterations: 200,
+        max_per_project: 1,
+        max_active: 4,
+      },
+    }))
+    const container = mount(
+      <DebugConcurrencyRunDialog
+        scriptName="Checkout"
+        protocol="http"
+        initialConfig={{
+          vusers: 120,
+          stop: { mode: 'iterations', iterations_per_vuser: 150 },
+          ramp_up_seconds: 0,
+          think_time: 'ignore',
+          capture: { sampled_vusers: 5 },
+        }}
+        onPreflight={onPreflight}
+        onStart={vi.fn().mockResolvedValue(undefined)}
+        onClose={vi.fn()}
+      />,
+    )
+    const vusersInput = container.querySelector<HTMLInputElement>('input[id$="-vusers"]')!
+    const itersInput = container.querySelector<HTMLInputElement>('input[id$="-stop-value"]')!
+    expect(vusersInput.value).toBe('120')
+    expect(vusersInput.getAttribute('aria-invalid')).toBeNull()
+    expect(itersInput.value).toBe('150')
+    expect(itersInput.getAttribute('aria-invalid')).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250)
+    })
+    await flush()
+    expect(vusersInput.value).toBe('120')
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false)
+  })
 })

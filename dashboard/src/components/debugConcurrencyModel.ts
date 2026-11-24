@@ -72,6 +72,21 @@ export function toConcurrencyOptions(draft: ConcurrencyDialogDraft): ScriptDebug
   }
 }
 
+export function concurrencyDialogDraftFromConfig(
+  config: ScriptDebugConcurrencyOptions | null | undefined,
+): Partial<ConcurrencyDialogDraft> | null {
+  if (!config) return null
+  return {
+    vusers: config.vusers,
+    stopMode: config.stop.mode === 'duration' ? 'duration' : 'iterations',
+    ...(config.stop.duration_seconds != null ? { durationSeconds: config.stop.duration_seconds } : {}),
+    ...(config.stop.iterations_per_vuser != null ? { iterationsPerVUser: config.stop.iterations_per_vuser } : {}),
+    rampUpSeconds: config.ramp_up_seconds ?? 0,
+    thinkTime: config.think_time === 'ignore' ? 'ignore' : 'script',
+    sampledVUsers: config.capture?.sampled_vusers ?? DEFAULT_CONCURRENCY_DIALOG_DRAFT.sampledVUsers,
+  }
+}
+
 export function concurrencyDebugProtocolUnsupportedReason(protocol?: string): string | null {
   const normalized = (protocol || 'http').trim().toLowerCase() || 'http'
   if (CONCURRENCY_DEBUG_PROTOCOLS.has(normalized)) return null

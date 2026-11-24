@@ -554,6 +554,10 @@ export type ScriptDebugSessionConcurrency = NonNullable<NonNullable<operations['
 export type ScriptDebugConcurrencyOptions = ScriptDebugSessionConcurrency['config']
 export type ScriptDebugConcurrencyProgress = NonNullable<ScriptDebugSessionConcurrency['progress']>
 export type ScriptDebugConcurrencySummary = NonNullable<ScriptDebugSessionConcurrency['summary']>
+export type ScriptDebugConcurrencyMetricRow = NonNullable<ScriptDebugConcurrencySummary['transactions']>[number]
+export type ScriptDebugConcurrencyVUserRow = NonNullable<ScriptDebugConcurrencySummary['vuser_rows']>[number]
+export type ScriptDebugConcurrencyErrorGroup = NonNullable<ScriptDebugConcurrencySummary['error_groups']>[number]
+export type ScriptDebugConcurrencyTimelinePoint = NonNullable<ScriptDebugConcurrencySummary['timeline']>[number]
 export type ScriptDebugConcurrencyPreflightResponse = operations['handleScriptDebugConcurrencyPreflightDraft']['responses']['200']['content']['application/json']
 export type ScriptDebugConcurrencyPreflightDraftBody = Omit<JsonRequestBody<'handleScriptDebugConcurrencyPreflightDraft'>, 'script' | 'runtime_overrides'> & {
   script: ScriptDefinition

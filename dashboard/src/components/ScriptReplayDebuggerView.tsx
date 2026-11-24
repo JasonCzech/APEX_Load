@@ -86,7 +86,7 @@ import type {
   ReplayScreenshotSelection,
   ScriptEditorStateSetter,
 } from './scriptEditorState'
-import type { DebuggerTab, useScriptReplayDebuggerController } from './useScriptReplayDebuggerController'
+import { matchesDebugVUserFilter, type DebuggerTab, type useScriptReplayDebuggerController } from './useScriptReplayDebuggerController'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 import { DEBUGGER_REDACTION_NOTE, RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_OFF_SUMMARY } from './runEvidenceRedactionCopy'
 
@@ -566,13 +566,21 @@ export function ScriptReplayDebuggerView({
     const nextEvents: BrowserReplayEvent[] = []
     const nextIndices: number[] = []
     debugEvents.forEach((ev, index) => {
-      if (ev.vuser_id === debugVUserFilter) {
+      if (matchesDebugVUserFilter(ev.vuser_id, debugVUserFilter)) {
         nextEvents.push(ev)
         nextIndices.push(index)
       }
     })
     return { timelineEvents: nextEvents, timelineEventIndices: nextIndices }
   }, [debugEvents, debugVUserFilter, multiVUser])
+  const vuserFilterSelectValue = Array.isArray(debugVUserFilter)
+    ? `group:${debugVUserFilter.join(',')}`
+    : debugVUserFilter === 'all'
+      ? 'all'
+      : String(debugVUserFilter)
+  const vuserFilterGroupLabel = Array.isArray(debugVUserFilter) && debugVUserFilter.length > 0
+    ? `Affected (${debugVUserFilter.map(id => formatConcurrencyVUserLabel(id)).join(', ')})`
+    : ''
   const activeConcurrencyProgress = concurrencyProgress ?? browserReplaySession?.concurrency?.progress ?? null
   const concurrencySummaryErrors = browserReplaySession?.concurrency?.summary?.error_groups || []
   const statusText = multiVUser && replaying && activeConcurrencyProgress
@@ -1509,10 +1517,20 @@ export function ScriptReplayDebuggerView({
                             <span>VUser</span>
                             <select
                               aria-label="Filter logs by VUser"
-                              value={debugVUserFilter === 'all' ? 'all' : String(debugVUserFilter)}
-                              onChange={e => setDebugVUserFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                              value={vuserFilterSelectValue}
+                              onChange={e => {
+                                const val = e.target.value
+                                if (val.startsWith('group:')) return
+                                setDebugVUserFilter(val === 'all' ? 'all' : Number(val))
+                              }}
                             >
                               <option value="all">All captured VUsers</option>
+                              {vuserFilterGroupLabel && (
+                                <option value={vuserFilterSelectValue}>{vuserFilterGroupLabel}</option>
+                              )}
+                              {typeof debugVUserFilter === 'number' && !capturedVUsers.includes(debugVUserFilter) && (
+                                <option value={String(debugVUserFilter)}>{formatConcurrencyVUserLabel(debugVUserFilter)}</option>
+                              )}
                               {capturedVUsers.map(vuserId => (
                                 <option key={vuserId} value={String(vuserId)}>{formatConcurrencyVUserLabel(vuserId)}</option>
                               ))}
@@ -1608,10 +1626,20 @@ export function ScriptReplayDebuggerView({
                                 <span>VUser</span>
                                 <select
                                   aria-label="Filter timeline by VUser"
-                                  value={debugVUserFilter === 'all' ? 'all' : String(debugVUserFilter)}
-                                  onChange={e => setDebugVUserFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                                  value={vuserFilterSelectValue}
+                                  onChange={e => {
+                                    const val = e.target.value
+                                    if (val.startsWith('group:')) return
+                                    setDebugVUserFilter(val === 'all' ? 'all' : Number(val))
+                                  }}
                                 >
                                   <option value="all">All captured VUsers</option>
+                                  {vuserFilterGroupLabel && (
+                                    <option value={vuserFilterSelectValue}>{vuserFilterGroupLabel}</option>
+                                  )}
+                                  {typeof debugVUserFilter === 'number' && !capturedVUsers.includes(debugVUserFilter) && (
+                                    <option value={String(debugVUserFilter)}>{formatConcurrencyVUserLabel(debugVUserFilter)}</option>
+                                  )}
                                   {capturedVUsers.map(vuserId => (
                                     <option key={vuserId} value={String(vuserId)}>{formatConcurrencyVUserLabel(vuserId)}</option>
                                   ))}

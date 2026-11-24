@@ -894,11 +894,16 @@ describe('useScriptApi import wrappers', () => {
     await expect(api.exportScriptDebugSession('debug-1', 'har')).rejects.toThrow('Runtime evidence unavailable.')
   })
 
-  it('downloads debug HAR from the replay alias as a blob', async () => {
+  it('downloads debug HAR and CSV from the replay alias as blobs', async () => {
     const blob = new Blob(['{"log":{"version":"1.2","entries":[]}}'], { type: 'application/json' })
     ;(apiFetch as Mock).mockResolvedValueOnce({ ok: true, blob: vi.fn().mockResolvedValue(blob) })
     await expect(api.exportScriptDebugSession('debug-1', 'har')).resolves.toBe(blob)
     expect(apiFetch).toHaveBeenCalledWith('/replay/sessions/debug-1/export?format=har')
+
+    const csvBlob = new Blob(['Section,Metric,Value\n'], { type: 'text/csv;charset=utf-8' })
+    ;(apiFetch as Mock).mockResolvedValueOnce({ ok: true, blob: vi.fn().mockResolvedValue(csvBlob) })
+    await expect(api.exportScriptDebugSession('debug-1', 'csv')).resolves.toBe(csvBlob)
+    expect(apiFetch).toHaveBeenCalledWith('/replay/sessions/debug-1/export?format=csv')
   })
 
   it('encodes a data pool id from a draft in every data pool path', async () => {

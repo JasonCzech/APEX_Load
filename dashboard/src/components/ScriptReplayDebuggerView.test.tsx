@@ -69,6 +69,7 @@ function Harness({
   onEditParameterDefinition = () => {},
   initialReplayOptions = DEFAULT_REPLAY_OPTIONS,
   runRecord = null,
+  debugVUserFilterOverride,
 }: {
   script?: ScriptDefinition
   onReplayOptions?: (options: ReplayOptionsState) => void
@@ -79,6 +80,7 @@ function Harness({
   onEditParameterDefinition?: (name: string) => void
   initialReplayOptions?: ReplayOptionsState
   runRecord?: DebugRunRecord | null
+  debugVUserFilterOverride?: number | 'all' | readonly number[]
   detailHost: HTMLDivElement
   report: BrowserReplayReport | null
   session: ScriptDebugSession | null
@@ -105,6 +107,9 @@ function Harness({
     replaying: false,
     scriptId: 'script-1',
   })
+  const resolvedController = debugVUserFilterOverride !== undefined
+    ? { ...controller, debugVUserFilter: debugVUserFilterOverride }
+    : controller
 
   return (
     <ScriptReplayDebuggerView
@@ -126,7 +131,7 @@ function Harness({
       breakpointSummary="0 breakpoints"
       browserReplaySession={session}
       clearDebugBreakpoints={async () => {}}
-      controller={controller}
+      controller={resolvedController}
       copiedReplaySnapshotSection={null}
       debugActionRows={rows}
       debugOutline={outline}
@@ -1125,5 +1130,38 @@ describe('ScriptReplayDebuggerView', () => {
     expect(summaryText).toContain('None')
     expect(summaryText).not.toContain('pacing.type')
     expect(summaryText).toContain('Skipped in single-VUser debug replay')
+  })
+
+  it('keeps an option entry when numeric debugVUserFilter has zero retained events', async () => {
+    const concSession: ScriptDebugSession = {
+      id: 'conc-zero-ret',
+      mode: 'concurrency',
+      group: 'Checkout-debug',
+      protocol: 'http',
+      status: 'completed',
+      log_level: 'info',
+      started_at: '2026-11-24T00:00:00Z',
+      completed_at: '2026-11-24T00:00:01Z',
+      current_event_index: 0,
+      break_on_failure: false,
+      events: [],
+      logs: [],
+      concurrency: {
+        config: { vusers: 10, stop: { mode: 'iterations', iterations_per_vuser: 1 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 2 } },
+      },
+    }
+    await act(async () => {
+      root.render(<Harness detailHost={portalHost} report={null} session={concSession} debugVUserFilterOverride={7} />)
+    })
+    const logSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Filter logs by VUser"]')!
+    expect(logSelect.value).toBe('7')
+    expect(logSelect.selectedOptions[0]?.textContent).toBe('VUser 7')
+
+    const timelineTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Debug logs and problems"] [role="tab"]'))
+      .find(tab => tab.textContent?.includes('Timeline'))!
+    await act(async () => { timelineTab.click() })
+    const timelineSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Filter timeline by VUser"]')!
+    expect(timelineSelect.value).toBe('7')
+    expect(timelineSelect.selectedOptions[0]?.textContent).toBe('VUser 7')
   })
 })

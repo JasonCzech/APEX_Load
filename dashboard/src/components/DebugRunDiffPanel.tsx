@@ -1,11 +1,15 @@
 import { useId, useMemo, useState } from 'react'
 import type { BrowserReplayReport } from '../types/replay'
 import type { DebugRunRecord } from './debuggerExperience'
+import { buildMultiVUserRunDiff } from './debugConcurrencySummaryModel'
+import { formatMsValue, formatNumber } from './runReport/runReportModel'
+import PercentileQualityMark from './PercentileQualityMark'
 import { Waterfall } from './waterfall/Waterfall'
 import { findNode } from './waterfall/analysis'
-import { buildDebugRunDiffTree, buildRunDiffOptions, formatDeltaMs, runTransactionRows, type RunDiffEntry } from './waterfall/debugRunDiff'
+import { buildDebugRunDiffTree, buildRunDiffOptions, formatDeltaMs, runTransactionRows, type RunDiffEntry, type RunDiffRecordMetadata } from './waterfall/debugRunDiff'
 import type { DebugWaterfallNode } from './waterfall/debugTree'
 import { TIMING_SOURCE_LABELS, WATERFALL_PHASES, formatWaterfallMs } from './waterfall/phases'
+import './DebugRunDiffPanel.css'
 
 function PhaseComparison({ entry }: { entry: RunDiffEntry }) {
   const base = entry.base
@@ -121,7 +125,7 @@ export function DebugRunDiffPanel({
 }: {
   runs: readonly DebugRunRecord[]
   current?: BrowserReplayReport | null
-  currentRecord?: Pick<DebugRunRecord, 'transactions' | 'draft'> | null
+  currentRecord?: RunDiffRecordMetadata | null
 }) {
   const baseId = useId()
   const options = useMemo(() => buildRunDiffOptions(runs, current, currentRecord), [runs, current, currentRecord])
@@ -156,10 +160,16 @@ export function DebugRunDiffPanel({
     return map
   }, [diffTree])
 
+  const multiVUserDeltas = useMemo(() => {
+    if (!baseRecord?.concurrencySummary || !compareRecord?.concurrencySummary) return []
+    return buildMultiVUserRunDiff(baseRecord.concurrencySummary, compareRecord.concurrencySummary)
+  }, [baseRecord?.concurrencySummary, compareRecord?.concurrencySummary])
+
   if (options.length < 2 || !baseline || !compare || !diffTree) {
     return <p className="wf-empty">Run the script again to compare timing between two runs. The editor keeps the last 5 runs.</p>
   }
 
+  const formatSignedCount = (delta: number) => (delta > 0 ? `+${formatNumber(delta)}` : formatNumber(delta))
   const selected = selectedId ? findNode(diffTree.roots, selectedId) : null
   return (
     <div className="debug-run-diff">
@@ -177,6 +187,39 @@ export function DebugRunDiffPanel({
           <button type="button" className="wf-text-btn" onClick={() => { setBaselineId(compare.id); setCompareId(baseline.id) }}>Swap</button>
         </div>
       </div>
+      {multiVUserDeltas.length > 0 && (
+        <div className="run-report-table-wrap" role="region" tabIndex={0} aria-label="Multi-VUser metric comparison">
+          <table className="run-report-table">
+            <caption className="sr-only">Per-row count, failure, and P95 latency deltas across two multi-VUser runs</caption>
+            <thead>
+              <tr>
+                <th scope="col">Kind</th>
+                <th scope="col">Phase</th>
+                <th scope="col">Name</th>
+                <th scope="col">Count (Δ)</th>
+                <th scope="col">Failures (Δ)</th>
+                <th scope="col">P95 ms (Δ)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {multiVUserDeltas.map(row => (
+                <tr key={row.key}>
+                  <td>{row.kind}</td>
+                  <td>{row.phase}</td>
+                  <td>{row.name}</td>
+                  <td>{formatNumber(row.baselineCount)} → {formatNumber(row.currentCount)} ({formatSignedCount(row.countDelta)})</td>
+                  <td>{formatNumber(row.baselineFailures)} → {formatNumber(row.currentFailures)} ({formatSignedCount(row.failuresDelta)})</td>
+                  <td>
+                    <PercentileQualityMark quality={row.baselineQuality} value={row.baselineP95Ms} />
+                    {formatMsValue(row.baselineP95Ms)} → <PercentileQualityMark quality={row.currentQuality} value={row.currentP95Ms} />
+                    {formatMsValue(row.currentP95Ms)} ({formatDeltaMs(row.p95DeltaMs)})
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <Waterfall<DebugWaterfallNode['payload']>
         key={`${baseline.id}|${compare.id}`}
         roots={diffTree.roots}

@@ -928,7 +928,7 @@ export function useScriptApi() {
   )
 
   const exportScriptDebugSession = useCallback(
-    async (sessionId: string, format: 'json' | 'log' | 'har' = 'json') => {
+    async (sessionId: string, format: 'json' | 'log' | 'har' | 'csv' = 'json') => {
       const res = await apiFetch(`/replay/sessions/${sessionId}/export?format=${encodeURIComponent(format)}`)
       if (!res.ok) {
         const failure = await res.json().catch(() => null) as { error?: unknown } | null

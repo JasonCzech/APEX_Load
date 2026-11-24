@@ -199,6 +199,41 @@ These keys work while the script editor is open, and `?` lists them with the res
 
 `break_on_failure` pauses immediately after a failed action, before the replay engine applies the script failure policy. This lets an operator inspect request, response, variables, condition evidence, and logs before choosing resume, step, or stop.
 
+## Multi-VUser Debug Runs
+
+From the Debug toolbar run menu, choose **Run with multiple VUsers…** to run supported protocol scripts (`http`, `soap`, `websocket`, and `grpc`) with multiple concurrent virtual users directly on the controller for shakeout and race-condition diagnosis before launching a full load test.
+
+### What It Checks And Safety Limits
+
+Before launching, the dialog runs server preflight (`POST /api/v1/scripts/{script_id}/debug/concurrency/preflight` or the draft equivalent) and enforces controller safety ceilings:
+
+- Protocols: `http`, `soap`, `websocket`, and `grpc` only; open-model (`workload_model: "open"`) scripts and shared live tables require a managed load test.
+- Bounds: up to 50 VUsers, 10 minutes (`600` seconds) duration, or 100 iterations per VUser by default, ramp-up strictly shorter than duration, and 1 active multi-VUser debug run per project (unless raised by environment configuration under [Session Retention](#session-retention)).
+- Unique data check: preflight warns or blocks when unique parameter pools lack enough rows for the configured VUser count and iterations.
+
+### Live Execution And What Is Unavailable
+
+While a multi-VUser debug run is active, the status strip reports phase, active VUsers, completed iterations, failure counts, request throughput, and elapsed time, with **Stop** (and **Stop immediately** while draining).
+
+Because multiple goroutines execute concurrently:
+
+- Single-VUser stepping (**Pause**, **Step**, **Run to selected action**), breakpoints (**Toggle breakpoint** / `F9` / `Cmd/Ctrl` + `B`), **Break on failure**, single-VUser seed variables, live variable watches during execution, and browser script debugging are unavailable.
+- Session pacing overrides apply only during multi-VUser runs (`Skipped in single-VUser debug replay` otherwise), unless opted into explicitly for multi-VUser trial runs on supported protocols.
+- Full request/response events and engine logs are captured from the configured **Sampled VUsers** subset (up to 10 VUsers) plus captured failure samples, while counts, rates, error groups, and duration percentiles aggregate across all VUsers.
+
+### Reading The Multi-VUser Summary
+
+Once a multi-VUser run finishes or stops, the **Debug summary** opens automatically with headline outcome reasons, VUser lifecycle stats, reconciliation and evidence retention notices, a **How to read this** disclosure, and seven tabs:
+
+- **Overview**: volume totals, VUser and iteration counts, ramp-up vs steady-state timing, and a **Fails only under concurrency** callout when an action failed here after passing in the latest single-VUser run of the same script content under **Recent runs**.
+- **Transactions** and **Requests**: sortable tables showing count, failures, interrupted count, error rate, min/avg/P50/P90/P95/P99/max latency, and request bytes. Values prefixed with `≈` come from merged duration sketches accurate within 0.5% of rank.
+- **VUsers**: per-VUser capture mode (`Sampled` or metrics only), status, iterations, requests, failures, average iteration duration, and first/init errors, with **View in timeline** and **Filter logs** actions for sampled VUsers.
+- **Errors**: grouped failures by class, phase, action, HTTP status, message, and affected VUsers, with **Inspect sample** to open retained request/response evidence and **Filter logs** to narrow **Engine logs** to affected VUsers.
+- **Timeline**: active VUsers, requests/s, failures/s, and P95 latency over time with CSV/SVG chart exports and a shortcut to the per-VUser waterfall.
+- **Debug vs load**: compares sampled traces against archived load runs alongside the caveat that controller-to-target network topology differs from generator runs.
+
+Export buttons support **Export JSON**, **Export CSV** (multi-VUser sections for Overview, Transactions, Requests, VUsers, Error Groups, and Timeline), **Download HAR** when retained HTTP evidence is eligible, and **Download log**, plus **Re-run** and **Edit & run** actions. Comparing two multi-VUser runs inside **Recent runs** shows per-row count, failure, and P95 latency deltas.
+
 ## Session Retention
 
 Debug/replay session managers keep sessions in memory and prune them with safe defaults:
@@ -227,7 +262,7 @@ Setting very high values effectively disables pruning for local diagnostics, but
 
 `log_level` accepts `trace`, `debug`, `info`, `warn`, or `error`. Lower-severity messages are filtered before they enter the session logs and raw output.
 
-Exports default to JSON and include the current session state. `?format=log`, `?format=txt`, or `?format=text` returns raw debugger output as text.
+Exports default to JSON and include the current session state. `?format=log`, `?format=txt`, or `?format=text` returns raw debugger output as text, and `?format=csv` returns a structured multi-section CSV summary for multi-VUser debug sessions.
 
 ## Operating Notes
 
