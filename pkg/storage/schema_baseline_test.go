@@ -280,6 +280,52 @@ func withoutWP45References(t *testing.T, dialect storeDialect, key, definition s
 	return definition
 }
 
+// wp46CascadedReferences are the run references data-model remediation WP4.6
+// changed from no action to ON DELETE CASCADE: pure children of a run whose
+// manual delete by run was removed from deleteTestGraphTx and
+// deleteProjectGraphTx.
+var wp46CascadedReferences = []struct{ table, column, parent string }{
+	{table: "grafana_dashboard_snapshots", column: "test_id", parent: "tests"},
+	{table: "test_history", column: "test_id", parent: "tests"},
+	{table: "test_interval_summaries", column: "test_id", parent: "tests"},
+	{table: "test_notes", column: "test_id", parent: "tests"},
+	{table: "test_telemetry_policy_segments", column: "test_id", parent: "tests"},
+}
+
+// withoutWP46DeleteActions respells each WP4.6 reference with the reference
+// commit's delete action (no action) in its table's "catalog:" object, its
+// SQLite "table:" object and its PostgreSQL "constraint:" object, after
+// checking it appears once as a cascade.
+func withoutWP46DeleteActions(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	prefix, subject, ok := strings.Cut(key, ":")
+	if !ok {
+		return definition
+	}
+	for _, reference := range wp46CascadedReferences {
+		var now, then string
+		switch {
+		case prefix == "catalog" && subject == reference.table:
+			now = `"Columns":["` + reference.column + `"],"ParentTable":"` + reference.parent + `","ParentColumns":["id"],"OnDelete":"CASCADE"`
+			then = strings.Replace(now, `"OnDelete":"CASCADE"`, `"OnDelete":"NO ACTION"`, 1)
+		case prefix == "table" && subject == reference.table && dialect != storeDialectPostgres:
+			then = "\nFOREIGN KEY(" + reference.column + ") REFERENCES " + reference.parent + "(id)\n"
+			now = strings.TrimSuffix(then, "\n") + " ON DELETE CASCADE\n"
+		case prefix == "constraint" && dialect == storeDialectPostgres &&
+			subject == reference.table+"."+postgresForeignKeyConstraintName(postgresForeignKeySpec{table: reference.table, column: reference.column}):
+			then = "REFERENCES " + reference.parent + "(id)"
+			now = then + " ON DELETE CASCADE"
+		default:
+			continue
+		}
+		if got := strings.Count(definition, now); got != 1 {
+			t.Errorf("%s: the WP4.6 cascade of %s.%s appears %d times, want once", key, reference.table, reference.column, got)
+		}
+		definition = strings.Replace(definition, now, then, 1)
+	}
+	return definition
+}
+
 // WP4.1: project_id is NOT NULL with a not-empty CHECK on
 // projectIDNotNullTables, and keeps NULL but refuses an empty string on
 // projectIDNullableNotEmptyTables (project_id_not_null_test.go). The
@@ -399,6 +445,7 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 	t.Helper()
 	definition = withoutIntendedProjectIDConstraint(t, dialect, key, definition)
 	definition = withoutWP45References(t, dialect, key, definition)
+	definition = withoutWP46DeleteActions(t, dialect, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
 	// was auto-assigned (scripts_only_run_scenario.go): a column the baseline
 	// adds on purpose.

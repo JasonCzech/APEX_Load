@@ -180,6 +180,10 @@ func (s *SQLiteStore) ListDomains() ([]*Domain, error) {
 	return domains, rows.Err()
 }
 
+// ErrDomainHasFleetPools refuses a domain delete while a fleet pool is
+// scoped to the domain.
+var ErrDomainHasFleetPools = errors.New("domain has fleet pools")
+
 func (s *SQLiteStore) DeleteDomain(id string) error {
 	id = normalizeDomainID(id)
 	if id == DefaultDomainID {
@@ -207,6 +211,17 @@ func (s *SQLiteStore) DeleteDomain(id string) error {
 	}
 	if count > 0 {
 		return errors.New("domain has projects")
+	}
+	// A fleet pool scoped to the domain would fail closed on its next scale
+	// once the domain is gone. The handler names the pools first; this check
+	// repeats it in the delete's transaction, which narrows (pool writers do
+	// not lock the domain row, so it does not close) the window for a pool
+	// scoped to the domain after the handler looked.
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM fleet_pools WHERE domain_id = ?`, id).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return ErrDomainHasFleetPools
 	}
 	var repositoryID string
 	if err := tx.QueryRow(`SELECT id FROM application_repositories WHERE domain_id = ?`, id).Scan(&repositoryID); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -246,6 +261,14 @@ func (s *SQLiteStore) DeleteDomain(id string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM domain_feature_policies WHERE domain_id = ?`, id); err != nil {
+		return err
+	}
+	// The deployment constraint goes in the same transaction as the domain,
+	// so a refused delete (projects or pools remain) keeps it.
+	if _, err := tx.Exec(`DELETE FROM domain_execution_target_allowlist WHERE domain_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM domain_deployment_targets WHERE domain_id = ?`, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM domains WHERE id = ?`, id); err != nil {
@@ -1590,6 +1613,11 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 	if err := queueProjectAnalysisCleanupTx(tx, id); err != nil {
 		return err
 	}
+	// The import_assets rows deleted below are the only record of their
+	// stored objects' keys (WP4.7).
+	if err := queueProjectImportAssetCleanupTx(tx, id); err != nil {
+		return err
+	}
 	if err := rejectActiveGitHubProjectSyncClaimsTx(tx, id); err != nil {
 		return err
 	}
@@ -1685,15 +1713,10 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM github_check_intents WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM powerbi_publishes WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM github_check_links WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?) OR script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id, id}},
-		{`DELETE FROM test_history WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM rca_critiques WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM rca_analyses WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM business_key_project_keys WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM rca_evidence_revisions WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
-		{`DELETE FROM test_notes WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM test_telemetry_policy_segments WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM test_interval_summaries WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
-		{`DELETE FROM grafana_dashboard_snapshots WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM run_archives WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`UPDATE run_evidence_receipts SET state = 'tombstoned' WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM archive_finalization_jobs WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
@@ -1701,6 +1724,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`UPDATE scenario_schedules SET last_run_test_id = NULL WHERE last_run_test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM scenario_schedule_occurrences WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?) OR schedule_id IN (SELECT id FROM scenario_schedules WHERE scenario_id IN (` + scenarioSubquery + `))`, []any{id, id, id}},
 		{`INSERT INTO deleted_test_identities (test_id, project_id, deleted_at) SELECT id, project_id, ? FROM tests WHERE project_id = ? ON CONFLICT(test_id) DO UPDATE SET project_id = excluded.project_id, deleted_at = excluded.deleted_at`, []any{time.Now().UTC(), id}},
+		// Pure children of the run (test_history, test_notes,
+		// test_interval_summaries, test_telemetry_policy_segments,
+		// grafana_dashboard_snapshots) go with it by their cascading keys.
 		{`DELETE FROM tests WHERE project_id = ?`, []any{id}},
 
 		// Recurring scenario governance and the scenario itself.

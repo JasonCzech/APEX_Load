@@ -796,6 +796,18 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		s.runner.endProjectDeletion(id)
 		runnerDeletionHeld = false
 	}
+	// Azure Key Vault and AWS Secrets Manager values are not deleted with the
+	// project (decision D3): record what was left in the provider, whatever
+	// the physical cleanup below reports.
+	if externalSecretCleanupRequired {
+		s.recordAuditEventWithProjectSnapshot(r, "project.external_secrets_retained", "retained", "project", id, id, domainID, map[string]any{
+			"external_secret_names":               externalSecretCleanupNames,
+			"external_secret_providers":           externalSecretCleanupProviders,
+			"external_secret_prefix":              externalSecretCleanupPrefix,
+			"external_application_secret_cleanup": applicationSecretCleanup,
+			"external_secret_discovery_complete":  externalSecretDiscoveryComplete,
+		})
+	}
 	s.clearProjectSourceSecretSessions(id)
 	cleanupErrors := make([]string, 0)
 	if err := s.clearProjectBrunoImportSessions(id); err != nil {

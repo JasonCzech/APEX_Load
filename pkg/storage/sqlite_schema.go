@@ -834,7 +834,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			test_id TEXT,
 			timestamp DATETIME,
 			metrics_json TEXT,
-			FOREIGN KEY(test_id) REFERENCES tests(id)
+			FOREIGN KEY(test_id) REFERENCES tests(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS test_notes (
 			id TEXT PRIMARY KEY,
@@ -844,7 +844,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			updated_at DATETIME NOT NULL,
 			created_by TEXT,
 			updated_by TEXT,
-			FOREIGN KEY(test_id) REFERENCES tests(id)
+			FOREIGN KEY(test_id) REFERENCES tests(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS test_telemetry_policy_segments (
 			test_id TEXT NOT NULL,
@@ -859,7 +859,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_at DATETIME NOT NULL,
 			PRIMARY KEY (test_id, sequence),
 			UNIQUE (test_id, request_id),
-			FOREIGN KEY(test_id) REFERENCES tests(id)
+			FOREIGN KEY(test_id) REFERENCES tests(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS test_interval_summaries (
 			test_id TEXT,
@@ -899,7 +899,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			transport_lag_ms REAL,
 			controller_fanout_lag_ms REAL,
 			sample_age_ms REAL,
-			FOREIGN KEY(test_id) REFERENCES tests(id)
+			FOREIGN KEY(test_id) REFERENCES tests(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS confluence_connections (
 			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -1986,7 +1986,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			project_id TEXT NOT NULL,
 			payload_json TEXT NOT NULL,
 			captured_at DATETIME NOT NULL,
-			FOREIGN KEY(test_id) REFERENCES tests(id),
+			FOREIGN KEY(test_id) REFERENCES tests(id) ON DELETE CASCADE,
 			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS rca_evidence_revisions (
