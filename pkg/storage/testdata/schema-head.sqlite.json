@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 100,
-  "fingerprint": "27acd784ebec03424a68acdbec72c8c1e7df12d7b7e768c367a024ee78bc0888",
+  "fingerprint": "b9ad0abbe60b2353ac1d7e22d410c37f9ca29d0d4093c6ddf4d077900d743c96",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3491,6 +3491,7 @@
         {"name":"joint_evidence_json","type":"TEXT"},
         {"name":"materialization_key","type":"TEXT"},
         {"name":"name","type":"TEXT","not_null":true},
+        {"name":"project_id","type":"TEXT","not_null":true},
         {"name":"ref_key","type":"TEXT"},
         {"name":"resource_baseline_enabled","type":"INTEGER","default":"0"},
         {"name":"runtime_settings_json","type":"TEXT"},
@@ -3504,7 +3505,11 @@
         {"name":"updated_at","type":"DATETIME","not_null":true},
         {"name":"workload_shape_id","type":"TEXT"}
       ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"NO ACTION"}
+      ],
       "indexes": [
+        {"name":"idx_scenarios_project_id_updated_at","columns":["project_id","updated_at"],"descending":[false,true],"origin":"index"},
         {"name":"idx_scenarios_ref_key","columns":["ref_key"],"unique":true,"predicate":"ref_key IS NOT NULL AND ref_key != ''","origin":"index"},
         {"name":"sqlite_autoindex_scenarios_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],

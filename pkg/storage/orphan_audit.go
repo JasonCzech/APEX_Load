@@ -478,6 +478,15 @@ func orphanDuplicateFactChecks() []orphanAuditCheck {
 			`scenario_schedule_occurrences JOIN scenario_schedules schedule_row ON schedule_row.id = scenario_schedule_occurrences.schedule_id
 				WHERE COALESCE(NULLIF(scenario_schedule_occurrences.project_id, ''), ?) <> COALESCE(NULLIF(schedule_row.project_id, ''), ?)`,
 			"scenario_schedule_occurrences.id", DefaultProjectID, DefaultProjectID),
+		// Every script of a scenario is in the scenario's project
+		// (scenarios.project_id, WP4.2); supported writes refuse a group
+		// row that breaks it, so one here was written by hand.
+		fact("scenario_scripts.script_id", "scenario_scripts", "script_id",
+			"scenario_scripts.script_id names a script of another project than its scenario's",
+			`scenario_scripts JOIN scenarios scenario_row ON scenario_row.id = scenario_scripts.scenario_id
+				JOIN scripts script_row ON script_row.id = scenario_scripts.script_id
+				WHERE COALESCE(NULLIF(script_row.project_id, ''), ?) <> scenario_row.project_id`,
+			"scenario_scripts.scenario_id", DefaultProjectID),
 		fact("execution_plan_schedule_occurrences.plan_id", "execution_plan_schedule_occurrences", "plan_id",
 			"execution_plan_schedule_occurrences.plan_id differs from its schedule's plan",
 			`execution_plan_schedule_occurrences JOIN execution_plan_schedules schedule_row ON schedule_row.id = execution_plan_schedule_occurrences.schedule_id

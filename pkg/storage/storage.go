@@ -882,6 +882,12 @@ type Scenario struct {
 	// JointEvidence is the scenario's joint evidence v4 projection (JSON
 	// blob), carried to every run created from the scenario.
 	JointEvidence any `json:"joint_evidence,omitempty"`
+	// ProjectID is the project that owns the scenario (scenarios.project_id,
+	// WP4.2). Every script of the scenario belongs to it, and a scenario
+	// with no scripts keeps it. A write that leaves it empty keeps the
+	// stored project, or for a new scenario takes its scripts' project (the
+	// default project when it has none). It never changes once stored.
+	ProjectID string `json:"project_id,omitempty"`
 	// TelemetryAcceptancePolicyID names the project telemetry acceptance
 	// policy every run created from the scenario inherits; empty uses the
 	// project's default.

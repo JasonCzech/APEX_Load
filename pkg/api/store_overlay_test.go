@@ -7893,6 +7893,20 @@ func (o *sqliteStoreOverlay) SchedulerContentVersion() (string, error) {
 	return o.base().SchedulerContentVersion()
 }
 
+func (o *sqliteStoreOverlay) SchemaDriftCheckedAt() time.Time {
+	if fake, ok := o.fake.(interface{ SchemaDriftCheckedAt() time.Time }); ok {
+		return fake.SchemaDriftCheckedAt()
+	}
+	return o.base().SchemaDriftCheckedAt()
+}
+
+func (o *sqliteStoreOverlay) SchemaDriftReport() []storage.SchemaDrift {
+	if fake, ok := o.fake.(interface{ SchemaDriftReport() []storage.SchemaDrift }); ok {
+		return fake.SchemaDriftReport()
+	}
+	return o.base().SchemaDriftReport()
+}
+
 func (o *sqliteStoreOverlay) SchemaStatus() (storage.SchemaStatus, error) {
 	if fake, ok := o.fake.(interface {
 		SchemaStatus() (storage.SchemaStatus, error)

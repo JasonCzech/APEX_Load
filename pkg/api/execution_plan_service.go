@@ -185,10 +185,10 @@ func (service *testRunnerExecutionPlanService) Validate(plan *storage.ExecutionP
 		// references and fail per-entry at materialization, but an existing
 		// scenario or data pool can never be attached across projects.
 		if service.store != nil {
-			_, scripts, err := getPublishedImportScenario(service.store, entry.ScenarioID)
+			scenario, scripts, err := getPublishedImportScenario(service.store, entry.ScenarioID)
 			switch {
 			case err == nil:
-				scenarioProject, status, message := resolveProjectIDFromScenarioScripts(scripts, service.store)
+				scenarioProject, status, message := storedScenarioProjectID(scenario, scripts, service.store)
 				if status != 0 {
 					return status, message
 				}

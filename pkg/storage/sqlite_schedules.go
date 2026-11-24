@@ -469,26 +469,14 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 	if affected != 1 {
 		return use.deletedOr(fmt.Errorf("scenario %q does not exist", schedule.ScenarioID))
 	}
-	var scenarioCount, distinctProjects int
-	var minProjectID, maxProjectID string
-	if err := executor.QueryRow(`SELECT COUNT(DISTINCT sc.id),
-		COUNT(DISTINCT COALESCE(NULLIF(s.project_id, ''), ?)),
-		COALESCE(MIN(COALESCE(NULLIF(s.project_id, ''), ?)), ?),
-		COALESCE(MAX(COALESCE(NULLIF(s.project_id, ''), ?)), ?)
-		FROM scenarios sc
-		LEFT JOIN scenario_scripts ss ON ss.scenario_id = sc.id
-		LEFT JOIN scripts s ON s.id = ss.script_id
-		WHERE sc.id = ?`, DefaultProjectID, DefaultProjectID, DefaultProjectID, DefaultProjectID, DefaultProjectID, schedule.ScenarioID).
-		Scan(&scenarioCount, &distinctProjects, &minProjectID, &maxProjectID); err != nil {
+	var scenarioProjectID string
+	if err := executor.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, schedule.ScenarioID).Scan(&scenarioProjectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("scenario %q does not exist", schedule.ScenarioID)
+		}
 		return err
 	}
-	if scenarioCount != 1 {
-		return fmt.Errorf("scenario %q does not exist", schedule.ScenarioID)
-	}
-	if distinctProjects != 1 || normalizeProjectID(minProjectID) != normalizeProjectID(maxProjectID) {
-		return fmt.Errorf("scenario %q scripts span multiple projects", schedule.ScenarioID)
-	}
-	schedule.ProjectID = normalizeProjectID(minProjectID)
+	schedule.ProjectID = normalizeProjectID(scenarioProjectID)
 	schedule.ReleaseID = strings.TrimSpace(schedule.ReleaseID)
 	if schedule.ReleaseID != "" {
 		lockedRelease, err := executor.Exec(`UPDATE releases SET updated_at = updated_at WHERE id = ?`, schedule.ReleaseID)

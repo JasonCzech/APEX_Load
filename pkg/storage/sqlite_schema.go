@@ -328,6 +328,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS scenarios (
 			id TEXT PRIMARY KEY,
+			project_id TEXT NOT NULL REFERENCES projects(id),
 			content_revision TEXT,
 			ref_key TEXT,
 			materialization_key TEXT,
@@ -2143,6 +2144,7 @@ var schemaIndexesBeforeIndexWave = []schemaIndex{
 	{query: `CREATE INDEX IF NOT EXISTS idx_releases_project_group_updated ON releases(project_id, group_id, updated_at DESC, id)`, name: "idx_releases_project_group_updated"},
 	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_scripts_ref_key ON scripts(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_scripts_ref_key"},
 	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_scenarios_ref_key ON scenarios(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_scenarios_ref_key"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_scenarios_project_id_updated_at ON scenarios(project_id, updated_at DESC)`, name: "idx_scenarios_project_id_updated_at"},
 	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_tests_ref_key ON tests(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_tests_ref_key"},
 	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_run_archives_ref_key ON run_archives(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_run_archives_ref_key"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_archive_cleanup_jobs_updated ON archive_cleanup_jobs(updated_at)`, name: "idx_archive_cleanup_jobs_updated"},

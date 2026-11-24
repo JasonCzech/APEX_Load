@@ -296,8 +296,9 @@ func TestScenarioTelemetryBudgetPolicySaveStatuses(t *testing.T) {
 	}
 }
 
-// A kept budget choice is judged again when the scenario's project, derived
-// from its scripts, differs from the one the runner has for it.
+// A scenario's project is stored (scenarios.project_id, WP4.2) and never
+// changes: a cached project that disagrees with the scenario's scripts
+// refuses the save instead of keeping the old project's budget choice.
 func TestScenarioTelemetryBudgetPolicyKeptChoiceIsJudgedAfterAProjectChange(t *testing.T) {
 	server, store := newAuditTestServer(t)
 	defer store.Close()
@@ -318,7 +319,7 @@ func TestScenarioTelemetryBudgetPolicyKeptChoiceIsJudgedAfterAProjectChange(t *t
 	server.runner.scenarios[scenario.ID].ProjectID = "another-project"
 	server.runner.mu.Unlock()
 	keep.Duration = "3m"
-	if _, _, err := server.runner.UpdateScenario(scenario.ID, keep); err == nil || !strings.Contains(err.Error(), "project-budgets") {
+	if _, _, err := server.runner.UpdateScenario(scenario.ID, keep); err == nil || !strings.Contains(err.Error(), `not the scenario's project "another-project"`) {
 		t.Fatalf("a kept choice after a project change: %v", err)
 	}
 }

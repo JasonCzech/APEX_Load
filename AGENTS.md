@@ -252,11 +252,16 @@ then put through `rewriteSQL`; PostgreSQL also gets the foreign keys in `postgre
    must be recreated.
 3. Regenerate the golden catalogs `pkg/storage/testdata/schema-head.sqlite.json` and
    `schema-head.postgres.json` with `-update-schema-head-catalog` (commands in
-   `pkg/storage/schema_golden_test.go`) and review the diff.
+   `pkg/storage/schema_golden_test.go`) and review the diff. When the change adds, removes or
+   renames an index, first regenerate `pkg/storage/baseline_postgres_index_names.txt` with
+   `go test -tags postgres_integration ./pkg/storage -run 'TestPostgresBaselineIndexNamesAreCurrent$'
+   -update-baseline-index-names` (with `APEXLOAD_TEST_POSTGRES_URL` set): a PostgreSQL build
+   refuses an index the list does not name.
 4. The baseline reference (`pkg/storage/testdata/baseline_reference_*.json`) records what
    `origin/main` built before WP3.1 and is never regenerated: list a deliberate difference from
    it in `pkg/storage/schema_baseline_test.go` (`baselineRemovedObjects`,
-   `withoutIntendedObjectChange`, `baselineIntendedRowChanges`) so
+   `withoutIntendedObjectChange`, `intendedAddedColumns` for a column added with its foreign
+   key and index, `baselineIntendedRowChanges`) so
    `TestBaselineMatchesMainFreshInstall` keeps passing.
 5. Recreate your development database: the edited baseline refuses one built from the earlier
    draft (`fingerprint_mismatch`). Point `APEXLOAD_DB` at a new file or use a new PostgreSQL

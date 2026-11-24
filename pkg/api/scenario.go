@@ -363,6 +363,55 @@ func scenarioRequestCarriesRedactionMasks(req CreateScenarioRequest) bool {
 	return false
 }
 
+// scenarioSaveProjectIDLocked is the project a scenario save stores in
+// scenarios.project_id (data-model remediation WP4.2): an existing
+// scenario's own, which never changes; else the request's project_id; else
+// its scripts' project; else the default project, so a scenario saved with
+// no scripts keeps the project it was created in. A script of another
+// project is refused here, and again by the store inside the write's
+// transaction (scenarioRequestedProjectIDTx). A script this replica has not
+// cached is not judged here; when no cached script names the project, ""
+// is returned and the store takes the scripts' project in the transaction.
+func (tr *TestRunner) scenarioSaveProjectIDLocked(existing *StoredScenario, requested string, scripts []storage.ScenarioScript) (string, error) {
+	requested = strings.TrimSpace(requested)
+	projectID := ""
+	switch {
+	case existing != nil && strings.TrimSpace(existing.ProjectID) != "":
+		projectID = normalizeProjectID(existing.ProjectID)
+		if requested != "" && normalizeProjectID(requested) != projectID {
+			return "", fmt.Errorf("scenario project_id cannot change from %q to %q", projectID, normalizeProjectID(requested))
+		}
+	case requested != "":
+		projectID = normalizeProjectID(requested)
+	default:
+		uncached := false
+		for _, script := range scripts {
+			stored := tr.scripts[script.ScriptID]
+			if stored == nil {
+				uncached = true
+				continue
+			}
+			candidate := normalizeProjectID(stored.ProjectID)
+			if projectID != "" && candidate != projectID {
+				return "", fmt.Errorf("scenario scripts span multiple projects")
+			}
+			projectID = candidate
+		}
+		if projectID == "" && uncached {
+			// No cached script says which project: the store resolves it
+			// from the scripts inside the write's transaction.
+			return "", nil
+		}
+		projectID = normalizeProjectID(projectID)
+	}
+	for _, script := range scripts {
+		if stored := tr.scripts[script.ScriptID]; stored != nil && normalizeProjectID(stored.ProjectID) != projectID {
+			return "", fmt.Errorf("scenario script %q belongs to project %q, not the scenario's project %q", script.ScriptID, normalizeProjectID(stored.ProjectID), projectID)
+		}
+	}
+	return projectID, nil
+}
+
 func (tr *TestRunner) storeScenarioLockedWithWriter(id string, req CreateScenarioRequest, writer func(*storage.Scenario, []storage.ScenarioScript, []storage.ScenarioDataPoolBinding) error) (*StoredScenario, error) {
 	return tr.storeScenarioLockedWithSources(id, req, nil, writer)
 }
@@ -548,7 +597,10 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	for _, group := range groups {
 		quotaScripts = append(quotaScripts, storage.ScenarioScript{ScriptID: tr.resolveRefKeyLocked(group.ScriptID)})
 	}
-	quotaProjectID, _ := tr.scenarioProjectIDFromScriptsLocked(quotaScripts)
+	quotaProjectID, err := tr.scenarioSaveProjectIDLocked(existing, req.ProjectID, quotaScripts)
+	if err != nil {
+		return nil, err
+	}
 	quotaPoolID := generatorAssignmentPoolID(req.Assignment)
 	projectStore := tr.projectStore
 	tr.mu.Unlock()
@@ -675,7 +727,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			ScenarioID:                   id,
 			Order:                        i,
 			Name:                         group.Name,
-			ScriptID:                     group.ScriptID,
+			ScriptID:                     tr.resolveRefKeyLocked(group.ScriptID),
 			Role:                         testGroups[i].Role,
 			VUsers:                       group.VUsers,
 			RampUp:                       group.RampUp,
@@ -690,10 +742,11 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			ParameterOverrides:           dsl.CloneParameterPatches(group.ParameterOverrides),
 		})
 	}
-	projectID, singleProject := tr.scenarioProjectIDFromScriptsLocked(scripts)
-	if !singleProject {
-		return nil, fmt.Errorf("scenario scripts span multiple projects")
+	projectID, err := tr.scenarioSaveProjectIDLocked(existing, req.ProjectID, scripts)
+	if err != nil {
+		return nil, err
 	}
+	scenario.ProjectID = projectID
 	if err := tr.projectDeletionErrorLocked(projectID); err != nil {
 		return nil, err
 	}

@@ -123,15 +123,16 @@ func (encoded storedScriptJSON) size() int {
 // scenarioRowColumnNames are the columns a full scenario write stores, in
 // the order of scenarioRowValues.
 var scenarioRowColumnNames = []string{
-	"id", "ref_key", "name", "workload_shape_id", "duration", "start_delay", "scenario_mode", "termination_mode",
+	"id", "project_id", "ref_key", "name", "workload_shape_id", "duration", "start_delay", "scenario_mode", "termination_mode",
 	"shakeout_enabled", "resource_baseline_enabled", "assignment_json", "goal_config_json", "runtime_settings_json",
 	"traffic_profile_json", "joint_evidence_json", "telemetry_acceptance_policy_id", "telemetry_budget_policy_id",
 	"created_at", "updated_at",
 }
 
 // scenarioUpdateColumnNames are the columns an update of an existing
-// scenario replaces: all of scenarioRowColumnNames but id and created_at, in
-// the order of scenarioUpdateValues.
+// scenario replaces: all of scenarioRowColumnNames but id, project_id (a
+// scenario never changes project) and created_at, in the order of
+// scenarioUpdateValues.
 var scenarioUpdateColumnNames = []string{
 	"ref_key", "name", "workload_shape_id", "duration", "start_delay", "scenario_mode", "termination_mode",
 	"shakeout_enabled", "resource_baseline_enabled", "assignment_json", "goal_config_json", "runtime_settings_json",
@@ -155,7 +156,7 @@ var (
 // documents are already encoded.
 func scenarioRowValues(scenario *Scenario, assignment, goals, runtime, traffic, joint []byte) []any {
 	return []any{
-		scenario.ID, scenario.RefKey, scenario.Name, scenario.WorkloadShapeID, scenario.Duration, scenario.StartDelay,
+		scenario.ID, normalizeProjectID(strings.TrimSpace(scenario.ProjectID)), scenario.RefKey, scenario.Name, scenario.WorkloadShapeID, scenario.Duration, scenario.StartDelay,
 		scenario.ScenarioMode, scenario.TerminationMode, scenario.ScriptShakeout, scenario.ResourceBaseline,
 		string(assignment), string(goals), string(runtime), string(traffic), string(joint),
 		scenarioTelemetryPolicyValue(scenario), scenarioTelemetryBudgetPolicyValue(scenario),

@@ -41,7 +41,7 @@ func TestScenarioDraftLifecycle(t *testing.T) {
 
 	// An update needs the revision it was read at. A draft that names a
 	// scenario needs it to exist.
-	if err := store.SaveScenario(&Scenario{ID: "scenario-9", Name: "Nine", Duration: "1m", CreatedAt: now}, nil); err != nil {
+	if err := store.SaveScenario(&Scenario{ID: "scenario-9", ProjectID: "drafts-a", Name: "Nine", Duration: "1m", CreatedAt: now}, nil); err != nil {
 		t.Fatalf("SaveScenario: %v", err)
 	}
 	update := &ScenarioDraft{ID: "draft-1", ProjectID: "drafts-a", ScenarioID: "scenario-9", Name: "Checkout peak hour", Document: `{"version":3,"step":"run"}`, UpdatedBy: "Grace"}

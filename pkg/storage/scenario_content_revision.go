@@ -79,12 +79,12 @@ func validateScenarioAuthoringPrecondition(expected ScenarioAuthoringPreconditio
 	return nil
 }
 func scenarioSelectColumns(dialect storeDialect) string {
-	return `id, COALESCE(ref_key, ''), name, COALESCE(workload_shape_id, ''), duration, COALESCE(start_delay, ''), COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(assignment_json, ''), COALESCE(goal_config_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, ''), created_at, updated_at, (SELECT archived_at FROM object_archive_states a WHERE a.resource_type='scenario' AND a.resource_id=scenarios.id AND ` + archiveIncarnationMatch(dialect, "a.incarnation", "scenarios.created_at") + `)`
+	return `id, project_id, COALESCE(ref_key, ''), name, COALESCE(workload_shape_id, ''), duration, COALESCE(start_delay, ''), COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(assignment_json, ''), COALESCE(goal_config_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, ''), created_at, updated_at, (SELECT archived_at FROM object_archive_states a WHERE a.resource_type='scenario' AND a.resource_id=scenarios.id AND ` + archiveIncarnationMatch(dialect, "a.incarnation", "scenarios.created_at") + `)`
 }
 func scanScenarioRow(row scriptRowScanner) (*Scenario, error) {
 	var scenario Scenario
 	var assignment, goals, runtime, traffic, joint string
-	if err := row.Scan(&scenario.ID, &scenario.RefKey, &scenario.Name, &scenario.WorkloadShapeID, &scenario.Duration, &scenario.StartDelay, &scenario.ScenarioMode, &scenario.TerminationMode, &scenario.ScriptShakeout, &scenario.ResourceBaseline, &assignment, &goals, &runtime, &traffic, &joint, &scenario.TelemetryAcceptancePolicyID, &scenario.TelemetryBudgetPolicyID, &scenario.CreatedAt, &scenario.UpdatedAt, &scenario.ArchivedAt); err != nil {
+	if err := row.Scan(&scenario.ID, &scenario.ProjectID, &scenario.RefKey, &scenario.Name, &scenario.WorkloadShapeID, &scenario.Duration, &scenario.StartDelay, &scenario.ScenarioMode, &scenario.TerminationMode, &scenario.ScriptShakeout, &scenario.ResourceBaseline, &assignment, &goals, &runtime, &traffic, &joint, &scenario.TelemetryAcceptancePolicyID, &scenario.TelemetryBudgetPolicyID, &scenario.CreatedAt, &scenario.UpdatedAt, &scenario.ArchivedAt); err != nil {
 		return nil, err
 	}
 	if err := decodeScenarioJSON(&scenario, assignment, goals, runtime, traffic, joint); err != nil {
@@ -93,22 +93,27 @@ func scanScenarioRow(row scriptRowScanner) (*Scenario, error) {
 	return &scenario, nil
 }
 
-// Missing script owners cannot silently turn a corrupt scenario into a default
-// project scenario. The existing derivation is reused after completeness checks.
+// scenarioAuthoringProjectIDTx is the stored scenario's project
+// (scenarios.project_id). A scenario whose group rows name a missing script
+// is unavailable rather than read as complete.
 func scenarioAuthoringProjectIDTx(tx *storeTx, id string) (string, error) {
-	var total, matched int
-	if err := tx.QueryRow(`SELECT COUNT(*), COUNT(s.id) FROM scenario_scripts ss LEFT JOIN scripts s ON s.id=ss.script_id WHERE ss.scenario_id=?`, id).Scan(&total, &matched); err != nil {
-		return "", err
-	}
-	if total != matched {
-		return "", ErrScenarioAuthoringUnavailable
-	}
 	project, exists, err := storedScenarioProjectIDTx(tx, id)
 	if err != nil {
 		return "", fmt.Errorf("%w: invalid durable scenario owner", ErrScenarioAuthoringUnavailable)
 	}
 	if !exists {
 		return "", ErrScenarioAuthoringNotFound
+	}
+	// A group row naming a missing script, or a script of another project
+	// (a raw repair: supported writes refuse both), is not read as a
+	// complete scenario of this project.
+	var total, matched, foreign int
+	if err := tx.QueryRow(`SELECT COUNT(*), COUNT(s.id), COUNT(CASE WHEN s.id IS NOT NULL AND COALESCE(NULLIF(s.project_id, ''), ?) <> ? THEN 1 END)
+		FROM scenario_scripts ss LEFT JOIN scripts s ON s.id=ss.script_id WHERE ss.scenario_id=?`, DefaultProjectID, project, id).Scan(&total, &matched, &foreign); err != nil {
+		return "", err
+	}
+	if total != matched || foreign != 0 {
+		return "", ErrScenarioAuthoringUnavailable
 	}
 	return project, nil
 }
@@ -324,25 +329,68 @@ func (s *SQLiteStore) GetScenarioAuthoringSnapshotByRefKey(refKey string) (*Scen
 
 // Lock project before scenario and then referenced scripts, matching placement,
 // monitor and hierarchy mutation order. A read does not acquire source locks.
-func scenarioRequestedProjectIDTx(tx *storeTx, scripts []ScenarioScript) (string, error) {
-	var project string
+//
+// scenarioRequestedProjectIDTx resolves the project a scenario write stores
+// and sets scenario.ProjectID to it: the one the write names; else, when
+// stored is set and the scenario exists, its stored project; else its
+// scripts' project; else the default project. Every script must belong to
+// it (ErrScenarioScriptProjectMismatch), and with stored set an existing
+// scenario's project never changes. It runs before the project lock, so the
+// writer validates again inside the lock (validateScenarioProjectRewriteTx,
+// projectIDForScenarioScriptsTx).
+func scenarioRequestedProjectIDTx(tx *storeTx, scenario *Scenario, scripts []ScenarioScript, stored bool) (string, error) {
+	type owned struct{ scriptID, projectID string }
+	owners := make([]owned, 0, len(scripts))
 	ordered := append([]ScenarioScript(nil), scripts...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ScriptID < ordered[j].ScriptID })
+	scriptsProject := ""
 	for _, group := range ordered {
-		if strings.TrimSpace(group.ScriptID) == "" {
+		scriptID := strings.TrimSpace(group.ScriptID)
+		if scriptID == "" {
 			return "", errors.New("scenario script id is required")
 		}
 		var owner string
-		if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM scripts WHERE id=?`, group.ScriptID).Scan(&owner); err != nil {
+		if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM scripts WHERE id=?`, scriptID).Scan(&owner); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return "", fmt.Errorf("scenario script %q does not exist", scriptID)
+			}
 			return "", err
 		}
 		owner = normalizeProjectID(owner)
-		if project != "" && owner != project {
+		if scriptsProject != "" && owner != scriptsProject && strings.TrimSpace(scenario.ProjectID) == "" {
 			return "", errors.New("scenario scripts span multiple projects")
 		}
-		project = owner
+		if scriptsProject == "" {
+			scriptsProject = owner
+		}
+		owners = append(owners, owned{scriptID, owner})
 	}
-	return normalizeProjectID(project), nil
+	project := strings.TrimSpace(scenario.ProjectID)
+	current, exists := "", false
+	if stored {
+		var err error
+		if current, exists, err = storedScenarioProjectIDTx(tx, scenario.ID); err != nil {
+			return "", err
+		}
+	}
+	switch {
+	case project != "":
+		project = normalizeProjectID(project)
+	case exists:
+		project = current
+	default:
+		project = normalizeProjectID(scriptsProject)
+	}
+	if exists && current != project {
+		return "", fmt.Errorf("scenario project ownership cannot change from %q to %q", current, project)
+	}
+	for _, script := range owners {
+		if script.projectID != project {
+			return "", scenarioScriptProjectMismatch(script.scriptID, script.projectID, project)
+		}
+	}
+	scenario.ProjectID = project
+	return project, nil
 }
 
 // SQLite write transactions must reserve the database writer before any read.
@@ -359,42 +407,35 @@ func lockScenarioSQLiteWriterTx(tx *storeTx, id string) error {
 
 // Create-only collisions retain the legacy false/no-error replay result; they
 // never authorize a rewrite of an existing object's tenant or content.
-func lockScenarioCreateProjectTx(tx *storeTx, id string, scripts []ScenarioScript) (string, error) {
-	if err := validateScenarioScriptJSON(id, scripts); err != nil {
+func lockScenarioCreateProjectTx(tx *storeTx, scenario *Scenario, scripts []ScenarioScript) (string, error) {
+	if err := validateScenarioScriptJSON(scenario.ID, scripts); err != nil {
 		return "", err
 	}
-	if err := lockScenarioSQLiteWriterTx(tx, id); err != nil {
+	if err := lockScenarioSQLiteWriterTx(tx, scenario.ID); err != nil {
 		return "", err
 	}
-	requested, err := scenarioRequestedProjectIDTx(tx, scripts)
+	requested, err := scenarioRequestedProjectIDTx(tx, scenario, scripts, false)
 	if err != nil {
 		return "", err
 	}
 	return lockProjectForOwnedMutation(tx, requested)
 }
-func lockScenarioMutationProjectTx(tx *storeTx, id string, scripts []ScenarioScript) (string, error) {
-	if err := validateScenarioScriptJSON(id, scripts); err != nil {
+func lockScenarioMutationProjectTx(tx *storeTx, scenario *Scenario, scripts []ScenarioScript) (string, error) {
+	if err := validateScenarioScriptJSON(scenario.ID, scripts); err != nil {
 		return "", err
 	}
-	if err := lockScenarioSQLiteWriterTx(tx, id); err != nil {
+	if err := lockScenarioSQLiteWriterTx(tx, scenario.ID); err != nil {
 		return "", err
 	}
-	requested, err := scenarioRequestedProjectIDTx(tx, scripts)
+	requested, err := scenarioRequestedProjectIDTx(tx, scenario, scripts, true)
 	if err != nil {
 		return "", err
-	}
-	current, exists, err := storedScenarioProjectIDTx(tx, id)
-	if err != nil {
-		return "", err
-	}
-	if exists && current != requested {
-		return "", errors.New("scenario project ownership cannot change")
 	}
 	if _, err := lockProjectForOwnedMutation(tx, requested); err != nil {
 		return "", err
 	}
 	// Revalidate after the hierarchy lock; another writer may have won earlier.
-	current, exists, err = storedScenarioProjectIDTx(tx, id)
+	current, exists, err := storedScenarioProjectIDTx(tx, scenario.ID)
 	if err != nil {
 		return "", err
 	}
@@ -487,6 +528,10 @@ func (s *SQLiteStore) createScenarioAuthoringIfAbsent(input *Scenario, groups []
 		if err != nil {
 			return nil, err
 		}
+		if requested := strings.TrimSpace(scenario.ProjectID); requested != "" && normalizeProjectID(requested) != project {
+			return nil, fmt.Errorf("scenario project %q is not the admitted project %q", normalizeProjectID(requested), project)
+		}
+		scenario.ProjectID = project
 		if err := lockPrivateScenarioCreateTx(tx, scenario.ID); err != nil {
 			return nil, err
 		}
@@ -494,7 +539,7 @@ func (s *SQLiteStore) createScenarioAuthoringIfAbsent(input *Scenario, groups []
 			return nil, err
 		}
 	} else {
-		project, err = lockScenarioCreateProjectTx(tx, scenario.ID, groups)
+		project, err = lockScenarioCreateProjectTx(tx, scenario, groups)
 		if err != nil {
 			return nil, err
 		}
@@ -578,6 +623,10 @@ func (s *SQLiteStore) updateScenarioAuthoringIfCurrent(input *Scenario, groups [
 	if !exists || owner != normalizeProjectID(expected.ProjectID) {
 		return nil, ErrScenarioAuthoringNotFound
 	}
+	if requested := strings.TrimSpace(scenario.ProjectID); requested != "" && normalizeProjectID(requested) != owner {
+		return nil, fmt.Errorf("scenario project ownership cannot change from %q to %q", owner, normalizeProjectID(requested))
+	}
+	scenario.ProjectID = owner
 	if _, err := lockProjectForOwnedMutation(tx, owner); err != nil {
 		return nil, err
 	}
@@ -621,7 +670,7 @@ func (s *SQLiteStore) updateScenarioAuthoringIfCurrent(input *Scenario, groups [
 	if err := validateScenarioScriptJSON(scenario.ID, groups); err != nil {
 		return nil, err
 	}
-	if err := validateScenarioProjectRewriteTx(tx, scenario.ID, groups); err != nil {
+	if err := validateScenarioProjectRewriteTx(tx, scenario, groups); err != nil {
 		return nil, err
 	}
 	if admission != nil {
