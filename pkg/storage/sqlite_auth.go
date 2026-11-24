@@ -117,18 +117,14 @@ func normalizeServiceAccountAuthorization(account *ServiceAccount) error {
 	if err != nil {
 		return err
 	}
-	for label, scopedRoles := range map[string]map[string][]string{
-		"project":                account.ProjectRoles,
-		"domain":                 account.DomainRoles,
-		"application repository": account.RepositoryRoles,
-	} {
-		for scopeID, roles := range scopedRoles {
-			normalized, err := normalizeAuthorizationRoles(roles)
-			if err != nil {
-				return fmt.Errorf("%s %q roles: %w", label, strings.TrimSpace(scopeID), err)
-			}
-			scopedRoles[scopeID] = normalized
-		}
+	if account.ProjectRoles, err = normalizeServiceAccountScopedRoles("project", account.ProjectRoles, normalizeProjectID); err != nil {
+		return err
+	}
+	if account.DomainRoles, err = normalizeServiceAccountScopedRoles("domain", account.DomainRoles, normalizeDomainID); err != nil {
+		return err
+	}
+	if account.RepositoryRoles, err = normalizeServiceAccountScopedRoles("application repository", account.RepositoryRoles, strings.TrimSpace); err != nil {
+		return err
 	}
 	return nil
 }
@@ -218,10 +214,10 @@ func sortedGrantedScopeIDs(roles map[string][]string, normalize func(string) str
 	return ids
 }
 
-// lockServiceAccountRoleScopes validates every embedded scoped grant and pairs
+// lockServiceAccountRoleScopes validates every scoped grant row and pairs
 // the write with project/domain deletion. Lock order is deterministic across
 // controllers so overlapping account edits cannot deadlock each other merely
-// because JSON map iteration order differs.
+// because Go map iteration order differs.
 func lockServiceAccountRoleScopes(tx *storeTx, accounts ...*ServiceAccount) error {
 	domainRoles := map[string][]string{}
 	repositoryRoles := map[string][]string{}
@@ -339,28 +335,8 @@ func (s *SQLiteStore) SaveServiceAccount(account *ServiceAccount) error {
 }
 
 func (s *SQLiteStore) insertServiceAccount(tx authMutationTx, account *ServiceAccount) error {
-	globalRolesJSON, err := json.Marshal(account.GlobalRoles)
-	if err != nil {
-		return err
-	}
-	projectRolesJSON, err := json.Marshal(account.ProjectRoles)
-	if err != nil {
-		return err
-	}
-	domainRolesJSON, err := json.Marshal(account.DomainRoles)
-	if err != nil {
-		return err
-	}
-	repositoryRolesJSON, err := json.Marshal(account.RepositoryRoles)
-	if err != nil {
-		return err
-	}
-	scopesJSON, err := json.Marshal(account.Scopes)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(`INSERT INTO service_accounts (id, name, description, owner_id, contact_email, key_hash, active, global_roles_json, project_roles_json, domain_roles_json, repository_roles_json, scopes_json, created_at, updated_at, last_used_at, expires_at, key_rotated_at, rotation_interval_days)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := tx.Exec(`INSERT INTO service_accounts (id, name, description, owner_id, contact_email, key_hash, active, created_at, updated_at, last_used_at, expires_at, key_rotated_at, rotation_interval_days)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		account.ID,
 		account.Name,
 		account.Description,
@@ -368,11 +344,6 @@ func (s *SQLiteStore) insertServiceAccount(tx authMutationTx, account *ServiceAc
 		account.ContactEmail,
 		account.KeyHash,
 		s.boolValue(account.Active),
-		string(globalRolesJSON),
-		string(projectRolesJSON),
-		string(domainRolesJSON),
-		string(repositoryRolesJSON),
-		string(scopesJSON),
 		account.CreatedAt,
 		account.UpdatedAt,
 		account.LastUsedAt,
@@ -380,7 +351,10 @@ func (s *SQLiteStore) insertServiceAccount(tx authMutationTx, account *ServiceAc
 		account.KeyRotatedAt,
 		account.RotationIntervalDays,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	return writeServiceAccountGrants(tx, account, false)
 }
 
 // UpdateServiceAccountMetadata performs an optimistic metadata-only update.
@@ -394,78 +368,33 @@ func (s *SQLiteStore) UpdateServiceAccountMetadata(account *ServiceAccount, expe
 	if err := normalizeServiceAccountAuthorization(account); err != nil {
 		return false, err
 	}
-	globalRolesJSON, err := json.Marshal(account.GlobalRoles)
-	if err != nil {
-		return false, err
-	}
-	projectRolesJSON, err := json.Marshal(account.ProjectRoles)
-	if err != nil {
-		return false, err
-	}
-	domainRolesJSON, err := json.Marshal(account.DomainRoles)
-	if err != nil {
-		return false, err
-	}
-	repositoryRolesJSON, err := json.Marshal(account.RepositoryRoles)
-	if err != nil {
-		return false, err
-	}
-	scopesJSON, err := json.Marshal(account.Scopes)
-	if err != nil {
-		return false, err
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	var currentProjectRolesJSON, currentDomainRolesJSON, currentRepositoryRolesJSON string
-	if err := tx.QueryRow(`SELECT COALESCE(project_roles_json, ''), COALESCE(domain_roles_json, ''), COALESCE(repository_roles_json, '')
-		FROM service_accounts WHERE id = ?`, account.ID).Scan(&currentProjectRolesJSON, &currentDomainRolesJSON, &currentRepositoryRolesJSON); err != nil {
+	current, err := getOneServiceAccount(context.Background(), tx, `sa.id = ?`, account.ID)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return false, err
 	}
-	currentScopes := &ServiceAccount{}
-	for _, encoded := range []struct {
-		label string
-		raw   string
-		into  *map[string][]string
-	}{
-		{label: "project", raw: currentProjectRolesJSON, into: &currentScopes.ProjectRoles},
-		{label: "domain", raw: currentDomainRolesJSON, into: &currentScopes.DomainRoles},
-		{label: "application repository", raw: currentRepositoryRolesJSON, into: &currentScopes.RepositoryRoles},
-	} {
-		if strings.TrimSpace(encoded.raw) == "" || strings.TrimSpace(encoded.raw) == "null" {
-			continue
-		}
-		if err := json.Unmarshal([]byte(encoded.raw), encoded.into); err != nil {
-			return false, fmt.Errorf("decode current service account %s roles: %w", encoded.label, err)
-		}
-	}
 	// Lock both the persisted and requested scopes. A role-removal edit must
 	// serialize with deletion of the old owner just as a role-addition edit does;
 	// otherwise deletion cleanup could overwrite unrelated concurrent changes.
-	if err := lockServiceAccountRoleScopeTransition(tx, currentScopes, account); err != nil {
+	if err := lockServiceAccountRoleScopeTransition(tx, current, account); err != nil {
 		return false, err
 	}
 	result, err := tx.Exec(`UPDATE service_accounts SET
 		name = ?, description = ?, owner_id = ?, contact_email = ?, active = ?,
-		global_roles_json = ?, project_roles_json = ?, domain_roles_json = ?,
-		repository_roles_json = ?, scopes_json = ?, updated_at = ?, expires_at = ?,
-		rotation_interval_days = ?
+		updated_at = ?, expires_at = ?, rotation_interval_days = ?
 		WHERE id = ? AND updated_at = ?`,
 		account.Name,
 		account.Description,
 		account.OwnerID,
 		account.ContactEmail,
 		s.boolValue(account.Active),
-		string(globalRolesJSON),
-		string(projectRolesJSON),
-		string(domainRolesJSON),
-		string(repositoryRolesJSON),
-		string(scopesJSON),
 		account.UpdatedAt,
 		account.ExpiresAt,
 		account.RotationIntervalDays,
@@ -479,160 +408,22 @@ func (s *SQLiteStore) UpdateServiceAccountMetadata(account *ServiceAccount, expe
 	if err != nil || rows != 1 {
 		return false, err
 	}
+	if err := writeServiceAccountGrants(tx, account, true); err != nil {
+		return false, err
+	}
 	return true, tx.Commit()
 }
 
 func (s *SQLiteStore) GetServiceAccount(id string) (*ServiceAccount, error) {
-	return s.getServiceAccountByQuery(serviceAccountSelectColumns()+` FROM service_accounts WHERE id = ?`, id)
+	return getOneServiceAccount(context.Background(), s.db, `sa.id = ?`, id)
 }
 
 func (s *SQLiteStore) GetServiceAccountByKeyHash(keyHash string) (*ServiceAccount, error) {
-	return s.getServiceAccountByQuery(serviceAccountSelectColumns()+` FROM service_accounts WHERE key_hash = ?`, keyHash)
-}
-
-func serviceAccountSelectColumns() string {
-	return `SELECT id, name, description, COALESCE(owner_id, ''), COALESCE(contact_email, ''), key_hash, active, global_roles_json, project_roles_json, COALESCE(domain_roles_json, ''), COALESCE(repository_roles_json, ''), COALESCE(scopes_json, ''), created_at, updated_at, last_used_at, expires_at, key_rotated_at, rotation_interval_days`
-}
-
-func (s *SQLiteStore) getServiceAccountByQuery(query string, args ...any) (*ServiceAccount, error) {
-	var account ServiceAccount
-	var active any
-	var globalRolesJSON string
-	var projectRolesJSON string
-	var domainRolesJSON string
-	var repositoryRolesJSON string
-	var scopesJSON string
-	var lastUsedAt sql.NullTime
-	var expiresAt sql.NullTime
-	var keyRotatedAt sql.NullTime
-	var rotationIntervalDays sql.NullInt64
-	err := s.db.QueryRow(query, args...).Scan(
-		&account.ID,
-		&account.Name,
-		&account.Description,
-		&account.OwnerID,
-		&account.ContactEmail,
-		&account.KeyHash,
-		&active,
-		&globalRolesJSON,
-		&projectRolesJSON,
-		&domainRolesJSON,
-		&repositoryRolesJSON,
-		&scopesJSON,
-		&account.CreatedAt,
-		&account.UpdatedAt,
-		&lastUsedAt,
-		&expiresAt,
-		&keyRotatedAt,
-		&rotationIntervalDays,
-	)
-	if err != nil {
-		return nil, err
-	}
-	account.Active = sqlBool(active)
-	if lastUsedAt.Valid {
-		account.LastUsedAt = &lastUsedAt.Time
-	}
-	if expiresAt.Valid {
-		account.ExpiresAt = &expiresAt.Time
-	}
-	if keyRotatedAt.Valid {
-		account.KeyRotatedAt = &keyRotatedAt.Time
-	}
-	if rotationIntervalDays.Valid {
-		account.RotationIntervalDays = int(rotationIntervalDays.Int64)
-	}
-	if err := json.Unmarshal([]byte(globalRolesJSON), &account.GlobalRoles); err != nil && strings.TrimSpace(globalRolesJSON) != "" {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(projectRolesJSON), &account.ProjectRoles); err != nil && strings.TrimSpace(projectRolesJSON) != "" {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(domainRolesJSON), &account.DomainRoles); err != nil && strings.TrimSpace(domainRolesJSON) != "" {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(repositoryRolesJSON), &account.RepositoryRoles); err != nil && strings.TrimSpace(repositoryRolesJSON) != "" {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(scopesJSON), &account.Scopes); err != nil && strings.TrimSpace(scopesJSON) != "" {
-		return nil, err
-	}
-	if account.ProjectRoles == nil {
-		account.ProjectRoles = map[string][]string{}
-	}
-	if account.DomainRoles == nil {
-		account.DomainRoles = map[string][]string{}
-	}
-	if account.RepositoryRoles == nil {
-		account.RepositoryRoles = map[string][]string{}
-	}
-	populateServiceAccountDerivedFields(&account)
-	return &account, nil
+	return getOneServiceAccount(context.Background(), s.db, `sa.key_hash = ?`, keyHash)
 }
 
 func (s *SQLiteStore) ListServiceAccounts() ([]*ServiceAccount, error) {
-	rows, err := s.db.Query(serviceAccountSelectColumns() + ` FROM service_accounts ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	accounts := []*ServiceAccount{}
-	for rows.Next() {
-		var account ServiceAccount
-		var active any
-		var globalRolesJSON string
-		var projectRolesJSON string
-		var domainRolesJSON string
-		var repositoryRolesJSON string
-		var scopesJSON string
-		var lastUsedAt sql.NullTime
-		var expiresAt sql.NullTime
-		var keyRotatedAt sql.NullTime
-		var rotationIntervalDays sql.NullInt64
-		if err := rows.Scan(&account.ID, &account.Name, &account.Description, &account.OwnerID, &account.ContactEmail, &account.KeyHash, &active, &globalRolesJSON, &projectRolesJSON, &domainRolesJSON, &repositoryRolesJSON, &scopesJSON, &account.CreatedAt, &account.UpdatedAt, &lastUsedAt, &expiresAt, &keyRotatedAt, &rotationIntervalDays); err != nil {
-			return nil, err
-		}
-		account.Active = sqlBool(active)
-		if lastUsedAt.Valid {
-			account.LastUsedAt = &lastUsedAt.Time
-		}
-		if expiresAt.Valid {
-			account.ExpiresAt = &expiresAt.Time
-		}
-		if keyRotatedAt.Valid {
-			account.KeyRotatedAt = &keyRotatedAt.Time
-		}
-		if rotationIntervalDays.Valid {
-			account.RotationIntervalDays = int(rotationIntervalDays.Int64)
-		}
-		if err := json.Unmarshal([]byte(globalRolesJSON), &account.GlobalRoles); err != nil && strings.TrimSpace(globalRolesJSON) != "" {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(projectRolesJSON), &account.ProjectRoles); err != nil && strings.TrimSpace(projectRolesJSON) != "" {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(domainRolesJSON), &account.DomainRoles); err != nil && strings.TrimSpace(domainRolesJSON) != "" {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(repositoryRolesJSON), &account.RepositoryRoles); err != nil && strings.TrimSpace(repositoryRolesJSON) != "" {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(scopesJSON), &account.Scopes); err != nil && strings.TrimSpace(scopesJSON) != "" {
-			return nil, err
-		}
-		if account.ProjectRoles == nil {
-			account.ProjectRoles = map[string][]string{}
-		}
-		if account.DomainRoles == nil {
-			account.DomainRoles = map[string][]string{}
-		}
-		if account.RepositoryRoles == nil {
-			account.RepositoryRoles = map[string][]string{}
-		}
-		populateServiceAccountDerivedFields(&account)
-		accounts = append(accounts, &account)
-	}
-	return accounts, rows.Err()
+	return queryServiceAccountsWithGrants(context.Background(), s.db, "", `created_at DESC, `+serviceAccountGrantOrder)
 }
 
 func (s *SQLiteStore) RotateServiceAccountKey(id string, keyHash string, updatedAt time.Time) error {

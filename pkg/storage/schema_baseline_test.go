@@ -177,6 +177,117 @@ var intendedAddedTables = []struct {
 	{table: "run_report_verdicts", foreignKeys: []string{"test_id"}},
 	{table: "run_notification_claims", foreignKeys: []string{"test_id"}},
 	{table: "rca_auto_admissions", foreignKeys: []string{"test_id", "project_id"}, indexes: []string{"idx_rca_auto_admissions_project_id"}},
+	// Service-account grants as rows (WP4.11). Each has a composite primary
+	// key leading on service_account_id, which also serves its foreign key.
+	{table: "service_account_role_bindings", foreignKeys: []string{"service_account_id"}, indexes: []string{"idx_service_account_role_bindings_scope_type_scope_id"}},
+	{table: "service_account_scopes", foreignKeys: []string{"service_account_id"}},
+}
+
+// intendedRemovedColumns are reference columns the baseline drops on purpose:
+// the five service-account grant JSON columns, whose grants are now the
+// service_account_role_bindings and service_account_scopes rows (WP4.11).
+// withIntendedRemovedColumns puts each back into its table's "catalog:" and
+// "table:" objects, spelled as the table's like column (a nullable TEXT
+// column with no default, as every removed column was) is spelled.
+var intendedRemovedColumns = []struct {
+	table, like string
+	columns     []string
+}{
+	{table: "service_accounts", like: "description", columns: []string{
+		"domain_roles_json", "global_roles_json", "project_roles_json", "repository_roles_json", "scopes_json"}},
+}
+
+var catalogColumnEntry = regexp.MustCompile(`\{"Name":"([^"]+)","Type":[^}]*\}`)
+
+// withIntendedRemovedColumns re-adds the intendedRemovedColumns of the
+// object's table, in the column-name order each canonical form keeps, after
+// checking each is absent and its like column is there.
+func withIntendedRemovedColumns(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	prefix, table, ok := strings.Cut(key, ":")
+	if !ok || (prefix != "catalog" && prefix != "table") {
+		return definition
+	}
+	for _, change := range intendedRemovedColumns {
+		if change.table != table {
+			continue
+		}
+		if prefix == "catalog" {
+			definition = withRemovedCatalogColumns(t, key, definition, change.like, change.columns)
+			continue
+		}
+		lines := strings.Split(definition, "\n")
+		// SQLite: the head line, the sorted clauses, the options line.
+		// PostgreSQL: one line per column, in column-name order.
+		first, end, separator := 0, len(lines), "|"
+		if dialect != storeDialectPostgres {
+			first, end, separator = 1, len(lines)-1, " "
+		}
+		body := append([]string(nil), lines[first:end]...)
+		var like string
+		for _, line := range body {
+			if strings.HasPrefix(line, change.like+separator) {
+				like = line
+			}
+		}
+		if like == "" {
+			t.Errorf("%s: no %s column to spell the removed columns from", key, change.like)
+			return definition
+		}
+		for _, column := range change.columns {
+			for _, line := range body {
+				if strings.HasPrefix(line, column+separator) {
+					t.Errorf("%s: removed column %s is still there", key, column)
+				}
+			}
+			body = append(body, column+strings.TrimPrefix(like, change.like))
+		}
+		if dialect == storeDialectPostgres {
+			name := func(line string) string { n, _, _ := strings.Cut(line, "|"); return n }
+			sort.SliceStable(body, func(i, j int) bool { return name(body[i]) < name(body[j]) })
+		} else {
+			sort.Strings(body)
+		}
+		rebuilt := append(append([]string(nil), lines[:first]...), body...)
+		definition = strings.Join(append(rebuilt, lines[end:]...), "\n")
+	}
+	return definition
+}
+
+// withRemovedCatalogColumns inserts each column into a catalog object's
+// name-ordered column list as a copy of the like column's entry.
+func withRemovedCatalogColumns(t *testing.T, key, definition, likeName string, columns []string) string {
+	t.Helper()
+	var like string
+	for _, match := range catalogColumnEntry.FindAllStringSubmatch(definition, -1) {
+		if match[1] == likeName {
+			like = match[0]
+		}
+	}
+	if like == "" {
+		t.Errorf("%s: no %s column to spell the removed columns from", key, likeName)
+		return definition
+	}
+	for _, column := range columns {
+		entry := strings.Replace(like, `"Name":"`+likeName+`"`, `"Name":"`+column+`"`, 1)
+		at, last := -1, -1
+		for _, m := range catalogColumnEntry.FindAllStringSubmatchIndex(definition, -1) {
+			name := definition[m[2]:m[3]]
+			if name == column {
+				t.Errorf("%s: removed column %s is still there", key, column)
+			}
+			if at < 0 && name > column {
+				at = m[0]
+			}
+			last = m[1]
+		}
+		if at >= 0 {
+			definition = definition[:at] + entry + "," + definition[at:]
+		} else {
+			definition = definition[:last] + "," + entry + definition[last:]
+		}
+	}
+	return definition
 }
 
 // baselineAddedObjects are the objects the baseline creates that a fresh
@@ -443,6 +554,7 @@ func withoutIntendedAddedColumn(t *testing.T, dialect storeDialect, key, definit
 // to this schema from a session of another resolves this schema's tables.
 func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, definition string) string {
 	t.Helper()
+	definition = withIntendedRemovedColumns(t, dialect, key, definition)
 	definition = withoutIntendedProjectIDConstraint(t, dialect, key, definition)
 	definition = withoutWP45References(t, dialect, key, definition)
 	definition = withoutWP46DeleteActions(t, dialect, key, definition)

@@ -1233,11 +1233,6 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			contact_email TEXT,
 			key_hash TEXT NOT NULL UNIQUE,
 			active ` + dialect.booleanColumnDDL(true, true) + `,
-			global_roles_json TEXT,
-			project_roles_json TEXT,
-			domain_roles_json TEXT,
-			repository_roles_json TEXT,
-			scopes_json TEXT,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
 			last_used_at DATETIME,
@@ -1245,6 +1240,24 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			key_rotated_at DATETIME,
 			rotation_interval_days INTEGER
 		)`,
+		// A service account's role grants, one row per role on one scope
+		// (data-model remediation WP4.11). scope_type is global, project,
+		// domain or application_repository; scope_id names the scope's row
+		// ('' for global) and is polymorphic, so it has no foreign key:
+		// project and domain deletion remove the rows by scope.
+		`CREATE TABLE IF NOT EXISTS service_account_role_bindings (
+ service_account_id TEXT NOT NULL REFERENCES service_accounts(id) ON DELETE CASCADE,
+ scope_type TEXT NOT NULL,
+ scope_id TEXT NOT NULL DEFAULT '',
+ role TEXT NOT NULL,
+ PRIMARY KEY(service_account_id, scope_type, scope_id, role))`,
+		// A service account's API scopes in the order they were saved,
+		// duplicates included (WP4.11).
+		`CREATE TABLE IF NOT EXISTS service_account_scopes (
+ service_account_id TEXT NOT NULL REFERENCES service_accounts(id) ON DELETE CASCADE,
+ ordinal INTEGER NOT NULL,
+ scope TEXT NOT NULL,
+ PRIMARY KEY(service_account_id, ordinal))`,
 		`CREATE TABLE IF NOT EXISTS users (
 			id TEXT PRIMARY KEY,
 			subject TEXT NOT NULL UNIQUE,
@@ -2200,6 +2213,7 @@ var schemaIndexesAfterIndexWave = []schemaIndex{
 	{name: "idx_admin_support_requests_created_at_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_created_at_id ON admin_support_requests(created_at DESC, id DESC)`},
 	{name: "idx_admin_support_requests_idempotency_key_hash", query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_support_requests_idempotency_key_hash ON admin_support_requests(idempotency_key_hash)`},
 	{name: "idx_rca_auto_admissions_project_id", query: `CREATE INDEX IF NOT EXISTS idx_rca_auto_admissions_project_id ON rca_auto_admissions(project_id)`},
+	{name: "idx_service_account_role_bindings_scope_type_scope_id", query: `CREATE INDEX IF NOT EXISTS idx_service_account_role_bindings_scope_type_scope_id ON service_account_role_bindings(scope_type, scope_id)`},
 	// WP4.5: an index leading on the child column of every reference it constrained (lint L1).
 	{name: "idx_entra_graph_refreshes_user_id", query: `CREATE INDEX IF NOT EXISTS idx_entra_graph_refreshes_user_id ON entra_graph_refreshes(user_id)`},
 	{name: "idx_execution_plan_schedule_occurrences_approval_id", query: `CREATE INDEX IF NOT EXISTS idx_execution_plan_schedule_occurrences_approval_id ON execution_plan_schedule_occurrences(approval_id)`},

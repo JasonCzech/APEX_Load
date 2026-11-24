@@ -21,9 +21,9 @@ type Domain struct {
 var Domains = []Domain{
 	{
 		Title:   "Tenancy, identity & access",
-		Summary: "Each domain has at most one application repository, which holds the domain's repository categories. A project belongs to a domain and is the scope for almost every other table. A role binding grants a user a role on one scope, named by scope_type (`global`, `domain`, `application_repository` or `project`) and scope_id.",
+		Summary: "Each domain has at most one application repository, which holds the domain's repository categories. A project belongs to a domain and is the scope for almost every other table. A role binding grants a user (user_role_bindings) or a service account (service_account_role_bindings) a role on one scope, named by scope_type (`global`, `domain`, `application_repository` or `project`) and scope_id; a service account's API scopes are rows in the order they were saved.",
 		Tables: []string{"domains", "application_repositories", "repository_categories", "projects", "domain_feature_policies",
-			"users", "user_role_bindings", "service_accounts", "local_auth_credentials", "local_auth_sessions",
+			"users", "user_role_bindings", "service_accounts", "service_account_role_bindings", "service_account_scopes", "local_auth_credentials", "local_auth_sessions",
 			"entra_auth_runtime", "entra_login_attempts", "entra_sessions", "entra_offboarded_identities",
 			"directory_role_mappings", "directory_role_mapping_grants", "user_directory_observations",
 			"user_directory_memberships", "entra_graph_refreshes", "entra_graph_sync_requests",
