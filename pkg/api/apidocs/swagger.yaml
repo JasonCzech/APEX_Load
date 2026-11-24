@@ -440135,6 +440135,30 @@ paths:
                     type: string
                   disabled_reason:
                     type: string
+                  drift:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        detail:
+                          type: string
+                        kind:
+                          type: string
+                        name:
+                          type: string
+                        problem:
+                          type: string
+                        repairable:
+                          type: boolean
+                        table:
+                          type: string
+                      required:
+                        - kind
+                        - problem
+                  drift_checked_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   enabled:
                     type: boolean
                   max_page_size:

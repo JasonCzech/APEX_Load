@@ -28,10 +28,28 @@ type schemaBootState struct {
 	// defaultHierarchyPresent is set when the default domain, repository,
 	// category and project rows all exist.
 	defaultHierarchyPresent bool
+	// pendingMigrations are the registry entries the ledger lacks, as the
+	// last inspectSchemaStart found them (schema_migration_runner.go).
+	pendingMigrations []schemaMigration
+	// freshInstall is set once this init() built the baseline: the
+	// migrations that follow run on empty tables.
+	freshInstall bool
+	// repair is APEXLOAD_SCHEMA_REPAIR=1 (schema_repair.go).
+	repair bool
+	// missingFunctions are the PostgreSQL baseline trigger functions that
+	// do not exist, which only a start in repair mode lets through, to
+	// re-create them.
+	missingFunctions []string
+	// repairFailures are what repair mode could not re-create, keyed
+	// kind:table.name (and kind:.name), with the reason.
+	repairFailures map[string]string
+	// invalidUnique are declared UNIQUE indexes the catalog shows invalid,
+	// reported as drift and never rebuilt automatically.
+	invalidUnique []SchemaDrift
 }
 
 func (s *SQLiteStore) beginSchemaBoot() {
-	s.boot = &schemaBootState{}
+	s.boot = &schemaBootState{repair: schemaRepairRequested()}
 }
 
 func (s *SQLiteStore) endSchemaBoot() { s.boot = nil }

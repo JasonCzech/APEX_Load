@@ -40,10 +40,15 @@ const (
 )
 
 // schemaReleasesFor lists the ledger rows this build expects, in order: the
-// baseline, then (WP3.2) each migration after it. A fingerprint covers the
-// schema as the dialect builds it, so the two dialects record different ones.
+// baseline, then each migration of the registry (WP3.2,
+// schema_migration_runner.go). A fingerprint covers the schema as the dialect
+// builds it, so the two dialects record different ones.
 func schemaReleasesFor(dialect storeDialect) []schemaRelease {
-	return []schemaRelease{{Version: baselineSchemaVersion, Name: baselineSchemaName, Fingerprint: baselineFingerprint(dialect)}}
+	releases := []schemaRelease{{Version: baselineSchemaVersion, Name: baselineSchemaName, Fingerprint: baselineFingerprint(dialect)}}
+	for _, m := range schemaMigrations {
+		releases = append(releases, schemaRelease{Version: m.version, Name: m.name, Fingerprint: schemaMigrationFingerprint(m, dialect)})
+	}
+	return releases
 }
 
 func currentSchemaRelease(dialect storeDialect) schemaRelease {
@@ -52,7 +57,7 @@ func currentSchemaRelease(dialect storeDialect) schemaRelease {
 }
 
 func currentSchemaVersionLabel() string {
-	return fmt.Sprintf("apexload.schema.v%d", baselineSchemaVersion)
+	return fmt.Sprintf("apexload.schema.v%d", baselineSchemaVersion+len(schemaMigrations))
 }
 
 type SchemaMigrationRecord struct {
@@ -70,13 +75,25 @@ type SchemaStatus struct {
 	// PendingIndexes are the index changes the PostgreSQL online builder has
 	// not made yet (schema_online_indexes.go); always empty on SQLite.
 	PendingIndexes []SchemaPendingIndex `json:"pending_indexes"`
+	// Drift lists where the live schema differed from this build's golden
+	// catalog, and what the revision-tracking checks found, when the store
+	// started (schema_repair.go). It never blocks a start; never null.
+	Drift []SchemaDrift `json:"drift"`
+	// DriftCheckedAt is when this controller's start checked for drift: the
+	// list describes the database as this replica saw it then.
+	DriftCheckedAt *time.Time `json:"drift_checked_at,omitempty"`
 }
 
 // SchemaStatus inspects the ordered migration ledger and, on PostgreSQL, the
 // index changes the online builder has still to make, without mutating
-// either.
+// either, and reports the drift the store's start recorded.
 func (s *SQLiteStore) SchemaStatus() (SchemaStatus, error) {
 	status, err := s.schemaLedgerStatus()
+	var checkedAt time.Time
+	status.Drift, checkedAt = s.schemaDriftReport()
+	if !checkedAt.IsZero() {
+		status.DriftCheckedAt = &checkedAt
+	}
 	if err != nil {
 		return status, err
 	}

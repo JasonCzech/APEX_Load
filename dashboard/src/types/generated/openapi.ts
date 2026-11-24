@@ -83338,6 +83338,15 @@ export interface operations {
             "applied_schema_version"?: number;
             "backend"?: string;
             "disabled_reason"?: string;
+            "drift"?: Array<{
+              "detail"?: string;
+              "kind": string;
+              "name"?: string;
+              "problem": string;
+              "repairable"?: boolean;
+              "table"?: string;
+            }>;
+            "drift_checked_at"?: (string) | null;
             "enabled": boolean;
             "max_page_size": number;
             "pending_migrations"?: number;

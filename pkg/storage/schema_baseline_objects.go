@@ -345,19 +345,27 @@ func (s *SQLiteStore) postgresTriggerFunctionProblems() ([]string, error) {
 	}
 	var problems []string
 	for _, function := range functions {
-		var current bool
+		var current, absent bool
 		var config sql.NullString
 		if err := s.db.QueryRow(`SELECT `+contentRevisionFunctionProbeSQL+`,
-				(SELECT array_to_string(proconfig, ' | ') FROM pg_proc WHERE oid = to_regprocedure(quote_ident(current_schema()) || '.' || ?))`,
-			function.name+"()", function.body, function.name+"()").Scan(&current, &config); err != nil {
+				(SELECT array_to_string(proconfig, ' | ') FROM pg_proc WHERE oid = to_regprocedure(quote_ident(current_schema()) || '.' || ?)),
+				to_regprocedure(quote_ident(current_schema()) || '.' || ?) IS NULL`,
+			function.name+"()", function.body, function.name+"()", function.name+"()").Scan(&current, &config, &absent); err != nil {
 			return nil, fmt.Errorf("inspect trigger function %s: %w", function.name, err)
 		}
-		if !current {
+		switch {
+		case absent:
+			problems = append(problems, function.name+postgresTriggerFunctionMissing)
+		case !current:
 			problems = append(problems, fmt.Sprintf("%s (settings %q)", function.name, config.String))
 		}
 	}
 	return problems, nil
 }
+
+// postgresTriggerFunctionMissing ends the problem of a trigger function that
+// does not exist at all; repair mode re-creates it (schema_repair.go).
+const postgresTriggerFunctionMissing = " (missing)"
 
 // requirePostgresTableReads fails a start at the baseline when the login may
 // not read every baseline table: a repair that cannot read is not a

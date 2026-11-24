@@ -9,6 +9,7 @@ import {
   databaseExportErrorMessage,
   databaseExportFilename,
   groupTablesByDomain,
+  orderDrift,
   parseJsonValue,
   referenceTarget,
   toGridRows,
@@ -112,7 +113,73 @@ describe('DatabaseBrowserPage', () => {
     request.mockResolvedValue({ enabled: false, disabled_reason: 'Set APEXLOAD_DB_BROWSER_ENABLED=true.', read_only: true, max_page_size: 200, timeout_seconds: 3 })
     await act(async () => root.render(<DatabaseBrowserPage canManage />))
     expect(container.textContent).toContain('Set APEXLOAD_DB_BROWSER_ENABLED=true.')
+    expect(container.querySelector('[aria-label="Schema status"]')).toBeNull()
     expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows schema drift, missing first, even with the browser off', async () => {
+    request.mockResolvedValue({
+      enabled: false, disabled_reason: 'The database browser is off.', read_only: true, max_page_size: 200, timeout_seconds: 3,
+      drift: [
+        { kind: 'table', table: 'stray_probe', problem: 'unexpected' },
+        { kind: 'index', table: 'tests', name: 'idx_tests_status_start_time', problem: 'missing', detail: '(status, start_time DESC) [index]', repairable: true },
+      ],
+    })
+    await act(async () => root.render(<DatabaseBrowserPage canManage />))
+    const status = container.querySelector('[aria-label="Schema status"]')!
+    expect(status.querySelector('summary')!.textContent).toBe("2 differences from this build's schema (1 repairable)")
+    expect(status.textContent).toContain('APEXLOAD_SCHEMA_REPAIR=1')
+    const items = [...status.querySelectorAll('li')].map(item => item.textContent)
+    expect(items[0]).toContain('missing index tests.idx_tests_status_start_time (repairable)')
+    expect(items[1]).toContain('unexpected table stray_probe')
+  })
+
+  it('lists long drift in pages', async () => {
+    const drift = Array.from({ length: 60 }, (_, index) => ({ kind: 'column', table: 't', name: `c${index}`, problem: 'unexpected' }))
+    request.mockResolvedValue({ enabled: false, read_only: true, max_page_size: 200, timeout_seconds: 3, drift })
+    await act(async () => root.render(<DatabaseBrowserPage canManage />))
+    expect(container.querySelectorAll('[aria-label="Schema status"] li')).toHaveLength(50)
+    expect(container.textContent).toContain('These need a fix by hand.')
+    await act(async () => button('10 more')!.click())
+    expect(container.querySelectorAll('[aria-label="Schema status"] li')).toHaveLength(60)
+  })
+
+  it('says when drift was checked, and words a comparison that could not run on its own', async () => {
+    request.mockResolvedValue({
+      enabled: false, read_only: true, max_page_size: 200, timeout_seconds: 3, drift_checked_at: '2026-11-23T10:00:00Z',
+      drift: [{ kind: 'catalog', problem: 'unverified', detail: 'no golden catalog: missing' }],
+    })
+    await act(async () => root.render(<DatabaseBrowserPage canManage />))
+    const status = container.querySelector('[aria-label="Schema status"]')!
+    expect(status.textContent).toContain("The schema could not be compared with this build's: no golden catalog: missing.")
+    expect(status.textContent).toContain('Checked when this controller started')
+    expect(status.textContent).not.toContain('difference')
+    expect(status.textContent).not.toContain('fix by hand')
+  })
+
+  it('says a check did not run even when other differences are listed', async () => {
+    request.mockResolvedValue({
+      enabled: false, read_only: true, max_page_size: 200, timeout_seconds: 3,
+      drift: [
+        { kind: 'tracking', problem: 'unverified', detail: 'the revision-tracking checks could not run: timeout' },
+        { kind: 'index', table: 'tests', name: 'idx_x', problem: 'missing' },
+      ],
+    })
+    await act(async () => root.render(<DatabaseBrowserPage canManage />))
+    const status = container.querySelector('[aria-label="Schema status"]')!
+    expect(status.textContent).toContain('Part of the schema could not be checked, so the list below may be incomplete: the revision-tracking checks could not run: timeout.')
+    expect(status.querySelector('summary')!.textContent).toContain("1 difference from this build's schema")
+    expect(status.querySelectorAll('li')).toHaveLength(1)
+  })
+
+  it('orders drift by what to restore first', () => {
+    const ordered = orderDrift([
+      { kind: 'catalog', problem: 'unverified' },
+      { kind: 'table', table: 'a', problem: 'unexpected' },
+      { kind: 'column', table: 'b', name: 'x', problem: 'changed' },
+      { kind: 'index', table: 'c', name: 'i', problem: 'missing' },
+    ])
+    expect(ordered.map(item => item.problem)).toEqual(['missing', 'changed', 'unexpected', 'unverified'])
   })
 
   it('pages a table, shows a row and follows a reference', async () => {

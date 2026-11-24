@@ -17,9 +17,39 @@ export interface DatabaseBrowserCapabilities {
   schema_version?: number
   applied_schema_version?: number
   pending_migrations?: number
+  /** Where the live schema differed from this build's golden catalog when the store started. */
+  drift?: SchemaDrift[]
+  /** When this controller's start checked for drift (ISO time): the list is the database as this replica saw it then. */
+  drift_checked_at?: string
   max_page_size: number
   timeout_seconds: number
 }
+
+/** One difference between the live schema and this build's (storage.SchemaDrift). */
+export interface SchemaDrift {
+  kind: string
+  table?: string
+  name?: string
+  problem: string
+  detail?: string
+  repairable?: boolean
+}
+
+const driftProblemOrder = ['missing', 'changed', 'unexpected', 'unverified']
+
+/** Drift an operator must restore first (missing, changed), then the rest, each group in the controller's order. */
+export function orderDrift(drift: SchemaDrift[]): SchemaDrift[] {
+  const rank = (item: SchemaDrift) => {
+    const position = driftProblemOrder.indexOf(item.problem)
+    return position < 0 ? driftProblemOrder.length : position
+  }
+  return drift.map((item, index) => ({ item, index }))
+    .sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index)
+    .map(entry => entry.item)
+}
+
+/** How many drift rows the list shows before "N more". */
+export const schemaStatusListLimit = 50
 
 export interface DatabaseReference {
   table: string
