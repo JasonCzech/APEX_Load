@@ -213,6 +213,14 @@ Environment overrides:
 - `APEXLOAD_REPLAY_SESSION_IDLE_CANCEL` or `APEXLOAD_REPLAY_SESSION_IDLE_CANCEL_SECONDS`
 - `APEXLOAD_REPLAY_SESSION_MAX` or `APEXLOAD_REPLAY_SESSION_MAX_SESSIONS`
 
+Multi-VUser debug sessions use additional server-side capacity and safety ceilings:
+
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_VUSERS` (default `50`, hard ceiling `500`)
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_DURATION` or `APEXLOAD_DEBUG_CONCURRENCY_MAX_DURATION_SECONDS` (default `10m`, hard ceiling `60m`)
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_ITERATIONS` (default `100`, hard ceiling `1000`)
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_PER_PROJECT` (default `1` concurrent run per project)
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_ACTIVE` (default `2` concurrent runs controller-wide)
+
 Setting very high values effectively disables pruning for local diagnostics, but production deployments should keep bounded retention.
 
 ## Logs And Exports

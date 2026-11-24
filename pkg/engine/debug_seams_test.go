@@ -1986,3 +1986,150 @@ func TestDebugSeamsOpenWorkloadAndAtOnceLifecycleSeams(t *testing.T) {
 		t.Fatalf("expected group LogHandler output for open workload, got %q", logBuf.String())
 	}
 }
+
+func TestMultiGroupPreRunHardStopPreventsExecution(t *testing.T) {
+	for _, mode := range []string{dsl.TerminationDuration, dsl.TerminationIterations} {
+		t.Run(mode, func(t *testing.T) {
+			var hits atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			iters := 0
+			var dur time.Duration
+			if mode == dsl.TerminationIterations {
+				iters = 3
+			} else {
+				dur = 500 * time.Millisecond
+			}
+			mge, err := NewMultiGroup(MultiGroupConfig{
+				TerminationMode: mode,
+				Duration:        dur,
+				Groups: []GroupConfig{
+					{
+						Name:   "prerun-stop",
+						VUsers: 2,
+						Script: &dsl.Script{
+							Name:     "PreRunStop",
+							Version:  "1.0.0",
+							Protocol: "http",
+							Config: dsl.ScriptConfig{
+								BaseURL: srv.URL,
+								RunLogic: dsl.RunLogicConfig{
+									WorkloadModel:   "closed",
+									TerminationMode: mode,
+									Iterations:      iters,
+								},
+							},
+							Actions: []dsl.Action{{Name: "ok", Type: "GET", Method: "GET", Target: "/ok"}},
+						},
+					},
+				},
+			})
+			if err != nil {
+				t.Fatalf("NewMultiGroup: %v", err)
+			}
+			mge.Stop()
+
+			type runOutcome struct {
+				res *MultiGroupRunResult
+				err error
+			}
+			done := make(chan runOutcome, 1)
+			go func() {
+				res, err := mge.Run(context.Background())
+				done <- runOutcome{res: res, err: err}
+			}()
+
+			select {
+			case <-mge.Ready():
+			case <-time.After(3 * time.Second):
+				t.Fatal("Ready() did not close after pre-run Stop()")
+			}
+
+			var out runOutcome
+			select {
+			case out = <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("mge.Run did not exit after pre-run Stop()")
+			}
+			if hits.Load() != 0 {
+				t.Fatalf("expected 0 hits after pre-run Stop(), got %d", hits.Load())
+			}
+			if mode == dsl.TerminationIterations {
+				if out.err == nil || !strings.Contains(out.err.Error(), "completed 0 of 6") {
+					t.Fatalf("expected incomplete iterations error, got res=%+v err=%v", out.res, out.err)
+				}
+			} else if out.err != nil {
+				t.Fatalf("expected nil err for pre-run stopped duration run, got %v", out.err)
+			}
+		})
+	}
+
+	t.Run("iterations_graceful_stop_before_run", func(t *testing.T) {
+		var hits atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		mge, err := NewMultiGroup(MultiGroupConfig{
+			TerminationMode: dsl.TerminationIterations,
+			Groups: []GroupConfig{
+				{
+					Name:   "prerun-graceful-stop",
+					VUsers: 2,
+					Script: &dsl.Script{
+						Name:     "PreRunGracefulStop",
+						Version:  "1.0.0",
+						Protocol: "http",
+						Config: dsl.ScriptConfig{
+							BaseURL: srv.URL,
+							RunLogic: dsl.RunLogicConfig{
+								WorkloadModel:   "closed",
+								TerminationMode: dsl.TerminationIterations,
+								Iterations:      3,
+							},
+						},
+						Actions: []dsl.Action{{Name: "ok", Type: "GET", Method: "GET", Target: "/ok"}},
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewMultiGroup: %v", err)
+		}
+		mge.GracefulStop()
+
+		type runOutcome struct {
+			res *MultiGroupRunResult
+			err error
+		}
+		done := make(chan runOutcome, 1)
+		go func() {
+			res, err := mge.Run(context.Background())
+			done <- runOutcome{res: res, err: err}
+		}()
+
+		select {
+		case <-mge.Ready():
+		case <-time.After(3 * time.Second):
+			t.Fatal("Ready() did not close after pre-run GracefulStop()")
+		}
+		var out runOutcome
+		select {
+		case out = <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("mge.Run did not exit after pre-run GracefulStop()")
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("expected 0 hits after pre-run GracefulStop(), got %d", hits.Load())
+		}
+		if out.err == nil || !strings.Contains(out.err.Error(), "completed 0 of 6") {
+			t.Fatalf("expected incomplete iterations error on GracefulStop before Run in iterations mode, got res=%+v err=%v", out.res, out.err)
+		}
+	})
+}

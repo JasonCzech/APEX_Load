@@ -1444,6 +1444,7 @@ func queryParameterSchema(route discoveredRoute, name string, repeated bool) oas
 		"top": true, "window_seconds": true, "bucket_seconds": true, "max_points": true,
 		"step_seconds": true, "retention_days": true, "max_events": true, "max_destinations": true,
 		"min_bytes": true, "max_bytes": true, "min_duration_ms": true, "max_duration_ms": true,
+		"events_after": true, "logs_after": true,
 	}
 	booleanNames := map[string]bool{
 		"include_archived": true, "include_deleted": true, "include_inactive": true,
@@ -1652,6 +1653,8 @@ func explicitRequestRequiredFields(method, path string, properties map[string]oa
 		"POST /api/v1/correlation-rulesets/discover-from-script":                                        {"script_id"},
 		"POST /api/v1/correlation-rulesets/{id}/apply-to-script":                                        {"script_id"},
 		"POST /api/v1/scripts/browser-replay/sessions":                                                  {"script"},
+		"POST /api/v1/scripts/debug/concurrency/preflight":                                              {"concurrency", "script"},
+		"POST /api/v1/scripts/{id}/debug/concurrency/preflight":                                         {"concurrency"},
 	}
 	fields, ok := declared[method+" "+path]
 	if !ok {

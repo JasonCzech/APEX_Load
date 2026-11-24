@@ -910,15 +910,23 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	mge.baseCtx = baseCtx
 	mge.loopCtx = loopCtx
 	mge.launchCtx = launchCtx
-	mge.launchOpen = true
+	mge.launchOpen = !mge.hardStopRequested
 	mge.arrivalCtx = arrivalCtx
 	mge.gracefulCtx = gracefulCtx
 	mge.arrivalStop = arrivalCancel
 	mge.gracefulCancel = gracefulCancel
 	mge.cancel = baseCancel
 	mge.softStop = explicitGracefulStop
-	preRunGracefulStopRequested := mge.gracefulStopRequested
-	if mge.gracefulStopRequested {
+	preRunHardStopRequested := mge.hardStopRequested
+	preRunGracefulStopRequested := mge.gracefulStopRequested && !preRunHardStopRequested
+	if preRunHardStopRequested {
+		// Stop can race after engine construction or before RunAt initializes its
+		// cancellation functions. Honor the latched request before launching VUsers.
+		arrivalCancel()
+		launchCancel()
+		loopCancel()
+		baseCancel()
+	} else if preRunGracefulStopRequested {
 		// GracefulStop can race immediately after CommitWork marks an execution
 		// started but before this Run goroutine initializes its cancellation
 		// functions. Honor the latched request before any VUser can be spawned.
@@ -969,6 +977,13 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	groupResults := make([]GroupResult, len(mge.groups))
 	for i := range mge.groups {
 		groupResults[i].Name = mge.groups[i].Name
+	}
+	if preRunHardStopRequested {
+		launchCancel()
+		arrivalCancel()
+		baseCancel()
+		mge.readyOnce.Do(func() { close(mge.readyCh) })
+		return &MultiGroupRunResult{Duration: nonNegativeElapsedSince(start), Groups: groupResults}, mge.incompleteIterationsError(0)
 	}
 	// Resolve a RunAt call that reached this generator after its entire active
 	// window before starting the asynchronous deadline manager. This makes the
@@ -1065,7 +1080,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 			// committed execution. A graceful stop may be latched before Run creates
 			// its contexts, so close this boundary even though no load is admitted.
 			mge.readyOnce.Do(func() { close(mge.readyCh) })
-			return &MultiGroupRunResult{}, nil
+			return &MultiGroupRunResult{}, mge.incompleteIterationsError(0)
 		}
 		return nil, loopCtx.Err()
 	}
@@ -1078,10 +1093,14 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 		mge.scalingOpen = false
 		mge.initialRampInProgress = false
 		mge.launchOpen = false
+		launchCanceled := mge.launchCtx.Err() != nil
 		mge.mu.Unlock()
 		launchCancel()
 		arrivalCancel()
 		baseCancel()
+		if launchCanceled {
+			return &MultiGroupRunResult{Duration: nonNegativeElapsedSince(start), Groups: groupResults}, mge.incompleteIterationsError(0)
+		}
 		return &MultiGroupRunResult{Duration: nonNegativeElapsedSince(start), Groups: groupResults}, nil
 	}
 	loadReady := mge.baseCtx.Err() == nil && mge.loopCtx.Err() == nil
@@ -1593,16 +1612,24 @@ groupLoop:
 	if snap, ok := mge.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap
 	}
-	if mge.terminationMode == dsl.TerminationIterations {
-		var expected int64
-		for _, g := range mge.groups {
-			expected += int64(g.VUsers) * int64(g.Script.Config.RunLogic.Iterations)
-		}
-		if got := mge.metrics.CompletedIterations(); got != expected {
-			return result, fmt.Errorf("iteration work incomplete: completed %d of %d iterations", got, expected)
-		}
+	if err := mge.incompleteIterationsError(mge.metrics.CompletedIterations()); err != nil {
+		return result, err
 	}
 	return result, nil
+}
+
+func (mge *MultiGroupEngine) incompleteIterationsError(completed int64) error {
+	if mge == nil || mge.terminationMode != dsl.TerminationIterations {
+		return nil
+	}
+	var expected int64
+	for _, g := range mge.groups {
+		expected += int64(g.VUsers) * int64(g.Script.Config.RunLogic.Iterations)
+	}
+	if expected > 0 && completed != expected {
+		return fmt.Errorf("iteration work incomplete: completed %d of %d iterations", completed, expected)
+	}
+	return nil
 }
 
 func nonNegativeElapsedSince(start time.Time) time.Duration {

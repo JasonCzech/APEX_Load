@@ -102,6 +102,20 @@ func decodeReplayStartBody(w http.ResponseWriter, r *http.Request, dst any) bool
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
 		return false
 	}
+	if keyRecorder, ok := dst.(interface {
+		setRawJSONKeys(map[string]json.RawMessage)
+	}); ok {
+		if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 && trimmed[0] == '{' {
+			var keys map[string]json.RawMessage
+			if json.Unmarshal(trimmed, &keys) == nil {
+				normalized := make(map[string]json.RawMessage, len(keys))
+				for k, v := range keys {
+					normalized[strings.ToLower(k)] = v
+				}
+				keyRecorder.setRawJSONKeys(normalized)
+			}
+		}
+	}
 	var probe struct {
 		RuntimeOverrides json.RawMessage `json:"runtime_overrides"`
 	}

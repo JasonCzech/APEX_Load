@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 833,
+    "routes": 836,
     "public": 31,
-    "protected": 802,
-    "rbac": 797,
+    "protected": 805,
+    "rbac": 800,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 833,
+    "green": 836,
     "partial": 0,
     "missing": 0
   },
@@ -12731,6 +12731,31 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/scripts/debug/concurrency/preflight",
+      "operation_id": "handleScriptDebugConcurrencyPreflightDraft",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin"
+        ],
+        "project": [
+          "editor",
+          "project_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "scripts:write"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/scripts/debug/sessions",
       "operation_id": "handleStartScriptDebugDraftScript",
       "public": false,
@@ -14642,6 +14667,31 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/scripts/{id}/debug/concurrency/preflight",
+      "operation_id": "handleScriptDebugConcurrencyPreflightStored",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin"
+        ],
+        "project": [
+          "editor",
+          "project_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "scripts:write"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/scripts/{id}/debug/sessions",
       "operation_id": "handleStartScriptDebugScript",
       "public": false,
@@ -15692,6 +15742,24 @@
       "method": "GET",
       "path": "/api/v1/system/database/tables",
       "operation_id": "handleListDatabaseTables",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/database/tables/{table}/export.csv",
+      "operation_id": "handleExportDatabaseTableCSV",
       "public": false,
       "authenticated": true,
       "state": "GREEN",

@@ -5457,6 +5457,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/scripts/debug/concurrency/preflight",
+      "operationId": "handleScriptDebugConcurrencyPreflightDraft",
+      "summary": "Script Debug Concurrency Preflight Draft",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/scripts/debug/sessions",
       "operationId": "handleStartScriptDebugDraftScript",
       "summary": "Start Script Debug Draft Script",
@@ -6230,6 +6240,16 @@
       "path": "/api/v1/scripts/{id}/clone-draft",
       "operationId": "handleCloneScriptDraft",
       "summary": "Clone Script Draft",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/scripts/{id}/debug/concurrency/preflight",
+      "operationId": "handleScriptDebugConcurrencyPreflightStored",
+      "summary": "Script Debug Concurrency Preflight Stored",
       "category": "Script Authoring",
       "public": false,
       "authenticated": true,
