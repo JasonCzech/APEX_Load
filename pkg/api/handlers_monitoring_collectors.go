@@ -57,7 +57,12 @@ func (s *Server) handleCreateMonitoringCollector(w http.ResponseWriter, r *http.
 	req.TokenHash = hashAPIKey(token)
 	req.Health = "unreachable"
 	req.LastSeenAt = nil
-	if err := s.store.SaveMonitoringCollector(&req); err != nil {
+	if err := s.store.CreateMonitoringCollector(&req); err != nil {
+		// The id is minted above, so a taken id is a collision, not a client error.
+		if errors.Is(err, storage.ErrMonitoringCollectorExists) {
+			writeError(w, http.StatusConflict, storage.ErrMonitoringCollectorExists.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

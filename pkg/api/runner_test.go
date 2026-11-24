@@ -794,8 +794,8 @@ func (s *metricsStoreSpy) GetCorrelationRuleset(string) (*storage.CorrelationRul
 func (s *metricsStoreSpy) ListCorrelationRulesets(string, int, int) ([]*storage.CorrelationRuleset, error) {
 	return nil, nil
 }
-func (s *metricsStoreSpy) DeleteCorrelationRuleset(string) error                      { return nil }
-func (s *metricsStoreSpy) SaveMonitoringCollector(*storage.MonitoringCollector) error { return nil }
+func (s *metricsStoreSpy) DeleteCorrelationRuleset(string) error                        { return nil }
+func (s *metricsStoreSpy) CreateMonitoringCollector(*storage.MonitoringCollector) error { return nil }
 func (s *metricsStoreSpy) GetMonitoringCollector(string) (*storage.MonitoringCollector, error) {
 	return nil, nil
 }
@@ -841,7 +841,7 @@ func (s *metricsStoreSpy) SaveGrafanaDashboardSnapshot(*storage.GrafanaDashboard
 func (s *metricsStoreSpy) GetGrafanaDashboardSnapshot(string, string) (*storage.GrafanaDashboardSnapshot, error) {
 	return nil, sql.ErrNoRows
 }
-func (s *metricsStoreSpy) SaveReusableBlock(*storage.ReusableBlock) error { return nil }
+func (s *metricsStoreSpy) CreateReusableBlock(*storage.ReusableBlock) error { return nil }
 func (s *metricsStoreSpy) GetReusableBlock(string) (*storage.ReusableBlock, error) {
 	return nil, nil
 }

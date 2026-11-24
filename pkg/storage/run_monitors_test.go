@@ -21,6 +21,13 @@ func monitorFixture(t *testing.T) (*SQLiteStore, MonitorSource, time.Time) {
 	return seedMonitorFixture(t, s)
 }
 
+func ignoreCollectorExists(err error) error {
+	if errors.Is(err, ErrMonitoringCollectorExists) {
+		return nil
+	}
+	return err
+}
+
 func seedMonitorFixture(t *testing.T, s *SQLiteStore) (*SQLiteStore, MonitorSource, time.Time) {
 	t.Helper()
 	requireProjectFixtures(t, s, "monitor-p", "monitor-other")
@@ -29,7 +36,9 @@ func seedMonitorFixture(t *testing.T, s *SQLiteStore) (*SQLiteStore, MonitorSour
 		s.SaveScript(&dsl.Script{ID: "monitor-script", Name: "script", Protocol: "http", ProjectID: "monitor-p", CreatedAt: now}),
 		s.SaveScenario(&Scenario{ID: "monitor-scenario", Name: "scenario", Duration: "1m", CreatedAt: now}, []ScenarioScript{{ScriptID: "monitor-script"}}),
 		s.SaveTest(&TestRecord{ID: "monitor-run", Name: "run", ProjectID: "monitor-p", ScenarioID: "monitor-scenario", Status: "RUNNING", StartTime: now}),
-		s.SaveMonitoringCollector(&MonitoringCollector{ID: "monitor-collector", Name: "collector", ProjectID: "monitor-p", TokenHash: "test", Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"linux-hosts", "prometheus"}}),
+		// Some fixtures seed a store twice; creates are create-only, so the
+		// second seed keeps the first collector.
+		ignoreCollectorExists(s.CreateMonitoringCollector(&MonitoringCollector{ID: "monitor-collector", Name: "collector", ProjectID: "monitor-p", TokenHash: "test", Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"linux-hosts", "prometheus"}})),
 	} {
 		if err != nil {
 			t.Fatal(err)
