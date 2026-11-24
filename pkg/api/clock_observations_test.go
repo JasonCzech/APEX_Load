@@ -88,7 +88,7 @@ func TestCollectorRunPointsCarryAndArchiveTheirClock(t *testing.T) {
 		store.SaveScript(&dsl.Script{ID: "clock-script", Name: "script", Protocol: "http", ProjectID: "proj-a", CreatedAt: now}),
 		store.SaveScenario(&storage.Scenario{ID: "clock-scenario", Name: "scenario", Duration: "1m", CreatedAt: now}, []storage.ScenarioScript{{ScriptID: "clock-script"}}),
 		store.SaveTest(&storage.TestRecord{ID: "clock-run", Name: "run", ProjectID: "proj-a", ScenarioID: "clock-scenario", Status: "RUNNING", StartedAt: &now, StartTime: now}),
-		store.SaveMonitoringCollector(&storage.MonitoringCollector{ID: "clock-collector", Name: "collector", ProjectID: "proj-a", TokenHash: hashAPIKey("clock-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"go-runtime"}}),
+		store.CreateMonitoringCollector(&storage.MonitoringCollector{ID: "clock-collector", Name: "collector", ProjectID: "proj-a", TokenHash: hashAPIKey("clock-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"go-runtime"}}),
 	} {
 		if err != nil {
 			t.Fatal(err)

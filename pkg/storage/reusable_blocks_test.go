@@ -31,8 +31,8 @@ func TestReusableBlockCRUD(t *testing.T) {
 		Kind:      "auth_flow",
 		Component: `{"id":"block-1","name":"Login Flow","kind":"auth_flow"}`,
 	}
-	if err := store.SaveReusableBlock(block); err != nil {
-		t.Fatalf("SaveReusableBlock: %v", err)
+	if err := store.CreateReusableBlock(block); err != nil {
+		t.Fatalf("CreateReusableBlock: %v", err)
 	}
 	if block.CreatedAt.IsZero() || block.UpdatedAt.IsZero() {
 		t.Errorf("timestamps not set: %+v", block)
@@ -47,8 +47,8 @@ func TestReusableBlockCRUD(t *testing.T) {
 	}
 
 	// Project scoping: a block in another project must not leak into proj-a's list.
-	if err := store.SaveReusableBlock(&ReusableBlock{ID: "block-2", ProjectID: "proj-b", Name: "Other", Kind: "teardown", Component: "{}"}); err != nil {
-		t.Fatalf("SaveReusableBlock(proj-b): %v", err)
+	if err := store.CreateReusableBlock(&ReusableBlock{ID: "block-2", ProjectID: "proj-b", Name: "Other", Kind: "teardown", Component: "{}"}); err != nil {
+		t.Fatalf("CreateReusableBlock(proj-b): %v", err)
 	}
 	listA, err := store.ListReusableBlocks("proj-a")
 	if err != nil {
@@ -72,8 +72,8 @@ func TestReusableBlockCRUD(t *testing.T) {
 
 func TestReusableBlockRejectsMissingProjectAndOwnershipRelocation(t *testing.T) {
 	store := newReusableBlockTestStore(t)
-	if err := store.SaveReusableBlock(&ReusableBlock{ID: "missing-project-block", ProjectID: "missing-project", Name: "bad", Component: "{}"}); err == nil {
-		t.Fatal("SaveReusableBlock accepted a missing project")
+	if err := store.CreateReusableBlock(&ReusableBlock{ID: "missing-project-block", ProjectID: "missing-project", Name: "bad", Component: "{}"}); err == nil {
+		t.Fatal("CreateReusableBlock accepted a missing project")
 	}
 	for _, id := range []string{"block-project-a", "block-project-b"} {
 		if err := store.SaveProject(&Project{ID: id, Name: id}); err != nil {
@@ -81,12 +81,12 @@ func TestReusableBlockRejectsMissingProjectAndOwnershipRelocation(t *testing.T) 
 		}
 	}
 	block := &ReusableBlock{ID: "owned-block", ProjectID: "block-project-a", Name: "owned", Component: "{}"}
-	if err := store.SaveReusableBlock(block); err != nil {
-		t.Fatalf("initial SaveReusableBlock: %v", err)
+	if err := store.CreateReusableBlock(block); err != nil {
+		t.Fatalf("initial CreateReusableBlock: %v", err)
 	}
 	block.ProjectID = "block-project-b"
-	if err := store.SaveReusableBlock(block); err == nil {
-		t.Fatal("SaveReusableBlock relocated project ownership")
+	if err := store.CreateReusableBlock(block); err == nil {
+		t.Fatal("CreateReusableBlock relocated project ownership")
 	}
 	persisted, err := store.GetReusableBlock(block.ID)
 	if err != nil {

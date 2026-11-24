@@ -32,7 +32,7 @@ func TestMonitorCredentialLeaseAndEncryptionReadiness(t *testing.T) {
 		store.SaveScript(&dsl.Script{ID: "credential-script", Name: "script", Protocol: "http", ProjectID: "proj-a", CreatedAt: now}),
 		store.SaveScenario(&storage.Scenario{ID: "credential-scenario", Name: "scenario", Duration: "1m", CreatedAt: now}, []storage.ScenarioScript{{ScriptID: "credential-script"}}),
 		store.SaveTest(&storage.TestRecord{ID: "credential-run", Name: "run", ProjectID: "proj-a", ScenarioID: "credential-scenario", Status: "RUNNING", StartedAt: &now, StartTime: now}),
-		store.SaveMonitoringCollector(&storage.MonitoringCollector{ID: "credential-collector", Name: "collector", ProjectID: "proj-a", TokenHash: hashAPIKey("monitor-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"ssh-linux"}}),
+		store.CreateMonitoringCollector(&storage.MonitoringCollector{ID: "credential-collector", Name: "collector", ProjectID: "proj-a", TokenHash: hashAPIKey("monitor-token"), Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"ssh-linux"}}),
 	} {
 		if err != nil {
 			t.Fatal(err)
