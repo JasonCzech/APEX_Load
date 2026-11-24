@@ -354,6 +354,11 @@
   background: var(--changed-surface);
   color: var(--warning-text);
 }
+.ux-type-chip--danger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
 
 .scenario-label-with-help {
   display: inline-flex;

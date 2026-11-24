@@ -74,7 +74,11 @@ export interface DebugSessionOverridesPanelProps {
   onActiveGroupChange?: (group: CanonicalRuntimeGroupId) => void
   /** Compact variant inside #debug-session-options keeps Base URL + active override list and links out to full Runtime settings. */
   variant?: 'compact' | 'full'
+  /** Hides the inner heading when hosted inside a parent disclosure summary. */
+  hideHeader?: boolean
   onOpenAllOverrides?: () => void
+  /** Increments when the parent resets all debug options so transient confirmation/notice state clears. */
+  resetVersion?: number
 }
 
 /** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
@@ -101,7 +105,9 @@ export default function DebugSessionOverridesPanel({
   onSelectField,
   onActiveGroupChange,
   variant = 'full',
+  hideHeader = false,
   onOpenAllOverrides,
+  resetVersion,
 }: DebugSessionOverridesPanelProps) {
   const sectionRef = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -118,9 +124,21 @@ export default function DebugSessionOverridesPanel({
   const [headerValue, setHeaderValue] = useState('')
   const [notice, setNotice] = useState('')
   const [confirmingPromote, setConfirmingPromote] = useState(false)
+  const lastResetVersionRef = useRef(resetVersion)
+  useEffect(() => {
+    if (lastResetVersionRef.current === resetVersion) return
+    lastResetVersionRef.current = resetVersion
+    setConfirmingPromote(false)
+    setNotice('')
+    setHeaderName('')
+    setHeaderValue('')
+  }, [resetVersion])
   const protocol = script.protocol || 'http'
   const httpLike = isDebugHttpLikeProtocol(protocol)
   const count = sessionOverrideCount(overrides)
+  useEffect(() => {
+    if (count === 0 && confirmingPromote) setConfirmingPromote(false)
+  }, [confirmingPromote, count])
   const provenance = useMemo(() => sessionOverrideProvenance(overrides), [overrides])
   const layers = { script: script.config, engine: engineDefaults ?? ENGINE_DEFAULTS_FALLBACK }
   const thinkTimeType = effectiveDebugValue('think_time.type', { session: overrides, ...layers }).value
@@ -136,10 +154,10 @@ export default function DebugSessionOverridesPanel({
     const username = effectiveDebugValue('soap.ws_security.username_token.username', { session: overrides, script: script.config }).value
     return typeof username === 'string' && username.trim() !== ''
   })()
-  const promotePreview = confirmingPromote ? sessionPromotePreview(script.config, overrides) : undefined
+  const promotePreview = confirmingPromote && count > 0 ? sessionPromotePreview(script.config, overrides) : undefined
 
   const set = (path: string, value: unknown) => { setNotice(''); onChange(setSessionOverride(overrides, path, value)) }
-  const reset = (path: string) => { setNotice(''); onChange(resetSessionOverride(overrides, path)) }
+  const reset = (path: string) => { setNotice(''); setConfirmingPromote(false); onChange(resetSessionOverride(overrides, path)) }
 
   /** Why a field cannot take a session value now, or '' when it can. */
   const fieldBlockedReason = (spec: DebugOverrideFieldSpec): string => {
@@ -342,17 +360,30 @@ export default function DebugSessionOverridesPanel({
       aria-label="Session overrides"
       data-testid="debug-session-runtime-overrides"
     >
-      <div className="debugger-settings-head">
-        <strong>Session overrides{count > 0 ? ` (${count})` : ''}</strong>
-      </div>
-      <p className="replay-panel-subtitle" data-testid="debug-session-overrides-source">
-        {storedUnmodified
-          ? 'Runs the saved script with these overrides applied by the controller. The script itself is not sent, so imported credentials and Java VUser approval stay valid.'
-          : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}
-      </p>
-      <p className="replay-panel-subtitle">{DEBUG_SESSION_PRECEDENCE}</p>
+      {!hideHeader && (
+        <div className="debugger-settings-head">
+          <strong>Session overrides{count > 0 ? ` (${count})` : ''}</strong>
+        </div>
+      )}
+      {variant === 'compact' ? (
+        <p className="form-hint" data-testid="debug-session-overrides-source">
+          {storedUnmodified
+            ? 'Applied by the controller to the saved script. The script itself is not sent. Debug options win over session overrides.'
+            : 'The run sends the editor’s copy of the script with these overrides applied on top. Debug options win over session overrides.'}
+        </p>
+      ) : (
+        <>
+          <p className="replay-panel-subtitle" data-testid="debug-session-overrides-source">
+            {storedUnmodified
+              ? 'Runs the saved script with these overrides applied by the controller. The script itself is not sent, so imported credentials and Java VUser approval stay valid.'
+              : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}
+          </p>
+          <p className="replay-panel-subtitle">{DEBUG_SESSION_PRECEDENCE}</p>
+        </>
+      )}
       {variant === 'compact' ? (
         <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled}>
+          <legend className="sr-only">Session runtime overrides</legend>
           {baseUrlSpec && renderSpecField(baseUrlSpec)}
           <RuntimeOverridePanelList
             entries={compactOtherOverrides.map(path => ({ path, value: sessionOverrideValue(overrides, path) }))}
@@ -366,6 +397,7 @@ export default function DebugSessionOverridesPanel({
       ) : (
         <RuntimeSettingsEditor mode="debug" protocol={protocol} script={script} activeGroupId={groupId} onSelectGroup={next => { setGroupId(next); onSelectField?.(null) }} provenance={provenance} searchFields={searchFields}>
           <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled} data-canonical-group={groupId}>
+            <legend className="sr-only">Session runtime overrides</legend>
             {groupNote && <p className="form-hint">{groupNote}</p>}
             {fields.map(renderSpecField)}
             {showHeaders && (

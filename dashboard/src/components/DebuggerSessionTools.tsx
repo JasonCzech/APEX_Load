@@ -93,11 +93,15 @@ export function DebugProfiles({ options, onChange, disabled }: { options: Replay
   const [profiles, setProfiles] = useState(() => { try { return readProfiles(localStorage.getItem('apexload.debug.profiles.v1')) } catch { return [] } })
   const [name, setName] = useState('')
   const [notice, setNotice] = useState('')
-  return <div className="debug-session-tools">
-    <label>Run profile<select disabled={disabled} value="" onChange={e => { const profile = profiles.find(p => p.name === e.target.value); if (profile) onChange({ ...options, ...profile.options }) }}><option value="">Custom session settings</option>{profiles.map(p => <option key={p.name}>{p.name}</option>)}</select></label>
-    <label>Profile name<input disabled={disabled} value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>
-    <button type="button" disabled={disabled || !name.trim()} onClick={() => { const next = [...profiles.filter(p => p.name !== name.trim()), safeProfile(name, options)].slice(-10); setProfiles(next); try { localStorage.setItem('apexload.debug.profiles.v1', JSON.stringify(next)); setNotice('Saved execution controls only. Session variables and target are not stored.') } catch { setNotice('Profile available until this editor closes; browser storage is unavailable.') } }}>Save profile</button>
-    <small role="status">{notice || 'Profiles store execution controls only; variables and target remain specific to this script.'}</small>
+  return <div className="debug-profiles-bar">
+    <div className="replay-options-grid debug-profiles-grid">
+      <label><span>Run profile</span><select className="settings-input" disabled={disabled} value="" onChange={e => { const profile = profiles.find(p => p.name === e.target.value); if (profile) onChange({ ...options, ...profile.options }) }}><option value="">Custom session settings</option>{profiles.map(p => <option key={p.name}>{p.name}</option>)}</select></label>
+      <div className="debug-profile-save-row">
+        <label><span>Profile name</span><input className="settings-input" disabled={disabled} value={name} maxLength={60} placeholder="Save current options as…" onChange={e => setName(e.target.value)} /></label>
+        <button type="button" className="btn btn-sm btn-secondary" disabled={disabled || !name.trim()} onClick={() => { const next = [...profiles.filter(p => p.name !== name.trim()), safeProfile(name, options)].slice(-10); setProfiles(next); try { localStorage.setItem('apexload.debug.profiles.v1', JSON.stringify(next)); setNotice('Saved execution controls only. Session variables and target are not stored.') } catch { setNotice('Profile available until this editor closes; browser storage is unavailable.') } }}>Save profile</button>
+      </div>
+    </div>
+    <small className="form-hint" role="status">{notice || 'Profiles store execution controls only; session variables, sandbox seeds, and runtime overrides remain specific to this script.'}</small>
   </div>
 }
 
