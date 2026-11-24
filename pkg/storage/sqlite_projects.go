@@ -1681,11 +1681,6 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`UPDATE capacity_reservations SET bound_test_id = NULL, bound_test_status = NULL, updated_at = ? WHERE bound_test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{time.Now().UTC(), id}},
 		{`DELETE FROM github_check_intents WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM powerbi_publishes WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},
-		{`DELETE FROM app_settings WHERE EXISTS (
-			SELECT 1 FROM tests t WHERE t.project_id = ?
-			AND (SUBSTR(app_settings.key, 1, LENGTH('report:annotations:' || t.id || ':')) = 'report:annotations:' || t.id || ':'
-				OR SUBSTR(app_settings.key, 1, LENGTH('run:notifications:' || t.id || ':')) = 'run:notifications:' || t.id || ':')
-		)`, []any{id}},
 		{`DELETE FROM github_check_links WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?) OR script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM test_history WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM rca_critiques WHERE project_id = ? OR test_id IN (SELECT id FROM tests WHERE project_id = ?)`, []any{id, id}},

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -76,6 +77,10 @@ func newAnnotationsTestStore(t *testing.T) storage.Store {
 		t.Fatalf("NewSQLiteStore returned error: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	// Report commentary belongs to a run: its table references tests.
+	if err := store.SaveTest(&storage.TestRecord{ID: "t1", ProjectID: storage.DefaultProjectID, Name: "t1", Status: "COMPLETE", StartTime: time.Now().UTC()}); err != nil {
+		t.Fatalf("SaveTest returned error: %v", err)
+	}
 	return store
 }
 

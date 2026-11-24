@@ -165,10 +165,47 @@ var intendedAddedColumns = []struct{ table, column, parent, index string }{
 	{table: "scenarios", column: "project_id", parent: "projects", index: "idx_scenarios_project_id_updated_at"},
 }
 
+// intendedAddedTables are tables the baseline adds on purpose, each with its
+// foreign-key columns and its declared indexes. The per-run app_settings key
+// families became run-owned tables (data-model remediation WP4.3).
+var intendedAddedTables = []struct {
+	table       string
+	foreignKeys []string
+	indexes     []string
+}{
+	{table: "run_report_annotations", foreignKeys: []string{"test_id"}},
+	{table: "run_report_verdicts", foreignKeys: []string{"test_id"}},
+	{table: "run_notification_claims", foreignKeys: []string{"test_id"}},
+	{table: "rca_auto_admissions", foreignKeys: []string{"test_id", "project_id"}, indexes: []string{"idx_rca_auto_admissions_project_id"}},
+}
+
 // baselineAddedObjects are the objects the baseline creates that a fresh
-// install of the reference commit did not, from intendedAddedColumns.
+// install of the reference commit did not, from intendedAddedColumns and
+// intendedAddedTables. Each added table has a text primary key: SQLite backs
+// it with its first autoindex, PostgreSQL with <table>_pkey.
 func baselineAddedObjects(dialect storeDialect) map[string]bool {
 	added := map[string]bool{}
+	for _, change := range intendedAddedTables {
+		added["catalog:"+change.table] = true
+		added["table:"+change.table] = true
+		indexes := append([]string(nil), change.indexes...)
+		if dialect == storeDialectPostgres {
+			indexes = append(indexes, change.table+"_pkey")
+			added["relation:"+change.table] = true
+			added["constraint:"+change.table+"."+change.table+"_pkey"] = true
+			for _, column := range change.foreignKeys {
+				added["constraint:"+change.table+".apexload_fk_"+change.table+"_"+column] = true
+			}
+		} else {
+			indexes = append(indexes, "sqlite_autoindex_"+change.table+"_1")
+		}
+		for _, index := range indexes {
+			added["index:"+index] = true
+			if dialect == storeDialectPostgres {
+				added["relation:"+index] = true
+			}
+		}
+	}
 	for _, change := range intendedAddedColumns {
 		added["index:"+change.index] = true
 		if dialect == storeDialectPostgres {

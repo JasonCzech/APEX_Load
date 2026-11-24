@@ -1128,6 +1128,24 @@ func (o *sqliteStoreOverlay) CompareAndSwapLibraryImportClaims(a0 string, a1 str
 	return o.base().CompareAndSwapLibraryImportClaims(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) CompareAndSwapRunReportAnnotations(a0 storage.RunReportRecord, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CompareAndSwapRunReportAnnotations(storage.RunReportRecord, string) (bool, error)
+	}); ok {
+		return fake.CompareAndSwapRunReportAnnotations(a0, a1)
+	}
+	return o.base().CompareAndSwapRunReportAnnotations(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) CompareAndSwapRunReportVerdict(a0 storage.RunReportRecord, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CompareAndSwapRunReportVerdict(storage.RunReportRecord, string) (bool, error)
+	}); ok {
+		return fake.CompareAndSwapRunReportVerdict(a0, a1)
+	}
+	return o.base().CompareAndSwapRunReportVerdict(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) CompareAndSwapScenarioScheduleOccurrence(a0 *storage.ScenarioScheduleOccurrence, a1 int64) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		CompareAndSwapScenarioScheduleOccurrence(*storage.ScenarioScheduleOccurrence, int64) (bool, error)
@@ -4078,6 +4096,22 @@ func (o *sqliteStoreOverlay) GetRunMonitorJob(a0 string, a1 string) (*storage.Ru
 		return fake.GetRunMonitorJob(a0, a1)
 	}
 	return o.base().GetRunMonitorJob(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetRunReportAnnotations(a0 string, a1 string) (string, error) {
+	if fake, ok := o.fake.(interface {
+		GetRunReportAnnotations(string, string) (string, error)
+	}); ok {
+		return fake.GetRunReportAnnotations(a0, a1)
+	}
+	return o.base().GetRunReportAnnotations(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) GetRunReportVerdict(a0 string) (string, error) {
+	if fake, ok := o.fake.(interface{ GetRunReportVerdict(string) (string, error) }); ok {
+		return fake.GetRunReportVerdict(a0)
+	}
+	return o.base().GetRunReportVerdict(a0)
 }
 
 func (o *sqliteStoreOverlay) GetScenario(a0 string) (*storage.Scenario, []storage.ScenarioScript, error) {
@@ -7658,6 +7692,15 @@ func (o *sqliteStoreOverlay) SaveRunArchiveFailure(a0 *storage.RunArchiveFailure
 		return fake.SaveRunArchiveFailure(a0, a1, a2)
 	}
 	return o.base().SaveRunArchiveFailure(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) SaveRunReportAnnotations(a0 storage.RunReportRecord) error {
+	if fake, ok := o.fake.(interface {
+		SaveRunReportAnnotations(storage.RunReportRecord) error
+	}); ok {
+		return fake.SaveRunReportAnnotations(a0)
+	}
+	return o.base().SaveRunReportAnnotations(a0)
 }
 
 func (o *sqliteStoreOverlay) SaveScenario(a0 *storage.Scenario, a1 []storage.ScenarioScript) error {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -22,6 +23,10 @@ func newReportAnnotationsTestServer(t *testing.T) (*Server, string) {
 
 	server := NewServer(ServerConfig{Store: store})
 	testID := "report-annotations-test"
+	// Commentary rows reference the stored run.
+	if err := store.SaveTest(&storage.TestRecord{ID: testID, ProjectID: storage.DefaultProjectID, Name: "Annotations Run", Status: "COMPLETE", StartTime: time.Now().UTC()}); err != nil {
+		t.Fatalf("SaveTest returned error: %v", err)
+	}
 	server.runner.mu.Lock()
 	server.runner.tests[testID] = &ManagedTest{ID: testID, Name: "Annotations Run", Status: "COMPLETE"}
 	server.runner.mu.Unlock()
@@ -298,4 +303,20 @@ func containsRole(roles []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// A run deleted from storage after the handler found it is not found: the
+// commentary row references the stored run (WP4.3).
+func TestReportAnnotationsSaveForDeletedRunIsNotFound(t *testing.T) {
+	server, testID := newReportAnnotationsTestServer(t)
+	if err := server.store.DeleteTest(testID); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(reportAnnotationsRequest{Title: "Edited", SectionComments: map[string]string{}})
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/tests/"+testID+"/report/annotations?profile=executive", bytes.NewReader(body))
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, req)
+	if resp.Code != http.StatusNotFound {
+		t.Fatalf("PUT status = %d, want 404 (body=%s)", resp.Code, resp.Body.String())
+	}
 }

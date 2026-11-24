@@ -57,7 +57,7 @@ func TestDeleteTestAtomicallyReleasesReservationAndEnqueuesArchiveCleanup(t *tes
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, "retained-powerbi", testID, project.ID, "workspace", "complete", now, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveSetting("report:annotations:"+testID+":engineer", `{}`); err != nil {
+	if err := store.SaveRunReportAnnotations(RunReportRecord{TestID: testID, Profile: "engineer", PayloadJSON: `{}`, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	if claimed, err := store.ClaimRunNotification(testID, "telemetry_acceptance", now); err != nil || !claimed {
@@ -143,8 +143,8 @@ func TestDeleteTestAtomicallyReleasesReservationAndEnqueuesArchiveCleanup(t *tes
 	}
 	for _, query := range []string{
 		`SELECT COUNT(*) FROM powerbi_publishes WHERE test_id = 'delete-with-reservation'`,
-		`SELECT COUNT(*) FROM app_settings WHERE key = 'report:annotations:delete-with-reservation:engineer'`,
-		`SELECT COUNT(*) FROM app_settings WHERE key = 'run:notifications:delete-with-reservation:telemetry_acceptance'`,
+		`SELECT COUNT(*) FROM run_report_annotations WHERE test_id = 'delete-with-reservation'`,
+		`SELECT COUNT(*) FROM run_notification_claims WHERE test_id = 'delete-with-reservation'`,
 	} {
 		var count int
 		if err := store.db.QueryRow(query).Scan(&count); err != nil {

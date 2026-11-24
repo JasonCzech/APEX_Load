@@ -12,26 +12,15 @@ type RunNotificationClaimStore interface {
 	ClaimRunNotification(testID, kind string, now time.Time) (bool, error)
 }
 
-// RunNotificationClaimPrefix scopes a run's notification claims in
-// app_settings; run and project deletion remove them.
-func RunNotificationClaimPrefix(testID string) string {
-	return "run:notifications:" + testID + ":"
-}
-
 func (s *SQLiteStore) ClaimRunNotification(testID, kind string, now time.Time) (bool, error) {
-	// The claim is written only while its run exists, so a deletion racing
-	// the announcement leaves no claim behind and nothing is sent. SQLite
-	// serializes writers; PostgreSQL's READ COMMITTED would let the check
-	// read a run row a deletion has locked but not yet removed, so there it
-	// takes a share lock and waits for the deletion to finish.
-	exists := `SELECT 1 FROM tests WHERE id = ?`
-	if s.db.dialect == storeDialectPostgres {
-		exists += ` FOR SHARE`
+	// The claim row references its run, so a claim for a deleted run fails on
+	// the foreign key and a deletion racing the announcement leaves no claim
+	// behind. On PostgreSQL the key check waits for a deletion that holds the
+	// run row and then fails once it commits.
+	claimed, err := execAffectedOne(s.db.Exec(`INSERT INTO run_notification_claims (test_id, kind, claimed_at, marker) VALUES (?, ?, ?, '')
+		ON CONFLICT(test_id, kind) DO NOTHING`, testID, kind, now.UTC()))
+	if isForeignKeyConstraintErr(err) {
+		return false, nil
 	}
-	result, err := s.db.Exec(`INSERT INTO app_settings(key,value,updated_at) SELECT ?,?,? WHERE EXISTS (`+exists+`) ON CONFLICT(key) DO NOTHING`, RunNotificationClaimPrefix(testID)+kind, now.UTC().Format(time.RFC3339Nano), now.UTC(), testID)
-	if err != nil {
-		return false, err
-	}
-	affected, err := result.RowsAffected()
-	return affected == 1, err
+	return claimed, err
 }
