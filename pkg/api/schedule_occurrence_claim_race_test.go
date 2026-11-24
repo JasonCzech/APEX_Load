@@ -127,6 +127,7 @@ func TestExecutionPlanScheduleClaimLosesRaceToConcurrentDisable(t *testing.T) {
 		release:     make(chan struct{}),
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	saveReservationProjects(t, store.SQLiteStore, "default")
 	plan := &storage.ExecutionPlan{
 		ID: "execution-plan-claim-race", ProjectID: "default", Name: "Claim Race", RunMode: "parallel",
 		CreatedAt: now, UpdatedAt: now,
@@ -418,6 +419,7 @@ func TestExecutionPlanScheduleCosmeticUpdatePreservesDueOccurrence(t *testing.T)
 	defer store.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	due := now.Add(-10 * time.Second)
+	saveReservationProjects(t, store, "default")
 	plan := &storage.ExecutionPlan{
 		ID: "execution-plan-due-anchor", ProjectID: "default", Name: "Due Anchor", RunMode: "parallel",
 		CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),

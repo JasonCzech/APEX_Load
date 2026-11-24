@@ -348,6 +348,7 @@ func TestCapacityIntentObservationDoesNotBindWarmTaskByPosition(t *testing.T) {
 func TestEnsureRunCapacityCancelsKnownPartialCapacityOnReconcileFailure(t *testing.T) {
 	server, genericStore := newTimeslotServer(t)
 	store := genericStore.(*storage.SQLiteStore)
+	saveReservationProjects(t, store, "project")
 	pool := &storage.FleetPool{ID: "pool-partial", Name: "burst", Status: "active", ExecutionTargetID: "target-partial", LifecycleMode: storage.FleetLifecycleWarmBurst, ReadinessTimeoutSeconds: 30}
 	saveCapacityTestPool(t, store, pool)
 	backend := &fakeCapacityBackend{

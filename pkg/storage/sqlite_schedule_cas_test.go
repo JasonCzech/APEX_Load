@@ -93,12 +93,11 @@ func TestSQLiteScenarioScheduleApprovalResolutionIsAtomic(t *testing.T) {
 		t.Fatalf("SaveScenario: %v", err)
 	}
 	schedule := &ScenarioSchedule{ID: "schedule-approval", ScenarioID: "scenario-a", ProjectID: DefaultProjectID, Revision: 1, Name: "A", CronExpr: "0 * * * *", Enabled: true, PendingApprovalID: "approval-a", CreatedAt: now, UpdatedAt: now}
-	if created, err := store.CreateScenarioScheduleIfAbsent(schedule); err != nil || !created {
-		t.Fatalf("create schedule = %v, %v", created, err)
-	}
+	// The schedule names its approval, which names the schedule: they are
+	// written together (pending_approval_id references the approval).
 	pending := &ScenarioScheduleApproval{ID: "approval-a", ScheduleID: schedule.ID, ScenarioID: schedule.ScenarioID, ProjectID: DefaultProjectID, ScheduleRevision: 1, Policy: "project_admin", Status: "pending", RequestedAt: now, CreatedAt: now, UpdatedAt: now}
-	if err := store.SaveScenarioScheduleApproval(pending); err != nil {
-		t.Fatalf("SaveScenarioScheduleApproval: %v", err)
+	if created, err := store.SaveScenarioScheduleWithApproval(schedule, pending, 0); err != nil || !created {
+		t.Fatalf("create schedule with approval = %v, %v", created, err)
 	}
 	type result struct {
 		status  string

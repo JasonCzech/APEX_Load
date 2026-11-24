@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,6 +20,50 @@ const capacitySettingsFenceLockKey = "settings-reservations"
 // silently stripping capacity from a run that has already crossed the atomic
 // SHAKEOUT/INITIALIZING boundary.
 var ErrCapacityReservationBoundActiveTest = errors.New("capacity reservation is bound to an active test")
+
+// ErrCapacityReservationReferenced refuses deleting a reservation that a
+// scenario schedule or an execution plan names as its timeslot. Those keys
+// are NO ACTION (WP4.5, owner decision): clearing them would turn "needs this
+// booking" into "needs no booking", so the schedule or plan must drop the
+// timeslot first.
+var ErrCapacityReservationReferenced = errors.New("capacity reservation is the timeslot of a schedule or execution plan")
+
+// CapacityReservationReference names a schedule or plan that uses a
+// reservation as its timeslot. Kind is "scenario_schedule" or
+// "execution_plan".
+type CapacityReservationReference struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// CapacityReservationReferencedError is ErrCapacityReservationReferenced
+// with the schedules and plans that hold the reservation, so the caller can
+// say which ones to change.
+type CapacityReservationReferencedError struct {
+	References []CapacityReservationReference
+}
+
+func (e *CapacityReservationReferencedError) Error() string {
+	names := make([]string, 0, len(e.References))
+	for _, reference := range e.References {
+		label := strings.ReplaceAll(reference.Kind, "_", " ") + " " + strconv.Quote(reference.Name)
+		if strings.TrimSpace(reference.Name) == "" {
+			label = strings.ReplaceAll(reference.Kind, "_", " ") + " " + reference.ID
+		}
+		names = append(names, label)
+	}
+	return ErrCapacityReservationReferenced.Error() + ": " + strings.Join(names, ", ") + "; remove the timeslot from them first"
+}
+
+func (e *CapacityReservationReferencedError) Unwrap() error { return ErrCapacityReservationReferenced }
+
+// capacityReservationUnreferencedSQL keeps the retention sweeps away from a
+// reservation a schedule or plan still names; such a reservation stays until
+// the schedule or plan drops it. Use with the reservation aliased as
+// "reservation".
+const capacityReservationUnreferencedSQL = `NOT EXISTS (SELECT 1 FROM scenario_schedules referencing_schedule WHERE referencing_schedule.timeslot_id = reservation.id)
+	AND NOT EXISTS (SELECT 1 FROM execution_plans referencing_plan WHERE referencing_plan.timeslot_id = reservation.id)`
 
 func acquireCapacitySettingsFence(tx *storeTx, updatedAt time.Time) error {
 	_, err := tx.Exec(`INSERT INTO capacity_approval_locks (lock_key, updated_at) VALUES (?, ?)
@@ -167,7 +212,7 @@ func saveCapacityReservationRow(executor testSaveExecutor, reservation *Capacity
 			updated_at=excluded.updated_at`,
 		reservation.ID, reservation.ProjectID, reservation.ScenarioID, reservation.StartAt, reservation.EndAt,
 		reservation.Timezone, requestedCapacityJSON,
-		reservation.ApprovalState, reservation.ApprovalID, reservation.BoundTestID, reservation.BoundTestStatus,
+		reservation.ApprovalState, reservation.ApprovalID, nullableStringPointer(reservation.BoundTestID), reservation.BoundTestStatus,
 		reservation.ConflictSummary, reservation.CreatedAt, reservation.UpdatedAt)
 	return err
 }
@@ -315,7 +360,7 @@ func (s *SQLiteStore) UpdateCapacityReservationDetails(reservation *CapacityRese
 			WHERE id = ? AND updated_at = ? AND approval_state = 'approved'`,
 			reservation.ProjectID, reservation.ScenarioID, reservation.StartAt, reservation.EndAt,
 			reservation.Timezone, requestedCapacityJSON,
-			reservation.ApprovalState, reservation.ApprovalID, reservation.BoundTestID, reservation.BoundTestStatus,
+			reservation.ApprovalState, reservation.ApprovalID, nullableStringPointer(reservation.BoundTestID), reservation.BoundTestStatus,
 			reservation.ConflictSummary, reservation.UpdatedAt, reservation.ID, expectedUpdatedAt)
 		if err != nil {
 			return err
@@ -745,6 +790,7 @@ func (s *SQLiteStore) DeleteCapacityReservationsEndedBefore(cutoff time.Time) (i
 		WHERE timeslot_id IN (
 			SELECT reservation.id FROM capacity_reservations reservation
 			WHERE reservation.end_at < ?
+			  AND `+capacityReservationUnreferencedSQL+`
 			  AND (TRIM(COALESCE(reservation.bound_test_id, '')) = '' OR NOT EXISTS (
 				SELECT 1 FROM tests bound_test
 				WHERE bound_test.id = reservation.bound_test_id
@@ -754,7 +800,7 @@ func (s *SQLiteStore) DeleteCapacityReservationsEndedBefore(cutoff time.Time) (i
 		return 0, err
 	}
 	result, err := tx.Exec(`DELETE FROM capacity_reservations
-		WHERE end_at < ?
+		WHERE id IN (SELECT reservation.id FROM capacity_reservations reservation WHERE reservation.end_at < ? AND `+capacityReservationUnreferencedSQL+`)
 		  AND (TRIM(COALESCE(bound_test_id, '')) = '' OR NOT EXISTS (
 			SELECT 1 FROM tests bound_test
 			WHERE bound_test.id = capacity_reservations.bound_test_id
@@ -783,6 +829,7 @@ func (s *SQLiteStore) DeleteRejectedCapacityReservationsBefore(cutoff time.Time)
 		WHERE timeslot_id IN (
 			SELECT reservation.id FROM capacity_reservations reservation
 			WHERE reservation.approval_state = 'rejected' AND reservation.updated_at < ?
+			  AND `+capacityReservationUnreferencedSQL+`
 			  AND (TRIM(COALESCE(reservation.bound_test_id, '')) = '' OR NOT EXISTS (
 				SELECT 1 FROM tests bound_test
 				WHERE bound_test.id = reservation.bound_test_id
@@ -792,7 +839,7 @@ func (s *SQLiteStore) DeleteRejectedCapacityReservationsBefore(cutoff time.Time)
 		return 0, err
 	}
 	result, err := tx.Exec(`DELETE FROM capacity_reservations
-		WHERE approval_state = 'rejected' AND updated_at < ?
+		WHERE id IN (SELECT reservation.id FROM capacity_reservations reservation WHERE reservation.approval_state = 'rejected' AND reservation.updated_at < ? AND `+capacityReservationUnreferencedSQL+`)
 		  AND (TRIM(COALESCE(bound_test_id, '')) = '' OR NOT EXISTS (
 			SELECT 1 FROM tests bound_test
 			WHERE bound_test.id = capacity_reservations.bound_test_id
@@ -831,6 +878,26 @@ func (s *SQLiteStore) DeleteCapacityReservation(id string) error {
 	}
 	if strings.EqualFold(strings.TrimSpace(approvalState), "approved") || (boundTestID != nil && strings.TrimSpace(*boundTestID) != "") {
 		return fmt.Errorf("approved or bound capacity reservation cannot be deleted; reject and unbind it first")
+	}
+	rows, err := tx.Query(`SELECT 'scenario_schedule', id, name FROM scenario_schedules WHERE timeslot_id = ?
+		UNION ALL SELECT 'execution_plan', id, name FROM execution_plans WHERE timeslot_id = ?
+		ORDER BY 1, 2`, id, id)
+	if err != nil {
+		return err
+	}
+	referenced := &CapacityReservationReferencedError{}
+	if err := collectRows(rows, func(rows *sql.Rows) error {
+		var reference CapacityReservationReference
+		if err := rows.Scan(&reference.Kind, &reference.ID, &reference.Name); err != nil {
+			return err
+		}
+		referenced.References = append(referenced.References, reference)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(referenced.References) > 0 {
+		return referenced
 	}
 	if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE timeslot_id = ?`, id); err != nil {
 		return err

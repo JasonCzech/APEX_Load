@@ -808,7 +808,7 @@ func saveScenarioDataPoolBindingsTx(tx *storeTx, scenarioID string, bindings []S
 			return fmt.Errorf("encode live table options: %w", err)
 		}
 		if _, err := tx.Exec(`INSERT INTO scenario_data_pool_bindings (id, scenario_id, pool_id, alias, access_mode, selection_strategy, created_at, updated_at, live_options_json, scope, project_table_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, binding.ID, scenarioID, nullableLiveBindingPoolID(binding), binding.Alias, binding.AccessMode, binding.SelectionStrategy, binding.CreatedAt, binding.UpdatedAt, string(liveOptions), binding.Scope, binding.ProjectTableID); err != nil {
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, binding.ID, scenarioID, nullableLiveBindingPoolID(binding), binding.Alias, binding.AccessMode, binding.SelectionStrategy, binding.CreatedAt, binding.UpdatedAt, string(liveOptions), binding.Scope, nullableString(binding.ProjectTableID)); err != nil {
 			return err
 		}
 	}

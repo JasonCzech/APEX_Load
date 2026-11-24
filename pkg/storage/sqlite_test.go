@@ -1074,6 +1074,7 @@ func TestSQLiteStorePersistsTimeslotID(t *testing.T) {
 	defer store.Close()
 
 	slot := "timeslot-77"
+	seedReferenceReservation(t, store, slot, DefaultProjectID)
 	record := &TestRecord{
 		ID:          "test-bound",
 		Name:        "Bound Checkout",
@@ -1773,6 +1774,7 @@ func TestSQLiteStoreUsageAccountingSnapshots(t *testing.T) {
 	}
 	defer store.Close()
 
+	seedReferenceProjects(t, store, "project-a", "project-b")
 	firstGeneratedAt := time.Date(2026, 5, 18, 10, 0, 0, 0, time.UTC)
 	secondGeneratedAt := firstGeneratedAt.Add(time.Hour)
 	if err := store.SaveUsageAccountingSnapshot(&UsageAccountingSnapshot{

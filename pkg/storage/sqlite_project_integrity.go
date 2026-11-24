@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 )
@@ -14,6 +15,27 @@ var ErrOwnedProjectNotFound = errors.New("project not found")
 // child mutation with project deletion. Several newer project-owned tables do
 // not carry schema-level foreign keys for legacy-database compatibility, so
 // their write paths must enforce the same invariant explicitly.
+// keyShareOwningProjectFirst takes, on PostgreSQL and inside a transaction,
+// the FOR KEY SHARE lock that a project_id foreign key takes, before the
+// writer locks any other row of the project (a scenario, a plan, a schedule)
+// or inserts a row whose other foreign keys key-share such rows. Project
+// delete holds the project row FOR UPDATE and then deletes those rows; a
+// writer that held one of them while waiting for the project's key share
+// would deadlock with it (WP4.5 added the project keys). Taken first, the
+// writer waits for the delete instead. A no-op on SQLite and outside a
+// transaction. A missing project is left to the write's own key to refuse.
+func keyShareOwningProjectFirst(executor testSaveExecutor, projectID string) error {
+	tx, ok := executor.(*storeTx)
+	if !ok || tx.dialect != storeDialectPostgres {
+		return nil
+	}
+	var id string
+	if err := tx.QueryRow(`SELECT id FROM projects WHERE id = ? FOR KEY SHARE`, normalizeProjectID(projectID)).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("lock the owning project: %w", err)
+	}
+	return nil
+}
+
 func lockProjectForOwnedMutation(tx *storeTx, projectID string) (string, error) {
 	return lockProjectForOwnedMutationContext(context.Background(), tx, projectID)
 }

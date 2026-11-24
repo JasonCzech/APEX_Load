@@ -12,6 +12,10 @@ func TestPowerBIPublishRoundTrip(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	defer store.Close()
+	seedReferenceProjects(t, store, "proj-1")
+	if err := store.SaveTest(&TestRecord{ID: "test-1", Name: "run", Status: "COMPLETE", ProjectID: "proj-1", StartTime: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
 
 	if latest, err := store.GetLatestPowerBIPublishForTest("test-1"); err != nil || latest != nil {
 		t.Fatalf("expected empty history, got %v err=%v", latest, err)

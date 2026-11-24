@@ -592,7 +592,7 @@ func (s *SQLiteStore) SaveGeneratorMetadata(metadata *GeneratorMetadata) error {
 			target=excluded.target, fleet_pool_id=excluded.fleet_pool_id, region=excluded.region,
 			provider_id=excluded.provider_id, provider_status=excluded.provider_status, cordoned=excluded.cordoned,
 			tags_json=excluded.tags_json, updated_at=excluded.updated_at`,
-		metadata.GeneratorID, metadata.Target, metadata.FleetPoolID, metadata.Region, metadata.ProviderID,
+		metadata.GeneratorID, metadata.Target, nullableStringPointer(metadata.FleetPoolID), metadata.Region, metadata.ProviderID,
 		metadata.ProviderStatus, cordoned, marshalTags(metadata.Tags), metadata.CreatedAt, metadata.UpdatedAt)
 	return err
 }
@@ -648,7 +648,7 @@ func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch Generator
 	}
 	var fleetPoolID any
 	if patch.FleetPoolID != nil {
-		fleetPoolID = *patch.FleetPoolID
+		fleetPoolID = nullableString(*patch.FleetPoolID)
 	}
 	cordoned := 0
 	if patch.Cordoned != nil && *patch.Cordoned {

@@ -26,6 +26,7 @@ func TestSQLiteStorePersistsScenarioSchedules(t *testing.T) {
 	if err := store.SaveScenario(scenario, []ScenarioScript{{ScriptID: script.ID, VUsers: 1}}); err != nil {
 		t.Fatalf("SaveScenario returned error: %v", err)
 	}
+	seedReferenceReservation(t, store, "timeslot-42", "checkout")
 	nextRun := time.Date(2026, time.May, 17, 1, 0, 0, 0, time.UTC)
 	disabledFrom := time.Date(2026, time.May, 20, 0, 0, 0, 0, time.UTC)
 	disabledUntil := time.Date(2026, time.May, 27, 0, 0, 0, 0, time.UTC)

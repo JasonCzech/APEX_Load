@@ -242,12 +242,14 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 		`CREATE TABLE IF NOT EXISTS baseline_comparison_snapshots (
             id TEXT PRIMARY KEY, project_id TEXT NOT NULL, test_id TEXT NOT NULL,
             payload TEXT NOT NULL, created_at DATETIME NOT NULL,
-            FOREIGN KEY (test_id) REFERENCES tests(id) ON DELETE CASCADE
+            FOREIGN KEY (test_id) REFERENCES tests(id) ON DELETE CASCADE,
+            FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
         )`,
 		`CREATE TABLE IF NOT EXISTS scenario_comparison_policies (
             scenario_id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
             revision BIGINT NOT NULL, payload TEXT NOT NULL,
-            FOREIGN KEY (scenario_id) REFERENCES scenarios(id) ON DELETE CASCADE
+            FOREIGN KEY (scenario_id) REFERENCES scenarios(id) ON DELETE CASCADE,
+            FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
         )`,
 		`CREATE TABLE IF NOT EXISTS script_library_assignments (
             item_id TEXT PRIMARY KEY,
@@ -353,7 +355,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			expires_at DATETIME,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			FOREIGN KEY(release_id) REFERENCES releases(id)
+			FOREIGN KEY(release_id) REFERENCES releases(id),
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS scenarios (
 			id TEXT PRIMARY KEY,
@@ -413,7 +416,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			updated_at DATETIME NOT NULL,
 			FOREIGN KEY(scenario_id) REFERENCES scenarios(id),
 			FOREIGN KEY(release_id) REFERENCES releases(id),
-			FOREIGN KEY(last_run_test_id) REFERENCES tests(id)
+			FOREIGN KEY(last_run_test_id) REFERENCES tests(id),
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+			FOREIGN KEY(timeslot_id) REFERENCES capacity_reservations(id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS scenario_schedule_occurrences (
 			id TEXT PRIMARY KEY,
@@ -434,7 +439,10 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			updated_at DATETIME NOT NULL,
 			UNIQUE(schedule_id, planned_at),
 			FOREIGN KEY(schedule_id) REFERENCES scenario_schedules(id),
-			FOREIGN KEY(test_id) REFERENCES tests(id)
+			FOREIGN KEY(test_id) REFERENCES tests(id),
+			FOREIGN KEY(scenario_id) REFERENCES scenarios(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+			FOREIGN KEY(approval_id) REFERENCES scenario_schedule_approvals(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS scenario_schedule_approvals (
 			id TEXT PRIMARY KEY,
@@ -452,7 +460,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			required_role TEXT,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			FOREIGN KEY(schedule_id) REFERENCES scenario_schedules(id)
+			FOREIGN KEY(schedule_id) REFERENCES scenario_schedules(id),
+			FOREIGN KEY(scenario_id) REFERENCES scenarios(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS scheduler_leases (
 			name TEXT PRIMARY KEY,
@@ -557,7 +567,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			live_options_json TEXT,
 			UNIQUE(scenario_id, alias),
 			FOREIGN KEY(scenario_id) REFERENCES scenarios(id),
-			FOREIGN KEY(pool_id) REFERENCES shared_data_pools(id)
+			FOREIGN KEY(pool_id) REFERENCES shared_data_pools(id),
+			FOREIGN KEY(project_table_id) REFERENCES project_live_tables(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS projects (
 			id TEXT PRIMARY KEY,
@@ -816,7 +827,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			continuity_checkpoint_json TEXT,
 			execution_generation BIGINT NOT NULL DEFAULT 0,
 			runtime_settings_json TEXT,
-			materialization_key TEXT
+			materialization_key TEXT,
+			FOREIGN KEY(timeslot_id) REFERENCES capacity_reservations(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS test_history (
 			test_id TEXT,
@@ -966,7 +978,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			last_error TEXT,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			FOREIGN KEY(test_id) REFERENCES tests(id)
+			FOREIGN KEY(test_id) REFERENCES tests(id),
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS run_archive_collection_intents (
             test_id TEXT PRIMARY KEY,
@@ -1022,7 +1035,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			intent_token TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			FOREIGN KEY(test_id) REFERENCES tests(id)
+			FOREIGN KEY(test_id) REFERENCES tests(id),
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS app_settings (
 			key TEXT PRIMARY KEY,
@@ -1060,7 +1074,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			base_missing ` + dialect.booleanColumnDDL(true, false) + `,
 			content_hash TEXT,
 			synced_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(script_id) REFERENCES scripts(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS github_script_sync_claims (
 			script_id TEXT PRIMARY KEY,
@@ -1145,7 +1160,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			started_by TEXT,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			completed_at DATETIME
+			completed_at DATETIME,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS github_webhook_deliveries (
 			delivery_id TEXT PRIMARY KEY,
@@ -1205,7 +1221,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			requested_by TEXT,
 			published_at DATETIME,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(test_id) REFERENCES tests(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS service_accounts (
 			id TEXT PRIMARY KEY,
@@ -1296,7 +1314,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			project_id TEXT CHECK (project_id <> ''),
 			generated_at DATETIME NOT NULL,
 			payload_json TEXT NOT NULL,
-			created_at DATETIME NOT NULL
+			created_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS external_result_imports (
 			id TEXT PRIMARY KEY,
@@ -1310,7 +1329,10 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			summary_json TEXT,
 			raw_json TEXT,
 			archive_record_json TEXT,
-			created_at DATETIME NOT NULL
+			created_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+			FOREIGN KEY(scenario_id) REFERENCES scenarios(id) ON DELETE SET NULL,
+			FOREIGN KEY(release_id) REFERENCES releases(id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS script_recordings (
 			script_id TEXT PRIMARY KEY,
@@ -1330,7 +1352,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			correlation_sidecar_version INTEGER NOT NULL DEFAULT 0,
 			correlation_status_projected_at DATETIME,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(script_id) REFERENCES scripts(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS authoring_sessions (
 			id TEXT PRIMARY KEY,
@@ -1342,7 +1366,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			review_state_json TEXT,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			last_accessed_at DATETIME NOT NULL
+			last_accessed_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS capacity_reservations (
 			id TEXT PRIMARY KEY,
@@ -1358,7 +1383,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			bound_test_status TEXT,
 			conflict_summary TEXT,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+			FOREIGN KEY(bound_test_id) REFERENCES tests(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS capacity_approval_locks (
 			lock_key TEXT PRIMARY KEY,
@@ -1551,7 +1578,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			target TEXT NOT NULL,
 			status TEXT NOT NULL DEFAULT 'provisioned',
 			joined_at DATETIME NOT NULL,
-			UNIQUE(pool_id, generator_id)
+			UNIQUE(pool_id, generator_id),
+			FOREIGN KEY(pool_id) REFERENCES fleet_pools(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS generator_metadata (
 			generator_id TEXT PRIMARY KEY,
@@ -1563,7 +1591,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			cordoned INTEGER DEFAULT 0,
 			tags_json TEXT,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(fleet_pool_id) REFERENCES fleet_pools(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS provisioning_requests (
 			id TEXT PRIMARY KEY,
@@ -1587,14 +1616,16 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			requested_by_subject TEXT,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			completed_at DATETIME
+			completed_at DATETIME,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS provisioning_events (
 			id TEXT PRIMARY KEY,
 			request_id TEXT NOT NULL,
 			event_type TEXT NOT NULL,
 			message TEXT,
-			timestamp DATETIME NOT NULL
+			timestamp DATETIME NOT NULL,
+			FOREIGN KEY(request_id) REFERENCES provisioning_requests(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS capacity_instance_intents (
 			id TEXT PRIMARY KEY,
@@ -1645,7 +1676,11 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			overlap_policy TEXT,
 			status TEXT DEFAULT 'draft',
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+			FOREIGN KEY(application_id) REFERENCES applications(id),
+			FOREIGN KEY(release_id) REFERENCES releases(id),
+			FOREIGN KEY(timeslot_id) REFERENCES capacity_reservations(id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS execution_plan_runs (
 			id TEXT PRIMARY KEY,
@@ -1658,7 +1693,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			revision INTEGER NOT NULL DEFAULT 1,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			completed_at DATETIME
+			completed_at DATETIME,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS execution_plan_schedules (
 			id TEXT PRIMARY KEY,
@@ -1685,7 +1721,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			actor_display_name TEXT NOT NULL DEFAULT '',
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			FOREIGN KEY(plan_id) REFERENCES execution_plans(id)
+			FOREIGN KEY(plan_id) REFERENCES execution_plans(id),
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+			FOREIGN KEY(release_id) REFERENCES releases(id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS execution_plan_approvals (
 			id TEXT PRIMARY KEY,
@@ -1703,7 +1741,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			run_id TEXT,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
-			FOREIGN KEY(plan_id) REFERENCES execution_plans(id)
+			FOREIGN KEY(plan_id) REFERENCES execution_plans(id),
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS execution_plan_schedule_occurrences (
 			id TEXT PRIMARY KEY,
@@ -1726,7 +1765,10 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
 			UNIQUE(schedule_id, planned_at),
-			FOREIGN KEY(schedule_id) REFERENCES execution_plan_schedules(id)
+			FOREIGN KEY(schedule_id) REFERENCES execution_plan_schedules(id),
+			FOREIGN KEY(plan_id) REFERENCES execution_plans(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+			FOREIGN KEY(approval_id) REFERENCES execution_plan_approvals(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS object_repositories (
 			id TEXT PRIMARY KEY,
@@ -1737,7 +1779,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			objects_json TEXT,
 			auto_promote_on_heal ` + dialect.booleanColumnDDL(false, false) + `,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS correlation_rulesets (
 			id TEXT PRIMARY KEY,
@@ -1749,7 +1792,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			rules_projection_version INTEGER NOT NULL DEFAULT 0,
 			rules_projected_at DATETIME,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS threshold_evaluations (
             test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
@@ -1782,7 +1826,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			last_seen_at DATETIME,
 			allowed_metric_packs_json TEXT,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS elk_connections (
 			id TEXT PRIMARY KEY,
@@ -1858,7 +1903,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			kind TEXT,
 			component_json TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		// Scenario-builder drafts saved to the project: not scenarios, so nothing
 		// can launch one. scenario_id names the scenario an edit draft changes.
@@ -1872,7 +1918,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_by TEXT,
 			updated_by TEXT,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+			FOREIGN KEY(scenario_id) REFERENCES scenarios(id) ON DELETE CASCADE
 		)`,
 		// The dialect selects this boolean type and default explicitly; the
 		// schema parity tests guard compatibility with existing databases.
@@ -1891,7 +1939,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			diagnostics_json TEXT,
 			created_by TEXT,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS grafana_import_sessions (
 			id TEXT PRIMARY KEY,
@@ -1902,7 +1951,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			expires_at DATETIME NOT NULL,
 			claim_token TEXT,
 			claimed_at DATETIME,
-			created_at DATETIME NOT NULL
+			created_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS dashboard_definitions (
 			id TEXT PRIMARY KEY,
@@ -1914,7 +1964,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			revision BIGINT NOT NULL DEFAULT 1,
 			definition_json TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
-			updated_at DATETIME NOT NULL
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS dashboard_definition_revisions (
 			definition_id TEXT NOT NULL,
@@ -1926,14 +1977,17 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			visibility TEXT NOT NULL,
 			definition_json TEXT NOT NULL,
 			saved_at DATETIME NOT NULL,
-			PRIMARY KEY (definition_id, revision)
+			PRIMARY KEY (definition_id, revision),
+			FOREIGN KEY(definition_id) REFERENCES dashboard_definitions(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS grafana_dashboard_snapshots (
 			test_id TEXT PRIMARY KEY,
 			project_id TEXT NOT NULL,
 			payload_json TEXT NOT NULL,
 			captured_at DATETIME NOT NULL,
-			FOREIGN KEY(test_id) REFERENCES tests(id)
+			FOREIGN KEY(test_id) REFERENCES tests(id),
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS rca_evidence_revisions (
 			id TEXT PRIMARY KEY,
@@ -2146,6 +2200,23 @@ var schemaIndexesAfterIndexWave = []schemaIndex{
 	{name: "idx_admin_support_requests_created_at_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_created_at_id ON admin_support_requests(created_at DESC, id DESC)`},
 	{name: "idx_admin_support_requests_idempotency_key_hash", query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_support_requests_idempotency_key_hash ON admin_support_requests(idempotency_key_hash)`},
 	{name: "idx_rca_auto_admissions_project_id", query: `CREATE INDEX IF NOT EXISTS idx_rca_auto_admissions_project_id ON rca_auto_admissions(project_id)`},
+	// WP4.5: an index leading on the child column of every reference it constrained (lint L1).
+	{name: "idx_entra_graph_refreshes_user_id", query: `CREATE INDEX IF NOT EXISTS idx_entra_graph_refreshes_user_id ON entra_graph_refreshes(user_id)`},
+	{name: "idx_execution_plan_schedule_occurrences_approval_id", query: `CREATE INDEX IF NOT EXISTS idx_execution_plan_schedule_occurrences_approval_id ON execution_plan_schedule_occurrences(approval_id)`},
+	{name: "idx_execution_plan_schedule_occurrences_plan_id", query: `CREATE INDEX IF NOT EXISTS idx_execution_plan_schedule_occurrences_plan_id ON execution_plan_schedule_occurrences(plan_id)`},
+	{name: "idx_execution_plan_schedules_release_id", query: `CREATE INDEX IF NOT EXISTS idx_execution_plan_schedules_release_id ON execution_plan_schedules(release_id)`},
+	{name: "idx_execution_plans_application_id", query: `CREATE INDEX IF NOT EXISTS idx_execution_plans_application_id ON execution_plans(application_id)`},
+	{name: "idx_execution_plans_release_id", query: `CREATE INDEX IF NOT EXISTS idx_execution_plans_release_id ON execution_plans(release_id)`},
+	{name: "idx_execution_plans_timeslot_id", query: `CREATE INDEX IF NOT EXISTS idx_execution_plans_timeslot_id ON execution_plans(timeslot_id)`},
+	{name: "idx_external_result_imports_release_id", query: `CREATE INDEX IF NOT EXISTS idx_external_result_imports_release_id ON external_result_imports(release_id)`},
+	{name: "idx_external_result_imports_scenario_id", query: `CREATE INDEX IF NOT EXISTS idx_external_result_imports_scenario_id ON external_result_imports(scenario_id)`},
+	{name: "idx_scenario_data_pool_bindings_project_table_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_data_pool_bindings_project_table_id ON scenario_data_pool_bindings(project_table_id)`},
+	{name: "idx_scenario_drafts_scenario_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_drafts_scenario_id ON scenario_drafts(scenario_id)`},
+	{name: "idx_scenario_schedule_approvals_scenario_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_approvals_scenario_id ON scenario_schedule_approvals(scenario_id)`},
+	{name: "idx_scenario_schedule_occurrences_approval_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_approval_id ON scenario_schedule_occurrences(approval_id)`},
+	{name: "idx_scenario_schedule_occurrences_scenario_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_scenario_id ON scenario_schedule_occurrences(scenario_id)`},
+	{name: "idx_scenario_schedules_timeslot_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedules_timeslot_id ON scenario_schedules(timeslot_id)`},
+	{name: "idx_script_recordings_project_id", query: `CREATE INDEX IF NOT EXISTS idx_script_recordings_project_id ON script_recordings(project_id)`},
 }
 
 var schemaIndexesBeforeIndexWave = []schemaIndex{

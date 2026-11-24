@@ -174,7 +174,8 @@ func projectLiveTableSchemaStatements() []string {
 			checkpoint_hash TEXT NOT NULL,
 			journal_bytes BIGINT NOT NULL,
 			journal_count BIGINT NOT NULL,
-			FOREIGN KEY(table_id) REFERENCES project_live_tables(id)
+			FOREIGN KEY(table_id) REFERENCES project_live_tables(id),
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_project_live_table_instances_table ON project_live_table_instances(table_id,state,id)`,
 		`CREATE TABLE IF NOT EXISTS project_live_table_journal (
@@ -205,7 +206,8 @@ func projectLiveTableSchemaStatements() []string {
 			retire_after DATETIME,
 			settled_revision BIGINT,
 			UNIQUE(test_id,run_incarnation,group_name,alias),
-			FOREIGN KEY(instance_id) REFERENCES project_live_table_instances(id)
+			FOREIGN KEY(instance_id) REFERENCES project_live_table_instances(id),
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_project_live_table_attachments_run ON project_live_table_attachments(project_id,test_id,state)`,
 		`CREATE INDEX IF NOT EXISTS idx_project_live_table_attachments_instance ON project_live_table_attachments(instance_id,state,retire_after)`,

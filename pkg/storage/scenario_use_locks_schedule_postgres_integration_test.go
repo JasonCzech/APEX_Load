@@ -114,6 +114,23 @@ func TestPostgresProjectDeleteDoesNotDeadlockWithScenarioFirstWriters(t *testing
 				return err
 			}
 		}},
+		// Since WP4.5 scenario_schedules.project_id is a key, so the
+		// schedule insert key-shares the project; the bind takes that lock
+		// before the scenario row (keyShareOwningProjectFirst).
+		"schedule create": {planBlocker, func(t *testing.T, store *PostgresStore, projectID, scenarioID string, _ *ScenarioSchedule) func() error {
+			return func() error {
+				_, err := store.CreateScenarioScheduleIfAbsent(&ScenarioSchedule{ID: "projdel-schedule-2", ScenarioID: scenarioID, ProjectID: projectID,
+					Name: "s2", CronExpr: "* * * * *", Enabled: true, CreatedAt: now, UpdatedAt: now})
+				return err
+			}
+		}},
+		"execution plan schedule create": {planBlocker, func(t *testing.T, store *PostgresStore, projectID, _ string, _ *ScenarioSchedule) func() error {
+			return func() error {
+				_, err := store.CreateExecutionPlanScheduleIfAbsent(&ExecutionPlanSchedule{ID: "projdel-plan-schedule", PlanID: "projdel-blocker", ProjectID: projectID,
+					Name: "ps", CronExpr: "* * * * *", Enabled: true, CreatedAt: now, UpdatedAt: now})
+				return err
+			}
+		}},
 		"approval save": {scheduleBlocker, func(t *testing.T, store *PostgresStore, _, _ string, schedule *ScenarioSchedule) func() error {
 			return func() error {
 				return store.SaveScenarioScheduleApproval(&ScenarioScheduleApproval{ID: "projdel-approval", ScheduleID: schedule.ID,

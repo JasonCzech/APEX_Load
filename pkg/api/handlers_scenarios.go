@@ -662,6 +662,11 @@ func (s *Server) handleScenarioSchedulePreview(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, preview)
 }
 
+// A store foreign-key refusal of a record the request names (a timeslot,
+// release or application removed meanwhile) answers 409 (writeError,
+// storage.ErrReferenceConflict).
+//
+// OpenAPI-Responses: 409
 func (s *Server) handleCreateScenarioSchedule(w http.ResponseWriter, r *http.Request) {
 	schedules := s.schedulingDomainService()
 	var req CreateScenarioScheduleRequest
@@ -705,6 +710,11 @@ func (s *Server) handleListScenarioSchedules(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"schedules": schedules, "count": len(schedules), "clock_changes": scenarioScheduleClockChanges(schedules, time.Now().UTC())})
 }
 
+// A store foreign-key refusal of a record the request names (a timeslot,
+// release or application removed meanwhile) answers 409 (writeError,
+// storage.ErrReferenceConflict).
+//
+// OpenAPI-Responses: 409
 func (s *Server) handleUpdateScenarioSchedule(w http.ResponseWriter, r *http.Request) {
 	schedules := s.schedulingDomainService()
 	var req CreateScenarioScheduleRequest

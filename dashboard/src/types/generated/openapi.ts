@@ -353,6 +353,14 @@ export interface components {
       "role": string;
       "sha256": string;
     };
+    "CapacityReservationReferencedResponse": {
+      "error": string;
+      "references"?: Array<{
+        "id": string;
+        "kind": "scenario_schedule" | "execution_plan";
+        "name": string;
+      }>;
+    };
     "EnterpriseArchiveCollectionMember": {
       "error"?: string;
       "response"?: components["schemas"]["EnterpriseArchiveScriptReviewResponse"];
@@ -44401,6 +44409,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "413": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -65003,6 +65016,11 @@ export interface operations {
       "403": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["CapacityReservationReferencedResponse"];
         };
       };
       "503": {

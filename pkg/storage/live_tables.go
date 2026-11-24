@@ -476,8 +476,55 @@ func (s *SQLiteStore) CloseLiveTable(ctx context.Context, id string, revision ui
 
 func liveTableSchemaStatements() []string {
 	return []string{
-		`CREATE TABLE IF NOT EXISTS live_tables(id TEXT PRIMARY KEY,test_id TEXT NOT NULL,project_id TEXT NOT NULL,run_incarnation TEXT NOT NULL,alias TEXT NOT NULL,profile TEXT NOT NULL,durability TEXT NOT NULL,state TEXT NOT NULL,seed_digest TEXT NOT NULL,seed_metadata TEXT NOT NULL,owner_lease_name TEXT NOT NULL,owner_id TEXT NOT NULL,owner_generation BIGINT NOT NULL,revision BIGINT NOT NULL,checkpoint_revision BIGINT NOT NULL,created_at DATETIME NOT NULL,updated_at DATETIME NOT NULL,initial_checkpoint_hash TEXT NOT NULL,checkpoint_payload TEXT NOT NULL,checkpoint_hash TEXT NOT NULL,journal_bytes BIGINT NOT NULL,journal_count BIGINT NOT NULL,UNIQUE(test_id,run_incarnation,alias))`,
-		`CREATE TABLE IF NOT EXISTS live_table_journal(table_id TEXT NOT NULL,revision BIGINT NOT NULL,previous_revision BIGINT NOT NULL,payload TEXT NOT NULL,payload_hash TEXT NOT NULL,created_at DATETIME NOT NULL,PRIMARY KEY(table_id,revision))`,
-		`CREATE TABLE IF NOT EXISTS live_table_finalizations(table_id TEXT PRIMARY KEY,project_id TEXT NOT NULL,mode TEXT NOT NULL,request_digest TEXT NOT NULL,output_pool_id TEXT NOT NULL,state TEXT NOT NULL,result_json TEXT NOT NULL,created_at DATETIME NOT NULL,updated_at DATETIME NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS live_tables (
+			id TEXT PRIMARY KEY,
+			test_id TEXT NOT NULL,
+			project_id TEXT NOT NULL,
+			run_incarnation TEXT NOT NULL,
+			alias TEXT NOT NULL,
+			profile TEXT NOT NULL,
+			durability TEXT NOT NULL,
+			state TEXT NOT NULL,
+			seed_digest TEXT NOT NULL,
+			seed_metadata TEXT NOT NULL,
+			owner_lease_name TEXT NOT NULL,
+			owner_id TEXT NOT NULL,
+			owner_generation BIGINT NOT NULL,
+			revision BIGINT NOT NULL,
+			checkpoint_revision BIGINT NOT NULL,
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL,
+			initial_checkpoint_hash TEXT NOT NULL,
+			checkpoint_payload TEXT NOT NULL,
+			checkpoint_hash TEXT NOT NULL,
+			journal_bytes BIGINT NOT NULL,
+			journal_count BIGINT NOT NULL,
+			UNIQUE(test_id,run_incarnation,alias),
+			FOREIGN KEY(test_id) REFERENCES tests(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS live_table_journal (
+			table_id TEXT NOT NULL,
+			revision BIGINT NOT NULL,
+			previous_revision BIGINT NOT NULL,
+			payload TEXT NOT NULL,
+			payload_hash TEXT NOT NULL,
+			created_at DATETIME NOT NULL,
+			PRIMARY KEY(table_id,revision),
+			FOREIGN KEY(table_id) REFERENCES live_tables(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS live_table_finalizations (
+			table_id TEXT PRIMARY KEY,
+			project_id TEXT NOT NULL,
+			mode TEXT NOT NULL,
+			request_digest TEXT NOT NULL,
+			output_pool_id TEXT NOT NULL,
+			state TEXT NOT NULL,
+			result_json TEXT NOT NULL,
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL,
+			FOREIGN KEY(table_id) REFERENCES live_tables(id) ON DELETE CASCADE,
+			FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+		)`,
 	}
 }

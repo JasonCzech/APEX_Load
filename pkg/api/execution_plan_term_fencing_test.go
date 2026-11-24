@@ -351,6 +351,7 @@ func TestSequentialExecutionPlanRecoveryClosesClaimBeforeCreateCrashWindow(t *te
 	if err != nil || !acquired || oldLease == nil {
 		t.Fatalf("acquire old lease = (%v, %#v, %v)", acquired, oldLease, err)
 	}
+	saveReservationProjects(t, oldStore, "project-a")
 	plan := &storage.ExecutionPlan{ID: "sequential-crash-plan", ProjectID: "project-a", Name: "Sequential crash", RunMode: "sequential", CreatedAt: now, UpdatedAt: now}
 	if saved, err := oldStore.SaveExecutionPlanIfLeaseTermHeld(plan, executionLeaseName, oldOwner, oldLease.Generation); err != nil || !saved {
 		t.Fatalf("save plan = (%v, %v)", saved, err)
