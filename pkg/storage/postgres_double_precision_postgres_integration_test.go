@@ -139,7 +139,7 @@ func TestPostgresFloatColumnsRoundTripEightBytePrecision(t *testing.T) {
 	if _, err := store.db.Exec(`INSERT INTO scenarios (id, project_id, name, duration, created_at, updated_at) VALUES ('wp36-scenario', 'unassigned', 'WP3.6', '1m', ?, ?)`, timestamp, timestamp); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO scripts (id, name) VALUES ('wp36-script', 'WP3.6')`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO scripts (id, name, project_id) VALUES ('wp36-script', 'WP3.6', 'unassigned')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`INSERT INTO scenario_scripts (scenario_id, sort_order, script_id) VALUES ('wp36-scenario', 0, 'wp36-script')`); err != nil {

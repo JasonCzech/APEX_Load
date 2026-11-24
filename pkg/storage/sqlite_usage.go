@@ -32,7 +32,7 @@ func (s *SQLiteStore) SaveUsageAccountingSnapshot(snapshot *UsageAccountingSnaps
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id, generated_at=excluded.generated_at, payload_json=excluded.payload_json, created_at=excluded.created_at`,
 		snapshot.ID,
-		snapshot.ProjectID,
+		nullableString(snapshot.ProjectID),
 		snapshot.GeneratedAt,
 		snapshot.PayloadJSON,
 		snapshot.CreatedAt,
@@ -66,7 +66,9 @@ func (s *SQLiteStore) ListUsageAccountingSnapshots(projectID string, limit int, 
 	if offset < 0 {
 		offset = 0
 	}
-	query := `SELECT id, project_id, generated_at, payload_json, created_at FROM usage_accounting_snapshots`
+	// project_id is NULL for a global snapshot (WP4.1: never ''); the Go
+	// value spells that as "".
+	query := `SELECT id, COALESCE(project_id, ''), generated_at, payload_json, created_at FROM usage_accounting_snapshots`
 	args := []any{}
 	if !allProjects {
 		query += ` WHERE project_id = ?`

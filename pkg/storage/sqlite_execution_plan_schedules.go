@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const executionPlanScheduleColumns = `id, plan_id, COALESCE(project_id, ''), COALESCE(revision, 1), name, cron_expr,
+const executionPlanScheduleColumns = `id, plan_id, project_id, COALESCE(revision, 1), name, cron_expr,
 	COALESCE(timezone, ''), COALESCE(release_id, ''), COALESCE(run_name_template, ''), COALESCE(enabled, 1), COALESCE(missed_run_policy, ''),
 	COALESCE(conflict_summary, ''), COALESCE(next_required_action, ''), COALESCE(last_run_run_id, ''),
 	last_run_at, next_run_at, disabled_from, disabled_until, COALESCE(last_error, ''),
@@ -336,7 +336,7 @@ func normalizeExecutionPlanScheduleActor(schedule *ExecutionPlanSchedule) {
 
 func bindExecutionPlanScheduleParent(executor testSaveExecutor, schedule *ExecutionPlanSchedule) error {
 	var projectID string
-	if err := executor.QueryRow(`SELECT COALESCE(project_id, '') FROM execution_plans WHERE id = ?`, schedule.PlanID).Scan(&projectID); err != nil {
+	if err := executor.QueryRow(`SELECT project_id FROM execution_plans WHERE id = ?`, schedule.PlanID).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("execution plan not found: " + schedule.PlanID)
 		}
@@ -538,7 +538,7 @@ func (s *SQLiteStore) DeleteTerminalExecutionPlanScheduleOccurrencesBefore(cutof
 	return result.RowsAffected()
 }
 
-const executionPlanScheduleOccurrenceColumns = `id, schedule_id, plan_id, COALESCE(project_id, ''), COALESCE(schedule_revision, 1),
+const executionPlanScheduleOccurrenceColumns = `id, schedule_id, plan_id, project_id, COALESCE(schedule_revision, 1),
 	COALESCE(revision, 1), COALESCE(transition_token, ''), planned_at, materialized_at, status,
 	COALESCE(reason_code, ''), COALESCE(run_id, ''), COALESCE(approval_id, ''), COALESCE(conflict_summary, ''),
 	COALESCE(actor_type, 'legacy'), COALESCE(actor_subject, 'controller:execution-plan-schedule-occurrence-legacy'),
@@ -916,7 +916,7 @@ func bindExecutionPlanScheduleOccurrenceParent(executor testSaveExecutor, occurr
 	}
 	var planID, projectID, actorType, actorSubject, actorDisplayName string
 	var scheduleRevision int
-	if err := executor.QueryRow(`SELECT plan_id, COALESCE(project_id, ''), COALESCE(revision, 1),
+	if err := executor.QueryRow(`SELECT plan_id, project_id, COALESCE(revision, 1),
 		COALESCE(actor_type, 'legacy'), COALESCE(actor_subject, 'controller:execution-plan-schedule-legacy'), COALESCE(actor_display_name, '')
 		FROM execution_plan_schedules WHERE id = ?`, occurrence.ScheduleID).
 		Scan(&planID, &projectID, &scheduleRevision, &actorType, &actorSubject, &actorDisplayName); err != nil {
@@ -982,7 +982,7 @@ func (s *SQLiteStore) ListExecutionPlanScheduleOccurrencesByTimeRange(projectID 
 	query := `SELECT ` + executionPlanScheduleOccurrenceColumns + ` WHERE planned_at >= ? AND planned_at < ?`
 	args := []any{from.UTC(), to.UTC()}
 	if !allProjects {
-		query += ` AND COALESCE(project_id, '') = ?`
+		query += ` AND project_id = ?`
 		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY planned_at DESC`

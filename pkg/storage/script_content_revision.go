@@ -98,7 +98,7 @@ func validateScriptAuthoringPrecondition(expected ScriptAuthoringPrecondition) e
 }
 
 func scriptSelectColumns(dialect storeDialect) string {
-	return `id, COALESCE(ref_key, ''), name, protocol, version, COALESCE(project_id, ''), folder_id, generated_by, generated_from,
+	return `id, COALESCE(ref_key, ''), name, protocol, version, project_id, folder_id, generated_by, generated_from,
  COALESCE(metadata_json, ''), COALESCE(goal_config_json, ''), config, data_sources, COALESCE(parameters, ''), init, actions, teardown,
  created_at, updated_at, (SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND ` + archiveIncarnationMatch(dialect, "a.incarnation", "scripts.created_at") + `), COALESCE(content_revision, '')`
 }
@@ -286,7 +286,7 @@ func (s *SQLiteStore) ListScriptAuthoringSnapshots(projectID string, folderID *s
 // claimScriptAuthoringTx locks the parent before any authored child write.
 // Parent identity/ownership are checked independently of the nonce.
 func claimScriptAuthoringTx(tx *storeTx, id string, expected ScriptAuthoringPrecondition) error {
-	query := `SELECT COALESCE(project_id, ''), created_at, COALESCE(content_revision, '') FROM scripts WHERE id = ?`
+	query := `SELECT project_id, created_at, COALESCE(content_revision, '') FROM scripts WHERE id = ?`
 	if tx.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
@@ -363,7 +363,7 @@ func (s *SQLiteStore) deleteScriptConditional(id string, expectedUpdatedAt time.
 	}
 	defer tx.Rollback()
 	var project string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id,'') FROM scripts WHERE id=?`, id).Scan(&project); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM scripts WHERE id=?`, id).Scan(&project); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, ErrScriptAuthoringNotFound
 		}
@@ -375,7 +375,7 @@ func (s *SQLiteStore) deleteScriptConditional(id string, expectedUpdatedAt time.
 	if err := lockRequiredPlacementParent(tx, `UPDATE projects SET updated_at=updated_at WHERE id=?`, normalizeProjectID(project), "script", "project"); err != nil {
 		return false, err
 	}
-	query := `SELECT COALESCE(project_id,''),updated_at FROM scripts WHERE id=?`
+	query := `SELECT project_id,updated_at FROM scripts WHERE id=?`
 	if tx.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}

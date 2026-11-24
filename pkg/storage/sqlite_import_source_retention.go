@@ -230,7 +230,7 @@ func ImportSourceScriptFingerprint(script *dsl.Script) (string, error) {
 
 func loadImportSourceRetentionScriptTx(tx *storeTx, scriptID string, lock bool) (*dsl.Script, error) {
 	// scriptRowColumnNames in order, with this read's own defaults for NULLs.
-	query := `SELECT id, COALESCE(ref_key, ''), name, protocol, version, COALESCE(project_id, ''), folder_id, COALESCE(generated_by, ''), COALESCE(generated_from, ''), COALESCE(metadata_json, '{}'), COALESCE(goal_config_json, ''), COALESCE(config, '{}'), COALESCE(data_sources, '[]'), COALESCE(parameters, '[]'), COALESCE(init, '[]'), COALESCE(actions, '[]'), COALESCE(teardown, '[]'), created_at, updated_at
+	query := `SELECT id, COALESCE(ref_key, ''), name, protocol, version, project_id, folder_id, COALESCE(generated_by, ''), COALESCE(generated_from, ''), COALESCE(metadata_json, '{}'), COALESCE(goal_config_json, ''), COALESCE(config, '{}'), COALESCE(data_sources, '[]'), COALESCE(parameters, '[]'), COALESCE(init, '[]'), COALESCE(actions, '[]'), COALESCE(teardown, '[]'), created_at, updated_at
 		FROM scripts WHERE id = ?`
 	if lock {
 		query += ` FOR UPDATE`

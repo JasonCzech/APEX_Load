@@ -77,7 +77,7 @@ func (s *SQLiteStore) CreateMonitoringCollector(collector *MonitoringCollector) 
 	return tx.Commit()
 }
 
-const monitoringCollectorSelect = `SELECT id, COALESCE(project_id, ''), name, COALESCE(description, ''),
+const monitoringCollectorSelect = `SELECT id, project_id, name, COALESCE(description, ''),
 	COALESCE(token_hash, ''), COALESCE(health, 'unreachable'), last_seen_at, COALESCE(allowed_metric_packs_json, ''),
 	created_at, updated_at FROM monitoring_collectors`
 

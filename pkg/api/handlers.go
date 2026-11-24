@@ -2427,6 +2427,15 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	// correlation ID and return a generic message referencing that ID. Inside
 	// the access logger the ID is the request ID, so the reported ref also
 	// finds the request's access line.
+	//
+	// A store error from a project_id constraint (storage.ErrProjectIDRequired,
+	// WP4.1) is the caller's missing project, not a server fault: answer 400
+	// with the sentinel's text and none of the driver detail.
+	if status >= http.StatusInternalServerError && strings.Contains(msg, storage.ErrProjectIDRequired.Error()) {
+		slog.Warn("store refused a write without a project", "detail", scrub.Value(msg, scrub.Policy{}))
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": storage.ErrProjectIDRequired.Error()})
+		return
+	}
 	if status >= http.StatusInternalServerError {
 		writeJSON(w, status, map[string]string{
 			"error": "internal server error",

@@ -20,10 +20,10 @@ type BrowserResourceArchiveIdentity struct {
 // browserResourceArchiveIdentityQuery selects the run before joining its
 // archive; the arguments are the id twice.
 const browserResourceArchiveIdentityQuery = `WITH candidate_test AS (
-  SELECT 0 AS match_rank, id, COALESCE(project_id,'') AS project_id, COALESCE(materialization_key,'') AS materialization_key, start_time
+  SELECT 0 AS match_rank, id, project_id AS project_id, COALESCE(materialization_key,'') AS materialization_key, start_time
   FROM tests WHERE id=?
   UNION ALL
-  SELECT 1 AS match_rank, id, COALESCE(project_id,'') AS project_id, COALESCE(materialization_key,'') AS materialization_key, start_time
+  SELECT 1 AS match_rank, id, project_id AS project_id, COALESCE(materialization_key,'') AS materialization_key, start_time
   FROM tests WHERE ` + testRefKeyLookup + `
  ), selected_test AS (
   SELECT id, project_id, materialization_key, start_time FROM candidate_test ORDER BY match_rank, id LIMIT 1

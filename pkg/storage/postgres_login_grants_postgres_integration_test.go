@@ -151,7 +151,7 @@ func TestPostgresSelectOnlyLoginOpensAndWritesFail(t *testing.T) {
 		t.Fatalf("select-only login: %v", err)
 	}
 	defer closePostgresStore(t, store)
-	if _, err := store.db.Exec(`INSERT INTO scripts (id, name) VALUES ('selonly', 'x')`); err == nil {
+	if _, err := store.db.Exec(`INSERT INTO scripts (id, name, project_id) VALUES ('selonly', 'x', 'unassigned')`); err == nil {
 		t.Fatal("a write by a select-only login succeeded")
 	}
 }
@@ -193,7 +193,7 @@ func TestPostgresNonOwnerDMLLoginOpens(t *testing.T) {
 		t.Fatalf("non-owner DML login: %v", err)
 	}
 	defer closePostgresStore(t, store)
-	if _, err := store.db.Exec(`INSERT INTO scripts (id, name) VALUES ('dml', 'x')`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO scripts (id, name, project_id) VALUES ('dml', 'x', 'unassigned')`); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 }

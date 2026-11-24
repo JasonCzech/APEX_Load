@@ -113,7 +113,7 @@ func TestPostgresRenamedSchemaIsRefusedUntilItsFunctionsArePinned(t *testing.T) 
 	store := openPostgresBootStore(t, renamedURL)
 	defer closePostgresStore(t, store)
 	beforeOld, beforeRenamed := pgRevisions(t, admin, old), pgRevisions(t, admin, renamed)
-	if _, err := store.db.Exec(`INSERT INTO scripts (id, name) VALUES ('ren', 'x')`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO scripts (id, name, project_id) VALUES ('ren', 'x', 'unassigned')`); err != nil {
 		t.Fatalf("insert into the renamed schema: %v", err)
 	}
 	if afterOld, afterRenamed := pgRevisions(t, admin, old), pgRevisions(t, admin, renamed); afterOld != beforeOld || afterRenamed == beforeRenamed {

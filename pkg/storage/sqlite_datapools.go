@@ -51,7 +51,7 @@ func (s *SQLiteStore) SaveDataPool(pool *SharedDataPool) error {
 	if _, err := lockProjectForOwnedMutation(tx, pool.ProjectID); err != nil {
 		return err
 	}
-	ownerQuery := `SELECT COALESCE(project_id, ''), updated_at FROM shared_data_pools WHERE id = ?`
+	ownerQuery := `SELECT project_id, updated_at FROM shared_data_pools WHERE id = ?`
 	if tx.dialect == storeDialectPostgres {
 		ownerQuery += ` FOR UPDATE`
 	}
@@ -70,8 +70,8 @@ func (s *SQLiteStore) SaveDataPool(pool *SharedDataPool) error {
 	result, err := tx.Exec(`INSERT INTO shared_data_pools (id, name, description, schema_json, columns_json, project_id, created_at, updated_at, archived_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, schema_json=excluded.schema_json, columns_json=excluded.columns_json, updated_at=excluded.updated_at, archived_at=excluded.archived_at
-		WHERE COALESCE(NULLIF(TRIM(shared_data_pools.project_id), ''), ?) = excluded.project_id`,
-		pool.ID, pool.Name, pool.Description, string(schemaJSON), columnsJSON, pool.ProjectID, pool.CreatedAt, pool.UpdatedAt, pool.ArchivedAt, DefaultProjectID)
+		WHERE shared_data_pools.project_id = excluded.project_id`,
+		pool.ID, pool.Name, pool.Description, string(schemaJSON), columnsJSON, pool.ProjectID, pool.CreatedAt, pool.UpdatedAt, pool.ArchivedAt)
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,7 @@ func (s *SQLiteStore) updateDataPoolIfUnchanged(pool *SharedDataPool, expectedUp
 	var currentProjectID, currentColumnsJSON string
 	var currentUpdatedAt time.Time
 	var currentUpdatedRaw string
-	currentQuery := `SELECT COALESCE(project_id, ''), updated_at, CAST(updated_at AS TEXT), COALESCE(columns_json, '') FROM shared_data_pools WHERE id = ?`
+	currentQuery := `SELECT project_id, updated_at, CAST(updated_at AS TEXT), COALESCE(columns_json, '') FROM shared_data_pools WHERE id = ?`
 	if tx.dialect == storeDialectPostgres {
 		currentQuery += ` FOR UPDATE`
 	}
@@ -282,7 +282,7 @@ func (s *SQLiteStore) UpdateDataPoolColumnsIfUnchanged(poolID string, expected, 
 func (s *SQLiteStore) GetDataPool(id string) (*SharedDataPool, error) {
 	var pool SharedDataPool
 	var schemaJSON, columnsJSON string
-	err := s.db.QueryRow(`SELECT id, name, COALESCE(description, ''), COALESCE(schema_json, ''), COALESCE(columns_json, ''), COALESCE(project_id, ''), created_at, updated_at, archived_at FROM shared_data_pools WHERE id = ?`, id).Scan(
+	err := s.db.QueryRow(`SELECT id, name, COALESCE(description, ''), COALESCE(schema_json, ''), COALESCE(columns_json, ''), project_id, created_at, updated_at, archived_at FROM shared_data_pools WHERE id = ?`, id).Scan(
 		&pool.ID, &pool.Name, &pool.Description, &schemaJSON, &columnsJSON, &pool.ProjectID, &pool.CreatedAt, &pool.UpdatedAt, &pool.ArchivedAt)
 	if err != nil {
 		return nil, err
@@ -342,7 +342,7 @@ func (s *SQLiteStore) listDataPools(includeArchived bool, projectID string) ([]D
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT id, name, COALESCE(description, ''), COALESCE(schema_json, ''), COALESCE(columns_json, ''), COALESCE(project_id, ''), created_at, updated_at, archived_at, COALESCE(row_count, 0) FROM shared_data_pools`
+	query := `SELECT id, name, COALESCE(description, ''), COALESCE(schema_json, ''), COALESCE(columns_json, ''), project_id, created_at, updated_at, archived_at, COALESCE(row_count, 0) FROM shared_data_pools`
 	args := make([]any, 0, 2)
 	if !allProjects {
 		query += ` WHERE project_id = ?`
@@ -1470,7 +1470,7 @@ func lockDataPoolParentForMutation(tx *storeTx, poolID string) (string, error) {
 		return "", errors.New("data pool id is required")
 	}
 	var projectID string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM shared_data_pools WHERE id = ?`, poolID).Scan(&projectID); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM shared_data_pools WHERE id = ?`, poolID).Scan(&projectID); err != nil {
 		return "", err
 	}
 	projectID = normalizeProjectID(projectID)
@@ -1478,7 +1478,7 @@ func lockDataPoolParentForMutation(tx *storeTx, poolID string) (string, error) {
 		return "", err
 	}
 	result, err := tx.Exec(`UPDATE shared_data_pools SET updated_at = updated_at
-		WHERE id = ? AND COALESCE(NULLIF(TRIM(project_id), ''), ?) = ?`, poolID, DefaultProjectID, projectID)
+		WHERE id = ? AND project_id = ?`, poolID, projectID)
 	if err != nil {
 		return "", err
 	}

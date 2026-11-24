@@ -315,15 +315,14 @@ func exerciseRunDeletionDeletesEvaluations(t *testing.T, store *SQLiteStore) {
 			t.Fatal(err)
 		}
 	}
-	// A legacy run without a project: its jobs were stored under the
-	// normalized project, which the deletion uses too.
+	// A run saved without a project: SaveTest stores the default project,
+	// and its jobs were stored under the normalized project, which the
+	// deletion uses too. The column refuses NULL (WP4.1).
 	if err := store.SaveTest(&TestRecord{ID: "legacy", Name: "legacy", ScenarioID: "scenario", Status: "COMPLETE", Groups: []any{}, StartTime: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	// SaveTest normalizes the project; a row written before projects existed
-	// has none.
-	if _, err := store.db.Exec(`UPDATE tests SET project_id = NULL WHERE id = ?`, "legacy"); err != nil {
-		t.Fatal(err)
+	if _, err := store.db.Exec(`UPDATE tests SET project_id = NULL WHERE id = ?`, "legacy"); err == nil {
+		t.Fatal("a run's project was set to NULL")
 	}
 	for _, job := range []struct {
 		id, subject string

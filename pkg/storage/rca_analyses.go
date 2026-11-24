@@ -107,7 +107,7 @@ func lockRCARunTx(tx *storeTx, project, test string) error {
 		return err
 	}
 	var owner string
-	if err := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM tests WHERE id = ?`, test).Scan(&owner); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM tests WHERE id = ?`, test).Scan(&owner); err != nil {
 		return err
 	}
 	// Runs stored before project scoping have no project ID and belong to the

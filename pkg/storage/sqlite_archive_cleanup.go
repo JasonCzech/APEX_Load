@@ -257,7 +257,7 @@ func (s *SQLiteStore) SaveArchiveCleanupJob(job *ArchiveCleanupJob) error {
 		return err
 	}
 	defer tx.Rollback()
-	testQuery := `SELECT COALESCE(project_id, '') FROM tests WHERE id = ?`
+	testQuery := `SELECT project_id FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 	}
@@ -312,7 +312,7 @@ func (s *SQLiteStore) SaveArchiveCleanupJobIfArchiveUnchanged(job *ArchiveCleanu
 		return false, err
 	}
 	defer tx.Rollback()
-	testQuery := `SELECT COALESCE(project_id, '') FROM tests WHERE id = ?`
+	testQuery := `SELECT project_id FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 	}

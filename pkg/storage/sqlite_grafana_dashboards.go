@@ -289,7 +289,7 @@ func validateGrafanaBindings(bindings map[string]string) error {
 	return nil
 }
 
-const grafanaDashboardSelect = `SELECT id, COALESCE(project_id, ''), name, COALESCE(description, ''),
+const grafanaDashboardSelect = `SELECT id, project_id, name, COALESCE(description, ''),
 	COALESCE(source_title, ''), COALESCE(source_uid, ''), COALESCE(source_sha256, ''),
 	COALESCE(schema_version, 0), COALESCE(enabled, 1),
 	COALESCE(panels_json, ''), COALESCE(bindings_json, ''), COALESCE(diagnostics_json, ''),
