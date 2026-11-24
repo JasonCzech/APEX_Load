@@ -107,22 +107,19 @@ type scriptRowScanner interface{ Scan(...any) error }
 
 func scanScriptAuthoringRow(row scriptRowScanner) (*ScriptAuthoringSnapshot, error) {
 	var script dsl.Script
-	var metadata, goals, config, data, parameters, init, actions, teardown, revision string
-	if err := row.Scan(&script.ID, &script.RefKey, &script.Name, &script.Protocol, &script.Version,
-		&script.ProjectID, &script.FolderID, &script.GeneratedBy, &script.GeneratedFrom,
-		&metadata, &goals, &config, &data, &parameters, &init, &actions, &teardown,
-		&script.CreatedAt, &script.UpdatedAt, &script.ArchivedAt, &revision); err != nil {
+	var encoded storedScriptJSON
+	var revision string
+	if err := row.Scan(append(scriptRowScanTargets(&script, &encoded), &script.ArchivedAt, &revision)...); err != nil {
 		return nil, err
 	}
 	if !ValidScriptContentRevision(revision) {
 		return nil, ErrScriptAuthoringUnavailable
 	}
-	if err := decodeStoredScriptJSON(&script, metadata, goals, config, data, parameters, init, actions, teardown); err != nil {
+	if err := encoded.decodeInto(&script); err != nil {
 		return nil, fmt.Errorf("decode script %s: %w", script.ID, err)
 	}
 	recognizeLegacyCredentialPreservingImport(&script)
-	size := len(metadata) + len(goals) + len(config) + len(data) + len(parameters) + len(init) + len(actions) + len(teardown)
-	return &ScriptAuthoringSnapshot{Script: &script, ContentRevision: revision, ContentBytes: size}, nil
+	return &ScriptAuthoringSnapshot{Script: &script, ContentRevision: revision, ContentBytes: encoded.size()}, nil
 }
 
 func readScriptAuthoringSnapshotTx(tx *storeTx, id string) (*ScriptAuthoringSnapshot, error) {

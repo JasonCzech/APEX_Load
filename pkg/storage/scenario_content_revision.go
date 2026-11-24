@@ -651,7 +651,8 @@ func (s *SQLiteStore) updateScenarioAuthoringIfCurrent(input *Scenario, groups [
 	return &ScenarioAuthoringMutationResult{Snapshot: snapshot, Applied: true}, nil
 }
 func updateScenarioAuthoredRowTx(tx *storeTx, scenario *Scenario, assignment, goals, runtime, traffic, joint []byte) error {
-	_, err := tx.Exec(`UPDATE scenarios SET ref_key=?,name=?,workload_shape_id=?,duration=?,start_delay=?,scenario_mode=?,termination_mode=?,shakeout_enabled=?,resource_baseline_enabled=?,assignment_json=?,goal_config_json=?,runtime_settings_json=?,traffic_profile_json=?,joint_evidence_json=?,telemetry_acceptance_policy_id=?,telemetry_budget_policy_id=?,updated_at=? WHERE id=?`, scenario.RefKey, scenario.Name, scenario.WorkloadShapeID, scenario.Duration, scenario.StartDelay, scenario.ScenarioMode, scenario.TerminationMode, scenario.ScriptShakeout, scenario.ResourceBaseline, string(assignment), string(goals), string(runtime), string(traffic), string(joint), scenarioTelemetryPolicyValue(scenario), scenarioTelemetryBudgetPolicyValue(scenario), scenario.UpdatedAt, scenario.ID)
+	_, err := tx.Exec(`UPDATE scenarios SET `+scenarioUpdateFromArgs+` WHERE id=?`,
+		append(scenarioUpdateValues(scenario, assignment, goals, runtime, traffic, joint), scenario.ID)...)
 	return err
 }
 

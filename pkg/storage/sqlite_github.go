@@ -654,14 +654,9 @@ func (s *SQLiteStore) CommitGitHubScriptImport(script *dsl.Script, link *GitHubS
 		if err != nil {
 			return GitHubScriptImportConflict, err
 		}
-		result, err := tx.Exec(`INSERT INTO scripts
-			(id, ref_key, name, protocol, version, project_id, folder_id, generated_by, generated_from,
-			 metadata_json, goal_config_json, config, data_sources, parameters, init, actions, teardown, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO NOTHING`, script.ID, script.RefKey, script.Name, script.Protocol, script.Version,
-			script.ProjectID, script.FolderID, script.GeneratedBy, script.GeneratedFrom,
-			encoded.metadata, encoded.goals, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown,
-			script.CreatedAt, script.UpdatedAt)
+		result, err := tx.Exec(`INSERT INTO scripts (`+scriptRowColumns+`)
+			VALUES (`+scriptRowPlaceholders+`)
+			ON CONFLICT(id) DO NOTHING`, scriptRowValues(script, encoded)...)
 		if err != nil {
 			return GitHubScriptImportConflict, err
 		}

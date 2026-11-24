@@ -118,3 +118,18 @@ var spine = []spineEdge{
 	{"execution_targets", "cluster_connection_id", "cluster_connections", false},
 	{"execution_targets", "cloud_connection_id", "cloud_connections", false},
 }
+
+// tableNotes say what a table holds when its name says something else
+// (data-model remediation WP3.4). The names stay as they are (a rename was
+// tried and reverted), so the document says what the rows are instead. Each
+// note is rendered under its domain's table; validate() requires the table
+// to exist.
+var tableNotes = map[string]string{
+	"tests":                       "Holds runs: one row per run of a scenario (or of scripts run on their own), with its status, timing and frozen settings. A test definition is a scenario.",
+	"bruno_source_artifacts":      "Despite the name, holds the retained source files of every import format, not only Bruno; `source_format` says which.",
+	"bruno_source_revisions":      "Despite the name, holds the import source history of scripts from every import format, not only Bruno, one row per import or re-import; `source_format` says which.",
+	"bruno_native_import_batches": "Bruno only: the receipt of one native Bruno collection import, which can create several scripts.",
+	"appdynamics_inspections":     "Despite the name, holds the inspections (connection tests, discovery and previews) of Prometheus connections. AppDynamics monitoring is retired: rows whose `provider` is `appdynamics` are historical records only.",
+	"appdynamics_quota_pools":     "Despite the name, holds the shared request-quota pools of the Prometheus, Elastic and Dynatrace integrations, one per monitored account; no AppDynamics data.",
+	"appdynamics_quota_leases":    "Despite the name, holds the executors admitted to each pool in `appdynamics_quota_pools` by the Prometheus, Elastic and Dynatrace integrations; no AppDynamics data.",
+}
