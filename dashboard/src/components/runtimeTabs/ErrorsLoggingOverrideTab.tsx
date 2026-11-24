@@ -8,6 +8,7 @@ import { MessageDetailFields } from '../MessageDetailFields'
 import PropertyAnalyticsFields from '../PropertyAnalyticsFields'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from '../runEvidenceRedactionCopy'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
+import { useRuntimeCompanionRail } from '../runtime-settings/RuntimeCompanionRailContext'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { runtimeFieldEffectiveDefault } from '../runtime-settings/runtimeEffectiveDefaults'
 import {
@@ -101,6 +102,7 @@ export default function ErrorsLoggingOverrideTab({
   renderField,
   children,
 }: ErrorsLoggingOverrideTabProps) {
+  const companionRail = useRuntimeCompanionRail()
   const loggingHeadingId = useId()
   const patchLog = (next: Partial<LogSettings>) => editSection('log', next)
   const patchErrorHandling = (next: Partial<ErrorHandlingSettings>) => editSection('error_handling', next)
@@ -129,7 +131,7 @@ export default function ErrorsLoggingOverrideTab({
   const boolField = (path: string, hint: string, inheritedValue: boolean, effectiveValue: boolean, write: (next: boolean) => void, label = catalogLabel(path)) => renderField(path, label, (
     <TriStateOverrideSelect
       label={label}
-      hint={hint}
+      hint={companionRail ? undefined : hint}
       value={boolOverride(path)}
       inheritedValue={triInherited(path, inheritedValue, effectiveValue)}
       onChange={next => (next === undefined ? resetPaths(path) : write(next))}
@@ -193,11 +195,7 @@ export default function ErrorsLoggingOverrideTab({
             onChange={next => patchErrorHandling({ fail_transaction_on_error_message: next })}
           />
         ))}
-      </div>
-      <div className="scenario-browser-grid">
         {boolField('error_handling.snapshot_on_error', 'Capture diagnostics when a step fails.', Boolean(inheritedError.snapshot_on_error), Boolean(effectiveError.snapshot_on_error), next => patchErrorHandling({ snapshot_on_error: next }))}
-      </div>
-      <div className="scenario-browser-grid">
         {renderField('error_handling.max_retries', catalogLabel('error_handling.max_retries'), (
           <label>
             <span>{catalogLabel('error_handling.max_retries')}</span>
@@ -263,36 +261,40 @@ export default function ErrorsLoggingOverrideTab({
         {renderField('error_handling.retry_on', catalogLabel('error_handling.retry_on'), (
           <fieldset className="runtime-override-checkbox-row" aria-label={catalogLabel('error_handling.retry_on')}>
             <legend>{catalogLabel('error_handling.retry_on')}</legend>
-            <label>
-              <input
-                type="checkbox"
-                aria-label="Any error (no filter)"
-                checked={retryOnAnyError}
-                // Leaving 'Any error' means ticking a specific condition.
-                disabled={retryOnAnyError}
-                onChange={event => { if (event.target.checked) writeRetryOn([]) }}
-              />
-              <span>Any error (no filter)</span>
-            </label>
-            {RETRY_ON_OPTIONS.map(option => {
-              const checked = effectiveRetryOn.includes(option.value)
-              const onlyCondition = checked && effectiveRetryOn.length === 1
-              return (
-                <label key={option.value}>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={onlyCondition}
-                    title={onlyCondition ? 'Choose Any error (no filter) to retry on every error' : undefined}
-                    onChange={event => toggleRetryOn(option.value, event.target.checked)}
-                  />
-                  <span>{option.label}</span>
-                </label>
-              )
-            })}
-            <p className="form-hint" data-testid="retry-on-hint">
-              No ticked condition means no filter: every failed step is retried, including 4xx and assertion failures. To stop retries, set Max retries to 0.
-            </p>
+            <div className="runtime-override-checkbox-pills">
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label="Any error (no filter)"
+                  checked={retryOnAnyError}
+                  // Leaving 'Any error' means ticking a specific condition.
+                  disabled={retryOnAnyError}
+                  onChange={event => { if (event.target.checked) writeRetryOn([]) }}
+                />
+                <span>Any error (no filter)</span>
+              </label>
+              {RETRY_ON_OPTIONS.map(option => {
+                const checked = effectiveRetryOn.includes(option.value)
+                const onlyCondition = checked && effectiveRetryOn.length === 1
+                return (
+                  <label key={option.value}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={onlyCondition}
+                      title={onlyCondition ? 'Choose Any error (no filter) to retry on every error' : undefined}
+                      onChange={event => toggleRetryOn(option.value, event.target.checked)}
+                    />
+                    <span>{option.label}</span>
+                  </label>
+                )
+              })}
+            </div>
+            {!companionRail && (
+              <p className="form-hint" data-testid="retry-on-hint">
+                No ticked condition means no filter: every failed step is retried, including 4xx and assertion failures. To stop retries, set Max retries to 0.
+              </p>
+            )}
           </fieldset>
         ), true)}
       </div>
@@ -348,13 +350,15 @@ export default function ErrorsLoggingOverrideTab({
           {renderField('log.extended_options', catalogLabel('log.extended_options'), (
             <fieldset className="runtime-override-checkbox-row" aria-label={catalogLabel('log.extended_options')}>
               <legend>{catalogLabel('log.extended_options')}</legend>
-              {EXTENDED_LOG_TOGGLES.map(option => (
-                <label key={option.value} title={option.hint}>
-                  <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes(option.value))} onChange={event => toggleLogOption(option.value, event.target.checked)} />
-                  <span>{option.label}</span>
-                </label>
-              ))}
-              <p className="form-hint">{EXTENDED_LOG_TOGGLES.map(option => `${option.label}: ${option.hint}`).join(' ')}</p>
+              <div className="runtime-override-checkbox-pills">
+                {EXTENDED_LOG_TOGGLES.map(option => (
+                  <label key={option.value} title={option.hint}>
+                    <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes(option.value))} onChange={event => toggleLogOption(option.value, event.target.checked)} />
+                    <span>{option.label}</span>
+                  </label>
+                ))}
+              </div>
+              {!companionRail && <p className="form-hint">{EXTENDED_LOG_TOGGLES.map(option => `${option.label}: ${option.hint}`).join(' ')}</p>}
             </fieldset>
           ), true)}
         </div>

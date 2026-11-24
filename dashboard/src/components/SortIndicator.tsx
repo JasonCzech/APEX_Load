@@ -10,9 +10,8 @@ interface SortIndicatorProps {
 // components (TestHub, ScriptsLibraryTable, AccessPage, ResultsPage, …).
 export function SortIndicator({ active, direction }: SortIndicatorProps) {
   const glyph = active ? (direction === 'asc' ? '↑' : '↓') : '↕'
-  const label = active ? (direction === 'asc' ? 'sorted ascending' : 'sorted descending') : 'not sorted'
   return (
-    <span className={active ? 'sort-icon active' : 'sort-icon'} aria-label={label}>
+    <span className={active ? 'sort-icon active' : 'sort-icon'} aria-hidden="true">
       {glyph}
     </span>
   )

@@ -143,9 +143,16 @@
 }
 
 .composition-filter-clear {
-  padding: 0;
-  min-height: 0;
+  padding: 0 6px;
+  min-height: 24px;
   font-size: 12px;
+}
+
+@media (pointer: coarse) {
+  .composition-filter-clear {
+    min-height: 44px;
+    padding: 0 10px;
+  }
 }
 
 .composition-tracks {

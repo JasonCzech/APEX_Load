@@ -144,34 +144,46 @@ export function bindingColumns(binding: ScenarioDataPoolBinding, poolColumns: st
   return options.seed_policy === 'empty' ? declared : [...new Set([...declared, ...poolColumns])]
 }
 
-/** Each problem with the bindings, tagged with the binding it belongs to. */
-function dataBindingIssues(bindings: ScenarioDataPoolBinding[]): { index: number; message: string }[] {
-  const issues: { index: number; message: string }[] = []
+export type DataBindingIssueField =
+  | 'pool'
+  | 'alias'
+  | 'project_table'
+  | 'seed_run_id'
+  | 'columns'
+  | 'selection_strategy'
+  | 'end_mode'
+  | 'output_pool_name'
+  | 'operation_timeout_ms'
+  | 'wait_ms'
+
+/** Each problem with the bindings, tagged with the binding and control it belongs to. */
+function dataBindingIssues(bindings: ScenarioDataPoolBinding[]): { index: number; field: DataBindingIssueField; message: string }[] {
+  const issues: { index: number; field: DataBindingIssueField; message: string }[] = []
   const aliases = new Set<string>()
   bindings.forEach((binding, index) => {
-    const add = (message: string) => issues.push({ index, message })
+    const add = (field: DataBindingIssueField, message: string) => issues.push({ index, field, message })
     if (binding.scope === 'project') {
-      if (binding.access_mode !== 'live') add(`Binding ${index + 1}: project tables require live access.`)
-      if (!binding.project_table_id) add(`Binding ${index + 1}: select a project live table.`)
-      if (binding.pool_id) add(`Binding ${index + 1}: a project table cannot also select a data pool.`)
-      if (Object.keys(binding.live_options || {}).some(key => !['empty_policy', 'wait_ms', 'operation_timeout_ms'].includes(key))) add(`Binding ${index + 1}: project tables use their own schema, capacity and lifecycle; remove run seed and output settings.`)
-    } else if (!binding.pool_id && !(binding.access_mode === 'live' && ['empty', 'original_seed'].includes(binding.live_options?.seed_policy || ''))) add(`Binding ${index + 1}: select a data pool.`)
-    if (!/^[A-Za-z_][\w-]*$/.test(binding.alias)) add(`Binding ${index + 1}: use a letter or underscore followed by letters, numbers, underscores or hyphens for the alias.`)
-    if (binding.alias && aliases.has(binding.alias.toLowerCase())) add(`Duplicate data alias: ${binding.alias}. Each binding needs a unique alias.`)
+      if (binding.access_mode !== 'live') add('project_table', `Binding ${index + 1}: project tables require live access.`)
+      if (!binding.project_table_id) add('project_table', `Binding ${index + 1}: select a project live table.`)
+      if (binding.pool_id) add('project_table', `Binding ${index + 1}: a project table cannot also select a data pool.`)
+      if (Object.keys(binding.live_options || {}).some(key => !['empty_policy', 'wait_ms', 'operation_timeout_ms'].includes(key))) add('project_table', `Binding ${index + 1}: project tables use their own schema, capacity and lifecycle; remove run seed and output settings.`)
+    } else if (!binding.pool_id && !(binding.access_mode === 'live' && ['empty', 'original_seed'].includes(binding.live_options?.seed_policy || ''))) add('pool', `Binding ${index + 1}: select a data pool.`)
+    if (!/^[A-Za-z_][\w-]*$/.test(binding.alias)) add('alias', `Binding ${index + 1}: use a letter or underscore followed by letters, numbers, underscores or hyphens for the alias.`)
+    if (binding.alias && aliases.has(binding.alias.toLowerCase())) add('alias', `Duplicate data alias: ${binding.alias}. Each binding needs a unique alias.`)
     aliases.add(binding.alias.toLowerCase())
     if (binding.access_mode === 'live') {
       const options = binding.live_options || {}
       const columns = (options.columns || []).map(column => column.trim())
-      if (binding.alias.length > 64) add(`Binding ${index + 1}: live table aliases must be at most 64 characters.`)
-      if (options.seed_policy === 'original_seed' && !options.seed_run_id?.trim()) add(`Binding ${index + 1}: enter the source run ID for its original seed.`)
-      if (options.seed_policy === 'empty' && columns.length === 0) add(`Binding ${index + 1}: an empty live table requires declared columns.`)
-      if (columns.length > 128 || columns.some(column => !column || new TextEncoder().encode(column).length > 128 || ['\0', '\r', '\n'].some(character => column.includes(character))) || new Set(columns).size !== columns.length) add(`Binding ${index + 1}: use at most 128 distinct, nonempty column names of at most 128 bytes without line breaks.`)
-      if (options.profile === 'vts_columns' && (binding.selection_strategy === 'lease' || options.end_mode === 'write_back')) add(`Binding ${index + 1}: leases and write-back require a work queue.`)
-      if (options.end_mode === 'write_back' && (!binding.pool_id || options.seed_policy === 'empty')) add(`Binding ${index + 1}: write-back requires a source data pool.`)
-      if (options.end_mode === 'save_as_new' && !options.output_pool_name?.trim()) add(`Binding ${index + 1}: enter a name for the new data pool.`)
-      if ((options.durability === 'durable' || binding.scope === 'project') && (options.operation_timeout_ms ?? 120000) < 65000) add(`Binding ${index + 1}: durable recovery requires an operation timeout of at least 65000 ms.`)
-      if (options.empty_policy === 'wait' && ((options.wait_ms ?? 10000) <= 0 || (options.wait_ms ?? 10000) > 60000)) add(`Binding ${index + 1}: maximum wait must be between 1 and 60000 ms.`)
-      if (options.empty_policy === 'wait' && (options.operation_timeout_ms ?? (options.durability === 'durable' || binding.scope === 'project' ? 120000 : 10000)) < (options.wait_ms ?? 10000)) add(`Binding ${index + 1}: operation timeout must cover the maximum wait.`)
+      if (binding.alias.length > 64) add('alias', `Binding ${index + 1}: live table aliases must be at most 64 characters.`)
+      if (options.seed_policy === 'original_seed' && !options.seed_run_id?.trim()) add('seed_run_id', `Binding ${index + 1}: enter the source run ID for its original seed.`)
+      if (options.seed_policy === 'empty' && columns.length === 0) add('columns', `Binding ${index + 1}: an empty live table requires declared columns.`)
+      if (columns.length > 128 || columns.some(column => !column || new TextEncoder().encode(column).length > 128 || ['\0', '\r', '\n'].some(character => column.includes(character))) || new Set(columns).size !== columns.length) add('columns', `Binding ${index + 1}: use at most 128 distinct, nonempty column names of at most 128 bytes without line breaks.`)
+      if (options.profile === 'vts_columns' && (binding.selection_strategy === 'lease' || options.end_mode === 'write_back')) add(binding.selection_strategy === 'lease' ? 'selection_strategy' : 'end_mode', `Binding ${index + 1}: leases and write-back require a work queue.`)
+      if (options.end_mode === 'write_back' && (!binding.pool_id || options.seed_policy === 'empty')) add('end_mode', `Binding ${index + 1}: write-back requires a source data pool.`)
+      if (options.end_mode === 'save_as_new' && !options.output_pool_name?.trim()) add('output_pool_name', `Binding ${index + 1}: enter a name for the new data pool.`)
+      if ((options.durability === 'durable' || binding.scope === 'project') && (options.operation_timeout_ms ?? 120000) < 65000) add('operation_timeout_ms', `Binding ${index + 1}: durable recovery requires an operation timeout of at least 65000 ms.`)
+      if (options.empty_policy === 'wait' && ((options.wait_ms ?? 10000) <= 0 || (options.wait_ms ?? 10000) > 60000)) add('wait_ms', `Binding ${index + 1}: maximum wait must be between 1 and 60000 ms.`)
+      if (options.empty_policy === 'wait' && (options.operation_timeout_ms ?? (options.durability === 'durable' || binding.scope === 'project' ? 120000 : 10000)) < (options.wait_ms ?? 10000)) add('operation_timeout_ms', `Binding ${index + 1}: operation timeout must cover the maximum wait.`)
     }
   })
   return issues
@@ -189,6 +201,21 @@ export function isUntouchedDataBinding(binding: ScenarioDataPoolBinding): boolea
 /** dataBindingErrors without the errors of untouched bindings. */
 export function touchedDataBindingErrors(bindings: ScenarioDataPoolBinding[]): string[] {
   return dataBindingIssues(bindings).filter(issue => !isUntouchedDataBinding(bindings[issue.index])).map(issue => issue.message)
+}
+
+/** Per-binding set of invalid control fields for touched bindings, matching `touchedDataBindingErrors`. */
+export function touchedDataBindingInvalidFields(bindings: ScenarioDataPoolBinding[]): Map<number, Set<DataBindingIssueField>> {
+  const fieldsByIndex = new Map<number, Set<DataBindingIssueField>>()
+  for (const issue of dataBindingIssues(bindings)) {
+    if (isUntouchedDataBinding(bindings[issue.index])) continue
+    let fields = fieldsByIndex.get(issue.index)
+    if (!fields) {
+      fields = new Set<DataBindingIssueField>()
+      fieldsByIndex.set(issue.index, fields)
+    }
+    fields.add(issue.field)
+  }
+  return fieldsByIndex
 }
 
 /** Why a live binding cannot take a column of this name ('' when it can). */

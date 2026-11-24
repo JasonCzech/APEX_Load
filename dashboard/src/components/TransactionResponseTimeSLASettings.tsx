@@ -98,7 +98,7 @@ export default function TransactionResponseTimeSLASettings({
 				<span className="transaction-sla-coverage">{covered} of {groups.length} groups covered · {overridden} override{overridden === 1 ? '' : 's'}</span>
 			</div>
 
-			<div className="scenario-field transaction-sla-default">
+			<div className="scenario-field transaction-sla-default" data-scenario-field="run.transaction_sla_default">
 				<label className="scenario-field">
 					<span>Default transaction SLA in seconds</span>
 					<input
@@ -149,7 +149,7 @@ export default function TransactionResponseTimeSLASettings({
 						})
 					}
 					return (
-						<div className="transaction-sla-group-row" key={group.id ?? `${label}-${index}`}>
+						<div className="transaction-sla-group-row" key={group.id ?? `${label}-${index}`} data-scenario-field="run.transaction_sla_group" data-scenario-row-index={index}>
 							<div>
 								<strong>{label}</strong>
 								<span>{group.scriptName || 'Unassigned script'}</span>

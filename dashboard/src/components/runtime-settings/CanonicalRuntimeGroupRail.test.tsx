@@ -203,4 +203,23 @@ describe('CanonicalRuntimeGroupRail', () => {
     act(() => root.render(<CanonicalRuntimeGroupRail mode="scenario" modeBadgeLabel="Test runtime overrides" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
     expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Test runtime overrides')
   })
+
+  it('groups search alongside optional trailingControl in .runtime-canonical-header-tools without changing default header children', () => {
+    act(() => root.render(
+      <CanonicalRuntimeGroupRail
+        mode="scenario"
+        compact
+        protocol="http"
+        currentGroupId="target_identity"
+        onSelectGroup={() => {}}
+        trailingControl={<button type="button">Reset all to inherited</button>}
+      />,
+    ))
+    const header = container.querySelector('.runtime-canonical-header')!
+    expect(header.classList.contains('runtime-canonical-header-compact')).toBe(true)
+    const tools = header.querySelector('.runtime-canonical-header-tools')!
+    expect(tools).toBeTruthy()
+    expect(tools.querySelector('.runtime-canonical-group-search')).toBeTruthy()
+    expect(tools.textContent).toContain('Reset all to inherited')
+  })
 })

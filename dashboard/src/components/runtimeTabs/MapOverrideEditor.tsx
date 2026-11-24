@@ -202,6 +202,7 @@ interface MapOverrideEditorProps {
   owns?: (key: string) => boolean
   setPath: (path: string, value: unknown) => void
   resetPath: (path: string) => void
+  hideLabel?: boolean
 }
 
 /**
@@ -212,7 +213,7 @@ interface MapOverrideEditorProps {
  * stored credential value comes back masked and is sent back unchanged until
  * replaced.
  */
-export default function MapOverrideEditor({ spec, effective, inherited, overridden, owns, setPath, resetPath }: MapOverrideEditorProps) {
+export default function MapOverrideEditor({ spec, effective, inherited, overridden, owns, setPath, resetPath, hideLabel = false }: MapOverrideEditorProps) {
   const removeOnly = Boolean(spec.removeOnly)
   const [newKey, setNewKey] = useState('')
   const [newValue, setNewValue] = useState('')
@@ -243,7 +244,7 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
   const newValueSecret = credentialKey(spec, newKey)
   return (
     <div className="runtime-override-kv-table" role="group" aria-label={spec.label}>
-      <span>{spec.label}</span>
+      {!hideLabel && <span>{spec.label}</span>}
       {removeOnly && (
         <p className="form-hint">
           {spec.removeOnlyNote ?? 'These properties come from the script or a scenario default and do not run as written. To set a client setting, use its typed field above; here you can remove an inherited property for this layer.'}

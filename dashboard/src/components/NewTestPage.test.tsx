@@ -6088,6 +6088,268 @@ describe('NewTestPage', () => {
     expect(auditButton('Start now')?.disabled).toBe(false)
   })
 
+  it('promotes Schedules catalog to h2, opens Run inputs from Fix the run inputs, classifies estimateTest 4xx, and skips duplicate effectiveAccess/getScript calls', async () => {
+    apiMock.getAuthEffectiveAccess.mockClear()
+    apiMock.getScript.mockClear()
+    apiMock.getScript.mockResolvedValue({
+      id: 'script-1',
+      name: 'Checkout Script',
+      protocol: 'http',
+      version: '1.0.0',
+      created_at: '',
+      script: {
+        name: 'Checkout Script',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://example.com' },
+        actions: [],
+      },
+    })
+    const baseResponse: EffectiveInputsResponse = {
+      editable: true,
+      groups: [{
+        name: 'Checkout',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Script',
+        data: [],
+        parameters: [{
+          name: 'user',
+          script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+          effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+          overridden_fields: {},
+        }],
+      }],
+    }
+    apiMock.getScenarioEffectiveInputs.mockImplementation((req: { run?: unknown }) => (
+      req.run
+        ? Promise.resolve({ ...baseResponse, issues: [{ severity: 'error', group: 'Checkout', parameter: 'user', message: 'Missing pool rows' }] })
+        : Promise.resolve(baseResponse)
+    ))
+
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          effectiveAccessResources={[{ id: 'authoring', name: 'Authoring', description: '', operations: [{ id: 'manage_tests', label: 'Manage tests', allowed: true }] }]}
+          effectiveAccessLoaded
+          effectiveAccessError={false}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />
+      </NavigationGuardProvider>,
+    ))
+    await flushPromises()
+
+    // Parent effectiveAccess skips redundant getAuthEffectiveAccess calls.
+    expect(apiMock.getAuthEffectiveAccess).not.toHaveBeenCalled()
+
+    // Schedule catalog promotes All scenario schedules to h2 without skipping heading levels.
+    await act(async () => {
+      auditButton('Schedules')?.click()
+    })
+    await flushPromises()
+    const scheduleHeading = Array.from(container.querySelectorAll('h2')).find(h => h.textContent === 'All scenario schedules')
+    expect(scheduleHeading).toBeTruthy()
+    await act(async () => {
+      auditButton('Run setup')?.click()
+    })
+    await flushPromises()
+
+    // 4xx estimateTest + preflightTest rejection sets validation-rejected copy and lets FormErrorSummary open collapsed Run inputs.
+    apiMock.estimateTest.mockRejectedValueOnce(new ApiError('invalid input binding', 422))
+    apiMock.preflightTest.mockRejectedValueOnce(new ApiError('invalid input binding', 422))
+    await flushDebouncedPreflight()
+
+    expect(container.textContent).toContain('Estimate unavailable. Review scenario configuration, Inputs, and Data bindings.')
+    const inputsDetails = container.querySelector<HTMLDetailsElement>('details.new-test-inputs')!
+    expect(inputsDetails.open).toBe(false)
+    const preflightFixBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('section.ux-form-errors button')).find(btn => (
+      btn.textContent?.includes('Launch readiness check rejected')
+    ))!
+    expect(preflightFixBtn).toBeTruthy()
+    await act(async () => { preflightFixBtn.click() })
+    expect(inputsDetails.open).toBe(true)
+
+    // ScenarioScriptDetailsProvider deduplicates script-1 fetch across InputsPanel and NewTestReadiness.
+    expect(apiMock.getScript.mock.calls.filter(([id]) => id === 'script-1').length).toBeLessThanOrEqual(1)
+
+    // "Fix the run inputs" blocker link also opens collapsed Run inputs when runInputsCheck fails after an override edit.
+    await act(async () => { inputsDetails.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')?.click() })
+    await flushPromises()
+    const overrideDialog = document.querySelector('[data-testid="mock-parameter-form"]')?.closest('[role="dialog"]') as HTMLElement
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'stub change')?.click()
+    })
+    await flushPromises()
+    await act(async () => {
+      Array.from(overrideDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')?.click()
+    })
+    const groupDetails = inputsDetails.querySelector<HTMLDetailsElement>('details.inputs-group')!
+    if (groupDetails.open) {
+      await act(async () => {
+        groupDetails.open = false
+        groupDetails.dispatchEvent(new Event('toggle'))
+      })
+    }
+    inputsDetails.open = false
+    await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 650)) })
+    await flushPromises()
+
+    const fixInputsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.new-test-blocker-link')).find(btn => btn.textContent === 'Fix the run inputs')!
+    expect(fixInputsBtn).toBeTruthy()
+    expect(inputsDetails.open).toBe(false)
+    expect(groupDetails.open).toBe(false)
+    await act(async () => { fixInputsBtn.click() })
+    expect(inputsDetails.open).toBe(true)
+    expect(groupDetails.open).toBe(true)
+    const issueButton = inputsDetails.querySelector<HTMLButtonElement>('button[aria-label="Edit user"]')!
+    expect(issueButton.getAttribute('data-has-issue')).toBe('true')
+    expect(document.activeElement).toBe(issueButton)
+  })
+
+  it('omits aria-invalid on disabled live pool select and focuses enabled Alias input from Fix the run inputs', async () => {
+    apiMock.getScript.mockResolvedValue({
+      id: 'script-1',
+      name: 'Checkout Script',
+      protocol: 'http',
+      version: '1.0.0',
+      created_at: '',
+      script: {
+        name: 'Checkout Script',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://example.com' },
+        actions: [
+          {
+            id: 'a1',
+            type: 'http_request',
+            params: { method: 'GET', url: 'https://example.com/{{data.orders.email}}' },
+          } as never,
+        ],
+      },
+    })
+    apiMock.getScenarioEffectiveInputs.mockImplementation((req: { run?: unknown }) => Promise.resolve({
+      editable: true,
+      groups: [{
+        name: 'Checkout',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Script',
+        data: [],
+        parameters: [],
+      }],
+      ...(req.run ? { issues: [{ severity: 'error', group: 'Checkout', message: 'Check live binding' }] } : {}),
+    }))
+
+    await renderAuditPage()
+    await selectLaunchRelease()
+    await flushDebouncedPreflight()
+
+    const inputsDetails = container.querySelector<HTMLDetailsElement>('details.new-test-inputs')!
+    await act(async () => {
+      inputsDetails.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+
+    const addBindingBtn = Array.from(inputsDetails.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Add data binding')!
+    expect(addBindingBtn).toBeTruthy()
+    await act(async () => { addBindingBtn.click() })
+    await flushPromises()
+
+    const runRadio = inputsDetails.querySelector<HTMLInputElement>('fieldset.scenario-data-table-choice input[type="radio"][value="run"]')!
+    expect(runRadio).toBeTruthy()
+    await act(async () => { runRadio.click() })
+
+    const aliasInput = findControlByLabel<HTMLInputElement>(inputsDetails, 'Alias', 'input')!
+    await act(async () => { setInputValue(aliasInput, 'orders') })
+    const seedPolicySelect = findControlByLabel<HTMLSelectElement>(inputsDetails, 'Starting data', 'select')!
+    await act(async () => { setSelectValue(seedPolicySelect, 'empty') })
+    const strategySelect = findControlByLabel<HTMLSelectElement>(inputsDetails, 'At each iteration', 'select')!
+    await act(async () => { setSelectValue(strategySelect, 'manual') })
+
+    await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 650)) })
+    await flushPromises()
+
+    const poolSelect = findControlByLabel<HTMLSelectElement>(inputsDetails, 'Data pool', 'select')!
+    expect(poolSelect.disabled).toBe(true)
+    expect(poolSelect.hasAttribute('aria-invalid')).toBe(false)
+    expect(aliasInput.disabled).toBe(false)
+    expect(aliasInput.getAttribute('aria-invalid')).toBe('true')
+
+    const fixInputsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.new-test-blocker-link')).find(btn => btn.textContent === 'Fix the run inputs')!
+    expect(fixInputsBtn).toBeTruthy()
+    inputsDetails.open = false
+    await act(async () => { fixInputsBtn.click() })
+    expect(inputsDetails.open).toBe(true)
+    expect(document.activeElement).toBe(aliasInput)
+  })
+
+  it('marks invalid alias with aria-invalid when mismatches is empty so Fix the run inputs focuses Alias over Edit buttons', async () => {
+    apiMock.getScript.mockResolvedValue({
+      id: 'script-1',
+      name: 'Checkout Script',
+      protocol: 'http',
+      version: '1.0.0',
+      created_at: '',
+      script: {
+        name: 'Checkout Script',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://example.com' },
+        actions: [],
+      },
+    })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      editable: true,
+      groups: [{
+        name: 'Checkout',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Script',
+        data: [],
+        parameters: [{
+          name: 'user',
+          script: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+          effective: { name: 'user', type: 'list', values: ['alice', 'bob'], selection: 'sequential' },
+          overridden_fields: {},
+        }],
+      }],
+    })
+
+    await renderAuditPage()
+    await selectLaunchRelease()
+    await flushDebouncedPreflight()
+
+    const inputsDetails = container.querySelector<HTMLDetailsElement>('details.new-test-inputs')!
+    await act(async () => {
+      inputsDetails.querySelector<HTMLElement>('summary')?.click()
+    })
+    await flushPromises()
+
+    const addBindingBtn = Array.from(inputsDetails.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Add data binding')!
+    await act(async () => { addBindingBtn.click() })
+    await flushPromises()
+
+    const aliasInput = findControlByLabel<HTMLInputElement>(inputsDetails, 'Alias', 'input')!
+    const poolSelect = findControlByLabel<HTMLSelectElement>(inputsDetails, 'Data pool', 'select')!
+    await act(async () => { setSelectValue(poolSelect, 'pool-customers') })
+    await act(async () => { setInputValue(aliasInput, '123bad') })
+    await flushPromises()
+
+    expect(poolSelect.hasAttribute('aria-invalid')).toBe(false)
+    expect(aliasInput.getAttribute('aria-invalid')).toBe('true')
+
+    const fixInputsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.new-test-blocker-link')).find(btn => btn.textContent === 'Fix the run inputs')!
+    expect(fixInputsBtn).toBeTruthy()
+    inputsDetails.open = false
+    await act(async () => { fixInputsBtn.click() })
+    expect(inputsDetails.open).toBe(true)
+    expect(document.activeElement).toBe(aliasInput)
+  })
+
 })
 
 async function selectLaunchRelease() {

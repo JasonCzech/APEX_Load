@@ -16,8 +16,10 @@ import {
   isProjectScopedMessageCurrent,
   projectForActiveDomain,
   resolveApplicationCreateTarget,
+  resolveScenarioDraftOwner,
   telemetryDiagnosticsForProject,
 } from './appProjectScope'
+import { ApiError } from './hooks/apiClient'
 import type { DashboardAuthStatus, Domain, Project, TelemetryDiagnosticEntry } from './types'
 import type { ProjectContextValue } from './hooks/projectContext'
 import type { ApplicationContextValue } from './hooks/applicationContext'
@@ -209,5 +211,51 @@ describe('App project-scoped state', () => {
     expect(isProjectScopedMessageCurrent('project-b', 'project-b')).toBe(true)
     expect(isProjectScopedMessageCurrent('project-a', 'project-b')).toBe(false)
     expect(isProjectScopedMessageCurrent('project-a', undefined)).toBe(false)
+  })
+
+  it('resolves the owning project for unscoped scenario drafts across accessible projects', async () => {
+    const seen: string[] = []
+    const getScenarioDraft = vi.fn(async (projectId: string, draftId: string) => {
+      seen.push(`${projectId}:${draftId}`)
+      if (projectId === 'project-a') throw new ApiError('not found', 404)
+      if (projectId === 'project-b') throw new ApiError('forbidden', 403)
+      return { project_id: 'project-c' }
+    })
+
+    await expect(resolveScenarioDraftOwner(
+      getScenarioDraft,
+      'draft-9',
+      ['project-a', 'project-a', 'project-b', 'project-c'],
+    )).resolves.toEqual({ project_id: 'project-c' })
+    expect(seen).toEqual(['project-a:draft-9', 'project-b:draft-9', 'project-c:draft-9'])
+
+    await expect(resolveScenarioDraftOwner(
+      async () => { throw new ApiError('server down', 500) },
+      'draft-9',
+      ['project-a'],
+    )).rejects.toThrow('server down')
+
+    await expect(resolveScenarioDraftOwner(
+      async () => { throw new ApiError('not found', 404) },
+      'draft-9',
+      ['project-a'],
+    )).rejects.toThrow('not found in your accessible projects')
+
+    await expect(resolveScenarioDraftOwner(getScenarioDraft, 'draft-9', [])).rejects.toThrow('no accessible projects')
+
+    const controller = new AbortController()
+    const abortedSeen: string[] = []
+    await expect(resolveScenarioDraftOwner(
+      async (projectId, _draftId, opts) => {
+        abortedSeen.push(projectId)
+        expect(opts?.signal).toBe(controller.signal)
+        controller.abort()
+        throw new ApiError('not found', 404)
+      },
+      'draft-9',
+      ['project-a', 'project-b'],
+      { signal: controller.signal },
+    )).rejects.toThrow('not found')
+    expect(abortedSeen).toEqual(['project-a'])
   })
 })
