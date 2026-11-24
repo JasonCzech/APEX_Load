@@ -4,6 +4,7 @@ import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 import './DebugCompletionSummary.css'
 import { debugTransactionRows } from './debugTransactionModel'
 import { DebugWaterfallPanel } from './DebugWaterfallPanel'
+import { isConcurrencySession } from './debugConcurrencyModel'
 import type { BrowserReplayEvent } from '../types/replay'
 import TabList from './ux/TabList'
 import type { DebugLoadComparisonSource } from './DebugLoadComparisonPanel'
@@ -416,6 +417,7 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
             <DebugWaterfallPanel
               key={snapshot.key}
               variant="summary"
+              mode={isConcurrencySession(snapshot.session) ? 'concurrency' : 'single'}
               ariaLabel="Transactions and executions"
               events={timelineEvents}
               eventIndices={timelineIndices}

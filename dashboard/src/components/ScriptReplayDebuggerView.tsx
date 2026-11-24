@@ -27,7 +27,7 @@ import { parameterUsages } from './parameterIntegrity'
 import type { StepPosition } from './referenceScopeModel'
 import { ParameterDefinitionGuide } from './ParameterDefinitionGuide'
 import { useEngineConfigDefaults } from './debugEngineDefaults'
-import { promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
+import { hasPacingSessionOverride, promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
 import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugRunSourceLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
 import TabList from './ux/TabList'
 import type * as React from 'react'
@@ -38,6 +38,7 @@ import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import type {
   BrowserReplayEvent,
   BrowserReplayReport,
+  ScriptDebugConcurrencyProgress,
   ScriptDebugLogEntry,
   ScriptDebugLogLevel,
   ScriptDebugSession,
@@ -45,6 +46,13 @@ import type {
   ScriptDebugBreakpoint,
   ReplayRuntimeSnapshot,
 } from '../types/replay'
+import {
+  availableCapturedVUsers,
+  concurrencyDebugProtocolUnsupportedReason,
+  formatConcurrencyStopCondition,
+  formatConcurrencyVUserLabel,
+  isConcurrencySession,
+} from './debugConcurrencyModel'
 import type {
   ScriptConfig,
   ScriptDefinition,
@@ -101,6 +109,7 @@ const DebugConsoleLogEntry = memo(function DebugConsoleLogEntry({ entry }: { ent
       <span className="debug-log-summary">
         <span className="debug-log-timestamp">[{formatReplayTime(entry.timestamp)}]</span>{' '}
         <span className={`debug-log-level level-${entry.level}`}>{entry.level.toUpperCase()}</span>{' '}
+        {entry.vuser_id != null && <><span className="debug-log-vuser">[{formatConcurrencyVUserLabel(entry.vuser_id)}]</span>{' '}</>}
         <span className="debug-log-category">{entry.category}</span>
         {location && <> <span className="debug-log-location">{location}</span></>}{' '}
         <span className="debug-log-message">{entry.message}</span>
@@ -121,6 +130,7 @@ const DebugConsoleLogEntry = memo(function DebugConsoleLogEntry({ entry }: { ent
   )
 })
 
+const DebugConcurrencyStatusStrip = lazy(() => import('./DebugConcurrencyStatusStrip'))
 type ReplayActionEvent = BrowserReplayEvent
 type ReplayDebuggerController = ReturnType<typeof useScriptReplayDebuggerController>
 
@@ -273,6 +283,8 @@ export interface ScriptReplayDebuggerViewProps {
   onPromoteSessionOverrides?: (update: (config: ScriptConfig) => ScriptConfig) => void
   /** Set while Promote cannot write safely (unapplied or invalid Source edits would drop it). */
   promoteSessionOverridesBlockedReason?: string
+  concurrencyProgress?: ScriptDebugConcurrencyProgress | null
+  onStopReplay?: () => void
 }
 
 export function ScriptReplayDebuggerView({
@@ -366,6 +378,8 @@ export function ScriptReplayDebuggerView({
   scriptHasUnsavedEdits = !scriptId,
   onPromoteSessionOverrides,
   promoteSessionOverridesBlockedReason,
+  concurrencyProgress,
+  onStopReplay,
 }: ScriptReplayDebuggerViewProps) {
   // The Base URL applies only to relative action targets.
   const absoluteTargetCount = [...(script.init || []), ...(script.actions || []), ...(script.teardown || [])].filter(action => /^https?:\/\//i.test(action.target || "")).length
@@ -379,6 +393,9 @@ export function ScriptReplayDebuggerView({
   )
   useEffect(() => {
     void import('./RequestResponseInspector').catch(() => {})
+    if (import.meta.env.MODE === 'test') {
+      void import('./DebugConcurrencyStatusStrip').catch(() => {})
+    }
   }, [])
   const {
     activeDebuggerResize,
@@ -410,6 +427,7 @@ export function ScriptReplayDebuggerView({
     debugRawOutputRef,
     debugRawOutputText,
     debugRawSearch,
+    debugVUserFilter,
     debugRowPositionByKey,
     effectiveExpandedDebugSequences,
     eventIndexByLocation,
@@ -427,6 +445,7 @@ export function ScriptReplayDebuggerView({
     setDebugRawClearedAt,
     setDebugRawLevel,
     setDebugRawSearch,
+    setDebugVUserFilter,
     startDebuggerDrag,
     toggleDebugSequenceExpanded,
   } = controller
@@ -447,6 +466,19 @@ export function ScriptReplayDebuggerView({
     currentEditableActionsKey !== null &&
     replayEditableActionsKey === currentEditableActionsKey
   const dataUsage = useMemo(() => scriptDataUsage(script), [script])
+  const debugRowPositionByEventIndex = useMemo(() => {
+    const exact = new Map<string, number>()
+    const byIndex = new Map<number, number>()
+    debugEvents.forEach((ev, idx) => {
+      if (ev.event_index == null) return
+      if (ev.vuser_id != null) {
+        const key = `${ev.event_index}:${ev.vuser_id}`
+        if (!exact.has(key)) exact.set(key, idx)
+      }
+      if (!byIndex.has(ev.event_index)) byIndex.set(ev.event_index, idx)
+    })
+    return { exact, byIndex }
+  }, [debugEvents])
 
   // The runtime overrides have their own toolbar entry: it opens the session
   // popover on them (brought into view, their search focused) instead of on
@@ -518,20 +550,51 @@ export function ScriptReplayDebuggerView({
   const runtimeFailures = debugEvents.map((event, index) => ({ event, index })).filter(({ event }) => !event.success)
   // Until the controller admits a session, the start is only being checked.
   const startPending = replaying && replayStartPending && !browserReplaySession
-  const statusText = executionLabel(replaying, browserReplaySession, replayReport, startPending)
+  const concurrencyConfig = browserReplaySession?.concurrency?.config || runRecord?.concurrency || null
+  const multiVUser = isConcurrencySession(browserReplaySession, runRecord?.concurrency)
+  const concurrencyLive = multiVUser && replaying
+  const pacingProtocolSupported = !concurrencyDebugProtocolUnsupportedReason(script.protocol)
+  const allowPacingOverrides = multiVUser || (pacingProtocolSupported && hasPacingSessionOverride(replayOptions.runtimeOverrides))
+  const capturedVUsers = useMemo(
+    () => (multiVUser ? availableCapturedVUsers(debugEvents, browserReplaySession?.logs) : []),
+    [browserReplaySession?.logs, debugEvents, multiVUser],
+  )
+  const { timelineEvents, timelineEventIndices } = useMemo(() => {
+    if (!multiVUser || debugVUserFilter === 'all') {
+      return { timelineEvents: debugEvents, timelineEventIndices: undefined }
+    }
+    const nextEvents: BrowserReplayEvent[] = []
+    const nextIndices: number[] = []
+    debugEvents.forEach((ev, index) => {
+      if (ev.vuser_id === debugVUserFilter) {
+        nextEvents.push(ev)
+        nextIndices.push(index)
+      }
+    })
+    return { timelineEvents: nextEvents, timelineEventIndices: nextIndices }
+  }, [debugEvents, debugVUserFilter, multiVUser])
+  const activeConcurrencyProgress = concurrencyProgress ?? browserReplaySession?.concurrency?.progress ?? null
+  const concurrencySummaryErrors = browserReplaySession?.concurrency?.summary?.error_groups || []
+  const statusText = multiVUser && replaying && activeConcurrencyProgress
+    ? `${activeConcurrencyProgress.phase === 'stopping' ? 'Stopping multi-VUser run' : 'Running multi-VUser debug'} · ${activeConcurrencyProgress.active_vusers} of ${activeConcurrencyProgress.planned_vusers} VUsers active`
+    : executionLabel(replaying, browserReplaySession, replayReport, startPending)
   // Shown beside Debug options, except while a run is live and the step controls need the room; the button's tooltip always carries it.
-  const sessionOverrides = sessionOverrideCount(replayOptions.runtimeOverrides)
-  const debugOptionsSummary = `1 VUser · ${replayOptions.ignoreThinkTime ? 'Think time ignored' : 'Script think time'} · ${replayOptions.logLevel} logging${replayOptions.startPaused ? ' · Start paused' : ''} · ${debugContinuesAfterFailure(replayOptions, script) ? 'Continues' : 'Stops'} after a failure${sessionOverrides ? ` · ${sessionOverrides} session ${sessionOverrides === 1 ? 'override' : 'overrides'}` : ''}`
+  const sessionOverrides = sessionOverrideCount(replayOptions.runtimeOverrides, allowPacingOverrides)
+  const activeSummarySessionOverrides = sessionOverrideCount(replayOptions.runtimeOverrides, multiVUser)
+  const debugOptionsSummary = multiVUser && concurrencyConfig
+    ? `${concurrencyConfig.vusers} VUsers · ${formatConcurrencyStopCondition(concurrencyConfig)} · ${concurrencyConfig.think_time === 'ignore' ? 'Think time ignored' : 'Script think time'} · ${replayOptions.logLevel} logging · ${debugContinuesAfterFailure(replayOptions, script) ? 'Continues' : 'Stops'} after a failure${activeSummarySessionOverrides ? ` · ${activeSummarySessionOverrides} session ${activeSummarySessionOverrides === 1 ? 'override' : 'overrides'}` : ''}`
+    : `1 VUser · ${replayOptions.ignoreThinkTime ? 'Think time ignored' : 'Script think time'} · ${replayOptions.logLevel} logging${replayOptions.startPaused ? ' · Start paused' : ''} · ${debugContinuesAfterFailure(replayOptions, script) ? 'Continues' : 'Stops'} after a failure${activeSummarySessionOverrides ? ` · ${activeSummarySessionOverrides} session ${activeSummarySessionOverrides === 1 ? 'override' : 'overrides'}` : ''}`
   const engineDefaults = useEngineConfigDefaults()
   // What the shown run applied: the recorded run's session overrides, else the next run's.
   const runConfigLayers = { session: runRecord ? runRecord.options.runtimeOverrides : replayOptions.runtimeOverrides, script: script.config, engine: engineDefaults }
+  const runConfigAllowPacingOverrides = multiVUser
   const promoteToScript = onPromoteSessionOverrides ? () => {
     // Nothing is written, so nothing is cleared: the overrides stay until the Source edits are applied or reset.
     if (promoteSessionOverridesBlockedReason) return 0
     const draft = replayOptions.runtimeOverrides
-    const { promoted } = promoteSessionOverrides(script.config, draft)
+    const { promoted } = promoteSessionOverrides(script.config, draft, allowPacingOverrides)
     if (promoted.length === 0) return 0
-    onPromoteSessionOverrides(config => promoteSessionOverrides(config, draft).config)
+    onPromoteSessionOverrides(config => promoteSessionOverrides(config, draft, allowPacingOverrides).config)
     setReplayOptions(prev => ({ ...prev, runtimeOverrides: promoted.reduce(resetSessionOverride, prev.runtimeOverrides) }))
     return promoted.length
   } : undefined
@@ -550,14 +613,16 @@ export function ScriptReplayDebuggerView({
   const debugOutlineOverlay = useMemo<OutlineDebug>(() => ({
     breakpoint: debugOutlineState.breakpoint,
     status: debugOutlineState.status,
+    breakpointsDisabledReason: concurrencyLive ? 'Not available for a multi-VUser run' : undefined,
     onToggleBreakpoint: row => {
+      if (concurrencyLive) return
       const target = debugOutlineState.breakpointTarget(row)
       if (!target) return
       if ('requests' in target) void setSequenceChildBreakpoints(target.phase, target.actionIndex, target.requests, target.set)
       else if ('stepPath' in target) void toggleStepPathBreakpoint(target.phase, target.actionIndex, target.stepPath)
       else void toggleDebugBreakpoint(target.phase, target.actionIndex, target.requestIndex)
     },
-  }), [debugOutlineState, setSequenceChildBreakpoints, toggleDebugBreakpoint, toggleStepPathBreakpoint])
+  }), [concurrencyLive, debugOutlineState, setSequenceChildBreakpoints, toggleDebugBreakpoint, toggleStepPathBreakpoint])
   // The outline marks the step whose evidence is open (the run's step while
   // following execution); otherwise the step selected in either workspace.
   const debugOutlineSelection = useMemo<ScriptOutlineSelection | null>(() => {
@@ -774,9 +839,10 @@ export function ScriptReplayDebuggerView({
                     />
                     <span>Step through (start paused)</span>
                   </label>
-                  <label className="checkbox-label replay-checkbox" title="Pause at a failed action so you can inspect it; Continue then does what After a failure says.">
+                  <label className="checkbox-label replay-checkbox" title={concurrencyLive ? 'Not available for a multi-VUser run' : 'Pause at a failed action so you can inspect it; Continue then does what After a failure says.'}>
                     <input
                       type="checkbox"
+                      disabled={concurrencyLive}
                       checked={replayOptions.breakOnFailure}
                       onChange={e => void setBreakOnFailure(e.target.checked)}
                     />
@@ -824,6 +890,7 @@ export function ScriptReplayDebuggerView({
                       disabled={replaying}
                       storedUnmodified={Boolean(scriptId) && !scriptHasUnsavedEdits}
                       ignoreThinkTime={replayOptions.ignoreThinkTime}
+                      multiVUser={multiVUser}
                       engineDefaults={engineDefaults}
                       onPromote={promoteToScript}
                       promoteDisabledReason={promoteSessionOverridesBlockedReason}
@@ -841,6 +908,19 @@ export function ScriptReplayDebuggerView({
 
             <div className="debugger-body">
               <h2 className="sr-only">Replay debugger</h2>
+              {multiVUser && (
+                <LazyLoadBoundary title="Multi-VUser status strip could not be loaded.">
+                  <Suspense fallback={null}>
+                    <DebugConcurrencyStatusStrip
+                      session={browserReplaySession}
+                      progress={activeConcurrencyProgress}
+                      config={concurrencyConfig}
+                      replaying={replaying}
+                      onStop={onStopReplay}
+                    />
+                  </Suspense>
+                </LazyLoadBoundary>
+              )}
               <div className="debug-session-row">
               <div className="debug-session-tools debug-selection-status">
                 {(() => {
@@ -902,9 +982,24 @@ export function ScriptReplayDebuggerView({
                   <input className="script-outline-filter" type="search" autoComplete="off" aria-label="Find action" placeholder="Find action" value={debugRailFilter} onChange={event => setDebugRailFilter(event.target.value)} />
                   <div className="debug-outline-breakpoints">
                     <small>{breakpointSummary}</small>
-                    {debugBreakpoints.length > 0 && <button type="button" className="btn btn-sm btn-ghost" onClick={() => void clearDebugBreakpoints()}>Clear</button>}
+                    {debugBreakpoints.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        disabled={concurrencyLive}
+                        title={concurrencyLive ? 'Not available for a multi-VUser run' : undefined}
+                        onClick={() => void clearDebugBreakpoints()}
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
-                  <DebugBreakpointControls breakpoints={debugBreakpoints} disabled={breakpointsPending} onChange={next => { setBreakpointsPending(true); void onUpdateBreakpoints(next).finally(() => setBreakpointsPending(false)) }} />
+                  <DebugBreakpointControls
+                    breakpoints={debugBreakpoints}
+                    disabled={breakpointsPending || concurrencyLive}
+                    disabledTitle={concurrencyLive ? 'Not available for a multi-VUser run' : undefined}
+                    onChange={next => { setBreakpointsPending(true); void onUpdateBreakpoints(next).finally(() => setBreakpointsPending(false)) }}
+                  />
                   <nav className="script-action-navigator script-outline-tree" aria-label="Script outline">
                     <ScriptOutlineTree
                       model={debugOutline}
@@ -997,7 +1092,7 @@ export function ScriptReplayDebuggerView({
                       const variablesActive = debuggerTab !== 'help' && debuggerTab !== 'agent' && (hideRightRunConfigTab || debuggerTab !== 'run-config')
                       return (
                         <TabList className="debugger-center-tablist ux-underline-tabs" role="tablist" aria-label="Debug detail views">
-                          <button ref={el => { debugTabButtonRefs.current.variables = el }} id="debug-companion-tab-variables" type="button" role="tab" aria-selected={variablesActive} aria-controls={variablesActive ? 'debug-companion-panel-variables' : undefined} className={variablesActive ? 'active' : ''} onClick={() => setDebuggerTab('variables')} tabIndex={variablesActive ? 0 : -1}>{replaying ? 'Live Variables' : 'Variables'}</button>
+                          <button ref={el => { debugTabButtonRefs.current.variables = el }} id="debug-companion-tab-variables" type="button" role="tab" aria-selected={variablesActive} aria-controls={variablesActive ? 'debug-companion-panel-variables' : undefined} className={variablesActive ? 'active' : ''} onClick={() => setDebuggerTab('variables')} tabIndex={variablesActive ? 0 : -1}>{replaying && !multiVUser ? 'Live Variables' : 'Variables'}</button>
                           {!hideRightRunConfigTab && (
                             <button ref={el => { debugTabButtonRefs.current['run-config'] = el }} id="debug-companion-tab-run-config" type="button" role="tab" aria-selected={debuggerTab === 'run-config'} aria-controls={debuggerTab === 'run-config' ? 'debug-companion-panel-run-config' : undefined} className={debuggerTab === 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('run-config')} tabIndex={debuggerTab === 'run-config' ? 0 : -1}>Run configuration</button>
                           )}
@@ -1029,7 +1124,7 @@ export function ScriptReplayDebuggerView({
                     ) : debuggerTab === 'run-config' && !hideRightRunConfigTab ? (
                       <div id="debug-companion-panel-run-config" className="debugger-run-config-body debug-effective-settings" role="tabpanel" aria-labelledby="debug-companion-tab-run-config" data-table-pagination="off">
                         <div className="debug-effective-settings-header">
-                          <strong>Effective run configuration · {debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</strong>
+                          <strong>Effective run configuration · {debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session, runConfigAllowPacingOverrides)}</strong>
                         </div>
                         <div className="debug-watch-table-scroll">
                           <table className="debug-effective-settings-table" aria-label="Effective run configuration" data-table-pagination="off">
@@ -1042,15 +1137,15 @@ export function ScriptReplayDebuggerView({
                             <tbody>
                               <tr>
                                 <th scope="row">Source</th>
-                                <td>{debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</td>
+                                <td>{debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session, runConfigAllowPacingOverrides)}</td>
                               </tr>
                               <tr>
                                 <th scope="row">Session overrides</th>
-                                <td>{debugSessionOverridesLabel(runConfigLayers.session)}</td>
+                                <td>{debugSessionOverridesLabel(runConfigLayers.session, runConfigAllowPacingOverrides)}</td>
                               </tr>
                               <LazyLoadBoundary title="Session override values could not be loaded." tableRowColSpan={2}>
                                 <Suspense fallback={null}>
-                                  <DebugSessionOverrideRunRows session={runConfigLayers.session} />
+                                  <DebugSessionOverrideRunRows session={runConfigLayers.session} multiVUser={runConfigAllowPacingOverrides} />
                                 </Suspense>
                               </LazyLoadBoundary>
                               <tr>
@@ -1062,8 +1157,8 @@ export function ScriptReplayDebuggerView({
                                 <td>{debugSessionBaseURL(runConfigLayers) || runRecord?.target || script.config.base_url || 'Action-specific targets'}{absoluteTargetCount > 0 ? ` · ${absoluteTargetCount} action${absoluteTargetCount === 1 ? '' : 's'} use their own absolute URL` : ''}</td>
                               </tr>
                               <tr>
-                                <th scope="row">Iterations</th>
-                                <td>{runRecord?.iterations ?? 1}</td>
+                                <th scope="row">{multiVUser ? 'VUsers & stop condition' : 'Iterations'}</th>
+                                <td>{multiVUser && concurrencyConfig ? `${concurrencyConfig.vusers} VUsers · ${formatConcurrencyStopCondition(concurrencyConfig)}` : (runRecord?.iterations ?? 1)}</td>
                               </tr>
                               <tr>
                                 <th scope="row">Action sequence</th>
@@ -1071,11 +1166,11 @@ export function ScriptReplayDebuggerView({
                               </tr>
                               <tr>
                                 <th scope="row">Think time</th>
-                                <td>{debugThinkTimeLabel(runConfigLayers, runRecord ? runRecord.options.ignoreThinkTime : replayOptions.ignoreThinkTime)}</td>
+                                <td>{debugThinkTimeLabel(runConfigLayers, multiVUser && concurrencyConfig ? concurrencyConfig.think_time === 'ignore' : (runRecord ? runRecord.options.ignoreThinkTime : replayOptions.ignoreThinkTime))}</td>
                               </tr>
                               <tr>
                                 <th scope="row">Pacing</th>
-                                <td>{debugPacingLabel(script.config)}</td>
+                                <td>{debugPacingLabel(runConfigLayers, multiVUser)}</td>
                               </tr>
                               <tr>
                                 <th scope="row">Failure policy</th>
@@ -1083,7 +1178,7 @@ export function ScriptReplayDebuggerView({
                               </tr>
                               <tr>
                                 <th scope="row">Break on failure</th>
-                                <td>{(runRecord ? runRecord.options.breakOnFailure : replayOptions.breakOnFailure) ? 'On' : 'Off'}</td>
+                                <td>{multiVUser ? 'Not available for a multi-VUser run' : ((runRecord ? runRecord.options.breakOnFailure : replayOptions.breakOnFailure) ? 'On' : 'Off')}</td>
                               </tr>
                               <tr>
                                 <th scope="row">Max retries</th>
@@ -1210,6 +1305,11 @@ export function ScriptReplayDebuggerView({
                           </div>
                         ) : (
                           <div id="debug-variables-panel-values" role="tabpanel" aria-labelledby="debug-variables-tab-values">
+                            {multiVUser && (
+                              <p role="status">
+                                Live variable values are a single-VUser feature. Select a captured execution to inspect its extracted values.
+                              </p>
+                            )}
                             {selectedOutlineParameterName && (
                               <DebugParameterInspector
                                 script={script}
@@ -1267,7 +1367,12 @@ export function ScriptReplayDebuggerView({
                   <div className="debugger-center-body debugger-request-body">
                     <h3 className="sr-only">Request and response</h3>
                     {!replayReport ? (
-                      <div className="debugger-empty">No debugger session yet. Set breakpoints in the action list (a row's gutter, F9, or Cmd/Ctrl+B), review Debug options, then run one iteration.</div>
+                      <div className="debugger-empty">
+                        No debugger session yet. Set breakpoints in the action list (a row&rsquo;s gutter, F9, or Cmd/Ctrl+B), review Debug options, then{' '}
+                        {!concurrencyDebugProtocolUnsupportedReason(script.protocol)
+                          ? 'start a single-user or multi-VUser run from the Debug menu.'
+                          : 'run one iteration.'}
+                      </div>
                     ) : selectedReplayEvent && selectedReplayEventIndex != null ? (
                       <LazyLoadBoundary
                         title="Request and response inspector could not be loaded."
@@ -1294,7 +1399,7 @@ export function ScriptReplayDebuggerView({
                         sessionOverrideBadges={[
                           ...((runRecord ? runRecord.options.ignoreThinkTime : replayOptions.ignoreThinkTime) ? ['Think time ignored'] : []),
                           ...((() => {
-                            const count = sessionOverrideCount(runRecord ? runRecord.options.runtimeOverrides : replayOptions.runtimeOverrides)
+                            const count = sessionOverrideCount(runRecord ? runRecord.options.runtimeOverrides : replayOptions.runtimeOverrides, runConfigAllowPacingOverrides)
                             return count > 0 ? [`${count} session override${count === 1 ? '' : 's'}`] : []
                           })()),
                         ]}
@@ -1399,6 +1504,21 @@ export function ScriptReplayDebuggerView({
                             {DEBUG_LOG_LEVELS.map(level => <option key={level} value={level}>{level.toUpperCase()}+</option>)}
                           </select>
                         </label>
+                        {multiVUser && (
+                          <label>
+                            <span>VUser</span>
+                            <select
+                              aria-label="Filter logs by VUser"
+                              value={debugVUserFilter === 'all' ? 'all' : String(debugVUserFilter)}
+                              onChange={e => setDebugVUserFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                            >
+                              <option value="all">All captured VUsers</option>
+                              {capturedVUsers.map(vuserId => (
+                                <option key={vuserId} value={String(vuserId)}>{formatConcurrencyVUserLabel(vuserId)}</option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
                         <label>
                           <span>Search</span>
                           <input value={debugRawSearch} onChange={e => setDebugRawSearch(e.target.value)} placeholder="Filter raw output" />
@@ -1420,7 +1540,32 @@ export function ScriptReplayDebuggerView({
                             style={virtualizeDebugLogs ? { height: `${debugLogVirtualizer.getTotalSize()}px` } : undefined}
                           >
                             {debugLogsToRender.map(({ entry, virtualItem }) => {
-                              const jumpPosition = entry.phase ? debugRowPositionByKey.get(debugBreakpointKey(entry.phase, entry.action_index ?? 0)) : undefined
+                              let jumpPosition: number | undefined
+                              if (entry.event_index != null) {
+                                if (entry.vuser_id != null) {
+                                  jumpPosition = debugRowPositionByEventIndex.exact.get(`${entry.event_index}:${entry.vuser_id}`)
+                                }
+                                if (jumpPosition == null) {
+                                  const candidate = debugRowPositionByEventIndex.byIndex.get(entry.event_index)
+                                  if (
+                                    candidate != null
+                                    && (entry.vuser_id == null || debugEvents[candidate]?.vuser_id == null || debugEvents[candidate]?.vuser_id === entry.vuser_id)
+                                  ) {
+                                    jumpPosition = candidate
+                                  }
+                                }
+                              } else if (entry.phase && entry.vuser_id != null) {
+                                const targetIdx = entry.action_index ?? 0
+                                const byVUser = debugEvents.findIndex(ev => (
+                                  ev.phase === entry.phase
+                                  && (ev.action_index ?? 0) === targetIdx
+                                  && ev.vuser_id === entry.vuser_id
+                                  && (entry.run_iteration == null || ev.run_iteration === entry.run_iteration)
+                                ))
+                                if (byVUser >= 0) jumpPosition = byVUser
+                              } else if (entry.phase && entry.vuser_id == null) {
+                                jumpPosition = debugRowPositionByKey.get(debugBreakpointKey(entry.phase, entry.action_index ?? 0))
+                              }
                               const canJump = jumpPosition != null && !!debugEvents[jumpPosition]
                               return (
                                 <button
@@ -1456,16 +1601,38 @@ export function ScriptReplayDebuggerView({
                           )}
                         </p>
                       ) : (
-                        <DebugWaterfallPanel
-                          events={debugEvents}
-                          selectedEventIndex={selectedReplayEventIndex}
-                          onSelectEvent={jumpToEvent}
-                          onInspectEvent={jumpToEvent}
-                          canRevealInScript={canRevealInScript ?? (event => { const frame = replayFrameForEvent(event); return Boolean(frame && canInspectRuntimeFrame(frame)) })}
-                          onRevealInScript={onRevealInScript ?? (event => { const frame = replayFrameForEvent(event); if (frame) { onInspectRuntimeFrame(frame); setNarrowPane('editor') } })}
-                          canEditAction={canEditAction}
-                          onEditAction={onEditAction}
-                        />
+                        <>
+                          {multiVUser && (
+                            <div className="debug-raw-toolbar">
+                              <label>
+                                <span>VUser</span>
+                                <select
+                                  aria-label="Filter timeline by VUser"
+                                  value={debugVUserFilter === 'all' ? 'all' : String(debugVUserFilter)}
+                                  onChange={e => setDebugVUserFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                                >
+                                  <option value="all">All captured VUsers</option>
+                                  {capturedVUsers.map(vuserId => (
+                                    <option key={vuserId} value={String(vuserId)}>{formatConcurrencyVUserLabel(vuserId)}</option>
+                                  ))}
+                                </select>
+                              </label>
+                            </div>
+                          )}
+                          <DebugWaterfallPanel
+                            events={timelineEvents}
+                            eventIndices={timelineEventIndices}
+                            allEvents={debugEvents}
+                            mode={multiVUser ? 'concurrency' : 'single'}
+                            selectedEventIndex={selectedReplayEventIndex}
+                            onSelectEvent={jumpToEvent}
+                            onInspectEvent={jumpToEvent}
+                            canRevealInScript={canRevealInScript ?? (event => { const frame = replayFrameForEvent(event); return Boolean(frame && canInspectRuntimeFrame(frame)) })}
+                            onRevealInScript={onRevealInScript ?? (event => { const frame = replayFrameForEvent(event); if (frame) { onInspectRuntimeFrame(frame); setNarrowPane('editor') } })}
+                            canEditAction={canEditAction}
+                            onEditAction={onEditAction}
+                          />
+                        </>
                       )}
                       <details><summary>Session lifecycle ({replayActivity.length})</summary>{replayActivity.map(item => <p key={item.id}>{formatDisplayDateTime(item.timestamp, { milliseconds: true })} · {item.title} · {item.detail}</p>)}</details>
                     </div>
@@ -1480,7 +1647,35 @@ export function ScriptReplayDebuggerView({
                           {validating ? 'Validating…' : 'Validate'}
                         </button>
                       </div>
-                      <section aria-label="Runtime failures">{runtimeFailures.length ? runtimeFailures.map(({ event, index }) => <button className="debug-timeline-row" type="button" key={event.event_id || index} onClick={() => jumpToEvent(index)}><strong>{event.action_name} · {eventLocation(event)}</strong><span>{event.error_message || 'Execution failed'}</span><small>{event.status_code ? `Actual response: ${event.status_code}` : ''}</small></button>) : <p>{replayReport ? 'No runtime failures in retained evidence.' : 'Run the script to check runtime behavior.'}</p>}</section>
+                      <section aria-label="Runtime failures">
+                        {concurrencySummaryErrors.length > 0 && (
+                          <div className="concurrency-problems-groups">
+                            {concurrencySummaryErrors.map((group, groupIndex) => {
+                              const sampleIndex = (group.sample_event_ids || [])
+                                .map(id => debugEvents.findIndex(ev => ev.event_id === id))
+                                .find(idx => idx >= 0)
+                              const groupKey = `${group.class}:${group.phase || ''}:${group.action}:${group.status_code || 0}:${group.message}:${groupIndex}`
+                              return (
+                                <div key={groupKey} className="debugger-problem-row error">
+                                  <strong>{group.action || group.class} ({group.count})</strong>
+                                  <span>{group.message}</span>
+                                  {group.vusers_affected && group.vusers_affected.length > 0 && (
+                                    <small>VUsers: {group.vusers_affected.map(id => formatConcurrencyVUserLabel(id)).join(', ')}</small>
+                                  )}
+                                  {sampleIndex != null && sampleIndex >= 0 && (
+                                    <div className="debugger-problem-actions">
+                                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => jumpToEvent(sampleIndex)}>
+                                        Inspect sample
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                        {runtimeFailures.length ? runtimeFailures.map(({ event, index }) => <button className="debug-timeline-row" type="button" key={event.event_id || index} onClick={() => jumpToEvent(index)}><strong>{event.action_name}{event.vuser_id != null ? ` · ${formatConcurrencyVUserLabel(event.vuser_id)}` : ''} · {eventLocation(event)}</strong><span>{event.error_message || 'Execution failed'}</span><small>{event.status_code ? `Actual response: ${event.status_code}` : ''}</small></button>) : (concurrencySummaryErrors.length === 0 ? <p>{replayReport ? 'No runtime failures in retained evidence.' : 'Run the script to check runtime behavior.'}</p> : null)}
+                      </section>
                       {problemCount === 0 ? (
                         <div className="debugger-empty">No validation warnings or authoring issues are currently reported.</div>
                       ) : (

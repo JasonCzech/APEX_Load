@@ -164,4 +164,33 @@ describe('debug run configuration', () => {
     expect(scriptCredentials).not.toContain('secret')
     expect(scriptCredentials).not.toContain('user:')
   })
+
+  it('reports script pacing for multi-VUser debug runs instead of skipping it', () => {
+    const configWithPacing: ScriptConfig = {
+      base_url: '',
+      pacing: { type: 'fixed_interval', interval_ms: 1500 },
+    }
+    expect(debugPacingLabel(configWithPacing, false)).toContain('Skipped in single-VUser debug replay')
+    expect(debugPacingLabel(configWithPacing, true)).not.toContain('Skipped')
+    expect(debugPacingLabel(configWithPacing, true)).toContain('1.5')
+    expect(debugPacingLabel({ base_url: '' }, true)).toBe('None')
+
+    const pacingSession = setSessionOverride(setSessionOverride(undefined, 'pacing.type', 'fixed_delay', true), 'pacing.delay_ms', 500, true)
+    const effective = debugPacingLabel({ session: pacingSession, script: { base_url: '' } }, true)
+    expect(effective).toContain('Fixed delay')
+    expect(effective).toContain('500 ms')
+    expect(effective).toContain('(session override)')
+
+    const concRecord = {
+      id: 'conc-1',
+      options: { ...DEFAULT_REPLAY_OPTIONS, runtimeOverrides: pacingSession },
+      breakpoints: [],
+      target: 'https://api.test',
+      draft: false,
+      failurePolicy: 'Stop',
+      concurrency: { vusers: 4, stop: { mode: 'iterations' as const, iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script' as const, capture: { sampled_vusers: 2 } },
+    }
+    expect(debugRunConfiguration(concRecord, {} as BrowserReplayReport).sessionOverridePaths).toEqual(['pacing.type', 'pacing.delay_ms'])
+    expect(debugRunConfiguration({ ...concRecord, concurrency: undefined }, {} as BrowserReplayReport).sessionOverridePaths).toEqual([])
+  })
 })

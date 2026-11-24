@@ -95,6 +95,8 @@ const apiMock = {
   getBrowserReplaySession: vi.fn(),
   startDraftScriptDebugSession: vi.fn(),
   startScriptDebugSession: vi.fn(),
+  preflightDraftScriptDebugConcurrency: vi.fn(),
+  preflightScriptDebugConcurrency: vi.fn(),
   previewBrowserToHTTP: vi.fn(),
   getScriptRecordingStatus: vi.fn(),
   pauseBrowserReplaySession: vi.fn(),
@@ -926,6 +928,22 @@ describe('ScriptEditor', () => {
       },
     })
     apiMock.getScriptRecordingStatus.mockResolvedValue({ exists: false })
+    apiMock.preflightDraftScriptDebugConcurrency.mockResolvedValue({
+      valid: true,
+      issues: [],
+      warnings: [],
+      limits: { max_vusers: 50, max_duration_seconds: 600, max_iterations: 100, max_per_project: 1, max_active: 4 },
+      effective_settings: { pacing: 'None', think_time: 'As scripted', error_handling: 'Stop', log_level: 'info', network_profile: 'unlimited', iteration_cap: 3, iteration_cap_overridden: false, runtime_override_fields: [] },
+      data_requirements: [],
+    })
+    apiMock.preflightScriptDebugConcurrency.mockResolvedValue({
+      valid: true,
+      issues: [],
+      warnings: [],
+      limits: { max_vusers: 50, max_duration_seconds: 600, max_iterations: 100, max_per_project: 1, max_active: 4 },
+      effective_settings: { pacing: 'None', think_time: 'As scripted', error_handling: 'Stop', log_level: 'info', network_profile: 'unlimited', iteration_cap: 3, iteration_cap_overridden: false, runtime_override_fields: [] },
+      data_requirements: [],
+    })
     apiMock.pauseBrowserReplaySession.mockResolvedValue({ session: {
           ...unavailableRuntimeMetadata('debug-session-1', 'paused', '1'), status: 'paused' } })
     apiMock.resumeBrowserReplaySession.mockResolvedValue({ session: {
@@ -955,6 +973,7 @@ describe('ScriptEditor', () => {
     container.remove()
     resetCachedDslHelpCatalogForTests()
     activeWebSocketSubscribers.clear()
+    window.localStorage.clear()
     vi.clearAllMocks()
     window.location.hash = ''
   })
@@ -16352,7 +16371,7 @@ describe('ScriptEditor', () => {
       // Run in step mode (starts paused)
       await act(async () => { debugBtn().click() })
       const menuLabels = Array.from(menu()?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') || []).map(item => item.textContent?.trim())
-      expect(menuLabels).toEqual(['Run a single iteration', 'Run 3 iterations', 'Run to breakpoint', 'Run to selected action', 'Run in step mode'])
+      expect(menuLabels).toEqual(['Run a single iteration', 'Run 3 iterations', 'Run to breakpoint', 'Run to selected action', 'Run in step mode', 'Run with multiple VUsers…'])
       const stepModeBtn = Array.from(menu()?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') || [])
         .find(item => item.textContent?.trim() === 'Run in step mode')!
       await act(async () => { stepModeBtn.click(); await Promise.resolve() })
@@ -16360,6 +16379,469 @@ describe('ScriptEditor', () => {
       expect(apiMock.startScriptDebugSession).toHaveBeenLastCalledWith('script-1', expect.objectContaining({
         start_paused: true,
       }))
+    })
+
+    it('opens the multi-VUser run dialog from Debug dropdown, strips single-user fields on start, disables step controls, and handles unsupported protocols', async () => {
+      // Unsupported protocol (browser) shows the menu item disabled with an explanatory reason.
+      const browserScript: ScriptDefinition = {
+        ...initialScript,
+        protocol: 'browser',
+        actions: [{ name: 'Navigate', type: 'navigate', target: 'https://shop.example.test' }],
+      } as ScriptDefinition
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-browser" initialScript={browserScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const browserMultiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      expect(browserMultiBtn.disabled).toBe(true)
+      expect(browserMultiBtn.title).toContain('HTTP, SOAP, WebSocket, and gRPC')
+    })
+
+    it('opens the multi-VUser run dialog from Debug dropdown, strips single-user fields on start, disables step controls, and updates strip from WS', async () => {
+      // HTTP script enables the item, opens the dialog, dispatches concurrency payload, disables stepping, and applies progress WS events.
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-session-1'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 3 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            },
+            events: [],
+          },
+        }
+      })
+      apiMock.getScriptDebugSession.mockImplementation(async (id: string) => ({
+        session: {
+          ...unavailableRuntimeMetadata(id, 'running', '1'),
+          id,
+          mode: 'concurrency',
+          group: 'Checkout Flow-debug',
+          protocol: 'http',
+          status: 'running',
+          started_at: '2026-11-24T00:00:00Z',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: {
+            config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 3 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+          },
+          events: [],
+        },
+      }))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const httpMultiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      expect(httpMultiBtn.disabled).toBe(false)
+      await act(async () => { httpMultiBtn.click() })
+      await flushReact()
+
+      // Debounced preflight runs after 150ms and enables Start run.
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(dialog).not.toBeNull()
+      expect(dialog.textContent).toContain('Runtime settings used')
+      const startBtn = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!
+      expect(startBtn.disabled).toBe(false)
+      await act(async () => {
+        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as Record<string, unknown>
+      expect(sentPayload.concurrency).toMatchObject({ vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 3 } })
+      for (const forbidden of ['iterations', 'breakpoints', 'break_on_failure', 'start_paused', 'browser', 'live_table_seeds']) {
+        expect(Object.prototype.hasOwnProperty.call(sentPayload, forbidden)).toBe(false)
+      }
+
+      // Live run disables step/pause controls with exact tooltip and enables Stop.
+      const stepBtn = container.querySelector<HTMLButtonElement>('.topbar-debug-action-step')!
+      const pauseBtn = container.querySelector<HTMLButtonElement>('.topbar-debug-action-pause')!
+      const stopBtn = container.querySelector<HTMLButtonElement>('.topbar-debug-action-stop')!
+      expect(stepBtn.disabled).toBe(true)
+      expect(stepBtn.title || stepBtn.getAttribute('data-tooltip')).toBe('Not available for a multi-VUser run')
+      expect(pauseBtn.disabled).toBe(true)
+      expect(pauseBtn.title || pauseBtn.getAttribute('data-tooltip')).toBe('Not available for a multi-VUser run')
+      expect(stopBtn.disabled).toBe(false)
+
+      // Progress WebSocket updates status strip without clearing session.
+      const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+      await act(async () => {
+        socket()({
+          type: 'script_debug_concurrency_progress',
+          debug_session_id: sentPayload.replay_session_id,
+          session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          progress: {
+            phase: 'steady',
+            planned_vusers: 5,
+            active_vusers: 4,
+            started_vusers: 5,
+            iterations_completed: 9,
+            requests: 27,
+            transactions: 9,
+            failures: 1,
+            elapsed_ms: 12_000,
+            requests_per_sec: 2.2,
+            errors_per_sec: 0.1,
+          },
+        })
+      })
+      await flushReact()
+      const strip = container.querySelector('[data-testid="concurrency-status-strip"]')!
+      expect(strip.textContent).toContain('4 of 5 VUsers active · 9 iterations · 1 error · 00:12')
+
+      // Live multi-VUser run disables outline gutter breakpoints and Break on failure; both re-enable after terminal completion.
+      const gutterBtn = container.querySelector<HTMLButtonElement>('button.script-outline-gutter')
+      expect(gutterBtn).not.toBeNull()
+      expect(gutterBtn!.disabled).toBe(true)
+      expect(gutterBtn!.title).toBe('Not available for a multi-VUser run')
+      await act(async () => { container.querySelector<HTMLButtonElement>('button.debug-options-summary-trigger')?.click() })
+      await flushReact()
+      const breakOnFailBox = findInputByLabelText(container, 'Break on failure')!
+      expect(breakOnFailBox.disabled).toBe(true)
+
+      await act(async () => {
+        socket()({
+          type: 'script_debug_completed',
+          debug_session_id: sentPayload.replay_session_id,
+          session: {
+            ...unavailableRuntimeMetadata(String(sentPayload.replay_session_id), 'completed', '2'),
+            id: sentPayload.replay_session_id,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'completed',
+            log_level: 'info',
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:15Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            events: [],
+          },
+          report: {
+            replay_session_id: sentPayload.replay_session_id,
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:15Z',
+            success: true,
+            events: [{
+              event_id: 'done-1',
+              event_index: 0,
+              phase: 'action',
+              action_index: 0,
+              action_name: initialScript.actions[0].name,
+              action_type: 'request',
+              target: '/',
+              started_at: '2026-11-24T00:00:01Z',
+              completed_at: '2026-11-24T00:00:02Z',
+              duration_ms: 1000,
+              success: true,
+              vuser_id: 0,
+              run_iteration: 1,
+            }],
+          },
+        })
+      })
+      await flushReact()
+      expect(findInputByLabelText(container, 'Break on failure')?.disabled).toBe(false)
+      expect(strip.textContent).toContain('Completed')
+    })
+
+    it('clears concurrency progress strip to Stopped when session polling expires with 404', async () => {
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-expire-1'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            log_level: 'info',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+              progress: {
+                phase: 'steady',
+                planned_vusers: 3,
+                active_vusers: 3,
+                started_vusers: 3,
+                iterations_completed: 2,
+                requests: 4,
+                transactions: 2,
+                failures: 0,
+                elapsed_ms: 3000,
+                requests_per_sec: 1.3,
+                errors_per_sec: 0,
+              },
+            },
+            events: [],
+          },
+        }
+      })
+      apiMock.getScriptDebugSession.mockRejectedValueOnce(new ApiError('not found', 404))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await flushReact()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+      await flushReact()
+
+      const strip = container.querySelector('[data-testid="concurrency-status-strip"]')!
+      expect(strip.textContent).toContain('Stopped')
+      expect(strip.textContent).not.toContain('Steady')
+    })
+
+    it('admits in-flight concurrency cursor polls even when a same-revision script_debug_event WS message arrives first', async () => {
+      let resolvePoll!: (value: unknown) => void
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-race-1'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            },
+            events: [],
+            logs: [],
+          },
+        }
+      })
+      apiMock.getScriptDebugSession.mockImplementationOnce(() => new Promise(resolve => { resolvePoll = resolve }))
+
+      await act(async () => {
+        root.render(<KeyboardShortcutProvider>{withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)}</KeyboardShortcutProvider>)
+      })
+      await flushReact()
+      // Verify F9 shortcut actually toggles breakpoints while idle (non-vacuous provider wiring).
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }))
+      })
+      await flushReact()
+      expect(container.querySelectorAll('.action-breakpoint-button.active').length).toBeGreaterThan(0)
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }))
+      })
+      await flushReact()
+      expect(container.querySelectorAll('.action-breakpoint-button.active')).toHaveLength(0)
+
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await flushReact()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      expect(apiMock.getScriptDebugSession).toHaveBeenCalledTimes(1)
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as Record<string, unknown>
+      const sid = String(sentPayload.replay_session_id)
+      const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+
+      // WS event arrives while GET poll is still in flight at same state_revision '1'.
+      await act(async () => {
+        socket()({
+          type: 'script_debug_event',
+          debug_session_id: sid,
+          session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          state_revision: '1',
+          status: 'running',
+          event_index: 0,
+          event: {
+            event_id: 'ev-ws-0',
+            event_index: 0,
+            phase: 'action',
+            action_index: 0,
+            action_name: initialScript.actions[0].name,
+            action_type: 'request',
+            target: '/',
+            started_at: '2026-11-24T00:00:01Z',
+            completed_at: '2026-11-24T00:00:01.050Z',
+            duration_ms: 50,
+            success: true,
+            vuser_id: 0,
+            run_iteration: 1,
+          },
+        })
+      })
+      await flushReact()
+
+      // Resolve in-flight GET poll carrying retained logs (only delivered by polling).
+      await act(async () => {
+        resolvePoll({
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            },
+            events: [],
+            logs: [{
+              id: 'log-poll-1',
+              seq: 7,
+              timestamp: '2026-11-24T00:00:01Z',
+              level: 'info',
+              category: 'action',
+              message: 'Polled log survived concurrent WS event',
+              phase: 'action',
+              action_index: 0,
+              vuser_id: 0,
+              run_iteration: 1,
+            }],
+          },
+        })
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.textContent).toContain('Polled log survived concurrent WS event')
+
+      // Sending live steady progress and stopping immediately reflects stopping progress from stop response.
+      await act(async () => {
+        socket()({
+          type: 'script_debug_concurrency_progress',
+          debug_session_id: sid,
+          session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          progress: {
+            phase: 'steady',
+            planned_vusers: 3,
+            active_vusers: 3,
+            iterations_completed: 1,
+            requests: 2,
+            transactions: 0,
+            failures: 0,
+            elapsed_ms: 500,
+            requests_per_sec: 4,
+            errors_per_sec: 0,
+          },
+        })
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="concurrency-status-strip"]')?.textContent).toContain('Steady')
+
+      // Breakpoint keyboard shortcuts (F9 / Cmd+B) and Author gutter buttons are disabled during live concurrency runs.
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }))
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, metaKey: true, bubbles: true }))
+      })
+      expect(apiMock.updateScriptDebugBreakpoints).not.toHaveBeenCalled()
+
+      await act(async () => { modeChip('Author').click() })
+      await flushReact()
+      const authorGutterBtn = container.querySelector<HTMLButtonElement>('.action-breakpoint-button')
+      expect(authorGutterBtn).toBeTruthy()
+      expect(authorGutterBtn!.disabled).toBe(true)
+      expect(authorGutterBtn!.getAttribute('aria-label')).toBe('Not available for a multi-VUser run')
+      await act(async () => { authorGutterBtn!.click() })
+      expect(apiMock.updateScriptDebugBreakpoints).not.toHaveBeenCalled()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+
+      apiMock.stopScriptDebugSession.mockResolvedValueOnce({
+        session: {
+          ...unavailableRuntimeMetadata(sid, 'running', '2'),
+          id: sid,
+          mode: 'concurrency',
+          group: 'Checkout Flow-debug',
+          protocol: 'http',
+          status: 'running',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: {
+            config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            progress: {
+              phase: 'stopping',
+              planned_vusers: 3,
+              active_vusers: 2,
+              iterations_completed: 2,
+              requests: 3,
+              transactions: 0,
+              failures: 0,
+              elapsed_ms: 800,
+              requests_per_sec: 3.7,
+              errors_per_sec: 0,
+            },
+          },
+          events: [],
+          logs: [],
+        },
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="concurrency-status-strip"] button')?.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="concurrency-status-strip"]')?.textContent).toContain('Stopping')
     })
 
     it('places Close editor and History in the topbar in both Author mode and Debug mode', async () => {
@@ -16412,13 +16894,15 @@ describe('ScriptEditor', () => {
       await press('ArrowDown')
       expect(focusedLabel()).toBe('Run in step mode')
       await press('ArrowDown')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
+      await press('ArrowDown')
       expect(focusedLabel()).toBe('Run a single iteration')
       await press('ArrowUp')
-      expect(focusedLabel()).toBe('Run in step mode')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
       await press('Home')
       expect(focusedLabel()).toBe('Run a single iteration')
       await press('End')
-      expect(focusedLabel()).toBe('Run in step mode')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
 
       // Escape from a command closes the menu, returns focus to the trigger and
       // does not reach the Escape shortcut, which would leave the Debug workspace.
@@ -16462,7 +16946,7 @@ describe('ScriptEditor', () => {
       await act(async () => { trigger()!.focus() })
       await press('ArrowUp', trigger()!)
       expect(menu()).not.toBeNull()
-      expect(focusedLabel()).toBe('Run in step mode')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
       await press('Escape')
       expect(menu()).toBeNull()
 

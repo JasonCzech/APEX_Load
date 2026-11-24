@@ -96,6 +96,8 @@ export interface OutlineDebug {
   breakpoint: (row: OutlineRow) => OutlineBreakpoint | null
   onToggleBreakpoint: (row: OutlineRow) => void
   status: (row: OutlineRow) => OutlineRunStatus | null
+  /** Present when live-run constraints disable breakpoint toggles (e.g. multi-VUser runs). */
+  breakpointsDisabledReason?: string
 }
 
 /**
@@ -381,7 +383,7 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
   // takes none, so the key does nothing here.
   const toggleFocusedBreakpoint = (row: OutlineRow) => {
     if (debug) {
-      if (!debug.breakpoint(row)) return false
+      if (!debug.breakpoint(row) || debug.breakpointsDisabledReason) return false
       debug.onToggleBreakpoint(row)
       return true
     }
@@ -542,7 +544,7 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
     // otherwise lead with the visible label to satisfy WCAG 2.5.3.
     const labelIncludesShown = row.label.toLowerCase().includes(shown.toLowerCase())
     const spoken = [labelIncludesShown ? row.label : shown, !labelIncludesShown ? row.label : '', occurrence, row.badge, breakpoint ? 'Breakpoint' : '', gutter ? BREAKPOINT_TEXT[gutter.state] : '', status ? STATUS_TEXT[status] : '', issue ? 'Needs attention' : ''].filter(Boolean).join(' ')
-    const toggleBreakpoint = () => { if (gutter) debug?.onToggleBreakpoint(row) }
+    const toggleBreakpoint = () => { if (gutter && !debug?.breakpointsDisabledReason) debug?.onToggleBreakpoint(row) }
     return (
       <div
         key={row.key}
@@ -612,9 +614,10 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
           <button
             type="button"
             tabIndex={-1}
+            disabled={Boolean(debug.breakpointsDisabledReason)}
             className={`script-outline-gutter ${gutter.state}`}
-            title={gutter.title}
-            aria-label={gutter.title}
+            title={debug.breakpointsDisabledReason || gutter.title}
+            aria-label={debug.breakpointsDisabledReason || gutter.title}
             onClick={event => { event.stopPropagation(); toggleBreakpoint() }}
             onDoubleClick={event => event.stopPropagation()}
           >

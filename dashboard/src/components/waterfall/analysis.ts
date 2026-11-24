@@ -226,9 +226,10 @@ export function sortSiblings<T>(nodes: readonly WaterfallNode<T>[], mode: Waterf
   return indexed.map(x => x.n)
 }
 
-/** Iterations keep script order under every sort; sorting applies below them. */
+/** Iterations keep script order under every sort; concurrency VUser roots keep VUser order in chronological mode. */
 function sortLevel<T>(nodes: readonly WaterfallNode<T>[], mode: WaterfallSortMode, depth: number): WaterfallNode<T>[] {
-  if (depth === 0 && nodes.every(n => n.kind === 'iteration')) return nodes.slice()
+  if (nodes.every(n => n.kind === 'iteration' && !n.id.startsWith('vuser:'))) return nodes.slice()
+  if (depth === 0 && mode === 'chronological' && nodes.some(n => n.id.startsWith('vuser:'))) return nodes.slice()
   return sortSiblings(nodes, mode)
 }
 

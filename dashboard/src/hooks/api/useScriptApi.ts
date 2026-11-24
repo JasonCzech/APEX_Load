@@ -25,6 +25,9 @@ import type {
   BrowserReplayStartRequest,
   BrowserReplayStartResponse,
   ScriptDebugBreakpoint,
+  ScriptDebugConcurrencyPreflightDraftBody,
+  ScriptDebugConcurrencyPreflightResponse,
+  ScriptDebugConcurrencyPreflightStoredBody,
   ScriptDebugSessionResponse,
   ScriptDebugStartRequest,
   ScriptDebugStartResponse,
@@ -820,6 +823,24 @@ export function useScriptApi() {
     [],
   )
 
+  const preflightScriptDebugConcurrency = useCallback(
+    (id: string, payload: ScriptDebugConcurrencyPreflightStoredBody) =>
+      request<ScriptDebugConcurrencyPreflightResponse>(`/scripts/${id}/debug/concurrency/preflight`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    [],
+  )
+
+  const preflightDraftScriptDebugConcurrency = useCallback(
+    (payload: ScriptDebugConcurrencyPreflightDraftBody) =>
+      request<ScriptDebugConcurrencyPreflightResponse>('/scripts/debug/concurrency/preflight', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    [],
+  )
+
   const previewBrowserToHTTP = useCallback(
     (payload: BrowserToHTTPPreviewRequest) =>
       request<BrowserToHTTPPreviewResponse>('/scripts/browser-to-http/preview', { method: 'POST', body: JSON.stringify(payload) }),
@@ -847,7 +868,17 @@ export function useScriptApi() {
   )
 
   const getScriptDebugSession = useCallback(
-    (sessionId: string) => request<ScriptDebugSessionResponse>(`/replay/sessions/${sessionId}`),
+    (sessionId: string, params?: { events_after?: number; logs_after?: number }) => {
+      const query = new URLSearchParams()
+      if (typeof params?.events_after === 'number' && Number.isInteger(params.events_after) && params.events_after >= 0) {
+        query.set('events_after', String(params.events_after))
+      }
+      if (typeof params?.logs_after === 'number' && Number.isInteger(params.logs_after) && params.logs_after >= 0) {
+        query.set('logs_after', String(params.logs_after))
+      }
+      const qs = query.toString()
+      return request<ScriptDebugSessionResponse>(`/replay/sessions/${sessionId}${qs ? `?${qs}` : ''}`)
+    },
     [],
   )
 
@@ -1880,6 +1911,8 @@ export function useScriptApi() {
       startDraftBrowserReplaySession,
       startScriptDebugSession,
       startDraftScriptDebugSession,
+      preflightScriptDebugConcurrency,
+      preflightDraftScriptDebugConcurrency,
       previewBrowserToHTTP,
       getBrowserReplaySession,
       stopBrowserReplaySession,
@@ -2012,6 +2045,8 @@ export function useScriptApi() {
       startDraftBrowserReplaySession,
       startScriptDebugSession,
       startDraftScriptDebugSession,
+      preflightScriptDebugConcurrency,
+      preflightDraftScriptDebugConcurrency,
       previewBrowserToHTTP,
       getBrowserReplaySession,
       stopBrowserReplaySession,

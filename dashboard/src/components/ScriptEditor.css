@@ -5348,6 +5348,11 @@ details.replay-code-block > summary,
 .debug-run-dropdown-iterations small.debug-run-iterations-invalid {
   color: var(--danger-text);
 }
+.debug-run-dropdown-separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
 .debug-run-iterations-input {
   width: 56px;
   padding: 4px 6px;
@@ -5952,6 +5957,7 @@ details.replay-code-block > summary,
 .debug-log-level.level-debug { color: var(--accent-text); }
 .debug-log-level.level-trace { color: var(--text-muted); }
 .debug-log-category { color: var(--info-text); }
+.debug-log-vuser { color: var(--text-secondary); font-weight: 600; }
 .debug-log-location { color: var(--accent-text); }
 .debug-log-message { color: var(--code-text); }
 .debug-log-raw { color: var(--code-text); }
@@ -6021,6 +6027,22 @@ details.replay-code-block > summary,
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.concurrency-problems-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.concurrency-problems-groups .debugger-problem-row {
+  grid-template-columns: minmax(110px, 180px) minmax(0, 1fr);
+}
+.concurrency-problems-groups .debugger-problem-row span {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-primary);
 }
 .debugger-problem-group h4 {
   margin: 0;

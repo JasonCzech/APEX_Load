@@ -1,7 +1,7 @@
 import type { ClientMetrics } from './metrics'
 import type { PartialRuntimeSettingsOverride, RedactionRule } from './runtimeSettings'
 import type { BrowserConfig, HTTPActionVersion, ReplayPreflight, ScriptDefinition } from './scripts'
-import type { JsonRequestBody } from './generated/openapi'
+import type { JsonRequestBody, operations } from './generated/openapi'
 
 /** Transport and view contracts for browser replay and script debugging. */
 export interface BrowserReplayConsoleEntry {
@@ -306,6 +306,8 @@ export interface BrowserReplayEvent {
   step_path?: string[]
   iteration?: number
   iteration_path?: number[]
+  vuser_id?: number
+  run_iteration?: number
 }
 
 export interface BrowserReplayReport {
@@ -421,6 +423,7 @@ export interface ScriptDebugBreakpoint {
 
 export interface ScriptDebugLogEntry {
   id: string
+  seq?: number
   timestamp: string
   level: ScriptDebugLogLevel
   category: string
@@ -431,6 +434,8 @@ export interface ScriptDebugLogEntry {
   action_name?: string
   /** Replay event this line reports; set only on the per-event result line. */
   event_index?: number
+  vuser_id?: number
+  run_iteration?: number
 }
 
 export interface ScriptDebugAction {
@@ -452,6 +457,8 @@ export interface ScriptDebugAction {
   step_path?: string[]
   iteration?: number
   iteration_path?: number[]
+  vuser_id?: number
+  run_iteration?: number
 }
 
 // ConditionEvidence captures the evaluated operands and outcome of a control_if,
@@ -540,6 +547,21 @@ export interface ScriptDebugSession {
   error?: string
   // Condition evidence keyed by `${phase}#${action_index}#${step_path.join('/')}`.
   condition_evidence?: Record<string, ConditionEvidence>
+  concurrency?: ScriptDebugSessionConcurrency
+}
+
+export type ScriptDebugSessionConcurrency = NonNullable<NonNullable<operations['handleGetScriptDebugSession']['responses']['200']['content']['application/json']['session']>['concurrency']>
+export type ScriptDebugConcurrencyOptions = ScriptDebugSessionConcurrency['config']
+export type ScriptDebugConcurrencyProgress = NonNullable<ScriptDebugSessionConcurrency['progress']>
+export type ScriptDebugConcurrencySummary = NonNullable<ScriptDebugSessionConcurrency['summary']>
+export type ScriptDebugConcurrencyPreflightResponse = operations['handleScriptDebugConcurrencyPreflightDraft']['responses']['200']['content']['application/json']
+export type ScriptDebugConcurrencyPreflightDraftBody = Omit<JsonRequestBody<'handleScriptDebugConcurrencyPreflightDraft'>, 'script' | 'runtime_overrides'> & {
+  script: ScriptDefinition
+  runtime_overrides?: PartialRuntimeSettingsOverride
+}
+export type ScriptDebugConcurrencyPreflightStoredBody = Omit<JsonRequestBody<'handleScriptDebugConcurrencyPreflightStored'>, 'script' | 'runtime_overrides'> & {
+  script?: ScriptDefinition
+  runtime_overrides?: PartialRuntimeSettingsOverride
 }
 
 /**

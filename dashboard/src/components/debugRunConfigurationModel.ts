@@ -1,5 +1,5 @@
 import type { BrowserReplayReport } from '../types/replay'
-import type { ScriptConfig, ThinkTimeConfig } from '../types/scripts'
+import type { PacingConfig, ScriptConfig, ThinkTimeConfig } from '../types/scripts'
 import type { DebugRunRecord } from './debuggerExperience'
 import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
 import { effectiveRuntimeSection, isFieldOverridden } from './runtimeSettingsModel'
@@ -172,23 +172,30 @@ export function debugRetriesLabel(layers: DebugRunConfigurationLayers): string {
   return `${count}${detail}${retries.session || (count && (delay.session || backoff.session)) ? SESSION_OVERRIDE_MARK : ''}`
 }
 
-/** Pacing never schedules a single-VUser debug replay; the script's own pacing is named for reference. */
-export function debugPacingLabel(config: ScriptConfig): string {
-  const scripted = formatPacingTiming(config.pacing)
+/** Pacing never schedules a single-VUser debug replay, whereas multi-VUser debug runs honor script and session pacing per VUser. */
+export function debugPacingLabel(input: DebugRunConfigurationLayers | ScriptConfig, multiVUser = false): string {
+  const layers: DebugRunConfigurationLayers = 'script' in input ? input : { script: input }
+  if (multiVUser) {
+    const session = sessionRuntimeOverrides(layers.session, true)
+    const pacing = effectiveRuntimeSection<PacingConfig>('pacing', [session], layers.script.pacing)
+    const label = formatPacingTiming(pacing) || 'None'
+    return isFieldOverridden(session, 'pacing') ? `${label}${SESSION_OVERRIDE_MARK}` : label
+  }
+  const scripted = formatPacingTiming(layers.script.pacing)
   return scripted ? `${DEBUG_PACING_SKIPPED_LABEL} (script: ${scripted})` : DEBUG_PACING_SKIPPED_LABEL
 }
 
 /** "None", or how many session overrides the run applies (each is listed in its own row). */
-export function debugSessionOverridesLabel(session?: DebugSessionOverrideDraft): string {
-  const count = sessionOverridePaths(session).length
+export function debugSessionOverridesLabel(session?: DebugSessionOverrideDraft, multiVUser = false): string {
+  const count = sessionOverridePaths(session, multiVUser).length
   if (count === 0) return 'None'
   return `${count} ${count === 1 ? 'setting' : 'settings'}`
 }
 
 /** The source a run's settings come from: the script or unsaved draft, plus the session overrides. */
-export function debugRunSourceLabel(draft: boolean, session?: DebugSessionOverrideDraft): string {
+export function debugRunSourceLabel(draft: boolean, session?: DebugSessionOverrideDraft, multiVUser = false): string {
   const base = draft ? 'Unsaved draft' : 'Script settings'
-  const count = sessionOverridePaths(session).length
+  const count = sessionOverridePaths(session, multiVUser).length
   return count ? `${base} + ${count} session ${count === 1 ? 'override' : 'overrides'}` : base
 }
 
@@ -207,5 +214,5 @@ export function debugThinkTimeLabel(layers: DebugRunConfigurationLayers, ignored
  * values: a session credential may be a literal.
  */
 export function debugRunConfiguration(record: Omit<DebugRunRecord, 'report'> | null | undefined, report: BrowserReplayReport) {
-  return { target: record?.target, failurePolicy: record?.failurePolicy, capture: record?.options.capture, ignoreThinkTime: record?.options.ignoreThinkTime, networkTrace: record ? record.options.networkTrace !== false : undefined, iterations: record ? record.iterations ?? 1 : undefined, sessionOverridePaths: record ? sessionOverridePaths(record.options.runtimeOverrides) : undefined, inputs: record?.inputs, runtime: report.runtime_profile }
+  return { target: record?.target, failurePolicy: record?.failurePolicy, capture: record?.options.capture, ignoreThinkTime: record?.options.ignoreThinkTime, networkTrace: record ? record.options.networkTrace !== false : undefined, iterations: record ? record.iterations ?? 1 : undefined, sessionOverridePaths: record ? sessionOverridePaths(record.options.runtimeOverrides, Boolean(record.concurrency)) : undefined, inputs: record?.inputs, runtime: report.runtime_profile }
 }

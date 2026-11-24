@@ -57,6 +57,14 @@ import { useDeferredScriptInspectorFocus } from './useDeferredScriptInspectorFoc
 import { startPointerDrag } from './pointerDrag'
 import { actionBreadcrumb, dedupeAuthorIssues, insertAuthorAction, remapInsertedBreakpoints, changedDocumentLines, type InsertPosition } from './authorExperience'
 import { captureScript, type DebugRunRecord } from './debuggerExperience'
+import {
+  concurrencyDebugProtocolUnsupportedReason,
+  highestConcurrencyEventCursor,
+  highestConcurrencyLogCursor,
+  isConcurrencySession,
+  mergeConcurrencyCursorEvents,
+  mergeConcurrencyCursorLogs,
+} from './debugConcurrencyModel'
 import { withMappingReviewState } from './sourceMappingReviewState'
 import { persistScriptAuthoringDraft } from './scriptAuthoringWorkflow'
 import { AuthoringCreateNeedsNewIntent, forgetAuthoringCreateIntent, type AuthoringCreateIntent } from './authoringCreateIntent'
@@ -225,6 +233,10 @@ import { actionRequestCount, actionExtractorCount, isControlAction, isSourceFunc
 import { ActionEditor, ValidationEvidencePanel } from './ScriptEditorActionEditor'
 import { setHTTPActionVersion } from './httpActionVersionModel'
 import type { HTTP3UpgradeScope } from './HTTPVersionReplayEvidence'
+import type {
+  ScriptDebugConcurrencyOptions,
+  ScriptDebugConcurrencyProgress,
+} from '../types/replay'
 import { isBuiltinParameterType, applyParameterTypeDefaults } from './scriptParameterFormat'
 import { canonicalParameterType, getCachedDslParameterCatalog, parameterTypeMeta, pruneParameterForType } from './dslParameterCatalog'
 import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
@@ -301,7 +313,7 @@ import {
 import { useScriptReplayDebuggerController } from './useScriptReplayDebuggerController'
 import { replaySessionFailureMessage } from './browserRuntimeWarning'
 import { omitUnavailableReplayReport, omitUnavailableReplaySession, replayVariablesForInspection, runtimeEvidenceUnavailable } from './runtimeVariableEvidence'
-import { EMPTY_DEBUG_RUNTIME, admitDebugRuntimeSession, admitDebugRuntimeDelta, beginDebugRuntime, invalidateDebugRuntime, currentRuntimeLookup, runtimeRequestIsCurrent, runtimeCommandIsAcknowledged, type DebugRuntimeAdmission, type DebugRuntimeCommand, type DebugRuntimeRequest, type RuntimeInspectionMode } from './debugRuntimeState'
+import { EMPTY_DEBUG_RUNTIME, admitDebugRuntimeSession, admitDebugRuntimeDelta, beginDebugRuntime, canonicalRuntimeRevision, invalidateDebugRuntime, currentRuntimeLookup, runtimeRequestIsCurrent, runtimeCommandIsAcknowledged, type DebugRuntimeAdmission, type DebugRuntimeCommand, type DebugRuntimeRequest, type RuntimeInspectionMode } from './debugRuntimeState'
 import { debugRunTarget } from './debugRunConfigurationModel'
 import { draftSessionRequestBody, resetSessionOverride, sessionOverridePaths, setSessionOverride, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
 import {
@@ -399,6 +411,8 @@ const NativeServicesEditor = lazy(() => loadParameterFeatures().then(m => ({ def
 const ScriptBlockerRepairPanel = lazy(() => loadImportReviewView().then(m => ({ default: m.ScriptBlockerRepairPanel })))
 const DebugCompletionSummary = lazy(loadDebugCompletionSummary)
 const DebugSummaryRecordingDiff = lazy(() => loadDebugCompletionSummary().then(m => ({ default: m.DebugSummaryRecordingDiff })))
+const loadDebugConcurrencyRunDialog = () => import('./DebugConcurrencyRunDialog')
+const DebugConcurrencyRunDialog = lazy(loadDebugConcurrencyRunDialog)
 const ParameterizationReview = lazy(loadParameterizationReview)
 const ScriptBrowserEvidence = lazy(loadScriptBrowserEvidence)
 const SharedAssetsDialog = lazy(loadSharedAssetsDialog)
@@ -903,6 +917,7 @@ interface ReplayWSMessage extends WSMessage {
   event?: ReplayActionEvent
   report?: ReplayReport
   session?: ScriptDebugSession
+  progress?: ScriptDebugConcurrencyProgress
   error?: string
 }
 
@@ -1074,7 +1089,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // same answer the Debug button shows.
   const replayStartGateRef = useRef<ReplayStartGate>({ kind: 'ready' })
   const goToReplayBlockerRef = useRef<() => void>(() => undefined)
-  const saveAndReplayRef = useRef<(options?: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint }) => Promise<void>>(async () => undefined)
+  const saveAndReplayRef = useRef<(options?: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number; concurrency?: ScriptDebugConcurrencyOptions }) => Promise<void>>(async () => undefined)
   const refreshScriptSecretStatus = useCallback(async () => {
     const requestId = ++scriptSecretStatusRequestRef.current
     if (!scriptId || typeof api.getScriptSecretStatus !== 'function') {
@@ -1362,7 +1377,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // with: its evidence is current only while the editor holds that document.
   const [replayDocumentFingerprint, setReplayDocumentFingerprint] = useState<string | null>(null)
   // waitingOn is the document a pending Save and debug start waited with for secret status.
-  const [replayAfterSave, setReplayAfterSave] = useState<{ options: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number }; scriptId?: string | null; projectId?: string; waitingOn?: string | null } | null>(null)
+  const [replayAfterSave, setReplayAfterSave] = useState<{ options: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number; concurrency?: ScriptDebugConcurrencyOptions }; scriptId?: string | null; projectId?: string; waitingOn?: string | null } | null>(null)
+  const [concurrencyDialogOpen, setConcurrencyDialogOpen] = useState(false)
+  const [concurrencyProgress, setConcurrencyProgress] = useState<ScriptDebugConcurrencyProgress | null>(null)
+  const activeConcurrencyModeRef = useRef(false)
+  const replayingRef = useRef(replaying)
+  replayingRef.current = replaying
+  const browserReplaySessionRef = useRef(browserReplaySession)
+  browserReplaySessionRef.current = browserReplaySession
+  const concurrencyCursorRef = useRef<{ sessionId: string; eventsAfter: number; logsAfter: number }>({ sessionId: '', eventsAfter: -1, logsAfter: -1 })
+  const concurrencyEvidenceRef = useRef<{ sessionId: string; events: BrowserReplayEvent[]; logs: ScriptDebugSession['logs'] }>({ sessionId: '', events: [], logs: [] })
   // The session variables the last debug start sent (replayVariablesKey).
   const [replayRunVariablesKey, setReplayRunVariablesKey] = useState(() => replayVariablesKey(undefined))
   const [focusParameterIdx, setFocusParameterIdx] = useState<number | null>(null)
@@ -3314,20 +3338,67 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const trackedSessionId = activeReplaySessionId || (replayStartPending ? replayStartAttemptRef.current?.sessionId : null)
     if (!trackedSessionId || (msg.replay_session_id !== trackedSessionId && msg.debug_session_id !== trackedSessionId)) return
 
+    const latestSession = browserReplaySessionRef.current
+    const concurrencySession = activeConcurrencyModeRef.current || isConcurrencySession(latestSession, currentRunRef.current?.concurrency)
+    if (msg.type === 'script_debug_concurrency_progress') {
+      if (!concurrencySession || !replayingRef.current || DEBUG_TERMINAL_STATUSES.has(latestSession?.status || '')) return
+      if (runtimeAdmissionRef.current.incarnation && msg.session_incarnation !== runtimeAdmissionRef.current.incarnation) return
+      if (msg.progress) setConcurrencyProgress(msg.progress)
+      return
+    }
 
     if (msg.session) {
       if (!admitRuntimeSession({ ...msg.session, runtime_evidence_unavailable: runtimeEvidenceUnavailable(msg, msg.session, msg.report, msg.session.report) }, 'socket')) return
     } else {
       const status = msg.status || (msg.type.includes('completed') ? 'completed' : msg.type.includes('failed') && !msg.event ? 'failed' : msg.type.includes('stopped') ? 'stopped' : msg.type.includes('paused') ? 'paused' : msg.type.includes('started') || msg.type.includes('resumed') ? 'running' : undefined)
-      const result = admitDebugRuntimeDelta(runtimeAdmissionRef.current, { session_id: trackedSessionId, session_incarnation: msg.session_incarnation, state_revision: msg.state_revision, status, runtime_evidence_unavailable: runtimeEvidenceUnavailable(msg, msg.report) })
-      publishRuntimeAdmission(result.state)
-      if (!result.accepted) return
-      if (status) setBrowserReplaySession(previous => previous ? { ...previous, status } : previous)
+      const currentAdmission = runtimeAdmissionRef.current
+      const sameRevisionRunningConcurrencyEvent = (
+        concurrencySession
+        && msg.type === 'script_debug_event'
+        && Boolean(msg.event)
+        && !runtimeEvidenceUnavailable(msg, msg.report)
+        && currentAdmission.incarnation !== null
+        && !currentAdmission.terminal
+        && currentAdmission.runtime === null
+        && msg.session_incarnation === currentAdmission.incarnation
+        && canonicalRuntimeRevision(msg.state_revision)
+        && currentAdmission.revision === msg.state_revision
+        && (!status || (status === 'running' && (!latestSession?.status || latestSession.status === 'running')))
+      )
+      if (!sameRevisionRunningConcurrencyEvent) {
+        const result = admitDebugRuntimeDelta(currentAdmission, { session_id: trackedSessionId, session_incarnation: msg.session_incarnation, state_revision: msg.state_revision, status, runtime_evidence_unavailable: runtimeEvidenceUnavailable(msg, msg.report) })
+        publishRuntimeAdmission(result.state)
+        if (!result.accepted) return
+        if (status) setBrowserReplaySession(previous => previous ? { ...previous, status } : previous)
+      }
     }
 
     if (msg.type === 'script_debug_started' && msg.session) {
       const session = msg.session
-      setBrowserReplaySession(session)
+      const startedIsConcurrency = isConcurrencySession(session, currentRunRef.current?.concurrency) || activeConcurrencyModeRef.current
+      let startedEvents = session.events || []
+      if (startedIsConcurrency) {
+        if (runtimeEvidenceUnavailable(session, session.report)) {
+          concurrencyEvidenceRef.current = { sessionId: session.id, events: [], logs: [] }
+          concurrencyCursorRef.current = { sessionId: session.id, eventsAfter: -1, logsAfter: -1 }
+          setBrowserReplaySession(session)
+          startedEvents = []
+        } else {
+          const base = concurrencyEvidenceRef.current.sessionId === session.id ? concurrencyEvidenceRef.current : { sessionId: session.id, events: [], logs: [] }
+          const mergedEvents = mergeConcurrencyCursorEvents(base.events, session.events)
+          const mergedLogs = mergeConcurrencyCursorLogs(base.logs, session.logs)
+          concurrencyEvidenceRef.current = { sessionId: session.id, events: mergedEvents, logs: mergedLogs }
+          concurrencyCursorRef.current = {
+            sessionId: session.id,
+            eventsAfter: Math.max(concurrencyCursorRef.current.sessionId === session.id ? concurrencyCursorRef.current.eventsAfter : -1, highestConcurrencyEventCursor(mergedEvents)),
+            logsAfter: Math.max(concurrencyCursorRef.current.sessionId === session.id ? concurrencyCursorRef.current.logsAfter : -1, highestConcurrencyLogCursor(mergedLogs)),
+          }
+          setBrowserReplaySession({ ...session, events: mergedEvents, logs: mergedLogs })
+          startedEvents = mergedEvents
+        }
+      } else {
+        setBrowserReplaySession(session)
+      }
       setReplayReport(prev => prev ? {
         ...prev,
         group: session.group || prev.group,
@@ -3336,7 +3407,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         completed_at: '',
         success: true,
         error: undefined,
-        events: session.events || [],
+        events: startedIsConcurrency && startedEvents.length === 0 ? prev.events : startedEvents,
         final_variables: session.report?.final_variables,
       } : {
         group: session.group || 'script-debug',
@@ -3344,7 +3415,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         started_at: session.started_at || new Date().toISOString(),
         completed_at: '',
         success: true,
-        events: session.events || [],
+        events: startedEvents,
         final_variables: session.report?.final_variables,
       })
       setReplayActivity(prev => upsertReplayActivity(prev, {
@@ -3377,7 +3448,37 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
     if ((msg.type === 'script_debug_event' || msg.type === 'script_debug_action_completed' || msg.type === 'script_debug_action_failed') && msg.event) {
       const replayEvent = msg.event
-      if (msg.session) setBrowserReplaySession(msg.session)
+      const eventIsConcurrency = isConcurrencySession(msg.session, currentRunRef.current?.concurrency) || activeConcurrencyModeRef.current
+      const eventUnavailable = runtimeEvidenceUnavailable(msg, msg.session, msg.report, msg.session?.report)
+      if (eventIsConcurrency) {
+        if (eventUnavailable) {
+          concurrencyEvidenceRef.current = { sessionId: trackedSessionId, events: [], logs: [] }
+          concurrencyCursorRef.current = { sessionId: trackedSessionId, eventsAfter: -1, logsAfter: -1 }
+          if (msg.session) setBrowserReplaySession(msg.session)
+        } else {
+          const base = concurrencyEvidenceRef.current.sessionId === trackedSessionId ? concurrencyEvidenceRef.current : { sessionId: trackedSessionId, events: [], logs: [] }
+          const indexedEvent = typeof msg.event_index === 'number' && msg.event_index >= 0
+            ? { ...replayEvent, event_index: msg.event_index }
+            : replayEvent
+          const mergedEvents = mergeConcurrencyCursorEvents(base.events, [indexedEvent])
+          concurrencyEvidenceRef.current = { sessionId: trackedSessionId, events: mergedEvents, logs: base.logs }
+          concurrencyCursorRef.current = {
+            sessionId: trackedSessionId,
+            eventsAfter: Math.max(
+              concurrencyCursorRef.current.sessionId === trackedSessionId ? concurrencyCursorRef.current.eventsAfter : -1,
+              highestConcurrencyEventCursor(mergedEvents),
+            ),
+            logsAfter: concurrencyCursorRef.current.sessionId === trackedSessionId ? concurrencyCursorRef.current.logsAfter : -1,
+          }
+          if (msg.session) {
+            setBrowserReplaySession({ ...msg.session, events: mergedEvents, logs: base.logs })
+          } else {
+            setBrowserReplaySession(prev => (prev ? { ...prev, events: mergedEvents } : prev))
+          }
+        }
+      } else if (msg.session) {
+        setBrowserReplaySession(msg.session)
+      }
       setReplayReport(prev => {
         if (!prev) return prev
         const nextEvents = mergeReplayEvent(prev.events, replayEvent, msg.event_index)
@@ -3400,7 +3501,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         success: replayEvent.success,
         changedVariables: Object.keys(appliedReplayExtractions(replayEvent)),
       }))
-      if (typeof msg.event_index === 'number' && msg.event_index >= 0) {
+      if (!eventIsConcurrency && typeof msg.event_index === 'number' && msg.event_index >= 0) {
         if (followExecutionRef.current) setExpandedReplayEvent(msg.event_index)
         setDebugDetailCollapsed(false)
       }
@@ -3444,9 +3545,58 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
 
     if ((msg.type === 'script_debug_completed' || msg.type === 'script_debug_failed' || msg.type === 'script_debug_stopped') && (msg.report || msg.session)) {
-      if (msg.session) setBrowserReplaySession(msg.session)
+      const msgEvidenceUnavailable = runtimeEvidenceUnavailable(msg, msg.session, msg.report, msg.session?.report)
+      const msgIsConcurrency = isConcurrencySession(msg.session, currentRunRef.current?.concurrency) || activeConcurrencyModeRef.current
       const report = msg.report || msg.session?.report || null
       const finalized = isFinalizedDebugSession(msg.session, report)
+      const completedAt = msg.session?.completed_at || report?.completed_at
+      const messageSessionId = msg.session?.id || msg.debug_session_id || msg.replay_session_id || trackedSessionId
+      let mergedConcurrencyEvents: BrowserReplayEvent[] | null = null
+      let mergedConcurrencyLogs: ScriptDebugSession['logs'] | undefined
+      if (msgIsConcurrency) {
+        if (msgEvidenceUnavailable) {
+          concurrencyEvidenceRef.current = { sessionId: messageSessionId, events: [], logs: [] }
+          concurrencyCursorRef.current = { sessionId: messageSessionId, eventsAfter: -1, logsAfter: -1 }
+          mergedConcurrencyEvents = []
+          mergedConcurrencyLogs = []
+        } else {
+          const base = concurrencyEvidenceRef.current.sessionId === messageSessionId ? concurrencyEvidenceRef.current : { sessionId: messageSessionId, events: [], logs: [] }
+          const withSession = mergeConcurrencyCursorEvents(base.events, msg.session?.events)
+          mergedConcurrencyEvents = finalized && report?.events
+            ? mergeConcurrencyCursorEvents(withSession, report.events)
+            : withSession
+          mergedConcurrencyLogs = mergeConcurrencyCursorLogs(base.logs, msg.session?.logs)
+          concurrencyEvidenceRef.current = { sessionId: messageSessionId, events: mergedConcurrencyEvents, logs: mergedConcurrencyLogs }
+          concurrencyCursorRef.current = {
+            sessionId: messageSessionId,
+            eventsAfter: Math.max(
+              concurrencyCursorRef.current.sessionId === messageSessionId ? concurrencyCursorRef.current.eventsAfter : -1,
+              highestConcurrencyEventCursor(mergedConcurrencyEvents),
+            ),
+            logsAfter: Math.max(
+              concurrencyCursorRef.current.sessionId === messageSessionId ? concurrencyCursorRef.current.logsAfter : -1,
+              highestConcurrencyLogCursor(mergedConcurrencyLogs),
+            ),
+          }
+        }
+      }
+      if (msg.session) {
+        if (msgIsConcurrency) {
+          setBrowserReplaySession(msgEvidenceUnavailable ? msg.session : {
+            ...msg.session,
+            events: mergedConcurrencyEvents || [],
+            logs: mergedConcurrencyLogs,
+          })
+        } else {
+          setBrowserReplaySession(msg.session)
+        }
+      } else if (msgIsConcurrency) {
+        setBrowserReplaySession(prev => prev ? {
+          ...prev,
+          events: mergedConcurrencyEvents || [],
+          ...(mergedConcurrencyLogs ? { logs: mergedConcurrencyLogs } : {}),
+        } : prev)
+      }
       if (!finalized) {
         // Stop is a two-phase transition: the first event acknowledges the
         // cancellation request, while the worker is still draining and has no
@@ -3454,7 +3604,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         // later terminal event can publish the authoritative result.
         setReplayReport(prev => prev ? {
           ...prev,
-          events: msg.session?.events?.length ? msg.session.events : prev.events,
+          events: mergedConcurrencyEvents && mergedConcurrencyEvents.length ? mergedConcurrencyEvents : msg.session?.events?.length ? msg.session.events : prev.events,
           error: msg.session?.error || prev.error,
         } : prev)
         setReplayActivity(prev => upsertReplayActivity(prev, {
@@ -3466,21 +3616,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         }))
         return
       }
-      const completedAt = msg.session?.completed_at || report?.completed_at
       if (!completedAt) return
-      const messageSessionId = msg.session?.id || msg.debug_session_id || msg.replay_session_id || trackedSessionId
       if (replayStartAttemptRef.current?.sessionId === messageSessionId) {
         replayStartAttemptRef.current.terminalObserved = true
       }
-      if (report) {
-        setReplayReport({
-          ...report,
-          replay_session_id: report.replay_session_id || msg.session?.id || trackedSessionId,
-          completed_at: report.completed_at || completedAt,
-        })
+      if (msgIsConcurrency) {
+        activeConcurrencyModeRef.current = false
+        setConcurrencyProgress(null)
+      }
+      const resolvedReport = report ? {
+        ...report,
+        events: msgIsConcurrency ? (mergedConcurrencyEvents || []) : report.events,
+        replay_session_id: report.replay_session_id || msg.session?.id || trackedSessionId,
+        completed_at: report.completed_at || completedAt,
+      } : null
+      if (resolvedReport) {
+        setReplayReport(resolvedReport)
       } else {
         setReplayReport(prev => prev ? {
           ...prev,
+          ...(msgIsConcurrency ? { events: mergedConcurrencyEvents || prev.events } : {}),
           completed_at: completedAt,
           success: msg.type === 'script_debug_completed',
           error: msg.session?.error || prev.error,
@@ -3499,9 +3654,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         timestamp: completedAt,
         success: msg.type === 'script_debug_completed' ? true : msg.type === 'script_debug_failed' ? false : undefined,
       }))
-      if (report) {
-        if (followExecutionRef.current) setExpandedReplayEvent(replayEvidenceIndex(report))
-        if (report.events.length > 0) setDebugDetailCollapsed(false)
+      if (resolvedReport) {
+        if (followExecutionRef.current) setExpandedReplayEvent(replayEvidenceIndex(resolvedReport))
+        if (resolvedReport.events.length > 0) setDebugDetailCollapsed(false)
       }
       setExpandedReplayBrowserArtifacts({})
       setActiveReplaySessionId(null)
@@ -4817,6 +4972,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     transactions: currentRunRef.current?.transactions,
     onComplete: showDebugSummary,
   })
+  const concurrencyUnsupportedReason = concurrencyDebugProtocolUnsupportedReason(script.protocol)
+  const isConcurrencyRun = Boolean(
+    currentRunRef.current?.concurrency
+    || browserReplaySession?.mode === 'concurrency'
+    || browserReplaySession?.concurrency
+    || concurrencyProgress,
+  )
+  const multiVUserDisabledTitle = replaying && isConcurrencyRun ? 'Not available for a multi-VUser run' : undefined
   const [retainedDebugRunHistory, setDebugRunHistory] = useState<DebugRunRecord[]>([])
   const debugRunHistory = useMemo(() => retainedDebugRunHistory.map(record =>
     runtimeEvidenceUnavailable(record.report) || (runtimeVariablesUnavailable &&
@@ -4830,6 +4993,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [replayReport])
   useEffect(() => {
     currentRunRef.current = null
+    activeConcurrencyModeRef.current = false
+    concurrencyCursorRef.current = { sessionId: '', eventsAfter: -1, logsAfter: -1 }
+    concurrencyEvidenceRef.current = { sessionId: '', events: [], logs: [] }
+    setConcurrencyProgress(null)
+    setConcurrencyDialogOpen(false)
     setDebugRunHistory([])
     nativeReplaySessionIdRef.current = null
     nativeReplayRunningRef.current = false
@@ -4847,7 +5015,51 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setNativeReplayHarAvailable(false)
   }, [scriptId, projectId, folderId, initialScript])
 
-  const handleReplay = useCallback(async (options?: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; afterSave?: boolean; ignoreBreakpoints?: boolean; iterations?: number }) => {
+  const buildConcurrencyRequestBody = useCallback((
+    currentScript: ScriptDefinition,
+    concurrency: ScriptDebugConcurrencyOptions,
+    replaySessionId?: string,
+  ) => {
+    const rawPayload = {
+      group_name: replayOptions.groupName.trim() || `${currentScript.name || 'script'}-debug`,
+      ...(projectId ? { project_id: projectId } : {}),
+      ...(replaySessionId ? { replay_session_id: replaySessionId } : {}),
+      script: projectId ? { ...currentScript, project_id: projectId } : currentScript,
+      runtime_profile: {
+        capture_mode: replayOptions.capture || 'diagnostic',
+        network_trace: replayOptions.networkTrace !== false,
+        har_options: {
+          bodies: replayOptions.harBodies || 'none',
+          redirects: replayOptions.harRedirects ?? true,
+          timings: replayOptions.harTimings ?? true,
+          max_body_bytes: replayOptions.harMaxBodyBytes || 65536,
+          max_total_body_bytes: replayOptions.harMaxTotalBodyBytes || 4194304,
+        },
+      },
+      log_level: replayOptions.logLevel,
+      ...(replayOptions.runId.trim() ? { run_id: replayOptions.runId.trim() } : {}),
+      ...(replayOptions.afterFailure !== 'test-run' ? { continue_on_error: replayOptions.afterFailure === 'continue' } : {}),
+      concurrency,
+    }
+    if (scriptId) {
+      return {
+        stored: storedSessionRequestBody(rawPayload, {
+          script: currentScript,
+          unsavedEdits: scriptEditorDirty,
+          baselineRevision: authoringBaseline?.projection.content_revision,
+          capture: 'script',
+          networkTrace: replayOptions.networkTrace !== false,
+          overrides: replayOptions.runtimeOverrides,
+          multiVUser: true,
+        }),
+      }
+    }
+    return {
+      draft: draftSessionRequestBody(rawPayload, replayOptions.runtimeOverrides, true),
+    }
+  }, [authoringBaseline?.projection.content_revision, projectId, replayOptions, scriptEditorDirty, scriptId])
+
+  const handleReplay = useCallback(async (options?: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; afterSave?: boolean; ignoreBreakpoints?: boolean; iterations?: number; concurrency?: ScriptDebugConcurrencyOptions }) => {
     const replayResourceScope = editorResourceScopeRef.current
     if (replayStartInFlightRef.current === replayResourceScope || nativeReplayRunningRef.current) return
     const replayResourceIsCurrent = () => (
@@ -4901,7 +5113,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setReplayEditableActionsKey(scopedEditableActionsEvidenceKey(currentScript, projectId, scriptId))
       setReplayLayoutKey(stepLayoutKey(currentScript))
       setReplayDocumentFingerprint(replayDraft.fingerprint)
-      const variables = parseReplayVariablesText(replayOptions.variablesText)
+      const concurrency = options?.concurrency
+      const variables = concurrency ? {} : parseReplayVariablesText(replayOptions.variablesText)
       startedVariablesKey = replayVariablesKey(variables)
       setReplayRunVariablesKey(startedVariablesKey)
       const liveTableSeeds = parseLiveTableSandboxSeeds(replayOptions.liveTableSeedsText)
@@ -4921,18 +5134,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         awaitingReconciliation: false,
         notFoundCount: 0,
       }
-      const startPaused = options?.startPaused ?? replayOptions.startPaused
-      const activeBreakpoints = options?.ignoreBreakpoints ? [] : debugBreakpoints.filter(bp => !bp.once)
-      const requestedIterations = options?.iterations && options.iterations > 1 ? Math.min(100, Math.max(1, Math.trunc(options.iterations))) : undefined
-      const baseReplayPayload = buildReplayStartPayload(captureScript(currentScript, replayOptions.capture, replayOptions.networkTrace !== false), {
-        projectId,
-        groupName: replayOptions.groupName,
-        replaySessionId,
-        variables,
-        ignoreThinkTime: replayOptions.ignoreThinkTime,
-        startPaused,
-      })
-      const payload = {
+      activeConcurrencyModeRef.current = Boolean(concurrency)
+      concurrencyCursorRef.current = { sessionId: replaySessionId, eventsAfter: -1, logsAfter: -1 }
+      concurrencyEvidenceRef.current = { sessionId: replaySessionId, events: [], logs: [] }
+      setConcurrencyProgress(null)
+      const startPaused = concurrency ? false : (options?.startPaused ?? replayOptions.startPaused)
+      const activeBreakpoints = concurrency || options?.ignoreBreakpoints ? [] : debugBreakpoints.filter(bp => !bp.once)
+      const requestedIterations = concurrency
+        ? (concurrency.stop.mode === 'iterations' ? (concurrency.stop.iterations_per_vuser ?? 1) : undefined)
+        : (options?.iterations && options.iterations > 1 ? Math.min(100, Math.max(1, Math.trunc(options.iterations))) : undefined)
+      const baseReplayPayload = concurrency
+        ? null
+        : buildReplayStartPayload(captureScript(currentScript, replayOptions.capture, replayOptions.networkTrace !== false), {
+            projectId,
+            groupName: replayOptions.groupName,
+            replaySessionId,
+            variables,
+            ignoreThinkTime: replayOptions.ignoreThinkTime,
+            startPaused,
+          })
+      const singleUserPayload = baseReplayPayload ? {
         ...baseReplayPayload,
         live_table_seeds: liveTableSeeds.length ? liveTableSeeds : undefined,
         runtime_profile: { capture_mode: replayOptions.capture || 'diagnostic', network_trace: replayOptions.networkTrace !== false, har_options: { bodies: replayOptions.harBodies || 'none', redirects: replayOptions.harRedirects ?? true, timings: replayOptions.harTimings ?? true, max_body_bytes: replayOptions.harMaxBodyBytes || 65536, max_total_body_bytes: replayOptions.harMaxTotalBodyBytes || 4194304 } },
@@ -4948,14 +5169,28 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         ...(replayOptions.runId.trim() ? { run_id: replayOptions.runId.trim() } : {}),
         // Unset does what a test run would; only an explicit choice is sent.
         ...(replayOptions.afterFailure !== 'test-run' ? { continue_on_error: replayOptions.afterFailure === 'continue' } : {}),
-      }
+      } : null
+      const concurrencyBodies = concurrency ? buildConcurrencyRequestBody(currentScript, concurrency, replaySessionId) : null
+      const replayGroup = replayOptions.groupName.trim() || `${currentScript.name || 'script'}-debug`
       currentRunRef.current = {
-        id: replaySessionId, scriptName: currentScript.name, transactions: captureDebugTransactionDefinitions(currentScript), options: structuredClone({ ...replayOptions, startPaused, liveTableSeedsText: undefined }), breakpoints: structuredClone(payload.breakpoints), iterations: requestedIterations ?? 1,
-        target: debugRunTarget(replayOptions.runtimeOverrides, currentScript.config), draft: scriptEditorDirty, dataSourceCount: currentScript.data_sources?.length || 0,
+        id: replaySessionId,
+        scriptName: currentScript.name,
+        transactions: captureDebugTransactionDefinitions(currentScript),
+        options: structuredClone({
+          ...replayOptions,
+          startPaused,
+          ...(concurrency ? { ignoreThinkTime: concurrency.think_time === 'ignore' } : {}),
+          liveTableSeedsText: undefined,
+        }),
+        breakpoints: structuredClone(activeBreakpoints),
+        iterations: requestedIterations ?? 1,
+        ...(concurrency ? { concurrency: structuredClone(concurrency) } : {}),
+        target: debugRunTarget(replayOptions.runtimeOverrides, currentScript.config),
+        draft: scriptEditorDirty,
+        dataSourceCount: currentScript.data_sources?.length || 0,
         failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',
         inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: p.data_source || p.type, selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
       }
-      const replayGroup = payload.group_name || `${currentScript.name || 'script'}-replay`
       nativeReplaySessionIdRef.current = null
       nativeReplayRunningRef.current = false
       nativeReplayEvidenceUnavailableRef.current = false
@@ -4996,9 +5231,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (jsonDirty) commitJsonDraft(currentScript)
       startRequestDispatched = true
       // An unmodified stored script is sent as its id plus runtime_overrides, never its body.
-      const res = scriptId
-        ? await api.startScriptDebugSession(scriptId, storedSessionRequestBody(payload, { script: currentScript, unsavedEdits: scriptEditorDirty, baselineRevision: authoringBaseline?.projection.content_revision, capture: replayOptions.capture, networkTrace: replayOptions.networkTrace !== false, overrides: replayOptions.runtimeOverrides }))
-        : await api.startDraftScriptDebugSession(draftSessionRequestBody(payload, replayOptions.runtimeOverrides))
+      const res = concurrencyBodies
+        ? (scriptId
+          ? await api.startScriptDebugSession(scriptId, concurrencyBodies.stored as Parameters<typeof api.startScriptDebugSession>[1])
+          : await api.startDraftScriptDebugSession(concurrencyBodies.draft as Parameters<typeof api.startDraftScriptDebugSession>[0]))
+        : (scriptId
+          ? await api.startScriptDebugSession(scriptId, storedSessionRequestBody(singleUserPayload!, { script: currentScript, unsavedEdits: scriptEditorDirty, baselineRevision: authoringBaseline?.projection.content_revision, capture: replayOptions.capture, networkTrace: replayOptions.networkTrace !== false, overrides: replayOptions.runtimeOverrides }))
+          : await api.startDraftScriptDebugSession(draftSessionRequestBody(singleUserPayload!, replayOptions.runtimeOverrides)))
       if (!replayResourceIsCurrent()) return
       if (!res.session || !admitRuntimeSession(res.session, 'start', startRuntimeRequest)) {
         // Keep the generated public ID reachable while a bounded trusted GET
@@ -5055,6 +5294,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         // Publish its completion before retiring the session: neither polling
         // nor a later WebSocket event is guaranteed to run after this point.
         const session = res.session
+        if (isConcurrencySession(session, concurrency)) {
+          activeConcurrencyModeRef.current = false
+          setConcurrencyProgress(null)
+        }
         const completedAt = session.report?.completed_at || session.completed_at || ''
         setReplayReport(prev => prev ? {
           ...prev,
@@ -5176,11 +5419,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (replayResourceIsCurrent()) {
         setReplayStartPending(false)
         if (!debugSessionStarted) {
+          activeConcurrencyModeRef.current = false
+          setConcurrencyProgress(null)
           setReplaying(false)
         }
       }
     }
-  }, [api, admitRuntimeSession, authoringBaseline, invalidateRuntimeAuthority, publishRuntimeAdmission, runtimeRequest, commitJsonDraft, debugBreakpoints, jsonDirty, openReplayDebugger, projectId, replayOptions, scriptEditorDirty, resolveDraft, scriptId, setActiveReplaySessionId, setBrowserReplaySession, setDebuggerBottomTab, setError, setExpandedReplayBrowserArtifacts, setExpandedReplayEvent, setReplayActivity, setReplayReport, setReplayScreenshotSelection, setReplaySeedVariables, setReplaying, setSuccess, setWarnings])
+  }, [api, admitRuntimeSession, authoringBaseline, buildConcurrencyRequestBody, invalidateRuntimeAuthority, publishRuntimeAdmission, runtimeRequest, commitJsonDraft, debugBreakpoints, jsonDirty, openReplayDebugger, projectId, replayOptions, scriptEditorDirty, resolveDraft, scriptId, setActiveReplaySessionId, setBrowserReplaySession, setDebuggerBottomTab, setError, setExpandedReplayBrowserArtifacts, setExpandedReplayEvent, setReplayActivity, setReplayReport, setReplayScreenshotSelection, setReplaySeedVariables, setReplaying, setSuccess, setWarnings])
 
   // "Save and debug": the server judges the saved script before the draft,
   // so a draft whose saved copy still has gates is saved first. The run
@@ -5191,7 +5436,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // awaited by the leave prompt) starts nothing, and nor does a draft queued
   // for approval, which keeps its notice. The page's echo of the save
   // is the same script, so it is compared by ID, not by the props object.
-  const saveAndReplay = async (options?: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number }) => {
+  const saveAndReplay = async (options?: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number; concurrency?: ScriptDebugConcurrencyOptions }) => {
     const { scriptId: savedId, projectId: savedProjectId } = editorResourceScopeRef.current
     // The run starts in this editor, so the page hosting it keeps it open.
     const saved = await handleSaveRef.current({ keepAuthoringOpen: true, libraryCopy: true }).catch(() => false)
@@ -5201,6 +5446,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
   }
   saveAndReplayRef.current = saveAndReplay
+
+  const handlePreflightConcurrency = useCallback(async (concurrency: ScriptDebugConcurrencyOptions) => {
+    const currentScript = resolveDraft().script
+    const bodies = buildConcurrencyRequestBody(currentScript, concurrency)
+    return scriptId
+      ? await api.preflightScriptDebugConcurrency(scriptId, bodies.stored as Parameters<typeof api.preflightScriptDebugConcurrency>[1])
+      : await api.preflightDraftScriptDebugConcurrency(bodies.draft as Parameters<typeof api.preflightDraftScriptDebugConcurrency>[0])
+  }, [api, buildConcurrencyRequestBody, resolveDraft, scriptId])
+
+  const handleStartConcurrency = useCallback(async (concurrency: ScriptDebugConcurrencyOptions) => {
+    await handleReplay({ concurrency })
+  }, [handleReplay])
 
   useEffect(() => {
     if (replayReport?.completed_at) {
@@ -5224,7 +5481,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       // failure carried by a delayed response. A command acknowledgement never
       // publishes rejected runtime detail or overwrites newer breakpoint state.
       const admitted = admitRuntimeSession(response.session, 'mutation', request)
-      if (admitted) setBrowserReplaySession(response.session)
+      if (admitted) {
+        setBrowserReplaySession(response.session)
+        if (activeConcurrencyModeRef.current || isConcurrencySession(response.session, currentRunRef.current?.concurrency)) {
+          setConcurrencyProgress(
+            isFinalizedDebugSession(response.session, response.session.report)
+              ? null
+              : (response.session.concurrency?.progress ?? null),
+          )
+        }
+      }
       if (debugMutationSequenceRef.current !== sequence || !runtimeCommandIsAcknowledged(runtimeAdmissionRef.current, command, response.session)) return null
       return { session: admitted ? response.session : null }
     } catch (cause) {
@@ -5371,6 +5637,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // pushDebugBreakpoints commits a new breakpoint set to state and, when a
   // session is live, PATCHes it so changes apply mid-run.
   const pushDebugBreakpoints = useCallback(async (next: ScriptDebugBreakpoint[]) => {
+    if (multiVUserDisabledTitle) return
     if (!activeReplaySessionId || !browserReplaySession || ['completed', 'failed', 'stopped'].includes(browserReplaySession.status)) {
       setDebugBreakpoints(next)
       return
@@ -5382,9 +5649,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     } catch (e: unknown) {
       setError(getErrorMessage(e, 'Failed to update debugger breakpoints'))
     }
-  }, [activeReplaySessionId, api, browserReplaySession, performDebugMutation, setDebugBreakpoints, setError])
+  }, [activeReplaySessionId, api, browserReplaySession, multiVUserDisabledTitle, performDebugMutation, setDebugBreakpoints, setError])
 
   const toggleDebugBreakpoint = useCallback(async (phase: string, actionIndex: number, requestIndex?: number) => {
+    if (multiVUserDisabledTitle) return
     const normalizedPhase = normalizeDebugPhase(phase)
     const normalized: ScriptDebugBreakpoint = requestIndex == null
       ? { phase: normalizedPhase, action_index: actionIndex }
@@ -5394,18 +5662,19 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       ? debugBreakpoints.filter(bp => breakpointEntryKey(bp) !== key)
       : [...debugBreakpoints, normalized]
     await pushDebugBreakpoints(next)
-  }, [breakpointEntryKey, debugBreakpointKeys, debugBreakpoints, pushDebugBreakpoints])
+  }, [breakpointEntryKey, debugBreakpointKeys, debugBreakpoints, multiVUserDisabledTitle, pushDebugBreakpoints])
 
   // Toggle a breakpoint on a control-flow leaf, targeted by its static step path
   // (fires on every loop iteration of that step).
   const toggleStepPathBreakpoint = useCallback(async (phase: string, actionIndex: number, stepPath: string[]) => {
+    if (multiVUserDisabledTitle) return
     const normalizedPhase = normalizeDebugPhase(phase)
     const key = debugStepPathKey(normalizedPhase, actionIndex, stepPath)
     const next = debugBreakpointKeys.has(key)
       ? debugBreakpoints.filter(bp => breakpointEntryKey(bp) !== key)
       : [...debugBreakpoints, { phase: normalizedPhase, action_index: actionIndex, step_path: stepPath }]
     await pushDebugBreakpoints(next)
-  }, [breakpointEntryKey, debugBreakpointKeys, debugBreakpoints, pushDebugBreakpoints])
+  }, [breakpointEntryKey, debugBreakpointKeys, debugBreakpoints, multiVUserDisabledTitle, pushDebugBreakpoints])
 
   // Set or clear breakpoints on every sub-request of a sequence at once.
   const setSequenceChildBreakpoints = useCallback(async (phase: string, actionIndex: number, requestCount: number, enabled: boolean) => {
@@ -5416,6 +5685,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (!replayReport) return
 
     const replaySessionId = activeReplaySessionId || browserReplaySession?.id
+    const isConcurrencyExport = Boolean(currentRunRef.current && isConcurrencySession(browserReplaySession, currentRunRef.current.concurrency))
     const payload = {
       schema_version: 'apexload.script_debug_export.v1',
       exported_at: new Date().toISOString(),
@@ -5430,16 +5700,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       replay_options: {
         group_name: replayReport.group || replayOptions.groupName || undefined,
         ignore_think_time: currentRunRef.current?.options.ignoreThinkTime,
-        start_paused: currentRunRef.current?.options.startPaused,
+        start_paused: isConcurrencyExport ? undefined : currentRunRef.current?.options.startPaused,
         log_level: currentRunRef.current?.options.logLevel,
-        break_on_failure: currentRunRef.current?.options.breakOnFailure,
+        break_on_failure: isConcurrencyExport ? undefined : currentRunRef.current?.options.breakOnFailure,
         capture: currentRunRef.current?.options.capture,
         network_trace: currentRunRef.current ? currentRunRef.current.options.networkTrace !== false : undefined,
-        iterations: currentRunRef.current?.iterations,
+        iterations: isConcurrencyExport ? undefined : currentRunRef.current?.iterations,
         // Paths only, never values: a session credential may be a literal.
-        session_override_paths: currentRunRef.current ? sessionOverridePaths(currentRunRef.current.options.runtimeOverrides) : undefined,
-        breakpoints: currentRunRef.current?.breakpoints,
-        seed_variable_names: Object.keys(replaySeedVariables),
+        session_override_paths: currentRunRef.current
+          ? sessionOverridePaths(
+              currentRunRef.current.options.runtimeOverrides,
+              isConcurrencyExport,
+            )
+          : undefined,
+        breakpoints: isConcurrencyExport ? undefined : currentRunRef.current?.breakpoints,
+        seed_variable_names: isConcurrencyExport ? undefined : Object.keys(replaySeedVariables),
       },
       execution: currentRunRef.current ? { target: currentRunRef.current.target, draft: currentRunRef.current.draft, failure_policy: currentRunRef.current.failurePolicy, inputs: currentRunRef.current.inputs } : undefined,
       preflight: browserReplaySession?.preflight || replayPreflight,
@@ -6073,12 +6348,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const replayGateKind = replayGate.kind
+
   // F9, Cmd/Ctrl+B and the toolbar's breakpoint button toggle the breakpoint
   // of one step, which shortcutBreakpointTarget chooses: the open replay
   // event's step in Debug, else the selected step at any phase and depth. An
   // outline row with keyboard focus (Author's or Debug's) handles both keys
   // for itself, as arrow keys move focus without selecting.
   const toggleShortcutBreakpoint = useCallback(() => {
+    if (multiVUserDisabledTitle) return
     if (typeof document !== 'undefined' && document.activeElement?.closest('.script-outline-tree [role="treeitem"]')) {
       return
     }
@@ -6088,10 +6365,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (!target) return
     if ('stepPath' in target) void toggleStepPathBreakpoint(target.phase, target.actionIndex, target.stepPath)
     else void toggleDebugBreakpoint(target.phase, target.actionIndex, target.requestIndex)
-  }, [activeAction, authorCodeFocus, currentEditableActionsKey, debugActionRows, replayEditableActionsKey, script, selectedReplayEvent, toggleDebugBreakpoint, toggleStepPathBreakpoint, workspaceTab])
+  }, [activeAction, authorCodeFocus, currentEditableActionsKey, debugActionRows, multiVUserDisabledTitle, replayEditableActionsKey, script, selectedReplayEvent, toggleDebugBreakpoint, toggleStepPathBreakpoint, workspaceTab])
   // F9 and Cmd/Ctrl+B on a focused Author outline row: that row's step, keyed
   // as Debug's gutter keys it (a sequence request by its request_index).
   const toggleOutlineRowBreakpoint = (item: DebugRailRenderRow) => {
+    if (multiVUserDisabledTitle) return
     const { phase, actionIndex } = item.row
     if (item.kind === 'leaf' && item.requestIndex == null) void toggleStepPathBreakpoint(phase, actionIndex, item.stepPath)
     else void toggleDebugBreakpoint(phase, actionIndex, item.kind === 'leaf' ? item.requestIndex : undefined)
@@ -6197,7 +6475,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       label: 'Toggle breakpoint',
       keys: 'Cmd/Ctrl+B',
       group: 'Script Editor',
-      disabled: debugActionRows.length === 0 && activeAction === null,
+      disabled: Boolean(multiVUserDisabledTitle) || (debugActionRows.length === 0 && activeAction === null),
       priority: 850,
       onTrigger: toggleShortcutBreakpoint,
     },
@@ -6206,7 +6484,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       label: 'Toggle breakpoint (F9)',
       keys: 'F9',
       group: 'Script Editor',
-      disabled: debugActionRows.length === 0 && activeAction === null,
+      disabled: Boolean(multiVUserDisabledTitle) || (debugActionRows.length === 0 && activeAction === null),
       priority: 850,
       onTrigger: toggleShortcutBreakpoint,
     },
@@ -6224,6 +6502,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     handleStepReplay,
     handleStopReplay,
     isReplayPaused,
+    multiVUserDisabledTitle,
     nativeReplayBusy,
     replayGateKind,
     replaying,
@@ -6250,13 +6529,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       inFlight = true
       const request = runtimeRequest()
       try {
-        const res = await api.getScriptDebugSession(activeReplaySessionId)
+        const cursor = concurrencyCursorRef.current
+        const useCursors = activeConcurrencyModeRef.current && cursor.sessionId === activeReplaySessionId
+        const res = useCursors
+          ? await api.getScriptDebugSession(activeReplaySessionId, {
+              ...(cursor.eventsAfter >= 0 ? { events_after: cursor.eventsAfter } : {}),
+              ...(cursor.logsAfter >= 0 ? { logs_after: cursor.logsAfter } : {}),
+            })
+          : await api.getScriptDebugSession(activeReplaySessionId)
         if (!editorMountedRef.current || editorResourceScopeRef.current !== scope) return
         if (!res?.session && (cancelled || !runtimeRequestIsCurrent(runtimeAdmissionRef.current, request))) return
         if (!res?.session) { invalidateRuntimeAuthority('Current state unavailable: session response was empty.'); return }
         const session = res.session
         if (!admitRuntimeSession(session, 'get', request) || cancelled) return
-        if (runtimeEvidenceUnavailable(session, session.report)) setUnavailableRuntimeSessionId(session.id)
+        const unavailable = runtimeEvidenceUnavailable(session, session.report)
+        if (unavailable) setUnavailableRuntimeSessionId(session.id)
         if (
           replayStartAttemptRef.current?.sessionId === session.id &&
           replayStartAttemptRef.current.awaitingReconciliation
@@ -6271,12 +6558,37 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             timestamp: session.started_at || new Date().toISOString(),
           }))
         }
-        setBrowserReplaySession(session)
         const terminalStatus = DEBUG_TERMINAL_STATUSES.has(session.status)
         const finalized = isFinalizedDebugSession(session, session.report)
+        const concurrencyPoll = activeConcurrencyModeRef.current || isConcurrencySession(session, currentRunRef.current?.concurrency)
+        let effectiveEvents = session.events
+        if (concurrencyPoll) {
+          if (unavailable) {
+            concurrencyEvidenceRef.current = { sessionId: session.id, events: [], logs: [] }
+            concurrencyCursorRef.current = { sessionId: session.id, eventsAfter: -1, logsAfter: -1 }
+            setConcurrencyProgress(null)
+            setBrowserReplaySession(session)
+          } else {
+            const base = concurrencyEvidenceRef.current.sessionId === session.id ? concurrencyEvidenceRef.current : { sessionId: session.id, events: [], logs: [] }
+            const mergedEvents = mergeConcurrencyCursorEvents(base.events, session.events)
+            const mergedLogs = mergeConcurrencyCursorLogs(base.logs, session.logs)
+            concurrencyEvidenceRef.current = { sessionId: session.id, events: mergedEvents, logs: mergedLogs }
+            concurrencyCursorRef.current = {
+              sessionId: session.id,
+              eventsAfter: Math.max(cursor.sessionId === session.id ? cursor.eventsAfter : -1, highestConcurrencyEventCursor(mergedEvents)),
+              logsAfter: Math.max(cursor.sessionId === session.id ? cursor.logsAfter : -1, highestConcurrencyLogCursor(mergedLogs)),
+            }
+            setConcurrencyProgress(finalized ? null : (session.concurrency?.progress ?? null))
+            setBrowserReplaySession({ ...session, events: mergedEvents, logs: mergedLogs })
+            effectiveEvents = mergedEvents
+          }
+        } else {
+          setBrowserReplaySession(session)
+        }
         const terminalReport = finalized && session.report
           ? {
               ...session.report,
+              ...(concurrencyPoll ? { events: unavailable ? [] : (effectiveEvents ?? []) } : {}),
               replay_session_id: session.report.replay_session_id || session.id,
               completed_at: session.report.completed_at || session.completed_at || '',
             }
@@ -6289,7 +6601,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           // report (completed_at/success) once the session has actually finished.
           return {
             ...prev,
-            events: session.events && session.events.length ? session.events : prev.events,
+            events: effectiveEvents && effectiveEvents.length ? effectiveEvents : prev.events,
             ...(terminalReport || {}),
             ...(finalized && !terminalReport
               ? {
@@ -6318,6 +6630,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           if (replayStartAttemptRef.current?.sessionId === session.id) {
             replayStartAttemptRef.current.terminalObserved = true
           }
+          if (concurrencyPoll) {
+            activeConcurrencyModeRef.current = false
+            setConcurrencyProgress(null)
+          }
           setActiveReplaySessionId(null)
           setReplaying(false)
         }
@@ -6343,8 +6659,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             return
           }
           debugMutationSequenceRef.current += 1
+          activeConcurrencyModeRef.current = false
+          setConcurrencyProgress(null)
           setActiveReplaySessionId(null)
-          setBrowserReplaySession(prev => prev ? { ...prev, status: 'stopped' } : null)
+          setBrowserReplaySession(prev => prev ? {
+            ...prev,
+            status: 'stopped',
+            ...(prev.concurrency ? { concurrency: { ...prev.concurrency, progress: undefined } } : {}),
+          } : null)
           setReplaying(false)
           const notStarted = unconfirmedStart && !(e instanceof ApiError && e.status === 404)
           setError(notStarted
@@ -8420,9 +8742,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       icon: <DebugTopbarIcon kind="step" />,
       className: 'topbar-debug-action topbar-debug-action-step',
       hidden: workspaceTab !== 'debug' || !replaying,
-      title: 'Step to next action',
+      title: multiVUserDisabledTitle || 'Step to next action',
       tone: 'secondary',
-      disabled: stepReplayDisabled,
+      disabled: stepReplayDisabled || Boolean(multiVUserDisabledTitle),
       onClick: () => { void topbarActionHandlersRef.current.handleStepReplay('into') },
     },
     {
@@ -8433,9 +8755,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       className: 'topbar-debug-action topbar-debug-action-pause',
       // Nothing can be paused until the controller admits a session.
       hidden: workspaceTab !== 'debug' || !replaying || !browserReplaySession,
-      title: isReplayPaused ? 'Continue debugger' : 'Pause debugger',
+      title: multiVUserDisabledTitle || (isReplayPaused ? 'Continue debugger' : 'Pause debugger'),
       tone: 'secondary',
-      disabled: !activeReplaySessionId || !replaying || !browserReplaySession || browserReplaySession.status === 'completed' || browserReplaySession.status === 'failed' || browserReplaySession.status === 'stopped',
+      disabled: Boolean(multiVUserDisabledTitle) || !activeReplaySessionId || !replaying || !browserReplaySession || browserReplaySession.status === 'completed' || browserReplaySession.status === 'failed' || browserReplaySession.status === 'stopped',
       onClick: () => { void topbarActionHandlersRef.current.handlePauseResumeReplay() },
     },
     {
@@ -8445,9 +8767,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       icon: <DebugTopbarIcon kind="stepOver" />,
       className: 'topbar-debug-action topbar-debug-action-step-over',
       hidden: workspaceTab !== 'debug' || !isReplayPaused,
-      title: 'Step over the current block (run the rest of it, pause after)',
+      title: multiVUserDisabledTitle || 'Step over the current block (run the rest of it, pause after)',
       tone: 'secondary',
-      disabled: stepReplayDisabled,
+      disabled: stepReplayDisabled || Boolean(multiVUserDisabledTitle),
       onClick: () => { void topbarActionHandlersRef.current.handleStepReplay('over') },
     },
     {
@@ -8457,9 +8779,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       icon: <DebugTopbarIcon kind="loop" />,
       className: 'topbar-debug-action topbar-debug-action-loop',
       hidden: workspaceTab !== 'debug' || !isReplayPaused || !(browserReplaySession?.current_action?.iteration_path?.length || browserReplaySession?.current_action?.iteration != null),
-      title: 'Run to the end of the enclosing loop',
+      title: multiVUserDisabledTitle || 'Run to the end of the enclosing loop',
       tone: 'secondary',
-      disabled: stepReplayDisabled,
+      disabled: stepReplayDisabled || Boolean(multiVUserDisabledTitle),
       onClick: () => { void topbarActionHandlersRef.current.handleStepReplay('loop_end') },
     },
     {
@@ -8474,7 +8796,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       disabled: !canStopActiveReplay,
       onClick: () => { void topbarActionHandlersRef.current.handleStopReplay() },
     },
-  ], [activeReplaySessionId, browserReplaySession, canStopActiveReplay, isReplayPaused, nativeReplayBusy, replaying, stepReplayDisabled, workspaceTab])
+  ], [activeReplaySessionId, browserReplaySession, canStopActiveReplay, isReplayPaused, multiVUserDisabledTitle, nativeReplayBusy, replaying, stepReplayDisabled, workspaceTab])
   const debugSelectedActionKey = authorCodeFocus ? authorCodeFocus.key || `${authorCodeFocus.phase}:${authorCodeFocus.actionIndex}` : activeAction !== null ? `action:${activeAction}` : undefined
   const debugSelectedItem = useMemo(
     () => buildDebugRailRenderRows(debugActionRows, replayDebuggerController.effectiveExpandedDebugSequences).find(item => item.key === debugSelectedActionKey),
@@ -8692,6 +9014,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 />
                 <small id="debug-run-iterations-hint" className={debugIterationDraftValid ? undefined : 'debug-run-iterations-invalid'}>1–100</small>
               </label>
+              <div role="separator" className="debug-run-dropdown-separator" />
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="debug-run-dropdown-item"
+                disabled={replaying || Boolean(runStartBlockedReason) || Boolean(concurrencyUnsupportedReason)}
+                title={replaying ? 'A debug run is already active' : runStartBlockedReason || concurrencyUnsupportedReason || 'Configure and start a multi-VUser debug run against the target'}
+                onClick={() => {
+                  setDebugRunMenuOpen(false)
+                  setConcurrencyDialogOpen(true)
+                }}
+              >
+                Run with multiple VUsers…
+              </button>
             </div>
           </div>
         )}
@@ -9356,8 +9693,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                 <TooltipButton
                                   type="button"
                                   className={`action-breakpoint-button ${leafBpActive ? 'active' : ''}`}
-                                  aria-label={`${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
-                                  title={`${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
+                                  disabled={Boolean(multiVUserDisabledTitle)}
+                                  aria-label={multiVUserDisabledTitle || `${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
+                                  title={multiVUserDisabledTitle || `${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
                                   onClick={() => { leafBpHandler() }}
                                 >
                                   <span aria-hidden="true" />
@@ -9530,8 +9868,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                               <TooltipButton
                                 type="button"
                                 className={`action-breakpoint-button ${actionBreakpointActive ? 'active' : ''}`}
-                                aria-label={actionBreakpointLabel}
-                                title={actionBreakpointLabel}
+                                disabled={Boolean(multiVUserDisabledTitle)}
+                                aria-label={multiVUserDisabledTitle || actionBreakpointLabel}
+                                title={multiVUserDisabledTitle || actionBreakpointLabel}
                                 onClick={() => {
                                   void toggleDebugBreakpoint(phase, i)
                                 }}
@@ -9737,6 +10076,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       void loadImportReviewView().catch(() => {})
       void loadParameterizationReview().catch(() => {})
       void loadSharedAssetsDialog().catch(() => {})
+      void loadDebugConcurrencyRunDialog().catch(() => {})
       return undefined
     }
     const win = window as Window & {
@@ -10580,6 +10920,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   ])
   const authorAgentFocusLabel = dataWorkspaceFocusLabel
     || (activeInspectorScope ? `Step: ${activeInspectorScope.action.name || activeInspectorScope.action.type}` : `Surface: ${authorPrimaryTabLabel}`)
+  const debugAgentAllowsPacingOverrides = !concurrencyDebugProtocolUnsupportedReason(script.protocol)
+    || isConcurrencySession(browserReplaySession, currentRunRef.current?.concurrency)
   const debugAgentPageContext = useMemo<AIAgentPageContext>(() => {
     const isRuntimeTab = effectiveActiveCenterTabId === 'runtime-settings'
     const isDataTab = effectiveActiveCenterTabId === 'parameter-data'
@@ -10602,7 +10944,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               step_path: authorCodeFocus?.stepPath,
             }
           : undefined
-    const debugOverridePaths = sessionOverridePaths(replayOptions.runtimeOverrides)
+    const debugOverridePaths = sessionOverridePaths(
+      replayOptions.runtimeOverrides,
+      debugAgentAllowsPacingOverrides,
+    )
     const debugContext: AIAgentDebugContextInput | undefined =
       selectedReplayEvent || debugOverridePaths.length > 0
         ? {
@@ -10641,6 +10986,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     activeRuntimeSettingsSection,
     agentSelectedParameterName,
     authorCodeFocus?.stepPath,
+    debugAgentAllowsPacingOverrides,
     debugResolvedGroupId,
     debugSelectedFieldPathForAgent,
     effectiveActiveCenterTabId,
@@ -11413,6 +11759,23 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           </Suspense>
         </LazyLoadBoundary>
       )}
+      {concurrencyDialogOpen && (
+        <LazyLoadBoundary
+          dialog
+          title="The multi-VUser debug run dialog could not be loaded."
+          onDismiss={() => setConcurrencyDialogOpen(false)}
+        >
+          <Suspense fallback={null}>
+            <DebugConcurrencyRunDialog
+              scriptName={script.name || 'script'}
+              protocol={script.protocol || 'http'}
+              onClose={() => setConcurrencyDialogOpen(false)}
+              onPreflight={handlePreflightConcurrency}
+              onStart={handleStartConcurrency}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
       {serverParameterization && (
         <DialogLayer><div className="editor-dialog-backdrop" {...dialogBackdropProps(closeServerParameterizationDialog)}>
           <div
@@ -11579,19 +11942,19 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               {workspaceTab === 'debug' && (
                 <>
                   {/* Pause and Step Over wait for an admitted session; Stop is always there. */}
-                  {!(replaying && !browserReplaySession) && <TooltipButton type="button" className="debugger-icon-btn" title={isReplayPaused ? 'Continue' : 'Pause'} onClick={handlePauseResumeReplay} disabled={!activeReplaySessionId || !replaying || !browserReplaySession || browserReplaySession.status === 'completed' || browserReplaySession.status === 'failed' || browserReplaySession.status === 'stopped'}>
+                  {!(replaying && !browserReplaySession) && <TooltipButton type="button" className="debugger-icon-btn" title={multiVUserDisabledTitle || (isReplayPaused ? 'Continue' : 'Pause')} onClick={handlePauseResumeReplay} disabled={Boolean(multiVUserDisabledTitle) || !activeReplaySessionId || !replaying || !browserReplaySession || browserReplaySession.status === 'completed' || browserReplaySession.status === 'failed' || browserReplaySession.status === 'stopped'}>
                     <span className="debugger-icon" aria-hidden="true">{isReplayPaused ? '▶' : '⏸'}</span>
                     <span>{isReplayPaused ? 'Continue' : 'Pause'}</span>
                   </TooltipButton>}
-                  <TooltipButton type="button" className="debugger-icon-btn" title={!replaying && stepStartBlockedTitle ? stepStartBlockedTitle : 'Step to next action'} onClick={() => void handleStepReplay('into')} disabled={stepReplayDisabled}>
+                  <TooltipButton type="button" className="debugger-icon-btn" title={multiVUserDisabledTitle || (!replaying && stepStartBlockedTitle ? stepStartBlockedTitle : 'Step to next action')} onClick={() => void handleStepReplay('into')} disabled={stepReplayDisabled || Boolean(multiVUserDisabledTitle)}>
                     <span className="debugger-icon" aria-hidden="true">&#10551;</span>
                     <span>{replayReport?.completed_at ? 'Restart in step mode' : 'Step'}</span>
                   </TooltipButton>
-                  {!(replaying && !browserReplaySession) && <TooltipButton type="button" className="debugger-icon-btn" title={!replaying && stepStartBlockedTitle ? stepStartBlockedTitle : 'Step over the current block (run the rest of it, pause after)'} onClick={() => void handleStepReplay('over')} disabled={stepReplayDisabled}>
+                  {!(replaying && !browserReplaySession) && <TooltipButton type="button" className="debugger-icon-btn" title={multiVUserDisabledTitle || (!replaying && stepStartBlockedTitle ? stepStartBlockedTitle : 'Step over the current block (run the rest of it, pause after)')} onClick={() => void handleStepReplay('over')} disabled={stepReplayDisabled || Boolean(multiVUserDisabledTitle)}>
                     <span className="debugger-icon" aria-hidden="true">&#10550;</span>
                     <span>{replayReport?.completed_at ? 'Restart in step mode (over)' : 'Step Over'}</span>
                   </TooltipButton>}
-                  <TooltipButton type="button" className="debugger-icon-btn" title={!replaying && stepStartBlockedTitle ? stepStartBlockedTitle : 'Run to the end of the enclosing loop'} onClick={() => void handleStepReplay('loop_end')} disabled={stepReplayDisabled}>
+                  <TooltipButton type="button" className="debugger-icon-btn" title={multiVUserDisabledTitle || (!replaying && stepStartBlockedTitle ? stepStartBlockedTitle : 'Run to the end of the enclosing loop')} onClick={() => void handleStepReplay('loop_end')} disabled={stepReplayDisabled || Boolean(multiVUserDisabledTitle)}>
                     <span className="debugger-icon" aria-hidden="true">&#8635;</span>
                     <span>Finish loop</span>
                   </TooltipButton>
@@ -11599,7 +11962,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     <span className="debugger-icon" aria-hidden="true">&#9209;</span>
                     <span>Stop</span>
                   </TooltipButton>
-                  <TooltipButton type="button" className="debugger-icon-btn" title="Toggle breakpoint on selected action" onClick={toggleSelectedBreakpoint} disabled={debugActionRows.length === 0}>
+                  <TooltipButton type="button" className="debugger-icon-btn" title={multiVUserDisabledTitle || 'Toggle breakpoint on selected action'} onClick={toggleSelectedBreakpoint} disabled={debugActionRows.length === 0 || Boolean(multiVUserDisabledTitle)}>
                     <span className="debugger-icon" aria-hidden="true">●</span>
                     <span>Breakpoint</span>
                   </TooltipButton>
@@ -11642,8 +12005,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               <TooltipButton
                 type="button"
                 className="debugger-icon-btn"
-                title={!replaying && runStartBlockedReason ? runStartBlockedReason : !debugRunToTarget ? 'Select an action to run to' : 'Runs prerequisites; during a paused run, stops at the next matching execution'}
-                disabled={!debugRunToTarget || (replaying ? !isReplayPaused : Boolean(runStartBlockedReason))}
+                title={multiVUserDisabledTitle || (!replaying && runStartBlockedReason ? runStartBlockedReason : !debugRunToTarget ? 'Select an action to run to' : 'Runs prerequisites; during a paused run, stops at the next matching execution')}
+                disabled={Boolean(multiVUserDisabledTitle) || !debugRunToTarget || (replaying ? !isReplayPaused : Boolean(runStartBlockedReason))}
                 onClick={() => { if (debugRunToTarget) void handleRunTo(debugRunToTarget) }}
               >
                 <span>Run to selected action</span>
@@ -11784,6 +12147,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             followExecution={followExecution}
             onFollowExecution={changeFollowExecution}
             onUpdateBreakpoints={pushDebugBreakpoints}
+            concurrencyProgress={concurrencyProgress}
+            onStopReplay={() => { void handleStopReplay() }}
             replayVariableDiffs={replayVariableDiffs}
             replayVariableInspector={replayVariableInspector}
             runtimeVariablesUnavailable={runtimeVariablesUnavailable}
@@ -11842,6 +12207,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       onAskAgent={askDebugAgent}
                       parityEntries={importSummary.runtimeSettingsParity}
                       paritySummary={runtimeSettingParitySummary}
+                      multiVUser={isConcurrencySession(browserReplaySession, currentRunRef.current?.concurrency)}
                     />
                   ) : (
                     <ScriptContextualHelpPanel
@@ -11880,11 +12246,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     workspaceMode="debug"
                     replaying={replaying || nativeReplayBusy}
                     sessionOverrides={replayOptions.runtimeOverrides}
+                    multiVUserSessionOverrides={
+                      !concurrencyDebugProtocolUnsupportedReason(script.protocol)
+                      || isConcurrencySession(browserReplaySession, currentRunRef.current?.concurrency)
+                    }
                     onApplySessionOverride={(overridePath, value) => setReplayOptions(prev => ({
                       ...prev,
                       runtimeOverrides: value === undefined
                         ? resetSessionOverride(prev.runtimeOverrides, overridePath)
-                        : setSessionOverride(prev.runtimeOverrides, overridePath, value),
+                        : setSessionOverride(
+                            prev.runtimeOverrides,
+                            overridePath,
+                            value,
+                            !concurrencyDebugProtocolUnsupportedReason(script.protocol)
+                              || Boolean(browserReplaySession?.concurrency?.config || currentRunRef.current?.concurrency),
+                          ),
                     }))}
                     activeGroupId={effectiveActiveCenterTabId === 'runtime-settings' ? debugResolvedGroupId : undefined}
                     activeGroupLabel={effectiveActiveCenterTabId === 'runtime-settings' ? debugResolvedGroupLabel : undefined}
@@ -12193,6 +12569,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       promoteSessionOverridesBlockedReason={jsonDirty || jsonParseMessage ? 'Apply or reset your Source changes first, then promote the session overrides.' : undefined}
                       onSelectField={runtimeCompanion.setDebugSelectedFieldPath}
                       onActiveGroupChange={runtimeCompanion.setDebugActiveGroupId}
+                      concurrencyVUsers={browserReplaySession?.concurrency?.config?.vusers ?? currentRunRef.current?.concurrency?.vusers ?? null}
                     />
                   </Suspense>
                 </LazyLoadBoundary>
@@ -12342,7 +12719,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     showMarkers={outlineShowMarkers}
                     onShowMarkersChange={changeOutlineShowMarkers}
                     naturalWidthRef={outlineNaturalWidthRef}
-                    onToggleRowBreakpoint={toggleOutlineRowBreakpoint}
+                    onToggleRowBreakpoint={multiVUserDisabledTitle ? undefined : toggleOutlineRowBreakpoint}
                     multiSelect={outlineMultiSelect}
                     revealGroup={outlineReveal?.script === script ? outlineReveal : null}
                     onRevealed={() => setOutlineReveal(null)}

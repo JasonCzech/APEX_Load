@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserReplayEvent, BrowserReplayReport, ScriptDebugSession } from '../types/replay'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { DEFAULT_REPLAY_OPTIONS, type ReplayOptionsState } from './scriptEditorState'
+import type { DebugRunRecord } from './debuggerExperience'
 import { buildOutlineModel } from './scriptOutlineModel'
 import { buildScriptPhaseActionRows } from './scriptEditorWorkbench'
 import { useScriptReplayDebuggerController } from './useScriptReplayDebuggerController'
@@ -66,6 +67,8 @@ function Harness({
   selectOutlineParameter = () => {},
   onSelectDebugParameter = () => {},
   onEditParameterDefinition = () => {},
+  initialReplayOptions = DEFAULT_REPLAY_OPTIONS,
+  runRecord = null,
 }: {
   script?: ScriptDefinition
   onReplayOptions?: (options: ReplayOptionsState) => void
@@ -74,6 +77,8 @@ function Harness({
   selectOutlineParameter?: (parameterName: string) => void
   onSelectDebugParameter?: (parameterName: string) => void
   onEditParameterDefinition?: (name: string) => void
+  initialReplayOptions?: ReplayOptionsState
+  runRecord?: DebugRunRecord | null
   detailHost: HTMLDivElement
   report: BrowserReplayReport | null
   session: ScriptDebugSession | null
@@ -87,7 +92,7 @@ function Harness({
   onOpenRuntimeSettings?: () => void
 }) {
   const [expandedEvent, setExpandedEvent] = useState<number | null>(initialExpandedEvent)
-  const [replayOptions, setReplayOptions] = useState<ReplayOptionsState>(DEFAULT_REPLAY_OPTIONS)
+  const [replayOptions, setReplayOptions] = useState<ReplayOptionsState>(initialReplayOptions)
   onReplayOptions?.(replayOptions)
   const [followExecution, setFollowExecution] = useState(true)
   const rows = buildScriptPhaseActionRows(SAMPLE_SCRIPT)
@@ -106,7 +111,7 @@ function Harness({
       sessionControls={<div data-testid="session-controls">Session controls intact</div>}
       readinessPopover={null}
       runHistory={[]}
-      runRecord={null}
+      runRecord={runRecord}
       seedVariables={{}}
       followExecution={followExecution}
       onFollowExecution={setFollowExecution}
@@ -870,5 +875,255 @@ describe('ScriptReplayDebuggerView', () => {
     expect(optionsBtn.hasAttribute('aria-controls')).toBe(false)
     await act(async () => { optionsBtn.click() })
     expect(document.activeElement).toBe(host.querySelector('#debug-session-options input'))
+  })
+
+  it('jumps from a concurrency log entry to its retained event by event_index and inspects error group samples', async () => {
+    const onOpenRequestResponse = vi.fn()
+    const concurrencyReport: BrowserReplayReport = {
+      replay_session_id: 'conc-jump-1',
+      group: 'Checkout-debug',
+      protocol: 'http',
+      started_at: '2026-11-24T00:00:00Z',
+      completed_at: '2026-11-24T00:00:05Z',
+      success: false,
+      events: [
+        {
+          event_id: 'ev-v0-0',
+          event_index: 10,
+          phase: 'action',
+          action_index: 0,
+          action_name: 'First event action',
+          action_type: 'request',
+          target: '/first',
+          started_at: '2026-11-24T00:00:01Z',
+          completed_at: '2026-11-24T00:00:02Z',
+          duration_ms: 100,
+          success: true,
+          vuser_id: 0,
+          run_iteration: 1,
+        },
+        {
+          event_id: 'ev-v2-42',
+          event_index: 42,
+          phase: 'action',
+          action_index: 0,
+          action_name: 'Targeted VUser 2 event',
+          action_type: 'request',
+          target: '/second',
+          started_at: '2026-11-24T00:00:03Z',
+          completed_at: '2026-11-24T00:00:04Z',
+          duration_ms: 120,
+          success: false,
+          error_message: 'HTTP 503 overloaded',
+          vuser_id: 2,
+          run_iteration: 3,
+        },
+      ],
+    }
+    const concurrencySession: ScriptDebugSession = {
+      id: 'conc-jump-1',
+      mode: 'concurrency',
+      group: 'Checkout-debug',
+      protocol: 'http',
+      status: 'failed',
+      log_level: 'info',
+      started_at: '2026-11-24T00:00:00Z',
+      completed_at: '2026-11-24T00:00:05Z',
+      current_event_index: 42,
+      break_on_failure: false,
+      events: concurrencyReport.events,
+      report: concurrencyReport,
+      logs: [
+        {
+          id: 'log-42',
+          seq: 5,
+          timestamp: '2026-11-24T00:00:04Z',
+          level: 'error',
+          category: 'action',
+          message: 'VU 2 iter 3 failed with HTTP 503',
+          phase: 'action',
+          action_index: 0,
+          event_index: 42,
+          vuser_id: 2,
+          run_iteration: 3,
+        },
+        {
+          id: 'log-unsampled-9',
+          seq: 6,
+          timestamp: '2026-11-24T00:00:04.500Z',
+          level: 'info',
+          category: 'action',
+          message: 'VU 9 unsampled step',
+          phase: 'action',
+          action_index: 0,
+          vuser_id: 9,
+          run_iteration: 1,
+        },
+        {
+          id: 'log-evicted-999',
+          seq: 7,
+          timestamp: '2026-11-24T00:00:04.600Z',
+          level: 'info',
+          category: 'action',
+          message: 'VU 2 evicted explicit index',
+          phase: 'action',
+          action_index: 0,
+          event_index: 999,
+          vuser_id: 2,
+          run_iteration: 3,
+        },
+      ],
+      concurrency: {
+        config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 3 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+        summary: {
+          schema: 'apexload.script_debug_concurrency_summary.v1',
+          outcome: 'failed',
+          config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 3 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+          elapsed_ms: 5000,
+          vusers: { planned: 3, started: 3, peak_active: 3, init_failures: 0 },
+          iterations: { expected: 9, started: 9, completed: 8, passed: 7, failed: 1, interrupted: 0 },
+          totals: {
+            requests: 9,
+            request_failures: 1,
+            request_interrupted: 0,
+            transactions: 8,
+            transaction_failures: 0,
+            transaction_interrupted: 0,
+            throughput_rps: 1.8,
+            steady_state_rps: 1.8,
+            error_rate: 0.111,
+            bytes_sent: 0,
+            bytes_received: 0,
+          },
+          error_groups: [
+            {
+              class: 'http_5xx',
+              message: 'HTTP 503 overloaded',
+              action: 'Targeted VUser 2 event',
+              count: 1,
+              vusers_affected: [2],
+              first_seen_offset_ms: 4000,
+              last_seen_offset_ms: 4000,
+              sample_event_ids: ['ev-v2-42'],
+            },
+          ],
+          evidence: {
+            sampled_vuser_ids: [0, 1, 2],
+            events_retained: 2,
+            events_dropped: 0,
+            failure_events_retained: 1,
+            failure_events_dropped: 0,
+            logs_retained: 1,
+            logs_dropped: 0,
+          },
+          reconciliation: {
+            status: 'consistent',
+            sink_transactions: 8,
+            engine_transactions: 8,
+            sink_transaction_failures: 0,
+            engine_transaction_errors: 0,
+            sink_iterations_completed: 8,
+            engine_iterations_completed: 8,
+            engine_dropped_results: 0,
+          },
+        },
+      },
+    }
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={concurrencyReport}
+          session={concurrencySession}
+          initialExpandedEvent={0}
+          onOpenRequestResponse={onOpenRequestResponse}
+        />,
+      )
+    })
+
+    const logBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button.debug-log-line'))
+      .find(btn => btn.textContent?.includes('VU 2 iter 3 failed with HTTP 503'))
+    expect(logBtn).toBeTruthy()
+    expect(logBtn!.textContent).toContain('[VUser 2]')
+    expect(logBtn!.disabled).toBe(false)
+    const unsampledLogBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button.debug-log-line'))
+      .find(btn => btn.textContent?.includes('VU 9 unsampled step'))
+    expect(unsampledLogBtn).toBeTruthy()
+    expect(unsampledLogBtn!.disabled).toBe(true)
+    const evictedLogBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button.debug-log-line'))
+      .find(btn => btn.textContent?.includes('VU 2 evicted explicit index'))
+    expect(evictedLogBtn).toBeTruthy()
+    expect(evictedLogBtn!.disabled).toBe(true)
+    await act(async () => { logBtn!.click() })
+    expect(onOpenRequestResponse).toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(portalHost.querySelector('[data-testid="mock-request-response-inspector"]')?.textContent).toContain('Targeted VUser 2 event')
+    })
+
+    const problemsTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Debug logs and problems"] [role="tab"]'))
+      .find(tab => tab.textContent?.includes('Problems'))!
+    await act(async () => { problemsTab.click() })
+    expect(host.querySelector('.concurrency-problems-groups')?.textContent).toContain('VUsers: VUser 2')
+    const sampleBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('.concurrency-problems-groups button'))
+      .find(btn => btn.textContent?.trim() === 'Inspect sample')!
+    expect(sampleBtn).toBeTruthy()
+    await act(async () => { sampleBtn.click() })
+    expect(portalHost.querySelector('[data-testid="mock-request-response-inspector"]')?.textContent).toContain('Targeted VUser 2 event')
+  })
+
+  it('excludes configured multi-VUser pacing overrides from single-VUser run configuration', async () => {
+    const { setSessionOverride } = await import('./debugSessionOverrides')
+    const singleReport: BrowserReplayReport = {
+      replay_session_id: 'single-1',
+      group: 'Checkout-debug',
+      protocol: 'http',
+      started_at: '2026-11-24T00:00:00Z',
+      completed_at: '2026-11-24T00:00:01Z',
+      success: true,
+      events: [],
+    }
+    const singleSession: ScriptDebugSession = {
+      id: 'single-1',
+      group: 'Checkout-debug',
+      protocol: 'http',
+      status: 'completed',
+      log_level: 'info',
+      started_at: '2026-11-24T00:00:00Z',
+      completed_at: '2026-11-24T00:00:01Z',
+      current_event_index: 0,
+      break_on_failure: false,
+      events: [],
+      report: singleReport,
+    }
+    const runtimeOverrides = setSessionOverride(setSessionOverride(undefined, 'pacing.type', 'fixed_delay', true), 'pacing.delay_ms', 500, true)
+    const initialOptions: ReplayOptionsState = { ...DEFAULT_REPLAY_OPTIONS, runtimeOverrides }
+
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={singleReport}
+          session={singleSession}
+          initialExpandedEvent={null}
+          initialReplayOptions={initialOptions}
+          runRecord={{
+            id: 'single-1',
+            breakpoints: [],
+            target: 'https://api.example.test',
+            draft: false,
+            iterations: 1,
+            failurePolicy: 'Continue on error',
+            options: initialOptions,
+            report: singleReport,
+          }}
+        />,
+      )
+    })
+    const runConfigTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(b => b.textContent?.includes('Run configuration'))!
+    await act(async () => { runConfigTab.click() })
+    const summaryText = host.querySelector('table[aria-label="Effective run configuration"]')?.textContent || ''
+    expect(summaryText).toContain('None')
+    expect(summaryText).not.toContain('pacing.type')
+    expect(summaryText).toContain('Skipped in single-VUser debug replay')
   })
 })
