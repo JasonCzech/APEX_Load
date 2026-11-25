@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "552c7197948d2ea3f6a6a8dfba2e36d790b53776e70e7af7d31800dc39b2f35e",
+  "fingerprint": "8812a4b88317bda98cdd2040ff7e164beae16f9e8846e5e5401a5c82bd733ae2",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -4175,6 +4175,7 @@
         {"name":"telemetry_budget_policy_id","type":"text"},
         {"name":"telemetry_checkpoint_json","type":"text"},
         {"name":"telemetry_checkpoint_revision","type":"bigint","not_null":true,"default":"0"},
+        {"name":"terminal_summary_json","type":"text"},
         {"name":"termination_mode","type":"text","not_null":true,"default":"'duration'::text"},
         {"name":"timeslot_id","type":"text"},
         {"name":"total_vusers","type":"bigint"},

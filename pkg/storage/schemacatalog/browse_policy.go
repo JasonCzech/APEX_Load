@@ -69,6 +69,9 @@ var redactedColumns = map[ColumnRef]bool{
 	// A run's continuity checkpoint carries the run's pinned secret
 	// ciphertext and its wrapped supervision token.
 	{"tests", "continuity_checkpoint_json"}: true,
+	// A finished run's summary holds its last metrics point unscrubbed
+	// (telemetry text, ELK and Dynatrace counters), as interval rows do.
+	{"tests", "terminal_summary_json"}: true,
 	// Live table checkpoints, journals and seeds are sealed; the seed
 	// metadata also carries the table's wrapped data key.
 	{"live_tables", "checkpoint_payload"}:                  true,

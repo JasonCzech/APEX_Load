@@ -712,12 +712,12 @@ func (tr *TestRunner) loadStoredTests() {
 			// non-leader (HA standby) must not clobber the active leader's live runs
 			// in the shared database. The eventual leader reconciles on acquisition.
 			if tr.isExecutionLeader() {
-				if err := tr.reconcileStoredActiveTest(managedTest); err != nil {
+				if err := tr.reconcileStoredActiveTestFrom(managedTest, prefetch); err != nil {
 					slog.Error("failed to reconcile stored active test", "test_id", managedTest.ID, "error", err)
 				}
 			}
 			if isTerminalTestStatus(managedTest.Status) {
-				tr.loadStoredTerminalTestSummaryFrom(managedTest, prefetch)
+				tr.loadStoredTerminalTestSummary(managedTest)
 			} else {
 				tr.loadStoredTestHistoryFrom(managedTest, prefetch)
 			}
@@ -895,7 +895,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 			trimTerminalManagedTestRuntime(managedTest)
 		}
 		if leaderAtStart && sameExecutionEpoch() && !pendingStopProof {
-			if err := tr.reconcileStoredActiveTest(managedTest); err != nil {
+			if err := tr.reconcileStoredActiveTestFrom(managedTest, prefetch); err != nil {
 				return fmt.Errorf("reconcile stored active test %s: %w", managedTest.ID, err)
 			}
 		}
@@ -904,7 +904,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 		// unchanged replicas retain their already-loaded immutable snapshots.
 		if !reuseReplicaState {
 			if isTerminalTestStatus(managedTest.Status) {
-				tr.loadStoredTerminalTestSummaryFrom(managedTest, prefetch)
+				tr.loadStoredTerminalTestSummary(managedTest)
 			} else {
 				tr.loadStoredTestHistoryFrom(managedTest, prefetch)
 			}
@@ -960,6 +960,12 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 				current.runtimeHydrationError = ""
 			}
 			if isTerminalTestStatus(current.Status) {
+				// A replica that held the run active (a follower, or a
+				// follower now promoted) serves the summary the finishing
+				// controller stored, not the window it last saw.
+				if !isTerminalTestStatus(status) {
+					applyStoredTerminalRunSummary(current, managedTest.storedTerminalSummary)
+				}
 				compactTerminalManagedTestLocked(current)
 			}
 			if oldRefKey != current.RefKey {
@@ -1203,6 +1209,12 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 }
 
 func (tr *TestRunner) reconcileStoredActiveTest(test *ManagedTest) error {
+	return tr.reconcileStoredActiveTestFrom(test, nil)
+}
+
+// reconcileStoredActiveTestFrom is reconcileStoredActiveTest reading, for a
+// run it fails, the newest history point from prefetch when it covers the run.
+func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch *storedRunPrefetch) error {
 	if test == nil {
 		return nil
 	}
@@ -1279,6 +1291,22 @@ func (tr *TestRunner) reconcileStoredActiveTest(test *ManagedTest) error {
 	if err := tr.claimTestExecutionFence(test); err != nil {
 		return err
 	}
+	// The run is failed from its stored row, before its history is loaded, so
+	// its terminal summary is built from its newest stored point: what a boot
+	// rebuilt for a finished run before the summary was persisted. An
+	// unreadable point never keeps the run active: it is failed with a
+	// summary without metrics, final when the point is corrupt and
+	// provisional when the read failed transiently.
+	previousLiveMetrics, previousHistory := test.LiveMetrics, test.History
+	previousHistoryBytes, previousHistoryWeights := test.historyBytes, test.historyWeights
+	var historyErr error
+	if test.LiveMetrics == nil && len(test.History) == 0 {
+		if historyErr = tr.loadStoredTestHistoryLimitFrom(test, 1, prefetch); historyErr != nil {
+			slog.Warn("interrupted run's newest metrics are unreadable; it is failed with a summary without metrics", "test_id", test.ID, "permanent", historyDecodeError(historyErr), "error", historyErr)
+			test.LiveMetrics, test.History = previousLiveMetrics, previousHistory
+			test.historyBytes, test.historyWeights = previousHistoryBytes, previousHistoryWeights
+		}
+	}
 	previousStatus := test.Status
 	previousPendingSince := cloneTimePtr(test.PendingSince)
 	previousPendingReason := test.PendingReason
@@ -1298,13 +1326,21 @@ func (tr *TestRunner) reconcileStoredActiveTest(test *ManagedTest) error {
 			test.Error = "controller execution ownership was interrupted before the run completed; this run could not be resumed"
 		}
 	}
-	if err := tr.persistStoredTestStatus(test.ID, test.executionFence, test.Status, &now, test.Error); err != nil {
+	summary := terminalRunSummaryJSON(test)
+	if historyErr != nil {
+		summary = terminalSummaryForUnreadableHistory(test, historyErr)
+	}
+	if err := tr.persistStoredTestStatusWithSummary(test.ID, test.executionFence, test.Status, &now, test.Error, summary); err != nil {
 		test.Status = previousStatus
 		test.PendingSince = previousPendingSince
 		test.PendingReason = previousPendingReason
 		test.QueuePosition = previousQueuePosition
 		test.EndedAt = previousEndedAt
 		test.Error = previousError
+		// The run stays active and loads its own window later; the point
+		// read for the summary must not be counted twice.
+		test.LiveMetrics, test.History = previousLiveMetrics, previousHistory
+		test.historyBytes, test.historyWeights = previousHistoryBytes, previousHistoryWeights
 		slog.Error("failed to persist recovered test state", "test_id", test.ID, "status", test.Status, "error", err)
 		return err
 	}
@@ -1318,6 +1354,10 @@ func (tr *TestRunner) reconcileStoredActiveTest(test *ManagedTest) error {
 			tr.enqueueCapacityReservationReleaseRetry(test.ID, slotID)
 		}
 	}
+	// The summary this write stored is the one the run is served from: a
+	// replica that held it active (a follower promoted to leader) applies it
+	// when the reload settles it (reloadStoredTestSnapshotLocked).
+	test.storedTerminalSummary = summary
 	compactTerminalManagedTestLocked(test)
 	return nil
 }
@@ -1392,6 +1432,12 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 		managedTest.EndedAt = record.EndTime
 	}
 	setContinuityCheckpointLocked(managedTest, record.ContinuityCheckpoint)
+	// A finished run's live point and sparkline are its stored summary
+	// (WP5.3), not a rebuild from interval rows. It is decoded only when the
+	// run is hydrated (loadStoredTerminalTestSummary).
+	if isTerminalTestStatus(managedTest.Status) {
+		managedTest.storedTerminalSummary = record.TerminalSummaryJSON
+	}
 	return managedTest
 }
 
@@ -1955,19 +2001,17 @@ func compactTerminalLiveMetricsTail(point *LiveMetrics) *LiveMetrics {
 	return &compacted
 }
 
+// loadStoredTerminalTestSummary settles a finished run hydrated from its
+// row: it applies the row's terminal summary (WP5.3), so no interval history
+// is read, and a run whose summary is missing loads without live metrics or a
+// sparkline. A run boot failed has no stored summary on the row it was read
+// from; it keeps the newest stored point reconciliation gave it.
 func (tr *TestRunner) loadStoredTerminalTestSummary(test *ManagedTest) {
-	tr.loadStoredTerminalTestSummaryFrom(test, nil)
-}
-
-// loadStoredTerminalTestSummaryFrom is loadStoredTerminalTestSummary served
-// from prefetch when it covers the run.
-func (tr *TestRunner) loadStoredTerminalTestSummaryFrom(test *ManagedTest, prefetch *storedRunPrefetch) {
 	if test == nil || !isTerminalTestStatus(test.Status) {
 		return
 	}
-	if err := tr.loadStoredTestHistoryLimitFrom(test, 1, prefetch); err != nil {
-		slog.Warn("failed to load stored terminal test summary", "test_id", test.ID, "error", err)
-	}
+	applyStoredTerminalRunSummary(test, test.storedTerminalSummary)
+	test.storedTerminalSummary = ""
 	compactTerminalManagedTestLocked(test)
 }
 
@@ -2449,6 +2493,9 @@ func buildManagedTestRecord(test *ManagedTest) *storage.TestRecord {
 		TelemetryAcceptancePolicyID:    test.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:        test.TelemetryBudgetPolicyID,
 		AnalysisPolicySelections:       runAnalysisPolicySelectionsForStorage(test.AnalysisPolicySelections),
+		// A full-row save that records the terminal status carries the run's
+		// summary; storage keeps the first one a terminal row was given.
+		TerminalSummaryJSON: terminalRunSummaryJSONForStatus(test, test.Status),
 	}
 }
 
@@ -3038,7 +3085,24 @@ func (tr *TestRunner) updateStoredTestStatus(testID string, status string, endTi
 // persistStoredTestStatus writes only the test transition. Callers that hold
 // tr.mu use this helper and release secondary resources after unlocking, avoiding
 // the recursive tr.mu read taken by releaseCapacityReservationForTerminalStatus.
+// A terminal transition is written with persistStoredTerminalTestStatus, which
+// records the run's summary in the same statement.
 func (tr *TestRunner) persistStoredTestStatus(testID string, executionFence string, status string, endTime *time.Time, errStr string) error {
+	return tr.persistStoredTestStatusWithSummary(testID, executionFence, status, endTime, errStr, "")
+}
+
+// persistStoredTerminalTestStatus is persistStoredTestStatus for test that
+// also records its terminal summary (terminal_run_summary.go), computed from
+// test as it is now: the caller holds tr.mu, or owns test, and has applied
+// the run's final metrics.
+func (tr *TestRunner) persistStoredTerminalTestStatus(test *ManagedTest, status string, endTime *time.Time, errStr string) error {
+	return tr.persistStoredTestStatusWithSummary(test.ID, test.executionFence, status, endTime, errStr, terminalRunSummaryJSONForStatus(test, status))
+}
+
+// persistStoredTestStatusWithSummary is persistStoredTestStatus carrying a
+// terminal summary into the same statement. A store without the summary
+// writes is written through the plain status writes, without one.
+func (tr *TestRunner) persistStoredTestStatusWithSummary(testID string, executionFence string, status string, endTime *time.Time, errStr, summary string) error {
 	if tr.testStore == nil {
 		return nil
 	}
@@ -3056,10 +3120,15 @@ func (tr *TestRunner) persistStoredTestStatus(testID string, executionFence stri
 		if !ok {
 			return fmt.Errorf("test persistence does not support execution-lease-fenced lifecycle transitions")
 		}
+		summaryStore, withSummary := tr.testStore.(leaseFencedActiveTestStatusSummaryPersistence)
 		var result storage.TestStatusTransitionResult
 		if err := retryDurableTransition(func() error {
 			var err error
-			result, err = store.UpdateTestStatusIfActiveAndLeaseHeld(testID, status, endTime, errStr, executionLeaseName, executionFence)
+			if withSummary {
+				result, err = summaryStore.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(testID, status, endTime, errStr, summary, executionLeaseName, executionFence)
+			} else {
+				result, err = store.UpdateTestStatusIfActiveAndLeaseHeld(testID, status, endTime, errStr, executionLeaseName, executionFence)
+			}
 			return err
 		}); err != nil {
 			return err
@@ -3071,10 +3140,15 @@ func (tr *TestRunner) persistStoredTestStatus(testID string, executionFence stri
 		)
 	}
 	if store, ok := tr.testStore.(activeTestStatusPersistence); ok {
+		summaryStore, withSummary := tr.testStore.(activeTestStatusSummaryPersistence)
 		var result storage.TestStatusTransitionResult
 		if err := retryDurableTransition(func() error {
 			var err error
-			result, err = store.UpdateTestStatusIfActive(testID, status, endTime, errStr)
+			if withSummary {
+				result, err = summaryStore.UpdateTestStatusIfActiveWithSummary(testID, status, endTime, errStr, summary)
+			} else {
+				result, err = store.UpdateTestStatusIfActive(testID, status, endTime, errStr)
+			}
 			return err
 		}); err != nil {
 			return err
@@ -3086,6 +3160,9 @@ func (tr *TestRunner) persistStoredTestStatus(testID string, executionFence stri
 		)
 	}
 	return retryDurableTransition(func() error {
+		if summaryStore, ok := tr.testStore.(summaryTestStatusPersistence); ok {
+			return summaryStore.UpdateTestStatusWithSummary(testID, status, endTime, errStr, summary)
+		}
 		return tr.testStore.UpdateTestStatus(testID, status, endTime, errStr)
 	})
 }
