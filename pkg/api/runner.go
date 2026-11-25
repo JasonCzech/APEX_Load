@@ -320,9 +320,12 @@ type TestRunner struct {
 	projectLiveLeaseCancel       context.CancelFunc
 	projectLiveLeaseDone         chan struct{}
 
-	projectStore           projectPersistence
-	releaseStore           releasePersistence
-	historyStore           historyPersistence
+	projectStore projectPersistence
+	releaseStore releasePersistence
+	historyStore historyPersistence
+	// prunedHistory caches the archive-derived history windows of runs whose
+	// interval rows retention removed (WP5.7).
+	prunedHistory          *prunedHistoryCache
 	storedHistoryCache     *storedTestHistoryCache
 	archiveStore           archivePersistence
 	githubCheckStore       storage.GitHubEnterpriseStore
@@ -2304,6 +2307,7 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 		releaseStore:                 store,
 		historyStore:                 store,
 		storedHistoryCache:           newStoredTestHistoryCache(),
+		prunedHistory:                &prunedHistoryCache{},
 		archiveStore:                 store,
 		testNotesStore:               store,
 		auditStore:                   store,

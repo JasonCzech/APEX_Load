@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "295c6bf514cd303710e37e1777a6385147b2f460fc1a1b2714b0374bd0e28d2c",
+  "fingerprint": "845207993531dc20e0e70b87acf6f7e63dc3c5e4c540b70390c248c22ed46f4a",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -4242,6 +4242,7 @@
         {"name":"groups_json","type":"text"},
         {"name":"id","type":"text","not_null":true},
         {"name":"initial_provenance_json","type":"text"},
+        {"name":"interval_rows_pruned_at","type":"timestamp with time zone"},
         {"name":"joint_evidence_json","type":"text"},
         {"name":"materialization_key","type":"text"},
         {"name":"monitor_bindings_json","type":"text"},

@@ -84,6 +84,63 @@ Recommended retention boundaries:
 - Prometheus remote-write: fleet, controller, and generator operations over weeks/months.
 - Object archives: immutable run evidence according to compliance class.
 
+#### Interval-row retention
+
+Each run stores up to 3,600 interval rows in `test_interval_summaries` (and,
+for metrics the typed table cannot hold, `test_history`). Once a finished
+run's archive is complete, the archive's interval file holds the same
+intervals. Interval-row retention deletes the database copy of older runs.
+It is off by default.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APEXLOAD_INTERVAL_ROW_RETENTION_DAYS` | `0` (off) | Delete the interval rows of finished runs whose archive completed at least this many days ago. `0`, a negative value or a value that is not a whole number turns retention off. |
+| `APEXLOAD_INTERVAL_ROW_RETENTION_INTERVAL` | `1h` | How often the pass runs. |
+| `APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY` | unset | Set to `1` to let archive retention delete the archives of runs whose interval rows were pruned. |
+
+How it behaves:
+
+- Only the execution leader runs the pass, and it stops when the controller
+  loses the execution lease. Each pass handles at most 25 runs, oldest
+  archive first.
+- A run is pruned only when it is finished and its archive is complete. The
+  run is skipped while its archive has a finalization job (pending or
+  failing), a refresh job, a recorded archive failure, a replica hold, an
+  unresolved collection intent or a cleanup job.
+- Before a run is pruned, the controller opens its archive and checks it:
+  - the manifest matches the checksum the catalog records;
+  - the interval file holds exactly the number of intervals the manifest
+    counts, and no fewer than the database holds;
+  - every generator source was collected;
+  - the interval-distribution sidecar is present, and so is the
+    joint-interval sidecar when the run has a joint evidence projection.
+    Both are copied from the database rows and cannot be rebuilt afterwards.
+
+  A run that fails any check keeps its rows, and the reason is logged.
+- The pass first records `tests.interval_rows_pruned_at`, then deletes the
+  rows in chunks of 5,000, one statement each. A pass that stops part way is
+  finished by a later pass. The stamp is never cleared.
+- From the stamp on, run metrics, the history window, dependency evidence
+  and byte series are read from the archive's interval and transaction files.
+  A live-mode native evidence query is answered from the archive with a
+  warning (see [Native Analytics](NATIVE_ANALYTICS.md)). The archive's
+  interval rows hold no native evidence and no latency probe, so those fields
+  are absent from a pruned run's history points.
+- If a pruned run's archive cannot be read, those routes answer `503` with
+  `interval history unavailable` and a `ref` to the logged detail. They never
+  answer with an empty history.
+- If a sidecar was never written for a pruned run, an adjunct refresh logs
+  `interval rows of this run were removed by retention` and leaves it absent.
+  The pass does not prune such runs.
+- Archive retention keeps the archive of a pruned run, because it is the
+  only copy of the run's interval history. The plan and apply responses list
+  it under `kept` with the reason `kept: interval rows pruned`. Set
+  `APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY=1` to delete these
+  archives with the rest; their interval history is then gone.
+- With TimescaleDB, `test_interval_summaries` is a hypertable. Each chunk
+  delete names one run and selects its oldest rows by `(test_id, timestamp)`,
+  so it uses each hypertable chunk's index and never drops chunks.
+
 ### HA Controller Notes
 
 Use at least two controller replicas with:

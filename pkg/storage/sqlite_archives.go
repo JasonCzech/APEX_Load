@@ -21,6 +21,9 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 		return errors.New("run archive record is nil")
 	}
 	record.SchemaVersion = normalizeTelemetrySchemaVersion(record.SchemaVersion, archiveRecordSchemaVersion)
+	// Archive times are stored in UTC so SQLite's text comparison orders them
+	// as instants (interval-row retention compares completed_at to a cutoff).
+	record.CreatedAt, record.CompletedAt = record.CreatedAt.UTC(), record.CompletedAt.UTC()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -71,8 +74,8 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 		record.ResourceSampleCount,
 		record.IntervalSummaryCount,
 		record.TrendPointJSON,
-		record.CreatedAt,
-		record.CompletedAt,
+		record.CreatedAt.UTC(),
+		record.CompletedAt.UTC(),
 	)
 	if err != nil {
 		return err
@@ -166,8 +169,8 @@ func (s *SQLiteStore) UpdateRunArchiveTrendPointIfUnchanged(expected *RunArchive
 		expected.ResourceSampleCount,
 		expected.IntervalSummaryCount,
 		expected.TrendPointJSON,
-		expected.CreatedAt,
-		expected.CompletedAt,
+		expected.CreatedAt.UTC(),
+		expected.CompletedAt.UTC(),
 	)
 	if err != nil {
 		return false, err
@@ -290,8 +293,8 @@ func (s *SQLiteStore) DeleteRunArchiveIfUnchanged(expected *RunArchiveRecord) (b
 		expected.TransactionCount,
 		expected.ResourceSampleCount,
 		expected.IntervalSummaryCount,
-		expected.CreatedAt,
-		expected.CompletedAt,
+		expected.CreatedAt.UTC(),
+		expected.CompletedAt.UTC(),
 	)
 	if err != nil {
 		return false, err

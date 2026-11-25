@@ -17398,6 +17398,11 @@ export interface operations {
               "path": string;
               "status": string;
             }>;
+            "kept"?: Array<{
+              "archive_path": string;
+              "reason": string;
+              "test_id": string;
+            }>;
             "plan_fingerprint": string;
             "results"?: Array<{
               "archive_path": string;
@@ -17413,6 +17418,7 @@ export interface operations {
               "har_candidate_count"?: number;
               "har_failed_count"?: number;
               "har_pruned_count"?: number;
+              "kept_count"?: number;
               "pruned_count": number;
             };
           };
@@ -90110,6 +90116,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -141421,6 +141432,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -152728,6 +152744,11 @@ export interface operations {
               "path": string;
               "status": string;
             }>;
+            "kept"?: Array<{
+              "archive_path": string;
+              "reason": string;
+              "test_id": string;
+            }>;
             "plan_fingerprint": string;
             "results"?: Array<{
               "archive_path": string;
@@ -152743,6 +152764,7 @@ export interface operations {
               "har_candidate_count"?: number;
               "har_failed_count"?: number;
               "har_pruned_count"?: number;
+              "kept_count"?: number;
               "pruned_count": number;
             };
           };
