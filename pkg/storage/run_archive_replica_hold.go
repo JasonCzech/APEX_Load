@@ -24,6 +24,11 @@ func (s *SQLiteStore) HoldRunArchiveReplicaFloor(testID, token, fleet, namespace
 			return false, err
 		}
 	}
+	// The run's project before the intent row: the hold row is project-keyed
+	// (DeleteProject's order).
+	if err := keyShareRunProjectFirst(tx, testID); err != nil {
+		return false, err
+	}
 	query := `SELECT c.project_id, c.test_start_time, c.intent_token, c.exhausted, c.resolved
 		FROM run_archive_collection_intents c JOIN tests t ON t.id = c.test_id
 		WHERE c.test_id = ? AND c.project_id = t.project_id

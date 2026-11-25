@@ -284,4 +284,78 @@ func TestRetentionDeletesInChunksAfterTheStamp(t *testing.T) {
 	if pending, err := store.ListPrunedRunsWithIntervalRows(ctx, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("finished prune still listed: %v (%v)", pending, err)
 	}
+	// The delete that found nothing left recorded the end, so no later pass
+	// lists or probes the run again.
+	var deletedAt *time.Time
+	if err := store.db.QueryRow(`SELECT interval_rows_deleted_at FROM tests WHERE id = 'ret-chunks'`).Scan(&deletedAt); err != nil || deletedAt == nil {
+		t.Fatalf("interval_rows_deleted_at = %v (%v), want the end of the deletion", deletedAt, err)
+	}
+}
+
+// The finish marker is recorded only by the delete that finds no row left: a
+// run whose rows remain in test_history alone stays on the finish list until
+// they are gone.
+func TestRetentionMarksTheDeletionFinishedOnlyWhenNoRowRemains(t *testing.T) {
+	store := newIntervalRetentionStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-30 * 24 * time.Hour)
+	intervalRetentionRun(t, store, "ret-hist", "COMPLETE", cutoff.Add(-time.Hour), 3)
+	if stamped, err := store.StampIntervalRowsPruned(ctx, "ret-hist", cutoff, now); err != nil || !stamped {
+		t.Fatalf("stamp: %v %v", stamped, err)
+	}
+	if _, err := store.db.Exec(`DELETE FROM test_interval_summaries WHERE test_id = 'ret-hist'`); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var marked *time.Time
+		if err := store.db.QueryRow(`SELECT interval_rows_deleted_at FROM tests WHERE id = 'ret-hist'`).Scan(&marked); err != nil {
+			t.Fatal(err)
+		}
+		var left int
+		if err := store.db.QueryRow(`SELECT (SELECT COUNT(*) FROM test_history WHERE test_id = 'ret-hist') + (SELECT COUNT(*) FROM test_interval_summaries WHERE test_id = 'ret-hist')`).Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if marked != nil && left > 0 {
+			t.Fatalf("finish marker set while %d rows remain", left)
+		}
+		deleted, err := store.DeletePrunedIntervalRows(ctx, "ret-hist", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deleted == 0 {
+			break
+		}
+	}
+	if pending, err := store.ListPrunedRunsWithIntervalRows(ctx, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("finished deletion still listed: %v %v", pending, err)
+	}
+}
+
+// A stamped run whose rows are already gone but whose deletion was never
+// recorded as finished (a pass stopped right after its last chunk) is listed
+// once more, and the next delete records the end.
+func TestRetentionFinishesAStampedRunWithNoRowsLeft(t *testing.T) {
+	store := newIntervalRetentionStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-30 * 24 * time.Hour)
+	intervalRetentionRun(t, store, "ret-open", "COMPLETE", cutoff.Add(-time.Hour), 3)
+	if stamped, err := store.StampIntervalRowsPruned(ctx, "ret-open", cutoff, now); err != nil || !stamped {
+		t.Fatalf("stamp: %v %v", stamped, err)
+	}
+	for _, statement := range []string{`DELETE FROM test_interval_summaries WHERE test_id = 'ret-open'`, `DELETE FROM test_history WHERE test_id = 'ret-open'`} {
+		if _, err := store.db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pending, err := store.ListPrunedRunsWithIntervalRows(ctx, 10); err != nil || len(pending) != 1 || pending[0] != "ret-open" {
+		t.Fatalf("an unfinished deletion is not listed: %v (%v)", pending, err)
+	}
+	if deleted, err := store.DeletePrunedIntervalRows(ctx, "ret-open", 10); err != nil || deleted != 0 {
+		t.Fatalf("delete = %d (%v)", deleted, err)
+	}
+	if pending, err := store.ListPrunedRunsWithIntervalRows(ctx, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("a finished deletion is still listed: %v (%v)", pending, err)
+	}
 }

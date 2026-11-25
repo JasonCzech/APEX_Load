@@ -57,7 +57,7 @@ func TestDeleteTestAtomicallyReleasesReservationAndEnqueuesArchiveCleanup(t *tes
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, "retained-powerbi", testID, project.ID, "workspace", "complete", now, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveRunReportAnnotations(RunReportRecord{TestID: testID, Profile: "engineer", PayloadJSON: `{}`, UpdatedAt: now}); err != nil {
+	if err := store.SaveRunReportAnnotations(RunReportRecord{TestID: testID, Profile: "engineer", PayloadJSON: `{}`}); err != nil {
 		t.Fatal(err)
 	}
 	if claimed, err := store.ClaimRunNotification(testID, "telemetry_acceptance", now); err != nil || !claimed {

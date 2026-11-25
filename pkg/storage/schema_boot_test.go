@@ -38,7 +38,7 @@ type bootStatementSummary struct {
 }
 
 // isBootDDLStatement reports DDL, including the guarded PL/pgSQL DO blocks
-// (foreign-key add blocks, insert_seq, the BIGINT and TIMESTAMPTZ repairs)
+// (foreign-key add blocks, insert_seq, the trigger-function search_path pins)
 // and TimescaleDB's CREATE EXTENSION and create_hypertable: init() issues each
 // only when the catalog says it has work to do. The restart tests run without
 // TimescaleDB, so its gate (timescaleSetupCurrent) is covered only by

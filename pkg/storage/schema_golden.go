@@ -21,9 +21,14 @@ import (
 // reports the differences as SchemaStatus.drift; they never block a start.
 // Compared: tables, columns (type, nullability, default; not their order),
 // primary keys, foreign keys (with their delete action), indexes (keys,
-// uniqueness, predicate, origin) and trigger names. Not compared: CHECK
-// constraints, trigger and function bodies (the start's tracking checks look
-// at those), sequences and views.
+// uniqueness, predicate, origin), CHECK constraints (their expressions; on
+// PostgreSQL their names too) and triggers with their definitions (SQLite:
+// the stored CREATE TRIGGER text, body included; PostgreSQL:
+// pg_get_triggerdef, so events, UPDATE OF columns, WHEN clause, deferral and
+// function). Not compared here: PostgreSQL function bodies and settings
+// (postgresTriggerFunctionProblems checks those on every start at the
+// baseline), trigger firing modes (postgresTrackingDrift), sequences and
+// views.
 
 var (
 	//go:embed testdata/schema-head.sqlite.json
@@ -35,14 +40,14 @@ var (
 // SchemaDriftKinds and SchemaDriftProblems are the values SchemaDrift.Kind
 // and .Problem take.
 var (
-	SchemaDriftKinds    = []string{"table", "column", "primary_key", "foreign_key", "index", "trigger", "function", "tracking", "catalog"}
+	SchemaDriftKinds    = []string{"table", "column", "primary_key", "foreign_key", "index", "check", "trigger", "function", "tracking", "catalog"}
 	SchemaDriftProblems = []string{"missing", "unexpected", "changed", "unverified"}
 )
 
 // SchemaDrift is one difference between the live schema and this build's
 // golden catalog, or one the start's tracking checks found.
 type SchemaDrift struct {
-	// Kind is table, column, primary_key, foreign_key, index, trigger,
+	// Kind is table, column, primary_key, foreign_key, index, check, trigger,
 	// function, tracking (a revision-tracking check: a trigger's body or
 	// firing mode, an insertion-order sequence, rows without a content
 	// revision) or catalog (the comparison itself could not run).
@@ -91,8 +96,16 @@ type schemaGoldenTable struct {
 	Columns     []schemaGoldenColumn     `json:"columns"`
 	ForeignKeys []schemaGoldenForeignKey `json:"foreign_keys,omitempty"`
 	Indexes     []schemaGoldenIndex      `json:"indexes,omitempty"`
-	Triggers    []string                 `json:"triggers,omitempty"`
+	Checks      []string                 `json:"checks,omitempty"`
+	Triggers    []schemaGoldenTrigger    `json:"triggers,omitempty"`
 	Unlogged    bool                     `json:"unlogged,omitempty"`
+}
+
+// schemaGoldenTrigger is a trigger with its definition as
+// CatalogTable.TriggerDefinitions holds it.
+type schemaGoldenTrigger struct {
+	Name       string `json:"name"`
+	Definition string `json:"definition"`
 }
 
 type schemaGoldenColumn struct {
@@ -136,9 +149,15 @@ func goldenCatalogFromLive(catalog *SchemaCatalog, head schemaRelease) schemaGol
 	golden := schemaGoldenCatalog{Dialect: catalog.Dialect, Version: head.Version, Fingerprint: head.Fingerprint}
 	for _, name := range catalog.TableNames() {
 		table := catalog.Tables[name]
-		triggers := append([]string(nil), table.Triggers...)
-		sort.Strings(triggers)
-		entry := schemaGoldenTable{Name: name, PrimaryKey: table.PrimaryKey, Triggers: triggers, Unlogged: table.Unlogged}
+		names := append([]string(nil), table.Triggers...)
+		sort.Strings(names)
+		var triggers []schemaGoldenTrigger
+		for _, trigger := range names {
+			triggers = append(triggers, schemaGoldenTrigger{Name: trigger, Definition: table.TriggerDefinitions[trigger]})
+		}
+		checks := append([]string(nil), table.Checks...)
+		sort.Strings(checks)
+		entry := schemaGoldenTable{Name: name, PrimaryKey: table.PrimaryKey, Checks: checks, Triggers: triggers, Unlogged: table.Unlogged}
 		columns := append([]CatalogColumn(nil), table.Columns...)
 		// Column order is not compared.
 		sort.SliceStable(columns, func(i, j int) bool { return columns[i].Name < columns[j].Name })
@@ -199,7 +218,14 @@ func goldenForeignKeyShape(key schemaGoldenForeignKey) string {
 func (g schemaGoldenCatalog) catalog() *SchemaCatalog {
 	catalog := &SchemaCatalog{Dialect: g.Dialect, Tables: make(map[string]*CatalogTable, len(g.Tables))}
 	for _, entry := range g.Tables {
-		table := &CatalogTable{Name: entry.Name, PrimaryKey: entry.PrimaryKey, Triggers: entry.Triggers, Unlogged: entry.Unlogged}
+		table := &CatalogTable{Name: entry.Name, PrimaryKey: entry.PrimaryKey, Checks: entry.Checks, Unlogged: entry.Unlogged}
+		for _, trigger := range entry.Triggers {
+			table.Triggers = append(table.Triggers, trigger.Name)
+			if table.TriggerDefinitions == nil {
+				table.TriggerDefinitions = map[string]string{}
+			}
+			table.TriggerDefinitions[trigger.Name] = trigger.Definition
+		}
 		for _, column := range entry.Columns {
 			value := CatalogColumn{Name: column.Name, Type: column.Type, Nullable: !column.NotNull}
 			if column.Default != nil {
@@ -314,6 +340,10 @@ func marshalSchemaGoldenCatalog(golden schemaGoldenCatalog) ([]byte, error) {
 		if len(table.Indexes) > 0 {
 			indexes := asAny(len(table.Indexes), func(i int) any { return table.Indexes[i] })
 			sections = append(sections, func(last bool) error { return list("      ", "indexes", indexes, last) })
+		}
+		if len(table.Checks) > 0 {
+			checks := asAny(len(table.Checks), func(i int) any { return table.Checks[i] })
+			sections = append(sections, func(last bool) error { return list("      ", "checks", checks, last) })
 		}
 		if len(table.Triggers) > 0 {
 			triggers := asAny(len(table.Triggers), func(i int) any { return table.Triggers[i] })
@@ -470,6 +500,25 @@ func compareSchemaCatalogs(want, got *SchemaCatalog, options schemaCompareOption
 				add("trigger", name, trigger, "unexpected", "")
 			}
 		}
+		// A trigger re-created with other events, another UPDATE OF list or
+		// WHEN clause, or (SQLite) another body is not the baseline's.
+		for _, trigger := range wantTable.Triggers {
+			want, have := wantTable.TriggerDefinitions[trigger], gotTable.TriggerDefinitions[trigger]
+			if gotTriggers[trigger] && want != "" && have != want {
+				add("trigger", name, trigger, "changed", fmt.Sprintf("want %s, have %s", want, have))
+			}
+		}
+		wantChecks, gotChecks := stringSetOf(wantTable.Checks...), stringSetOf(gotTable.Checks...)
+		for _, check := range wantTable.Checks {
+			if !gotChecks[check] {
+				add("check", name, "", "missing", check)
+			}
+		}
+		for _, check := range gotTable.Checks {
+			if !wantChecks[check] {
+				add("check", name, "", "unexpected", check)
+			}
+		}
 	}
 	for _, name := range got.TableNames() {
 		if want.Table(name) == nil {
@@ -488,7 +537,10 @@ func sortSchemaDrift(drift []SchemaDrift) {
 		if drift[i].Kind != drift[j].Kind {
 			return drift[i].Kind < drift[j].Kind
 		}
-		return drift[i].Name < drift[j].Name
+		if drift[i].Name != drift[j].Name {
+			return drift[i].Name < drift[j].Name
+		}
+		return drift[i].Detail < drift[j].Detail
 	})
 }
 

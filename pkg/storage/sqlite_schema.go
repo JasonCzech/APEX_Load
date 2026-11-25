@@ -41,6 +41,16 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
  format_version INTEGER NOT NULL,
  envelope TEXT NOT NULL,
  created_at DATETIME NOT NULL)`,
+		// The signed save locator of a stopped browser recording (R11: one row
+		// per recording, not an app_settings key family): locator_json is the
+		// exact signed encoding, the compare-and-swap witness of every write;
+		// state is staged until every saved script is visible, then published.
+		`CREATE TABLE IF NOT EXISTS browser_recording_save_locators (
+ recording_id TEXT PRIMARY KEY,
+ project_id TEXT NOT NULL CHECK (project_id <> '') REFERENCES projects(id) ON DELETE CASCADE,
+ state TEXT NOT NULL CHECK (state IN ('staged', 'published')),
+ locator_json TEXT NOT NULL,
+ updated_at DATETIME NOT NULL)`,
 		// Per-run report commentary, the run's analyst verdict, once-only
 		// notification claims and the RCA automatic-admission retry intent.
 		// Each row belongs to one run and goes with it.
@@ -48,14 +58,10 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
  test_id TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
  profile TEXT NOT NULL,
  payload_json TEXT NOT NULL,
- updated_at DATETIME NOT NULL,
- updated_by TEXT NOT NULL DEFAULT '',
  PRIMARY KEY(test_id,profile))`,
 		`CREATE TABLE IF NOT EXISTS run_report_verdicts (
  test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
- payload_json TEXT NOT NULL,
- updated_at DATETIME NOT NULL,
- updated_by TEXT NOT NULL DEFAULT '')`,
+ payload_json TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS run_notification_claims (
  test_id TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
  kind TEXT NOT NULL,
@@ -66,8 +72,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
  test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
  incarnation TEXT NOT NULL,
- start_time DATETIME NOT NULL,
- end_time DATETIME,
+ start_at DATETIME NOT NULL,
+ end_at DATETIME,
  token TEXT NOT NULL,
  version INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS telemetry_notification_deliveries (
@@ -852,7 +858,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			analysis_policy_selections_json TEXT,
 			telemetry_acceptance_policy_id TEXT,
 			telemetry_budget_policy_id TEXT,
-			scenario_auto_assigned INTEGER NOT NULL DEFAULT 0,
+			scenario_auto_assigned ` + dialect.booleanColumnDDL(true, false) + `,
 			start_authorization_json TEXT,
 			execution_plan_approval_json TEXT,
 			execution_plan_json TEXT,
@@ -866,6 +872,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			materialization_key TEXT,
 			terminal_summary_json TEXT,
 			interval_rows_pruned_at DATETIME,
+			interval_rows_deleted_at DATETIME,
 			FOREIGN KEY(timeslot_id) REFERENCES capacity_reservations(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS test_history (
@@ -2251,6 +2258,7 @@ var schemaIndexesAfterIndexWave = []schemaIndex{
 	{name: "idx_admin_support_requests_created_at_id", query: `CREATE INDEX IF NOT EXISTS idx_admin_support_requests_created_at_id ON admin_support_requests(created_at DESC, id DESC)`},
 	{name: "idx_admin_support_requests_idempotency_key_hash", query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_support_requests_idempotency_key_hash ON admin_support_requests(idempotency_key_hash)`},
 	{name: "idx_rca_auto_admissions_project_id", query: `CREATE INDEX IF NOT EXISTS idx_rca_auto_admissions_project_id ON rca_auto_admissions(project_id)`},
+	{name: "idx_browser_recording_save_locators_project_id", query: `CREATE INDEX IF NOT EXISTS idx_browser_recording_save_locators_project_id ON browser_recording_save_locators(project_id)`},
 	{name: "idx_service_account_role_bindings_scope_type_scope_id", query: `CREATE INDEX IF NOT EXISTS idx_service_account_role_bindings_scope_type_scope_id ON service_account_role_bindings(scope_type, scope_id)`},
 	// WP4.5: an index leading on the child column of every reference it constrained (lint L1).
 	{name: "idx_entra_graph_refreshes_user_id", query: `CREATE INDEX IF NOT EXISTS idx_entra_graph_refreshes_user_id ON entra_graph_refreshes(user_id)`},
@@ -2284,12 +2292,12 @@ var schemaIndexesAfterIndexWave = []schemaIndex{
 }
 
 var schemaIndexesBeforeIndexWave = []schemaIndex{
-	{name: "idx_users_entra_identity", query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_entra_identity ON users(entra_tenant_id, entra_object_id) WHERE entra_object_id <> ''`},
-	{name: "idx_entra_login_attempts_expiry", query: `CREATE INDEX IF NOT EXISTS idx_entra_login_attempts_expiry ON entra_login_attempts(expires_at)`},
-	{name: "idx_entra_sessions_expiry", query: `CREATE INDEX IF NOT EXISTS idx_entra_sessions_expiry ON entra_sessions(expires_at)`},
-	{name: "idx_entra_sessions_user", query: `CREATE INDEX IF NOT EXISTS idx_entra_sessions_user ON entra_sessions(user_id, expires_at)`},
-	{name: "idx_directory_grants_scope", query: `CREATE INDEX IF NOT EXISTS idx_directory_grants_scope ON directory_role_mapping_grants(scope_type, scope_id)`},
-	{name: "idx_directory_memberships_source", query: `CREATE INDEX IF NOT EXISTS idx_directory_memberships_source ON user_directory_memberships(kind, external_id)`},
+	{name: "idx_users_entra_tenant_id_entra_object_id", query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_entra_tenant_id_entra_object_id ON users(entra_tenant_id, entra_object_id) WHERE entra_object_id <> ''`},
+	{name: "idx_entra_login_attempts_expires_at", query: `CREATE INDEX IF NOT EXISTS idx_entra_login_attempts_expires_at ON entra_login_attempts(expires_at)`},
+	{name: "idx_entra_sessions_expires_at", query: `CREATE INDEX IF NOT EXISTS idx_entra_sessions_expires_at ON entra_sessions(expires_at)`},
+	{name: "idx_entra_sessions_user_id_expires_at", query: `CREATE INDEX IF NOT EXISTS idx_entra_sessions_user_id_expires_at ON entra_sessions(user_id, expires_at)`},
+	{name: "idx_directory_role_mapping_grants_scope_type_scope_id", query: `CREATE INDEX IF NOT EXISTS idx_directory_role_mapping_grants_scope_type_scope_id ON directory_role_mapping_grants(scope_type, scope_id)`},
+	{name: "idx_user_directory_memberships_kind_external_id", query: `CREATE INDEX IF NOT EXISTS idx_user_directory_memberships_kind_external_id ON user_directory_memberships(kind, external_id)`},
 	{query: `CREATE INDEX IF NOT EXISTS idx_telemetry_notification_run ON telemetry_notification_events(test_id,id)`, name: "idx_telemetry_notification_run"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_telemetry_notification_due ON telemetry_notification_deliveries(state,next_attempt,event_id,destination)`, name: "idx_telemetry_notification_due"},
 

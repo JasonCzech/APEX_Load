@@ -1065,6 +1065,15 @@ func (o *sqliteStoreOverlay) CompareAndSwapAuthoringSession(a0 *storage.Authorin
 	return o.base().CompareAndSwapAuthoringSession(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) CompareAndSwapBrowserRecordingSaveLocator(a0 storage.BrowserRecordingSaveLocator, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CompareAndSwapBrowserRecordingSaveLocator(storage.BrowserRecordingSaveLocator, string) (bool, error)
+	}); ok {
+		return fake.CompareAndSwapBrowserRecordingSaveLocator(a0, a1)
+	}
+	return o.base().CompareAndSwapBrowserRecordingSaveLocator(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) CompareAndSwapExecutionPlan(a0 *storage.ExecutionPlan, a1 int64) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		CompareAndSwapExecutionPlan(*storage.ExecutionPlan, int64) (bool, error)
@@ -1426,6 +1435,15 @@ func (o *sqliteStoreOverlay) CountRunIntervalRows(a0 context.Context, a1 string)
 		return fake.CountRunIntervalRows(a0, a1)
 	}
 	return o.base().CountRunIntervalRows(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) CountRunIntervalRowsWithLatency(a0 context.Context, a1 string) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		CountRunIntervalRowsWithLatency(context.Context, string) (int64, error)
+	}); ok {
+		return fake.CountRunIntervalRowsWithLatency(a0, a1)
+	}
+	return o.base().CountRunIntervalRowsWithLatency(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) CountScenarioScheduleOccurrencesByStatus() (map[string]int, error) {
@@ -2117,6 +2135,15 @@ func (o *sqliteStoreOverlay) DeleteAuthoringSessionUnlessApproving(a0 string) (b
 		return fake.DeleteAuthoringSessionUnlessApproving(a0)
 	}
 	return o.base().DeleteAuthoringSessionUnlessApproving(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteBrowserRecordingSaveLocator(a0 string, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteBrowserRecordingSaveLocator(string, string) (bool, error)
+	}); ok {
+		return fake.DeleteBrowserRecordingSaveLocator(a0, a1)
+	}
+	return o.base().DeleteBrowserRecordingSaveLocator(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) DeleteCapacityReservation(a0 string) error {
@@ -3344,6 +3371,13 @@ func (o *sqliteStoreOverlay) GetBaselineComparison(a0 string, a1 string, a2 stri
 		return fake.GetBaselineComparison(a0, a1, a2)
 	}
 	return o.base().GetBaselineComparison(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) GetBrowserRecordingSaveLocator(a0 string) (string, error) {
+	if fake, ok := o.fake.(interface{ GetBrowserRecordingSaveLocator(string) (string, error) }); ok {
+		return fake.GetBrowserRecordingSaveLocator(a0)
+	}
+	return o.base().GetBrowserRecordingSaveLocator(a0)
 }
 
 func (o *sqliteStoreOverlay) GetBrunoNativeImportByIdempotencyKey(a0 string, a1 string) (*storage.BrunoNativeImportCommitResult, error) {

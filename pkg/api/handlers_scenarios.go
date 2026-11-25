@@ -679,7 +679,7 @@ func (s *Server) handleCreateScenarioSchedule(w http.ResponseWriter, r *http.Req
 	req.RBACReviewSource = "api"
 	var schedule *storage.ScenarioSchedule
 	schedule, err := schedules.CreateScenarioSchedule(r.PathValue("id"), req)
-	if writeScenarioDeletedConflict(w, err) {
+	if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
 		return
 	}
 	if err != nil {
@@ -737,7 +737,7 @@ func (s *Server) handleUpdateScenarioSchedule(w http.ResponseWriter, r *http.Req
 	req.RBACReviewSource = "api"
 	var schedule *storage.ScenarioSchedule
 	schedule, ok, err := schedules.UpdateScenarioSchedule(r.PathValue("id"), r.PathValue("schedule_id"), req)
-	if writeScenarioDeletedConflict(w, err) {
+	if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
 		return
 	}
 	if err != nil {

@@ -141,9 +141,9 @@ func scriptDebugRunsMigration() schemaMigration {
 				expires_at DATETIME NOT NULL
 			)`,
 			`CREATE INDEX idx_script_debug_runs_project_id ON script_debug_runs(project_id)`,
-			`CREATE UNIQUE INDEX idx_script_debug_runs_source_session ON script_debug_runs(source_session_id)`,
-			`CREATE INDEX idx_script_debug_runs_script_created ON script_debug_runs(script_id, created_at)`,
-			`CREATE INDEX idx_script_debug_runs_expires ON script_debug_runs(expires_at)`,
+			`CREATE UNIQUE INDEX idx_script_debug_runs_source_session_id ON script_debug_runs(source_session_id)`,
+			`CREATE INDEX idx_script_debug_runs_script_id_created_at ON script_debug_runs(script_id, created_at)`,
+			`CREATE INDEX idx_script_debug_runs_expires_at ON script_debug_runs(expires_at)`,
 		},
 		postgres: []string{
 			`CREATE TABLE script_debug_runs (
@@ -177,9 +177,9 @@ func scriptDebugRunsMigration() schemaMigration {
 				CONSTRAINT "apexload_fk_script_debug_runs_script_id" FOREIGN KEY ("script_id") REFERENCES "scripts" ("id") ON DELETE CASCADE
 			)`,
 			`CREATE INDEX idx_script_debug_runs_project_id ON script_debug_runs(project_id)`,
-			`CREATE UNIQUE INDEX idx_script_debug_runs_source_session ON script_debug_runs(source_session_id)`,
-			`CREATE INDEX idx_script_debug_runs_script_created ON script_debug_runs(script_id, created_at)`,
-			`CREATE INDEX idx_script_debug_runs_expires ON script_debug_runs(expires_at)`,
+			`CREATE UNIQUE INDEX idx_script_debug_runs_source_session_id ON script_debug_runs(source_session_id)`,
+			`CREATE INDEX idx_script_debug_runs_script_id_created_at ON script_debug_runs(script_id, created_at)`,
+			`CREATE INDEX idx_script_debug_runs_expires_at ON script_debug_runs(expires_at)`,
 		},
 	}
 }

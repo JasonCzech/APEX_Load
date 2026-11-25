@@ -136,8 +136,15 @@ func exerciseRunChangeLogRecordsStateChangesNotCheckpoints(t *testing.T, s *SQLi
 	expect("delete", cursor, "change-run:delete")
 }
 
-// TestRunChangeTrackedColumnsCoverTests: every tests column is tracked or
-// named as ignored, so a column added to tests is classified on purpose.
+// TestRunChangeTrackedColumnsCoverTests: every tests column at head is
+// classified run-change tracked or ignored, and the baseline's tests columns
+// are exactly its frozen classification. The run change triggers are sealed
+// baseline text built from baselineRunChangeTrackedColumns (audit M4), so a
+// tests column a migration adds cannot be tracked yet: tracking it needs
+// migration-declared trigger support (deferred, AGENTS.md "Schema Changes").
+// Until then the migration lists it in runChangeIgnoredColumns, and a writer
+// whose change of it a follower must see also sets a tracked column of the
+// row in the same UPDATE (status, end_time, ...), so the run is logged.
 func TestRunChangeTrackedColumnsCoverTests(t *testing.T) {
 	s := openRunChangeLogSQLiteStore(t)
 	catalog, err := s.LoadSchemaCatalog(context.Background())
@@ -152,7 +159,17 @@ func TestRunChangeTrackedColumnsCoverTests(t *testing.T) {
 	sort.Strings(columns)
 	sort.Strings(classified)
 	if !slices.Equal(columns, classified) {
-		t.Fatalf("tests columns %v\nclassified %v", columns, classified)
+		t.Fatalf("tests columns %v\nclassified %v\na tests column a migration adds goes in runChangeIgnoredColumns until migration-declared triggers exist (see this test's comment)", columns, classified)
+	}
+	if !slices.Equal(runChangeTrackedColumns, baselineRunChangeTrackedColumns[:]) {
+		t.Fatalf("runChangeTrackedColumns %v differs from the sealed baseline's %v: the run change triggers track only the baseline's columns, "+
+			"so tracking a new column needs migration-declared trigger support (deferred, AGENTS.md \"Schema Changes\"); "+
+			"meanwhile list it in runChangeIgnoredColumns and have its writers also set a tracked column", runChangeTrackedColumns, baselineRunChangeTrackedColumns)
+	}
+	frozen := append(append([]string(nil), baselineRunChangeTrackedColumns[:]...), baselineRunChangeIgnoredColumns[:]...)
+	sort.Strings(frozen)
+	if built := baselineTableColumnNames(t, "tests"); !slices.Equal(built, frozen) {
+		t.Fatalf("the baseline's tests columns %v are not its frozen run-change classification %v", built, frozen)
 	}
 	if !slices.Contains(runChangeTrackedColumns, "terminal_summary_json") {
 		t.Fatal("terminal_summary_json (WP5.3) must be tracked")

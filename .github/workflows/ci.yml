@@ -1156,6 +1156,11 @@ jobs:
           test -n "${postgres_test_port}"
           APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${POSTGRES_TEST_PASSWORD}@127.0.0.1:${postgres_test_port}/apexload?sslmode=disable" \
             go test -tags postgres_integration -p 1 -timeout=35m -count=1 ./pkg/storage ./pkg/api
+          # The PostgreSQL query-plan guard skips below the M fixture (plans
+          # follow table size); the M fixture is set for that test alone.
+          APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${POSTGRES_TEST_PASSWORD}@127.0.0.1:${postgres_test_port}/apexload?sslmode=disable" \
+          APEXLOAD_SCALE_FIXTURE=M \
+            go test -tags postgres_integration -timeout=20m -count=1 -run '^TestSchemaQueryPlansPostgres$' ./pkg/storage
 
   containers:
     name: Container (${{ matrix.binary }}, ${{ matrix.profile }})

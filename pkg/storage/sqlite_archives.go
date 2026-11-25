@@ -29,6 +29,11 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 		return err
 	}
 	defer tx.Rollback()
+	// The run's project before the run row: the Confluence publication queued
+	// below is project-keyed (DeleteProject's order).
+	if err := keyShareRunProjectFirst(tx, record.TestID); err != nil {
+		return err
+	}
 	existenceQuery := `SELECT 1 FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		existenceQuery += ` FOR UPDATE`
@@ -352,6 +357,11 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 		return err
 	}
 	defer tx.Rollback()
+	// The waiver's project before the release row: DeleteProject locks the
+	// project, then deletes its releases.
+	if err := keyShareOwningProjectFirst(tx, waiver.ProjectID); err != nil {
+		return err
+	}
 
 	// Validate the complete ownership chain rather than relying on the nullable
 	// foreign keys alone. This also makes the check portable to legacy databases

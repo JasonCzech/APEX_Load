@@ -191,8 +191,12 @@ func lockCapacityReservationRowIn(executor testSaveExecutor, id string) error {
 	return err
 }
 
+// ErrCapacityReservationProjectChanged refuses a save that names an existing
+// reservation of another project: the upsert never moves a reservation.
+var ErrCapacityReservationProjectChanged = errors.New("capacity reservation belongs to another project")
+
 func saveCapacityReservationRow(executor testSaveExecutor, reservation *CapacityReservation, requestedCapacityJSON string) error {
-	_, err := executor.Exec(`INSERT INTO capacity_reservations (
+	result, err := executor.Exec(`INSERT INTO capacity_reservations (
 			id, project_id, scenario_id, start_at, end_at, timezone, requested_capacity_json,
 			approval_state, approval_id, bound_test_id, bound_test_status, conflict_summary,
 			created_at, updated_at)
@@ -209,12 +213,23 @@ func saveCapacityReservationRow(executor testSaveExecutor, reservation *Capacity
 			bound_test_id=excluded.bound_test_id,
 			bound_test_status=excluded.bound_test_status,
 			conflict_summary=excluded.conflict_summary,
-			updated_at=excluded.updated_at`,
+			updated_at=excluded.updated_at
+		WHERE capacity_reservations.project_id = excluded.project_id`,
 		reservation.ID, reservation.ProjectID, reservation.ScenarioID, reservation.StartAt, reservation.EndAt,
 		reservation.Timezone, requestedCapacityJSON,
 		reservation.ApprovalState, reservation.ApprovalID, nullableStringPointer(reservation.BoundTestID), reservation.BoundTestStatus,
 		reservation.ConflictSummary, reservation.CreatedAt, reservation.UpdatedAt)
-	return err
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("%w: %s", ErrCapacityReservationProjectChanged, reservation.ID)
+	}
+	return nil
 }
 
 func (s *SQLiteStore) GetCapacityReservation(id string) (*CapacityReservation, error) {
@@ -475,6 +490,13 @@ func (s *SQLiteStore) UpdateCapacityReservationApprovalState(id string, fromStat
 		return false, err
 	}
 	defer tx.Rollback()
+	// The reservation's project first (FOR KEY SHARE), as every reservation
+	// writer: DeleteProject locks it, then the runs, then the reservations;
+	// a decision holding the reservation while waiting for its bound run
+	// would cross it.
+	if err := keyShareCapacityBindingProjectsFirst(tx, id, "", ""); err != nil {
+		return false, err
+	}
 	// SQLite has no FOR UPDATE; take its database writer lock before the read so
 	// this decision serializes with launch transactions. PostgreSQL takes the
 	// reservation row lock explicitly below. Both paths then lock test rows only
@@ -781,36 +803,49 @@ func (s *SQLiteStore) ApproveCapacityReservationWithinLimit(
 }
 
 func (s *SQLiteStore) DeleteCapacityReservationsEndedBefore(cutoff time.Time) (int64, error) {
+	return s.deleteRetainedCapacityReservations(`reservation.end_at < ?`, cutoff.UTC())
+}
+
+func (s *SQLiteStore) DeleteRejectedCapacityReservationsBefore(cutoff time.Time) (int64, error) {
+	return s.deleteRetainedCapacityReservations(`reservation.approval_state = 'rejected' AND reservation.updated_at < ?`, cutoff.UTC())
+}
+
+// deleteRetainedCapacityReservations deletes the unreferenced reservations
+// that filter (one cutoff argument) selects, unbinding their released runs
+// first. One statement pair deletes the batch; a reservation that a schedule
+// or plan referenced after the statement's snapshot refuses it (23503), and
+// the batch is then retried one reservation at a time, each under its own
+// savepoint, skipping the referenced one instead of rolling back the rest.
+func (s *SQLiteStore) deleteRetainedCapacityReservations(filter string, cutoff time.Time) (int64, error) {
+	eligible := filter + ` AND ` + capacityReservationUnreferencedSQL + `
+		AND (TRIM(COALESCE(reservation.bound_test_id, '')) = '' OR NOT EXISTS (
+			SELECT 1 FROM tests bound_test
+			WHERE bound_test.id = reservation.bound_test_id
+			  AND COALESCE(bound_test.status, '') NOT IN ` + capacityReleasingRunStatusIn + `
+		))`
+	args := joinArgs([]any{cutoff}, capacityReleasingRunStatusArgs)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL
-		WHERE timeslot_id IN (
-			SELECT reservation.id FROM capacity_reservations reservation
-			WHERE reservation.end_at < ?
-			  AND `+capacityReservationUnreferencedSQL+`
-			  AND (TRIM(COALESCE(reservation.bound_test_id, '')) = '' OR NOT EXISTS (
-				SELECT 1 FROM tests bound_test
-				WHERE bound_test.id = reservation.bound_test_id
-				  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
-			  ))
-		)`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...); err != nil {
+	const batch = "apexload_reservation_retention"
+	if _, err := tx.Exec(`SAVEPOINT ` + batch); err != nil {
 		return 0, err
 	}
-	result, err := tx.Exec(`DELETE FROM capacity_reservations
-		WHERE id IN (SELECT reservation.id FROM capacity_reservations reservation WHERE reservation.end_at < ? AND `+capacityReservationUnreferencedSQL+`)
-		  AND (TRIM(COALESCE(bound_test_id, '')) = '' OR NOT EXISTS (
-			SELECT 1 FROM tests bound_test
-			WHERE bound_test.id = capacity_reservations.bound_test_id
-			  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
-		  ))`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...)
-	if err != nil {
+	affected, err := deleteCapacityReservationsTx(tx, eligible, args)
+	if err != nil && !isForeignKeyConstraintErr(err) {
 		return 0, err
 	}
-	affected, err := result.RowsAffected()
 	if err != nil {
+		if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT ` + batch); err != nil {
+			return 0, err
+		}
+		if affected, err = deleteCapacityReservationsOneByOneTx(tx, eligible, args); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := tx.Exec(`RELEASE SAVEPOINT ` + batch); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -819,41 +854,58 @@ func (s *SQLiteStore) DeleteCapacityReservationsEndedBefore(cutoff time.Time) (i
 	return affected, nil
 }
 
-func (s *SQLiteStore) DeleteRejectedCapacityReservationsBefore(cutoff time.Time) (int64, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
+// deleteCapacityReservationsTx unbinds the runs of, then deletes, the
+// reservations eligible selects (over the alias reservation).
+func deleteCapacityReservationsTx(tx *storeTx, eligible string, args []any) (int64, error) {
 	if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL
-		WHERE timeslot_id IN (
-			SELECT reservation.id FROM capacity_reservations reservation
-			WHERE reservation.approval_state = 'rejected' AND reservation.updated_at < ?
-			  AND `+capacityReservationUnreferencedSQL+`
-			  AND (TRIM(COALESCE(reservation.bound_test_id, '')) = '' OR NOT EXISTS (
-				SELECT 1 FROM tests bound_test
-				WHERE bound_test.id = reservation.bound_test_id
-				  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
-			  ))
-		)`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...); err != nil {
+		WHERE timeslot_id IN (SELECT reservation.id FROM capacity_reservations reservation WHERE `+eligible+`)`, args...); err != nil {
 		return 0, err
 	}
 	result, err := tx.Exec(`DELETE FROM capacity_reservations
-		WHERE id IN (SELECT reservation.id FROM capacity_reservations reservation WHERE reservation.approval_state = 'rejected' AND reservation.updated_at < ? AND `+capacityReservationUnreferencedSQL+`)
-		  AND (TRIM(COALESCE(bound_test_id, '')) = '' OR NOT EXISTS (
-			SELECT 1 FROM tests bound_test
-			WHERE bound_test.id = capacity_reservations.bound_test_id
-			  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
-		  ))`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...)
+		WHERE id IN (SELECT reservation.id FROM capacity_reservations reservation WHERE `+eligible+`)`, args...)
 	if err != nil {
 		return 0, err
 	}
-	affected, err := result.RowsAffected()
+	return result.RowsAffected()
+}
+
+func deleteCapacityReservationsOneByOneTx(tx *storeTx, eligible string, args []any) (int64, error) {
+	var ids []string
+	rows, err := tx.Query(`SELECT reservation.id FROM capacity_reservations reservation WHERE `+eligible+` ORDER BY reservation.id`, args...)
 	if err != nil {
 		return 0, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := collectRows(rows, func(rows *sql.Rows) error {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+		return nil
+	}); err != nil {
 		return 0, err
+	}
+	const one = "apexload_reservation_retention_one"
+	var affected int64
+	for _, id := range ids {
+		if _, err := tx.Exec(`SAVEPOINT ` + one); err != nil {
+			return 0, err
+		}
+		deleted, err := deleteCapacityReservationsTx(tx, eligible+` AND reservation.id = ?`, joinArgs(args, []any{id}))
+		if err != nil && !isForeignKeyConstraintErr(err) {
+			return 0, err
+		}
+		if err != nil {
+			// Referenced since the batch was planned: kept for a later pass.
+			if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT ` + one); err != nil {
+				return 0, err
+			}
+		} else {
+			affected += deleted
+		}
+		if _, err := tx.Exec(`RELEASE SAVEPOINT ` + one); err != nil {
+			return 0, err
+		}
 	}
 	return affected, nil
 }

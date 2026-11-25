@@ -66,7 +66,8 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	// execution_plans.project_id has no foreign key to projects.
+	// execution_plans.project_id is a foreign key (WP4.5); checked here so a
+	// missing project is a 400 naming it, not a reference conflict.
 	if !s.requireStorableProjectID(w, plan.ProjectID) {
 		return
 	}
@@ -86,7 +87,7 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
 			return
 		}
-		if writeScenarioDeletedConflict(w, err) {
+		if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -219,7 +220,7 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusConflict, "execution plan was modified by another request; reload and retry")
 			return
 		}
-		if writeScenarioDeletedConflict(w, err) {
+		if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())

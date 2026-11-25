@@ -1186,11 +1186,11 @@ func (s *Server) loadDurableBrowserRecordingConversion(recordingID string) (*dur
 	if s == nil || s.store == nil || strings.TrimSpace(recordingID) == "" {
 		return nil, nil
 	}
-	locatorKey, err := s.browserRecordingSaveLocatorKey(recordingID)
+	locatorKey, err := s.browserRecordingSaveLocatorID(recordingID)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := s.store.GetSetting(locatorKey)
+	raw, err := s.loadBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		return nil, fmt.Errorf("load saved browser recording locator: %w", err)
 	}
@@ -1214,7 +1214,7 @@ func (s *Server) loadDurableBrowserRecordingConversion(recordingID string) (*dur
 			}
 			return nil, fmt.Errorf("recover staged browser recording: %w", err)
 		}
-		current, err := s.store.GetSetting(locatorKey)
+		current, err := s.loadBrowserRecordingSaveLocator(locatorKey)
 		if err != nil {
 			return nil, fmt.Errorf("reload saved browser recording locator: %w", err)
 		}
@@ -1288,18 +1288,14 @@ func (s *Server) removeCompensatedBrowserRecordingSaveLocator(
 			return false, fmt.Errorf("inspect compensated script %q: %w", scriptID, err)
 		}
 	}
-	cas, ok := s.store.(settingsCompareAndSwapper)
-	if !ok {
-		return false, errors.New("durable browser recording locator requires atomic settings storage")
-	}
-	won, err := cas.CompareAndSwapSetting(locatorKey, raw, "")
+	won, err := s.swapBrowserRecordingSaveLocator(locatorKey, raw, "")
 	if err != nil {
 		return false, err
 	}
 	if won {
 		return true, nil
 	}
-	current, err := s.store.GetSetting(locatorKey)
+	current, err := s.loadBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		return false, err
 	}

@@ -261,13 +261,11 @@ func lockActiveReleaseForNewTest(executor testSaveExecutor, test *TestRecord) er
 	return nil
 }
 
-// scenarioAutoAssignedValue is tests.scenario_auto_assigned, an INTEGER
-// (BIGINT on PostgreSQL): 1 for a run with an auto-assigned scenario.
-func scenarioAutoAssignedValue(test *TestRecord) int {
-	if test.ScenarioAutoAssigned && strings.TrimSpace(test.ScenarioID) != "" {
-		return 1
-	}
-	return 0
+// scenarioAutoAssignedValue is tests.scenario_auto_assigned (INTEGER 0/1 on
+// SQLite, BOOLEAN on PostgreSQL): true for a run with an auto-assigned
+// scenario.
+func scenarioAutoAssignedValue(test *TestRecord) bool {
+	return test.ScenarioAutoAssigned && strings.TrimSpace(test.ScenarioID) != ""
 }
 
 func prepareTestSaveArgs(test *TestRecord) ([]any, error) {
@@ -1145,6 +1143,9 @@ func (s *SQLiteStore) UpdateTestStatusWithSummary(id string, status string, endT
 		return err
 	}
 	defer tx.Rollback()
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return err
+	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	if _, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+` WHERE id = ?`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id})...); err != nil {
 		return err
@@ -1181,6 +1182,9 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveWithSummary(id string, status stri
 		return "", err
 	}
 	defer tx.Rollback()
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return "", err
+	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
 		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, status}, activeRunStatusArgs)...)
@@ -1261,6 +1265,9 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(i
 		return "", err
 	}
 	defer tx.Rollback()
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return "", err
+	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
 		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
@@ -1319,6 +1326,9 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	}
 	if !held {
 		return TestStatusTransitionFenced, nil
+	}
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return "", err
 	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
@@ -1406,6 +1416,9 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 	}
 	if !held {
 		return TestStatusTransitionFenced, nil
+	}
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return "", err
 	}
 
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
@@ -1766,7 +1779,17 @@ func (s *SQLiteStore) DeleteTest(id string) error {
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 	}
-	if err := tx.QueryRow(testQuery, id).Scan(&projectID); err != nil && err != sql.ErrNoRows {
+	if err := tx.QueryRow(testQuery, id).Scan(&projectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// Nothing to delete. The graph walk is not run for an absent
+			// run: it took no project or run lock (there was no row to
+			// lock), so its cleanup inserts and its final DELETE would wait
+			// on a concurrent create of the same id and deadlock with it
+			// (TestPostgresDeleteOfMissingRunDoesNotWaitOnItsRecreation).
+			// The run's own delete already removed its graph; foreign keys
+			// cascade what a run row owns.
+			return tx.Commit()
+		}
 		return err
 	}
 	if err := deleteTestGraphTx(tx, id, projectID); err != nil {

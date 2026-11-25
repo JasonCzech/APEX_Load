@@ -35,6 +35,16 @@ type CatalogTable struct {
 	ForeignKeys []CatalogForeignKey
 	Indexes     []CatalogIndex
 	Triggers    []string
+	// TriggerDefinitions maps each trigger to its definition as the database
+	// stores it, whitespace collapsed: sqlite_master.sql on SQLite,
+	// pg_get_triggerdef(oid, true) on PostgreSQL, which names the table without
+	// its schema when it is on the search_path (events, UPDATE OF columns, deferral,
+	// WHEN clause and function; a SQLite trigger's body too).
+	TriggerDefinitions map[string]string
+	// Checks are the table's CHECK constraints, sorted: each "CHECK (...)"
+	// clause of the stored CREATE TABLE on SQLite (whitespace collapsed),
+	// "<name> <pg_get_constraintdef>" on PostgreSQL.
+	Checks []string
 	// Unlogged marks a PostgreSQL UNLOGGED table (relpersistence 'u'):
 	// emptied by a crash and not replicated. Always false on SQLite.
 	Unlogged bool
@@ -239,7 +249,80 @@ func (c *SchemaCatalog) sort() {
 		})
 		sort.SliceStable(table.Indexes, func(i, j int) bool { return table.Indexes[i].Name < table.Indexes[j].Name })
 		sort.Strings(table.Triggers)
+		sort.Strings(table.Checks)
 	}
+}
+
+// collapseSQLWhitespace collapses each run of whitespace to one space.
+func collapseSQLWhitespace(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// sqliteCheckClauses returns each CHECK (...) clause of a CREATE TABLE
+// statement, outside quoted text, whitespace collapsed.
+func sqliteCheckClauses(definition string) []string {
+	var clauses []string
+	lower := strings.ToLower(definition)
+	quote := byte(0)
+	for i := 0; i < len(definition); i++ {
+		c := definition[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"', '`':
+			quote = c
+			continue
+		case '[':
+			quote = ']'
+			continue
+		}
+		if !strings.HasPrefix(lower[i:], "check") || (i > 0 && isSQLIdentifierByte(definition[i-1])) ||
+			(i+5 < len(definition) && isSQLIdentifierByte(definition[i+5])) {
+			continue
+		}
+		j := i + 5
+		for j < len(definition) && (definition[j] == ' ' || definition[j] == '\t' || definition[j] == '\n' || definition[j] == '\r') {
+			j++
+		}
+		if j >= len(definition) || definition[j] != '(' {
+			continue
+		}
+		end, depth, inner := j, 0, byte(0)
+		for ; end < len(definition); end++ {
+			ch := definition[end]
+			if inner != 0 {
+				if ch == inner {
+					inner = 0
+				}
+				continue
+			}
+			switch ch {
+			case '\'', '"', '`':
+				inner = ch
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+		}
+		if end >= len(definition) {
+			break
+		}
+		clauses = append(clauses, "CHECK "+collapseSQLWhitespace(definition[j:end+1]))
+		i = end
+	}
+	return clauses
+}
+
+func isSQLIdentifierByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // normaliseForeignKeyAction maps both dialects' delete-action spellings onto
@@ -285,17 +368,21 @@ func loadSQLiteSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaCat
 	if err := loadSQLiteIndexes(ctx, db, catalog); err != nil {
 		return nil, fmt.Errorf("indexes: %w", err)
 	}
-	rows, err := db.QueryContext(ctx, `SELECT tbl_name, name FROM sqlite_master WHERE type = 'trigger' ORDER BY tbl_name, name`)
+	rows, err := db.QueryContext(ctx, `SELECT tbl_name, name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'trigger' ORDER BY tbl_name, name`)
 	if err != nil {
 		return nil, err
 	}
 	if err := collectRows(rows, func(rows *sql.Rows) error {
-		var tableName, trigger string
-		if err := rows.Scan(&tableName, &trigger); err != nil {
+		var tableName, trigger, definition string
+		if err := rows.Scan(&tableName, &trigger, &definition); err != nil {
 			return err
 		}
 		if table := catalog.Tables[tableName]; table != nil {
 			table.Triggers = append(table.Triggers, trigger)
+			if table.TriggerDefinitions == nil {
+				table.TriggerDefinitions = map[string]string{}
+			}
+			table.TriggerDefinitions[trigger] = collapseSQLWhitespace(definition)
 		}
 		return nil
 	}); err != nil {
@@ -357,6 +444,7 @@ func loadSQLiteColumns(ctx context.Context, db catalogQuerier, catalog *SchemaCa
 		for i := range table.Columns {
 			table.Columns[i].Collation = collations[strings.ToLower(table.Columns[i].Name)]
 		}
+		table.Checks = sqliteCheckClauses(definition)
 	}
 	for tableName, tableKeys := range keys {
 		sort.Slice(tableKeys, func(i, j int) bool { return tableKeys[i].position < tableKeys[j].position })
@@ -677,7 +765,7 @@ func loadPostgresSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaC
 	if err := loadPostgresIndexes(ctx, db, catalog); err != nil {
 		return nil, fmt.Errorf("indexes: %w", err)
 	}
-	rows, err = db.QueryContext(ctx, `SELECT c.relname, t.tgname FROM pg_catalog.pg_trigger t
+	rows, err = db.QueryContext(ctx, `SELECT c.relname, t.tgname, pg_catalog.pg_get_triggerdef(t.oid, true) FROM pg_catalog.pg_trigger t
 		JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = current_schema() AND NOT t.tgisinternal
@@ -686,12 +774,16 @@ func loadPostgresSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaC
 		return nil, err
 	}
 	if err := collectRows(rows, func(rows *sql.Rows) error {
-		var tableName, trigger string
-		if err := rows.Scan(&tableName, &trigger); err != nil {
+		var tableName, trigger, definition string
+		if err := rows.Scan(&tableName, &trigger, &definition); err != nil {
 			return err
 		}
 		if table := catalog.Tables[tableName]; table != nil {
 			table.Triggers = append(table.Triggers, trigger)
+			if table.TriggerDefinitions == nil {
+				table.TriggerDefinitions = map[string]string{}
+			}
+			table.TriggerDefinitions[trigger] = collapseSQLWhitespace(definition)
 		}
 		return nil
 	}); err != nil {
@@ -741,30 +833,38 @@ func loadPostgresColumns(ctx context.Context, db catalogQuerier, catalog *Schema
 // Key columns are unnested with their ordinality so composite keys keep
 // their declared order.
 func loadPostgresConstraints(ctx context.Context, db catalogQuerier, catalog *SchemaCatalog) error {
-	rows, err := db.QueryContext(ctx, `SELECT c.relname, k.conname, k.contype, a.attname,
+	// A CHECK constraint is one row with its definition (it may name no
+	// column, so its columns are not unnested).
+	rows, err := db.QueryContext(ctx, `SELECT c.relname, k.conname, k.contype, COALESCE(a.attname, ''),
 			COALESCE(p.relname, ''), COALESCE(pa.attname, ''), k.confdeltype::text, k.confupdtype::text,
-			k.condeferrable, k.condeferred, NOT k.convalidated
+			k.condeferrable, k.condeferred, NOT k.convalidated,
+			CASE WHEN k.contype = 'c' THEN pg_catalog.pg_get_constraintdef(k.oid) ELSE '' END
 		FROM pg_catalog.pg_constraint k
 		JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		CROSS JOIN LATERAL unnest(k.conkey) WITH ORDINALITY AS key_column(attnum, position)
-		JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = key_column.attnum
+		LEFT JOIN LATERAL unnest(CASE WHEN k.contype = 'c' THEN NULL ELSE k.conkey END) WITH ORDINALITY AS key_column(attnum, position) ON TRUE
+		LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = key_column.attnum
 		LEFT JOIN pg_catalog.pg_class p ON p.oid = k.confrelid
 		LEFT JOIN pg_catalog.pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = k.confkey[key_column.position::int]
-		WHERE n.nspname = current_schema() AND k.contype IN ('p', 'f')
+		WHERE n.nspname = current_schema() AND k.contype IN ('p', 'f', 'c')
 		ORDER BY c.relname, k.contype, k.conname, key_column.position`)
 	if err != nil {
 		return err
 	}
 	foreignKeys := map[string]int{}
 	return collectRows(rows, func(rows *sql.Rows) error {
-		var tableName, name, kind, column, parent, parentColumn, action, update string
+		var tableName, name, kind, column, parent, parentColumn, action, update, check string
 		var deferrable, deferred, notValid bool
-		if err := rows.Scan(&tableName, &name, &kind, &column, &parent, &parentColumn, &action, &update, &deferrable, &deferred, &notValid); err != nil {
+		if err := rows.Scan(&tableName, &name, &kind, &column, &parent, &parentColumn, &action, &update, &deferrable, &deferred, &notValid, &check); err != nil {
 			return err
 		}
 		table := catalog.Tables[tableName]
 		if table == nil {
+			return nil
+		}
+		if kind == "c" {
+			// pg_get_constraintdef ends a NOT VALID check with NOT VALID.
+			table.Checks = append(table.Checks, name+" "+collapseSQLWhitespace(check))
 			return nil
 		}
 		if kind == "p" {

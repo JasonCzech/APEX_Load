@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 101,
-  "fingerprint": "f8a9d20b248379159349b4a8ef019d69f5ecfb405badeff61099b95bd282e411",
+  "fingerprint": "b3669e3f778daa2d0e824184ecdfffecc809abb8b6ca6a35bc4bdc9bac134c6e",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -48,6 +48,14 @@
         {"name":"idx_admin_support_requests_status_created_at_id","columns":["status","created_at","id"],"descending":[false,true,true],"origin":"index"},
         {"name":"idx_admin_support_requests_test_id","columns":["test_id"],"origin":"index"},
         {"name":"sqlite_autoindex_admin_support_requests_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (category IN ('assistance', 'bug'))",
+        "CHECK (delivery_status IN ('pending', 'accepted', 'failed'))",
+        "CHECK (reporter_type IN ('user', 'service_account', 'dev_mode'))",
+        "CHECK (severity IN ('normal', 'high', 'blocking'))",
+        "CHECK (source IN ('operator_ui', 'ai_companion', 'agent_api', 'mcp'))",
+        "CHECK (status IN ('open', 'acknowledged', 'resolved'))"
       ]
     },
     {
@@ -143,9 +151,9 @@
         {"name":"sqlite_autoindex_app_settings_1","columns":["key"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
-        "apexload_start_admission_app_settings_DELETE",
-        "apexload_start_admission_app_settings_INSERT",
-        "apexload_start_admission_app_settings_UPDATE"
+        {"name":"apexload_start_admission_app_settings_DELETE","definition":"CREATE TRIGGER apexload_start_admission_app_settings_DELETE AFTER DELETE ON app_settings WHEN OLD.key = 'system_settings' BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_app_settings_INSERT","definition":"CREATE TRIGGER apexload_start_admission_app_settings_INSERT AFTER INSERT ON app_settings WHEN NEW.key = 'system_settings' BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_app_settings_UPDATE","definition":"CREATE TRIGGER apexload_start_admission_app_settings_UPDATE AFTER UPDATE ON app_settings WHEN (OLD.key = 'system_settings' OR NEW.key = 'system_settings') AND (OLD.key IS NOT NEW.key OR OLD.value IS NOT NEW.value OR OLD.updated_at IS NOT NEW.updated_at) BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"}
       ]
     },
     {
@@ -300,6 +308,9 @@
       "indexes": [
         {"name":"idx_applications_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_applications_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -445,6 +456,9 @@
         {"name":"idx_authoring_mutation_receipts_unscrubbed_expiry","columns":["expires_at"],"predicate":"request_digest <> ''","origin":"index"},
         {"name":"sqlite_autoindex_authoring_mutation_receipts_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_authoring_mutation_receipts_2","columns":["project_id","actor","purpose","key_hash"],"unique":true,"origin":"unique_constraint"}
+      ],
+      "checks": [
+        "CHECK (state IN ('pending', 'complete'))"
       ]
     },
     {
@@ -468,6 +482,9 @@
       "indexes": [
         {"name":"idx_authoring_sessions_project_id_updated_at","columns":["project_id","updated_at"],"descending":[false,true],"origin":"index"},
         {"name":"sqlite_autoindex_authoring_sessions_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -488,6 +505,28 @@
         {"name":"idx_baseline_comparison_snapshots_project_id","columns":["project_id"],"origin":"index"},
         {"name":"idx_baseline_comparison_snapshots_test_id_created_at","columns":["test_id","created_at"],"descending":[false,true],"origin":"index"},
         {"name":"sqlite_autoindex_baseline_comparison_snapshots_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "browser_recording_save_locators",
+      "primary_key": ["recording_id"],
+      "columns": [
+        {"name":"locator_json","type":"TEXT","not_null":true},
+        {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"recording_id","type":"TEXT"},
+        {"name":"state","type":"TEXT","not_null":true},
+        {"name":"updated_at","type":"DATETIME","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_browser_recording_save_locators_project_id","columns":["project_id"],"origin":"index"},
+        {"name":"sqlite_autoindex_browser_recording_save_locators_1","columns":["recording_id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')",
+        "CHECK (state IN ('staged', 'published'))"
       ]
     },
     {
@@ -667,9 +706,9 @@
         {"name":"sqlite_autoindex_capacity_reservations_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
-        "apexload_start_admission_capacity_reservations_DELETE",
-        "apexload_start_admission_capacity_reservations_INSERT",
-        "apexload_start_admission_capacity_reservations_UPDATE"
+        {"name":"apexload_start_admission_capacity_reservations_DELETE","definition":"CREATE TRIGGER apexload_start_admission_capacity_reservations_DELETE AFTER DELETE ON capacity_reservations BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_capacity_reservations_INSERT","definition":"CREATE TRIGGER apexload_start_admission_capacity_reservations_INSERT AFTER INSERT ON capacity_reservations BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_capacity_reservations_UPDATE","definition":"CREATE TRIGGER apexload_start_admission_capacity_reservations_UPDATE AFTER UPDATE ON capacity_reservations WHEN (OLD.id IS NOT NEW.id OR OLD.project_id IS NOT NEW.project_id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.start_at IS NOT NEW.start_at OR OLD.end_at IS NOT NEW.end_at OR OLD.timezone IS NOT NEW.timezone OR OLD.requested_capacity_json IS NOT NEW.requested_capacity_json OR OLD.approval_state IS NOT NEW.approval_state OR OLD.approval_id IS NOT NEW.approval_id OR OLD.bound_test_id IS NOT NEW.bound_test_id OR OLD.bound_test_status IS NOT NEW.bound_test_status OR OLD.conflict_summary IS NOT NEW.conflict_summary OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at) BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"}
       ]
     },
     {
@@ -835,6 +874,9 @@
       "indexes": [
         {"name":"idx_correlation_rulesets_project","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_correlation_rulesets_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -935,6 +977,9 @@
         {"name":"idx_direct_import_receipts_pending_lease","columns":["state","lease_expires_at"],"origin":"index"},
         {"name":"sqlite_autoindex_direct_import_receipts_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_direct_import_receipts_2","columns":["project_id","source_profile","operation_key_hash"],"unique":true,"origin":"unique_constraint"}
+      ],
+      "checks": [
+        "CHECK (state IN ('pending', 'complete'))"
       ]
     },
     {
@@ -951,9 +996,14 @@
         {"columns":["mapping_id"],"parent_table":"directory_role_mappings","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
-        {"name":"idx_directory_grants_scope","columns":["scope_type","scope_id"],"origin":"index"},
+        {"name":"idx_directory_role_mapping_grants_scope_type_scope_id","columns":["scope_type","scope_id"],"origin":"index"},
         {"name":"sqlite_autoindex_directory_role_mapping_grants_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_directory_role_mapping_grants_2","columns":["mapping_id","scope_type","scope_id","role"],"unique":true,"origin":"unique_constraint"}
+      ],
+      "checks": [
+        "CHECK ((scope_type = 'global' AND scope_id = '') OR (scope_type <> 'global' AND scope_id <> '' AND role <> 'system_admin'))",
+        "CHECK (role IN ('viewer', 'editor', 'project_admin', 'system_admin'))",
+        "CHECK (scope_type IN ('global', 'domain', 'application_repository', 'project'))"
       ]
     },
     {
@@ -973,6 +1023,10 @@
       "indexes": [
         {"name":"sqlite_autoindex_directory_role_mappings_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_directory_role_mappings_2","columns":["cloud","tenant_id","source_type","client_id","external_id"],"unique":true,"origin":"unique_constraint"}
+      ],
+      "checks": [
+        "CHECK ((source_type = 'group' AND client_id = '') OR (source_type = 'app_role' AND client_id <> ''))",
+        "CHECK (source_type IN ('group', 'app_role'))"
       ]
     },
     {
@@ -1221,6 +1275,9 @@
       ],
       "indexes": [
         {"name":"sqlite_autoindex_entra_auth_runtime_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (id = 'current')"
       ]
     },
     {
@@ -1269,7 +1326,7 @@
         {"name":"verifier","type":"TEXT","not_null":true}
       ],
       "indexes": [
-        {"name":"idx_entra_login_attempts_expiry","columns":["expires_at"],"origin":"index"},
+        {"name":"idx_entra_login_attempts_expires_at","columns":["expires_at"],"origin":"index"},
         {"name":"sqlite_autoindex_entra_login_attempts_1","columns":["state_hash"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -1301,8 +1358,8 @@
         {"columns":["user_id"],"parent_table":"users","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
-        {"name":"idx_entra_sessions_expiry","columns":["expires_at"],"origin":"index"},
-        {"name":"idx_entra_sessions_user","columns":["user_id","expires_at"],"origin":"index"},
+        {"name":"idx_entra_sessions_expires_at","columns":["expires_at"],"origin":"index"},
+        {"name":"idx_entra_sessions_user_id_expires_at","columns":["user_id","expires_at"],"origin":"index"},
         {"name":"sqlite_autoindex_entra_sessions_1","columns":["token_hash"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -1334,6 +1391,9 @@
         {"name":"idx_execution_plan_approvals_plan_id","columns":["plan_id"],"origin":"index"},
         {"name":"idx_execution_plan_approvals_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_execution_plan_approvals_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -1359,6 +1419,9 @@
         {"name":"idx_execution_plan_runs_plan","columns":["plan_id"],"origin":"index"},
         {"name":"idx_execution_plan_runs_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_execution_plan_runs_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -1398,6 +1461,9 @@
         {"name":"idx_execution_plan_schedule_occurrences_retention","columns":["planned_at","status"],"origin":"index"},
         {"name":"sqlite_autoindex_execution_plan_schedule_occurrences_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_execution_plan_schedule_occurrences_2","columns":["schedule_id","planned_at"],"unique":true,"origin":"unique_constraint"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -1439,6 +1505,9 @@
         {"name":"idx_execution_plan_schedules_project_id","columns":["project_id"],"origin":"index"},
         {"name":"idx_execution_plan_schedules_release_id","columns":["release_id"],"origin":"index"},
         {"name":"sqlite_autoindex_execution_plan_schedules_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -1472,6 +1541,9 @@
         {"name":"idx_execution_plans_release_id","columns":["release_id"],"origin":"index"},
         {"name":"idx_execution_plans_timeslot_id","columns":["timeslot_id"],"origin":"index"},
         {"name":"sqlite_autoindex_execution_plans_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -1543,6 +1615,9 @@
         {"name":"idx_external_result_imports_release_id","columns":["release_id"],"origin":"index"},
         {"name":"idx_external_result_imports_scenario_id","columns":["scenario_id"],"origin":"index"},
         {"name":"sqlite_autoindex_external_result_imports_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -1571,6 +1646,9 @@
         {"name":"idx_feature_acceptance_records_seq","columns":["seq"],"unique":true,"predicate":"seq > 0","origin":"index"},
         {"name":"idx_feature_acceptance_records_subject","columns":["requirement_id","feature","recorded_at"],"origin":"index"},
         {"name":"sqlite_autoindex_feature_acceptance_records_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (result IN ('passed', 'failed', 'pending', 'revoked'))"
       ]
     },
     {
@@ -1611,6 +1689,9 @@
         {"name":"idx_feature_evaluation_jobs_project","columns":["project_id","created_at"],"origin":"index"},
         {"name":"idx_feature_evaluation_jobs_subject","columns":["project_id","kind","subject_id","created_at"],"origin":"index"},
         {"name":"sqlite_autoindex_feature_evaluation_jobs_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (state IN ('queued', 'running', 'ready', 'failed', 'cancelled', 'expired'))"
       ]
     },
     {
@@ -1977,6 +2058,9 @@
       "indexes": [
         {"name":"idx_github_sync_jobs_project_id_created_at","columns":["project_id","created_at"],"descending":[false,true],"origin":"index"},
         {"name":"sqlite_autoindex_github_sync_jobs_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -2238,9 +2322,9 @@
         {"name":"sqlite_autoindex_monitor_bindings_1","columns":["scenario_id"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
-        "apexload_scenario_monitor_delete",
-        "apexload_scenario_monitor_insert",
-        "apexload_scenario_monitor_update"
+        {"name":"apexload_scenario_monitor_delete","definition":"CREATE TRIGGER apexload_scenario_monitor_delete AFTER DELETE ON monitor_bindings BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = OLD.scenario_id; END"},
+        {"name":"apexload_scenario_monitor_insert","definition":"CREATE TRIGGER apexload_scenario_monitor_insert AFTER INSERT ON monitor_bindings BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.scenario_id; END"},
+        {"name":"apexload_scenario_monitor_update","definition":"CREATE TRIGGER apexload_scenario_monitor_update AFTER UPDATE OF scenario_id, project_id, revision, payload ON monitor_bindings WHEN OLD.scenario_id IS NOT NEW.scenario_id OR OLD.project_id IS NOT NEW.project_id OR OLD.revision IS NOT NEW.revision OR OLD.payload IS NOT NEW.payload BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id IN (OLD.scenario_id, NEW.scenario_id); END"}
       ]
     },
     {
@@ -2396,6 +2480,9 @@
       "indexes": [
         {"name":"idx_object_repositories_project","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_object_repositories_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -2712,6 +2799,9 @@
         {"name":"idx_protected_source_secret_sessions_project","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_protected_source_secret_sessions_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_protected_source_secret_sessions_2","columns":["capacity_slot"],"unique":true,"origin":"unique_constraint"}
+      ],
+      "checks": [
+        "CHECK (capacity_slot >= 0 AND capacity_slot < 128)"
       ]
     },
     {
@@ -2766,6 +2856,9 @@
         {"name":"idx_provisioning_requests_pool","columns":["fleet_pool_id"],"origin":"index"},
         {"name":"idx_provisioning_requests_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_provisioning_requests_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -2801,10 +2894,10 @@
       "name": "rca_auto_admissions",
       "primary_key": ["test_id"],
       "columns": [
-        {"name":"end_time","type":"DATETIME"},
+        {"name":"end_at","type":"DATETIME"},
         {"name":"incarnation","type":"TEXT","not_null":true},
         {"name":"project_id","type":"TEXT","not_null":true},
-        {"name":"start_time","type":"DATETIME","not_null":true},
+        {"name":"start_at","type":"DATETIME","not_null":true},
         {"name":"test_id","type":"TEXT"},
         {"name":"token","type":"TEXT","not_null":true},
         {"name":"version","type":"INTEGER","not_null":true}
@@ -2886,6 +2979,9 @@
         {"name":"idx_release_sla_waivers_project_id","columns":["project_id"],"origin":"index"},
         {"name":"idx_release_sla_waivers_release_id","columns":["release_id"],"origin":"index"},
         {"name":"sqlite_autoindex_release_sla_waivers_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -2910,6 +3006,9 @@
         {"name":"idx_releases_application_id","columns":["application_id"],"origin":"index"},
         {"name":"idx_releases_project_group_updated","columns":["project_id","group_id","updated_at","id"],"descending":[false,false,true,false],"origin":"index"},
         {"name":"sqlite_autoindex_releases_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -2931,6 +3030,11 @@
         {"name":"idx_replay_artifact_receipts_project","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_replay_artifact_receipts_1","columns":["session_id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_replay_artifact_receipts_2","columns":["generation"],"unique":true,"origin":"unique_constraint"}
+      ],
+      "checks": [
+        "CHECK (reserved_bytes > 0)",
+        "CHECK (state IN ('staging','ready','cleanup'))",
+        "CHECK (writer_joined IN (0,1))"
       ]
     },
     {
@@ -2950,6 +3054,10 @@
         {"name":"idx_replay_session_leases_project_state_expiry","columns":["project_id","state","expires_at"],"origin":"index"},
         {"name":"idx_replay_session_leases_state_expiry","columns":["state","expires_at"],"origin":"index"},
         {"name":"sqlite_autoindex_replay_session_leases_1","columns":["session_id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (generation > 0)",
+        "CHECK (state IN ('active', 'retained'))"
       ]
     },
     {
@@ -3136,6 +3244,9 @@
       "indexes": [
         {"name":"idx_run_change_log_changed_at","columns":["changed_at"],"origin":"index"},
         {"name":"sqlite_autoindex_run_change_log_1","columns":["revision","test_id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (op IN ('upsert', 'delete'))"
       ]
     },
     {
@@ -3145,6 +3256,11 @@
         {"name":"id","type":"INTEGER"},
         {"name":"pruned_through","type":"BIGINT","not_null":true,"default":"0"},
         {"name":"revision","type":"BIGINT","not_null":true}
+      ],
+      "checks": [
+        "CHECK (id = 1)",
+        "CHECK (pruned_through >= 0)",
+        "CHECK (revision > 0)"
       ]
     },
     {
@@ -3167,6 +3283,9 @@
       ],
       "indexes": [
         {"name":"sqlite_autoindex_run_evidence_receipts_1","columns":["test_id","source_identity","source_generation"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (state IN ('accepted', 'published', 'tombstoned'))"
       ]
     },
     {
@@ -3337,9 +3456,7 @@
       "columns": [
         {"name":"payload_json","type":"TEXT","not_null":true},
         {"name":"profile","type":"TEXT","not_null":true},
-        {"name":"test_id","type":"TEXT","not_null":true},
-        {"name":"updated_at","type":"DATETIME","not_null":true},
-        {"name":"updated_by","type":"TEXT","not_null":true,"default":"''"}
+        {"name":"test_id","type":"TEXT","not_null":true}
       ],
       "foreign_keys": [
         {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
@@ -3353,9 +3470,7 @@
       "primary_key": ["test_id"],
       "columns": [
         {"name":"payload_json","type":"TEXT","not_null":true},
-        {"name":"test_id","type":"TEXT"},
-        {"name":"updated_at","type":"DATETIME","not_null":true},
-        {"name":"updated_by","type":"TEXT","not_null":true,"default":"''"}
+        {"name":"test_id","type":"TEXT"}
       ],
       "foreign_keys": [
         {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
@@ -3440,15 +3555,15 @@
         {"name":"sqlite_autoindex_scenario_data_pool_bindings_2","columns":["scenario_id","alias"],"unique":true,"origin":"unique_constraint"}
       ],
       "triggers": [
-        "apexload_scenario_pool_delete",
-        "apexload_scenario_pool_insert",
-        "apexload_scenario_pool_update",
-        "apexload_scheduler_content_scenario_data_pool_bindings_DELETE",
-        "apexload_scheduler_content_scenario_data_pool_bindings_INSERT",
-        "apexload_scheduler_content_scenario_data_pool_bindings_UPDATE",
-        "apexload_start_admission_scenario_data_pool_bindings_DELETE",
-        "apexload_start_admission_scenario_data_pool_bindings_INSERT",
-        "apexload_start_admission_scenario_data_pool_bindings_UPDATE"
+        {"name":"apexload_scenario_pool_delete","definition":"CREATE TRIGGER apexload_scenario_pool_delete AFTER DELETE ON scenario_data_pool_bindings BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = OLD.scenario_id; END"},
+        {"name":"apexload_scenario_pool_insert","definition":"CREATE TRIGGER apexload_scenario_pool_insert AFTER INSERT ON scenario_data_pool_bindings BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.scenario_id; END"},
+        {"name":"apexload_scenario_pool_update","definition":"CREATE TRIGGER apexload_scenario_pool_update AFTER UPDATE OF id, scenario_id, pool_id, alias, access_mode, selection_strategy, live_options_json, scope, project_table_id ON scenario_data_pool_bindings WHEN OLD.id IS NOT NEW.id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.pool_id IS NOT NEW.pool_id OR OLD.alias IS NOT NEW.alias OR OLD.access_mode IS NOT NEW.access_mode OR OLD.selection_strategy IS NOT NEW.selection_strategy OR OLD.live_options_json IS NOT NEW.live_options_json OR OLD.scope IS NOT NEW.scope OR OLD.project_table_id IS NOT NEW.project_table_id BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id IN (OLD.scenario_id, NEW.scenario_id); END"},
+        {"name":"apexload_scheduler_content_scenario_data_pool_bindings_DELETE","definition":"CREATE TRIGGER apexload_scheduler_content_scenario_data_pool_bindings_DELETE AFTER DELETE ON scenario_data_pool_bindings BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scenario_data_pool_bindings_INSERT","definition":"CREATE TRIGGER apexload_scheduler_content_scenario_data_pool_bindings_INSERT AFTER INSERT ON scenario_data_pool_bindings BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scenario_data_pool_bindings_UPDATE","definition":"CREATE TRIGGER apexload_scheduler_content_scenario_data_pool_bindings_UPDATE AFTER UPDATE ON scenario_data_pool_bindings WHEN OLD.id IS NOT NEW.id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.pool_id IS NOT NEW.pool_id OR OLD.alias IS NOT NEW.alias OR OLD.access_mode IS NOT NEW.access_mode OR OLD.selection_strategy IS NOT NEW.selection_strategy OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at OR OLD.scope IS NOT NEW.scope OR OLD.project_table_id IS NOT NEW.project_table_id OR OLD.live_options_json IS NOT NEW.live_options_json BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_data_pool_bindings_DELETE","definition":"CREATE TRIGGER apexload_start_admission_scenario_data_pool_bindings_DELETE AFTER DELETE ON scenario_data_pool_bindings BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_data_pool_bindings_INSERT","definition":"CREATE TRIGGER apexload_start_admission_scenario_data_pool_bindings_INSERT AFTER INSERT ON scenario_data_pool_bindings BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_data_pool_bindings_UPDATE","definition":"CREATE TRIGGER apexload_start_admission_scenario_data_pool_bindings_UPDATE AFTER UPDATE ON scenario_data_pool_bindings WHEN (OLD.id IS NOT NEW.id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.pool_id IS NOT NEW.pool_id OR OLD.alias IS NOT NEW.alias OR OLD.access_mode IS NOT NEW.access_mode OR OLD.selection_strategy IS NOT NEW.selection_strategy OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at OR OLD.scope IS NOT NEW.scope OR OLD.project_table_id IS NOT NEW.project_table_id OR OLD.live_options_json IS NOT NEW.live_options_json) BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"}
       ]
     },
     {
@@ -3493,9 +3608,9 @@
         {"name":"sqlite_autoindex_scenario_library_assignments_1","columns":["item_id"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
-        "apexload_scenario_placement_delete",
-        "apexload_scenario_placement_insert",
-        "apexload_scenario_placement_update"
+        {"name":"apexload_scenario_placement_delete","definition":"CREATE TRIGGER apexload_scenario_placement_delete AFTER DELETE ON scenario_library_assignments WHEN OLD.application_id IS NOT NULL BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = OLD.item_id; END"},
+        {"name":"apexload_scenario_placement_insert","definition":"CREATE TRIGGER apexload_scenario_placement_insert AFTER INSERT ON scenario_library_assignments WHEN NEW.application_id IS NOT NULL BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.item_id; END"},
+        {"name":"apexload_scenario_placement_update","definition":"CREATE TRIGGER apexload_scenario_placement_update AFTER UPDATE ON scenario_library_assignments WHEN OLD.application_id IS NOT NEW.application_id OR (OLD.item_id IS NOT NEW.item_id AND (OLD.application_id IS NOT NULL OR NEW.application_id IS NOT NULL OR EXISTS (SELECT 1 FROM scenario_library_assignments_releases WHERE item_id IN (OLD.item_id, NEW.item_id)))) BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id IN (OLD.item_id, NEW.item_id); END"}
       ]
     },
     {
@@ -3514,9 +3629,9 @@
         {"name":"sqlite_autoindex_scenario_library_assignments_releases_1","columns":["item_id","release_id"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
-        "apexload_scenario_release_delete",
-        "apexload_scenario_release_insert",
-        "apexload_scenario_release_update"
+        {"name":"apexload_scenario_release_delete","definition":"CREATE TRIGGER apexload_scenario_release_delete AFTER DELETE ON scenario_library_assignments_releases BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = OLD.item_id; END"},
+        {"name":"apexload_scenario_release_insert","definition":"CREATE TRIGGER apexload_scenario_release_insert AFTER INSERT ON scenario_library_assignments_releases BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.item_id; END"},
+        {"name":"apexload_scenario_release_update","definition":"CREATE TRIGGER apexload_scenario_release_update AFTER UPDATE ON scenario_library_assignments_releases WHEN OLD.item_id IS NOT NEW.item_id OR OLD.release_id IS NOT NEW.release_id BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id IN (OLD.item_id, NEW.item_id); END"}
       ]
     },
     {
@@ -3549,6 +3664,9 @@
         {"name":"idx_scenario_schedule_approvals_scenario_id","columns":["scenario_id"],"origin":"index"},
         {"name":"idx_scenario_schedule_approvals_schedule_id","columns":["schedule_id"],"origin":"index"},
         {"name":"sqlite_autoindex_scenario_schedule_approvals_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -3589,10 +3707,13 @@
         {"name":"sqlite_autoindex_scenario_schedule_occurrences_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_scenario_schedule_occurrences_2","columns":["schedule_id","planned_at"],"unique":true,"origin":"unique_constraint"}
       ],
+      "checks": [
+        "CHECK (project_id <> '')"
+      ],
       "triggers": [
-        "apexload_start_admission_scenario_schedule_occurrences_DELETE",
-        "apexload_start_admission_scenario_schedule_occurrences_INSERT",
-        "apexload_start_admission_scenario_schedule_occurrences_UPDATE"
+        {"name":"apexload_start_admission_scenario_schedule_occurrences_DELETE","definition":"CREATE TRIGGER apexload_start_admission_scenario_schedule_occurrences_DELETE AFTER DELETE ON scenario_schedule_occurrences BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_schedule_occurrences_INSERT","definition":"CREATE TRIGGER apexload_start_admission_scenario_schedule_occurrences_INSERT AFTER INSERT ON scenario_schedule_occurrences BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_schedule_occurrences_UPDATE","definition":"CREATE TRIGGER apexload_start_admission_scenario_schedule_occurrences_UPDATE AFTER UPDATE ON scenario_schedule_occurrences WHEN (OLD.id IS NOT NEW.id OR OLD.schedule_id IS NOT NEW.schedule_id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.project_id IS NOT NEW.project_id OR OLD.schedule_revision IS NOT NEW.schedule_revision OR OLD.revision IS NOT NEW.revision OR OLD.transition_token IS NOT NEW.transition_token OR OLD.planned_at IS NOT NEW.planned_at OR OLD.materialized_at IS NOT NEW.materialized_at OR OLD.status IS NOT NEW.status OR OLD.reason_code IS NOT NEW.reason_code OR OLD.test_id IS NOT NEW.test_id OR OLD.approval_id IS NOT NEW.approval_id OR OLD.conflict_summary IS NOT NEW.conflict_summary OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at) BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"}
       ]
     },
     {
@@ -3646,13 +3767,16 @@
         {"name":"idx_scenario_schedules_timeslot_id","columns":["timeslot_id"],"origin":"index"},
         {"name":"sqlite_autoindex_scenario_schedules_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
+      "checks": [
+        "CHECK (project_id <> '')"
+      ],
       "triggers": [
-        "apexload_scheduler_content_scenario_schedules_DELETE",
-        "apexload_scheduler_content_scenario_schedules_INSERT",
-        "apexload_scheduler_content_scenario_schedules_UPDATE",
-        "apexload_start_admission_scenario_schedules_DELETE",
-        "apexload_start_admission_scenario_schedules_INSERT",
-        "apexload_start_admission_scenario_schedules_UPDATE"
+        {"name":"apexload_scheduler_content_scenario_schedules_DELETE","definition":"CREATE TRIGGER apexload_scheduler_content_scenario_schedules_DELETE AFTER DELETE ON scenario_schedules BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scenario_schedules_INSERT","definition":"CREATE TRIGGER apexload_scheduler_content_scenario_schedules_INSERT AFTER INSERT ON scenario_schedules BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scenario_schedules_UPDATE","definition":"CREATE TRIGGER apexload_scheduler_content_scenario_schedules_UPDATE AFTER UPDATE ON scenario_schedules WHEN OLD.id IS NOT NEW.id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.project_id IS NOT NEW.project_id OR OLD.revision IS NOT NEW.revision OR OLD.name IS NOT NEW.name OR OLD.cron_expr IS NOT NEW.cron_expr OR OLD.timezone IS NOT NEW.timezone OR OLD.release_id IS NOT NEW.release_id OR OLD.timeslot_id IS NOT NEW.timeslot_id OR OLD.run_name_template IS NOT NEW.run_name_template OR OLD.enabled IS NOT NEW.enabled OR OLD.approval_policy IS NOT NEW.approval_policy OR OLD.missed_run_policy IS NOT NEW.missed_run_policy OR OLD.conflict_summary IS NOT NEW.conflict_summary OR OLD.next_required_action IS NOT NEW.next_required_action OR OLD.pending_approval_id IS NOT NEW.pending_approval_id OR OLD.owner_subject IS NOT NEW.owner_subject OR OLD.owner_display_name IS NOT NEW.owner_display_name OR OLD.governance_json IS NOT NEW.governance_json OR OLD.blackout_windows_json IS NOT NEW.blackout_windows_json OR OLD.maintenance_windows_json IS NOT NEW.maintenance_windows_json OR OLD.availability_windows_json IS NOT NEW.availability_windows_json OR OLD.analysis_policy_selections_json IS NOT NEW.analysis_policy_selections_json OR OLD.last_run_test_id IS NOT NEW.last_run_test_id OR OLD.last_run_at IS NOT NEW.last_run_at OR OLD.next_run_at IS NOT NEW.next_run_at OR OLD.disabled_from IS NOT NEW.disabled_from OR OLD.disabled_until IS NOT NEW.disabled_until OR OLD.last_error IS NOT NEW.last_error OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_schedules_DELETE","definition":"CREATE TRIGGER apexload_start_admission_scenario_schedules_DELETE AFTER DELETE ON scenario_schedules BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_schedules_INSERT","definition":"CREATE TRIGGER apexload_start_admission_scenario_schedules_INSERT AFTER INSERT ON scenario_schedules BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_schedules_UPDATE","definition":"CREATE TRIGGER apexload_start_admission_scenario_schedules_UPDATE AFTER UPDATE ON scenario_schedules WHEN (OLD.id IS NOT NEW.id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.project_id IS NOT NEW.project_id OR OLD.revision IS NOT NEW.revision OR OLD.name IS NOT NEW.name OR OLD.cron_expr IS NOT NEW.cron_expr OR OLD.timezone IS NOT NEW.timezone OR OLD.release_id IS NOT NEW.release_id OR OLD.timeslot_id IS NOT NEW.timeslot_id OR OLD.run_name_template IS NOT NEW.run_name_template OR OLD.enabled IS NOT NEW.enabled OR OLD.approval_policy IS NOT NEW.approval_policy OR OLD.missed_run_policy IS NOT NEW.missed_run_policy OR OLD.conflict_summary IS NOT NEW.conflict_summary OR OLD.next_required_action IS NOT NEW.next_required_action OR OLD.pending_approval_id IS NOT NEW.pending_approval_id OR OLD.owner_subject IS NOT NEW.owner_subject OR OLD.owner_display_name IS NOT NEW.owner_display_name OR OLD.governance_json IS NOT NEW.governance_json OR OLD.blackout_windows_json IS NOT NEW.blackout_windows_json OR OLD.maintenance_windows_json IS NOT NEW.maintenance_windows_json OR OLD.availability_windows_json IS NOT NEW.availability_windows_json OR OLD.analysis_policy_selections_json IS NOT NEW.analysis_policy_selections_json OR OLD.last_run_test_id IS NOT NEW.last_run_test_id OR OLD.last_run_at IS NOT NEW.last_run_at OR OLD.next_run_at IS NOT NEW.next_run_at OR OLD.disabled_from IS NOT NEW.disabled_from OR OLD.disabled_until IS NOT NEW.disabled_until OR OLD.last_error IS NOT NEW.last_error OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at) BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"}
       ]
     },
     {
@@ -3685,15 +3809,15 @@
         {"name":"sqlite_autoindex_scenario_scripts_1","columns":["scenario_id","sort_order"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
-        "apexload_scenario_group_delete",
-        "apexload_scenario_group_insert",
-        "apexload_scenario_group_update",
-        "apexload_scheduler_content_scenario_scripts_DELETE",
-        "apexload_scheduler_content_scenario_scripts_INSERT",
-        "apexload_scheduler_content_scenario_scripts_UPDATE",
-        "apexload_start_admission_scenario_scripts_DELETE",
-        "apexload_start_admission_scenario_scripts_INSERT",
-        "apexload_start_admission_scenario_scripts_UPDATE"
+        {"name":"apexload_scenario_group_delete","definition":"CREATE TRIGGER apexload_scenario_group_delete AFTER DELETE ON scenario_scripts BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = OLD.scenario_id; END"},
+        {"name":"apexload_scenario_group_insert","definition":"CREATE TRIGGER apexload_scenario_group_insert AFTER INSERT ON scenario_scripts BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.scenario_id; END"},
+        {"name":"apexload_scenario_group_update","definition":"CREATE TRIGGER apexload_scenario_group_update AFTER UPDATE OF scenario_id, sort_order, name, script_id, vusers, ramp_up, ramp_down, start_offset, stages_json, iterations, initialization, role, runtime_settings_json, assignment_json, transaction_response_time_sla_ms, parameter_overrides_json ON scenario_scripts WHEN OLD.scenario_id IS NOT NEW.scenario_id OR OLD.sort_order IS NOT NEW.sort_order OR OLD.name IS NOT NEW.name OR OLD.script_id IS NOT NEW.script_id OR OLD.vusers IS NOT NEW.vusers OR OLD.ramp_up IS NOT NEW.ramp_up OR OLD.ramp_down IS NOT NEW.ramp_down OR OLD.start_offset IS NOT NEW.start_offset OR OLD.stages_json IS NOT NEW.stages_json OR OLD.iterations IS NOT NEW.iterations OR OLD.initialization IS NOT NEW.initialization OR OLD.role IS NOT NEW.role OR OLD.runtime_settings_json IS NOT NEW.runtime_settings_json OR OLD.assignment_json IS NOT NEW.assignment_json OR OLD.transaction_response_time_sla_ms IS NOT NEW.transaction_response_time_sla_ms OR OLD.parameter_overrides_json IS NOT NEW.parameter_overrides_json BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id IN (OLD.scenario_id, NEW.scenario_id); END"},
+        {"name":"apexload_scheduler_content_scenario_scripts_DELETE","definition":"CREATE TRIGGER apexload_scheduler_content_scenario_scripts_DELETE AFTER DELETE ON scenario_scripts BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scenario_scripts_INSERT","definition":"CREATE TRIGGER apexload_scheduler_content_scenario_scripts_INSERT AFTER INSERT ON scenario_scripts BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scenario_scripts_UPDATE","definition":"CREATE TRIGGER apexload_scheduler_content_scenario_scripts_UPDATE AFTER UPDATE ON scenario_scripts WHEN OLD.scenario_id IS NOT NEW.scenario_id OR OLD.sort_order IS NOT NEW.sort_order OR OLD.name IS NOT NEW.name OR OLD.script_id IS NOT NEW.script_id OR OLD.vusers IS NOT NEW.vusers OR OLD.ramp_up IS NOT NEW.ramp_up OR OLD.ramp_down IS NOT NEW.ramp_down OR OLD.start_offset IS NOT NEW.start_offset OR OLD.stages_json IS NOT NEW.stages_json OR OLD.iterations IS NOT NEW.iterations OR OLD.initialization IS NOT NEW.initialization OR OLD.role IS NOT NEW.role OR OLD.runtime_settings_json IS NOT NEW.runtime_settings_json OR OLD.assignment_json IS NOT NEW.assignment_json OR OLD.transaction_response_time_sla_ms IS NOT NEW.transaction_response_time_sla_ms OR OLD.parameter_overrides_json IS NOT NEW.parameter_overrides_json BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_scripts_DELETE","definition":"CREATE TRIGGER apexload_start_admission_scenario_scripts_DELETE AFTER DELETE ON scenario_scripts BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_scripts_INSERT","definition":"CREATE TRIGGER apexload_start_admission_scenario_scripts_INSERT AFTER INSERT ON scenario_scripts BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenario_scripts_UPDATE","definition":"CREATE TRIGGER apexload_start_admission_scenario_scripts_UPDATE AFTER UPDATE ON scenario_scripts WHEN (OLD.scenario_id IS NOT NEW.scenario_id OR OLD.sort_order IS NOT NEW.sort_order OR OLD.name IS NOT NEW.name OR OLD.script_id IS NOT NEW.script_id OR OLD.vusers IS NOT NEW.vusers OR OLD.ramp_up IS NOT NEW.ramp_up OR OLD.ramp_down IS NOT NEW.ramp_down OR OLD.start_offset IS NOT NEW.start_offset OR OLD.stages_json IS NOT NEW.stages_json OR OLD.iterations IS NOT NEW.iterations OR OLD.initialization IS NOT NEW.initialization OR OLD.role IS NOT NEW.role OR OLD.runtime_settings_json IS NOT NEW.runtime_settings_json OR OLD.assignment_json IS NOT NEW.assignment_json OR OLD.transaction_response_time_sla_ms IS NOT NEW.transaction_response_time_sla_ms OR OLD.parameter_overrides_json IS NOT NEW.parameter_overrides_json) BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"}
       ]
     },
     {
@@ -3732,14 +3856,14 @@
         {"name":"sqlite_autoindex_scenarios_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
-        "apexload_scenario_content_insert",
-        "apexload_scenario_content_update",
-        "apexload_scheduler_content_scenarios_DELETE",
-        "apexload_scheduler_content_scenarios_INSERT",
-        "apexload_scheduler_content_scenarios_UPDATE",
-        "apexload_start_admission_scenarios_DELETE",
-        "apexload_start_admission_scenarios_INSERT",
-        "apexload_start_admission_scenarios_UPDATE"
+        {"name":"apexload_scenario_content_insert","definition":"CREATE TRIGGER apexload_scenario_content_insert AFTER INSERT ON scenarios BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.id; END"},
+        {"name":"apexload_scenario_content_update","definition":"CREATE TRIGGER apexload_scenario_content_update AFTER UPDATE OF id, ref_key, name, workload_shape_id, duration, start_delay, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, assignment_json, goal_config_json, runtime_settings_json, traffic_profile_json, joint_evidence_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, created_at, materialization_key ON scenarios WHEN OLD.id IS NOT NEW.id OR OLD.ref_key IS NOT NEW.ref_key OR OLD.name IS NOT NEW.name OR OLD.workload_shape_id IS NOT NEW.workload_shape_id OR OLD.duration IS NOT NEW.duration OR OLD.start_delay IS NOT NEW.start_delay OR OLD.scenario_mode IS NOT NEW.scenario_mode OR OLD.termination_mode IS NOT NEW.termination_mode OR OLD.shakeout_enabled IS NOT NEW.shakeout_enabled OR OLD.resource_baseline_enabled IS NOT NEW.resource_baseline_enabled OR OLD.assignment_json IS NOT NEW.assignment_json OR OLD.goal_config_json IS NOT NEW.goal_config_json OR OLD.runtime_settings_json IS NOT NEW.runtime_settings_json OR OLD.traffic_profile_json IS NOT NEW.traffic_profile_json OR OLD.joint_evidence_json IS NOT NEW.joint_evidence_json OR OLD.telemetry_acceptance_policy_id IS NOT NEW.telemetry_acceptance_policy_id OR OLD.telemetry_budget_policy_id IS NOT NEW.telemetry_budget_policy_id OR OLD.created_at IS NOT NEW.created_at OR OLD.materialization_key IS NOT NEW.materialization_key BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.id; END"},
+        {"name":"apexload_scheduler_content_scenarios_DELETE","definition":"CREATE TRIGGER apexload_scheduler_content_scenarios_DELETE AFTER DELETE ON scenarios BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scenarios_INSERT","definition":"CREATE TRIGGER apexload_scheduler_content_scenarios_INSERT AFTER INSERT ON scenarios BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scenarios_UPDATE","definition":"CREATE TRIGGER apexload_scheduler_content_scenarios_UPDATE AFTER UPDATE ON scenarios WHEN OLD.id IS NOT NEW.id OR OLD.project_id IS NOT NEW.project_id OR OLD.content_revision IS NOT NEW.content_revision OR OLD.ref_key IS NOT NEW.ref_key OR OLD.materialization_key IS NOT NEW.materialization_key OR OLD.name IS NOT NEW.name OR OLD.workload_shape_id IS NOT NEW.workload_shape_id OR OLD.duration IS NOT NEW.duration OR OLD.start_delay IS NOT NEW.start_delay OR OLD.scenario_mode IS NOT NEW.scenario_mode OR OLD.termination_mode IS NOT NEW.termination_mode OR OLD.shakeout_enabled IS NOT NEW.shakeout_enabled OR OLD.resource_baseline_enabled IS NOT NEW.resource_baseline_enabled OR OLD.assignment_json IS NOT NEW.assignment_json OR OLD.goal_config_json IS NOT NEW.goal_config_json OR OLD.runtime_settings_json IS NOT NEW.runtime_settings_json OR OLD.traffic_profile_json IS NOT NEW.traffic_profile_json OR OLD.joint_evidence_json IS NOT NEW.joint_evidence_json OR OLD.telemetry_acceptance_policy_id IS NOT NEW.telemetry_acceptance_policy_id OR OLD.telemetry_budget_policy_id IS NOT NEW.telemetry_budget_policy_id OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenarios_DELETE","definition":"CREATE TRIGGER apexload_start_admission_scenarios_DELETE AFTER DELETE ON scenarios BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenarios_INSERT","definition":"CREATE TRIGGER apexload_start_admission_scenarios_INSERT AFTER INSERT ON scenarios BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scenarios_UPDATE","definition":"CREATE TRIGGER apexload_start_admission_scenarios_UPDATE AFTER UPDATE ON scenarios WHEN (OLD.id IS NOT NEW.id OR OLD.project_id IS NOT NEW.project_id OR OLD.content_revision IS NOT NEW.content_revision OR OLD.ref_key IS NOT NEW.ref_key OR OLD.materialization_key IS NOT NEW.materialization_key OR OLD.name IS NOT NEW.name OR OLD.workload_shape_id IS NOT NEW.workload_shape_id OR OLD.duration IS NOT NEW.duration OR OLD.start_delay IS NOT NEW.start_delay OR OLD.scenario_mode IS NOT NEW.scenario_mode OR OLD.termination_mode IS NOT NEW.termination_mode OR OLD.shakeout_enabled IS NOT NEW.shakeout_enabled OR OLD.resource_baseline_enabled IS NOT NEW.resource_baseline_enabled OR OLD.assignment_json IS NOT NEW.assignment_json OR OLD.goal_config_json IS NOT NEW.goal_config_json OR OLD.runtime_settings_json IS NOT NEW.runtime_settings_json OR OLD.traffic_profile_json IS NOT NEW.traffic_profile_json OR OLD.joint_evidence_json IS NOT NEW.joint_evidence_json OR OLD.telemetry_acceptance_policy_id IS NOT NEW.telemetry_acceptance_policy_id OR OLD.telemetry_budget_policy_id IS NOT NEW.telemetry_budget_policy_id OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at) BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"}
       ]
     },
     {
@@ -3748,6 +3872,10 @@
       "columns": [
         {"name":"id","type":"INTEGER"},
         {"name":"revision","type":"BIGINT","not_null":true}
+      ],
+      "checks": [
+        "CHECK (id = 1)",
+        "CHECK (revision > 0)"
       ]
     },
     {
@@ -3763,6 +3891,9 @@
       ],
       "indexes": [
         {"name":"sqlite_autoindex_scheduler_leases_1","columns":["name"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (generation > 0)"
       ]
     },
     {
@@ -3835,10 +3966,10 @@
         {"columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
-        {"name":"idx_script_debug_runs_expires","columns":["expires_at"],"origin":"index"},
+        {"name":"idx_script_debug_runs_expires_at","columns":["expires_at"],"origin":"index"},
         {"name":"idx_script_debug_runs_project_id","columns":["project_id"],"origin":"index"},
-        {"name":"idx_script_debug_runs_script_created","columns":["script_id","created_at"],"origin":"index"},
-        {"name":"idx_script_debug_runs_source_session","columns":["source_session_id"],"unique":true,"origin":"index"},
+        {"name":"idx_script_debug_runs_script_id_created_at","columns":["script_id","created_at"],"origin":"index"},
+        {"name":"idx_script_debug_runs_source_session_id","columns":["source_session_id"],"unique":true,"origin":"index"},
         {"name":"sqlite_autoindex_script_debug_runs_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -3859,9 +3990,9 @@
         {"name":"sqlite_autoindex_script_library_assignments_1","columns":["item_id"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
-        "apexload_script_placement_delete",
-        "apexload_script_placement_insert",
-        "apexload_script_placement_update"
+        {"name":"apexload_script_placement_delete","definition":"CREATE TRIGGER apexload_script_placement_delete AFTER DELETE ON script_library_assignments WHEN OLD.application_id IS NOT NULL BEGIN UPDATE scripts SET content_revision = 'scr-v1-' || lower(hex(randomblob(32))) WHERE id = OLD.item_id; END"},
+        {"name":"apexload_script_placement_insert","definition":"CREATE TRIGGER apexload_script_placement_insert AFTER INSERT ON script_library_assignments WHEN NEW.application_id IS NOT NULL BEGIN UPDATE scripts SET content_revision = 'scr-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.item_id; END"},
+        {"name":"apexload_script_placement_update","definition":"CREATE TRIGGER apexload_script_placement_update AFTER UPDATE ON script_library_assignments WHEN OLD.application_id IS NOT NEW.application_id OR (OLD.item_id IS NOT NEW.item_id AND (OLD.application_id IS NOT NULL OR NEW.application_id IS NOT NULL OR EXISTS (SELECT 1 FROM script_library_assignments_releases WHERE item_id IN (OLD.item_id, NEW.item_id)))) BEGIN UPDATE scripts SET content_revision = 'scr-v1-' || lower(hex(randomblob(32))) WHERE id IN (OLD.item_id, NEW.item_id); END"}
       ]
     },
     {
@@ -3880,9 +4011,9 @@
         {"name":"sqlite_autoindex_script_library_assignments_releases_1","columns":["item_id","release_id"],"unique":true,"origin":"primary_key"}
       ],
       "triggers": [
-        "apexload_script_release_delete",
-        "apexload_script_release_insert",
-        "apexload_script_release_update"
+        {"name":"apexload_script_release_delete","definition":"CREATE TRIGGER apexload_script_release_delete AFTER DELETE ON script_library_assignments_releases BEGIN UPDATE scripts SET content_revision = 'scr-v1-' || lower(hex(randomblob(32))) WHERE id = OLD.item_id; END"},
+        {"name":"apexload_script_release_insert","definition":"CREATE TRIGGER apexload_script_release_insert AFTER INSERT ON script_library_assignments_releases BEGIN UPDATE scripts SET content_revision = 'scr-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.item_id; END"},
+        {"name":"apexload_script_release_update","definition":"CREATE TRIGGER apexload_script_release_update AFTER UPDATE ON script_library_assignments_releases WHEN OLD.item_id IS NOT NEW.item_id OR OLD.release_id IS NOT NEW.release_id BEGIN UPDATE scripts SET content_revision = 'scr-v1-' || lower(hex(randomblob(32))) WHERE id IN (OLD.item_id, NEW.item_id); END"}
       ]
     },
     {
@@ -3915,6 +4046,9 @@
       "indexes": [
         {"name":"idx_script_recordings_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_script_recordings_1","columns":["script_id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -3954,16 +4088,19 @@
         {"name":"idx_scripts_ref_key","columns":["ref_key"],"unique":true,"predicate":"ref_key IS NOT NULL AND ref_key != ''","origin":"index"},
         {"name":"sqlite_autoindex_scripts_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
+      "checks": [
+        "CHECK (project_id <> '')"
+      ],
       "triggers": [
-        "apexload_scenario_script_owner_update",
-        "apexload_scheduler_content_scripts_DELETE",
-        "apexload_scheduler_content_scripts_INSERT",
-        "apexload_scheduler_content_scripts_UPDATE",
-        "apexload_script_content_insert",
-        "apexload_script_content_update",
-        "apexload_start_admission_scripts_DELETE",
-        "apexload_start_admission_scripts_INSERT",
-        "apexload_start_admission_scripts_UPDATE"
+        {"name":"apexload_scenario_script_owner_update","definition":"CREATE TRIGGER apexload_scenario_script_owner_update AFTER UPDATE OF project_id ON scripts WHEN OLD.project_id IS NOT NEW.project_id BEGIN UPDATE scenarios SET content_revision = 'scn-v1-' || lower(hex(randomblob(32))) WHERE id IN (SELECT scenario_id FROM scenario_scripts WHERE script_id=NEW.id); END"},
+        {"name":"apexload_scheduler_content_scripts_DELETE","definition":"CREATE TRIGGER apexload_scheduler_content_scripts_DELETE AFTER DELETE ON scripts BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scripts_INSERT","definition":"CREATE TRIGGER apexload_scheduler_content_scripts_INSERT AFTER INSERT ON scripts BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_scheduler_content_scripts_UPDATE","definition":"CREATE TRIGGER apexload_scheduler_content_scripts_UPDATE AFTER UPDATE ON scripts WHEN OLD.id IS NOT NEW.id OR OLD.content_revision IS NOT NEW.content_revision OR OLD.ref_key IS NOT NEW.ref_key OR OLD.name IS NOT NEW.name OR OLD.protocol IS NOT NEW.protocol OR OLD.version IS NOT NEW.version OR OLD.project_id IS NOT NEW.project_id OR OLD.folder_id IS NOT NEW.folder_id OR OLD.generated_by IS NOT NEW.generated_by OR OLD.generated_from IS NOT NEW.generated_from OR OLD.metadata_json IS NOT NEW.metadata_json OR OLD.goal_config_json IS NOT NEW.goal_config_json OR OLD.config IS NOT NEW.config OR OLD.data_sources IS NOT NEW.data_sources OR OLD.parameters IS NOT NEW.parameters OR OLD.init IS NOT NEW.init OR OLD.actions IS NOT NEW.actions OR OLD.teardown IS NOT NEW.teardown OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at OR OLD.import_source IS NOT NEW.import_source BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_script_content_insert","definition":"CREATE TRIGGER apexload_script_content_insert AFTER INSERT ON scripts BEGIN UPDATE scripts SET content_revision = 'scr-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.id; END"},
+        {"name":"apexload_script_content_update","definition":"CREATE TRIGGER apexload_script_content_update AFTER UPDATE OF id, ref_key, name, protocol, version, project_id, folder_id, generated_by, generated_from, metadata_json, goal_config_json, config, data_sources, parameters, init, actions, teardown, created_at ON scripts WHEN OLD.id IS NOT NEW.id OR OLD.ref_key IS NOT NEW.ref_key OR OLD.name IS NOT NEW.name OR OLD.protocol IS NOT NEW.protocol OR OLD.version IS NOT NEW.version OR OLD.project_id IS NOT NEW.project_id OR OLD.folder_id IS NOT NEW.folder_id OR OLD.generated_by IS NOT NEW.generated_by OR OLD.generated_from IS NOT NEW.generated_from OR OLD.metadata_json IS NOT NEW.metadata_json OR OLD.goal_config_json IS NOT NEW.goal_config_json OR OLD.config IS NOT NEW.config OR OLD.data_sources IS NOT NEW.data_sources OR OLD.parameters IS NOT NEW.parameters OR OLD.init IS NOT NEW.init OR OLD.actions IS NOT NEW.actions OR OLD.teardown IS NOT NEW.teardown OR OLD.created_at IS NOT NEW.created_at BEGIN UPDATE scripts SET content_revision = 'scr-v1-' || lower(hex(randomblob(32))) WHERE id = NEW.id; END"},
+        {"name":"apexload_start_admission_scripts_DELETE","definition":"CREATE TRIGGER apexload_start_admission_scripts_DELETE AFTER DELETE ON scripts BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scripts_INSERT","definition":"CREATE TRIGGER apexload_start_admission_scripts_INSERT AFTER INSERT ON scripts BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"},
+        {"name":"apexload_start_admission_scripts_UPDATE","definition":"CREATE TRIGGER apexload_start_admission_scripts_UPDATE AFTER UPDATE ON scripts WHEN (OLD.id IS NOT NEW.id OR OLD.content_revision IS NOT NEW.content_revision OR OLD.ref_key IS NOT NEW.ref_key OR OLD.name IS NOT NEW.name OR OLD.protocol IS NOT NEW.protocol OR OLD.version IS NOT NEW.version OR OLD.project_id IS NOT NEW.project_id OR OLD.folder_id IS NOT NEW.folder_id OR OLD.generated_by IS NOT NEW.generated_by OR OLD.generated_from IS NOT NEW.generated_from OR OLD.metadata_json IS NOT NEW.metadata_json OR OLD.goal_config_json IS NOT NEW.goal_config_json OR OLD.config IS NOT NEW.config OR OLD.data_sources IS NOT NEW.data_sources OR OLD.parameters IS NOT NEW.parameters OR OLD.init IS NOT NEW.init OR OLD.actions IS NOT NEW.actions OR OLD.teardown IS NOT NEW.teardown OR OLD.created_at IS NOT NEW.created_at OR OLD.updated_at IS NOT NEW.updated_at OR OLD.import_source IS NOT NEW.import_source) BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"}
       ]
     },
     {
@@ -4064,6 +4201,9 @@
       "indexes": [
         {"name":"idx_shared_data_pools_project","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_shared_data_pools_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -4072,6 +4212,10 @@
       "columns": [
         {"name":"id","type":"INTEGER"},
         {"name":"revision","type":"BIGINT","not_null":true}
+      ],
+      "checks": [
+        "CHECK (id = 1)",
+        "CHECK (revision > 0)"
       ]
     },
     {
@@ -4269,6 +4413,7 @@
         {"name":"groups_json","type":"TEXT"},
         {"name":"id","type":"TEXT"},
         {"name":"initial_provenance_json","type":"TEXT"},
+        {"name":"interval_rows_deleted_at","type":"DATETIME"},
         {"name":"interval_rows_pruned_at","type":"DATETIME"},
         {"name":"joint_evidence_json","type":"TEXT"},
         {"name":"materialization_key","type":"TEXT"},
@@ -4318,18 +4463,23 @@
         {"name":"idx_tests_application_id","columns":["application_id"],"origin":"index"},
         {"name":"idx_tests_browser_baseline_inventory_v2","columns":["project_id","","","status","id"],"expressions":["","COALESCE(application_id, '')","COALESCE(scenario_id, '')","",""],"origin":"index"},
         {"name":"idx_tests_folder_id","columns":["folder_id"],"origin":"index"},
+        {"name":"idx_tests_interval_rows_pruned_at_id","columns":["interval_rows_pruned_at","id"],"predicate":"interval_rows_pruned_at IS NOT NULL AND interval_rows_deleted_at IS NULL","origin":"index"},
         {"name":"idx_tests_project_id_start_time_id","columns":["project_id","start_time","id"],"descending":[false,true,false],"origin":"index"},
         {"name":"idx_tests_ref_key","columns":["ref_key"],"unique":true,"predicate":"ref_key IS NOT NULL AND ref_key != ''","origin":"index"},
         {"name":"idx_tests_release_id","columns":["release_id"],"origin":"index"},
         {"name":"idx_tests_scenario_id","columns":["scenario_id"],"origin":"index"},
+        {"name":"idx_tests_status_end_time_id","columns":["status","end_time","id"],"predicate":"interval_rows_pruned_at IS NULL AND end_time IS NOT NULL","origin":"index"},
         {"name":"idx_tests_status_start_time","columns":["status","start_time"],"descending":[false,true],"origin":"index"},
         {"name":"idx_tests_timeslot","columns":["timeslot_id"],"origin":"index"},
         {"name":"sqlite_autoindex_tests_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
+      "checks": [
+        "CHECK (project_id <> '')"
+      ],
       "triggers": [
-        "apexload_run_change_delete",
-        "apexload_run_change_insert",
-        "apexload_run_change_update"
+        {"name":"apexload_run_change_delete","definition":"CREATE TRIGGER apexload_run_change_delete AFTER DELETE ON tests WHEN OLD.id IS NOT NULL BEGIN UPDATE run_change_revision SET revision = revision + 1 WHERE id = 1; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, OLD.id, 'delete', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND OLD.id IS NOT NULL; END"},
+        {"name":"apexload_run_change_insert","definition":"CREATE TRIGGER apexload_run_change_insert AFTER INSERT ON tests WHEN NEW.id IS NOT NULL BEGIN UPDATE run_change_revision SET revision = revision + 1 WHERE id = 1; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, NEW.id, 'upsert', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND NEW.id IS NOT NULL; END"},
+        {"name":"apexload_run_change_update","definition":"CREATE TRIGGER apexload_run_change_update AFTER UPDATE OF id, ref_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, continuity_checkpoint_json, execution_generation, runtime_settings_json, materialization_key, terminal_summary_json, interval_rows_pruned_at ON tests WHEN (OLD.id IS NOT NULL OR NEW.id IS NOT NULL) AND (OLD.id IS NOT NEW.id OR OLD.ref_key IS NOT NEW.ref_key OR OLD.name IS NOT NEW.name OR OLD.status IS NOT NEW.status OR OLD.application_id IS NOT NEW.application_id OR OLD.release_id IS NOT NEW.release_id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.project_id IS NOT NEW.project_id OR OLD.folder_id IS NOT NEW.folder_id OR OLD.scenario_mode IS NOT NEW.scenario_mode OR OLD.termination_mode IS NOT NEW.termination_mode OR OLD.shakeout_enabled IS NOT NEW.shakeout_enabled OR OLD.resource_baseline_enabled IS NOT NEW.resource_baseline_enabled OR OLD.start_delay IS NOT NEW.start_delay OR OLD.assignment_json IS NOT NEW.assignment_json OR OLD.total_vusers IS NOT NEW.total_vusers OR OLD.duration_ns IS NOT NEW.duration_ns OR OLD.start_time IS NOT NEW.start_time OR OLD.scheduled_start_at IS NOT NEW.scheduled_start_at OR OLD.started_at IS NOT NEW.started_at OR OLD.pending_since IS NOT NEW.pending_since OR OLD.paused_at IS NOT NEW.paused_at OR OLD.cumulative_pause_ns IS NOT NEW.cumulative_pause_ns OR OLD.capacity_window_start_at IS NOT NEW.capacity_window_start_at OR OLD.capacity_window_end_at IS NOT NEW.capacity_window_end_at OR OLD.baseline_pinned IS NOT NEW.baseline_pinned OR OLD.baseline_pinned_at IS NOT NEW.baseline_pinned_at OR OLD.end_time IS NOT NEW.end_time OR OLD.error IS NOT NEW.error OR OLD.created_by_subject IS NOT NEW.created_by_subject OR OLD.created_by_display_name IS NOT NEW.created_by_display_name OR OLD.started_by_subject IS NOT NEW.started_by_subject OR OLD.started_by_display_name IS NOT NEW.started_by_display_name OR OLD.stopped_by_subject IS NOT NEW.stopped_by_subject OR OLD.stopped_by_display_name IS NOT NEW.stopped_by_display_name OR OLD.groups_json IS NOT NEW.groups_json OR OLD.data_pools_json IS NOT NEW.data_pools_json OR OLD.goal_config_json IS NOT NEW.goal_config_json OR OLD.traffic_profile_json IS NOT NEW.traffic_profile_json OR OLD.elk_capture_json IS NOT NEW.elk_capture_json OR OLD.dynatrace_capture_json IS NOT NEW.dynatrace_capture_json OR OLD.monitor_bindings_json IS NOT NEW.monitor_bindings_json OR OLD.trace_context_json IS NOT NEW.trace_context_json OR OLD.joint_evidence_json IS NOT NEW.joint_evidence_json OR OLD.analysis_policy_selections_json IS NOT NEW.analysis_policy_selections_json OR OLD.telemetry_acceptance_policy_id IS NOT NEW.telemetry_acceptance_policy_id OR OLD.telemetry_budget_policy_id IS NOT NEW.telemetry_budget_policy_id OR OLD.scenario_auto_assigned IS NOT NEW.scenario_auto_assigned OR OLD.start_authorization_json IS NOT NEW.start_authorization_json OR OLD.execution_plan_approval_json IS NOT NEW.execution_plan_approval_json OR OLD.execution_plan_json IS NOT NEW.execution_plan_json OR OLD.initial_provenance_json IS NOT NEW.initial_provenance_json OR OLD.timeslot_id IS NOT NEW.timeslot_id OR OLD.continuity_checkpoint_json IS NOT NEW.continuity_checkpoint_json OR OLD.execution_generation IS NOT NEW.execution_generation OR OLD.runtime_settings_json IS NOT NEW.runtime_settings_json OR OLD.materialization_key IS NOT NEW.materialization_key OR OLD.terminal_summary_json IS NOT NEW.terminal_summary_json OR OLD.interval_rows_pruned_at IS NOT NEW.interval_rows_pruned_at) BEGIN UPDATE run_change_revision SET revision = revision + 1 WHERE id = 1; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, OLD.id, 'delete', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND OLD.id IS NOT NEW.id AND OLD.id IS NOT NULL; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, NEW.id, 'upsert', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND NEW.id IS NOT NULL; END"}
       ]
     },
     {
@@ -4396,6 +4546,9 @@
         {"name":"idx_usage_snapshots_created","columns":["created_at"],"origin":"index"},
         {"name":"idx_usage_snapshots_project_created","columns":["project_id","created_at"],"origin":"index"},
         {"name":"sqlite_autoindex_usage_accounting_snapshots_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (project_id <> '')"
       ]
     },
     {
@@ -4410,7 +4563,7 @@
         {"columns":["user_id"],"parent_table":"users","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
-        {"name":"idx_directory_memberships_source","columns":["kind","external_id"],"origin":"index"},
+        {"name":"idx_user_directory_memberships_kind_external_id","columns":["kind","external_id"],"origin":"index"},
         {"name":"sqlite_autoindex_user_directory_memberships_1","columns":["user_id","kind","external_id"],"unique":true,"origin":"primary_key"}
       ]
     },
@@ -4432,6 +4585,10 @@
       ],
       "indexes": [
         {"name":"sqlite_autoindex_user_directory_observations_1","columns":["user_id","kind"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (availability IN ('complete', 'unavailable'))",
+        "CHECK (kind IN ('token_group', 'token_app_role', 'graph_group'))"
       ]
     },
     {
@@ -4476,7 +4633,7 @@
         {"name":"user_principal_name","type":"TEXT","not_null":true,"default":"''"}
       ],
       "indexes": [
-        {"name":"idx_users_entra_identity","columns":["entra_tenant_id","entra_object_id"],"unique":true,"predicate":"entra_object_id <> ''","origin":"index"},
+        {"name":"idx_users_entra_tenant_id_entra_object_id","columns":["entra_tenant_id","entra_object_id"],"unique":true,"predicate":"entra_object_id <> ''","origin":"index"},
         {"name":"sqlite_autoindex_users_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_users_2","columns":["subject"],"unique":true,"origin":"unique_constraint"}
       ]

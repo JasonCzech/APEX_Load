@@ -612,6 +612,7 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		TelemetryStatus:          cloneTelemetryRunHealth(live.TelemetryStatus),
 		ELK:                      cloneELKCaptureStatus(live.ELK),
 		Dynatrace:                cloneDynatraceCaptureStatus(live.Dynatrace),
+		Latency:                  cloneNetworkLatency(live.Latency),
 	}
 	record.LoadLevelDurationSketches = loadLevelDurationSketches(live.GroupMetrics)
 	if err := w.summaryEncoder.Encode(record); err != nil {

@@ -274,9 +274,13 @@ func TestMigrationFailureRollsBackAndLeavesLedgerUnchanged(t *testing.T) {
 // change here means a database that applied it would be refused. Append the
 // new migration's two fingerprints when one is added.
 var pinnedSchemaMigrationFingerprints = map[int][2]string{
+	// Re-pinned once, 2026-11-25 (owner-approved reseal, audit; see
+	// schema_baseline_fingerprint_test.go): migration 101's indexes took their
+	// R6 names while no real install existed and every development database
+	// was recreated. It is not a precedent: a shipped migration is never edited.
 	101: {
-		"f8a9d20b248379159349b4a8ef019d69f5ecfb405badeff61099b95bd282e411",
-		"980d3c6bdfc31472d2ebffd905540269bde1d93869f72d8217dd7fd989e031d5",
+		"b3669e3f778daa2d0e824184ecdfffecc809abb8b6ca6a35bc4bdc9bac134c6e",
+		"4f2f1d636e84eb4dc0a7b608469457ae8cdb4486361587102c151870386971c0",
 	},
 }
 
