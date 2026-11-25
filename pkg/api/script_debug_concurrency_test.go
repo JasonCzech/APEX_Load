@@ -2759,12 +2759,12 @@ func TestScriptDebugConcurrencyReleasesEngineAndAvoidsDuplicateRetention(t *test
 	// Verify WebSocket terminal broadcast and terminalSnapshot preserve logs/raw_output
 	// and terminal report events without retaining duplicates on liveSess.
 	var (
-		seenWSCompleted   bool
-		wsReportEvents    int
-		wsSessionLogs     int
-		wsSessionRaw      int
-		wsSessionEvents   int
-		wsSessionReport   *engine.ReplayReport
+		seenWSCompleted bool
+		wsReportEvents  int
+		wsSessionLogs   int
+		wsSessionRaw    int
+		wsSessionEvents int
+		wsSessionReport *engine.ReplayReport
 	)
 drainHub:
 	for {

@@ -1420,7 +1420,7 @@ func (s *Server) handleSaveScriptDebugSession(w http.ResponseWriter, r *http.Req
 		protocolName    string
 		vusers          = 1
 		stopMode        = "natural"
-		iterations      = 1
+		iterations      int
 		durationMS      int64
 		startedAt       time.Time
 		completedAt     time.Time

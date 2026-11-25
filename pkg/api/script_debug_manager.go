@@ -1902,12 +1902,18 @@ func (m *ScriptDebugManager) exportForProjectChecked(sessionID, projectID, forma
 	case "log", "txt", "text":
 		return []byte(strings.Join(session.RawOutput, "\n")), "text/plain; charset=utf-8", true, nil
 	default:
-		payload, err := json.MarshalIndent(map[string]any{"session": session}, "", "  ")
-		if err != nil {
-			return []byte("{}"), "application/json", true, nil
-		}
-		return payload, "application/json", true, nil
+		payload, ct := buildSingleSessionExportJSON(session)
+		return payload, ct, true, nil
 	}
+}
+
+// buildSingleSessionExportJSON encodes a non-concurrency debug session as indented JSON.
+func buildSingleSessionExportJSON(session *ScriptDebugSession) ([]byte, string) {
+	payload, err := json.MarshalIndent(map[string]any{"session": session}, "", "  ")
+	if err != nil {
+		return []byte("{}"), "application/json"
+	}
+	return payload, "application/json"
 }
 
 // retireUnfencedSession removes a terminal record that could not retain its

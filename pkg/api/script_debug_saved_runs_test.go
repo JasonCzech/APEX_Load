@@ -90,7 +90,7 @@ func TestScriptDebugSavedRunHeaderParityWithDashboard(t *testing.T) {
 			FailedActions int    `json:"failed_actions"`
 			ElapsedMS     int64  `json:"elapsed_ms"`
 		} `json:"expected"`
-		Session ScriptDebugSession `json:"session"`
+		Session ScriptDebugSession  `json:"session"`
 		Report  engine.ReplayReport `json:"report"`
 	}
 	if err := json.Unmarshal(raw, &fixture); err != nil {
@@ -1160,7 +1160,7 @@ func TestScriptDebugSavedRunConcurrencyTrimCascadeOrderAndSummaryEvidence(t *tes
 			Config: ScriptDebugConcurrencyOptions{VUsers: 2, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 5}},
 			Summary: &ScriptDebugConcurrencySummary{
 				Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "failed",
-				Config: ScriptDebugConcurrencyOptions{VUsers: 2, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 5}},
+				Config:   ScriptDebugConcurrencyOptions{VUsers: 2, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 5}},
 				ScriptID: stored.ID, ScriptName: "Conc Trim", StartedAt: &now, CompletedAt: &end, ElapsedMs: 2000,
 				VUsers: ScriptDebugConcurrencyVUserStats{Planned: 2, Started: 2, PeakActive: 2},
 				ErrorGroups: []ScriptDebugConcurrencyErrorGroup{{

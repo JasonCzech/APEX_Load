@@ -299,11 +299,11 @@ func TestScriptDebugSavedRunConcurrencyDisclosure(t *testing.T) {
 			Config: ScriptDebugConcurrencyOptions{VUsers: 3, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 1}},
 			Summary: &ScriptDebugConcurrencySummary{
 				Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "failed",
-				Config: ScriptDebugConcurrencyOptions{VUsers: 3, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 1}},
+				Config:   ScriptDebugConcurrencyOptions{VUsers: 3, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 1}},
 				ScriptID: stored.ID, ScriptName: "Conc Disclosure", StartedAt: &now, CompletedAt: &now, ElapsedMs: 120,
 				VUsers:     ScriptDebugConcurrencyVUserStats{Planned: 3, Started: 3, PeakActive: 3},
 				Iterations: ScriptDebugConcurrencyIterationStats{Expected: 3, Started: 3, Completed: 3, Passed: 2, Failed: 1},
-				Totals: ScriptDebugConcurrencyTotals{Requests: 3, RequestFailures: 1, ErrorRate: 0.33},
+				Totals:     ScriptDebugConcurrencyTotals{Requests: 3, RequestFailures: 1, ErrorRate: 0.33},
 				Requests: []ScriptDebugConcurrencyMetricRow{{
 					Name: "GET https://api.example.test?t=ultra-secret-conc-value", Phase: "action", Count: 3, Failures: 1,
 				}},

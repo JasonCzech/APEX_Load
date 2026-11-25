@@ -191,10 +191,10 @@ type scriptDebugConcurrencySink struct {
 
 	plannedVUsers int
 	sampledVUsers int
-	runStartedAt time.Time
-	rampUp       time.Duration
-	steadyStart  time.Time
-	redaction    atomic.Pointer[engine.RedactionConfig]
+	runStartedAt  time.Time
+	rampUp        time.Duration
+	steadyStart   time.Time
+	redaction     atomic.Pointer[engine.RedactionConfig]
 
 	evidenceUnavailable atomic.Bool
 	stoppedByOperator   atomic.Bool

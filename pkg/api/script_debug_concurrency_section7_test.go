@@ -1109,7 +1109,7 @@ func TestSection7Concurrency50VUsersMemoryBoundAndSinkOverhead(t *testing.T) {
 		maxHeapMiB   float64
 		finalHeapMiB float64
 		soakSummary  *ScriptDebugConcurrencySummary
-		eventsAfter  = -1
+		eventsAfter        = -1
 		logsAfter    int64 = -1
 	)
 	soakDeadline := time.Now().Add(11 * time.Minute)
