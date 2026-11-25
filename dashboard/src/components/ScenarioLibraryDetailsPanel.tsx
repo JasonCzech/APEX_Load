@@ -41,6 +41,7 @@ interface Props {
   onPushScenario?: (scenario: StoredScenario) => void
   onCompareScenario?: (localId: string, hostItem: LibraryCatalogItem) => void
   onPullRemote?: (item: LibraryCatalogItem) => void
+  onCloseDetails?: () => void
 }
 
 export default function ScenarioLibraryDetailsPanel({
@@ -72,6 +73,7 @@ export default function ScenarioLibraryDetailsPanel({
   onPushScenario,
   onCompareScenario,
   onPullRemote,
+  onCloseDetails,
 }: Props) {
   if (remoteItem) {
     const remoteSync = remoteItem.sync_status || 'host only'
@@ -97,29 +99,37 @@ export default function ScenarioLibraryDetailsPanel({
         </dl>
 
         {canManageTests ? (
-          <div className="settings-inline-actions">
-            {onPullRemote && (
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={federationActionBlocked || remoteConflict}
-                title={remoteConflict ? 'Compare this conflict before transferring.' : federationActionBlockedReason}
-                onClick={() => onPullRemote(remoteItem)}
-              >
-                Pull
-              </button>
+          <>
+            <div className="settings-inline-actions">
+              {onPullRemote && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={federationActionBlocked || remoteConflict}
+                  title={remoteConflict ? 'Compare this conflict before transferring.' : federationActionBlockedReason}
+                  aria-describedby={remoteConflict || (federationActionBlocked && federationActionBlockedReason) ? `pull-blocked-${remoteItem.id}` : undefined}
+                  onClick={() => onPullRemote(remoteItem)}
+                >
+                  Pull
+                </button>
+              )}
+              {remoteItem.local_item_id && onCompareScenario && (
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => onCompareScenario(remoteItem.local_item_id!, remoteItem)}>
+                  Compare
+                </button>
+              )}
+              {remoteItemHref && (
+                <a className="btn btn-sm btn-ghost" href={remoteItemHref} target="_blank" rel="noreferrer">
+                  Open in remote workspace
+                </a>
+              )}
+            </div>
+            {(remoteConflict || (federationActionBlocked && federationActionBlockedReason)) && (
+              <p id={`pull-blocked-${remoteItem.id}`} className="settings-help-copy">
+                {remoteConflict ? 'Compare this conflict before transferring.' : federationActionBlockedReason}
+              </p>
             )}
-            {remoteItem.local_item_id && onCompareScenario && (
-              <button type="button" className="btn btn-sm btn-secondary" onClick={() => onCompareScenario(remoteItem.local_item_id!, remoteItem)}>
-                Compare
-              </button>
-            )}
-            {remoteItemHref && (
-              <a className="btn btn-sm btn-ghost" href={remoteItemHref} target="_blank" rel="noreferrer">
-                Open in remote workspace
-              </a>
-            )}
-          </div>
+          </>
         ) : (
           <p className="settings-help-copy">Read-only access: remote transfer actions require scenario management permission.</p>
         )}
@@ -176,7 +186,13 @@ export default function ScenarioLibraryDetailsPanel({
                   New run
                 </button>
               )}
-              <button type="button" className="btn btn-sm btn-secondary" disabled={!!scenario.archived_at || busy} onClick={() => onEdit(scenario)}>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                disabled={!!scenario.archived_at || busy}
+                aria-label={openingScenarioId === scenario.id ? `Opening… (${scenario.name})` : `Edit ${scenario.name}`}
+                onClick={() => onEdit(scenario)}
+              >
                 {openingScenarioId === scenario.id ? 'Opening…' : 'Edit'}
               </button>
               <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || busy} onClick={() => onEdit(scenario, 'run')}>
@@ -212,6 +228,7 @@ export default function ScenarioLibraryDetailsPanel({
                   className="btn btn-sm btn-ghost"
                   disabled={federationActionBlocked || conflict}
                   title={conflict ? 'Compare this conflict before transferring.' : federationActionBlockedReason}
+                  aria-describedby={conflict || (federationActionBlocked && federationActionBlockedReason) ? `push-blocked-${scenario.id}` : undefined}
                   onClick={() => onPushScenario(scenario)}
                 >
                   Push
@@ -222,13 +239,30 @@ export default function ScenarioLibraryDetailsPanel({
                   Compare
                 </button>
               )}
+              {onCloseDetails && (
+                <button type="button" className="btn btn-sm btn-ghost" onClick={onCloseDetails}>
+                  Close details
+                </button>
+              )}
             </>
           ) : (
-            <button type="button" className="btn btn-sm btn-secondary" disabled={openingScenarioId === scenario.id} onClick={() => onInspect(scenario)}>
-              {openingScenarioId === scenario.id ? 'Opening…' : 'Inspect'}
-            </button>
+            <>
+              <button type="button" className="btn btn-sm btn-secondary" disabled={openingScenarioId === scenario.id} onClick={() => onInspect(scenario)}>
+                {openingScenarioId === scenario.id ? 'Opening…' : 'Inspect'}
+              </button>
+              {onCloseDetails && (
+                <button type="button" className="btn btn-sm btn-ghost" onClick={onCloseDetails}>
+                  Close details
+                </button>
+              )}
+            </>
           )}
         </div>
+        {canManageTests && onPushScenario && (conflict || (federationActionBlocked && federationActionBlockedReason)) && (
+          <p id={`push-blocked-${scenario.id}`} className="settings-help-copy">
+            {conflict ? 'Compare this conflict before transferring.' : federationActionBlockedReason}
+          </p>
+        )}
       </div>
 
       <div className="settings-companion-card">

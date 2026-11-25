@@ -2,7 +2,6 @@ import SeriesChartExport from "./SeriesChartExport"
 import { testOutcomeStatus } from '../utils/testStatusUtils'
 import BulkActions from './ux/BulkActions'
 import { lifecycleElapsedSeconds, formatElapsedSeconds } from './runReport/executionPresentation'
-import RowActions from './ux/RowActions'
 import TabList from './ux/TabList'
 import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
 import './ux/WorkspaceDataTable.css'
@@ -1220,11 +1219,6 @@ function ResultsPage({
     setComparisonTestIds(sortedSelection.map(test => test.id))
   }, [canCompareSelected, selectedArchivedTests])
 
-  const handleDelete = async (test: TestSummary, event: React.MouseEvent) => {
-    event.stopPropagation()
-    await deleteResult(test)
-  }
-
   const deleteResult = async (test: TestSummary) => {
     const id = test.id
     const label = formatComparisonRunLabel(test)
@@ -1334,21 +1328,13 @@ function ResultsPage({
     }
   }, [api, refresh])
 
-  const toggleBaselinePin = useCallback(async (test: TestSummary, event: React.MouseEvent) => {
-    event.stopPropagation()
-    await toggleBaselinePinByTest(test)
-  }, [toggleBaselinePinByTest])
-
   const renderResultRow = (row: ResultSourceRow, measureElement?: (element: HTMLTableRowElement | null) => void, dataIndex?: number) => {
     const test = row.test
     const externalImport = row.externalImport
     const item = row.item
-    const hostItem = row.source === 'Local' && item ? hostItemForLocal(item.id) : undefined
-    const href = row.source === 'Remote' && item ? remoteItemHref(item) : ''
     const externalArchiveHref = externalImport?.has_archive
       ? `/api/v1/library/results/${encodeURIComponent(externalImport.id)}/archive`
       : ''
-    const localItemID = item?.local_item_id
     const resultDestination = row.source === 'Remote'
       ? {
           applicationId: activeApplication?.id,
@@ -1436,96 +1422,42 @@ function ResultsPage({
         <td className="workspace-col-actions">
           <div className="workspace-inline-actions results-row-actions">
             {test ? (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  aria-label={`View results for ${test.name}`}
-                  onClick={event => {
-                    event.stopPropagation()
-                    openResultReport(test.id)
-                  }}
-                >
-                  View results
-                </button>
-                {canManageTests && (
-                  <RowActions className="results-management" label={test.name}>
-                    <button type="button" className="btn btn-sm btn-ghost" onClick={event => toggleBaselinePin(test, event)}>
-                      {test.baseline_pinned ? 'Unpin Baseline' : 'Pin Baseline'}
-                    </button>
-                    <button type="button" className="btn btn-sm btn-ghost" style={{ color: 'var(--danger-text)' }} onClick={event => handleDelete(test, event)} disabled={deletingResultIds.has(test.id)}>
-                      {deletingResultIds.has(test.id) ? 'Deleting…' : 'Delete'}
-                    </button>
-                    <button
-                      className="btn btn-sm btn-secondary"
-                      type="button"
-                      onClick={event => { event.stopPropagation(); void pushLocalItem(item ?? catalogItemForTest(test)) }}
-                      disabled={rowActionBlocked || transferBlockedByConflict}
-                      title={transferBlockTitle}
-                    >
-                      Push
-                    </button>
-                    {hostItem?.local_item_id && (
-                      <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(test.id, hostItem) }}>
-                        Compare
-                      </button>
-                    )}
-                  </RowActions>
-                )}
-              </>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                aria-label={`View results for ${test.name}`}
+                onClick={event => {
+                  event.stopPropagation()
+                  openResultReport(test.id)
+                }}
+              >
+                View results
+              </button>
             ) : externalImport && item ? (
-              <>
-                {externalArchiveHref && (
-                  <DesktopApiResourceLink
-                    className="btn btn-sm btn-secondary"
-                    href={externalArchiveHref}
-                    filename={`${externalImport.name || externalImport.id}-${externalImport.id}.zip`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open Archive
-                  </DesktopApiResourceLink>
-                )}
-                {hostItem?.local_item_id ? (
-                  <RowActions label={externalImport.name}>
-                    <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(externalImport.id, hostItem) }}>
-                      Compare
-                    </button>
-                  </RowActions>
-                ) : (!externalArchiveHref ? <span className="cell-muted">-</span> : null)}
-              </>
+              externalArchiveHref ? (
+                <DesktopApiResourceLink
+                  className="btn btn-sm btn-secondary"
+                  href={externalArchiveHref}
+                  filename={`${externalImport.name || externalImport.id}-${externalImport.id}.zip`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open Archive
+                </DesktopApiResourceLink>
+              ) : (
+                <span className="cell-muted">-</span>
+              )
             ) : item ? (
               canManageTests ? (
-                <>
-                  <button
-                    className="btn btn-sm btn-secondary"
-                    type="button"
-                    onClick={event => { event.stopPropagation(); void pullRemoteItem(item, resultDestination) }}
-                    disabled={rowActionBlocked || transferBlockedByConflict}
-                    title={transferBlockTitle}
-                  >
-                    Pull
-                  </button>
-                  {(localItemID || href) && (
-                    <RowActions label={row.name}>
-                      {localItemID && (
-                        <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(localItemID, item) }}>
-                          Compare
-                        </button>
-                      )}
-                      {href && <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>Open in remote workspace</a>}
-                    </RowActions>
-                  )}
-                </>
-              ) : (localItemID || href) ? (
-                <RowActions label={row.name}>
-                  {localItemID && (
-                    <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(localItemID, item) }}>
-                      Compare
-                    </button>
-                  )}
-                  {href && <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>Open in remote workspace</a>}
-                </RowActions>
+                <button
+                  className="btn btn-sm btn-secondary"
+                  type="button"
+                  onClick={event => { event.stopPropagation(); void pullRemoteItem(item, resultDestination) }}
+                  disabled={rowActionBlocked || transferBlockedByConflict}
+                  title={transferBlockTitle}
+                >
+                  Pull
+                </button>
               ) : (
                 <span className="cell-muted">Read-only</span>
               )
@@ -2055,7 +1987,10 @@ function ResultsPage({
             detailsSlot={inspectedRow ? (() => {
               const inspectedItem = inspectedRow.item
               const inspectedTest = inspectedRow.test
-              const inspectedHostItem = inspectedRow.source === 'Local' && inspectedItem ? hostItemForLocal(inspectedItem.id) : undefined
+              const inspectedPushItem = inspectedItem ?? (inspectedTest ? catalogItemForTest(inspectedTest) : undefined)
+              const inspectedHostItem = inspectedRow.source === 'Local' && (inspectedItem || inspectedTest)
+                ? hostItemForLocal(inspectedItem?.id || inspectedTest!.id)
+                : undefined
               const inspectedPullDest = inspectedRow.source === 'Remote'
                 ? {
                     applicationId: activeApplication?.id,
@@ -2071,6 +2006,7 @@ function ResultsPage({
               return (
                 <ResultsDetailsPanel
                   row={inspectedRow}
+                  pushItem={inspectedPushItem}
                   applicationName={activeApplication?.name}
                   releaseName={inspectedRow.releaseName || (inspectedRow.releaseId === activeRelease?.id ? activeRelease?.name : undefined)}
                   resolvedStatus={inspectedTest ? testOutcomeStatus(resolveStatus(inspectedTest, testStatuses), Boolean(inspectedTest.stopped_by_subject)) : inspectedRow.status}

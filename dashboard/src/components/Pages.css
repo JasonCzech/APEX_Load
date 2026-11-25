@@ -63,8 +63,8 @@
 }
 
 .results-actions-column {
-  width: 176px;
-  min-width: 168px;
+  width: 124px;
+  min-width: 118px;
   text-align: right;
 }
 
@@ -6510,7 +6510,7 @@ col.results-archive-col {
 }
 
 col.results-actions-col {
-  width: 176px;
+  width: 124px;
 }
 
 .results-source-cell {

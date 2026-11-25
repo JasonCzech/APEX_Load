@@ -156,7 +156,7 @@ const SCRIPT_LIBRARY_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Column',
     title: 'Row actions',
     summary:
-      'Primary Edit (or View for read-only roles) action alongside secondary transfer, folder move, secret binding, archive, and delete actions under More.',
+      'Primary Edit (or View for archived scripts; Pull for remote items). Secondary actions—transfer, folder move, secret binding, archive, and delete—live in the Details panel.',
   },
 }
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetSharedTestListStoreForTests } from '../hooks/useSharedTestList'
 
 import ResultsPage from './ResultsPage'
+import ResultsDetailsPanel from './ResultsDetailsPanel'
 import { buildComparisonSummarySeries, comparisonChartYAxisLabel } from './resultsComparisonChartModel'
 import { downloadBlob } from '../utils/fileUtils'
 import type { WailsDesktopBridge } from '../desktop/desktopBridge'
@@ -1386,9 +1387,21 @@ describe('ResultsPage', () => {
     expect(container.querySelector('.results-table-selection-toolbar')).toBeNull()
     expect(buttonByText(container, 'Run comparison')).toBeUndefined()
     expect(container.textContent).toContain('Select 2-10 archived local results to compare')
-    expect(container.textContent).toContain('Push')
+    expect(container.querySelector('.library-source-table .ux-row-actions-toggle')).toBeNull()
     expect(container.querySelector('.library-source-table thead th:last-child')?.classList.contains('results-actions-column')).toBe(true)
-    expect(sourceRowNamed(container, 'iPhone Checkout').querySelector('td:last-child .results-row-actions')).toBeTruthy()
+    const firstRow = sourceRowNamed(container, 'iPhone Checkout')
+    expect(firstRow.querySelector('td:last-child .results-row-actions')).toBeTruthy()
+    expect(buttonInRow(firstRow, 'View results')).toBeDefined()
+    expect(buttonInRow(firstRow, 'Delete')).toBeUndefined()
+
+    await act(async () => {
+      firstRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
+    expect(buttonByText(rail, 'Push')).toBeDefined()
+    expect(buttonByText(rail, 'Pin Baseline')).toBeDefined()
+    expect(buttonByText(rail, 'Delete')).toBeDefined()
 
     await changeInput(inputByPlaceholder(container, 'Find runs by name, reference or scenario…'), 'LOC-RUN-20260512-001')
     expect(sourceRowNamed(container, 'iPhone Checkout')).toBeDefined()
@@ -1460,7 +1473,14 @@ describe('ResultsPage', () => {
     await flushPromises()
 
     const row = sourceRowNamed(container, 'iPhone Checkout')
-    const deleteButton = buttonInRow(row, 'Delete')
+    expect(buttonInRow(row, 'Delete')).toBeUndefined()
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
+    const deleteButton = buttonByText(rail, 'Delete')
+    expect(deleteButton).toBeDefined()
     await act(async () => {
       deleteButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       deleteButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -1468,7 +1488,7 @@ describe('ResultsPage', () => {
 
     expect(confirmDelete).toHaveBeenCalledTimes(1)
     expect(apiMock.deleteTest).toHaveBeenCalledTimes(1)
-    expect(buttonInRow(row, 'Deleting…')?.disabled).toBe(true)
+    expect(buttonByText(rail, 'Deleting…')?.disabled).toBe(true)
 
     await act(async () => resolveDelete?.())
     await flushPromises()
@@ -1520,7 +1540,13 @@ describe('ResultsPage', () => {
     await flushPromises()
     expect(resolveStaleTail).toBeDefined()
 
-    const deleteButton = buttonInRow(sourceRowNamed(container, 'iPhone Checkout'), 'Delete')
+    await act(async () => {
+      sourceRowNamed(container, 'iPhone Checkout').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
+    const deleteButton = buttonByText(rail, 'Delete')
+    expect(deleteButton).toBeDefined()
     await act(async () => {
       deleteButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -1809,9 +1835,18 @@ describe('ResultsPage', () => {
 
     const remoteIDRow = sourceRowNamed(container, 'Remote ID Match')
     const pullButton = buttonInRow(remoteIDRow, 'Pull')
-    const compareButton = buttonInRow(remoteIDRow, 'Compare')
-    const remoteLink = Array.from(remoteIDRow.querySelectorAll('a')).find(link => link.textContent?.trim() === 'Open in remote workspace') as HTMLAnchorElement | undefined
     expect(pullButton).toBeDefined()
+    expect(remoteIDRow.querySelector('.ux-row-actions-toggle')).toBeNull()
+    expect(buttonInRow(remoteIDRow, 'Compare')).toBeUndefined()
+
+    await act(async () => {
+      remoteIDRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
+    const compareButton = buttonByText(rail, 'Compare')
+    const remoteLink = Array.from(rail.querySelectorAll('a')).find(link => link.textContent?.trim() === 'Open in remote workspace') as HTMLAnchorElement | undefined
+    expect(buttonByText(rail, 'Pull')).toBeDefined()
     expect(compareButton).toBeDefined()
     expect(remoteLink?.href).toBe('https://apexload.example.test/#/test/remote-run-a')
 
@@ -1837,21 +1872,22 @@ describe('ResultsPage', () => {
       release_id: 'rel-1',
     }))
 
+    const sourceTableText = () => container.querySelector('.library-source-table')?.textContent || ''
     await changeInput(inputByPlaceholder(container, 'Find runs by name, reference or scenario…'), 'Remote Name')
     expect(sourceRowNamed(container, 'Remote Name Match')).toBeDefined()
-    expect(container.textContent).not.toContain('Remote ID Match')
-    expect(container.textContent).not.toContain('iPhone Checkout')
+    expect(sourceTableText()).not.toContain('Remote ID Match')
+    expect(sourceTableText()).not.toContain('iPhone Checkout')
 
     await changeInput(inputByPlaceholder(container, 'Find runs by name, reference or scenario…'), '')
     await changeSelect(selectByLabel(container, 'Status')!, 'failed')
     expect(sourceRowNamed(container, 'Remote Name Match')).toBeDefined()
-    expect(container.textContent).not.toContain('Remote ID Match')
+    expect(sourceTableText()).not.toContain('Remote ID Match')
 
     await changeSelect(selectByLabel(container, 'Status')!, 'all')
     await changeSelect(selectByLabel(container, 'Archive State')!, 'pending')
     expect(sourceRowNamed(container, 'Remote Name Match')).toBeDefined()
-    expect(container.textContent).not.toContain('iPhone Checkout')
-    expect(container.textContent).not.toContain('Remote ID Match')
+    expect(sourceTableText()).not.toContain('iPhone Checkout')
+    expect(sourceTableText()).not.toContain('Remote ID Match')
   })
 
   it('keeps pulled result evidence usable as a local archive row after its remote is disconnected', async () => {
@@ -1999,7 +2035,13 @@ describe('ResultsPage', () => {
     await flushPromises()
 
     const row = sourceRowNamed(container, 'Pulled Checkout Evidence')
-    const compareButton = buttonInRow(row, 'Compare')
+    expect(buttonInRow(row, 'Compare')).toBeUndefined()
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
+    const compareButton = buttonByText(rail, 'Compare')
     expect(compareButton).toBeDefined()
     await act(async () => {
       compareButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2107,6 +2149,104 @@ describe('ResultsPage', () => {
       helpTab?.click()
     })
     expect(rail.textContent).toContain('Lifecycle status vs SLA verdict')
+  })
+
+  it('renders Push fallback and aria-describedby blocked transfer notes in ResultsDetailsPanel', async () => {
+    const pushItem = {
+      kind: 'result' as const,
+      id: 'run-a',
+      name: 'Checkout Run',
+      project_id: 'project-1',
+      status: 'COMPLETE',
+      sync_status: 'local only',
+      has_archive: true,
+    }
+    const onPushLocal = vi.fn()
+    await act(async () => {
+      root.render(
+        <ResultsDetailsPanel
+          row={{
+            rowKey: 'local:run-a',
+            source: 'Local',
+            name: 'Checkout Run',
+            status: 'COMPLETE',
+            syncStatus: 'local only',
+            hasArchive: true,
+            test: {
+              id: 'run-a',
+              name: 'Checkout Run',
+              status: 'COMPLETE',
+              created_at: '2026-05-12T18:00:00Z',
+              duration: '5m',
+              total_vusers: 10,
+              groups: [],
+              archive: {
+                test_id: 'run-a',
+                schema_version: '1',
+                archive_path: '/archives/run-a',
+                manifest_path: '/archives/run-a/manifest.json',
+                transaction_count: 100,
+                resource_sample_count: 0,
+                interval_summary_count: 0,
+                created_at: '2026-05-12T18:05:00Z',
+                completed_at: '2026-05-12T18:05:00Z',
+              },
+            },
+          }}
+          pushItem={pushItem}
+          isSelectedForCompare={false}
+          canSelectForCompare
+          deleting={false}
+          canManageTests
+          federationActionBlocked
+          federationActionBlockedReason="Connect a remote workspace before transferring."
+          pullDestination={{}}
+          onPushLocal={onPushLocal}
+        />,
+      )
+    })
+
+    const pushBtn = buttonByText(container, 'Push')
+    expect(pushBtn?.disabled).toBe(true)
+    expect(pushBtn?.getAttribute('aria-describedby')).toBe('push-blocked-run-a')
+    expect(container.querySelector('#push-blocked-run-a')?.textContent).toContain('Connect a remote workspace')
+
+    const onPullRemote = vi.fn()
+    await act(async () => {
+      root.render(
+        <ResultsDetailsPanel
+          row={{
+            rowKey: 'remote:remote-1',
+            source: 'Remote',
+            name: 'Remote Run',
+            status: 'COMPLETE',
+            syncStatus: 'conflict',
+            hasArchive: true,
+            item: {
+              kind: 'result',
+              id: 'remote-1',
+              name: 'Remote Run',
+              project_id: 'remote-proj',
+              status: 'COMPLETE',
+              sync_status: 'conflict',
+              has_archive: true,
+            },
+          }}
+          isSelectedForCompare={false}
+          canSelectForCompare={false}
+          deleting={false}
+          canManageTests
+          federationActionBlocked={false}
+          pullDestination={{}}
+          onPullRemote={onPullRemote}
+        />,
+      )
+    })
+
+    const pullBtn = buttonByText(container, 'Pull')
+    expect(pullBtn?.disabled).toBe(true)
+    expect(pullBtn?.getAttribute('aria-describedby')).toBe('pull-blocked-remote-1')
+    expect(container.querySelector('#pull-blocked-remote-1')?.textContent).toContain('Compare this conflict before transferring.')
   })
 })
 

@@ -264,7 +264,7 @@ export default function RepositoryDetailsPanel({
             </button>
           )}
           {row.kind === 'test' && onOpenCommandCenter && (
-            <button type="button" className="btn btn-sm btn-secondary" onClick={() => onOpenCommandCenter(row.id, row.projectId)}>
+            <button type="button" className="btn btn-sm btn-secondary" aria-label={`Open ${row.name} in Command Center`} onClick={() => onOpenCommandCenter(row.id, row.projectId)}>
               Command Center
             </button>
           )}

@@ -1336,7 +1336,11 @@ export default function ExecutionPlansPanel({
           {plans.map(plan => {
             const inspected = inspectedPlanId === plan.id
             return (
-            <div className={`pp-row${inspected ? ' is-inspected' : ''}`} key={plan.id} data-help-topic="plan-run-mode">
+            <div
+              className={`pp-row${inspected ? ' is-inspected' : ''}`}
+              key={plan.id}
+              data-help-topic="plan-run-mode"
+            >
               <div className="pp-row-main">
                 <div className="pp-row-title">
                   <button
@@ -1408,21 +1412,22 @@ export default function ExecutionPlansPanel({
                   >
                     Run
                   </button>
-                  {/* One action on the card; the rest wait in More, as in the libraries. */}
-                  <RowActions label={plan.name}>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => startEdit(plan)}>
-                      Edit
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setSchedulesTarget(plan)}>
-                      Schedules
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => openApprovals(plan)}>
-                      Approvals
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm pp-menu-danger" disabled={busy} onClick={() => setDeleteTarget(plan)}>
-                      Delete
-                    </button>
-                  </RowActions>
+                  {!onInspectPlan && (
+                    <RowActions label={plan.name}>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => startEdit(plan)}>
+                        Edit
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setSchedulesTarget(plan)}>
+                        Schedules
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => openApprovals(plan)}>
+                        Approvals
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm pp-menu-danger" disabled={busy} onClick={() => setDeleteTarget(plan)}>
+                        Delete
+                      </button>
+                    </RowActions>
+                  )}
                 </div>
               )}
             </div>

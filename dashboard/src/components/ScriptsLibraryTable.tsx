@@ -10,7 +10,6 @@ import type { IssueDetail } from './IssueDetailsDialog'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import { assignmentSummary } from './libraryAssignmentModel'
 import { HealthCountBadge, ScriptHealthBadge } from './LibraryRowBadges'
-import ObjectArchiveControls from './ObjectArchiveControls'
 import { isAddressableScriptId } from './scriptIdentity'
 import {
   authoringHealthSummary,
@@ -26,7 +25,6 @@ import { secretBindingDisplayNames, secretDisplayName } from './secretBindingUti
 import SelectAllCheckbox from './SelectAllCheckbox'
 import { SortHeader } from './SortHeader'
 import type { ScriptLibrarySortField, ScriptRunSortField } from './useScriptsLibraryModel'
-import RowActions from './ux/RowActions'
 import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import './ux/WorkspaceDataTable.css'
 
@@ -80,7 +78,7 @@ interface Props {
   onChangeAssignment?: (script: StoredScript) => void
   onMove?: (script: StoredScript) => void
   movingScriptIds?: Set<string>
-  onDelete: (id: string) => void
+  onDelete?: (id: string) => void
   selectedScriptIds?: Set<string>
   onToggleScriptSelection?: (id: string) => void
   onToggleAllVisibleScripts?: (checked: boolean) => void
@@ -114,7 +112,6 @@ function isInteractiveRowTarget(target: EventTarget | null) {
 }
 
 export default function ScriptsLibraryTable({
-  onArchiveChanged,
   scripts,
   folders = [],
   folderPathById,
@@ -127,9 +124,6 @@ export default function ScriptsLibraryTable({
   onInspectRemoteItem,
   onToggleScriptRuns,
   onEdit,
-  onDelete,
-  onMove,
-  onChangeAssignment,
   movingScriptIds = new Set(),
   selectedScriptIds = new Set(),
   onToggleScriptSelection,
@@ -145,7 +139,6 @@ export default function ScriptsLibraryTable({
   onConfigureSecrets,
   onRetrySecretStatus,
   onValidateScriptDetails,
-  github,
 }: Props) {
   const [issueDialog, setIssueDialog] = useState<{ title: string; issues: IssueDetail[] } | null>(null)
   const localTableWrapRef = useRef<HTMLDivElement | null>(null)
@@ -267,9 +260,6 @@ export default function ScriptsLibraryTable({
                 const secretStatusUnknown = !scriptAddressable
                   || (requiresSecrets && secretStatusState !== undefined && secretStatusState !== 'ready')
                 const configureSecretsAvailable = scriptAddressable && Boolean(onConfigureSecrets) && requiresSecrets
-                const hostItem = scriptAddressable ? federation?.hostItemForLocal(scriptId) : undefined
-                const syncStatus = scriptAddressable ? federation?.syncStatusForLocal(scriptId) || 'local only' : 'unavailable'
-                const conflict = syncStatus === 'conflict'
                 const folderLabel = script.folder_id ? resolvedFolderPathById[script.folder_id] || script.folder_id : ''
                 const assignmentLabel = assignmentSummary(script.library_assignment)
                 const blockers = !secretStatusUnknown ? healthSummary.blockers : 0
@@ -424,109 +414,15 @@ export default function ScriptsLibraryTable({
                           Unavailable
                         </span>
                       ) : canManageScripts ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            disabled={movingScriptIds.has(scriptId)}
-                            aria-label={`${script.archived_at ? 'View' : 'Edit'} ${script.name}`}
-                            onClick={() => onEdit(scriptId)}
-                          >
-                            {script.archived_at ? 'View' : 'Edit'}
-                          </button>
-                          <RowActions className="library-more-actions" label={script.name}>
-                            {!script.archived_at && onChangeAssignment && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-ghost"
-                                disabled={deletingScriptIds.has(scriptId) || movingScriptIds.has(scriptId)}
-                                onClick={() => onChangeAssignment(script)}
-                              >
-                                Change application/releases…
-                              </button>
-                            )}
-                            {!script.archived_at && onMove && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-ghost"
-                                disabled={deletingScriptIds.has(scriptId) || movingScriptIds.has(scriptId)}
-                                onClick={() => onMove(script)}
-                              >
-                                Move to folder…
-                              </button>
-                            )}
-                            {!script.archived_at && configureSecretsAvailable && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-secondary"
-                                onClick={() => onConfigureSecrets?.(script)}
-                              >
-                                Configure secrets
-                              </button>
-                            )}
-                            {secretStatusUnknown && secretStatusState === 'error' && onRetrySecretStatus && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-ghost"
-                                onClick={() => onRetrySecretStatus(script)}
-                              >
-                                Retry secret check
-                              </button>
-                            )}
-                            <ObjectArchiveControls
-                              inMenu
-                              resourceType="script"
-                              resourceId={scriptId}
-                              resourceName={script.name}
-                              archivedAt={script.archived_at}
-                              updatedAt={script.script?.updated_at}
-                              canManage={!!canManageScripts}
-                              onChanged={onArchiveChanged || (() => undefined)}
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost"
-                              style={{ color: 'var(--danger-text)' }}
-                              disabled={deletingScriptIds.has(scriptId) || movingScriptIds.has(scriptId)}
-                              onClick={() => onDelete(scriptId)}
-                            >
-                              {deletingScriptIds.has(scriptId) ? 'Deleting…' : 'Delete'}
-                            </button>
-                            {github?.enabled && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-ghost"
-                                onClick={() => github.onPush(script)}
-                                title="Push this script to GitHub"
-                              >
-                                GitHub
-                              </button>
-                            )}
-                            {federation && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-secondary"
-                                  onClick={() => federation.onPushScript(script)}
-                                  disabled={federation.actionBlocked || conflict}
-                                  aria-describedby={conflict || (federation.actionBlocked && federation.actionBlockedReason) ? `push-blocked-${scriptId}` : undefined}
-                                >
-                                  Push
-                                </button>
-                                {(conflict || (federation.actionBlocked && federation.actionBlockedReason)) && (
-                                  <p id={`push-blocked-${scriptId}`} className="ux-row-actions-note">
-                                    {conflict ? 'Compare this conflict before transferring.' : federation.actionBlockedReason}
-                                  </p>
-                                )}
-                                {hostItem?.local_item_id && (
-                                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => federation.onCompare(scriptId, hostItem)}>
-                                    Compare
-                                  </button>
-                                )}
-                              </>
-                            )}
-                          </RowActions>
-                        </>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          disabled={movingScriptIds.has(scriptId)}
+                          aria-label={`${script.archived_at ? 'View' : 'Edit'} ${script.name}`}
+                          onClick={() => onEdit(scriptId)}
+                        >
+                          {script.archived_at ? 'View' : 'Edit'}
+                        </button>
                       ) : (
                         <span className="cell-muted">Read-only</span>
                       )}
@@ -538,7 +434,6 @@ export default function ScriptsLibraryTable({
               const { item } = entry
               const syncStatus = item.sync_status || 'host only'
               const conflict = syncStatus === 'conflict'
-              const href = federation?.remoteItemHref(item)
               const remoteMeta = remoteItemMetadata(item).join(' · ')
               const remoteInspected = inspectedRemoteKey === entry.key
 
@@ -594,31 +489,15 @@ export default function ScriptsLibraryTable({
                   <td className="cell-muted">{formatRemoteScriptActivity(item.updated_at)}</td>
                   <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }} onClick={event => event.stopPropagation()}>
                     {canManageScripts && federation ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-secondary"
-                          onClick={() => federation.onPullRemote(item)}
-                          disabled={federation.actionBlocked || conflict}
-                          title={conflict ? 'Compare this conflict before transferring.' : federation.actionBlockedReason}
-                        >
-                          Pull
-                        </button>
-                        {(item.local_item_id || href) && (
-                          <RowActions className="library-more-actions" label={item.name || item.id}>
-                            {item.local_item_id && (
-                              <button type="button" className="btn btn-sm btn-ghost" onClick={() => federation.onCompare(item.local_item_id!, item)}>
-                                Compare
-                              </button>
-                            )}
-                            {href && (
-                              <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer">
-                                Open in remote workspace
-                              </a>
-                            )}
-                          </RowActions>
-                        )}
-                      </>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        onClick={() => federation.onPullRemote(item)}
+                        disabled={federation.actionBlocked || conflict}
+                        title={conflict ? 'Compare this conflict before transferring.' : federation.actionBlockedReason}
+                      >
+                        Pull
+                      </button>
                     ) : (
                       <span className="cell-muted">Read-only</span>
                     )}
