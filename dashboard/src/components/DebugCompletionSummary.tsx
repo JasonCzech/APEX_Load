@@ -221,7 +221,7 @@ export function DebugSummaryRecordingDiff({ children, consumeFocusRequest, showH
   </section>
 }
 
-export default function DebugCompletionSummary({ snapshot, stale, unavailable, onSelectEvent, onOpenTimeline, onDownloadHAR, onExportSession, onRevealInScript, canRevealInScript, canEditAction, onEditAction, recordingDiff, loadComparison, tabRequest, consumeRecordingDiffFocus }: {
+export default function DebugCompletionSummary({ snapshot, stale, unavailable, onSelectEvent, onOpenTimeline, onDownloadHAR, onExportSession, onRevealInScript, canRevealInScript, canEditAction, onEditAction, recordingDiff, recordingDiffCount, loadComparison, tabRequest, consumeRecordingDiffFocus }: {
   snapshot: DebugCompletionSnapshot; stale: boolean; unavailable: boolean
   onSelectEvent: (index: number) => void
   onOpenTimeline?: () => void
@@ -235,6 +235,8 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
   onExportSession: () => Promise<void> | void
   /** The run compared with a recording (non-browser scripts), shown as the Recording diff sub-tab. */
   recordingDiff?: ReactNode
+  /** Optional count of actionable correlation findings displayed on the Recording diff tab badge. */
+  recordingDiffCount?: number
   /** Loads the script's load runs for the Debug vs load sub-tab; absent for an unsaved script. */
   loadComparison?: DebugLoadComparisonSource
   /** Opens a sub-tab from elsewhere (Request/Response's "Compare with recording"). */
@@ -375,6 +377,9 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
             onClick={() => setActiveTab('recording-diff')}
           >
             <span>Recording diff</span>
+            {typeof recordingDiffCount === 'number' && recordingDiffCount > 0 && (
+              <span className="debug-summary-tab-badge">{recordingDiffCount}</span>
+            )}
           </button>
         )}
         {loadComparison && (

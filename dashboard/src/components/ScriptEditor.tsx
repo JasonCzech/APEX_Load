@@ -1044,7 +1044,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [insertPhase, setInsertPhase] = useState<ScriptActionPhase>('action')
   const [insertPosition, setInsertPosition] = useState<InsertPosition>('end')
   // A replayed value about to replace its recorded copies in later steps, under review.
-  const [correlationReview, setCorrelationReview] = useState<{ source: StepPosition; sourceName: string; value: string; boundaries: { left: string; right: string }; suggestedName: string; taken: ReadonlySet<string>; uses: ValueUse[] } | null>(null)
+  const [recordingDiffCount, setRecordingDiffCount] = useState(0)
+  const [correlationReview, setCorrelationReview] = useState<{
+    source: StepPosition
+    sourceName: string
+    value: string
+    boundaries?: { left: string; right: string }
+    extractor?: ScriptExtractorDefinition
+    producerSurfaceLabel?: string
+    allowExtractorOnly?: boolean
+    extractorOnlyNote?: string
+    suggestedName: string
+    taken: ReadonlySet<string>
+    uses: ValueUse[]
+    onApplied?: () => void
+  } | null>(null)
   // Where a linked template's user steps go, beside the step it left selected
   // (that step object: an edit to it, or the script's JSON, retires the spot).
   const [templateSpot, setTemplateSpot] = useState<{ action: Action; position: InsertPosition } | null>(null)
@@ -4121,13 +4135,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const repairWillApply = Boolean(repairAction && effectiveRepair && applyCorrelationRepairToAction(repairAction, effectiveRepair) !== repairAction)
     const repairRequiresStructuralReview = Boolean(repairAction && effectiveRepair && correlationRepairRequiresStructuralBodyReview(repairAction, effectiveRepair))
     const extractorAlreadyExists = Boolean(sourceAction.extractors?.some(existing => existing.name === effectiveExtractor.name))
-    setScript(prev => {
-      let next = updateExtractorStep(prev, targetStep, target => addCorrelationExtractorIfMissing(target, effectiveExtractor))
-      if (repairWillApply && effectiveRepair && repairStep) {
-        next = updateExtractorStep(next, repairStep, target => applyCorrelationRepairToAction(target, effectiveRepair))
-      }
-      return next
-    })
+    let next = updateExtractorStep(script, targetStep, target => addCorrelationExtractorIfMissing(target, effectiveExtractor))
+    if (repairWillApply && effectiveRepair && repairStep) {
+      next = updateExtractorStep(next, repairStep, target => applyCorrelationRepairToAction(target, effectiveRepair))
+    }
+    replaceScriptWithHistory(next)
     const repairTargetLabel = repairStep && (repairStep.phase !== 'action' || repairStep.stepPath?.length)
       ? (repairAction?.name || `${formatDebugPhaseLabel(repairStep.phase).toLowerCase()} ${repairStep.actionIndex + 1}`)
       : effectiveRepair
@@ -8902,10 +8914,22 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   const applyCorrelationReview = (name: string, uses: ValueUse[]) => {
     if (!correlationReview) return
-    const result = applyValueCorrelation(script, correlationReview.source, savedValue(name, correlationReview.boundaries), uses)
-    replaceScriptWithHistory(result.script)
+    const extractor = correlationReview.extractor
+      ? { ...correlationReview.extractor, name }
+      : savedValue(name, correlationReview.boundaries!)
+    const result = applyValueCorrelation(script, correlationReview.source, extractor, uses)
+    let nextScript = result.script
+    const updatedSource = resolveExtractorStepAction(nextScript, correlationReview.source)
+    if (updatedSource && !(updatedSource.extractors || []).some(existing => existing.name === extractor.name)) {
+      nextScript = updateExtractorStep(nextScript, correlationReview.source, target => addCorrelationExtractorIfMissing(target, extractor))
+    }
+    replaceScriptWithHistory(nextScript)
+    correlationReview.onApplied?.()
     setCorrelationReview(null)
-    setSuccess(`Saved {{var.${name}}} on ${correlationReview.sourceName} and used it in ${result.replaced} ${result.replaced === 1 ? 'place' : 'places'}.${result.skipped ? ` ${result.skipped} could not be replaced exactly and keep the recorded value.` : ''} Undo puts the recorded values back; changes are not saved yet.`)
+    const summary = uses.length === 0
+      ? `Saved {{var.${name}}} on ${correlationReview.sourceName}.`
+      : `Saved {{var.${name}}} on ${correlationReview.sourceName} and used it in ${result.replaced} ${result.replaced === 1 ? 'place' : 'places'}.${result.skipped ? ` ${result.skipped} could not be replaced exactly and keep the recorded value.` : ''}`
+    setSuccess(`${summary} Undo puts the recorded values back; changes are not saved yet.`)
     setError('')
   }
   // The reference field last focused, for "This step produces" › Insert.
@@ -9772,6 +9796,37 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           })()}
           api={api}
           onAddExtractor={addExtractorDefinition}
+          onSummaryCountChange={setRecordingDiffCount}
+          onInspectEvent={eventIndex => {
+            openCenterTab(isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID)
+            setDebugDetailCollapsed(false)
+            setDebuggerTab('variables')
+            setExpandedReplayEvent(eventIndex)
+          }}
+          onReviewCorrelation={req => {
+            const normalizedSource = normalizeExtractorStepRef(req.source, req.source.actionIndex)
+            const taken = new Set(takenVariableNames(script))
+            let suggestedName = req.suggestedName
+            if (taken.has(suggestedName)) {
+              for (let suffix = 2; ; suffix++) {
+                const candidate = `${req.suggestedName}_${suffix}`
+                if (!taken.has(candidate)) { suggestedName = candidate; break }
+              }
+            }
+            setCorrelationReview({
+              source: normalizedSource,
+              sourceName: req.sourceName,
+              value: req.value,
+              extractor: req.extractor,
+              producerSurfaceLabel: req.producerSurfaceLabel,
+              allowExtractorOnly: req.allowExtractorOnly,
+              extractorOnlyNote: req.extractorOnlyNote,
+              suggestedName,
+              taken,
+              uses: req.value ? laterUses(script, normalizedSource, req.value) : [],
+              onApplied: req.onApplied,
+            })
+          }}
           onSelectAction={(actionIdx, step) => {
             const normalized = normalizeExtractorStepRef(step, actionIdx)
             const row = scriptPhaseActionRows.find(candidate => candidate.phase === normalized.phase && candidate.actionIndex === normalized.actionIndex)
@@ -9812,6 +9867,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         snapshot={debugCompletionSnapshot} stale={!replayEvidenceMatchesCurrentDraft}
         unavailable={runtimeVariablesUnavailable}
         recordingDiff={recordingDiff}
+        recordingDiffCount={recordingDiffCount}
         loadComparison={scriptId ? {
           listLoadRuns: () => api.listScriptLoadRuns(scriptId),
           // Loaded with the Debug vs load panel's own chunk, off ScriptEditor's.
@@ -11275,7 +11331,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         )
       })()}
       {insertSeed && <LazyLoadBoundary dialog title="The step insertion dialog could not be loaded." onDismiss={() => setInsertSeed(null)}><Suspense fallback={null}><AuthorInsertDialog protocol={script.protocol} seed={insertSeed} phase={insertPhase} position={insertPosition} anchorLabel={authorCodeFocus?.phase === insertPhase ? actionBreadcrumb(script, authorCodeFocus) : undefined} canInsertInside={Boolean(activeInspectorScope && ['control_loop', 'control_if'].includes(activeInspectorScope.action.type))} onPlan={(phase, position) => { setInsertPhase(phase); setInsertPosition(position) }} onInsert={insertPreparedAction} onInsertMany={insertPreparedActions} sharedData={insertSharedData} onClose={() => setInsertSeed(null)} onOpenThinkTime={() => { setInsertSeed(null); openCenterTab('runtime-settings'); selectRuntimeSettingsSection('think') }} library={renderActionLibrary()} /></Suspense></LazyLoadBoundary>}
-      {correlationReview && <CorrelationReviewDialog value={correlationReview.value} sourceName={correlationReview.sourceName} suggestedName={correlationReview.suggestedName} taken={correlationReview.taken} uses={correlationReview.uses} onApply={applyCorrelationReview} onClose={() => setCorrelationReview(null)} />}
+      {correlationReview && (
+        <CorrelationReviewDialog
+          value={correlationReview.value}
+          sourceName={correlationReview.sourceName}
+          suggestedName={correlationReview.suggestedName}
+          taken={correlationReview.taken}
+          uses={correlationReview.uses}
+          extractorPreview={correlationReview.extractor}
+          producerSurfaceLabel={correlationReview.producerSurfaceLabel}
+          allowExtractorOnly={correlationReview.allowExtractorOnly}
+          extractorOnlyNote={correlationReview.extractorOnlyNote}
+          onApply={applyCorrelationReview}
+          onClose={() => setCorrelationReview(null)}
+        />
+      )}
       {showSavedDiff && <IssueDetailsDialog title="Changes since last save" issues={(() => { const diff = changedDocumentLines(baselineJsonRef.current, jsonDirty ? jsonText : (canonicalScriptJson || formatScriptJsonCached(script))); return diff.removed || diff.added ? [{ id: 'saved-diff', severity: 'info', title: `Changed region starting at line ${diff.line}`, description: `BEFORE\n${diff.removed || '(empty)'}\n\nAFTER\n${diff.added || '(empty)'}` }] : [] })()} onClose={() => setShowSavedDiff(false)} />}
       {showAuthorProblems && <IssueDetailsDialog title="Author Problems" issues={editorIssueDetails} onClose={() => setShowAuthorProblems(false)} />}
       {datasetChange && <DatasetChangeReview change={datasetChange} affected={(script.parameters || []).filter(parameter => parameter.data_source?.trim().toLowerCase() === datasetChange.before.name.trim().toLowerCase()).map(parameter => parameter.name)} error={datasetChangeError} onApply={applyDatasetChange} onCancel={() => setDatasetChange(null)} />}

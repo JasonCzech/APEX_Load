@@ -18181,18 +18181,31 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
 
-    // Click "Add as extractor" on the local diff suggestion targeting #1 · Steps #1
-    const addFixBtn = Array.from(summary.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff steps"] button'))
-      .find(btn => btn.textContent === 'Add as extractor')!
-    expect(addFixBtn).toBeDefined()
+    // Click "Review & correlate…" on the local diff suggestion targeting #1 · Steps #1
+    let reviewFixBtn: HTMLButtonElement | undefined
+    await vi.waitFor(() => {
+      reviewFixBtn = Array.from(summary.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff findings"] button'))
+        .find(btn => btn.textContent === 'Review & correlate…')
+      expect(reviewFixBtn).toBeDefined()
+    })
     await act(async () => {
-      addFixBtn.click()
+      reviewFixBtn!.click()
     })
     await flushReact()
-    expect(container.querySelector('.editor-toast.success')?.textContent).toContain('Added extractor "csrf_token" on Issue csrf.')
+    const reviewDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(reviewDialog).not.toBeNull()
+    expect(reviewDialog.textContent).toContain('$.csrf_token')
+    const confirmBtn = Array.from(reviewDialog.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => btn.textContent === 'Add extractor only')!
+    expect(confirmBtn).toBeDefined()
+    await act(async () => {
+      confirmBtn.click()
+    })
+    await flushReact()
+    expect(container.querySelector('.editor-toast.success')?.textContent).toContain('Saved {{var.csrf_token}} on Issue csrf.')
 
     // Click the #1 · Steps #1 step badge and verify it selects the nested step inside the transaction
-    const txnStepBadge = Array.from(summary.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff steps"] .correlation-step-badge'))
+    const txnStepBadge = Array.from(summary.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff findings"] .correlation-step-badge'))
       .find(btn => btn.textContent?.trim() === '#1 · Steps #1')!
     expect(txnStepBadge).toBeDefined()
     await act(async () => {
@@ -18201,6 +18214,7 @@ describe('ScriptEditor', () => {
     await flushReact()
     expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
     expect(container.querySelector('.inspector-selection-path')?.textContent).toContain('actions[0].control.steps[0]')
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')?.disabled).toBe(false)
   })
 
   it('undoes a parameter field edit from the Parameters toolbar', async () => {

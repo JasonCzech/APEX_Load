@@ -83,4 +83,57 @@ describe('CorrelationReviewDialog', () => {
     await act(async () => dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(onClose).toHaveBeenCalledTimes(2)
   })
+
+  it('renders extractor configuration preview and supports extractor-only apply when no literal uses exist', async () => {
+    const onApply = vi.fn()
+    await act(async () => root.render(
+      <CorrelationReviewDialog
+        value="tok_987"
+        sourceName="Issue csrf"
+        producerSurfaceLabel='JSON $.csrf_token'
+        suggestedName="csrf_token"
+        taken={new Set()}
+        uses={[]}
+        extractorPreview={{ source: 'body', type: 'jsonpath', expression: '$.csrf_token', on_miss: 'fail' }}
+        allowExtractorOnly
+        onApply={onApply}
+        onClose={vi.fn()}
+      />,
+    ))
+
+    const spec = dialog().querySelector('[aria-label="Extractor configuration preview"]')!
+    expect(spec.textContent).toContain('Issue csrf · JSON $.csrf_token')
+    expect(spec.textContent).toContain('body · jsonpath')
+    expect(spec.textContent).toContain('$.csrf_token')
+    expect(dialog().textContent).toContain('This adds the extractor to Issue csrf only.')
+
+    const addOnlyBtn = [...dialog().querySelectorAll('button')].find(button => button.textContent === 'Add extractor only')!
+    expect(addOnlyBtn.disabled).toBe(false)
+    await act(async () => addOnlyBtn.click())
+    expect(onApply).toHaveBeenCalledWith('csrf_token', [])
+  })
+
+  it('switches to Add extractor only when allowExtractorOnly is true and all uses are unchecked', async () => {
+    const onApply = vi.fn()
+    await act(async () => root.render(
+      <CorrelationReviewDialog
+        value="abc123"
+        sourceName="Login"
+        suggestedName="token"
+        taken={new Set()}
+        uses={uses}
+        allowExtractorOnly
+        onApply={onApply}
+        onClose={vi.fn()}
+      />,
+    ))
+
+    for (const box of dialog().querySelectorAll<HTMLInputElement>('.correlation-review-use input')) {
+      await act(async () => box.click())
+    }
+    const btn = [...dialog().querySelectorAll('button')].find(button => button.textContent === 'Add extractor only')!
+    expect(btn.disabled).toBe(false)
+    await act(async () => btn.click())
+    expect(onApply).toHaveBeenCalledWith('token', [])
+  })
 })

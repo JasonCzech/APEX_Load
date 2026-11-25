@@ -301,17 +301,18 @@ describe('debug summary page', () => {
     const container = document.createElement('div'); document.body.appendChild(container)
     const root = createRoot(container)
     const diff = <p data-testid="diff">Compared with the recording</p>
-    const render = ({ recordingDiff = diff as ReactNode, tabRequest = null as TabRequest | null, unavailable = false } = {}) => act(() => root.render(
+    const render = ({ recordingDiff = diff as ReactNode, recordingDiffCount = 0, tabRequest = null as TabRequest | null, unavailable = false } = {}) => act(() => root.render(
       <Summary snapshot={snapshot} stale={false} unavailable={unavailable} onExportSession={vi.fn()} onSelectEvent={vi.fn()} onDownloadHAR={vi.fn()}
-        recordingDiff={recordingDiff} tabRequest={tabRequest} />))
+        recordingDiff={recordingDiff} recordingDiffCount={recordingDiffCount} tabRequest={tabRequest} />))
     const tabs = () => [...container.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Debug summary sections"] [role="tab"]')]
     const diffTab = () => container.querySelector<HTMLButtonElement>('#debug-summary-tab-recording-diff')
     const diffPanel = () => container.querySelector<HTMLElement>('#debug-summary-panel-recording-diff')
     const transactionsPanel = () => container.querySelector<HTMLElement>('#debug-summary-panel-transactions')!
     try {
       // A request already present at mount is not acted on.
-      render({ tabRequest: { tab: 'recording-diff', id: 1 } })
+      render({ tabRequest: { tab: 'recording-diff', id: 1 }, recordingDiffCount: 3 })
       expect(tabs().map(tab => tab.firstElementChild?.textContent)).toEqual(['Transactions', 'Errors and warnings', 'Recording diff'])
+      expect(diffTab()?.querySelector('.debug-summary-tab-badge')?.textContent).toBe('3')
       expect(diffTab()?.getAttribute('aria-selected')).toBe('false')
       expect(diffTab()?.tabIndex).toBe(-1)
       expect(diffTab()?.getAttribute('aria-controls')).toBe('debug-summary-panel-recording-diff')
