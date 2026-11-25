@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 100,
-  "fingerprint": "736417470d7dc495bfc1647056000572c7f08a781e22add7962362e828c6e464",
+  "fingerprint": "98af2b93ba4b0d8eec1e5547405f741f990b1c83e205e3e29d3aa9a4f837db61",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3125,6 +3125,29 @@
       ]
     },
     {
+      "name": "run_change_log",
+      "primary_key": ["revision","test_id"],
+      "columns": [
+        {"name":"changed_at","type":"DATETIME","not_null":true},
+        {"name":"op","type":"TEXT","not_null":true},
+        {"name":"revision","type":"BIGINT","not_null":true},
+        {"name":"test_id","type":"TEXT","not_null":true}
+      ],
+      "indexes": [
+        {"name":"idx_run_change_log_changed_at","columns":["changed_at"],"origin":"index"},
+        {"name":"sqlite_autoindex_run_change_log_1","columns":["revision","test_id"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "run_change_revision",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"id","type":"INTEGER"},
+        {"name":"pruned_through","type":"BIGINT","not_null":true,"default":"0"},
+        {"name":"revision","type":"BIGINT","not_null":true}
+      ]
+    },
+    {
       "name": "run_evidence_receipts",
       "primary_key": ["test_id","source_identity","source_generation"],
       "columns": [
@@ -4231,6 +4254,11 @@
         {"name":"idx_tests_status_start_time","columns":["status","start_time"],"descending":[false,true],"origin":"index"},
         {"name":"idx_tests_timeslot","columns":["timeslot_id"],"origin":"index"},
         {"name":"sqlite_autoindex_tests_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "triggers": [
+        "apexload_run_change_delete",
+        "apexload_run_change_insert",
+        "apexload_run_change_update"
       ]
     },
     {

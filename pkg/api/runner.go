@@ -266,6 +266,7 @@ type TestRunner struct {
 	haScriptRefresh          haRefreshCoalescer
 	haScriptContent          haContentToken
 	testReloadMu             sync.Mutex
+	runChangeSync            runChangeCursor // follower's run change log position; guarded by testReloadMu
 	haTestRefresh            haRefreshCoalescer
 	capacityBindingRefresh   haRefreshCoalescer
 	haScenarioRefreshMu      sync.Mutex

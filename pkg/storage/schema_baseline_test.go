@@ -176,6 +176,12 @@ var intendedAddedTables = []struct {
 	table       string
 	foreignKeys []string
 	indexes     []string
+	// integerKey marks an INTEGER PRIMARY KEY, which SQLite stores as the
+	// rowid with no autoindex.
+	integerKey bool
+	// checks are the columns with a CHECK, each a <table>_<column>_check
+	// constraint on PostgreSQL.
+	checks []string
 }{
 	{table: "run_report_annotations", foreignKeys: []string{"test_id"}},
 	{table: "run_report_verdicts", foreignKeys: []string{"test_id"}},
@@ -185,6 +191,26 @@ var intendedAddedTables = []struct {
 	// key leading on service_account_id, which also serves its foreign key.
 	{table: "service_account_role_bindings", foreignKeys: []string{"service_account_id"}, indexes: []string{"idx_service_account_role_bindings_scope_type_scope_id"}},
 	{table: "service_account_scopes", foreignKeys: []string{"service_account_id"}},
+	// The run change log (WP5.4): a singleton revision and the log, whose
+	// test_id has no foreign key (owner-approved R7 exception).
+	{table: "run_change_revision", integerKey: true, checks: []string{"id", "revision", "pruned_through"}},
+	{table: "run_change_log", indexes: []string{"idx_run_change_log_changed_at"}, checks: []string{"op"}},
+}
+
+// intendedAddedRoutines are the triggers (and on PostgreSQL the function) the
+// baseline adds on purpose: the run change log's triggers on tests (WP5.4).
+// The tests catalog object lists the triggers; withoutIntendedObjectChange
+// takes them out of it.
+var intendedAddedRoutines = map[storeDialect][]string{
+	storeDialectSQLite:   {"trigger:apexload_run_change_delete", "trigger:apexload_run_change_insert", "trigger:apexload_run_change_update"},
+	storeDialectPostgres: {"trigger:tests.apexload_run_change_tests", "constraint:tests.apexload_run_change_tests", "function:apexload_log_run_change()"},
+}
+
+// intendedTestsTriggers is the tests catalog object's trigger list, as the
+// baseline builds it and as the reference held it.
+var intendedTestsTriggers = map[storeDialect][2]string{
+	storeDialectSQLite:   {`"Triggers":["apexload_run_change_delete","apexload_run_change_insert","apexload_run_change_update"]`, `"Triggers":null`},
+	storeDialectPostgres: {`"Triggers":["apexload_run_change_tests"]`, `"Triggers":null`},
 }
 
 // intendedRemovedColumns are reference columns the baseline drops on purpose:
@@ -311,7 +337,10 @@ func baselineAddedObjects(dialect storeDialect) map[string]bool {
 			for _, column := range change.foreignKeys {
 				added["constraint:"+change.table+".apexload_fk_"+change.table+"_"+column] = true
 			}
-		} else {
+			for _, column := range change.checks {
+				added["constraint:"+change.table+"."+change.table+"_"+column+"_check"] = true
+			}
+		} else if !change.integerKey {
 			indexes = append(indexes, "sqlite_autoindex_"+change.table+"_1")
 		}
 		for _, index := range indexes {
@@ -320,6 +349,9 @@ func baselineAddedObjects(dialect storeDialect) map[string]bool {
 				added["relation:"+index] = true
 			}
 		}
+	}
+	for _, key := range intendedAddedRoutines[dialect] {
+		added[key] = true
 	}
 	for _, change := range intendedAddedColumns {
 		added["index:"+change.index] = true
@@ -574,6 +606,13 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 			definition = intendedTestsColumnJSON(column).ReplaceAllString(definition, "")
 			definition = intendedTestsColumnLine(column).ReplaceAllString(definition, "")
 		}
+		if strings.HasPrefix(key, "catalog:") {
+			triggers := intendedTestsTriggers[dialect]
+			if strings.Count(definition, triggers[0]) != 1 {
+				t.Errorf("%s does not list the run change triggers once: want %s", key, triggers[0])
+			}
+			definition = strings.Replace(definition, triggers[0], triggers[1], 1)
+		}
 		return definition
 	}
 	// An added column is taken out first; the table's other intended changes
@@ -665,6 +704,10 @@ func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
 			want[table] = append([]string(nil), tableRows...)
 		}
 	}
+	for _, row := range baselineIntendedAddedRows {
+		want[row.table] = append(want[row.table], row.baseline)
+		sort.Strings(want[row.table])
+	}
 	for _, change := range baselineIntendedRowChanges {
 		replaced := false
 		for i, row := range want[change.table] {
@@ -687,6 +730,12 @@ func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
 			t.Errorf("fresh %s seed rows of %s differ:\n got %q\nwant %q", dialect, table, got, wantRows)
 		}
 	}
+}
+
+// baselineIntendedAddedRows are seed rows of intendedAddedTables: the run
+// change singleton at its first revision (WP5.4).
+var baselineIntendedAddedRows = []struct{ table, baseline string }{
+	{table: "run_change_revision", baseline: "id=1|pruned_through=0|revision=1"},
 }
 
 // baselineIntendedRowChanges are the seed rows the baseline deliberately

@@ -171,6 +171,51 @@ archive backend, and generators. The deterministic repository soak is described
 in the AKS README [Integration readiness](../deployments/k8s/aks/README.md#integration-readiness) section and is a process-loss simulation, not that
 production evidence.
 
+#### Follower run refresh and run-write throughput
+
+Followers no longer list every run on each refresh. Triggers on `tests` append a
+`run_change_log` row for every run insert, delete and change (telemetry
+checkpoints excepted), stamped with the `run_change_revision` counter, and a
+follower reads only the runs logged since its cursor. An idle follower refresh is
+one statement (two while a run it had to skip, because a local runtime or an
+in-flight operation owned it, waits to be read again). A follower reloads every
+run when its cursor falls behind the 24-hour log horizon, when more than 5,000
+entries are pending, when it gains or loses leadership, and every 5 minutes as a
+reconcile. The leader prunes log rows older than 24 hours every 10 minutes.
+
+On PostgreSQL this has a cost the operator should know:
+
+- **Tracked run writes serialize.** Each committing transaction that changes a run
+  takes the `run_change_revision` row lock at commit, and, just before it, the
+  `scheduler_content_revision` and `start_admission_revision` rows. Measured on
+  a shared development container with 16 concurrent writers, the ceiling was
+  about 1,500 to 2,800 run writes per second, and about 6,300 on an otherwise idle
+  one, against about 22,000 for untracked writes (telemetry checkpoint writes are
+  untracked and not affected).
+- **Run writes wait behind run starts and editor commits.** A run start holds the
+  scheduler and admission rows from its admission check until it commits, and a
+  script, scenario or schedule save holds the scheduler row while it commits;
+  a run write committing meanwhile waits for them.
+- **Why the extra locks.** Deferred triggers take their counter rows at commit in
+  the order the transaction wrote its tables. A transaction that writes a run
+  before an admission-tracked table (for example a capacity binding: `tests` then
+  `capacity_reservations`) would otherwise take `run_change_revision` before
+  `start_admission_revision` while a run start takes them the other way round,
+  and the two deadlock. Taking the two other counters first keeps
+  `run_change_revision` last in every transaction.
+
+- **A VUser rescale can briefly stall the leader.** A VUser scale save (each ramp
+  step and each goal-controller adjustment) is written while the controller holds
+  its runner lock, so the scale's durable state and the in-memory run cannot
+  diverge. When it commits behind a run start or an editor commit holding the
+  scheduler or admission counter, every request that needs the runner lock waits
+  with it. The wait is typically milliseconds; as an upper illustration, a run
+  write waited 303 ms behind a counter held for 300 ms in a test.
+- **Deletes take the counters in order.** Run, project, scenario and schedule
+  deletes lock the scheduler counter, then the admission counter, just before
+  they commit, so a delete cannot take them in the opposite order to a run start
+  or a run write.
+
 All reconciler loops must be idempotent:
 
 - Schedule materialization uses a uniqueness key of `(schedule_id, planned_fire_time)` before creating a run.

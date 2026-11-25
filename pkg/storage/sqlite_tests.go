@@ -1998,9 +1998,13 @@ func deleteTestGraphTx(tx *storeTx, id, projectID string) error {
 		return err
 	}
 	if autoAssigned {
-		return deleteUneditedAutoScenarioTx(tx, autoScenarioID.String, projectID)
+		if err := deleteUneditedAutoScenarioTx(tx, autoScenarioID.String, projectID); err != nil {
+			return err
+		}
 	}
-	return nil
+	// The run delete writes capacity_reservations before scenario_schedules;
+	// both callers commit right after this returns.
+	return lockPostgresRevisionSingletonsBeforeCommit(tx)
 }
 
 func (s *SQLiteStore) MoveTest(id string, folderID *string) error {
