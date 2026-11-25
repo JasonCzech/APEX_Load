@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -48,6 +49,7 @@ type preparedHTTPChild struct {
 	requestVariables                       replayRequestVariables
 	publicEvidenceUnavailable              bool
 	publicationRedactionFailed             bool
+	cutOffByStop                           bool
 	retrySensitiveValues                   []string
 	result                                 *protocol.Result
 	debugEvidence                          *ReplayActionEvent
@@ -421,6 +423,13 @@ func (vu *VUser) runConcurrentHTTP(ctx context.Context, action dsl.Action, errCf
 	close(jobs)
 	wg.Wait()
 	group.completed = time.Now()
+	for i := range group.children {
+		child := &group.children[i]
+		if (child.err != nil && vu.cutOffByStop(child.err.Error())) ||
+			(child.result != nil && !child.result.Success && vu.cutOffByStop(child.result.ErrorMessage)) {
+			child.cutOffByStop = true
+		}
+	}
 	for _, child := range group.children {
 		if child.publicationRedactionFailed {
 			// The failed worker no longer carries a complete fresh classification.
@@ -516,6 +525,8 @@ func (vu *VUser) executeConcurrentHTTPSequence(ctx context.Context, action dsl.A
 	applyProtocolResultSourceMetadata(aggregate, group.metadata)
 	aggregate.Hierarchy = group.hierarchy
 	aggregate.PageName = group.pageName
+	emittedFailure := false
+	sawStopCutOff := false
 	for index := range group.children {
 		child := &group.children[index]
 		if err := vu.useConcurrentChildRedaction(child); err != nil {
@@ -526,8 +537,17 @@ func (vu *VUser) executeConcurrentHTTPSequence(ctx context.Context, action dsl.A
 		if child.err != nil || child.result == nil {
 			aggregate.Success = false
 			message := "concurrent HTTP child returned no result"
-			if child.err != nil {
-				message = scrubSensitiveTextWithConfig(child.err.Error(), child.redaction)
+			childErr := child.err
+			if childErr != nil {
+				message = scrubSensitiveTextWithConfig(childErr.Error(), child.redaction)
+			} else {
+				childErr = errors.New(message)
+			}
+			if child.cutOffByStop {
+				sawStopCutOff = true
+			} else {
+				vu.emitDebugActionFailure(child.authored.Name, child.authored.Type, child.started, max(0, child.completed.Sub(child.started)-child.quotaWait), childErr, vu.newDebugActionMetaIdx(&child.authored, child.action, action.Name, true, index, len(group.children)))
+				emittedFailure = true
 			}
 			if aggregate.ErrorMessage == "" || child.err == nil {
 				aggregate.ErrorMessage = message
@@ -538,7 +558,19 @@ func (vu *VUser) executeConcurrentHTTPSequence(ctx context.Context, action dsl.A
 			continue
 		}
 		vu.logDiagnosticResult("concurrent sequence action", child.authored.Name, child.action, child.result)
-		vu.recordResult(child.result, errCfg, vu.Script.Config.Log)
+		if child.cutOffByStop {
+			sawStopCutOff = true
+			var suppressMeta *debugActionMeta
+			if vu.debugSink != nil {
+				suppressMeta = &debugActionMeta{SuppressDebugEvent: true}
+			}
+			vu.recordResultWithDebugMeta(child.result, errCfg, vu.Script.Config.Log, suppressMeta)
+		} else {
+			vu.recordResultWithDebugMeta(child.result, errCfg, vu.Script.Config.Log, vu.newDebugActionMetaIdx(&child.authored, child.action, action.Name, true, index, len(group.children)))
+			if !child.result.Success {
+				emittedFailure = true
+			}
+		}
 		copySequenceSourceResult(aggregate, child.result)
 		if !child.result.Success {
 			aggregate.Success = false
@@ -559,6 +591,16 @@ func (vu *VUser) executeConcurrentHTTPSequence(ctx context.Context, action dsl.A
 	}
 	if err != nil {
 		aggregate.ErrorMessage = err.Error()
+	}
+	if ctx.Err() == nil && !aggregate.Success && !emittedFailure && !sawStopCutOff {
+		postJoinErr := err
+		if postJoinErr == nil && aggregate.ErrorMessage != "" {
+			postJoinErr = errors.New(aggregate.ErrorMessage)
+		}
+		if postJoinErr == nil {
+			postJoinErr = errors.New("concurrent HTTP group failed")
+		}
+		vu.emitDebugActionFailure(action.Name, action.Type, group.started, aggregate.Duration, postJoinErr, vu.newDebugSequenceActionMeta(action, nil, "", false, 0, 0))
 	}
 	if group.hierarchy != "" {
 		aggregate.Hierarchy = group.hierarchy

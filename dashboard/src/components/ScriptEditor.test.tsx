@@ -95,6 +95,8 @@ const apiMock = {
   getBrowserReplaySession: vi.fn(),
   startDraftScriptDebugSession: vi.fn(),
   startScriptDebugSession: vi.fn(),
+  preflightDraftScriptDebugConcurrency: vi.fn(),
+  preflightScriptDebugConcurrency: vi.fn(),
   previewBrowserToHTTP: vi.fn(),
   getScriptRecordingStatus: vi.fn(),
   pauseBrowserReplaySession: vi.fn(),
@@ -105,6 +107,13 @@ const apiMock = {
   stepScriptDebugSession: vi.fn(),
   stopScriptDebugSession: vi.fn(),
   getScriptDebugSession: vi.fn(),
+  exportScriptDebugSession: vi.fn(),
+  saveScriptDebugSession: vi.fn(),
+  listScriptDebugRuns: vi.fn(),
+  getScriptDebugRun: vi.fn(),
+  getScriptDebugRunEvidence: vi.fn(),
+  exportScriptDebugRun: vi.fn(),
+  deleteScriptDebugRun: vi.fn(),
   updateScriptDebugBreakpoints: vi.fn(),
   diagnoseScriptReplay: vi.fn(),
   diagnoseCorrelations: vi.fn(),
@@ -827,6 +836,7 @@ describe('ScriptEditor', () => {
       success: true,
       events: [],
     }))
+    apiMock.listScriptDebugRuns.mockResolvedValue({ script_id: 'script-1', runs: [], count: 0, limit: 50 })
     apiMock.startDraftBrowserReplaySession.mockResolvedValue({
       session: {
           ...unavailableRuntimeMetadata('browser-replay-1', 'running', '1'),
@@ -926,6 +936,22 @@ describe('ScriptEditor', () => {
       },
     })
     apiMock.getScriptRecordingStatus.mockResolvedValue({ exists: false })
+    apiMock.preflightDraftScriptDebugConcurrency.mockResolvedValue({
+      valid: true,
+      issues: [],
+      warnings: [],
+      limits: { max_vusers: 50, max_duration_seconds: 600, max_iterations: 100, max_per_project: 1, max_active: 4 },
+      effective_settings: { pacing: 'None', think_time: 'As scripted', error_handling: 'Stop', log_level: 'info', network_profile: 'unlimited', iteration_cap: 3, iteration_cap_overridden: false, runtime_override_fields: [] },
+      data_requirements: [],
+    })
+    apiMock.preflightScriptDebugConcurrency.mockResolvedValue({
+      valid: true,
+      issues: [],
+      warnings: [],
+      limits: { max_vusers: 50, max_duration_seconds: 600, max_iterations: 100, max_per_project: 1, max_active: 4 },
+      effective_settings: { pacing: 'None', think_time: 'As scripted', error_handling: 'Stop', log_level: 'info', network_profile: 'unlimited', iteration_cap: 3, iteration_cap_overridden: false, runtime_override_fields: [] },
+      data_requirements: [],
+    })
     apiMock.pauseBrowserReplaySession.mockResolvedValue({ session: {
           ...unavailableRuntimeMetadata('debug-session-1', 'paused', '1'), status: 'paused' } })
     apiMock.resumeBrowserReplaySession.mockResolvedValue({ session: {
@@ -955,6 +981,7 @@ describe('ScriptEditor', () => {
     container.remove()
     resetCachedDslHelpCatalogForTests()
     activeWebSocketSubscribers.clear()
+    window.localStorage.clear()
     vi.clearAllMocks()
     window.location.hash = ''
   })
@@ -16379,7 +16406,7 @@ describe('ScriptEditor', () => {
       // Run in step mode (starts paused)
       await act(async () => { debugBtn().click() })
       const menuLabels = Array.from(menu()?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') || []).map(item => item.textContent?.trim())
-      expect(menuLabels).toEqual(['Run a single iteration', 'Run 3 iterations', 'Run to breakpoint', 'Run to selected action', 'Run in step mode'])
+      expect(menuLabels).toEqual(['Run a single iteration', 'Run 3 iterations', 'Run to breakpoint', 'Run to selected action', 'Run in step mode', 'Run with multiple VUsers…'])
       const stepModeBtn = Array.from(menu()?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') || [])
         .find(item => item.textContent?.trim() === 'Run in step mode')!
       await act(async () => { stepModeBtn.click(); await Promise.resolve() })
@@ -16387,6 +16414,629 @@ describe('ScriptEditor', () => {
       expect(apiMock.startScriptDebugSession).toHaveBeenLastCalledWith('script-1', expect.objectContaining({
         start_paused: true,
       }))
+    })
+
+    it('opens the multi-VUser run dialog from Debug dropdown, strips single-user fields on start, disables step controls, and handles unsupported protocols', async () => {
+      // Unsupported protocol (browser) shows the menu item disabled with an explanatory reason.
+      const browserScript: ScriptDefinition = {
+        ...initialScript,
+        protocol: 'browser',
+        actions: [{ name: 'Navigate', type: 'navigate', target: 'https://shop.example.test' }],
+      } as ScriptDefinition
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-browser" initialScript={browserScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const browserMultiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      expect(browserMultiBtn.disabled).toBe(true)
+      expect(browserMultiBtn.title).toContain('HTTP, SOAP, WebSocket, and gRPC')
+    })
+
+    it('opens the multi-VUser run dialog from Debug dropdown, strips single-user fields on start, disables step controls, and updates strip from WS', async () => {
+      // HTTP script enables the item, opens the dialog, dispatches concurrency payload, disables stepping, and applies progress WS events.
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-session-1'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 3 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            },
+            events: [],
+          },
+        }
+      })
+      apiMock.getScriptDebugSession.mockImplementation(async (id: string) => ({
+        session: {
+          ...unavailableRuntimeMetadata(id, 'running', '1'),
+          id,
+          mode: 'concurrency',
+          group: 'Checkout Flow-debug',
+          protocol: 'http',
+          status: 'running',
+          started_at: '2026-11-24T00:00:00Z',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: {
+            config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 3 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+          },
+          events: [],
+        },
+      }))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const httpMultiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      expect(httpMultiBtn.disabled).toBe(false)
+      await act(async () => { httpMultiBtn.click() })
+      await flushReact()
+
+      // Debounced preflight runs after 150ms and enables Start run.
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(dialog).not.toBeNull()
+      expect(dialog.textContent).toContain('Runtime settings used')
+      const startBtn = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!
+      expect(startBtn.disabled).toBe(false)
+      await act(async () => {
+        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as Record<string, unknown>
+      expect(sentPayload.concurrency).toMatchObject({ vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 3 } })
+      for (const forbidden of ['iterations', 'breakpoints', 'break_on_failure', 'start_paused', 'browser', 'live_table_seeds']) {
+        expect(Object.prototype.hasOwnProperty.call(sentPayload, forbidden)).toBe(false)
+      }
+
+      // Live run disables step/pause controls with exact tooltip and enables Stop.
+      const stepBtn = container.querySelector<HTMLButtonElement>('.topbar-debug-action-step')!
+      const pauseBtn = container.querySelector<HTMLButtonElement>('.topbar-debug-action-pause')!
+      const stopBtn = container.querySelector<HTMLButtonElement>('.topbar-debug-action-stop')!
+      expect(stepBtn.disabled).toBe(true)
+      expect(stepBtn.title || stepBtn.getAttribute('data-tooltip')).toBe('Not available for a multi-VUser run')
+      expect(pauseBtn.disabled).toBe(true)
+      expect(pauseBtn.title || pauseBtn.getAttribute('data-tooltip')).toBe('Not available for a multi-VUser run')
+      expect(stopBtn.disabled).toBe(false)
+
+      // Progress WebSocket updates status strip without clearing session.
+      const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+      await act(async () => {
+        socket()({
+          type: 'script_debug_concurrency_progress',
+          debug_session_id: sentPayload.replay_session_id,
+          session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          progress: {
+            phase: 'steady',
+            planned_vusers: 5,
+            active_vusers: 4,
+            started_vusers: 5,
+            iterations_completed: 9,
+            requests: 27,
+            transactions: 9,
+            failures: 1,
+            elapsed_ms: 12_000,
+            requests_per_sec: 2.2,
+            errors_per_sec: 0.1,
+          },
+        })
+      })
+      await flushReact()
+      const strip = container.querySelector('[data-testid="concurrency-status-strip"]')!
+      expect(strip.textContent).toContain('4 of 5 VUsers active · 9 iterations · 1 error · 00:12')
+
+      // Live multi-VUser run disables outline gutter breakpoints and Break on failure; both re-enable after terminal completion.
+      const gutterBtn = container.querySelector<HTMLButtonElement>('button.script-outline-gutter')
+      expect(gutterBtn).not.toBeNull()
+      expect(gutterBtn!.disabled).toBe(true)
+      expect(gutterBtn!.title).toBe('Not available for a multi-VUser run')
+      await act(async () => { container.querySelector<HTMLButtonElement>('button.debug-options-summary-trigger')?.click() })
+      await flushReact()
+      const breakOnFailBox = findInputByLabelText(container, 'Break on failure')!
+      expect(breakOnFailBox.disabled).toBe(true)
+
+      await act(async () => {
+        socket()({
+          type: 'script_debug_completed',
+          debug_session_id: sentPayload.replay_session_id,
+          session: {
+            ...unavailableRuntimeMetadata(String(sentPayload.replay_session_id), 'completed', '2'),
+            id: sentPayload.replay_session_id,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'completed',
+            log_level: 'info',
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:15Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            events: [],
+          },
+          report: {
+            replay_session_id: sentPayload.replay_session_id,
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:15Z',
+            success: true,
+            events: [{
+              event_id: 'done-1',
+              event_index: 0,
+              phase: 'action',
+              action_index: 0,
+              action_name: initialScript.actions[0].name,
+              action_type: 'request',
+              target: '/',
+              started_at: '2026-11-24T00:00:01Z',
+              completed_at: '2026-11-24T00:00:02Z',
+              duration_ms: 1000,
+              success: true,
+              vuser_id: 0,
+              run_iteration: 1,
+            }],
+          },
+        })
+      })
+      await flushReact()
+      expect(findInputByLabelText(container, 'Break on failure')?.disabled).toBe(false)
+      expect(strip.textContent).toContain('Completed')
+    })
+
+    it('auto-opens concurrency Debug summary on completion, exports CSV, and prefills Edit & run', async () => {
+      const config = {
+        vusers: 6,
+        stop: { mode: 'iterations' as const, iterations_per_vuser: 2 },
+        ramp_up_seconds: 1,
+        think_time: 'ignore' as const,
+        capture: { sampled_vusers: 3 },
+      }
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-summary-session'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: { config },
+            events: [],
+          },
+        }
+      })
+      const summaryPayload = {
+        schema: 'apexload.script_debug_concurrency_summary.v1',
+        outcome: 'failed',
+        outcome_reasons: ['Requests failed on concurrent checkout'],
+        config,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        started_at: '2026-11-24T00:00:00Z',
+        completed_at: '2026-11-24T00:00:02Z',
+        elapsed_ms: 2000,
+        ramp_up_ms: 1000,
+        steady_state_ms: 1000,
+        vusers: { planned: 6, started: 6, peak_active: 6, init_failures: 0 },
+        iterations: { expected: 12, started: 12, completed: 12, passed: 10, failed: 2, interrupted: 0 },
+        totals: { requests: 12, request_failures: 2, request_interrupted: 0, transactions: 12, transaction_failures: 2, transaction_interrupted: 0, error_rate: 0.1667, bytes_sent: 0, bytes_received: 0, throughput_rps: 6, steady_state_rps: 6 },
+        requests: [{ name: 'Get homepage', phase: 'action', count: 12, failures: 2, interrupted: 0, min_ms: 10, avg_ms: 25, p50_ms: 20, p90_ms: 40, p95_ms: 50, p99_ms: 60, max_ms: 70, bytes: 0 }],
+        error_groups: [{ class: 'http_5xx', action: 'Get homepage', phase: 'action', status_code: 500, message: 'HTTP 500', count: 2, vusers_affected: [0, 2], first_seen_offset_ms: 50, last_seen_offset_ms: 200 }],
+        evidence: { sampled_vuser_ids: [0, 1, 2], events_retained: 2, events_dropped: 0, failure_events_retained: 2, failure_events_dropped: 0, logs_retained: 2, logs_dropped: 0 },
+        reconciliation: { status: 'consistent', sink_transactions: 12, engine_transactions: 12, sink_transaction_failures: 2, engine_transaction_errors: 2, sink_iterations_completed: 12, engine_iterations_completed: 12, engine_dropped_results: 0 },
+      }
+      apiMock.getScriptDebugSession.mockImplementation(async (id: string) => ({
+        session: {
+          ...unavailableRuntimeMetadata(id, 'completed', '2'),
+          id,
+          mode: 'concurrency',
+          group: 'Checkout Flow-debug',
+          protocol: 'http',
+          status: 'completed',
+          started_at: '2026-11-24T00:00:00Z',
+          completed_at: '2026-11-24T00:00:02Z',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: { config, summary: summaryPayload },
+          report: {
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            success: false,
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:02Z',
+            replay_session_id: id,
+            events: [],
+          },
+          events: [],
+        },
+      }))
+      apiMock.exportScriptDebugSession.mockResolvedValueOnce(new Blob(['section,name\nOverview,ok\n'], { type: 'text/csv' }))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!.click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await flushReact()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as { replay_session_id?: string }
+      const sid = String(sentPayload.replay_session_id)
+      const terminalReport = {
+        group: 'Checkout Flow-debug',
+        protocol: 'http',
+        success: false,
+        started_at: '2026-11-24T00:00:00Z',
+        completed_at: '2026-11-24T00:00:02Z',
+        replay_session_id: sid,
+        events: [],
+      }
+      const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+      await act(async () => {
+        socket()({
+          type: 'script_debug_completed',
+          debug_session_id: sid,
+          report: terminalReport,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'completed', '2'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'completed',
+            started_at: '2026-11-24T00:00:00Z',
+            completed_at: '2026-11-24T00:00:02Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            report: terminalReport,
+            concurrency: {
+              config,
+              summary: summaryPayload,
+            },
+            events: [],
+          },
+        })
+      })
+      await flushReact()
+      await vi.waitFor(async () => {
+        await flushReact()
+        expect(container.querySelector('[data-testid="concurrency-debug-summary"]')).not.toBeNull()
+      }, { timeout: 3000 })
+
+      const summaryEl = container.querySelector('[data-testid="concurrency-debug-summary"]')!
+      expect(summaryEl.textContent).toContain('Failed')
+      expect(summaryEl.textContent).toContain('6 VUsers')
+
+      const exportCsvBtn = Array.from(summaryEl!.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Export CSV'))!
+      await act(async () => { exportCsvBtn.click() })
+      await flushReact()
+      expect(apiMock.exportScriptDebugSession).toHaveBeenCalledWith(sid, 'csv')
+
+      const editAndRunBtn = Array.from(summaryEl!.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Edit & run'))!
+      await act(async () => { editAndRunBtn.click() })
+      await flushReact()
+      const reopenDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(reopenDialog).not.toBeNull()
+      const dialogInputByLabel = (labelText: string) => {
+        const label = Array.from(reopenDialog.querySelectorAll<HTMLLabelElement>('label')).find(l => l.textContent?.includes(labelText))
+        const forId = label?.getAttribute('for')
+        return forId ? reopenDialog.querySelector<HTMLInputElement>(`[id="${forId}"]`) : label?.querySelector('input')
+      }
+      expect(dialogInputByLabel('VUsers')?.value).toBe('6')
+      expect(dialogInputByLabel('Iterations per VUser')?.value).toBe('2')
+    })
+
+    it('clears concurrency progress strip to Stopped when session polling expires with 404', async () => {
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-expire-1'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            log_level: 'info',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+              progress: {
+                phase: 'steady',
+                planned_vusers: 3,
+                active_vusers: 3,
+                started_vusers: 3,
+                iterations_completed: 2,
+                requests: 4,
+                transactions: 2,
+                failures: 0,
+                elapsed_ms: 3000,
+                requests_per_sec: 1.3,
+                errors_per_sec: 0,
+              },
+            },
+            events: [],
+          },
+        }
+      })
+      apiMock.getScriptDebugSession.mockRejectedValueOnce(new ApiError('not found', 404))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await flushReact()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+      await flushReact()
+
+      const strip = container.querySelector('[data-testid="concurrency-status-strip"]')!
+      expect(strip.textContent).toContain('Stopped')
+      expect(strip.textContent).not.toContain('Steady')
+    })
+
+    it('admits in-flight concurrency cursor polls even when a same-revision script_debug_event WS message arrives first', async () => {
+      let resolvePoll!: (value: unknown) => void
+      apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+        const sid = payload.replay_session_id || 'multi-vuser-race-1'
+        return {
+          replay_session_id: sid,
+          debug_session_id: sid,
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            },
+            events: [],
+            logs: [],
+          },
+        }
+      })
+      apiMock.getScriptDebugSession.mockImplementationOnce(() => new Promise(resolve => { resolvePoll = resolve }))
+
+      await act(async () => {
+        root.render(<KeyboardShortcutProvider>{withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)}</KeyboardShortcutProvider>)
+      })
+      await flushReact()
+      // Verify F9 shortcut actually toggles breakpoints while idle (non-vacuous provider wiring).
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }))
+      })
+      await flushReact()
+      expect(container.querySelectorAll('.action-breakpoint-button.active').length).toBeGreaterThan(0)
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }))
+      })
+      await flushReact()
+      expect(container.querySelectorAll('.action-breakpoint-button.active')).toHaveLength(0)
+
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const debugBtn = () => container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn().click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await flushReact()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      expect(apiMock.getScriptDebugSession).toHaveBeenCalledTimes(1)
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as Record<string, unknown>
+      const sid = String(sentPayload.replay_session_id)
+      const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+
+      // WS event arrives while GET poll is still in flight at same state_revision '1'.
+      await act(async () => {
+        socket()({
+          type: 'script_debug_event',
+          debug_session_id: sid,
+          session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          state_revision: '1',
+          status: 'running',
+          event_index: 0,
+          event: {
+            event_id: 'ev-ws-0',
+            event_index: 0,
+            phase: 'action',
+            action_index: 0,
+            action_name: initialScript.actions[0].name,
+            action_type: 'request',
+            target: '/',
+            started_at: '2026-11-24T00:00:01Z',
+            completed_at: '2026-11-24T00:00:01.050Z',
+            duration_ms: 50,
+            success: true,
+            vuser_id: 0,
+            run_iteration: 1,
+          },
+        })
+      })
+      await flushReact()
+
+      // Resolve in-flight GET poll carrying retained logs (only delivered by polling).
+      await act(async () => {
+        resolvePoll({
+          session: {
+            ...unavailableRuntimeMetadata(sid, 'running', '1'),
+            id: sid,
+            mode: 'concurrency',
+            group: 'Checkout Flow-debug',
+            protocol: 'http',
+            status: 'running',
+            started_at: '2026-11-24T00:00:00Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            },
+            events: [],
+            logs: [{
+              id: 'log-poll-1',
+              seq: 7,
+              timestamp: '2026-11-24T00:00:01Z',
+              level: 'info',
+              category: 'action',
+              message: 'Polled log survived concurrent WS event',
+              phase: 'action',
+              action_index: 0,
+              vuser_id: 0,
+              run_iteration: 1,
+            }],
+          },
+        })
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.textContent).toContain('Polled log survived concurrent WS event')
+
+      // Sending live steady progress and stopping immediately reflects stopping progress from stop response.
+      await act(async () => {
+        socket()({
+          type: 'script_debug_concurrency_progress',
+          debug_session_id: sid,
+          session_incarnation: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          progress: {
+            phase: 'steady',
+            planned_vusers: 3,
+            active_vusers: 3,
+            iterations_completed: 1,
+            requests: 2,
+            transactions: 0,
+            failures: 0,
+            elapsed_ms: 500,
+            requests_per_sec: 4,
+            errors_per_sec: 0,
+          },
+        })
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="concurrency-status-strip"]')?.textContent).toContain('Steady')
+
+      // Breakpoint keyboard shortcuts (F9 / Cmd+B) and Author gutter buttons are disabled during live concurrency runs.
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }))
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, metaKey: true, bubbles: true }))
+      })
+      expect(apiMock.updateScriptDebugBreakpoints).not.toHaveBeenCalled()
+
+      await act(async () => { modeChip('Author').click() })
+      await flushReact()
+      const authorGutterBtn = container.querySelector<HTMLButtonElement>('.action-breakpoint-button')
+      expect(authorGutterBtn).toBeTruthy()
+      expect(authorGutterBtn!.disabled).toBe(true)
+      expect(authorGutterBtn!.getAttribute('aria-label')).toBe('Not available for a multi-VUser run')
+      await act(async () => { authorGutterBtn!.click() })
+      expect(apiMock.updateScriptDebugBreakpoints).not.toHaveBeenCalled()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+
+      apiMock.stopScriptDebugSession.mockResolvedValueOnce({
+        session: {
+          ...unavailableRuntimeMetadata(sid, 'running', '2'),
+          id: sid,
+          mode: 'concurrency',
+          group: 'Checkout Flow-debug',
+          protocol: 'http',
+          status: 'running',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: {
+            config: { vusers: 3, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 3 } },
+            progress: {
+              phase: 'stopping',
+              planned_vusers: 3,
+              active_vusers: 2,
+              iterations_completed: 2,
+              requests: 3,
+              transactions: 0,
+              failures: 0,
+              elapsed_ms: 800,
+              requests_per_sec: 3.7,
+              errors_per_sec: 0,
+            },
+          },
+          events: [],
+          logs: [],
+        },
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="concurrency-status-strip"] button')?.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="concurrency-status-strip"]')?.textContent).toContain('Stopping')
     })
 
     it('reconciles Checks & readiness button tone and accessible description across secret probe states, blockers, and validation errors', async () => {
@@ -16673,13 +17323,15 @@ describe('ScriptEditor', () => {
       await press('ArrowDown')
       expect(focusedLabel()).toBe('Run in step mode')
       await press('ArrowDown')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
+      await press('ArrowDown')
       expect(focusedLabel()).toBe('Run a single iteration')
       await press('ArrowUp')
-      expect(focusedLabel()).toBe('Run in step mode')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
       await press('Home')
       expect(focusedLabel()).toBe('Run a single iteration')
       await press('End')
-      expect(focusedLabel()).toBe('Run in step mode')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
 
       // Escape from a command closes the menu, returns focus to the trigger and
       // does not reach the Escape shortcut, which would leave the Debug workspace.
@@ -16723,7 +17375,7 @@ describe('ScriptEditor', () => {
       await act(async () => { trigger()!.focus() })
       await press('ArrowUp', trigger()!)
       expect(menu()).not.toBeNull()
-      expect(focusedLabel()).toBe('Run in step mode')
+      expect(focusedLabel()).toBe('Run with multiple VUsers…')
       await press('Escape')
       expect(menu()).toBeNull()
 
@@ -22498,5 +23150,2092 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
     expect(container.querySelector('.script-save-status')?.textContent || '').not.toContain('Saved')
+  })
+
+  it('saves, reopens, inspects, compares, and deletes persisted single-user debug runs and handles 404 expiry', async () => {
+    const scriptDef: ScriptDefinition = {
+      name: 'Saved Runs Integration',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Cart', type: 'request', method: 'GET', target: '/cart' }],
+    }
+    const savedHeader = {
+      id: 'saved-run-1',
+      project_id: 'project-1',
+      script_id: 'script-saved-runs-1',
+      source_session_id: 'debug-session-1',
+      name: 'Cart baseline',
+      note: 'Verified cart lookup',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: 'scr-v1-abc',
+      script_content_hash: 'sha256:abc',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 120,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.12Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 120,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.12Z',
+        evidence_trimmed: true,
+        trimmed_counts: { screenshots: 1 },
+      },
+      evidence_bytes: 1024,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const savedMeta = {
+      ...savedHeader,
+      config: { group: 'Saved Runs Integration-debug', protocol: 'http', iterations: 1, log_level: 'info' },
+    }
+    const savedEvents = [{
+      event_id: 'ev-saved-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action',
+      action_name: 'Get Cart',
+      action_type: 'request',
+      method: 'GET',
+      target: '/cart',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.12Z',
+      duration_ms: 120,
+      status_code: 200,
+      success: true,
+    }]
+
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-saved-runs-1',
+      runs: [],
+      count: 0,
+      limit: 50,
+    })
+    apiMock.startScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+      replay_session_id: 'debug-session-1',
+      group: 'Saved Runs Integration-debug',
+      protocol: 'http',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.12Z',
+      success: true,
+      events: savedEvents,
+    }))
+    apiMock.saveScriptDebugSession.mockResolvedValueOnce({
+      run: savedMeta,
+      created: true,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({ run: savedMeta })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: 'saved-run-1',
+      script_id: 'script-saved-runs-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: 'debug-session-1',
+            group: 'Saved Runs Integration-debug',
+            protocol: 'http',
+            started_at: '2026-06-01T10:00:00Z',
+            completed_at: '2026-06-01T10:00:00.12Z',
+            success: true,
+            events: savedEvents,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Saved Runs Integration', iterations: 1 },
+    })
+    apiMock.deleteScriptDebugRun.mockResolvedValue(undefined)
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-saved-runs-1" initialScript={scriptDef} projectId="project-1" />)
+    })
+    await flushReact()
+
+    const flushLazy = async () => {
+      await act(async () => {
+        await vi.dynamicImportSettled()
+      })
+      await flushReact()
+    }
+
+    const debugBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+      .find(btn => btn.textContent?.trim() === 'Debug')!
+    await act(async () => { debugBtn.click() })
+    await flushLazy()
+
+    await act(async () => { findDebuggerRunButton(container)!.click() })
+    await flushLazy()
+
+    // Open Save run form, submit custom name/note, verify client_context omits variable values.
+    const summaryEl = container.querySelector<HTMLElement>('.center-tab-panel.active .debug-completion-summary')!
+    expect(summaryEl).not.toBeNull()
+    const saveRunBtn = Array.from(summaryEl.querySelectorAll('button')).find(b => b.textContent === 'Save run')!
+    await act(async () => { saveRunBtn.click() })
+    const form = summaryEl.querySelector<HTMLFormElement>('form.debug-save-run-form')!
+    const noteEl = form.querySelector<HTMLTextAreaElement>('textarea')!
+    act(() => {
+      changeInputValue(form.querySelector<HTMLInputElement>('input')!, 'Cart baseline')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(noteEl, 'Verified cart lookup')
+      noteEl.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(apiMock.saveScriptDebugSession).toHaveBeenCalledWith('debug-session-1', expect.objectContaining({
+      name: 'Cart baseline',
+      note: 'Verified cart lookup',
+      client_context: expect.not.objectContaining({ variables: expect.anything(), breakpoints: expect.anything() }),
+    }))
+    expect(summaryEl.textContent).toContain('Saved: Cart baseline')
+
+    // Simulated reload: mount fresh editor with Saved runs (1), reopen, verify trimmed notice and drill-down.
+    await act(async () => { root.unmount() })
+    root = createRoot(container)
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-saved-runs-1',
+      runs: [savedHeader],
+      count: 1,
+      limit: 50,
+    })
+    await act(async () => {
+      root.render(
+        <ScriptEditor
+          scriptId="script-saved-runs-1"
+          initialScript={scriptDef}
+          projectId="project-1"
+          initialWorkspace="debug"
+        />,
+      )
+    })
+    await flushLazy()
+    const savedDetails = container.querySelector('details.debug-saved-runs')!
+    expect(savedDetails.textContent).toContain('Saved runs (1)')
+    await act(async () => {
+      savedDetails.querySelector<HTMLButtonElement>('button[aria-label="Open Cart baseline"]')!.click()
+    })
+    await flushLazy()
+    const reopenedSummary = container.querySelector<HTMLElement>('.center-tab-panel.active .debug-completion-summary')!
+    expect(reopenedSummary.textContent).toContain('Saved run')
+    expect(reopenedSummary.textContent).toContain('Some evidence was trimmed when this run was saved (1 screenshot).')
+
+    // Run a new live debug session (session-2) -> clears Saved run banner and opens timing diff against Cart baseline.
+    replaySessionIdMock.mockReturnValueOnce('debug-session-2')
+    const session2Report = {
+      replay_session_id: 'debug-session-2',
+      group: 'Saved Runs Integration-debug',
+      protocol: 'http',
+      started_at: '2026-06-01T10:05:00Z',
+      completed_at: '2026-06-01T10:05:00.09Z',
+      success: true,
+      events: [{ ...savedEvents[0], event_id: 'ev-live-2', duration_ms: 90 }],
+    }
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse(session2Report),
+      replay_session_id: 'debug-session-2',
+      debug_session_id: 'debug-session-2',
+      session: {
+        ...debugSessionResponse(session2Report).session,
+        ...unavailableRuntimeMetadata('debug-session-2', 'completed', '3'),
+      },
+    })
+    await act(async () => { findDebuggerRunButton(container)!.click() })
+    await flushLazy()
+    const liveSummary = container.querySelector<HTMLElement>('.center-tab-panel.active .debug-completion-summary')!
+    expect(liveSummary.querySelector('.debug-saved-run-banner')).toBeNull()
+    expect(container.querySelector('details.debug-run-diff-section')?.textContent).toContain('Cart baseline')
+
+    // Simulated 404 server expiry on save disables Save while preserving Export session.
+    apiMock.saveScriptDebugSession.mockRejectedValueOnce(new ApiError('script debug session not found', 404))
+    await act(async () => {
+      Array.from(liveSummary.querySelectorAll('button')).find(b => b.textContent === 'Save run')!.click()
+    })
+    const form2 = liveSummary.querySelector<HTMLFormElement>('form.debug-save-run-form')!
+    await act(async () => {
+      form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(Array.from(liveSummary.querySelectorAll('button')).find(b => b.textContent === 'Save run')?.disabled).toBe(true)
+    expect(Array.from(liveSummary.querySelectorAll('button')).find(b => b.textContent === 'Export session')?.disabled).toBeFalsy()
+
+    // Delete Cart baseline with inline confirmation.
+    const savedSectionAfter = container.querySelector('details.debug-saved-runs')!
+    await act(async () => {
+      savedSectionAfter.querySelector<HTMLButtonElement>('button[aria-label="Delete Cart baseline"]')!.click()
+    })
+    await act(async () => {
+      savedSectionAfter.querySelector<HTMLButtonElement>('button[aria-label="Confirm delete Cart baseline"]')!.click()
+    })
+    await flushReact()
+    expect(apiMock.deleteScriptDebugRun).toHaveBeenCalledWith('script-saved-runs-1', 'saved-run-1')
+    expect(container.querySelector('details.debug-saved-runs')?.textContent).toContain('Saved runs (0)')
+  })
+
+  it('binds Recording diff in a reopened saved run to savedRun evidence only when a recording exists', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Saved Recording Diff',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Cart', type: 'request', method: 'GET', target: '/cart' }],
+    }
+    const savedHeader = {
+      id: 'saved-diff-1',
+      project_id: 'project-1',
+      script_id: 'script-diff-1',
+      source_session_id: 'debug-session-saved-diff',
+      name: 'Cart saved',
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'http',
+      script_content_revision: '',
+      script_content_hash: 'sha256:diff',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 140,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.14Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 0,
+        failed_actions: 1,
+        elapsed_ms: 140,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.14Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const savedEvents = [{
+      event_id: 'ev-diff-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action',
+      action_name: 'Get Cart',
+      action_type: 'request',
+      method: 'GET',
+      target: '/cart',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.14Z',
+      duration_ms: 140,
+      status_code: 403,
+      success: false,
+      error_message: 'HTTP 403',
+    }]
+
+    apiMock.getScriptRecordingStatus.mockResolvedValue({
+      exists: true,
+      correlation_usable: true,
+      request_count: 1,
+      correlation_request_count: 1,
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-diff-1',
+      runs: [savedHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedHeader, config: { group: 'Saved Recording Diff-debug', protocol: 'http', iterations: 1, log_level: 'info' } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: 'saved-diff-1',
+      script_id: 'script-diff-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: 'debug-session-saved-diff',
+            group: 'Saved Recording Diff-debug',
+            protocol: 'http',
+            started_at: '2026-06-01T10:00:00Z',
+            completed_at: '2026-06-01T10:00:00.14Z',
+            success: false,
+            events: savedEvents,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Saved Recording Diff', iterations: 1 },
+    })
+    apiMock.diagnoseScriptReplay.mockResolvedValue({
+      suggestions: [],
+      compared_recorded_steps: 1,
+      total_recorded_steps: 1,
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <ScriptEditor
+            scriptId="script-diff-1"
+            initialScript={scriptDef}
+            projectId="project-1"
+            initialWorkspace="debug"
+          />,
+        )
+      })
+      await flushLazy()
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Cart saved"]')!.click()
+      })
+      await flushLazy()
+
+      const recordingDiffTab = container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-recording-diff')!
+      expect(recordingDiffTab).not.toBeNull()
+      await act(async () => { recordingDiffTab.click() })
+      await flushLazy()
+
+      const diagnoseBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-summary-panel-recording-diff button'))
+        .find(b => b.textContent?.includes('Diagnose'))!
+      await act(async () => { diagnoseBtn.click() })
+      await flushReact()
+
+      expect(apiMock.diagnoseScriptReplay).toHaveBeenCalledWith('script-diff-1', expect.any(Array), 'debug-session-saved-diff')
+      expect(container.querySelector('#debug-summary-panel-recording-diff')?.textContent).toContain('No correlation issues detected')
+
+      // When no recording exists on the script, reopening a saved run hides Recording diff.
+      apiMock.getScriptRecordingStatus.mockResolvedValue({ exists: false })
+      await act(async () => { root.unmount() })
+      const root2 = createRoot(container)
+      try {
+        await act(async () => {
+          root2.render(
+            <ScriptEditor
+              scriptId="script-diff-1"
+              initialScript={scriptDef}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />,
+          )
+        })
+        await flushLazy()
+        await act(async () => {
+          container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Cart saved"]')!.click()
+        })
+        await flushLazy()
+        expect(container.querySelector('.center-tab-panel.active #debug-summary-tab-recording-diff')).toBeNull()
+      } finally {
+        await act(async () => { root2.unmount() })
+      }
+    } finally {
+      apiMock.getScriptRecordingStatus.mockResolvedValue({ exists: false })
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('ignores out-of-order saved-run open rejections and disables Edit/export-error cleanly across revision mismatch and action edits', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Race & Stale Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Home', type: 'request', method: 'GET', target: '/home' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-race-1', 'project-1')
+    const currentRev = pair.projection.content_revision
+
+    const makeHeader = (id: string, name: string, rev: string) => ({
+      id,
+      project_id: 'project-1',
+      script_id: 'script-race-1',
+      source_session_id: `sess-${id}`,
+      name,
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'http',
+      script_content_revision: rev,
+      script_content_hash: `sha256:${id}`,
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 80,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.08Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 0,
+        failed_actions: 1,
+        elapsed_ms: 80,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.08Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    })
+    const runA = makeHeader('run-a', 'Run A Slow', 'rev-old')
+    const runB = makeHeader('run-b', 'Run B Mismatch', 'rev-old')
+    const runMatch = makeHeader('run-match', 'Run Match Current', currentRev)
+    const byId = new Map([
+      [runA.id, runA],
+      [runB.id, runB],
+      [runMatch.id, runMatch],
+    ])
+    const makeEvidence = (run: typeof runA) => ({
+      run_id: run.id,
+      script_id: 'script-race-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: run.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: run.source_session_id,
+            group: 'Race & Stale Check-debug',
+            protocol: 'http',
+            started_at: run.started_at,
+            completed_at: run.completed_at,
+            success: false,
+            events: [{
+              event_id: `ev-${run.id}`,
+              action_index: 0,
+              event_index: 0,
+              phase: 'action',
+              action_name: 'Get Home',
+              action_type: 'request',
+              method: 'GET',
+              target: '/home',
+              started_at: run.started_at,
+              completed_at: run.completed_at,
+              duration_ms: 80,
+              status_code: 500,
+              success: false,
+              error_message: 'HTTP 500',
+            }],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Race & Stale Check', iterations: 1 },
+    })
+
+    let rejectRunA!: (err: unknown) => void
+    const deferredRunA = new Promise((_resolve, reject) => { rejectRunA = reject })
+
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-race-1',
+      runs: [runA, runB, runMatch],
+      count: 3,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockImplementation(async (_sid: string, runId: string) => {
+      if (runId === 'run-a') {
+        await deferredRunA
+      }
+      const meta = byId.get(runId) || runB
+      return { run: { ...meta, config: { protocol: 'http', iterations: 1 } } }
+    })
+    apiMock.getScriptDebugRunEvidence.mockImplementation(async (_sid: string, runId: string) => (
+      makeEvidence(byId.get(runId) || runB)
+    ))
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <TopbarContributionProvider>
+            <TopbarContributionHarness />
+            <RealScriptEditor
+              scriptId="script-race-1"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </TopbarContributionProvider>,
+        )
+      })
+      await flushLazy()
+
+      // Start opening Run A (slow), then immediately click Open on Run B (fast).
+      act(() => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Run A Slow"]')!.click()
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Run B Mismatch"]')!.click()
+      })
+      await flushLazy()
+
+      expect(container.querySelector('.center-tab-panel.active .debug-saved-run-banner')?.textContent).toContain('Run B Mismatch')
+
+      // Reject slow Run A late -> must NOT clobber Run B Mismatch or leak alert into DebugSavedRuns.
+      await act(async () => {
+        rejectRunA(new Error('Run A load failed'))
+        await Promise.resolve()
+      })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-saved-run-banner')?.textContent).toContain('Run B Mismatch')
+      expect(container.querySelector('details.debug-saved-runs [role="alert"]')).toBeNull()
+
+      // Mismatched revision marks Summary stale and disables Edit Get Home in Errors and warnings.
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).toContain('earlier draft')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-issues')!.click()
+      })
+      await flushReact()
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Edit Get Home"]')?.disabled).toBe(true)
+
+      // Saved-run export error surfaces cleanly via editor error banner rather than an unhandled rejection.
+      apiMock.exportScriptDebugRun.mockRejectedValueOnce(new Error('Saved run not found'))
+      await act(async () => {
+        const exportBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.center-tab-panel.active .debug-completion-summary button'))
+          .find(b => b.textContent === 'Export session')!
+        exportBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(container.textContent).toContain('Saved run not found')
+
+      // Opening the matching-revision run enables Edit Get Home cleanly (not stale).
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Run Match Current"]')!.click()
+      })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).not.toContain('earlier draft')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-issues')!.click()
+      })
+      await flushReact()
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Edit Get Home"]')?.disabled).toBe(false)
+
+      // Switch to Author, mutate the action target, then switch back to Debug -> Summary -> now stale and Edit disabled.
+      const authorChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="topbar-contribution"] button'))
+        .find(b => b.textContent?.trim() === 'Author')!
+      await act(async () => { authorChip.click() })
+      await flushLazy()
+      const targetInput = Array.from(container.querySelectorAll<HTMLInputElement>('.action-editor-panel input'))
+        .find(input => input.value === '/home')!
+      expect(targetInput).toBeDefined()
+      await act(async () => { changeInputValue(targetInput, '/home-edited') })
+      await flushReact()
+
+      const debugChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="topbar-contribution"] button'))
+        .find(b => b.textContent?.trim() === 'Debug')!
+      await act(async () => { debugChip.click() })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).toContain('earlier draft')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-issues')!.click()
+      })
+      await flushReact()
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Edit Get Home"]')?.disabled).toBe(true)
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('clears openedSavedRun on native browser replay start and disables Apply suggested selector for stale saved browser runs', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const browserScript: ScriptDefinition = {
+      name: 'Browser Saved Guard',
+      version: '1.0',
+      protocol: 'browser',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Open storefront', type: 'browser_goto', target: 'https://shop.example.test', selector: '#old' }],
+    }
+    const pair = authoringFixture(browserScript, 'script-br-saved', 'project-1')
+    const savedHeader = {
+      id: 'saved-br-1',
+      project_id: 'project-1',
+      script_id: 'script-br-saved',
+      source_session_id: 'debug-br-1',
+      name: 'Stale Browser Run',
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'browser',
+      script_content_revision: 'rev-old',
+      script_content_hash: 'sha256:br-old',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 90,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.09Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'browser',
+        iterations: 1,
+        passed_actions: 0,
+        failed_actions: 1,
+        elapsed_ms: 90,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.09Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const savedEventWithLocator = {
+      event_id: 'bev-saved-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action' as const,
+      action_name: 'Open storefront',
+      action_type: 'browser_goto',
+      target: 'https://shop.example.test',
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.09Z',
+      duration_ms: 90,
+      success: false,
+      error_message: 'selector not found',
+      diagnosis: { category: 'selector', cause: 'missing', confidence: 'high', suggested_locator: '#healed-login' },
+      repair_suggestions: [{ id: 'repair-br-1', action: 'Promote selector', reason: 'Self-healed locator', draft_patch_type: 'promote_selector', fields: { selector: '#healed-login' } }],
+    }
+
+    replaySessionIdMock.mockReturnValueOnce('live-br-match')
+    apiMock.startScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+      replay_session_id: 'live-br-match',
+      group: 'Browser Saved Guard-debug',
+      protocol: 'browser',
+      started_at: '2026-06-01T09:50:00Z',
+      completed_at: '2026-06-01T09:50:00.05Z',
+      success: true,
+      events: [{ ...savedEventWithLocator, event_id: 'bev-live', success: true, error_message: '', diagnosis: undefined, repair_suggestions: undefined }],
+    }))
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-br-saved',
+      runs: [savedHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedHeader, config: { protocol: 'browser', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: 'saved-br-1',
+      script_id: 'script-br-saved',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: 'debug-br-1',
+            group: 'Browser Saved Guard-debug',
+            protocol: 'browser',
+            started_at: savedHeader.started_at,
+            completed_at: savedHeader.completed_at,
+            success: false,
+            events: [savedEventWithLocator],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Browser Saved Guard', iterations: 1 },
+    })
+    apiMock.startBrowserReplaySession
+      .mockResolvedValueOnce({
+        replay_session_id: 'native-br-prior',
+        session: {
+          id: 'native-br-prior',
+          group: 'Browser Saved Guard-browser-replay',
+          protocol: 'browser',
+          status: 'running',
+          har_available: true,
+          started_at: '2026-06-01T09:55:00Z',
+          events: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        replay_session_id: 'native-br-2',
+        session: {
+          id: 'native-br-2',
+          group: 'Browser Saved Guard-browser-replay',
+          protocol: 'browser',
+          status: 'running',
+          started_at: '2026-06-01T10:10:00Z',
+          events: [],
+        },
+      })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <TopbarContributionProvider>
+            <TopbarContributionHarness />
+            <RealScriptEditor
+              scriptId="script-br-saved"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </TopbarContributionProvider>,
+        )
+      })
+      await flushLazy()
+
+      // First run a matching live browser debug session (sets replayEditableActionsKey === currentEditableActionsKey).
+      const liveRunBtn = container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action')!
+      expect(liveRunBtn).not.toBeNull()
+      await act(async () => { liveRunBtn.click() })
+      await flushLazy()
+
+    await act(async () => {
+      // First complete a native browser replay so nativeReplaySessionId/HarAvailable are populated.
+      const nativeRegionInitial = container.querySelector<HTMLElement>('[aria-label="Native browser replay"]')!
+      const runInitialNativeBtn = Array.from(nativeRegionInitial.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+      runInitialNativeBtn.click()
+      await Promise.resolve()
+    })
+    await flushLazy()
+    await act(async () => {
+      Array.from(activeWebSocketSubscribers).forEach(sub => sub.onMessage?.({
+        type: 'browser_replay_completed',
+        replay_session_id: 'native-br-prior',
+        report: {
+          replay_session_id: 'native-br-prior',
+          group: 'Browser Saved Guard-browser-replay',
+          protocol: 'browser',
+          started_at: '2026-06-01T09:55:00Z',
+          completed_at: '2026-06-01T09:55:01Z',
+          success: true,
+          har_available: true,
+          events: [{
+            event_id: 'native-ev-prior',
+            event_index: 0,
+            phase: 'action',
+            action_index: 0,
+            action_name: 'Open storefront',
+            action_type: 'browser_goto',
+            target: 'https://shop.example.test',
+            success: true,
+            duration_ms: 40,
+            started_at: '2026-06-01T09:55:00Z',
+            completed_at: '2026-06-01T09:55:01Z',
+          }],
+        },
+      }))
+      await Promise.resolve()
+    })
+    await flushLazy()
+
+    // Also open a stale/mismatched saved browser run -> prior CompletedNativeReplayCard ('Download replay HAR' / 'Issues found') MUST hide,
+    // and Apply/Use suggested selector MUST remain hidden/disabled even after a prior matching live run.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Stale Browser Run"]')!.click()
+      })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-saved-run-banner')?.textContent).toContain('Stale Browser Run')
+
+      const browserTab = findCenterTab(container, 'Browser Replay')!
+      await act(async () => { browserTab.click() })
+      await flushLazy()
+      expect(container.querySelector('[aria-label="Native browser replay"]')?.textContent).not.toContain('Download replay HAR')
+      expect(container.querySelector('[aria-label="Native browser replay"]')?.textContent).not.toContain('Issues found')
+      const evidenceBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Selected browser action evidence"] button'))
+        .map(b => b.textContent?.trim())
+      expect(evidenceBtns).not.toContain('Use suggested selector')
+      expect(evidenceBtns).not.toContain('Apply suggested selector')
+
+      // Start native browser replay -> must clear openedSavedRun and show native completion on Summary instead of snapping back.
+      const nativeRegion = container.querySelector<HTMLElement>('[aria-label="Native browser replay"]')!
+      const runNativeBtn = Array.from(nativeRegion.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+      await act(async () => {
+        runNativeBtn.click()
+        await Promise.resolve()
+      })
+      await flushLazy()
+
+      await act(async () => {
+        Array.from(activeWebSocketSubscribers).forEach(sub => sub.onMessage?.({
+          type: 'browser_replay_completed',
+          replay_session_id: 'native-br-2',
+          report: {
+            replay_session_id: 'native-br-2',
+            group: 'Browser Saved Guard-browser-replay',
+            protocol: 'browser',
+            started_at: '2026-06-01T10:10:00Z',
+            completed_at: '2026-06-01T10:10:01Z',
+            success: true,
+            events: [{
+              event_id: 'native-ev-2',
+              event_index: 0,
+              phase: 'action',
+              action_index: 0,
+              action_name: 'Open storefront',
+              action_type: 'browser_goto',
+              target: 'https://shop.example.test',
+              success: true,
+              duration_ms: 50,
+              started_at: '2026-06-01T10:10:00Z',
+              completed_at: '2026-06-01T10:10:01Z',
+            }],
+          },
+        }))
+        await Promise.resolve()
+      })
+      await flushLazy()
+
+      await act(async () => { findCenterTab(container, 'Summary')!.click() })
+      await flushLazy()
+      expect(container.querySelector('.center-tab-panel.active .debug-saved-run-banner')).toBeNull()
+      expect(container.querySelector('.center-tab-panel.active .debug-completion-summary')?.textContent).toContain('native-br-2')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('derives failure pin, Variable Timeline, and F9 breakpoint shortcut targets from the active saved run', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Timeline & F9 Saved Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [
+        { name: 'Step One', type: 'request', method: 'GET', target: '/one' },
+        { name: 'Step Two', type: 'request', method: 'POST', target: '/two' },
+      ],
+    }
+    const pair = authoringFixture(scriptDef, 'script-tl-1', 'project-1')
+    const failedSaved = {
+      id: 'saved-tl-fail',
+      project_id: 'project-1',
+      script_id: 'script-tl-1',
+      source_session_id: 'sess-tl-fail',
+      name: 'Failed TL Run',
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:tl-fail',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 110,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.11Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 1,
+        elapsed_ms: 110,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.11Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const passedSaved = {
+      ...failedSaved,
+      id: 'saved-tl-pass',
+      source_session_id: 'sess-tl-pass',
+      name: 'Passed TL Run',
+      outcome: 'passed',
+      script_content_revision: 'rev-older',
+      header: { ...failedSaved.header, outcome: 'passed', passed_actions: 2, failed_actions: 0 },
+    }
+    const failEvs = [
+      {
+        event_id: 'ev-tl-1', action_index: 0, event_index: 0, phase: 'action' as const, action_name: 'Step One',
+        action_type: 'request', method: 'GET', target: '/one', started_at: failedSaved.started_at, completed_at: failedSaved.started_at,
+        duration_ms: 40, status_code: 200, success: true, extractions: { csrf_tok: 'abc-123' },
+      },
+      {
+        event_id: 'ev-tl-2', action_index: 1, event_index: 1, phase: 'action' as const, action_name: 'Step Two',
+        action_type: 'request', method: 'POST', target: '/two', started_at: failedSaved.completed_at, completed_at: failedSaved.completed_at,
+        duration_ms: 70, status_code: 500, success: false, error_message: 'Step two boom',
+      },
+    ]
+    const passEvs = [
+      { ...failEvs[0], event_id: 'ev-p-1' },
+      { ...failEvs[1], event_id: 'ev-p-2', status_code: 200, success: true, error_message: '' },
+    ]
+
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-tl-1',
+      runs: [failedSaved, passedSaved],
+      count: 2,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockImplementation(async (_sid: string, runId: string) => ({
+      run: { ...(runId === failedSaved.id ? failedSaved : passedSaved), config: { protocol: 'http', iterations: 1 } },
+    }))
+    apiMock.getScriptDebugRunEvidence.mockImplementation(async (_sid: string, runId: string) => ({
+      run_id: runId,
+      script_id: 'script-tl-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: runId === failedSaved.id ? failedSaved.header : passedSaved.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: runId === failedSaved.id ? failedSaved.source_session_id : passedSaved.source_session_id,
+            group: 'Timeline & F9 Saved Check-debug',
+            protocol: 'http',
+            started_at: failedSaved.started_at,
+            completed_at: failedSaved.completed_at,
+            success: runId !== failedSaved.id,
+            events: runId === failedSaved.id ? failEvs : passEvs,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Timeline & F9 Saved Check', iterations: 1 },
+    }))
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <TopbarContributionProvider>
+              <TopbarContributionHarness />
+              <RealScriptEditor
+                scriptId="script-tl-1"
+                initialScript={pair.projection.script}
+                initialAuthoring={pair}
+                projectId="project-1"
+                initialWorkspace="debug"
+              />
+            </TopbarContributionProvider>
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // Open failed saved run (no prior live session) -> Variable Timeline populates, and selecting passing Step One shows First failing action pin for Step Two.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Failed TL Run"]')!.click()
+      })
+      await flushLazy()
+
+      const variablesTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-controls*="variables"]') ||
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Variables')
+      if (variablesTab) {
+        await act(async () => { variablesTab.click() })
+        await flushReact()
+      }
+      expect(container.querySelector('.replay-variable-timeline')?.textContent).toContain('csrf_tok')
+
+      // Select passing Step One via Transactions inspect -> First failing action pin appears for Step Two, and F9 toggles breakpoint on Step One.
+      await act(async () => {
+        const inspectStepOne = container.querySelector<HTMLButtonElement>('.replay-variable-timeline-row')!
+        inspectStepOne.click()
+      })
+      await flushReact()
+      expect(container.querySelector('.replay-failure-pin')?.textContent).toContain('Step Two')
+      expect(debugOutlineGutter(container, 'Step One')?.className).toContain('none')
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(debugOutlineGutter(container, 'Step One')?.className).toContain('active')
+
+      // Now open the stale/mismatched passing saved run -> failure pin clears AND F9 on Step Two MUST NOT toggle from stale saved event.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Passed TL Run"]')!.click()
+      })
+      await flushLazy()
+      expect(container.querySelector('.replay-failure-pin')).toBeNull()
+      expect(debugOutlineGutter(container, 'Step Two')?.className).toContain('none')
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(debugOutlineGutter(container, 'Step Two')?.className).toContain('none')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('clears prior failing live pin/timeline and uses active saved run for toolbar Export and renderActionContextCard', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Live Fail Then Saved Pass',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [
+        { name: 'Step One', type: 'request', method: 'GET', target: '/one' },
+        { name: 'Step Two', type: 'request', method: 'POST', target: '/two' },
+      ],
+    }
+    const pair = authoringFixture(scriptDef, 'script-tl-live-pass', 'project-1')
+    const passedSaved = {
+      id: 'saved-pass-after-live-fail',
+      project_id: 'project-1',
+      script_id: 'script-tl-live-pass',
+      source_session_id: 'sess-saved-pass-1',
+      name: 'Passed After Live Fail',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:pass-match',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 85,
+      started_at: '2026-06-01T10:05:00Z',
+      completed_at: '2026-06-01T10:05:00.085Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 2,
+        failed_actions: 0,
+        elapsed_ms: 85,
+        started_at: '2026-06-01T10:05:00Z',
+        completed_at: '2026-06-01T10:05:00.085Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:06:00Z',
+      expires_at: '2026-08-30T10:06:00Z',
+    }
+    const liveFailEvs = [
+      {
+        event_id: 'ev-live-1', action_index: 0, event_index: 0, phase: 'action' as const, action_name: 'Step One',
+        action_type: 'request', method: 'GET', target: '/one', started_at: '2026-06-01T09:59:00Z', completed_at: '2026-06-01T09:59:00.04Z',
+        duration_ms: 40, status_code: 200, success: true, extractions: { live_var: 'live-only' },
+      },
+      {
+        event_id: 'ev-live-2', action_index: 1, event_index: 1, phase: 'action' as const, action_name: 'Step Two',
+        action_type: 'request', method: 'POST', target: '/two', started_at: '2026-06-01T09:59:00.04Z', completed_at: '2026-06-01T09:59:00.12Z',
+        duration_ms: 80, status_code: 500, success: false, error_message: 'Live step two failed',
+      },
+    ]
+    const savedPassEvs = [
+      {
+        event_id: 'ev-saved-1', action_index: 0, event_index: 0, phase: 'action' as const, action_name: 'Step One',
+        action_type: 'request', method: 'GET', target: '/one', started_at: passedSaved.started_at, completed_at: passedSaved.started_at,
+        duration_ms: 42, status_code: 200, success: true, extractions: { saved_var: 'saved-ok' },
+        snapshot: { request_method: 'GET', request_url: 'https://shop.example.test/one', response_status: 200, response_body: '{"ok":true}' },
+      },
+      {
+        event_id: 'ev-saved-2', action_index: 1, event_index: 1, phase: 'action' as const, action_name: 'Step Two',
+        action_type: 'request', method: 'POST', target: '/two', started_at: passedSaved.completed_at, completed_at: passedSaved.completed_at,
+        duration_ms: 43, status_code: 200, success: true,
+      },
+    ]
+
+    replaySessionIdMock.mockReturnValueOnce('live-fail-before-saved')
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse({
+        replay_session_id: 'live-fail-before-saved',
+        group: 'Live Fail Then Saved Pass-debug',
+        protocol: 'http',
+        started_at: '2026-06-01T09:59:00Z',
+        completed_at: '2026-06-01T09:59:00.12Z',
+        success: false,
+        events: liveFailEvs,
+      }, unavailableRuntimeMetadata('live-fail-before-saved', 'failed', '2')),
+      replay_session_id: 'live-fail-before-saved',
+      debug_session_id: 'live-fail-before-saved',
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-tl-live-pass',
+      runs: [passedSaved],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...passedSaved, config: { protocol: 'http', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: passedSaved.id,
+      script_id: 'script-tl-live-pass',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: passedSaved.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: passedSaved.source_session_id,
+            group: 'Live Fail Then Saved Pass-debug',
+            protocol: 'http',
+            started_at: passedSaved.started_at,
+            completed_at: passedSaved.completed_at,
+            success: true,
+            events: savedPassEvs,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Live Fail Then Saved Pass', iterations: 1 },
+    })
+    apiMock.exportScriptDebugRun.mockResolvedValue({
+      blob: new Blob(['{"saved_run":"saved-pass-after-live-fail"}'], { type: 'application/json' }),
+      filename: 'saved-pass.json',
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-tl-live-pass"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // 1. Run failing live session -> failure pin and live variable timeline appear.
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+      const variablesTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-controls*="variables"]') ||
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Variables')
+      if (variablesTab) {
+        await act(async () => { variablesTab.click() })
+        await flushReact()
+      }
+      expect(container.querySelector('.replay-variable-timeline')?.textContent).toContain('live_var')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.replay-variable-timeline-row')!.click()
+      })
+      await flushReact()
+      expect(container.querySelector('.replay-failure-pin')?.textContent).toContain('Step Two')
+
+      // 2. Open matching passing saved run -> prior failing live failure pin clears & saved_var replaces live_var.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Passed After Live Fail"]')!.click()
+      })
+      await flushLazy()
+      expect(container.querySelector('.replay-failure-pin')).toBeNull()
+      expect(container.querySelector('.replay-variable-timeline')?.textContent).toContain('saved_var')
+      expect(container.querySelector('.replay-variable-timeline')?.textContent).not.toContain('live_var')
+
+      // 3. Toolbar Export button exports the active saved run via api.exportScriptDebugRun (not the prior live replay).
+      const toolbarExportBtn = findButtonByTitle(container, 'Download Debug JSON')!
+      expect(toolbarExportBtn).toBeDefined()
+      await act(async () => {
+        toolbarExportBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-tl-live-pass', 'saved-pass-after-live-fail', 'json')
+
+      // 4. Switch to Author -> Context card renders saved run status WITHOUT 'before your latest edits'.
+      const authorChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(b => b.textContent?.trim() === 'Author')!
+      await act(async () => { authorChip.click() })
+      await flushLazy()
+      const contextTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find(b => b.textContent?.trim() === 'Context')
+      if (contextTab) {
+        await act(async () => { contextTab.click() })
+        await flushReact()
+      }
+      const actionContextBeforeEdit = container.querySelector('.action-context-debug')?.textContent || ''
+      expect(actionContextBeforeEdit).toContain('Passed')
+      expect(actionContextBeforeEdit).toContain('200')
+      expect(actionContextBeforeEdit).not.toContain('before your latest edits')
+
+      // 5. Dirty the script in Author -> actionContextCard NOW shows 'before your latest edits'.
+      const targetInput = Array.from(container.querySelectorAll<HTMLInputElement>('.action-editor-panel input'))
+        .find(input => input.value === '/one')!
+      expect(targetInput).toBeDefined()
+      await act(async () => { changeInputValue(targetInput, '/one-dirty') })
+      await flushReact()
+      expect(container.querySelector('.action-context-debug')?.textContent).toContain('before your latest edits')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('blocks ResponseSelection on stale saved runs even after a matching live replay and renders toolbar Export without a prior live session', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Stale Response Selection Guard',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [
+        { name: 'Step One', type: 'request', method: 'GET', target: '/one' },
+      ],
+    }
+    const pair = authoringFixture(scriptDef, 'script-resp-stale', 'project-1')
+    const staleSaved = {
+      id: 'saved-stale-resp',
+      project_id: 'project-1',
+      script_id: 'script-resp-stale',
+      source_session_id: 'sess-stale-resp',
+      name: 'Stale Resp Run',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: 'rev-older',
+      script_content_hash: 'sha256:older',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 35,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.035Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 35,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.035Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const respEvent = {
+      event_id: 'ev-stale-resp-1',
+      action_index: 0,
+      event_index: 0,
+      phase: 'action' as const,
+      action_name: 'Step One',
+      action_type: 'request',
+      method: 'GET',
+      target: '/one',
+      started_at: staleSaved.started_at,
+      completed_at: staleSaved.completed_at,
+      duration_ms: 35,
+      status_code: 200,
+      success: true,
+      snapshot: {
+        request_method: 'GET',
+        request_url: 'https://shop.example.test/one',
+        response_status: 200,
+        response_body: '{"token":"tok-123"}',
+      },
+    }
+
+    replaySessionIdMock.mockReturnValueOnce('live-resp-match')
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse({
+        replay_session_id: 'live-resp-match',
+        group: 'Stale Response Selection Guard-debug',
+        protocol: 'http',
+        started_at: '2026-06-01T10:02:00Z',
+        completed_at: '2026-06-01T10:02:00.03Z',
+        success: true,
+        events: [{ ...respEvent, event_id: 'ev-live-resp-1' }],
+      }, unavailableRuntimeMetadata('live-resp-match', 'completed', '2')),
+      replay_session_id: 'live-resp-match',
+      debug_session_id: 'live-resp-match',
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-resp-stale',
+      runs: [staleSaved],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...staleSaved, config: { protocol: 'http', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: staleSaved.id,
+      script_id: 'script-resp-stale',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: staleSaved.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: staleSaved.source_session_id,
+            group: 'Stale Response Selection Guard-debug',
+            protocol: 'http',
+            started_at: staleSaved.started_at,
+            completed_at: staleSaved.completed_at,
+            success: true,
+            events: [respEvent],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Stale Response Selection Guard', iterations: 1 },
+    })
+    apiMock.exportScriptDebugRun.mockResolvedValue({
+      blob: new Blob(['{"saved_run":"saved-stale-resp"}'], { type: 'application/json' }),
+      filename: 'stale-resp.json',
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-resp-stale"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // 1. No prior live replay -> open stale saved run -> toolbar Export MUST appear and call api.exportScriptDebugRun.
+      expect(findButtonByTitle(container, 'Download Debug JSON')).toBeUndefined()
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Stale Resp Run"]')!.click()
+      })
+      await flushLazy()
+      const toolbarExportBtn = findButtonByTitle(container, 'Download Debug JSON')!
+      expect(toolbarExportBtn).toBeDefined()
+      await act(async () => {
+        toolbarExportBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-resp-stale', 'saved-stale-resp', 'json')
+
+      // 2. Switch to Request/Response -> ResponseSelection status button MUST be disabled on stale saved run.
+      await act(async () => { findCenterTab(container, 'Request/Response')!.click() })
+      await flushLazy()
+      const statusBtnBeforeLive = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(b => b.textContent?.trim() === 'Check that the status is 200')!
+      expect(statusBtnBeforeLive).toBeDefined()
+      expect(statusBtnBeforeLive.disabled).toBe(true)
+
+      // 3. Run a matching live debug session -> ResponseSelection status button becomes enabled for live replay.
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+      await act(async () => { findCenterTab(container, 'Request/Response')!.click() })
+      await flushLazy()
+      const statusBtnLive = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(b => b.textContent?.trim() === 'Check that the status is 200')!
+      expect(statusBtnLive.disabled).toBe(false)
+
+      // 4. Reopen stale saved run AFTER matching live replay -> ResponseSelection status button MUST be disabled again,
+      // and Author Context card MUST still show 'before your latest edits'.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Stale Resp Run"]')!.click()
+      })
+      await flushLazy()
+      await act(async () => { findCenterTab(container, 'Request/Response')!.click() })
+      await flushLazy()
+      const statusBtnAfterStale = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(b => b.textContent?.trim() === 'Check that the status is 200')!
+      expect(statusBtnAfterStale.disabled).toBe(true)
+
+      const authorChip = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(b => b.textContent?.trim() === 'Author')!
+      await act(async () => { authorChip.click() })
+      await flushLazy()
+      const contextTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find(b => b.textContent?.trim() === 'Context')
+      if (contextTab) {
+        await act(async () => { contextTab.click() })
+        await flushReact()
+      }
+      expect(container.querySelector('.action-context-debug')?.textContent).toContain('before your latest edits')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('resets DebugRuntimeSettingsWorkspace concurrencyVUsers back to 1 VUser when opening a 1-VUser saved run after a live multi-VUser run', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Conc To Single Guard',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Step One', type: 'request', method: 'GET', target: '/one' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-conc-to-single', 'project-1')
+    const savedSingle = {
+      id: 'saved-single-after-conc',
+      project_id: 'project-1',
+      script_id: 'script-conc-to-single',
+      source_session_id: 'sess-single-1',
+      name: 'Single After Conc',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:single-conc',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 40,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.04Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 40,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.04Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 256,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    apiMock.startScriptDebugSession.mockImplementationOnce(async (_id: string, payload: { replay_session_id?: string }) => {
+      const sid = payload.replay_session_id || 'multi-vuser-live-1'
+      return {
+        replay_session_id: sid,
+        debug_session_id: sid,
+        session: {
+          ...unavailableRuntimeMetadata(sid, 'running', '1'),
+          id: sid,
+          mode: 'concurrency',
+          group: 'Conc To Single Guard-debug',
+          protocol: 'http',
+          status: 'running',
+          started_at: '2026-06-01T10:05:00Z',
+          current_event_index: 0,
+          break_on_failure: false,
+          concurrency: {
+            config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 2 } },
+          },
+          events: [],
+        },
+      }
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-conc-to-single',
+      runs: [savedSingle],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedSingle, config: { protocol: 'http', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: savedSingle.id,
+      script_id: 'script-conc-to-single',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedSingle.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: savedSingle.source_session_id,
+            group: 'Conc To Single Guard-debug',
+            protocol: 'http',
+            started_at: savedSingle.started_at,
+            completed_at: savedSingle.completed_at,
+            success: true,
+            events: [{
+              event_id: 'ev-single-1',
+              action_index: 0,
+              event_index: 0,
+              phase: 'action',
+              action_name: 'Step One',
+              action_type: 'request',
+              method: 'GET',
+              target: '/one',
+              started_at: savedSingle.started_at,
+              completed_at: savedSingle.completed_at,
+              duration_ms: 40,
+              status_code: 200,
+              success: true,
+            }],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Conc To Single Guard', iterations: 1 },
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <TopbarContributionProvider>
+              <TopbarContributionHarness />
+              <RealScriptEditor
+                scriptId="script-conc-to-single"
+                initialScript={pair.projection.script}
+                initialAuthoring={pair}
+                projectId="project-1"
+                initialWorkspace="debug"
+              />
+            </TopbarContributionProvider>
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // Launch & complete live 5-VUser concurrency run.
+      const debugBtn = container.querySelector<HTMLButtonElement>('.debug-session-controls .topbar-debug-action-run')!
+      await act(async () => { debugBtn.click() })
+      await flushReact()
+      const multiBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#debug-run-menu button[role="menuitem"]'))
+        .find(item => item.textContent?.trim() === 'Run with multiple VUsers…')!
+      await act(async () => { multiBtn.click() })
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+      await flushReact()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => {
+        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      await flushReact()
+      const sentPayload = apiMock.startScriptDebugSession.mock.calls[0]?.[1] as Record<string, unknown>
+      const socket = (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }).onMessage
+      await act(async () => {
+        socket({
+          type: 'script_debug_completed',
+          debug_session_id: sentPayload.replay_session_id,
+          session: {
+            ...unavailableRuntimeMetadata(String(sentPayload.replay_session_id), 'completed', '2'),
+            id: sentPayload.replay_session_id,
+            mode: 'concurrency',
+            group: 'Conc To Single Guard-debug',
+            protocol: 'http',
+            status: 'completed',
+            log_level: 'info',
+            started_at: '2026-06-01T10:05:00Z',
+            completed_at: '2026-06-01T10:05:10Z',
+            current_event_index: 0,
+            break_on_failure: false,
+            concurrency: {
+              config: { vusers: 5, stop: { mode: 'iterations', iterations_per_vuser: 2 }, ramp_up_seconds: 0, think_time: 'script', capture: { sampled_vusers: 2 } },
+            },
+            events: [],
+          },
+          report: {
+            replay_session_id: sentPayload.replay_session_id,
+            group: 'Conc To Single Guard-debug',
+            protocol: 'http',
+            started_at: '2026-06-01T10:05:00Z',
+            completed_at: '2026-06-01T10:05:10Z',
+            success: true,
+            events: [{
+              event_id: 'done-c-1',
+              event_index: 0,
+              phase: 'action',
+              action_index: 0,
+              action_name: 'Step One',
+              action_type: 'request',
+              started_at: '2026-06-01T10:05:00Z',
+              completed_at: '2026-06-01T10:05:01Z',
+              duration_ms: 1000,
+              success: true,
+            }],
+          },
+        })
+      })
+      await flushLazy()
+
+      await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+      await flushLazy()
+      expect(container.querySelector('[data-testid="debug-single-vuser-contract"]')?.textContent).toContain('5 VUsers')
+
+      // Open the saved 1-VUser run -> Runtime settings must switch back to 1 VUser contract (no leak of live 5 VUsers).
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Single After Conc"]')!.click()
+      })
+      await flushLazy()
+      await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+      await flushLazy()
+      const contractText = container.querySelector('[data-testid="debug-single-vuser-contract"]')?.textContent || ''
+      expect(contractText).toContain('1 VUser')
+      expect(contractText).not.toContain('5 VUsers')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('opens ReplayScreenshotDialog on a saved run even after a runtime-evidence-unavailable live session', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Screenshot Saved Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Step Shot', type: 'request', method: 'GET', target: '/shot' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-shot-saved', 'project-1')
+    const savedWithShot = {
+      id: 'saved-shot-1',
+      project_id: 'project-1',
+      script_id: 'script-shot-saved',
+      source_session_id: 'sess-shot-1',
+      name: 'Shot Saved Run',
+      mode: 'script_debug',
+      outcome: 'passed',
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:shot-1',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 50,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.05Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 0,
+        elapsed_ms: 50,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.05Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII='
+
+    replaySessionIdMock.mockReturnValueOnce('live-shot-unavail')
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse({
+        replay_session_id: 'live-shot-unavail',
+        group: 'Screenshot Saved Check-debug',
+        protocol: 'http',
+        started_at: '2026-06-01T09:58:00Z',
+        completed_at: '2026-06-01T09:58:00.05Z',
+        success: false,
+        runtime_evidence_unavailable: true,
+        events: [{
+          event_id: 'ev-live-unavail',
+          action_index: 0,
+          event_index: 0,
+          phase: 'action',
+          action_name: 'Step Shot',
+          action_type: 'request',
+          method: 'GET',
+          target: '/shot',
+          started_at: '2026-06-01T09:58:00Z',
+          completed_at: '2026-06-01T09:58:00.05Z',
+          duration_ms: 50,
+          success: false,
+        }],
+      }, {
+        ...unavailableRuntimeMetadata('live-shot-unavail', 'failed', '2'),
+        runtime_evidence_unavailable: true,
+      }),
+      replay_session_id: 'live-shot-unavail',
+      debug_session_id: 'live-shot-unavail',
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-shot-saved',
+      runs: [savedWithShot],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedWithShot, config: { protocol: 'http', iterations: 1 } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: savedWithShot.id,
+      script_id: 'script-shot-saved',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedWithShot.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: savedWithShot.source_session_id,
+            group: 'Screenshot Saved Check-debug',
+            protocol: 'http',
+            started_at: savedWithShot.started_at,
+            completed_at: savedWithShot.completed_at,
+            success: true,
+            events: [{
+              event_id: 'ev-saved-shot-1',
+              action_index: 0,
+              event_index: 0,
+              phase: 'action',
+              action_name: 'Step Shot',
+              action_type: 'request',
+              method: 'GET',
+              target: '/shot',
+              started_at: savedWithShot.started_at,
+              completed_at: savedWithShot.completed_at,
+              duration_ms: 50,
+              status_code: 200,
+              success: true,
+              snapshot: {
+                request_method: 'GET',
+                request_url: 'https://shop.example.test/shot',
+                response_status: 200,
+                screenshot_base64: pngBase64,
+              },
+            }],
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Screenshot Saved Check', iterations: 1 },
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-shot-saved"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      // 1. Live session with runtime_evidence_unavailable: true.
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+
+      // 2. Open saved run with screenshot_base64 -> opening full-size screenshot dialog MUST succeed.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Shot Saved Run"]')!.click()
+      })
+      await flushLazy()
+      await act(async () => { findCenterTab(container, 'Request/Response')!.click() })
+      await flushLazy()
+      const networkPanel = await openInspectorTab(container, 'Network')
+      const viewBtn = Array.from(networkPanel.querySelectorAll('button')).find(b => b.textContent?.includes('View full size'))!
+      expect(viewBtn).toBeDefined()
+      await act(async () => { viewBtn.click() })
+      await flushReact()
+      expect(container.querySelector('[aria-label="Replay Screenshot"]')).not.toBeNull()
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
+  })
+
+  it('reopens a saved multi-VUser debug run read-only, shows Fails only under concurrency, displays trimmed notice, and exports CSV/JSON via saved run endpoint', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const scriptDef: ScriptDefinition = {
+      name: 'Saved Concurrency Check',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'GET race', type: 'request', method: 'GET', target: '/race' }],
+    }
+    const pair = authoringFixture(scriptDef, 'script-conc-saved', 'project-1')
+    const config = {
+      vusers: 4,
+      stop: { mode: 'iterations' as const, iterations_per_vuser: 2 },
+      ramp_up_seconds: 1,
+      think_time: 'ignore' as const,
+      capture: { sampled_vusers: 2 },
+    }
+    const summaryPayload = {
+      schema: 'apexload.script_debug_concurrency_summary.v1',
+      outcome: 'failed' as const,
+      outcome_reasons: ['Race conflict under 4 VUsers'],
+      config,
+      script_id: 'script-conc-saved',
+      script_name: 'Saved Concurrency Check',
+      content_hash: 'sha256:conc-saved-1',
+      content_revision: pair.projection.content_revision,
+      started_at: '2026-11-24T10:00:00Z',
+      completed_at: '2026-11-24T10:00:02Z',
+      elapsed_ms: 2000,
+      ramp_up_ms: 1000,
+      steady_state_ms: 1000,
+      vusers: { planned: 4, started: 4, peak_active: 4, init_failures: 0 },
+      iterations: { expected: 8, started: 8, completed: 8, passed: 6, failed: 2, interrupted: 0 },
+      totals: { requests: 8, request_failures: 2, request_interrupted: 0, transactions: 8, transaction_failures: 2, transaction_interrupted: 0, error_rate: 0.25, bytes_sent: 0, bytes_received: 0, throughput_rps: 4, steady_state_rps: 4 },
+      requests: [{ name: 'GET race', phase: 'action', count: 8, failures: 2, interrupted: 0, min_ms: 10, avg_ms: 25, p50_ms: 20, p90_ms: 40, p95_ms: 50, p99_ms: 60, max_ms: 70, bytes: 0 }],
+      error_groups: [{ class: 'http_5xx', action: 'GET race', phase: 'action', status_code: 500, message: 'HTTP 500', count: 2, vusers_affected: [1, 3], first_seen_offset_ms: 50, last_seen_offset_ms: 200 }],
+      vuser_rows: [],
+      timeline: [],
+      evidence: { sampled_vuser_ids: [0, 1], events_retained: 1, events_dropped: 2, failure_events_retained: 1, failure_events_dropped: 0, logs_retained: 1, logs_dropped: 1 },
+      reconciliation: { status: 'consistent' as const, sink_transactions: 8, engine_transactions: 8, sink_transaction_failures: 2, engine_transaction_errors: 2, sink_iterations_completed: 8, engine_iterations_completed: 8, engine_dropped_results: 0 },
+    }
+    const savedConcurrencyHeader = {
+      id: 'saved-conc-1',
+      project_id: 'project-1',
+      script_id: 'script-conc-saved',
+      source_session_id: 'sess-conc-saved-src',
+      name: '4 VUser Race Snapshot',
+      note: 'Captured race failure',
+      mode: 'concurrency' as const,
+      outcome: 'failed' as const,
+      protocol: 'http',
+      script_content_revision: pair.projection.content_revision,
+      script_content_hash: 'sha256:conc-saved-1',
+      vusers: 4,
+      stop_mode: 'iterations',
+      iterations: 8,
+      duration_ms: 2000,
+      started_at: '2026-11-24T10:00:00Z',
+      completed_at: '2026-11-24T10:00:02Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        vusers: 4,
+        stop_mode: 'iterations',
+        iterations: 8,
+        error_rate: 0.25,
+        elapsed_ms: 2000,
+        started_at: '2026-11-24T10:00:00Z',
+        completed_at: '2026-11-24T10:00:02Z',
+        evidence_trimmed: true,
+        trimmed_counts: { dropped_sampled_success_events: 2 },
+      },
+      evidence_bytes: 1024,
+      created_by: 'editor@example.test',
+      created_at: '2026-11-24T10:01:00Z',
+      expires_at: '2027-02-22T10:01:00Z',
+    }
+
+    replaySessionIdMock.mockReturnValueOnce('live-single-pass-before-conc-saved')
+    const singlePassReport = {
+      replay_session_id: 'live-single-pass-before-conc-saved',
+      group: 'Saved Concurrency Check-debug',
+      protocol: 'http',
+      started_at: '2026-11-24T09:58:00Z',
+      completed_at: '2026-11-24T09:58:00.05Z',
+      success: true,
+      events: [{
+        event_id: 'ev-single-pass-1',
+        action_index: 0,
+        event_index: 0,
+        phase: 'action',
+        action_name: 'GET race',
+        action_type: 'request',
+        method: 'GET',
+        target: '/race',
+        started_at: '2026-11-24T09:58:00Z',
+        completed_at: '2026-11-24T09:58:00.05Z',
+        duration_ms: 50,
+        status_code: 200,
+        success: true,
+      }],
+    }
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      ...debugSessionResponse(singlePassReport, {
+        ...unavailableRuntimeMetadata('live-single-pass-before-conc-saved', 'completed', '2'),
+        id: 'live-single-pass-before-conc-saved',
+        content_hash: 'sha256:conc-saved-1',
+        report: { ...singlePassReport, script_hash: 'deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567' },
+      }),
+      replay_session_id: 'live-single-pass-before-conc-saved',
+      debug_session_id: 'live-single-pass-before-conc-saved',
+    })
+
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-conc-saved',
+      runs: [savedConcurrencyHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: {
+        ...savedConcurrencyHeader,
+        config: { protocol: 'http', concurrency: config },
+        summary: summaryPayload,
+      },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: savedConcurrencyHeader.id,
+      script_id: 'script-conc-saved',
+      project_id: 'project-1',
+      mode: 'concurrency',
+      header: savedConcurrencyHeader.header,
+      evidence: {
+        session: {
+          id: savedConcurrencyHeader.source_session_id,
+          mode: 'concurrency',
+          status: 'failed',
+          group: 'Saved Concurrency Check-debug',
+          protocol: 'http',
+          log_level: 'info',
+          current_event_index: 1,
+          concurrency: { config, summary: summaryPayload },
+        },
+        events: [{
+          event_id: 'ev-conc-1',
+          event_index: 0,
+          action_index: 0,
+          phase: 'action',
+          action_name: 'GET race',
+          action_type: 'request',
+          method: 'GET',
+          target: '/race',
+          started_at: '2026-11-24T10:00:00Z',
+          completed_at: '2026-11-24T10:00:00.05Z',
+          duration_ms: 50,
+          status_code: 500,
+          success: false,
+          vuser_id: 1,
+          run_iteration: 1,
+        }],
+        logs: [{ id: 'log-conc-1', timestamp: '2026-11-24T10:00:00.05Z', level: 'error', category: 'action', message: 'race failed', vuser_id: 1 }],
+      },
+      client_context: { script_name: 'Saved Concurrency Check', iterations: 2, ignore_think_time: true },
+    })
+    apiMock.exportScriptDebugRun.mockResolvedValue({
+      blob: new Blob(['csv-or-json'], { type: 'text/csv' }),
+      filename: 'saved-conc-export.csv',
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <RealScriptEditor
+              scriptId="script-conc-saved"
+              initialScript={pair.projection.script}
+              initialAuthoring={pair}
+              projectId="project-1"
+              initialWorkspace="debug"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushLazy()
+
+      await act(async () => { findDebuggerRunButton(container)!.click() })
+      await flushLazy()
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open 4 VUser Race Snapshot"]')!.click()
+      })
+      await flushLazy()
+
+      await vi.waitFor(async () => {
+        await flushLazy()
+        expect(container.querySelector('[data-testid="concurrency-debug-summary"]')).not.toBeNull()
+      }, { timeout: 3000 })
+      const summaryEl = container.querySelector('[data-testid="concurrency-debug-summary"]')!
+      expect(summaryEl).not.toBeNull()
+      expect(summaryEl.textContent).toContain('Saved run')
+      expect(summaryEl.textContent).toContain('4 VUser Race Snapshot')
+      expect(summaryEl.textContent).toContain('2 sampled passing events')
+      expect(summaryEl.textContent).toContain('Fails only under concurrency')
+      expect(summaryEl.textContent).toContain('GET race')
+
+      const btnLabels = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).map(b => b.textContent?.trim())
+      expect(btnLabels).not.toContain('Re-run')
+      expect(btnLabels).not.toContain('Edit & run')
+      expect(btnLabels).not.toContain('Download HAR')
+      expect(btnLabels).not.toContain('Download log')
+
+      const exportCsvBtn = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Export CSV')!
+      await act(async () => {
+        exportCsvBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-conc-saved', 'saved-conc-1', 'csv')
+
+      const exportJsonBtn = Array.from(summaryEl.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Export JSON')!
+      await act(async () => {
+        exportJsonBtn.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(apiMock.exportScriptDebugRun).toHaveBeenCalledWith('script-conc-saved', 'saved-conc-1', 'json')
+    } finally {
+      await act(async () => { root.unmount() })
+      container.remove()
+    }
   })
 })

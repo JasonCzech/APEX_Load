@@ -1,8 +1,16 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
-import type { BrowserReplayEvent, BrowserReplayReport, ScriptDebugBreakpoint, ReplayRuntimeSnapshot } from '../types/replay'
+import type {
+  BrowserReplayEvent,
+  BrowserReplayReport,
+  ScriptDebugBreakpoint,
+  ScriptDebugSavedRunHeader,
+  ReplayRuntimeSnapshot,
+} from '../types/replay'
 import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
 import type { ReplayOptionsState } from './scriptEditorState'
 import { compareRuns, eventLocation, readProfiles, safeProfile, variablesAt, type DebugRunRecord } from './debuggerExperience'
+import { buildMultiVUserRunDiff, findConcurrencyOnlyFailures } from './debugConcurrencySummaryModel'
+import { formatConcurrencyVUserLabel } from './debugConcurrencyModel'
 import { debugRunConfiguration } from './debugRunConfigurationModel'
 import { omitUnavailableReplayReport, RUNTIME_VARIABLE_EVIDENCE_UNAVAILABLE } from './runtimeVariableEvidence'
 import BrowserReplayDebugger from './BrowserReplayDebugger'
@@ -296,30 +304,176 @@ export function HistoricalEvidence({ report }: { report: BrowserReplayReport }) 
     {event.protocol_evidence && <details><summary>Protocol evidence</summary><SnapshotBodyPreview body={JSON.stringify(event.protocol_evidence, null, 2)} /></details>}<details><summary>Extracted variables</summary>{event.action_type === 'live_table' ? <SnapshotBodyPreview body={JSON.stringify(event.extractions || {}, null, 2)} /> : <ReplayExtractions event={event} />}</details>
   </> : <p>No retained executions.</p>}</div>
 }
-export function DebugRunHistory({ runs, current, currentRecord }: { runs: DebugRunRecord[]; current: BrowserReplayReport | null; currentRecord?: Omit<DebugRunRecord, 'report'> | null }) {
+export function DebugRunHistory({
+  runs,
+  current,
+  currentRecord,
+  savedRuns,
+  savedRunRecords,
+  loadingSavedRunId,
+  savedRunLoadError,
+  onLoadSavedRun,
+}: {
+  runs: DebugRunRecord[]
+  current: BrowserReplayReport | null
+  currentRecord?: Omit<DebugRunRecord, 'report'> | null
+  savedRuns?: readonly ScriptDebugSavedRunHeader[]
+  savedRunRecords?: Readonly<Record<string, DebugRunRecord>>
+  loadingSavedRunId?: string | null
+  savedRunLoadError?: string
+  onLoadSavedRun?: (runId: string) => Promise<void> | void
+}) {
   const [selectedId, setSelectedId] = useState(''), [pinnedBaselineId, setPinnedBaselineId] = useState<string | null>(null)
   const admittedRuns = useMemo(() => runs.map(run => run.report.runtime_evidence_unavailable
     ? { ...run, report: omitUnavailableReplayReport(run.report) } : run), [runs])
   const admittedCurrent = useMemo(() => current?.runtime_evidence_unavailable ? omitUnavailableReplayReport(current) : current, [current])
+  const admittableSavedRuns = useMemo(() => {
+    if (!savedRuns?.length) return []
+    const knownIds = new Set<string>()
+    if (admittedCurrent?.replay_session_id) knownIds.add(admittedCurrent.replay_session_id)
+    if (currentRecord?.id) knownIds.add(currentRecord.id)
+    for (const run of admittedRuns) {
+      knownIds.add(run.id)
+      if (run.report.replay_session_id) knownIds.add(run.report.replay_session_id)
+    }
+    return savedRuns.filter(saved => (
+      saved.mode === 'script_debug' &&
+      !knownIds.has(`saved:${saved.id}`) &&
+      (!saved.source_session_id || !knownIds.has(saved.source_session_id))
+    ))
+  }, [admittedCurrent, admittedRuns, currentRecord?.id, savedRuns])
+  const canCompareTiming = useMemo(
+    () => buildRunDiffOptions(admittedRuns, admittedCurrent, currentRecord).length + admittableSavedRuns.length > 1,
+    [admittedCurrent, admittedRuns, admittableSavedRuns.length, currentRecord],
+  )
   const selected = admittedRuns.find(r => r.id === selectedId) || admittedRuns[0]
   const baseline = admittedRuns.find(run => run.id === pinnedBaselineId) || selected
-  const diff = useMemo(() => baseline && admittedCurrent ? compareRuns(baseline.report, admittedCurrent) : [], [baseline, admittedCurrent])
-  if (!selected) return null
-  return <details className="debug-run-history"><summary>Recent runs ({runs.length}) · Compare evidence</summary><p>Evidence stays in this editor session (up to 5 runs). Export to retain it before closing.</p><label>Inspect run<select value={selected.id} onChange={e => setSelectedId(e.target.value)}>{admittedRuns.map(r => <option key={r.id} value={r.id}>{r.report.started_at} · {r.report.protocol} · {r.report.stopped ? 'Stopped' : r.report.success ? 'Passed' : 'Failed'}</option>)}</select></label><button type="button" aria-pressed={pinnedBaselineId === selected.id} onClick={() => setPinnedBaselineId(selected.id)}>Pin comparison baseline</button>
-    <p>{selected.draft ? 'Unsaved draft' : 'Saved script'} · {selected.report.script_revision || selected.report.script_hash || 'Revision identity unavailable'} · {selected.target} · {selected.failurePolicy}</p>
+  const selectedConcurrencySummary = selected?.concurrencySummary || (selected?.id === currentRecord?.id ? currentRecord?.concurrencySummary : undefined)
+  const selectedVUserCount = selected?.concurrency?.vusers ?? selectedConcurrencySummary?.vusers.planned
+  const selectedVUserLabel = selectedVUserCount && selectedVUserCount > 1 ? `${selectedVUserCount} VUsers` : '1 VUser'
+  const concurrencyOnlyFailures = useMemo(() => {
+    const selectedUsesCurrent = selected?.id === currentRecord?.id
+    const selectedFingerprint = selected?.contentFingerprint || (selectedUsesCurrent ? currentRecord?.contentFingerprint : undefined)
+    const selectedHash = selected?.contentHash || (selectedUsesCurrent ? currentRecord?.contentHash : undefined)
+    const selectedEvents = selectedUsesCurrent && admittedCurrent ? admittedCurrent.events : selected?.report.events
+    if (selectedConcurrencySummary) {
+      return findConcurrencyOnlyFailures({
+        summary: selectedConcurrencySummary,
+        currentContentFingerprint: selectedFingerprint,
+        currentContentHash: selectedHash,
+        currentScriptRevision: selected?.report.script_revision,
+        currentEvents: selectedEvents,
+        history: admittedRuns,
+      })
+    }
+    if (currentRecord?.concurrencySummary) {
+      return findConcurrencyOnlyFailures({
+        summary: currentRecord.concurrencySummary,
+        currentContentFingerprint: currentRecord.contentFingerprint,
+        currentContentHash: currentRecord.contentHash,
+        currentScriptRevision: admittedCurrent?.script_revision,
+        currentEvents: admittedCurrent?.events,
+        history: admittedRuns,
+      })
+    }
+    return null
+  }, [admittedCurrent, admittedRuns, currentRecord, selected, selectedConcurrencySummary])
+  const compareTarget = useMemo(() => {
+    const canCompareSelectedHistorical = Boolean(
+      pinnedBaselineId
+      && baseline
+      && selected
+      && pinnedBaselineId !== selected.id
+      && (!currentRecord?.concurrencySummary || !admittedCurrent)
+      && (selectedConcurrencySummary || !admittedCurrent),
+    )
+    if (canCompareSelectedHistorical && selected) {
+      return {
+        label: 'selected run' as const,
+        heading: 'Selected configuration' as const,
+        record: selected,
+        report: selected.report,
+        summary: selectedConcurrencySummary,
+      }
+    }
+    if (admittedCurrent) {
+      return {
+        label: 'current run' as const,
+        heading: 'Current configuration' as const,
+        record: currentRecord,
+        report: admittedCurrent,
+        summary: currentRecord?.concurrencySummary,
+      }
+    }
+    return null
+  }, [admittedCurrent, baseline, currentRecord, pinnedBaselineId, selected, selectedConcurrencySummary])
+  const diff = useMemo(() => baseline && compareTarget ? compareRuns(baseline.report, compareTarget.report) : [], [baseline, compareTarget])
+  const multiVUserSummaryDeltas = useMemo(() => {
+    if (!baseline?.concurrencySummary || !compareTarget?.summary || baseline.id === compareTarget.record?.id) return []
+    return buildMultiVUserRunDiff(baseline.concurrencySummary, compareTarget.summary)
+  }, [baseline?.concurrencySummary, baseline?.id, compareTarget])
+  if (!selected) {
+    if (!canCompareTiming) return null
+    return (
+      <details className="debug-run-history" open>
+        <summary>Recent runs ({runs.length}) · Compare evidence</summary>
+        <details className="debug-run-diff-section" open>
+          <summary>Compare timing between runs</summary>
+          <LazyLoadBoundary title="The run comparison could not be loaded.">
+            <Suspense fallback={<p role="status">Loading the run comparison…</p>}>
+              <DebugRunDiffPanel
+                runs={admittedRuns}
+                current={admittedCurrent}
+                currentRecord={currentRecord}
+                savedRuns={admittableSavedRuns}
+                savedRunRecords={savedRunRecords}
+                loadingSavedRunId={loadingSavedRunId}
+                savedRunLoadError={savedRunLoadError}
+                onLoadSavedRun={onLoadSavedRun}
+              />
+            </Suspense>
+          </LazyLoadBoundary>
+        </details>
+      </details>
+    )
+  }
+  return <details className="debug-run-history"><summary>Recent runs ({runs.length}) · Compare evidence</summary><p>Evidence stays in this editor session (up to 5 runs). Export to retain it before closing.</p><label>Inspect run<select value={selected.id} onChange={e => setSelectedId(e.target.value)}>{admittedRuns.map(r => { const vuCount = r.concurrency?.vusers ?? r.concurrencySummary?.vusers.planned; const vuText = vuCount && vuCount > 1 ? `${vuCount} VUsers` : '1 VUser'; return <option key={r.id} value={r.id}>{r.report.started_at} · {vuText} · {r.report.protocol} · {r.report.stopped ? 'Stopped' : r.report.success ? 'Passed' : 'Failed'}</option> })}</select></label><button type="button" aria-pressed={pinnedBaselineId === selected.id} onClick={() => setPinnedBaselineId(selected.id)}>Pin comparison baseline</button>
+    <p><span className="ux-type-chip" data-testid="debug-history-vuser-badge">{selectedVUserLabel}</span> {selected.draft ? 'Unsaved draft' : 'Saved script'} · {selected.report.script_revision || selected.report.script_hash || 'Revision identity unavailable'} · {selected.target} · {selected.failurePolicy}</p>
+    {concurrencyOnlyFailures && concurrencyOnlyFailures.items.length > 0 && (
+      <section className="concurrency-only-failures" aria-label="Fails only under concurrency" data-testid="history-concurrency-only-failures">
+        <h4>Fails only under concurrency</h4>
+        <ul className="concurrency-only-list">
+          {concurrencyOnlyFailures.items.map((item, idx) => (
+            <li key={`${item.phase}:${item.action}:${item.message}:${idx}`} className="concurrency-only-item">
+              <strong>{item.action}</strong> ({item.phase}) · {item.count} {item.count === 1 ? 'failure' : 'failures'} — {item.message}
+              {item.vusersAffected.length > 0 && ` · VUsers: ${item.vusersAffected.map(id => formatConcurrencyVUserLabel(id)).join(', ')}`}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
     {Boolean(selected.report.dropped_event_count || selected.report.truncated_event_evidence_count) && <p className="debug-history-retention">{selected.report.dropped_event_count || 0} executions omitted · {selected.report.truncated_event_evidence_count || 0} execution details truncated in retained evidence.</p>}
-    {buildRunDiffOptions(admittedRuns, admittedCurrent, currentRecord).length > 1 && (
+    {canCompareTiming && (
       <details className="debug-run-diff-section" open>
         <summary>Compare timing between runs</summary>
         <LazyLoadBoundary title="The run comparison could not be loaded.">
           <Suspense fallback={<p role="status">Loading the run comparison…</p>}>
-            <DebugRunDiffPanel runs={admittedRuns} current={admittedCurrent} currentRecord={currentRecord} />
+            <DebugRunDiffPanel
+              runs={admittedRuns}
+              current={admittedCurrent}
+              currentRecord={currentRecord}
+              savedRuns={admittableSavedRuns}
+              savedRunRecords={savedRunRecords}
+              loadingSavedRunId={loadingSavedRunId}
+              savedRunLoadError={savedRunLoadError}
+              onLoadSavedRun={onLoadSavedRun}
+            />
           </Suspense>
         </LazyLoadBoundary>
       </details>
     )}
     <HistoricalEvidence key={selected.id} report={selected.report} />
-    {admittedCurrent && <details><summary>Compare baseline with current run</summary><p>Baseline: {baseline.report.started_at} · Current: {admittedCurrent.started_at}</p><div className="debug-history-columns"><section><h4>Baseline configuration</h4><SnapshotBodyPreview body={JSON.stringify(debugRunConfiguration(baseline, baseline.report), null, 2)} /></section><section><h4>Current configuration</h4><SnapshotBodyPreview body={JSON.stringify(debugRunConfiguration(currentRecord, admittedCurrent), null, 2)} /></section></div>{diff.filter(row => row.fields.length).map(row => <details key={row.key}><summary>{(row.after || row.before)!.action_name} · {eventLocation((row.after || row.before)!)} · {row.fields.join(', ')}</summary><div className="debug-history-columns"><SnapshotBodyPreview body={JSON.stringify(row.before || null, null, 2)} /><SnapshotBodyPreview body={JSON.stringify(row.after || null, null, 2)} /></div></details>)}{diff.every(row => !row.fields.length) && <p>No outcome, request, response, assertion or variable differences in retained evidence.</p>}</details>}
+    {compareTarget && <details><summary>Compare baseline with {compareTarget.label}</summary><p>Baseline: {baseline.report.started_at} · {compareTarget.label === 'selected run' ? 'Selected' : 'Current'}: {compareTarget.report.started_at}</p><div className="debug-history-columns"><section><h4>Baseline configuration</h4><SnapshotBodyPreview body={JSON.stringify(debugRunConfiguration(baseline, baseline.report), null, 2)} /></section><section><h4>{compareTarget.heading}</h4><SnapshotBodyPreview body={JSON.stringify(debugRunConfiguration(compareTarget.record, compareTarget.report), null, 2)} /></section></div>{multiVUserSummaryDeltas.length > 0 && <section aria-label="Multi-VUser metric deltas"><h4>Multi-VUser summary deltas</h4><ul>{multiVUserSummaryDeltas.map(row => <li key={row.key}><strong>{row.name}</strong> ({row.kind} · {row.phase}): count {row.baselineCount} → {row.currentCount} ({row.countDelta >= 0 ? `+${row.countDelta}` : row.countDelta}), failures {row.baselineFailures} → {row.currentFailures} ({row.failuresDelta >= 0 ? `+${row.failuresDelta}` : row.failuresDelta}), P95 {row.baselineP95Ms.toFixed(1)} → {row.currentP95Ms.toFixed(1)} ms ({row.p95DeltaMs >= 0 ? `+${row.p95DeltaMs.toFixed(1)}` : row.p95DeltaMs.toFixed(1)} ms)</li>)}</ul></section>}{diff.filter(row => row.fields.length).map(row => <details key={row.key}><summary>{(row.after || row.before)!.action_name} · {eventLocation((row.after || row.before)!)} · {row.fields.join(', ')}</summary><div className="debug-history-columns"><SnapshotBodyPreview body={JSON.stringify(row.before || null, null, 2)} /><SnapshotBodyPreview body={JSON.stringify(row.after || null, null, 2)} /></div></details>)}{multiVUserSummaryDeltas.length === 0 && diff.every(row => !row.fields.length) && <p>No outcome, request, response, assertion or variable differences in retained evidence.</p>}</details>}
   </details>
 }
 
@@ -336,7 +490,7 @@ function BreakpointNumber({ label, value, minimum, placeholder, disabled, onComm
   return <label>{label}<input type="number" min={minimum} max={1000000} disabled={disabled} value={draft} placeholder={placeholder} onChange={e => setDraft(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }} /></label>
 }
 
-export function DebugBreakpointControls({ breakpoints, disabled, onChange }: { breakpoints: ScriptDebugBreakpoint[]; disabled: boolean; onChange: (next: ScriptDebugBreakpoint[]) => void }) {
+export function DebugBreakpointControls({ breakpoints, disabled, disabledTitle, onChange }: { breakpoints: ScriptDebugBreakpoint[]; disabled: boolean; disabledTitle?: string; onChange: (next: ScriptDebugBreakpoint[]) => void }) {
   const persistent = breakpoints.filter(b => !b.once)
-  return <details className="debug-breakpoint-controls"><summary>Breakpoints ({persistent.length})</summary><button type="button" disabled={disabled || !persistent.length} onClick={() => onChange(breakpoints.map(b => b.once ? b : { ...b, disabled: persistent.some(p => !p.disabled) }))}>{persistent.some(b => !b.disabled) ? 'Disable all breakpoints' : 'Enable all breakpoints'}</button><p>Hit count counts eligible visits during this run. Iteration is zero-based and available on nested action breakpoints; it targets the innermost loop. Editing breakpoints resets hit counts.</p>{persistent.map((bp, index) => <div className="debug-session-tools" key={index}><span>{bp.phase} {bp.action_index + 1}{bp.step_path?.length ? ` › ${bp.step_path.join(' › ')}` : bp.request_index != null ? ` › request ${bp.request_index + 1}` : ''}</span><label><input type="checkbox" disabled={disabled} checked={!bp.disabled} onChange={e => onChange(breakpoints.map(b => b === bp ? { ...b, disabled: !e.target.checked } : b))} />Enabled</label><BreakpointNumber label="Break on hit" minimum={1} disabled={disabled} value={bp.hit_count || undefined} placeholder="Every hit" onCommit={hit_count => onChange(breakpoints.map(b => b === bp ? { ...b, hit_count } : b))} /><BreakpointNumber label="Loop iteration" minimum={0} disabled={disabled || (!bp.step_path?.length && bp.request_index == null)} value={bp.iteration} placeholder="Any" onCommit={iteration => onChange(breakpoints.map(b => b === bp ? { ...b, iteration } : b))} /></div>)}</details>
+  return <details className="debug-breakpoint-controls" title={disabled ? disabledTitle : undefined}><summary>Breakpoints ({persistent.length})</summary><button type="button" disabled={disabled || !persistent.length} title={disabled ? disabledTitle : undefined} onClick={() => onChange(breakpoints.map(b => b.once ? b : { ...b, disabled: persistent.some(p => !p.disabled) }))}>{persistent.some(b => !b.disabled) ? 'Disable all breakpoints' : 'Enable all breakpoints'}</button><p>Hit count counts eligible visits during this run. Iteration is zero-based and available on nested action breakpoints; it targets the innermost loop. Editing breakpoints resets hit counts.</p>{persistent.map((bp, index) => <div className="debug-session-tools" key={index}><span>{bp.phase} {bp.action_index + 1}{bp.step_path?.length ? ` › ${bp.step_path.join(' › ')}` : bp.request_index != null ? ` › request ${bp.request_index + 1}` : ''}</span><label><input type="checkbox" disabled={disabled} checked={!bp.disabled} onChange={e => onChange(breakpoints.map(b => b === bp ? { ...b, disabled: !e.target.checked } : b))} />Enabled</label><BreakpointNumber label="Break on hit" minimum={1} disabled={disabled} value={bp.hit_count || undefined} placeholder="Every hit" onCommit={hit_count => onChange(breakpoints.map(b => b === bp ? { ...b, hit_count } : b))} /><BreakpointNumber label="Loop iteration" minimum={0} disabled={disabled || (!bp.step_path?.length && bp.request_index == null)} value={bp.iteration} placeholder="Any" onCommit={iteration => onChange(breakpoints.map(b => b === bp ? { ...b, iteration } : b))} /></div>)}</details>
 }

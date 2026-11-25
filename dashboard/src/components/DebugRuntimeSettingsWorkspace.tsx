@@ -6,7 +6,8 @@ import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEdito
 import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { useEngineConfigDefaults } from './debugEngineDefaults'
-import { promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
+import { concurrencyDebugProtocolUnsupportedReason } from './debugConcurrencyModel'
+import { hasPacingSessionOverride, promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
 import { debugContinuesAfterFailure } from './scriptSidebarModel'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
@@ -42,6 +43,7 @@ export interface DebugRuntimeSettingsWorkspaceProps {
   promoteSessionOverridesBlockedReason?: string
   onSelectField?: (path: string | null) => void
   onActiveGroupChange?: (group: CanonicalRuntimeGroupId) => void
+  concurrencyVUsers?: number | null
 }
 
 /**
@@ -69,10 +71,14 @@ export default function DebugRuntimeSettingsWorkspace({
   promoteSessionOverridesBlockedReason,
   onSelectField,
   onActiveGroupChange,
+  concurrencyVUsers,
 }: DebugRuntimeSettingsWorkspaceProps) {
   const [view, setView] = useState<'effective' | 'defaults'>('effective')
   const engineDefaults = useEngineConfigDefaults()
-  const sessionOverrides = sessionOverrideCount(replayOptions.runtimeOverrides)
+  const pacingProtocolSupported = !concurrencyDebugProtocolUnsupportedReason(script.protocol)
+  const multiVUser = Boolean(concurrencyVUsers && concurrencyVUsers >= 2)
+  const allowPacingOverrides = multiVUser || (pacingProtocolSupported && hasPacingSessionOverride(replayOptions.runtimeOverrides))
+  const sessionOverrides = sessionOverrideCount(replayOptions.runtimeOverrides, allowPacingOverrides)
   const testRunContinues = debugContinuesAfterFailure({ afterFailure: 'test-run' }, script)
 
   const handleCatalogSelection = (target: EventTarget | null) => {
@@ -108,17 +114,17 @@ export default function DebugRuntimeSettingsWorkspace({
   }
 
   const effectiveModel = useMemo(
-    () => buildEffectiveRuntimeConfigModel({ script, debugOptions: replayOptions, engineDefaults }),
-    [script, replayOptions, engineDefaults],
+    () => buildEffectiveRuntimeConfigModel({ script, debugOptions: replayOptions, engineDefaults, multiVUser: allowPacingOverrides }),
+    [allowPacingOverrides, script, replayOptions, engineDefaults],
   )
 
   const handlePromote = onPromoteSessionOverrides
     ? () => {
         if (promoteSessionOverridesBlockedReason) return 0
         const draft = replayOptions.runtimeOverrides
-        const { promoted } = promoteSessionOverrides(script.config, draft)
+        const { promoted } = promoteSessionOverrides(script.config, draft, allowPacingOverrides)
         if (promoted.length === 0) return 0
-        onPromoteSessionOverrides(config => promoteSessionOverrides(config, draft).config)
+        onPromoteSessionOverrides(config => promoteSessionOverrides(config, draft, allowPacingOverrides).config)
         onChangeReplayOptions(prev => ({
           ...prev,
           runtimeOverrides: promoted.reduce(resetSessionOverride, prev.runtimeOverrides),
@@ -158,7 +164,7 @@ export default function DebugRuntimeSettingsWorkspace({
             </button>
           </div>
           <span className="ux-type-chip" data-testid="debug-single-vuser-contract">
-            1 VUser · sequential step replay
+            {multiVUser ? `${concurrencyVUsers} VUsers · concurrent run` : '1 VUser · sequential step replay'}
           </span>
         </div>
 
@@ -239,8 +245,13 @@ export default function DebugRuntimeSettingsWorkspace({
                       <strong>{entry.label}</strong>
                       <code>{entry.overridePath}</code>
                     </div>
-                    <span className="ux-type-chip ux-type-chip--override">
-                      {entry.source === 'debug-option' ? 'Debug option' : 'Session override'}
+                    <span className="debug-runtime-effective-badges">
+                      <span className="ux-type-chip ux-type-chip--override">
+                        {entry.source === 'debug-option' ? 'Debug option' : 'Session override'}
+                      </span>
+                      {!multiVUser && (entry.overridePath === 'pacing' || entry.overridePath.startsWith('pacing.')) && (
+                        <span className="ux-type-chip">Multi-VUser only</span>
+                      )}
                     </span>
                     <span className="debug-runtime-effective-baseline" title="Script default">
                       {formatEffectiveRuntimeValue(entry.baselineValue, entry.sensitive)}
@@ -277,6 +288,7 @@ export default function DebugRuntimeSettingsWorkspace({
                 disabled={disabled}
                 storedUnmodified={storedUnmodified}
                 ignoreThinkTime={replayOptions.ignoreThinkTime}
+                multiVUser={multiVUser}
                 engineDefaults={engineDefaults}
                 onPromote={handlePromote}
                 promoteDisabledReason={promoteSessionOverridesBlockedReason}

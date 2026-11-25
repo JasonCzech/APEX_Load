@@ -25,6 +25,15 @@ import type {
   BrowserReplayStartRequest,
   BrowserReplayStartResponse,
   ScriptDebugBreakpoint,
+  ScriptDebugConcurrencyPreflightDraftBody,
+  ScriptDebugConcurrencyPreflightResponse,
+  ScriptDebugConcurrencyPreflightStoredBody,
+  ScriptDebugSavedRunDetailResponse,
+  ScriptDebugSavedRunEvidenceResponse,
+  ScriptDebugSavedRunListResponse,
+  ScriptDebugSavedRunMode,
+  ScriptDebugSavedRunSaveRequest,
+  ScriptDebugSavedRunSaveResponse,
   ScriptDebugSessionResponse,
   ScriptDebugStartRequest,
   ScriptDebugStartResponse,
@@ -820,6 +829,24 @@ export function useScriptApi() {
     [],
   )
 
+  const preflightScriptDebugConcurrency = useCallback(
+    (id: string, payload: ScriptDebugConcurrencyPreflightStoredBody) =>
+      request<ScriptDebugConcurrencyPreflightResponse>(`/scripts/${id}/debug/concurrency/preflight`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    [],
+  )
+
+  const preflightDraftScriptDebugConcurrency = useCallback(
+    (payload: ScriptDebugConcurrencyPreflightDraftBody) =>
+      request<ScriptDebugConcurrencyPreflightResponse>('/scripts/debug/concurrency/preflight', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    [],
+  )
+
   const previewBrowserToHTTP = useCallback(
     (payload: BrowserToHTTPPreviewRequest) =>
       request<BrowserToHTTPPreviewResponse>('/scripts/browser-to-http/preview', { method: 'POST', body: JSON.stringify(payload) }),
@@ -847,7 +874,17 @@ export function useScriptApi() {
   )
 
   const getScriptDebugSession = useCallback(
-    (sessionId: string) => request<ScriptDebugSessionResponse>(`/replay/sessions/${sessionId}`),
+    (sessionId: string, params?: { events_after?: number; logs_after?: number }) => {
+      const query = new URLSearchParams()
+      if (typeof params?.events_after === 'number' && Number.isInteger(params.events_after) && params.events_after >= 0) {
+        query.set('events_after', String(params.events_after))
+      }
+      if (typeof params?.logs_after === 'number' && Number.isInteger(params.logs_after) && params.logs_after >= 0) {
+        query.set('logs_after', String(params.logs_after))
+      }
+      const qs = query.toString()
+      return request<ScriptDebugSessionResponse>(`/replay/sessions/${sessionId}${qs ? `?${qs}` : ''}`)
+    },
     [],
   )
 
@@ -897,7 +934,7 @@ export function useScriptApi() {
   )
 
   const exportScriptDebugSession = useCallback(
-    async (sessionId: string, format: 'json' | 'log' | 'har' = 'json') => {
+    async (sessionId: string, format: 'json' | 'log' | 'har' | 'csv' = 'json') => {
       const res = await apiFetch(`/replay/sessions/${sessionId}/export?format=${encodeURIComponent(format)}`)
       if (!res.ok) {
         const failure = await res.json().catch(() => null) as { error?: unknown } | null
@@ -905,6 +942,73 @@ export function useScriptApi() {
       }
       return format === 'log' ? res.text() : res.blob()
     },
+    [],
+  )
+
+  const saveScriptDebugSession = useCallback(
+    (sessionId: string, body: ScriptDebugSavedRunSaveRequest) =>
+      request<ScriptDebugSavedRunSaveResponse>(`/script-debug/sessions/${encodeURIComponent(sessionId)}/save`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    [],
+  )
+
+  const listScriptDebugRuns = useCallback(
+    (scriptId: string, options?: { mode?: ScriptDebugSavedRunMode; limit?: number }) => {
+      const params = new URLSearchParams()
+      if (options?.mode) {
+        params.set('mode', options.mode)
+      }
+      if (typeof options?.limit === 'number' && Number.isFinite(options.limit)) {
+        params.set('limit', String(options.limit))
+      }
+      const query = params.toString()
+      return request<ScriptDebugSavedRunListResponse>(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs${query ? `?${query}` : ''}`,
+      )
+    },
+    [],
+  )
+
+  const getScriptDebugRun = useCallback(
+    (scriptId: string, runId: string) =>
+      request<ScriptDebugSavedRunDetailResponse>(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs/${encodeURIComponent(runId)}`,
+      ),
+    [],
+  )
+
+  const getScriptDebugRunEvidence = useCallback(
+    (scriptId: string, runId: string) =>
+      request<ScriptDebugSavedRunEvidenceResponse>(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs/${encodeURIComponent(runId)}/evidence`,
+      ),
+    [],
+  )
+
+  const exportScriptDebugRun = useCallback(
+    async (scriptId: string, runId: string, format: 'json' | 'csv' = 'json'): Promise<{ blob: Blob; filename: string }> => {
+      const res = await apiFetch(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs/${encodeURIComponent(runId)}/export?format=${encodeURIComponent(format)}`,
+      )
+      if (!res.ok) {
+        const failure = await res.json().catch(() => null) as { error?: unknown } | null
+        throw new Error(typeof failure?.error === 'string' ? failure.error : res.statusText || 'Failed to export saved debug run')
+      }
+      const fallback = `script-debug-run-${runId || 'run'}.${format}`
+      const filename = downloadFilenameFromDisposition(res.headers.get('Content-Disposition'), fallback) || fallback
+      return { blob: await res.blob(), filename }
+    },
+    [],
+  )
+
+  const deleteScriptDebugRun = useCallback(
+    (scriptId: string, runId: string) =>
+      request<void>(
+        `/scripts/${encodeURIComponent(scriptId)}/debug/runs/${encodeURIComponent(runId)}`,
+        { method: 'DELETE' },
+      ),
     [],
   )
 
@@ -1880,6 +1984,8 @@ export function useScriptApi() {
       startDraftBrowserReplaySession,
       startScriptDebugSession,
       startDraftScriptDebugSession,
+      preflightScriptDebugConcurrency,
+      preflightDraftScriptDebugConcurrency,
       previewBrowserToHTTP,
       getBrowserReplaySession,
       stopBrowserReplaySession,
@@ -1893,6 +1999,12 @@ export function useScriptApi() {
       updateScriptDebugBreakpoints,
       updateScriptDebugOptions,
       exportScriptDebugSession,
+      saveScriptDebugSession,
+      listScriptDebugRuns,
+      getScriptDebugRun,
+      getScriptDebugRunEvidence,
+      exportScriptDebugRun,
+      deleteScriptDebugRun,
       exportScript,
       downloadScript,
       importEnterpriseArchive,
@@ -2012,6 +2124,8 @@ export function useScriptApi() {
       startDraftBrowserReplaySession,
       startScriptDebugSession,
       startDraftScriptDebugSession,
+      preflightScriptDebugConcurrency,
+      preflightDraftScriptDebugConcurrency,
       previewBrowserToHTTP,
       getBrowserReplaySession,
       stopBrowserReplaySession,
@@ -2025,6 +2139,12 @@ export function useScriptApi() {
       updateScriptDebugBreakpoints,
       updateScriptDebugOptions,
       exportScriptDebugSession,
+      saveScriptDebugSession,
+      listScriptDebugRuns,
+      getScriptDebugRun,
+      getScriptDebugRunEvidence,
+      exportScriptDebugRun,
+      deleteScriptDebugRun,
       exportScript,
       downloadScript,
       importEnterpriseArchive,

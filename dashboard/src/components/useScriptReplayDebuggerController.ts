@@ -35,6 +35,7 @@ import {
 
 export type DebuggerTab = 'variables' | 'run-config' | 'help' | 'agent'
 export type DebuggerBottomTab = 'console' | 'timeline' | 'problems'
+export type DebugVUserFilter = 'all' | number | readonly number[]
 
 export function selectDebugEvents(
   session: ScriptDebugSession | null,
@@ -54,15 +55,23 @@ export function selectDebugEvents(
   return sessionEvents ?? reportEvents ?? []
 }
 
+export function matchesDebugVUserFilter(vuserId: number | undefined, filter: DebugVUserFilter): boolean {
+  if (filter === 'all') return true
+  if (Array.isArray(filter)) return filter.length === 0 || (vuserId != null && filter.includes(vuserId))
+  return vuserId === filter
+}
+
 export function filterDebugLogs(
   logs: ScriptDebugLogEntry[],
   clearedAt: number,
   level: ScriptDebugLogLevel | 'all',
   search: string,
+  vuserFilter: DebugVUserFilter = 'all',
 ): ScriptDebugLogEntry[] {
   const searchText = search.trim().toLowerCase()
   return logs
     .slice(clearedAt)
+    .filter(entry => matchesDebugVUserFilter(entry.vuser_id, vuserFilter))
     .filter(entry => level === 'all' || debugLogLevelWeight(entry.level) <= debugLogLevelWeight(level))
     .filter(entry => !searchText || formatDebugLogEntry(entry).toLowerCase().includes(searchText))
 }
@@ -186,8 +195,12 @@ export function useScriptReplayDebuggerController({
   const [debugDetailCollapsed, setDebugDetailCollapsed] = useState(false)
   const [debuggerBottomTab, setDebuggerBottomTab] = useState<DebuggerBottomTab>('console')
   const [debugRawLevel, setDebugRawLevel] = useState<ScriptDebugLogLevel | 'all'>('all')
+  const [debugVUserFilter, setDebugVUserFilter] = useState<DebugVUserFilter>('all')
   const [debugRawSearch, setDebugRawSearch] = useState('')
   const [debugRawAutoScroll, setDebugRawAutoScroll] = useState(true)
+  useEffect(() => {
+    setDebugVUserFilter('all')
+  }, [browserReplaySession?.id, scriptId])
   const [debugRawClearedAt, setDebugRawClearedAt] = useState(0)
   const [debugRailFilter, setDebugRailFilter] = useState('')
   const [expandedDebugSequences, setExpandedDebugSequences] = useState<Set<string>>(() => new Set())
@@ -225,8 +238,8 @@ export function useScriptReplayDebuggerController({
     ? debugStepPathKey(currentDebugAction.phase, currentDebugAction.action_index, currentDebugAction.step_path ?? [])
     : null
   const debugFilteredLogs = useMemo(
-    () => filterDebugLogs(browserReplaySession?.logs || [], debugRawClearedAt, debugRawLevel, debugRawSearch),
-    [browserReplaySession?.logs, debugRawClearedAt, debugRawLevel, debugRawSearch],
+    () => filterDebugLogs(browserReplaySession?.logs || [], debugRawClearedAt, debugRawLevel, debugRawSearch, debugVUserFilter),
+    [browserReplaySession?.logs, debugRawClearedAt, debugRawLevel, debugRawSearch, debugVUserFilter],
   )
   const debugRawOutputText = useMemo(() => debugFilteredLogs.map(formatDebugLogEntry).join('\n\n'), [debugFilteredLogs])
   const debuggerStatusState = deriveDebuggerStatus(replaying, browserReplaySession?.status === 'paused', replayReport)
@@ -439,6 +452,7 @@ export function useScriptReplayDebuggerController({
     debugRawOutputRef,
     debugRawOutputText,
     debugRawSearch,
+    debugVUserFilter,
     debugRowPositionByKey,
     effectiveExpandedDebugSequences,
     eventIndexByLocation,
@@ -458,6 +472,7 @@ export function useScriptReplayDebuggerController({
     setDebugRawClearedAt,
     setDebugRawLevel,
     setDebugRawSearch,
+    setDebugVUserFilter,
     startDebuggerDrag,
     toggleDebugSequenceExpanded,
   }

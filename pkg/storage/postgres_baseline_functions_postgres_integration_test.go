@@ -39,6 +39,7 @@ func pgRevisions(t *testing.T, admin *sql.DB, schema string) [2]int64 {
 // only (the build-time check, requireBaselineObjectPlacement, already runs
 // before any migration).
 func TestPostgresBaselineIndexNamesAreCurrent(t *testing.T) {
+	withSchemaMigrations(t)
 	store := openPostgresBootStore(t, postgresBootTestURL(t, "index_names"))
 	defer closePostgresStore(t, store)
 	rows, err := store.db.Query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid

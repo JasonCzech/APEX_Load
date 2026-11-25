@@ -203,7 +203,7 @@ func (vu *VUser) errorOnlyLogger(cfg dsl.LogConfig) *slog.Logger {
 		}
 		vu.errorLogs = &errorLogBuffer{limit: limit}
 	}
-	return slog.New(&errorLogHandler{next: slog.Default().Handler(), buffer: vu.errorLogs, unavailable: func() bool { return vu.resultPublicationUnavailable() }, classification: vu.resultPublicationRedactionConfig, redact: func(s string) string { return scrubSensitiveTextWithConfig(s, vu.resultPublicationRedactionConfig()) }, redactAuthored: func(s string) string { return scrubAuthoredTextWithConfig(s, vu.resultPublicationRedactionConfig()) }}).With("vuser", vu.ID, "group", vu.Group)
+	return slog.New(&errorLogHandler{next: vu.baseLogHandler(), buffer: vu.errorLogs, unavailable: func() bool { return vu.resultPublicationUnavailable() }, classification: vu.resultPublicationRedactionConfig, redact: func(s string) string { return scrubSensitiveTextWithConfig(s, vu.resultPublicationRedactionConfig()) }, redactAuthored: func(s string) string { return scrubAuthoredTextWithConfig(s, vu.resultPublicationRedactionConfig()) }}).With("vuser", vu.ID, "group", vu.Group)
 }
 
 func (vu *VUser) closeErrorLogs() {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -603,13 +604,20 @@ func accessRequirementFromRouteCatalog(method string, path string) (accessRequir
 	return accessRequirementFromCompiledRouteCatalog(indexedRouteCatalogAuthRules, method, path)
 }
 
-func accessRequirementFromCompiledRouteCatalog(catalog compiledRouteAuthCatalog, method string, path string) (accessRequirement, bool) {
-	// Exact rules take precedence so a concrete path (e.g. "/scripts/replay")
-	// wins over a template that also matches it (e.g. "/scripts/{id}").
-	if requirement, ok := catalog.exact[routeAuthLookupKey(method, path)]; ok {
-		return requirement, true
+func accessRequirementFromCompiledRouteCatalog(catalog compiledRouteAuthCatalog, method string, escapedPath string) (accessRequirement, bool) {
+	pathSegments, hasSlashInSegment, ok := splitEscapedPathString(escapedPath)
+	if !ok {
+		return accessRequirement{}, false
 	}
-	pathSegments := splitRoutePath(path)
+	// Exact rules take precedence so a concrete path (e.g. "/scripts/replay")
+	// wins over a template that also matches it (e.g. "/scripts/{id}"). Only
+	// match exact rules when no unescaped segment introduces an embedded "/".
+	if !hasSlashInSegment {
+		canonicalPath := "/" + strings.Join(pathSegments, "/")
+		if requirement, ok := catalog.exact[routeAuthLookupKey(method, canonicalPath)]; ok {
+			return requirement, true
+		}
+	}
 	key := routeTemplateBucketKey{method: method, segmentCount: len(pathSegments)}
 	for _, candidate := range catalog.templates[key] {
 		if compiledRoutePathTemplateMatches(candidate.segments, pathSegments) {
@@ -617,6 +625,32 @@ func accessRequirementFromCompiledRouteCatalog(catalog compiledRouteAuthCatalog,
 		}
 	}
 	return accessRequirement{}, false
+}
+
+// splitEscapedPathString splits an escaped URL path on "/" before unescaping
+// each individual segment, matching net/http.ServeMux segment boundaries even
+// when a path parameter contains "%2F".
+func splitEscapedPathString(escapedPath string) ([]string, bool, bool) {
+	if escapedPath == "" || escapedPath == "/" || !strings.HasPrefix(escapedPath, "/") {
+		return nil, false, false
+	}
+	rawParts := strings.Split(escapedPath[1:], "/")
+	segments := make([]string, len(rawParts))
+	hasSlashInSegment := false
+	for i, part := range rawParts {
+		if part == "" {
+			return nil, false, false
+		}
+		decoded, err := url.PathUnescape(part)
+		if err != nil || decoded == "" {
+			return nil, false, false
+		}
+		if strings.Contains(decoded, "/") {
+			hasSlashInSegment = true
+		}
+		segments[i] = decoded
+	}
+	return segments, hasSlashInSegment, true
 }
 
 // routePathTemplateMatches reports whether path matches a "/a/{id}/b"-style

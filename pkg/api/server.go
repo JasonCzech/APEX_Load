@@ -840,6 +840,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
 	s.configureReplaySessionReservations()
+	s.configureSavedScriptDebugRunPruner(cfg.Store)
 	runner.prometheusPrepare = s.verifyPreparedPrometheus
 	runner.dynatracePrepare = s.verifyPreparedDynatrace
 	runner.elasticPrepare = s.verifyPreparedElastic
@@ -1283,6 +1284,8 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(scenarioSchedulingAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(baselineComparisonAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(scriptLoadRunsAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(scriptDebugConcurrencyAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(scriptDebugSavedRunsAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(runMonitoringAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(prometheusAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(dynatraceNativeAPIRouteCatalog, standardRouteMiddleware)

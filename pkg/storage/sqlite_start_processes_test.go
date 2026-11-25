@@ -56,7 +56,7 @@ func requireOneBaselineRow(t *testing.T, path string) {
 	}
 	status, err := store.SchemaStatus()
 	_ = store.Close()
-	if err != nil || len(status.Applied) != 1 {
+	if err != nil || len(status.Applied) != len(schemaReleasesFor(storeDialectSQLite)) {
 		t.Fatalf("ledger = %#v, %v", status, err)
 	}
 }

@@ -5459,6 +5459,11 @@ details.replay-code-block > summary,
 .debug-run-dropdown-iterations small.debug-run-iterations-invalid {
   color: var(--danger-text);
 }
+.debug-run-dropdown-separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
 .debug-run-iterations-input {
   width: 56px;
   padding: 4px 6px;
@@ -6072,6 +6077,7 @@ details.replay-code-block > summary,
 .debug-log-level.level-debug { color: var(--accent-text); }
 .debug-log-level.level-trace { color: var(--text-muted); }
 .debug-log-category { color: var(--info-text); }
+.debug-log-vuser { color: var(--text-secondary); font-weight: 600; }
 .debug-log-location { color: var(--accent-text); }
 .debug-log-message { color: var(--code-text); }
 .debug-log-raw { color: var(--code-text); }
@@ -6141,6 +6147,22 @@ details.replay-code-block > summary,
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.concurrency-problems-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.concurrency-problems-groups .debugger-problem-row {
+  grid-template-columns: minmax(110px, 180px) minmax(0, 1fr);
+}
+.concurrency-problems-groups .debugger-problem-row span {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-primary);
 }
 .debugger-problem-group h4 {
   margin: 0;
@@ -6675,9 +6697,23 @@ button.debugger-problem-row:hover {
 .debug-session-tools small { color: var(--text-secondary); }
 .debug-selection-status { flex-shrink: 0; font-size: 12px; padding: 4px 8px; }
 .debug-selection-status > small { flex-basis: 100%; }
-.debug-effective-settings, .debug-run-history, .debug-breakpoint-controls { flex-shrink: 0; font-size: 12px; padding: 3px 8px; }
-.debug-run-history summary, .debug-breakpoint-controls summary { cursor: pointer; padding: 5px 0; }
-.debug-run-history[open], .debug-breakpoint-controls[open] { max-height: 45vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.debug-effective-settings, .debug-run-history, .debug-breakpoint-controls, .debug-saved-runs { flex-shrink: 0; font-size: 12px; padding: 3px 8px; }
+.debug-run-history summary, .debug-breakpoint-controls summary, .debug-saved-runs summary { cursor: pointer; padding: 5px 0; }
+.debug-run-history[open], .debug-breakpoint-controls[open], .debug-saved-runs[open] { max-height: 45vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding-bottom: 8px; }
+.debug-saved-runs-header-bar, .debug-saved-run-top, .debug-saved-run-actions, .debug-saved-run-confirm { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.debug-saved-runs-header-bar, .debug-saved-run-top { justify-content: space-between; }
+.debug-saved-runs-header-bar { margin-top: 6px; }
+.debug-saved-runs-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.debug-saved-run-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-primary, var(--surface)); }
+.debug-saved-run-item[data-active='true'] { border-color: var(--accent, var(--primary)); background: var(--accent-soft); }
+.debug-saved-run-name { font-weight: 600; font-size: 13px; word-break: break-word; }
+.debug-saved-run-badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.debug-saved-run-outcome { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); }
+.debug-saved-run-outcome.outcome-passed { color: var(--success-text, var(--success)); }
+.debug-saved-run-outcome.outcome-failed { color: var(--danger-text, var(--danger)); }
+.debug-saved-run-outcome.outcome-stopped { color: var(--warning-text, var(--warning)); }
+.debug-saved-run-meta, .debug-saved-run-note, .debug-saved-runs-empty, .debug-saved-runs-viewer-note { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.debug-saved-runs-viewer-note { margin-top: 6px; }
 .debugger-run-config-body { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .debug-effective-settings-header { display: flex; flex-direction: column; gap: 2px; }
 .debug-effective-settings-header strong { font-size: 13px; color: var(--text-primary); }
@@ -6690,6 +6726,10 @@ button.debugger-problem-row:hover {
 .debug-history-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .debug-history-columns > * { min-width: 0; }
 .debug-history-evidence { padding: 8px; }
+.debug-run-history .concurrency-only-failures { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--danger-border, rgba(var(--danger-rgb), 0.35)); border-left: 3px solid var(--danger); border-radius: 8px; background: var(--bg-secondary); }
+.debug-run-history .concurrency-only-failures h4 { margin: 0 0 6px; font-size: 13px; }
+.debug-run-history .concurrency-only-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.debug-run-history .concurrency-only-item { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-primary); }
 .debug-watch-panel { min-width: 0; padding: 8px; }
 .debug-watch-panel table { width: 100%; text-align: left; border-collapse: collapse; }
 .debug-watch-panel td, .debug-watch-panel th { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
@@ -6985,8 +7025,8 @@ button.debugger-problem-row:hover {
 .debug-session-row > .debug-selection-status { flex: 1 1 460px; flex-wrap: nowrap; min-inline-size: 0; max-inline-size: 100%; }
 .debug-selection-status > span:first-child { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .debug-selection-status > label, .debug-selection-status > button { flex: 0 0 auto; white-space: nowrap; }
-.debug-run-history, .debug-breakpoint-controls { min-inline-size: 0; max-inline-size: 100%; }
-.debug-run-history summary, .debug-breakpoint-controls summary { min-inline-size: 0; max-inline-size: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.debug-run-history, .debug-breakpoint-controls, .debug-saved-runs { min-inline-size: 0; max-inline-size: 100%; }
+.debug-run-history summary, .debug-breakpoint-controls summary, .debug-saved-runs summary { min-inline-size: 0; max-inline-size: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @container (max-width: 640px) { .debug-session-row > .debug-selection-status { flex-basis: 100%; flex-wrap: wrap; } .debug-selection-status > span:first-child { flex-basis: 100%; } }
 .debug-session-row > .debug-session-disclosures:has(> details[open]) { flex-basis: 100%; }
 @container (max-width: 1240px) { .debug-session-summary, .debug-session-bar .debugger-live-strip-time { display: none; } }

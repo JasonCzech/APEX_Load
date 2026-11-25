@@ -62,16 +62,24 @@ type vuserRun struct {
 	iterTxRecorded         bool
 	iterSuccess            bool
 	iterationExitRequested bool
+	iterationStarted       bool
+	iterationGenuineAbort  bool
 }
 
 func (vu *VUser) Run(ctx context.Context) {
-	ctx, cleanup, err := vu.bindSourceSamplerBoundary(ctx)
+	boundCtx, cleanup, err := vu.bindSourceSamplerBoundary(ctx)
 	if err != nil {
 		vu.recordDataRowError(err)
+		if ctx == nil || ctx.Err() == nil {
+			vu.notifyVUserInitFailed(err)
+		}
 		if owner, ok := vu.PauseControl.(interface{ browserDocumentLoadLeaving(bool) }); ok {
 			owner.browserDocumentLoadLeaving(true)
 		}
 		return
+	}
+	if boundCtx != nil {
+		ctx = boundCtx
 	}
 	defer cleanup()
 	run := &vuserRun{vu: vu, cfg: &vu.Script.Config, ctx: ctx, logCfg: vu.Script.Config.Log}
@@ -95,6 +103,9 @@ func (vu *VUser) Run(ctx context.Context) {
 		}
 	}()
 	if !run.initialize() {
+		if run.genuineExit {
+			vu.notifyVUserInitFailed(errors.New("script init failed"))
+		}
 		return
 	}
 	run.configurePacing()
@@ -116,6 +127,9 @@ func (run *vuserRun) prepare() bool {
 	// goal limiter can refuse a slot without cancelling anything.
 	if err := run.vu.prepareRuntimeState(); err != nil {
 		run.vu.recordDataRowError(err)
+		if run.ctx.Err() == nil {
+			run.vu.notifyVUserInitFailed(err)
+		}
 		return false
 	}
 	// The soft Run context controls whether another iteration may start. The
@@ -228,10 +242,18 @@ func (run *vuserRun) runIteration() bool {
 		run.iteration++
 		return true
 	}
-	if !ready || !run.runIterationActions() {
+	if !ready {
 		return false
 	}
-	return run.completeIteration()
+	if !run.runIterationActions() {
+		run.notifyIterationAborted(!run.iterationGenuineAbort || run.vu.interruptedFailure() || run.stopped() || run.vu.ExecutionGoals.spent())
+		return false
+	}
+	if !run.completeIteration() {
+		run.notifyIterationAborted(run.vu.interruptedFailure() || run.stopped() || run.vu.ExecutionGoals.spent())
+		return false
+	}
+	return true
 }
 
 // claimIteration reserves the next iteration's shared goals, then paces and
@@ -361,6 +383,7 @@ func (run *vuserRun) claimIteration() bool {
 // run, skipped when the live tables skipped the iteration (it counts without
 // running and the loop continues), and neither when the loop ends.
 func (run *vuserRun) prepareIteration() (ready, skipped bool) {
+	run.vu.debugActionIndex = 0
 	iterStart := time.Now()
 	run.previousIterStart = iterStart
 	run.vu.currentIteration.Store(int64(run.iteration + 1))
@@ -471,6 +494,10 @@ func (run *vuserRun) runIterationActions() bool {
 	run.iterTxStart = time.Now()
 	run.iterTxDuration = time.Duration(0)
 	run.vu.iterationThinkTime = 0
+	run.iterationStarted = true
+	if run.vu.iterationSink != nil {
+		run.vu.iterationSink.OnIterationStarted(run.vu.ID, run.vu.currentIteration.Load(), run.iterTxStart)
+	}
 	// A quota wait belongs to the action that queued it; none crosses an
 	// iteration.
 	run.vu.llmQuotaWait = 0
@@ -479,12 +506,18 @@ func (run *vuserRun) runIterationActions() bool {
 
 	run.iterSuccess = true
 	run.iterationExitRequested = false
+	run.iterationGenuineAbort = false
 
 	// Drive the top-level action list directly (rather than via runActions) so a
 	// stray break/continue with no enclosing control_loop is a no-op that
 	// proceeds to the next action — matching the replay path's runReplayPhase.
 	order := run.vu.iterationOrder()
 	for position := 0; position < run.vu.iterationLength(order); position++ {
+		actionIndex := position
+		if order != nil && position < len(order) {
+			actionIndex = order[position]
+		}
+		run.vu.debugActionIndex = actionIndex
 		action := run.vu.iterationActionRef(order, position)
 		switch run.runAction(action, 0) {
 		case flowTeardown:
@@ -528,7 +561,49 @@ func (run *vuserRun) completeIteration() bool {
 	if run.vu.Metrics != nil {
 		run.vu.Metrics.RecordCompletedIteration(run.vu.Group)
 	}
+	if run.vu.iterationSink != nil {
+		duration := run.iterTxDuration
+		if duration <= 0 {
+			duration = time.Since(run.iterTxStart) - run.vu.iterationThinkTime
+			if duration < 0 {
+				duration = 0
+			}
+		}
+		interrupted := run.vu.interruptedFailure()
+		run.vu.iterationSink.OnIterationCompleted(IterationEvent{
+			VUserID:     run.vu.ID,
+			Iteration:   int64(run.iteration),
+			StartedAt:   run.iterTxStart,
+			Duration:    duration,
+			Passed:      run.iterSuccess && !interrupted,
+			Interrupted: interrupted,
+		})
+	}
+	run.iterationStarted = false
 	return true
+}
+
+//go:noinline
+func (run *vuserRun) notifyIterationAborted(interrupted bool) {
+	if !run.iterationStarted || run.vu.iterationSink == nil {
+		run.iterationStarted = false
+		return
+	}
+	duration := run.iterTxDuration
+	if duration <= 0 && !run.iterTxStart.IsZero() {
+		duration = time.Since(run.iterTxStart) - run.vu.iterationThinkTime
+		if duration < 0 {
+			duration = 0
+		}
+	}
+	run.vu.iterationSink.OnIterationAborted(
+		run.vu.ID,
+		run.vu.currentIteration.Load(),
+		run.iterTxStart,
+		duration,
+		interrupted,
+	)
+	run.iterationStarted = false
 }
 
 // endIterations ends the iteration loop and runs teardown.
@@ -654,6 +729,7 @@ func (run *vuserRun) failIteration() {
 		return
 	}
 	run.genuineExit = true
+	run.iterationGenuineAbort = true
 	run.recordIterationTransaction(false)
 }
 
@@ -955,11 +1031,12 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 	}
 
 	run.vu.markUserWorkStarted()
+	execStart := time.Now()
 	result, err := run.vu.executeWithRetryStream(leasedCtx, resolved, run.cfg.ErrorHandling, func(child *protocol.Result) error {
 		if child != nil && child.BusinessTransaction && !run.claimActionTransaction() {
 			return errTransactionGoalReached
 		}
-		run.vu.recordResult(child, run.cfg.ErrorHandling, run.logCfg)
+		run.vu.recordResultWithDebugMeta(child, run.cfg.ErrorHandling, run.logCfg, run.vu.newDebugActionMeta(actionRef, resolved, "", nil, 0))
 		if child != nil {
 			run.vu.noteSourceTransactionResult(*actionRef, child.Success)
 		}
@@ -986,6 +1063,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 			}
 			return flowTeardown, false
 		}
+		run.vu.emitDebugActionFailure(action.Name, action.Type, execStart, max(0, time.Since(execStart)-quotaWait), err, run.vu.newDebugActionMeta(actionRef, resolved, "", nil, 0))
 		run.vu.noteSourceTransactionResult(action, false)
 		run.logger.Error("action error", "action", action.Name, "err", scrubSensitiveError(err, run.vu.RedactionConfig))
 		run.iterSuccess = false
@@ -1019,7 +1097,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 	}
 	// An observer sent to sign in mid-iteration has lost its session.
 	run.vu.markBrowserSessionLost(result)
-	run.vu.recordResult(result, run.cfg.ErrorHandling, run.logCfg)
+	run.vu.recordResultWithDebugMeta(result, run.cfg.ErrorHandling, run.logCfg, run.vu.newDebugActionMeta(actionRef, resolved, "", nil, 0))
 	if result != nil && result.BusinessTransaction {
 		run.restoreIterationBoundary()
 	}

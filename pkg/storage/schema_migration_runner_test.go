@@ -175,6 +175,7 @@ func migrationStatementsIn(events []QueryEvent) []string {
 // registry's migrations on the next start; the start after that issues no
 // migration statement and stays an up-to-date restart.
 func exerciseMigrationsRunExactlyOnce(t *testing.T, opener migrationStoreOpener, quiet func() []QueryEvent, label string) {
+	withSchemaMigrations(t)
 	_, closeStore := mustOpenMigrationStore(t, opener)
 	closeStore()
 	var runs atomic.Int32
@@ -212,6 +213,7 @@ func TestMigrationsRunExactlyOnce(t *testing.T) {
 // names the migration and the failing step or statement. The next start
 // applies it.
 func exerciseMigrationFailureRollsBack(t *testing.T, opener migrationStoreOpener) {
+	withSchemaMigrations(t)
 	closeFirst := func() { _, closeStore := mustOpenMigrationStore(t, opener); closeStore() }
 	closeFirst()
 	withSchemaMigrations(t, plannedItemsMigration())
@@ -271,7 +273,12 @@ func TestMigrationFailureRollsBackAndLeavesLedgerUnchanged(t *testing.T) {
 // of the registry, per dialect. A shipped migration is never edited: a
 // change here means a database that applied it would be refused. Append the
 // new migration's two fingerprints when one is added.
-var pinnedSchemaMigrationFingerprints = map[int][2]string{}
+var pinnedSchemaMigrationFingerprints = map[int][2]string{
+	101: {
+		"f8a9d20b248379159349b4a8ef019d69f5ecfb405badeff61099b95bd282e411",
+		"980d3c6bdfc31472d2ebffd905540269bde1d93869f72d8217dd7fd989e031d5",
+	},
+}
 
 // TestSchemaMigrationFingerprintsMatch: every registry migration has its
 // pinned fingerprints; a test registry's ledger rows carry exactly the
@@ -554,6 +561,7 @@ func TestPendingMigrationsOnAReadOnlyFileFailClearly(t *testing.T) {
 // TestConcurrentStartsMigrateOnce: several starts on one database with
 // pending migrations apply each migration once; every start succeeds.
 func TestConcurrentStartsMigrateOnce(t *testing.T) {
+	withSchemaMigrations(t)
 	path := filepath.Join(t.TempDir(), "race.db")
 	store, err := NewSQLiteStore(path)
 	if err != nil {
@@ -630,6 +638,7 @@ func runMigrationCrashChild(spec string) {
 // statement ran and before it committed: 101 is applied, 102 left nothing,
 // and the next start applies it.
 func exerciseCrashMidMigration(t *testing.T, test string, opener migrationStoreOpener, database string) {
+	withSchemaMigrations(t)
 	_, closeStore := mustOpenMigrationStore(t, opener)
 	closeStore()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -727,6 +736,7 @@ func TestMigrationStatementsAreSentAsWritten(t *testing.T) {
 }
 
 func exerciseMigrationStatementsAreSentAsWritten(t *testing.T, opener migrationStoreOpener) {
+	withSchemaMigrations(t)
 	_, closeStore := mustOpenMigrationStore(t, opener)
 	closeStore()
 	m := plannedItemsMigration()

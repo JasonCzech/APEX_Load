@@ -18,7 +18,15 @@ func completeBoundedEvidenceModel(pkg, name string) bool {
 			// HTTP/3 report evidence: the version mix, its Protocol Mix
 			// finding, load generator UDP and the scenario preflight.
 			"RunArchiveHTTPVersionMix", "RunArchiveProtocolMixFinding", "RunArchiveProtocolMixBreach", "RunArchiveProtocolMixReason",
-			"RunArchiveHostNetworkEvidence", "RunArchiveHTTP3Preflight", "HTTP3PreflightResult", "HTTP3PreflightUnchecked":
+			"RunArchiveHostNetworkEvidence", "RunArchiveHTTP3Preflight", "HTTP3PreflightResult", "HTTP3PreflightUnchecked",
+			// Multi-VUser debug preflight, live concurrency state, and bounded summary contracts.
+			"ScriptDebugConcurrencyStop", "ScriptDebugConcurrencyCapture", "ScriptDebugConcurrencyOptions",
+			"ScriptDebugConcurrencyLimits", "ScriptDebugConcurrencyEffectiveSettings", "ScriptDebugConcurrencyDataRequirement",
+			"ScriptDebugConcurrencyPreflightResponse", "ScriptDebugConcurrencyProgress", "ScriptDebugSessionConcurrency",
+			"ScriptDebugConcurrencyVUserStats", "ScriptDebugConcurrencyIterationStats", "ScriptDebugConcurrencyTotals",
+			"ScriptDebugConcurrencyMetricRow", "ScriptDebugConcurrencyVUserFirstError", "ScriptDebugConcurrencyVUserRow",
+			"ScriptDebugConcurrencyErrorGroup", "ScriptDebugConcurrencyTimelinePoint", "ScriptDebugConcurrencyEvidenceStats",
+			"ScriptDebugConcurrencyReconciliation", "ScriptDebugConcurrencySummary":
 			return true
 		}
 	}

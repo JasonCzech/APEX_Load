@@ -817,6 +817,7 @@ var baselineIntendedRowChanges = []struct{ table, reference, baseline string }{
 // TestBaselineMatchesMainFreshInstall: the consolidated baseline builds the
 // schema and seed rows a fresh install of the reference commit built.
 func TestBaselineMatchesMainFreshInstall(t *testing.T) {
+	withSchemaMigrations(t)
 	assertBaselineMatchesReference(t, openSchemaLintSQLiteStore(t))
 }
 
@@ -950,6 +951,7 @@ func failBaselineBuildAt(t *testing.T, step string) *bool {
 var baselineBuildFailureSteps = []string{"default domain", "schema_migrations"}
 
 func TestEmptyDatabaseGetsTheBaselineAtomically(t *testing.T) {
+	withSchemaMigrations(t)
 	for _, step := range baselineBuildFailureSteps {
 		t.Run(step, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "atomic.db")

@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 100,
-  "fingerprint": "b8c9b00aeae1dffc397f3218ddff5c20df7d503804f45da80606f4840ffc2baf",
+  "version": 101,
+  "fingerprint": "f8a9d20b248379159349b4a8ef019d69f5ecfb405badeff61099b95bd282e411",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3797,6 +3797,49 @@
         {"name":"idx_script_data_pool_links_pool_id","columns":["pool_id"],"origin":"index"},
         {"name":"idx_script_data_pool_links_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_script_data_pool_links_1","columns":["script_id","ordinal"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "script_debug_runs",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"client_context_json","type":"TEXT","not_null":true,"default":"'{}'"},
+        {"name":"completed_at","type":"DATETIME","not_null":true},
+        {"name":"config_json","type":"TEXT","not_null":true,"default":"'{}'"},
+        {"name":"created_at","type":"DATETIME","not_null":true},
+        {"name":"created_by","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"duration_ms","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"evidence_bytes","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"evidence_json","type":"TEXT","not_null":true},
+        {"name":"expires_at","type":"DATETIME","not_null":true},
+        {"name":"header_json","type":"TEXT","not_null":true},
+        {"name":"id","type":"TEXT"},
+        {"name":"iterations","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"mode","type":"TEXT","not_null":true},
+        {"name":"name","type":"TEXT","not_null":true},
+        {"name":"note","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"outcome","type":"TEXT","not_null":true},
+        {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"protocol","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"script_content_hash","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"script_content_revision","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"script_id","type":"TEXT","not_null":true},
+        {"name":"source_session_id","type":"TEXT","not_null":true},
+        {"name":"started_at","type":"DATETIME","not_null":true},
+        {"name":"stop_mode","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"summary_json","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"vusers","type":"INTEGER","not_null":true,"default":"1"}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_script_debug_runs_expires","columns":["expires_at"],"origin":"index"},
+        {"name":"idx_script_debug_runs_project_id","columns":["project_id"],"origin":"index"},
+        {"name":"idx_script_debug_runs_script_created","columns":["script_id","created_at"],"origin":"index"},
+        {"name":"idx_script_debug_runs_source_session","columns":["source_session_id"],"unique":true,"origin":"index"},
+        {"name":"sqlite_autoindex_script_debug_runs_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ]
     },
     {

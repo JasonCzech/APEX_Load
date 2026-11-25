@@ -5,6 +5,7 @@
 import type { BrowserReplayEvent } from '../../types/replay'
 import type { DebugTransactionRow } from '../debugTransactionModel'
 import { isTimed, walk } from './analysis'
+import { compareConcurrencyVUserIds } from '../debugConcurrencyModel'
 import { buildDebugTimelineModel, parseTimestampMs, type DebugTimelineModel, type DebugTimelineRowModel } from './debugEventModel'
 import type { WaterfallNode, WaterfallNodeKind, WaterfallStatus } from './types'
 
@@ -294,6 +295,10 @@ function sortAndSettle(node: DebugWaterfallNode, evidenceDropped = false) {
   })
   if (node.kind === 'iteration' && node.id.startsWith('iteration:') && node.status !== 'not_run') node.status = aggregateStatus(node.children)
   else if (node.id.startsWith('src:')) node.status = aggregateStatus(node.children)
+  else if ((node.id.startsWith('vuser:') || node.id.startsWith('vu:')) && node.children.length > 0) {
+    const childStatus = aggregateStatus(node.children)
+    node.status = node.status === 'failed' || childStatus === 'failed' ? 'failed' : childStatus
+  }
   // Aggregates keep their own row's incomplete evidence (dropped events).
   else if (node.payload?.aggregate) node.status = worseStatus(aggregateStatus(node.children), node.payload.transaction ? statusOfRow(node.payload.transaction) : 'passed', evidenceDropped)
 }
@@ -326,11 +331,187 @@ export function buildDebugWaterfallTree(input: {
   allEvents?: readonly BrowserReplayEvent[]
   /** The run dropped events, so every instance of a transaction may be incomplete. */
   evidenceDropped?: boolean
+  /** Multi-VUser concurrency sessions group strictly by vuser_id → run_iteration → transaction. */
+  mode?: 'single' | 'concurrency'
 }): DebugWaterfallTree {
   const evidenceDropped = Boolean(input.evidenceDropped)
   const events = Array.isArray(input.events) ? input.events : []
   const timeline = buildDebugTimelineModel(events, 'waterfall')
   const indices = input.eventIndices && input.eventIndices.length === events.length ? input.eventIndices : events.map((_, i) => i)
+  if (input.mode === 'concurrency') {
+    const byVUser = new Map<number, Map<string, Array<{ tr: DebugTimelineRowModel; p: number }>>>()
+    timeline.rows.forEach((tr, p) => {
+      const vuserId = typeof tr.event.vuser_id === 'number'
+        ? tr.event.vuser_id
+        : tr.event.phase === 'init' || tr.event.phase === 'teardown'
+          ? -1
+          : 0
+      const iterKey = tr.event.phase === 'init'
+        ? 'init'
+        : tr.event.phase === 'teardown'
+          ? 'teardown'
+          : `it:${typeof tr.event.run_iteration === 'number' && tr.event.run_iteration > 0 ? tr.event.run_iteration : 1}`
+      let iterMap = byVUser.get(vuserId)
+      if (!iterMap) {
+        iterMap = new Map()
+        byVUser.set(vuserId, iterMap)
+      }
+      const list = iterMap.get(iterKey) || []
+      list.push({ tr, p })
+      iterMap.set(iterKey, list)
+    })
+
+    const sortedVUsers = [...byVUser.keys()].sort(compareConcurrencyVUserIds)
+    const roots: DebugWaterfallNode[] = sortedVUsers.map(vuserId => {
+      const iterMap = byVUser.get(vuserId)!
+      const sortedIters = [...iterMap.keys()].sort((a, b) => iterationOrder(a) - iterationOrder(b))
+      const iterNodes: DebugWaterfallNode[] = sortedIters.map(iterKey => {
+        const items = iterMap.get(iterKey)!
+        const topNodes: DebugWaterfallNode[] = []
+        const usedPos = new Set<number>()
+
+        const containers = items
+          .filter(({ tr }) => isContainerEvent(tr.event))
+          .sort((a, b) => b.tr.durationMs - a.tr.durationMs || a.p - b.p)
+        for (const { tr, p } of containers) {
+          usedPos.add(p)
+          const node: DebugWaterfallNode = {
+            id: `vu:${vuserId}:${iterKey}:ctr:${tr.id}:${p}`,
+            kind: 'container',
+            label: tr.actionName || tr.location,
+            detail: `${tr.location} · ${tr.event.action_type.replace(/_/g, ' ')}`,
+            startMs: tr.startOffsetMs,
+            durationMs: tr.durationMs,
+            status: tr.success ? 'passed' : 'failed',
+            phases: [],
+            errorMessage: tr.errorMessage,
+            children: [],
+            payload: { position: p, eventIndex: indices[p] },
+          }
+          const parent = deepestContainer(topNodes, tr.startOffsetMs, tr.startOffsetMs + tr.durationMs)
+          if (parent) parent.children.push(node)
+          else topNodes.push(node)
+        }
+
+        const txStacks = new Map<string, DebugWaterfallNode[]>()
+        let lastSynthetic: { name: string; node: DebugWaterfallNode; container: DebugWaterfallNode | null } | null = null
+        for (const { tr, p } of items) {
+          if (usedPos.has(p)) continue
+          const node = leafNode(tr, p, indices[p])
+          const container = isTimed(node) ? deepestContainer(topNodes, node.startMs, node.startMs + node.durationMs) : null
+          const source = tr.event.source_transaction?.trim() || ''
+          if (node.kind === 'marker' && tr.event.action_name) {
+            const txName = tr.event.action_name
+            const stack = txStacks.get(txName)
+            const targetTx = stack?.[stack.length - 1]
+            if (targetTx) {
+              targetTx.children.push(node)
+              if (node.status === 'failed') targetTx.status = 'failed'
+              if (isTimed(node) && node.durationMs > 0) {
+                targetTx.durationMs = node.durationMs
+                targetTx.startMs = isTimed(targetTx) ? Math.min(targetTx.startMs, node.startMs) : node.startMs
+              }
+              stack!.pop()
+              continue
+            }
+            const txParent: DebugWaterfallNode = {
+              id: `vu:${vuserId}:${iterKey}:tx:${p}:${txName}`,
+              kind: 'transaction',
+              label: txName,
+              detail: 'Transaction',
+              startMs: isTimed(node) ? node.startMs : null,
+              durationMs: null,
+              status: node.status,
+              phases: [],
+              children: [node],
+              payload: {},
+            }
+            const nextStack = stack || []
+            nextStack.push(txParent)
+            txStacks.set(txName, nextStack)
+            if (container) container.children.push(txParent)
+            else topNodes.push(txParent)
+            lastSynthetic = null
+            continue
+          }
+          if (source) {
+            const stack = txStacks.get(source)
+            const openTx = stack?.[stack.length - 1]
+            if (openTx) {
+              openTx.children.push(node)
+              continue
+            }
+            if (container && container.label === source) {
+              container.children.push(node)
+              lastSynthetic = null
+              continue
+            }
+            if (lastSynthetic && lastSynthetic.name === source && lastSynthetic.container === container) {
+              lastSynthetic.node.children.push(node)
+              continue
+            }
+            const parent: DebugWaterfallNode = {
+              id: `vu:${vuserId}:${iterKey}:src:${p}:${source}`,
+              kind: 'transaction',
+              label: source,
+              detail: 'Transaction',
+              startMs: null,
+              durationMs: null,
+              status: 'passed',
+              phases: [],
+              children: [node],
+              payload: {},
+            }
+            lastSynthetic = { name: source, node: parent, container }
+            if (container) container.children.push(parent)
+            else topNodes.push(parent)
+            continue
+          }
+          lastSynthetic = null
+          if (container) container.children.push(node)
+          else topNodes.push(node)
+        }
+
+        const label = iterKey === 'init' ? 'Init' : iterKey === 'teardown' ? 'Teardown' : `Iteration ${iterKey.slice(3)}`
+        const iterNode: DebugWaterfallNode = {
+          id: `vu:${vuserId}:iteration:${iterKey}`,
+          kind: 'iteration',
+          label,
+          startMs: null,
+          durationMs: null,
+          status: aggregateStatus(topNodes),
+          phases: [],
+          children: topNodes,
+          payload: {},
+        }
+        finalizeTiming(iterNode)
+        sortAndSettle(iterNode, evidenceDropped)
+        return iterNode
+      })
+
+      const vuserNode: DebugWaterfallNode = {
+        id: `vuser:${vuserId}`,
+        kind: 'iteration',
+        label: vuserId < 0 ? 'Lifecycle (at once)' : `VUser ${vuserId}`,
+        startMs: null,
+        durationMs: null,
+        status: aggregateStatus(iterNodes),
+        phases: [],
+        children: iterNodes,
+        payload: {},
+      }
+      finalizeTiming(vuserNode)
+      sortAndSettle(vuserNode, evidenceDropped)
+      return vuserNode
+    })
+
+    let spanMs = timeline.sessionSpanMs
+    walk(roots, n => {
+      if (isTimed(n)) spanMs = Math.max(spanMs, n.startMs + n.durationMs)
+    })
+    return { roots, spanMs, timeline }
+  }
+
   const positionByIndex = new Map(indices.map((idx, p) => [idx, p]))
   const allKeys = input.allEvents?.length ? scriptIterationKeys(input.allEvents) : null
   const ownKeys = scriptIterationKeys(events)

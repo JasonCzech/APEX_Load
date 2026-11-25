@@ -568,8 +568,7 @@ independent copy gives the same cause; otherwise the check starts again.
 
 **Schema migrations after the baseline.** The baseline is sealed: it never changes again, and
 every later schema change ships as a numbered migration (version 101 onwards), so a release
-upgrades a database at the baseline, or at an earlier release's migrations, in place. No
-release has a migration yet (the registry is empty). A database
+upgrades a database at the baseline, or at an earlier release's migrations, in place. A database
 whose ledger is the baseline (version 100) followed by some of this build's migrations, in order
 and with no gap, is migrated on start, never refused: each pending migration runs in a
 transaction of its own under the database's write lock (its statements, as written, then its
@@ -779,7 +778,7 @@ Upgrades and HA:
   sealed: from this release on, a later release changes the schema only
   through numbered migrations, which run once at startup on a database this
   release (or a later one) created; no database needs to be recreated for a
-  schema change. No release has a migration yet.
+  schema change.
 - **A database created before the new schema cannot be upgraded.** A
   database an earlier build created (ledger versions 1 to 98, or APEX Load
   tables without a ledger) is refused and left unchanged; its data is not
@@ -802,7 +801,7 @@ Upgrades and HA:
 
 Later releases add numbered migrations after the sealed baseline that run
 once at startup, each in its own transaction (see **Schema migrations after
-the baseline** above). No release has one yet. Support for changing an installed database beyond running
+the baseline** above). Support for changing an installed database beyond running
 a migration's own statements (SQLite table rebuilds, retiring objects,
 statement-level validation, migration-declared triggers, functions and online
 indexes, and checks that make a rolling upgrade across a migration safe) is

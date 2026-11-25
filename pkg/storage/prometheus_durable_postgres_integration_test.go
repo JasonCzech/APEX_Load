@@ -225,7 +225,7 @@ func TestPrometheusDurablePostgresSnapshotsSecretsCursorRevisionsAndRestart(t *t
 		t.Fatal("restart reassigned old inspection", err)
 	}
 	status, err := s.SchemaStatus()
-	if err != nil || status.AppliedVersion != baselineSchemaVersion {
+	if err != nil || status.AppliedVersion != currentSchemaRelease(storeDialectPostgres).Version {
 		t.Fatal(status, err)
 	}
 	heads, err = s.ListProviderObservationHeads(source.ProjectID, run.ID, source.ID, "point", "", 1000)

@@ -30,8 +30,7 @@ import (
 //
 // The baseline is sealed (WP3.7, TestBaselineFingerprintIsFrozen): every
 // schema change from now on is a migration here, from version 101, and an
-// installed database is upgraded by running the pending ones. The registry
-// is still empty.
+// installed database is upgraded by running the pending ones.
 //
 // The runner does not classify statements, defer constraints or back
 // anything up. The author of a migration handles existing rows: a new
@@ -101,8 +100,89 @@ func (tx migrationTx) Dialect() storeDialect { return tx.dialect }
 // schemaMigrations is the registry. Append only: a migration that shipped is
 // never edited, reordered or removed (TestSchemaMigrationFingerprintsMatch
 // pins each one's fingerprints). The baseline is sealed (WP3.7), so every
-// schema change is appended here; none has been yet.
-var schemaMigrations []schemaMigration
+// schema change is appended here.
+var schemaMigrations = []schemaMigration{
+	scriptDebugRunsMigration(),
+}
+
+// scriptDebugRunsMigration (101) adds saved debug runs (single-user and
+// multi-VUser evidence snapshots) and their four lookup/retention indexes.
+func scriptDebugRunsMigration() schemaMigration {
+	return schemaMigration{
+		version: 101,
+		name:    "script-debug-runs",
+		sqlite: []string{
+			`CREATE TABLE script_debug_runs (
+				id TEXT PRIMARY KEY,
+				project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+				script_id TEXT NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
+				source_session_id TEXT NOT NULL,
+				name TEXT NOT NULL,
+				note TEXT NOT NULL DEFAULT '',
+				mode TEXT NOT NULL,
+				outcome TEXT NOT NULL,
+				protocol TEXT NOT NULL DEFAULT '',
+				script_content_revision TEXT NOT NULL DEFAULT '',
+				script_content_hash TEXT NOT NULL DEFAULT '',
+				vusers INTEGER NOT NULL DEFAULT 1,
+				stop_mode TEXT NOT NULL DEFAULT '',
+				iterations INTEGER NOT NULL DEFAULT 0,
+				duration_ms INTEGER NOT NULL DEFAULT 0,
+				started_at DATETIME NOT NULL,
+				completed_at DATETIME NOT NULL,
+				header_json TEXT NOT NULL,
+				config_json TEXT NOT NULL DEFAULT '{}',
+				summary_json TEXT NOT NULL DEFAULT '',
+				evidence_json TEXT NOT NULL,
+				client_context_json TEXT NOT NULL DEFAULT '{}',
+				evidence_bytes INTEGER NOT NULL DEFAULT 0,
+				created_by TEXT NOT NULL DEFAULT '',
+				created_at DATETIME NOT NULL,
+				expires_at DATETIME NOT NULL
+			)`,
+			`CREATE INDEX idx_script_debug_runs_project_id ON script_debug_runs(project_id)`,
+			`CREATE UNIQUE INDEX idx_script_debug_runs_source_session ON script_debug_runs(source_session_id)`,
+			`CREATE INDEX idx_script_debug_runs_script_created ON script_debug_runs(script_id, created_at)`,
+			`CREATE INDEX idx_script_debug_runs_expires ON script_debug_runs(expires_at)`,
+		},
+		postgres: []string{
+			`CREATE TABLE script_debug_runs (
+				id TEXT PRIMARY KEY,
+				project_id TEXT NOT NULL,
+				script_id TEXT NOT NULL,
+				source_session_id TEXT NOT NULL,
+				name TEXT NOT NULL,
+				note TEXT NOT NULL DEFAULT '',
+				mode TEXT NOT NULL,
+				outcome TEXT NOT NULL,
+				protocol TEXT NOT NULL DEFAULT '',
+				script_content_revision TEXT NOT NULL DEFAULT '',
+				script_content_hash TEXT NOT NULL DEFAULT '',
+				vusers BIGINT NOT NULL DEFAULT 1,
+				stop_mode TEXT NOT NULL DEFAULT '',
+				iterations BIGINT NOT NULL DEFAULT 0,
+				duration_ms BIGINT NOT NULL DEFAULT 0,
+				started_at TIMESTAMPTZ NOT NULL,
+				completed_at TIMESTAMPTZ NOT NULL,
+				header_json TEXT NOT NULL,
+				config_json TEXT NOT NULL DEFAULT '{}',
+				summary_json TEXT NOT NULL DEFAULT '',
+				evidence_json TEXT NOT NULL,
+				client_context_json TEXT NOT NULL DEFAULT '{}',
+				evidence_bytes BIGINT NOT NULL DEFAULT 0,
+				created_by TEXT NOT NULL DEFAULT '',
+				created_at TIMESTAMPTZ NOT NULL,
+				expires_at TIMESTAMPTZ NOT NULL,
+				CONSTRAINT "apexload_fk_script_debug_runs_project_id" FOREIGN KEY ("project_id") REFERENCES "projects" ("id") ON DELETE CASCADE,
+				CONSTRAINT "apexload_fk_script_debug_runs_script_id" FOREIGN KEY ("script_id") REFERENCES "scripts" ("id") ON DELETE CASCADE
+			)`,
+			`CREATE INDEX idx_script_debug_runs_project_id ON script_debug_runs(project_id)`,
+			`CREATE UNIQUE INDEX idx_script_debug_runs_source_session ON script_debug_runs(source_session_id)`,
+			`CREATE INDEX idx_script_debug_runs_script_created ON script_debug_runs(script_id, created_at)`,
+			`CREATE INDEX idx_script_debug_runs_expires ON script_debug_runs(expires_at)`,
+		},
+	}
+}
 
 // firstSchemaMigrationVersion is the version of the first migration after
 // the baseline.

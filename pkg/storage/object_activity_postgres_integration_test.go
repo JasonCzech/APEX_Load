@@ -70,7 +70,7 @@ func TestPostgresObjectActivitySummaryIndex(t *testing.T) {
 			t.Fatalf("reopen %d changed activity summary: got %#v, want %#v, err %v", i, got, want, err)
 		}
 		status, err := reopened.SchemaStatus()
-		if err != nil || status.AppliedVersion != baselineSchemaVersion || len(status.Pending) != 0 {
+		if err != nil || status.AppliedVersion != currentSchemaRelease(storeDialectPostgres).Version || len(status.Pending) != 0 {
 			t.Fatalf("reopen %d schema status = %#v, err %v", i, status, err)
 		}
 		latest := status.Applied[len(status.Applied)-1]

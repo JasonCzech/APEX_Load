@@ -11,6 +11,7 @@ import type {
 } from '../types/replay'
 import type { ScriptDefinition } from '../types/scripts'
 import { formatReplayTime, parseReplayVariablesText } from './scriptEditorUtils'
+import { formatConcurrencyVUserLabel } from './debugConcurrencyModel'
 import type { ReplayActivityItem } from './scriptEditorState'
 
 interface BrowserHTTPConversionReview {
@@ -260,9 +261,10 @@ export function debugLogLevelWeight(level: ScriptDebugLogLevel | 'all'): number 
 }
 
 export function formatDebugLogEntry(entry: ScriptDebugLogEntry): string {
+  const vuser = entry.vuser_id != null ? ` [${formatConcurrencyVUserLabel(entry.vuser_id)}]` : ''
   const location = entry.phase ? ` ${entry.phase} ${(entry.action_index ?? 0) + 1}` : ''
   const raw = entry.raw ? `\n${entry.raw}` : ''
-  return `[${formatReplayTime(entry.timestamp)}] ${entry.level.toUpperCase()} ${entry.category}${location} ${entry.message}${raw}`
+  return `[${formatReplayTime(entry.timestamp)}] ${entry.level.toUpperCase()}${vuser} ${entry.category}${location} ${entry.message}${raw}`
 }
 
 export {

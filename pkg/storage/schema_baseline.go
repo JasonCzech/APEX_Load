@@ -184,6 +184,8 @@ var legacyApplicationTableNames = []string{
 	"import_source_artifacts", "import_source_revisions", "import_batches",
 }
 
+var anyCreateTableNamePattern = regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)`)
+
 // applicationTableNames lists every table name an APEX Load build creates,
 // in lower case.
 func applicationTableNames(dialect storeDialect) map[string]bool {
@@ -191,6 +193,13 @@ func applicationTableNames(dialect storeDialect) map[string]bool {
 	for _, statement := range schemaCreateTableStatementsFor(dialect) {
 		for _, match := range createTableNamePattern.FindAllStringSubmatch(statement, -1) {
 			names[strings.ToLower(match[1])] = true
+		}
+	}
+	for _, migration := range schemaMigrations {
+		for _, statement := range migration.statements(dialect) {
+			for _, match := range anyCreateTableNamePattern.FindAllStringSubmatch(statement, -1) {
+				names[strings.ToLower(match[1])] = true
+			}
 		}
 	}
 	for _, name := range legacyApplicationTableNames {

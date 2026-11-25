@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -1203,5 +1204,64 @@ func TestComputeSnapshotNetworkPhasesAndErrorClasses(t *testing.T) {
 	}
 	if snap.ErrorsByClass[ErrorClassHTTP5xx] != 1 || snap.ErrorsByClass[ErrorClassTimeout] != 1 {
 		t.Fatalf("errors by class = %#v, want one http_5xx and one timeout", snap.ErrorsByClass)
+	}
+}
+
+func TestMetricsCollectorSetMaxSnapshotsBoundsHistoryAndBackingCap(t *testing.T) {
+	mc := NewMetricsCollector(10)
+	mc.SetMaxSnapshots(2)
+
+	for i := 0; i < 120; i++ {
+		mc.publishSnapshot([]*protocol.Result{{
+			ActionName: fmt.Sprintf("act-%d", i),
+			Duration:   time.Millisecond,
+			Success:    true,
+			StartTime:  time.Now(),
+		}}, time.Second)
+	}
+
+	mc.snapshotsMu.RLock()
+	gotLen := len(mc.snapshots)
+	gotCap := cap(mc.snapshots)
+	sizeLen := len(mc.snapshotSizes)
+	lastIdx := ""
+	if gotLen > 0 {
+		lastIdx = mc.snapshots[gotLen-1].ByAction["act-119"].Name
+	}
+	mc.snapshotsMu.RUnlock()
+
+	if gotLen != 2 || sizeLen != 2 {
+		t.Fatalf("retained snapshot len=%d sizes=%d, want 2", gotLen, sizeLen)
+	}
+	if gotCap > 64 {
+		t.Fatalf("snapshot backing array capacity grew unboundedly: cap=%d (len=%d)", gotCap, gotLen)
+	}
+	if lastIdx != "act-119" {
+		t.Fatalf("latest retained snapshot action = %q, want act-119", lastIdx)
+	}
+
+	mge, err := NewMultiGroup(MultiGroupConfig{
+		TerminationMode:      dsl.TerminationIterations,
+		MaxRetainedSnapshots: 3,
+		Groups: []GroupConfig{{
+			Name:   "default",
+			VUsers: 1,
+			Script: &dsl.Script{
+				Name:     "S",
+				Version:  "1.0.0",
+				Protocol: "http",
+				Config:   dsl.ScriptConfig{BaseURL: "https://example.test", RunLogic: dsl.RunLogicConfig{Iterations: 1}},
+				Actions:  []dsl.Action{{Name: "a", Type: "GET", Method: "GET", Target: "/"}},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("NewMultiGroup: %v", err)
+	}
+	mge.metrics.snapshotsMu.RLock()
+	configuredMax := mge.metrics.maxSnapshots
+	mge.metrics.snapshotsMu.RUnlock()
+	if configuredMax != 3 {
+		t.Fatalf("MultiGroupEngine metrics.maxSnapshots = %d, want 3", configuredMax)
 	}
 }
