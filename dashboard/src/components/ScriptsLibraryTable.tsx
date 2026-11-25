@@ -9,6 +9,7 @@ import { brunoDestinationFolderOptions } from './brunoFolderOptions'
 import type { IssueDetail } from './IssueDetailsDialog'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import { assignmentSummary } from './libraryAssignmentModel'
+import { formatActorTooltip, formatTableActorId, resolveCreatorAttribution } from './objectAttribution'
 import { HealthCountBadge, ScriptHealthBadge } from './LibraryRowBadges'
 import { isAddressableScriptId } from './scriptIdentity'
 import {
@@ -193,7 +194,7 @@ export default function ScriptsLibraryTable({
   const selectableScriptCount = allLocalScripts.filter(script => isAddressableScriptId(script.id)).length
   const selectedVisibleScriptCount = allLocalScripts.filter(script => isAddressableScriptId(script.id) && selectedScriptIds.has(script.id!)).length
   const showSelection = canManageScripts && Boolean(onToggleScriptSelection) && Boolean(onToggleAllVisibleScripts)
-  const columnCount = (showSelection ? 1 : 0) + (showSource ? 1 : 0) + 8
+  const columnCount = (showSelection ? 1 : 0) + (showSource ? 1 : 0) + 9
   const isEmpty = combinedRows.length === 0
 
   const virtualizeRows = combinedRows.length > VIRTUALIZE_THRESHOLD
@@ -240,6 +241,7 @@ export default function ScriptsLibraryTable({
         <SortHeader field="authoring_health" label="Authoring health" sort={sortState} onSort={onSort} helpTopic="col-health" />
         <SortHeader field="scenario_count" label="Usage" sort={sortState} onSort={onSort} numeric helpTopic="col-scenarios" />
         <SortHeader field="assignment" label="Assignment" sort={sortState} onSort={onSort} helpTopic="col-assignment" />
+        <SortHeader field="created_by" label="Created by" sort={sortState} onSort={onSort} helpTopic="col-created-by" />
         <SortHeader field="last_run_at" label="Last run" sort={sortState} onSort={onSort} helpTopic="col-last-run" />
         <th className="workspace-col-actions" data-help-topic="col-actions" style={{ textAlign: 'right' }}>Actions</th>
       </tr>
@@ -262,6 +264,7 @@ export default function ScriptsLibraryTable({
                 const configureSecretsAvailable = scriptAddressable && Boolean(onConfigureSecrets) && requiresSecrets
                 const folderLabel = script.folder_id ? resolvedFolderPathById[script.folder_id] || script.folder_id : ''
                 const assignmentLabel = assignmentSummary(script.library_assignment)
+                const creator = resolveCreatorAttribution(script.activity)
                 const blockers = !secretStatusUnknown ? healthSummary.blockers : 0
                 const warnings = !secretStatusUnknown ? healthSummary.warnings : 0
                 const missingCount = missingSecrets.length
@@ -405,6 +408,11 @@ export default function ScriptsLibraryTable({
                     <td aria-label="Assignment">
                       <span className="workspace-cell-truncate" title={assignmentLabel}>{assignmentLabel}</span>
                     </td>
+                    <td aria-label="Created by">
+                      <span className="workspace-cell-truncate" title={formatActorTooltip(creator)}>
+                        {formatTableActorId(creator)}
+                      </span>
+                    </td>
                     <td className="cell-muted">
                       {formatScriptDate(script.last_run_at)}
                     </td>
@@ -486,6 +494,7 @@ export default function ScriptsLibraryTable({
                       {item.project_id ? `Project ${item.project_id}` : '—'}
                     </span>
                   </td>
+                  <td className="cell-muted">—</td>
                   <td className="cell-muted">{formatRemoteScriptActivity(item.updated_at)}</td>
                   <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }} onClick={event => event.stopPropagation()}>
                     {canManageScripts && federation ? (

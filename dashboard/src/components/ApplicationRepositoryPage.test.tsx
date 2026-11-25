@@ -1860,18 +1860,21 @@ describe('ApplicationRepositoryPage', () => {
     expect(headerLabels()).toContain('Type')
     expect(headerLabels()).toContain('Release')
     expect(headerLabels()).toContain('Protocol')
+    expect(headerLabels()).toContain('Created by')
 
     await act(async () => findButton(container, 'Projects', false)?.click())
     const projectHeaders = headerLabels()
     expect(projectHeaders).not.toContain('Type')
     expect(projectHeaders).not.toContain('Release')
     expect(projectHeaders).not.toContain('Protocol')
+    expect(projectHeaders).not.toContain('Created by')
 
     await act(async () => findButton(container, 'Data pools', false)?.click())
     const dataPoolHeaders = headerLabels()
     expect(dataPoolHeaders).not.toContain('Type')
     expect(dataPoolHeaders).not.toContain('Release')
     expect(dataPoolHeaders).not.toContain('Protocol')
+    expect(dataPoolHeaders).not.toContain('Created by')
 
     await act(async () => findButton(container, 'Structure', false)?.click())
     await act(async () => findButton(container, 'Checkout API')?.click())
@@ -1883,5 +1886,111 @@ describe('ApplicationRepositoryPage', () => {
 
     await act(async () => renderWithAccess({ canOpenAdminSettingsPage: true }))
     expect(container.querySelector('[data-testid="repository-right-rail"] a[href*="setting=projects"]')).not.toBeNull()
+  })
+
+  it('displays User ID in the Repository Created by column, sorts by it, and surfaces full name + ID + editor/run-by attribution in Details', async () => {
+    repositoryApiMock.listProjectReleases.mockResolvedValue([])
+    scriptApiMock.listScripts.mockResolvedValue({
+      scripts: [{
+        id: 'scr-attr',
+        name: 'Auth Flow',
+        protocol: 'http',
+        version: '1.0.0',
+        project_id: project.id,
+        created_at: '2026-05-01T09:00:00Z',
+        activity: {
+          creator: {
+            id: 'act-c',
+            project_id: project.id,
+            resource_type: 'script',
+            resource_id: 'scr-attr',
+            action: 'create',
+            actor_type: 'user',
+            actor_subject: 'user:zoe',
+            actor_display_name: 'Zoe',
+            status: 'success',
+            created_at: '2026-05-01T09:00:00Z',
+          },
+          last_modifier: {
+            id: 'act-m',
+            project_id: project.id,
+            resource_type: 'script',
+            resource_id: 'scr-attr',
+            action: 'modify',
+            actor_type: 'user',
+            actor_subject: 'user:alice',
+            actor_display_name: 'Alice',
+            status: 'success',
+            created_at: '2026-05-03T11:30:00Z',
+          },
+        },
+      }],
+    })
+    scriptApiMock.listScenarios.mockResolvedValue({ scenarios: [] })
+    scriptApiMock.listDataPools.mockResolvedValue({ data_pools: [] })
+    testApiMock.listTests.mockResolvedValue({
+      tests: [{
+        id: 'run-attr',
+        name: 'Checkout Baseline Run',
+        status: 'COMPLETE',
+        project_id: project.id,
+        total_vusers: 25,
+        duration: '5m',
+        groups: [{ name: 'main', script_id: 'scr-attr', protocol: 'http', vusers: 25 }],
+        created_at: '2026-05-04T08:00:00Z',
+        started_at: '2026-05-04T08:01:00Z',
+        created_by_subject: 'user:alice',
+        created_by_display_name: 'Alice',
+        started_by_subject: 'svc:runner',
+        started_by_display_name: 'Runner Service',
+      }],
+    })
+
+    await act(async () => {
+      root.render(
+        <ApplicationRepositoryPage
+          domains={[domain]}
+          activeDomain={domain}
+          activeApplication={null}
+          applicationRepository={repository}
+          categories={[category]}
+          projects={[project]}
+          canManageRepository
+          canManageProjects
+          canManageReleases
+          onDomainChange={vi.fn()}
+          onRepositoryRefresh={vi.fn()}
+          onProjectsRefresh={vi.fn()}
+          onProjectCreated={vi.fn()}
+        />,
+      )
+    })
+    await flushPromises()
+
+    await act(async () => findButton(container, 'Scripts', false)?.click())
+    const scriptRow = container.querySelector('.repository-asset-table tbody tr')!
+    expect(scriptRow.querySelector('td[aria-label="Created by"]')?.textContent?.trim()).toBe('user:zoe')
+    await act(async () => { scriptRow.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="repository-right-rail"]')!
+    expect(rail.textContent).toContain('Zoe (user:zoe)')
+    expect(rail.textContent).toContain('Alice (user:alice)')
+
+    await act(async () => findButton(container, 'All', false)?.click())
+    const sortByCreator = Array.from(container.querySelectorAll<HTMLButtonElement>('.repository-asset-table thead th.sortable button'))
+      .find(btn => btn.textContent?.includes('Created by'))!
+    await act(async () => { sortByCreator.click() })
+    await act(async () => { sortByCreator.click() })
+    const descendingNames = Array.from(container.querySelectorAll('.repository-asset-table tbody tr .workspace-row-primary'))
+      .map(el => el.textContent?.trim())
+    expect(descendingNames[0]).toBe('Auth Flow')
+
+    await act(async () => findButton(container, 'Runs', false)?.click())
+    const runRow = container.querySelector('.repository-asset-table tbody tr')!
+    expect(runRow.querySelector('td[aria-label="Created by"]')?.textContent?.trim()).toBe('user:alice')
+    await act(async () => { runRow.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    expect(rail.textContent).toContain('Alice (user:alice)')
+    expect(rail.textContent).toContain('Runner Service (svc:runner)')
   })
 })

@@ -6,8 +6,15 @@ import type { IssueDetail } from './IssueDetailsDialog'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import { assignmentSummary } from './libraryAssignmentModel'
 import { HealthCountBadge, ScriptHealthBadge, type SecretState } from './LibraryRowBadges'
+import ActorAttributionValue from './ActorAttributionValue'
 import ObjectArchiveControls from './ObjectArchiveControls'
 import ObjectHistory from './ObjectHistory'
+import {
+  formatRailActorText,
+  resolveCreatorAttribution,
+  resolveLastEditorAttribution,
+  resolveRunByAttribution,
+} from './objectAttribution'
 import { formatDateTime } from '../utils/dateTime'
 import { formatLibraryDateTime, shortLibraryHash } from './libraryFederationUtils'
 import { prioritizeHealthInputs } from './authoringHealthInputs'
@@ -183,6 +190,9 @@ export default function ScriptLibraryDetailsPanel({
   const associatedReleases = (script.associated_releases || []).map(release => release.name).join(', ')
   const runReleases = (script.scenario_run_releases || []).map(release => release.name).join(', ')
   const scenarioRefs = script.associated_scenarios || []
+  const creator = resolveCreatorAttribution(script.activity, { createdAt: script.created_at })
+  const lastEditor = resolveLastEditorAttribution(script.activity, script.script?.updated_at)
+  const latestRunActor = scriptRuns.length > 0 ? resolveRunByAttribution(scriptRuns[0]) : null
   const scenarioHref = (scenarioId: string) => {
     const base = `#/new-test?scenarioId=${encodeURIComponent(scenarioId)}`
     return currentHash ? preserveWorkspaceScopeHref(base, currentHash) : base
@@ -300,8 +310,18 @@ export default function ScriptLibraryDetailsPanel({
           <div><dt>Assignment</dt><dd>{assignmentSummary(script.library_assignment)}</dd></div>
           <div><dt>Associated releases</dt><dd>{associatedReleases || 'None'}</dd></div>
           <div><dt>Scenario run releases</dt><dd>{runReleases || 'None'}</dd></div>
-          <div><dt>Created</dt><dd>{formatScriptDate(script.created_at)}</dd></div>
-          <div><dt>Last run</dt><dd>{formatScriptDate(script.last_run_at)}</dd></div>
+          <div><dt>Created by</dt><dd><ActorAttributionValue actor={creator} fallbackDate={script.created_at} /></dd></div>
+          <div><dt>Last edited by</dt><dd><ActorAttributionValue actor={lastEditor} fallbackDate={script.script?.updated_at} emptyLabel="No edits recorded" /></dd></div>
+          <div>
+            <dt>Last run</dt>
+            <dd>
+              {latestRunActor?.subject || latestRunActor?.displayName ? (
+                <ActorAttributionValue actor={latestRunActor} fallbackDate={script.last_run_at} />
+              ) : (
+                formatScriptDate(script.last_run_at)
+              )}
+            </dd>
+          </div>
           {federation && <div><dt>Sync status</dt><dd>{syncStatus}</dd></div>}
         </dl>
       </div>
@@ -455,23 +475,27 @@ export default function ScriptLibraryDetailsPanel({
               <p className="cell-muted">No linked scenario runs for this script yet.</p>
             ) : (
               <ul className="workspace-details-list">
-                {scriptRuns.slice(0, 10).map(run => (
-                  <li key={run.id} className="workspace-details-list-item">
-                    <div className="workspace-details-list-main">
-                      {onSelectRun ? (
-                        <button type="button" className="script-run-link" onClick={() => onSelectRun(run.id)}>
-                          {run.name}
-                        </button>
-                      ) : (
-                        <strong>{run.name}</strong>
-                      )}
-                      <span>
-                        {[run.ref_key, formatDateTime(run.start_time || run.created_at), run.duration].filter(Boolean).join(' · ')}
-                      </span>
-                    </div>
-                    <StatusBadge status={run.status} stoppedByOperator={Boolean(run.stopped_by_subject)} />
-                  </li>
-                ))}
+                {scriptRuns.slice(0, 10).map(run => {
+                  const runBy = resolveRunByAttribution(run)
+                  const runByLabel = runBy?.subject || runBy?.displayName ? `Run by ${formatRailActorText(runBy)}` : ''
+                  return (
+                    <li key={run.id} className="workspace-details-list-item">
+                      <div className="workspace-details-list-main">
+                        {onSelectRun ? (
+                          <button type="button" className="script-run-link" onClick={() => onSelectRun(run.id)}>
+                            {run.name}
+                          </button>
+                        ) : (
+                          <strong>{run.name}</strong>
+                        )}
+                        <span>
+                          {[run.ref_key, runByLabel, formatDateTime(run.start_time || run.created_at), run.duration].filter(Boolean).join(' · ')}
+                        </span>
+                      </div>
+                      <StatusBadge status={run.status} stoppedByOperator={Boolean(run.stopped_by_subject)} />
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </div>

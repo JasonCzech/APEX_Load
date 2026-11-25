@@ -6,6 +6,8 @@ import { assignmentSummary } from './libraryAssignmentModel'
 import { formatLibraryDateTime, shortLibraryHash } from './libraryFederationUtils'
 import ObjectArchiveControls from './ObjectArchiveControls'
 import ObjectHistory from './ObjectHistory'
+import ActorAttributionValue from './ActorAttributionValue'
+import { type ActorAttribution, resolveCreatorAttribution, resolveLastEditorAttribution } from './objectAttribution'
 import ReferenceKeyBadge from './ReferenceKeyBadge'
 import { runtimeBrowserSettings } from './runtimeSettingsModel'
 import { dataPoolList, hostTargets, peakVUsers, resultCount } from './scenarioRowModels'
@@ -29,6 +31,7 @@ interface Props {
   federationActionBlocked?: boolean
   federationActionBlockedReason?: string
   remoteItemHref?: string
+  latestRunActor?: ActorAttribution | null
   runsContent?: ReactNode
   onNewRun?: (id: string) => void
   onEdit: (scenario: StoredScenario, step?: 'run' | 'data') => void
@@ -61,6 +64,7 @@ export default function ScenarioLibraryDetailsPanel({
   federationActionBlocked = false,
   federationActionBlockedReason,
   remoteItemHref,
+  latestRunActor = null,
   runsContent,
   onNewRun,
   onEdit,
@@ -284,7 +288,20 @@ export default function ScenarioLibraryDetailsPanel({
           <div><dt>Data pools</dt><dd>{poolsText || 'None'}</dd></div>
           <div><dt>Run releases</dt><dd>{associatedReleases || 'None'}</dd></div>
           <div><dt>Results count</dt><dd>{resultCount(scenario)}</dd></div>
-          <div><dt>Updated</dt><dd>{formatDateTime(scenario.updated_at || scenario.created_at)}</dd></div>
+          <div><dt>Created by</dt><dd><ActorAttributionValue actor={resolveCreatorAttribution(scenario.activity, { createdAt: scenario.created_at })} fallbackDate={scenario.created_at} /></dd></div>
+          <div><dt>Last edited by</dt><dd><ActorAttributionValue actor={resolveLastEditorAttribution(scenario.activity, scenario.updated_at)} fallbackDate={scenario.updated_at} emptyLabel="No edits recorded" /></dd></div>
+          {(scenario.last_run_at || latestRunActor) && (
+            <div>
+              <dt>Last run</dt>
+              <dd>
+                {latestRunActor?.subject || latestRunActor?.displayName ? (
+                  <ActorAttributionValue actor={latestRunActor} fallbackDate={scenario.last_run_at} />
+                ) : (
+                  formatDateTime(scenario.last_run_at)
+                )}
+              </dd>
+            </div>
+          )}
           <div><dt>Sync status</dt><dd>{syncStatus}</dd></div>
         </dl>
       </div>

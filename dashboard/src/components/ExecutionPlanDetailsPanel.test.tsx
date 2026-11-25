@@ -73,6 +73,9 @@ describe('ExecutionPlanDetailsPanel', () => {
     expect(container.textContent).toContain('Ordered entries (7)')
     expect(container.textContent).toContain('7. Scenario Step 7')
     expect(container.textContent).toContain('Turned off')
+    const kvText = container.querySelector('.settings-help-kv')?.textContent || ''
+    expect(kvText).toContain('Created')
+    expect(kvText).toContain('Updated')
     const runBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Run')
     const editBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Edit')
     await act(async () => { runBtn?.click() })

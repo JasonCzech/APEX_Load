@@ -84,15 +84,36 @@ describe('ScriptLibraryDetailsPanel', () => {
       status: 'COMPLETE',
       start_time: '2026-05-12T10:00:00Z',
       created_at: '2026-05-12T10:00:00Z',
+      started_by_subject: 'user:runner',
+      started_by_display_name: 'Runner User',
       duration: '5m',
       total_vusers: 10,
       groups: [],
+    }
+    const editedScript: StoredScript = {
+      ...baseScript,
+      activity: {
+        ...baseScript.activity,
+        last_modifier: {
+          id: 'act-2',
+          action: 'modify',
+          actor_type: 'user',
+          actor_subject: 'user:bob',
+          actor_display_name: 'Bob',
+          project_id: 'project-1',
+          resource_type: 'script',
+          resource_id: 'script-1',
+          resource_name: 'Checkout Flow',
+          status: 'success',
+          created_at: '2026-05-03T12:00:00Z',
+        },
+      },
     }
 
     await act(async () => {
       root.render(
         <ScriptLibraryDetailsPanel
-          script={baseScript}
+          script={editedScript}
           folderPathById={{ 'child-folder': 'Checkout / API' }}
           duplicateName
           canManageScripts
@@ -111,6 +132,9 @@ describe('ScriptLibraryDetailsPanel', () => {
     expect(container.textContent).toContain('LOC-SCR-0001-v1')
     expect(container.textContent).toContain('Checkout / API')
     expect(container.textContent).toContain('Duplicate name')
+    expect(container.textContent).toContain('Alice (alice)')
+    expect(container.textContent).toContain('Bob (user:bob)')
+    expect(container.textContent).toContain('Runner User (user:runner)')
     expect(container.textContent).toContain('PI29')
     expect(container.textContent).toContain('PI30')
     expect(container.textContent).toContain('Peak Checkout')
@@ -122,7 +146,7 @@ describe('ScriptLibraryDetailsPanel', () => {
     const retryButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Retry')
     expect(retryButton).toBeDefined()
     await act(async () => { retryButton?.click() })
-    expect(onRetryRuns).toHaveBeenCalledWith(baseScript)
+    expect(onRetryRuns).toHaveBeenCalledWith(editedScript)
 
     const editButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Edit')
     await act(async () => { editButton?.click() })

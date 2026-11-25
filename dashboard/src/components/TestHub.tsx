@@ -10,6 +10,15 @@ import LibraryAssignmentFilters from './LibraryAssignmentFilters'
 import { matchesAssignmentFilter } from './libraryAssignmentModel'
 import LibraryAssignmentDialog from './LibraryAssignmentDialog'
 import { assignmentSummary } from './libraryAssignmentModel'
+import {
+  actorSearchTerms,
+  formatActorSortValue,
+  formatActorTooltip,
+  formatTableActorId,
+  resolveCreatorAttribution,
+  resolveLastEditorAttribution,
+  resolveRunByAttribution,
+} from './objectAttribution'
 import { useLibraryFilter } from './useLibraryFilter'
 import LibraryPagination from './LibraryPagination'
 import { useLibraryPagination } from './useLibraryPagination'
@@ -223,7 +232,7 @@ interface Props {
   canCreateReleases?: boolean
 }
 
-const SCENARIO_SORT_FIELDS = ['updated_at', 'name', 'scripts', 'vusers', 'assignment', 'data_pools', 'created_at', 'associated_releases', 'last_run_test_id', 'last_run_at', 'last_run_ended_at', 'result_count'] as const
+const SCENARIO_SORT_FIELDS = ['updated_at', 'name', 'scripts', 'vusers', 'assignment', 'created_by', 'data_pools', 'created_at', 'associated_releases', 'last_run_test_id', 'last_run_at', 'last_run_ended_at', 'result_count'] as const
 type ScenarioSortField = (typeof SCENARIO_SORT_FIELDS)[number]
 const ARCHIVE_STATES = ['active', 'archived', 'all'] as const
 const SORT_DIRECTIONS = ['asc', 'desc'] as const
@@ -689,6 +698,8 @@ function getScenarioSortValue(scenario: StoredScenario, field: ScenarioSortField
       return peakVUsers(scenario)
     case 'assignment':
       return assignmentSummary(scenario.library_assignment).toLowerCase()
+    case 'created_by':
+      return formatActorSortValue(resolveCreatorAttribution(scenario.activity))
     case 'data_pools':
       return (scenario.data_pools || []).length
     case 'created_at':
@@ -709,9 +720,12 @@ function getScenarioSortValue(scenario: StoredScenario, field: ScenarioSortField
   }
 }
 
-function getRunSortValue(run: TestSummary, field: 'name' | 'status' | 'release_id' | 'start_time' | 'duration'): string | number {
+function getRunSortValue(run: TestSummary, field: 'name' | 'status' | 'release_id' | 'run_by' | 'start_time' | 'duration'): string | number {
   if (field === 'start_time') {
     return new Date(run.start_time || run.created_at || 0).getTime()
+  }
+  if (field === 'run_by') {
+    return formatActorSortValue(resolveRunByAttribution(run))
   }
   return String(run[field] || '').toLowerCase()
 }
@@ -743,6 +757,8 @@ function scenarioSearchText(scenario: StoredScenario) {
     ...(scenario.data_pools || []).map(pool => `${pool.alias} ${pool.pool_name || pool.pool_id}`),
     ...(scenario.associated_releases || []).map(release => release.name),
     formatBrowserRuntimeSummary(runtimeBrowserSettings(scenario.runtime_settings)),
+    ...actorSearchTerms(resolveCreatorAttribution(scenario.activity)),
+    ...actorSearchTerms(resolveLastEditorAttribution(scenario.activity)),
   ].filter(Boolean).join(' ').toLowerCase()
 }
 
@@ -1281,7 +1297,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     scenarioTableViewportRef(node)
   }, [scenarioTableViewportRef])
   const scenarioRunHistory = useScenarioRunHistory(activeProjectId)
-  const [innerSortField, setInnerSortField] = useState<'name' | 'status' | 'release_id' | 'start_time' | 'duration'>('start_time')
+  const [innerSortField, setInnerSortField] = useState<'name' | 'status' | 'release_id' | 'run_by' | 'start_time' | 'duration'>('start_time')
   const [innerSortDirection, setInnerSortDirection] = useState<'asc' | 'desc'>('desc')
   const [draftEstimate, setDraftEstimate] = useState<DraftCapacityEstimate | null>(null)
   const [estimateLoading, setEstimateLoading] = useState(false)
@@ -2298,7 +2314,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const totalScenarioCatalogCount = visibleLocalScenarios.length + federationRemoteScenarioRows.length
   // Every library row is local unless a remote workspace contributes rows, so the Source column only appears then.
   const showScenarioSource = federationRemoteScenarioRows.length > 0
-  const scenarioColumnCount = (canManageTests ? 1 : 0) + (showScenarioSource ? 1 : 0) + 7
+  const scenarioColumnCount = (canManageTests ? 1 : 0) + (showScenarioSource ? 1 : 0) + 8
   const scenarioCombinedRows = useMemo(() => ([
     ...visibleLocalScenarios.map(scenario => ({ kind: 'local' as const, scenario, key: scenario.id })),
     ...federationRemoteScenarioRows.map(item => ({ kind: 'remote' as const, item, key: `remote:${item.kind}:${item.id}` })),
@@ -5832,13 +5848,16 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   <SortHeader label="Run name" field="name" sort={{ field: innerSortField, direction: innerSortDirection }} onSort={handleInnerSort} />
                   <SortHeader label="Status" field="status" sort={{ field: innerSortField, direction: innerSortDirection }} onSort={handleInnerSort} />
                   <SortHeader label="Release ID" field="release_id" sort={{ field: innerSortField, direction: innerSortDirection }} onSort={handleInnerSort} />
+                  <SortHeader label="Run by" field="run_by" sort={{ field: innerSortField, direction: innerSortDirection }} onSort={handleInnerSort} />
                   <SortHeader label="Started" field="start_time" sort={{ field: innerSortField, direction: innerSortDirection }} onSort={handleInnerSort} />
                   <SortHeader label="Configured duration" field="duration" sort={{ field: innerSortField, direction: innerSortDirection }} onSort={handleInnerSort} />
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {getSortedInnerRuns(runs).map(run => (
+                {getSortedInnerRuns(runs).map(run => {
+                  const runBy = resolveRunByAttribution(run)
+                  return (
                   <tr key={run.id} className="clickable-row" onClick={(event) => { event.stopPropagation(); onSelectTest(run.id) }}>
                     <td className="cell-name">
                       <div>{run.name}</div>
@@ -5848,6 +5867,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     </td>
                     <td><StatusBadge status={run.status} stoppedByOperator={Boolean(run.stopped_by_subject)} /></td>
                     <td className="cell-mono">{run.release_id || '—'}</td>
+                    <td>
+                      <span className="workspace-cell-truncate" title={formatActorTooltip(runBy)}>
+                        {formatTableActorId(runBy)}
+                      </span>
+                    </td>
                     <td className="cell-muted">{formatDateTime(run.start_time || run.created_at)}</td>
                     <td className="cell-muted">{run.duration}</td>
                     <td style={{ textAlign: 'right' }}>
@@ -5859,7 +5883,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       </div>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -8290,6 +8315,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   </span>
                 </th>
                 <SortHeader label="Runs" field="result_count" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-runs" />
+                <SortHeader label="Created by" field="created_by" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-created-by" />
                 <SortHeader label="Updated" field="updated_at" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-updated" />
                 <th className="workspace-col-actions" data-help-topic="col-actions" style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -8313,6 +8339,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   const shapeLabel = shapeNameById.get(scenarioShapeId(scenario)) || 'Custom model'
                   const workloadText = `${shapeLabel} · ${peakVUsers(scenario)} VUsers · ${scenario.duration}`
                   const assignmentText = assignmentSummary(scenario.library_assignment)
+                  const creator = resolveCreatorAttribution(scenario.activity)
                   const editButton = (
                     <button
                       type="button"
@@ -8387,6 +8414,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       <td className="num">
                         {scenario.result_count ?? 0}
                       </td>
+                      <td aria-label="Created by">
+                        <span className="workspace-cell-truncate" title={formatActorTooltip(creator)}>
+                          {formatTableActorId(creator)}
+                        </span>
+                      </td>
                       <td className="cell-muted">
                         {formatDate(scenario.updated_at || scenario.created_at)}
                       </td>
@@ -8458,6 +8490,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       <span className="workspace-cell-truncate cell-muted" title={`${remoteProject} · Hash ${shortLibraryHash(item.content_hash)}`}>{remoteProject}</span>
                     </td>
                     <td className="num cell-muted">—</td>
+                    <td className="cell-muted">—</td>
                     <td className="cell-muted">{formatDate(item.updated_at)}</td>
                     <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }}>
                       {canManageTests ? (
@@ -8525,6 +8558,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             federationActionBlocked={scenarioFederation.actionBlocked}
             federationActionBlockedReason={scenarioFederation.actionBlockedReason}
             remoteItemHref={inspectedRemoteScenario ? scenarioFederation.remoteItemHref(inspectedRemoteScenario) : undefined}
+            latestRunActor={(() => {
+              const history = inspectedScenario ? scenarioRunHistory.entries[inspectedScenario.id] : undefined
+              return history?.status === 'success' ? resolveRunByAttribution(history.runs[0]) : null
+            })()}
             runsContent={inspectedScenario ? renderScenarioRunsContent(inspectedScenario) : undefined}
             onNewRun={onCreateTestFromScenario}
             onEdit={(scenario, step) => { if (!assigningScenarioIds.has(scenario.id)) void openEdit(scenario, step) }}

@@ -10,10 +10,12 @@
 .results-management { min-width: 70px; }
 
 .results-library-source-table .cell-name {
-  min-width: 220px;
+  min-width: 138px;
 }
 
-.results-library-source-table .results-actions-col { width: 124px; }
-.results-library-source-table .results-select-col { width: 44px; }
-.results-library-source-table .results-source-col { width: 92px; }
+.results-library-source-table .workspace-row-primary { max-width: 124px; }
+.results-library-source-table .results-actions-col { width: 104px; }
+.results-library-source-table .results-actor-col { width: 92px; }
+.results-library-source-table .results-select-col { width: 36px; }
+.results-library-source-table .results-source-col { width: 60px; }
 .results-library-source-table .reference-key-copy { flex-shrink: 0; white-space: nowrap; word-break: normal; }
