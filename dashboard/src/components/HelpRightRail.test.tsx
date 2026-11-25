@@ -182,6 +182,7 @@ describe('HelpRightRail', () => {
 
   it('role-gates Related in APEX Load links, carries workspace scope, and persists tab choices', async () => {
     const onCopyLink = vi.fn()
+    expect(getRelatedAppLinks('orientation', false, '#/docs?projectId=p1').map(l => l.href)).toContain('#/repository?projectId=p1')
     expect(getRelatedAppLinks('imports', false, '#/docs?projectId=p1&applicationId=app1').map(l => l.href)).toEqual([
       '#/scripts?mode=import&projectId=p1&applicationId=app1',
     ])

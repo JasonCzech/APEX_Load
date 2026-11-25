@@ -1,4 +1,5 @@
-import { Fragment, Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
 import type { ScenarioAuthoringRouteState } from '../appRouting'
@@ -69,6 +70,14 @@ import type { JointEvidenceProjection } from '../types/jointEvidence'
 import TelemetryPolicySelect from './TelemetryPolicySelect'
 import { telemetryPolicySaveIssue } from './telemetryAcceptanceChoice'
 import { SortHeader } from './SortHeader'
+import { SortIndicator } from './SortIndicator'
+import { useViewportMaxHeight } from './ux/useSectionListKeys'
+import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
+import { useWorkspaceCompanionRailState, useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
+import ScenarioLibraryDetailsPanel from './ScenarioLibraryDetailsPanel'
+import ExecutionPlanDetailsPanel, { type ExecutionPlanInspectionContext } from './ExecutionPlanDetailsPanel'
+import { EXECUTION_PLANS_DEFAULT_HELP_TOPIC, getScenarioLibraryHelpTopic, SCENARIO_LIBRARY_DEFAULT_HELP_TOPIC } from './scenarioLibraryHelpCatalog'
+import './ux/WorkspaceDataTable.css'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
@@ -103,7 +112,9 @@ import { shortLibraryHash } from './libraryFederationUtils'
 import ReferenceKeyBadge from './ReferenceKeyBadge'
 import StatusBadge from './StatusBadge'
 import { ObjectInfoBadge, ScriptReadinessBadge } from './LibraryRowBadges'
-import { ScenarioNameMeta, ScenarioUsageSummary, ScenarioWorkloadSummary } from './ScenarioRowSummary'
+import { peakVUsers } from './scenarioRowModels'
+import { ScenarioNameMeta, ScenarioWorkloadSummary } from './ScenarioRowSummary'
+import type { LibraryCatalogItem } from '../types/library'
 import { invalidateDataPools, useDataPools } from './useDataPools'
 import { scenarioNameCounts, scenarioNameKey } from './scenarioNames'
 import SelectAllCheckbox from './SelectAllCheckbox'
@@ -181,7 +192,6 @@ import { draftScenarioStillGone, persistBuilderScenario, persistScenarioProjectD
 import { AuthoringCreateNeedsNewIntent, forgetAuthoringCreateIntent, type AuthoringCreateIntent } from './authoringCreateIntent'
 import type { ScenarioFormState, ScenarioFormGroup, ScenarioStartChoice } from '../types/scenarioAuthoring'
 
-const ObjectHistory = lazy(() => import('./ObjectHistory'))
 const ScriptsPage = lazy(() => import('./ScriptsPage'))
 const LoadPlanChart = lazy(() => import('./LoadPlanChart'))
 const RuntimeSettingsGroupEditor = lazy(() => import('./RuntimeSettingsGroupEditor'))
@@ -215,8 +225,9 @@ interface Props {
   canCreateReleases?: boolean
 }
 
-const SCENARIO_SORT_FIELDS = ['updated_at', 'name', 'scripts', 'data_pools', 'created_at', 'associated_releases', 'last_run_test_id', 'last_run_at', 'last_run_ended_at', 'result_count'] as const
+const SCENARIO_SORT_FIELDS = ['updated_at', 'name', 'scripts', 'vusers', 'assignment', 'data_pools', 'created_at', 'associated_releases', 'last_run_test_id', 'last_run_at', 'last_run_ended_at', 'result_count'] as const
 type ScenarioSortField = (typeof SCENARIO_SORT_FIELDS)[number]
+const ARCHIVE_STATES = ['active', 'archived', 'all'] as const
 const SORT_DIRECTIONS = ['asc', 'desc'] as const
 type ScriptLibrarySortField = 'name' | 'created_at' | 'last_run_at' | 'associated_scenarios' | 'associated_releases' | 'protocol'
 
@@ -676,6 +687,10 @@ function getScenarioSortValue(scenario: StoredScenario, field: ScenarioSortField
       return new Date(scenario.updated_at || scenario.created_at || 0).getTime()
     case 'scripts':
       return (scenario.scripts || []).length
+    case 'vusers':
+      return peakVUsers(scenario)
+    case 'assignment':
+      return assignmentSummary(scenario.library_assignment).toLowerCase()
     case 'data_pools':
       return (scenario.data_pools || []).length
     case 'created_at':
@@ -720,9 +735,11 @@ function releaseList(scenario: StoredScenario) {
 function scenarioSearchText(scenario: StoredScenario) {
   return [
     scenario.name,
+    scenario.ref_key,
     scenario.duration,
     scenario.last_run_test_id,
     scenario.assignment?.mode,
+    assignmentSummary(scenario.library_assignment),
     ...(scenario.assignment?.selected_targets || []),
     ...(scenario.scripts || []).map(script => script.script_name || script.name || script.script_id),
     ...(scenario.data_pools || []).map(pool => `${pool.alias} ${pool.pool_name || pool.pool_id}`),
@@ -909,8 +926,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectId = activeProject?.id
+  const filterScope = `scenarios:${activeProject?.domain_id || ''}:${activeProjectId || ''}`
   const [engineDefaults, setEngineDefaults] = useState<ScriptConfig | undefined>(undefined)
-  const [archiveState, setArchiveState] = useState<'active' | 'archived' | 'all'>('active')
+  const [archiveState, setArchiveState] = useLibraryFilter<'active' | 'archived' | 'all'>(filterScope, 'archiveState', 'active', ARCHIVE_STATES)
   // Every saved scenario, archived or not, so a name check sees them all; the
   // library shows the ones its archive filter picks.
   const [allScenarios, setAllScenarios] = useState<StoredScenario[]>([])
@@ -1223,7 +1241,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }, [onScriptWorkflowChange, prerequisiteScript, reviewScriptId])
   const errorRef = useRef<HTMLDivElement>(null)
   useEffect(() => { if (error) errorRef.current?.focus() }, [error])
-  const filterScope = `scenarios:${activeProject?.domain_id || ''}:${activeProjectId || ''}`
   const [scenarioQuery, setScenarioQuery] = useLibraryFilter<string>(filterScope, 'query', '')
   const [assignedApplicationFilter, setAssignedApplicationFilter] = useLibraryFilter<string>(filterScope, 'assignedApplication', 'all')
   const [assignedReleaseFilter, setAssignedReleaseFilter] = useLibraryFilter<string>(filterScope, 'assignedRelease', 'all')
@@ -1248,7 +1265,23 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // reload shows the same ordering.
   const [sortField, setSortField] = useLibraryFilter<ScenarioSortField>(filterScope, 'sortField', 'updated_at', SCENARIO_SORT_FIELDS)
   const [sortDirection, setSortDirection] = useLibraryFilter<'asc' | 'desc'>(filterScope, 'sortDirection', 'desc', SORT_DIRECTIONS)
-  const [expandedScenarioId, setExpandedScenarioId] = useState<string | null>(null)
+  const libraryRailState = useWorkspaceCompanionRailState('apexload.scenarioLibrary')
+  const [inspectedScenarioId, setInspectedScenarioId] = useState<string | null>(null)
+  const [inspectedRemoteKey, setInspectedRemoteKey] = useState<string | null>(null)
+  const [inspectedPlanContext, setInspectedPlanContext] = useState<ExecutionPlanInspectionContext | null>(null)
+  const [selectedLibraryHelpTarget, setSelectedLibraryHelpTarget] = useState<WorkspaceHelpTopicTarget | null>(null)
+  const { callbackRef: libraryCompanionHelpRef } = useWorkspaceHelpSelection(setSelectedLibraryHelpTarget)
+  const scenarioTableScrollRef = useRef<HTMLDivElement | null>(null)
+  const scenarioTableViewportRef = useViewportMaxHeight({
+    maxHeightProperty: '--workspace-table-max-height',
+    minWidthPx: 0,
+    bottomGapPx: 36,
+    minHeightPx: 220,
+  })
+  const setScenarioTableWrapRef = useCallback((node: HTMLDivElement | null) => {
+    scenarioTableScrollRef.current = node
+    scenarioTableViewportRef(node)
+  }, [scenarioTableViewportRef])
   const scenarioRunHistory = useScenarioRunHistory(activeProjectId)
   const [innerSortField, setInnerSortField] = useState<'name' | 'status' | 'release_id' | 'start_time' | 'duration'>('start_time')
   const [innerSortDirection, setInnerSortDirection] = useState<'asc' | 'desc'>('desc')
@@ -1408,7 +1441,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setAssigningScenarioIds(new Set())
     setAssignmentNotice('')
     setScripts([])
-    setExpandedScenarioId(null)
+    setInspectedScenarioId(null)
+    setInspectedRemoteKey(null)
+    setInspectedPlanContext(null)
+    setSelectedLibraryHelpTarget(null)
     setSelectedScenarioIds(new Set())
     setDeletingScenarioIds(new Set())
     setGoalBaselineTests([])
@@ -2250,7 +2286,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const scenarioFilterCount = [archiveState !== 'active', assignedApplicationFilter !== 'all', assignedReleaseFilter !== 'all', scenarioReleaseFilter !== 'all'].filter(Boolean).length
   // Nothing saved yet and nothing narrowing the list.
   const scenarioLibraryEmpty = scenariosLoadedFor === activeProjectId && scenarios.length === 0 && federationRemoteScenarioRows.length === 0 && scenarioFilterCount === 0 && !scenarioQuery.trim()
-  const scenarioPagination = useLibraryPagination(visibleScenarioIds.length + federationRemoteScenarioRows.length, JSON.stringify([activeProjectId, visibleScenarioIds, federationRemoteScenarioRows.map(item => item.id)]), filterScope)
   const scriptPickerPagination = useLibraryPagination(
     visibleScriptLibrary.length,
     JSON.stringify([activeProjectId, scriptLibraryQuery, scriptReleaseFilter, scriptProtocolFilter, scriptReadinessFilter, scriptLibrarySortField, scriptLibrarySortDirection, visibleScriptLibrary.map(script => script.id)]),
@@ -2261,11 +2296,30 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     JSON.stringify([activeProjectId, scenarioCloneQuery, filteredCloneScenarios.map(scenario => scenario.id)]),
   )
   const pageCloneScenarios = filteredCloneScenarios.slice(cloneScenarioPagination.start, cloneScenarioPagination.end)
-  const pageScenarios = showLocalScenarios ? sorted.slice(scenarioPagination.start, scenarioPagination.end) : []
+  const visibleLocalScenarios = useMemo(() => (showLocalScenarios ? sorted : []), [showLocalScenarios, sorted])
+  const totalScenarioCatalogCount = visibleLocalScenarios.length + federationRemoteScenarioRows.length
   // Every library row is local unless a remote workspace contributes rows, so the Source column only appears then.
   const showScenarioSource = federationRemoteScenarioRows.length > 0
-  const scenarioColumnCount = (canManageTests ? 1 : 0) + (showScenarioSource ? 1 : 0) + 6
-  const pageRemoteScenarios = federationRemoteScenarioRows.slice(Math.max(0, scenarioPagination.start - visibleScenarioIds.length), Math.max(0, scenarioPagination.end - visibleScenarioIds.length))
+  const scenarioColumnCount = (canManageTests ? 1 : 0) + (showScenarioSource ? 1 : 0) + 7
+  const scenarioCombinedRows = useMemo(() => ([
+    ...visibleLocalScenarios.map(scenario => ({ kind: 'local' as const, scenario, key: scenario.id })),
+    ...federationRemoteScenarioRows.map(item => ({ kind: 'remote' as const, item, key: `remote:${item.kind}:${item.id}` })),
+  ]), [federationRemoteScenarioRows, visibleLocalScenarios])
+  const virtualizeScenarioRows = scenarioCombinedRows.length > 100
+  const scenarioRowVirtualizer = useVirtualizer({
+    count: scenarioCombinedRows.length,
+    getScrollElement: () => scenarioTableScrollRef.current,
+    estimateSize: () => 38,
+    overscan: 12,
+  })
+  const scenarioVirtualItems = virtualizeScenarioRows ? scenarioRowVirtualizer.getVirtualItems() : []
+  const scenarioVirtualPaddingTop = scenarioVirtualItems.length > 0 ? scenarioVirtualItems[0].start : 0
+  const scenarioVirtualPaddingBottom = scenarioVirtualItems.length > 0
+    ? scenarioRowVirtualizer.getTotalSize() - scenarioVirtualItems[scenarioVirtualItems.length - 1].end
+    : 0
+  const renderedScenarioRows: Array<{ entry: (typeof scenarioCombinedRows)[number]; virtualItem: VirtualItem | null }> = virtualizeScenarioRows
+    ? scenarioVirtualItems.map(virtualItem => ({ entry: scenarioCombinedRows[virtualItem.index], virtualItem }))
+    : scenarioCombinedRows.map(entry => ({ entry, virtualItem: null }))
   const selectedVisibleScenarioIds = useMemo(
     () => visibleScenarioIds.filter(id => selectedScenarioIds.has(id)),
     [selectedScenarioIds, visibleScenarioIds],
@@ -2279,11 +2333,26 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     })
   }, [visibleScenarioIds])
 
+  const inspectedScenario = useMemo(
+    () => (inspectedScenarioId ? visibleLocalScenarios.find(scenario => scenario.id === inspectedScenarioId) || null : null),
+    [inspectedScenarioId, visibleLocalScenarios],
+  )
+  const inspectedRemoteScenario = useMemo(
+    () => (inspectedRemoteKey ? federationRemoteScenarioRows.find(item => `remote:${item.kind}:${item.id}` === inspectedRemoteKey) || null : null),
+    [federationRemoteScenarioRows, inspectedRemoteKey],
+  )
+  useEffect(() => {
+    if (inspectedScenarioId && !inspectedScenario) setInspectedScenarioId(null)
+  }, [inspectedScenario, inspectedScenarioId])
+  useEffect(() => {
+    if (inspectedRemoteKey && !inspectedRemoteScenario) setInspectedRemoteKey(null)
+  }, [inspectedRemoteKey, inspectedRemoteScenario])
+
   const handleSort = (field: typeof sortField) => {
     if (sortField === field) setSortDirection(prev => prev === 'asc' ? 'desc' : 'asc')
     else {
       setSortField(field)
-      setSortDirection(field === 'last_run_at' || field === 'last_run_ended_at' || field === 'result_count' ? 'desc' : 'asc')
+      setSortDirection(field === 'vusers' || field === 'last_run_at' || field === 'last_run_ended_at' || field === 'result_count' ? 'desc' : 'asc')
     }
   }
 
@@ -2327,13 +2396,25 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
   }, [activeProjectId, editingId, scenarioSourceMode, scenarioStartPath, selectedCloneScenario, showForm, wizardStep])
 
+  const inspectScenarioRow = (scenario: StoredScenario, forceRefreshRuns = false) => {
+    setInspectedRemoteKey(null)
+    setInspectedScenarioId(scenario.id)
+    libraryRailState.openDetails()
+    void loadScenarioRuns(scenario, forceRefreshRuns)
+  }
+
+  const inspectRemoteScenario = (item: LibraryCatalogItem) => {
+    setInspectedScenarioId(null)
+    setInspectedRemoteKey(`remote:${item.kind}:${item.id}`)
+    libraryRailState.openDetails()
+  }
+
   const toggleScenarioRuns = async (scenario: StoredScenario) => {
-    if (expandedScenarioId === scenario.id) {
-      setExpandedScenarioId(null)
+    if (inspectedScenarioId === scenario.id && !libraryRailState.collapsed) {
+      setInspectedScenarioId(null)
       return
     }
-    setExpandedScenarioId(scenario.id)
-    await loadScenarioRuns(scenario, true)
+    inspectScenarioRow(scenario, true)
   }
 
   // Reset every builder field to a pristine "new scenario" state. Does not touch
@@ -4759,6 +4840,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       await api.deleteScenario(id, scenarios.find(scenario => scenario.id === id)?.updated_at)
       if (currentProjectIdRef.current !== scopeProjectId) return
       setAllScenarios(current => current.filter(scenario => scenario.id !== id))
+      setInspectedScenarioId(current => current === id ? null : current)
       setSelectedScenarioIds(current => {
         const next = new Set(current)
         next.delete(id)
@@ -4813,6 +4895,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       : [])
     const deleted = new Set(deletedIds)
     setAllScenarios(current => current.filter(scenario => !deleted.has(scenario.id)))
+    setInspectedScenarioId(current => current && deleted.has(current) ? null : current)
     setSelectedScenarioIds(current => {
       const next = new Set(current)
       deletedIds.forEach(id => next.delete(id))
@@ -7745,20 +7828,45 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         <button type="button" className="btn btn-ghost" onClick={() => { try { const discardedTarget = scenarioDraftTargetForDraft(authoringDraft); clearScenarioAuthoringDraft(activeProjectId || '', discardedTarget); if (discardedTarget === checkpointTargetRef.current) checkpointBaselineRef.current = ''; setAuthoringDraft(readScenarioDraftCheckpoint(activeProjectId || '')) } catch (cause) { setError(getErrorMessage(cause, 'Unable to discard the unsaved work.')) } }}>Discard</button>
       </section>}
       {showPlans && (
-        <div className="page-section">
-          <LazyLoadBoundary title="Execution plans could not be loaded.">
-            <Suspense fallback={<LoadingState what="execution plans" />}>
-              <ExecutionPlansPanel
-                projectId={activeProject?.id}
-                canManage={canManageTests}
-                canAdmin={canManageProjects}
-                scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, data_pools: scenario.data_pools, runtime_settings: scenario.runtime_settings }))}
-                onOpenTest={onSelectTest}
-                seedScenarioId={planSeedScenarioId ?? undefined}
-                onSeedConsumed={() => setPlanSeedScenarioId(null)}
-              />
-            </Suspense>
-          </LazyLoadBoundary>
+        <div
+          ref={libraryCompanionHelpRef}
+          className={`workspace-companion-layout${libraryRailState.collapsed ? ' right-rail-collapsed' : ''}`}
+        >
+          <div className="page-section workspace-companion-main">
+            <LazyLoadBoundary title="Execution plans could not be loaded.">
+              <Suspense fallback={<LoadingState what="execution plans" />}>
+                <ExecutionPlansPanel
+                  projectId={activeProject?.id}
+                  canManage={canManageTests}
+                  canAdmin={canManageProjects}
+                  scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, data_pools: scenario.data_pools, runtime_settings: scenario.runtime_settings }))}
+                  onOpenTest={onSelectTest}
+                  seedScenarioId={planSeedScenarioId ?? undefined}
+                  onSeedConsumed={() => setPlanSeedScenarioId(null)}
+                  onInspectPlan={setInspectedPlanContext}
+                  onRequestOpenDetails={libraryRailState.openDetails}
+                />
+              </Suspense>
+            </LazyLoadBoundary>
+          </div>
+          <WorkspaceCompanionRail
+            storagePrefix="apexload.scenarioLibrary"
+            ariaLabel="Execution plans inspector and contextual help"
+            testId="execution-plans-right-rail"
+            panelName="execution plan details & contextual help panel"
+            collapsedLabel="Details & help"
+            collapsed={libraryRailState.collapsed}
+            onToggleCollapsed={libraryRailState.toggleCollapsed}
+            detailsFocusTrigger={libraryRailState.detailsFocusTrigger}
+            helpFocusTrigger={libraryRailState.helpFocusTrigger}
+            defaultHelpTopic={EXECUTION_PLANS_DEFAULT_HELP_TOPIC}
+            activeHelpTopic={getScenarioLibraryHelpTopic(selectedLibraryHelpTarget?.key)}
+            onClearHelpTopic={() => setSelectedLibraryHelpTarget(null)}
+            currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
+            detailsEmptyTitle="Select an execution plan to inspect"
+            detailsEmptyHint="Select any plan title to inspect its full ordered entries, failure policies, overrides, and live or recent run activity."
+            detailsSlot={inspectedPlanContext ? <ExecutionPlanDetailsPanel inspection={inspectedPlanContext} /> : null}
+          />
         </div>
       )}
 
@@ -8048,21 +8156,25 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
 
       {showScenarioLibrary && (
-      <div className="page-section">
+      <div
+        ref={libraryCompanionHelpRef}
+        className={`workspace-companion-layout${libraryRailState.collapsed ? ' right-rail-collapsed' : ''}`}
+      >
+      <div className="page-section workspace-companion-main">
         <LibraryFederationControls
           kind="scenario"
           headingLevel="h2"
-            filtersActive={scenarioFilterCount > 0 || Boolean(scenarioQuery.trim()) || scenarioFederation.sourceFilter !== 'all'}
+          filtersActive={scenarioFilterCount > 0 || Boolean(scenarioQuery.trim()) || scenarioFederation.sourceFilter !== 'all'}
           onResetFilters={() => { setArchiveState('active'); setAssignedApplicationFilter('all'); setAssignedReleaseFilter('all'); setScenarioQuery(''); setScenarioReleaseFilter('all'); scenarioFederation.setSourceFilter('all') }}
           filterCount={scenarioFilterCount}
           primaryAction={canManageTests && <button className="btn btn-primary" onClick={openCreate}>Create scenario</button>}
           federation={scenarioFederation}
           projectName={activeProject?.name}
           onConfigureRemotes={openRemoteSettings}
-          summaryText={`${scenarioPagination.total} matching scenario${scenarioPagination.total === 1 ? '' : 's'} · Project library across applications and releases.`}
+          summaryText={`${totalScenarioCatalogCount} matching scenario${totalScenarioCatalogCount === 1 ? '' : 's'} · Project library across applications and releases.`}
           // An empty library has nothing to search: its toolbar is the Source,
           // Filters (for archived scenarios) and Create.
-          searchControl={scenarioLibraryEmpty ? undefined : (<label className="project-redaction-rule-field">
+          searchControl={scenarioLibraryEmpty ? undefined : (<label className="project-redaction-rule-field" data-help-topic="scenario-search">
                 <span>Search scenarios</span>
                 <input
                   className="settings-input"
@@ -8074,12 +8186,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               </label>)}
             filterControls={(
             <>
-              <label className="project-redaction-rule-field">
+              <label className="project-redaction-rule-field" data-help-topic="archive-state">
                 <span>Scenario archive state</span>
                 <select className="settings-input" value={archiveState} onChange={event => setArchiveState(event.target.value as typeof archiveState)}><option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option></select>
               </label>
-              <LibraryAssignmentFilters items={scenarios} application={assignedApplicationFilter} release={assignedReleaseFilter} onApplication={setAssignedApplicationFilter} onRelease={setAssignedReleaseFilter} />
-              <label className="project-redaction-rule-field">
+              <LibraryAssignmentFilters helpTopic="assignment-filter" items={scenarios} application={assignedApplicationFilter} release={assignedReleaseFilter} onApplication={setAssignedApplicationFilter} onRelease={setAssignedReleaseFilter} />
+              <label className="project-redaction-rule-field" data-help-topic="run-release-filter">
                 <span>Run release</span>
                 <select
                   className="settings-input library-source-select library-release-filter"
@@ -8147,174 +8259,276 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               </button>
             </BulkActions>
         )}
-        {/* Ten or fewer scenarios fit on any page; the pager would only take room. */}
-        {scenarioPagination.total > 10 && <LibraryPagination label="Scenario library" pagination={scenarioPagination} />}
-        <div className="data-table scenario-library-table" role="region" aria-label="Scenario catalog" tabIndex={0}>
-          <table data-table-pagination="off">
+        <div
+          ref={setScenarioTableWrapRef}
+          className="workspace-table-wrap scenario-library-table"
+          role="region"
+          aria-label="Scenario catalog"
+          tabIndex={0}
+        >
+          <table data-table-pagination="off" className="workspace-data-table">
             <thead>
               <tr>
                 {canManageTests && (
-                  <th className="library-selection-column">
+                  <th className="workspace-col-select library-selection-column">
                     <SelectAllCheckbox
-                      selectedCount={pageScenarios.filter(scenario => selectedScenarioIds.has(scenario.id)).length}
-                      visibleCount={pageScenarios.length}
+                      selectedCount={selectedVisibleScenarioIds.length}
+                      visibleCount={visibleLocalScenarios.length}
                       ariaLabel="Select all scenarios on this page"
-                      onChange={checked => setSelectedScenarioIds(current => { const next = new Set(current); pageScenarios.forEach(scenario => checked ? next.add(scenario.id) : next.delete(scenario.id)); return next })}
+                      onChange={checked => setSelectedScenarioIds(current => { const next = new Set(current); visibleLocalScenarios.forEach(scenario => checked ? next.add(scenario.id) : next.delete(scenario.id)); return next })}
                     />
                   </th>
                 )}
-                {showScenarioSource && <th>Source</th>}
-                <SortHeader label="Scenario" field="name" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} />
-                <SortHeader label="Workload" field="scripts" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric />
-                <th>
-                  {/* Assignment files a scenario under an application and releases; it is not where it ran. */}
-                  <span className="scenario-library-th-help">Assignment<InfoPopover label="About assignment" title="Assignment" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
-                    <p>The application and releases this scenario is filed under, set with Change application/releases. A scenario can run in any release without being assigned to it; the releases it ran in are under Run releases.</p>
-                  </InfoPopover></span>
+                {showScenarioSource && <th data-help-topic="col-source">Source</th>}
+                <SortHeader label="Scenario" field="name" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-name" />
+                <SortHeader label="Workload" field="vusers" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-workload" />
+                <SortHeader label="Groups" field="scripts" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-groups" />
+                <th
+                  scope="col"
+                  className="sortable scenario-assignment-th"
+                  aria-sort={sortField === 'assignment' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined}
+                  data-help-topic="col-assignment"
+                >
+                  <span className="scenario-library-th-help">
+                    <button type="button" onClick={() => handleSort('assignment')}>
+                      Assignment
+                      <SortIndicator active={sortField === 'assignment'} direction={sortDirection} />
+                    </button>
+                    <InfoPopover label="About assignment" title="Assignment" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
+                      <p>The application and releases this scenario is filed under, set with Change application/releases. A scenario can run in any release without being assigned to it; the releases it ran in are under Run releases.</p>
+                    </InfoPopover>
+                  </span>
                 </th>
-                <SortHeader label="Run releases" field="associated_releases" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric />
-                <SortHeader label="Updated" field="updated_at" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} />
-                <th style={{ textAlign: 'right' }}>Actions</th>
+                <SortHeader label="Runs" field="result_count" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-runs" />
+                <SortHeader label="Updated" field="updated_at" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-updated" />
+                <th className="workspace-col-actions" data-help-topic="col-actions" style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {pageScenarios.map(scenario => {
-                const syncStatus = scenarioFederation.syncStatusForLocal(scenario.id)
-                const hostItem = scenarioFederation.hostItemForLocal(scenario.id)
-                const conflict = syncStatus === 'conflict'
-                const viewRunsButton = <button className="btn btn-sm btn-ghost" onClick={(event) => {
-                  event.stopPropagation()
-                  void toggleScenarioRuns(scenario)
-                }}>{expandedScenarioId === scenario.id ? 'Hide runs' : 'View runs'}</button>
-                const editButton = <button className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || openingScenarioId === scenario.id} aria-label={openingScenarioId === scenario.id ? `Opening… (${scenario.name})` : `Edit ${scenario.name}`} onClick={(event) => { event.stopPropagation(); if (!assigningScenarioIds.has(scenario.id)) void openEdit(scenario) }}>{openingScenarioId === scenario.id ? 'Opening…' : 'Edit'}</button>
-                return (
-                <Fragment key={scenario.id}>
-                  <tr className={`clickable-row${selectedScenarioIds.has(scenario.id) ? ' selected' : ''}`} onClick={event => { if ((event.target as HTMLElement | null)?.closest('.library-selection-target')) return; void toggleScenarioRuns(scenario) }}>
-                    {canManageTests && (
-                      <td className="library-selection-column">
-                        <label className="library-selection-target">
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${scenario.name}`}
-                            checked={selectedScenarioIds.has(scenario.id)}
-                            disabled={deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)}
-                            onClick={event => event.stopPropagation()}
-                            onChange={() => toggleScenarioSelection(scenario.id)}
-                          />
-                        </label>
-                      </td>
-                    )}
-                    {showScenarioSource && <td>
-                      <span className="script-health-token">Local</span>
-                    </td>}
-                    <td className="cell-name">
-                      <div>{scenario.name}</div>
-                      <ScenarioNameMeta scenario={scenario} duplicateName={duplicateScenarioName(scenario)} />
-                    </td>
-                    <td className="scenario-workload-cell">
-                      <ScenarioWorkloadSummary scenario={scenario} shapeName={shapeNameById.get(scenarioShapeId(scenario)) || scenarioShapeId(scenario)} scriptsNeedReview={scenario.scripts.some(group => scriptReadiness.get(group.script_id)?.blocked)} />
-                    </td>
-                    <td className="scenario-assignment-cell">{assignmentSummary(scenario.library_assignment)}</td>
-                    <td>
-                      <ScenarioUsageSummary scenario={scenario} />
-                    </td>
-                    <td className="cell-muted">{formatDate(scenario.updated_at || scenario.created_at)}</td>
-                    {/* One action in the row (New run, or Edit where runs are not started
-                        here); the rest wait in More, as in the scripts library. */}
-                    <td className="library-row-actions-cell" style={{ textAlign: 'right' }}>
-                      {canManageTests ? (
-                        <>
-                          {onCreateTestFromScenario
-                            ? <button className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at} aria-label={`New run from ${scenario.name}`} onClick={(event) => { event.stopPropagation(); onCreateTestFromScenario(scenario.id) }}>New run</button>
-                            : editButton}
-                          <RowActions className="scenario-more-actions" label={scenario.name}>
-                          {viewRunsButton}
-                          {onCreateTestFromScenario && editButton}
-                          {([['run', 'Edit run settings'], ['data', 'Edit data']] as const).map(([step, label]) => (
-                            <button key={step} className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || openingScenarioId === scenario.id} onClick={(event) => { event.stopPropagation(); if (!assigningScenarioIds.has(scenario.id)) void openEdit(scenario, step) }}>{label}</button>
-                          ))}
-                          <button className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)} onClick={() => setAssignmentScenarios([scenario])}>Change application/releases…</button><button className="btn btn-sm btn-ghost" onClick={(event) => { event.stopPropagation(); duplicateScenario(scenario) }}>Duplicate</button>
-                          <button className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at} onClick={(event) => { event.stopPropagation(); addScenarioToPlan(scenario.id) }} title="Seed a new execution plan with this scenario">Add to plan</button>
-                          <ObjectArchiveControls inMenu resourceType="scenario" resourceId={scenario.id} resourceName={scenario.name} archivedAt={scenario.archived_at} updatedAt={scenario.updated_at} canManage={canManageTests} onChanged={refresh} />
-                          <button className="btn btn-sm btn-ghost" style={{ color: 'var(--danger-text)' }} disabled={deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)} onClick={(event) => { event.stopPropagation(); void requestDeleteScenario(scenario) }}>{deletingScenarioIds.has(scenario.id) ? 'Deleting…' : 'Delete'}</button>
-                          <button
-                            className="btn btn-sm btn-ghost"
-                            onClick={(event) => { event.stopPropagation(); void scenarioFederation.pushLocalItem({ kind: 'scenario', id: scenario.id, name: scenario.name }) }}
-                            disabled={scenarioFederation.actionBlocked || conflict}
-                            aria-describedby={conflict || (scenarioFederation.actionBlocked && scenarioFederation.actionBlockedReason) ? `push-blocked-${scenario.id}` : undefined}
-                          >Push</button>
-                          {(conflict || (scenarioFederation.actionBlocked && scenarioFederation.actionBlockedReason)) && <p id={`push-blocked-${scenario.id}`} className="ux-row-actions-note">{conflict ? 'Compare this conflict before transferring.' : scenarioFederation.actionBlockedReason}</p>}
-                          {hostItem?.local_item_id && (
-                            <button className="btn btn-sm btn-ghost" onClick={(event) => { event.stopPropagation(); void scenarioFederation.compareItems(scenario.id, hostItem) }}>Compare</button>
-                          )}</RowActions>
-                        </>
-                      ) : (
-                        <>
+              {virtualizeScenarioRows && scenarioVirtualPaddingTop > 0 && (
+                <tr aria-hidden="true" className="no-hover">
+                  <td aria-hidden="true" colSpan={scenarioColumnCount} style={{ height: scenarioVirtualPaddingTop, padding: 0, border: 0 }} />
+                </tr>
+              )}
+              {renderedScenarioRows.map(({ entry }) => {
+                if (entry.kind === 'local') {
+                  const { scenario } = entry
+                  const syncStatus = scenarioFederation.syncStatusForLocal(scenario.id)
+                  const hostItem = scenarioFederation.hostItemForLocal(scenario.id)
+                  const conflict = syncStatus === 'conflict'
+                  const isInspected = inspectedScenarioId === scenario.id
+                  const isSelected = selectedScenarioIds.has(scenario.id)
+                  const rowClass = [
+                    'clickable-row',
+                    isSelected ? 'selected' : '',
+                    isInspected ? 'is-inspected' : '',
+                  ].filter(Boolean).join(' ')
+                  const shapeLabel = shapeNameById.get(scenarioShapeId(scenario)) || 'Custom model'
+                  const workloadText = `${shapeLabel} · ${peakVUsers(scenario)} VUsers · ${scenario.duration}`
+                  const assignmentText = assignmentSummary(scenario.library_assignment)
+                  const runsVisibleForScenario = isInspected && !libraryRailState.collapsed
+                  const viewRunsButton = (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => { void toggleScenarioRuns(scenario) }}
+                    >
+                      {runsVisibleForScenario ? 'Hide runs' : 'View runs'}
+                    </button>
+                  )
+                  const editButton = (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      disabled={!!scenario.archived_at || openingScenarioId === scenario.id}
+                      aria-label={openingScenarioId === scenario.id ? `Opening… (${scenario.name})` : `Edit ${scenario.name}`}
+                      onClick={() => { if (!assigningScenarioIds.has(scenario.id)) void openEdit(scenario) }}
+                    >
+                      {openingScenarioId === scenario.id ? 'Opening…' : 'Edit'}
+                    </button>
+                  )
+
+                  return (
+                    <tr
+                      key={entry.key}
+                      className={rowClass}
+                      onClick={event => {
+                        if ((event.target as HTMLElement | null)?.closest('.library-selection-target, button, a, input, select, summary, [role="dialog"], .ux-row-actions')) return
+                        inspectScenarioRow(scenario)
+                      }}
+                      onDoubleClick={event => {
+                        if ((event.target as HTMLElement | null)?.closest('.library-selection-target, button, a, input, select, summary, [role="dialog"], .ux-row-actions')) return
+                        if (canManageTests) {
+                          if (!scenario.archived_at && !assigningScenarioIds.has(scenario.id)) void openEdit(scenario)
+                        } else {
+                          void openInspect(scenario)
+                        }
+                      }}
+                    >
+                      {canManageTests && (
+                        <td className="workspace-col-select library-selection-column">
+                          <label className="library-selection-target">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${scenario.name}`}
+                              checked={isSelected}
+                              disabled={deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)}
+                              onClick={event => event.stopPropagation()}
+                              onChange={() => toggleScenarioSelection(scenario.id)}
+                            />
+                          </label>
+                        </td>
+                      )}
+                      {showScenarioSource && (
+                        <td>
+                          <span className="script-health-token">Local</span>
+                        </td>
+                      )}
+                      <td className="cell-name">
+                        <div className="workspace-row-primary-wrap">
                           <button
                             type="button"
-                            className="btn btn-sm btn-ghost"
-                            disabled={openingScenarioId === scenario.id}
-                            aria-label={openingScenarioId === scenario.id ? `Opening… (${scenario.name})` : `Inspect ${scenario.name}`}
-                            onClick={event => { event.stopPropagation(); void openInspect(scenario) }}
+                            className="workspace-row-primary"
+                            aria-pressed={isInspected}
+                            title={scenario.name}
+                            onClick={() => inspectScenarioRow(scenario)}
                           >
-                            {openingScenarioId === scenario.id ? 'Opening…' : 'Inspect'}
+                            <span className="workspace-cell-truncate">{scenario.name}</span>
                           </button>
-                          {viewRunsButton}
-                          <span className="cell-muted">Read-only</span>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                  {expandedScenarioId === scenario.id && (
-                    <tr className="no-hover">
-                      <td colSpan={scenarioColumnCount} style={{ background: 'var(--bg-primary)' }}>
-                        <LazyLoadBoundary title="The change history could not be loaded.">
-                          <Suspense fallback={<LoadingState what="change history" inline />}>
-                            <ObjectHistory key={scenario.id} projectId={scenario.project_id} resourceType="scenario" resourceId={scenario.id} activity={scenario.activity} />
-                          </Suspense>
-                        </LazyLoadBoundary>
-                        {renderScenarioRunsContent(scenario)}
+                          <ScenarioNameMeta scenario={scenario} duplicateName={duplicateScenarioName(scenario)} compact />
+                        </div>
+                      </td>
+                      <td className="scenario-workload-cell">
+                        <span className="workspace-cell-truncate" title={workloadText}>{workloadText}</span>
+                      </td>
+                      <td className="num">
+                        {scenario.scripts.length}
+                      </td>
+                      <td className="scenario-assignment-cell">
+                        <span className="workspace-cell-truncate" title={assignmentText}>{assignmentText}</span>
+                      </td>
+                      <td className="num">
+                        {scenario.result_count ?? 0}
+                      </td>
+                      <td className="cell-muted">
+                        {formatDate(scenario.updated_at || scenario.created_at)}
+                      </td>
+                      <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }}>
+                        {canManageTests ? (
+                          <>
+                            {onCreateTestFromScenario
+                              ? <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at} aria-label={`New run from ${scenario.name}`} onClick={() => onCreateTestFromScenario(scenario.id)}>New run</button>
+                              : editButton}
+                            <RowActions className="scenario-more-actions" label={scenario.name}>
+                              {viewRunsButton}
+                              {onCreateTestFromScenario && editButton}
+                              {([['run', 'Edit run settings'], ['data', 'Edit data']] as const).map(([step, label]) => (
+                                <button key={step} type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || openingScenarioId === scenario.id} onClick={() => { if (!assigningScenarioIds.has(scenario.id)) void openEdit(scenario, step) }}>{label}</button>
+                              ))}
+                              <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)} onClick={() => setAssignmentScenarios([scenario])}>Change application/releases…</button>
+                              <button type="button" className="btn btn-sm btn-ghost" onClick={() => duplicateScenario(scenario)}>Duplicate</button>
+                              <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at} onClick={() => addScenarioToPlan(scenario.id)} title="Seed a new execution plan with this scenario">Add to plan</button>
+                              <ObjectArchiveControls inMenu resourceType="scenario" resourceId={scenario.id} resourceName={scenario.name} archivedAt={scenario.archived_at} updatedAt={scenario.updated_at} canManage={canManageTests} onChanged={refresh} />
+                              <button type="button" className="btn btn-sm btn-ghost" style={{ color: 'var(--danger-text)' }} disabled={deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)} onClick={() => { void requestDeleteScenario(scenario) }}>{deletingScenarioIds.has(scenario.id) ? 'Deleting…' : 'Delete'}</button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-ghost"
+                                onClick={() => { void scenarioFederation.pushLocalItem({ kind: 'scenario', id: scenario.id, name: scenario.name }) }}
+                                disabled={scenarioFederation.actionBlocked || conflict}
+                                aria-describedby={conflict || (scenarioFederation.actionBlocked && scenarioFederation.actionBlockedReason) ? `push-blocked-${scenario.id}` : undefined}
+                              >Push</button>
+                              {(conflict || (scenarioFederation.actionBlocked && scenarioFederation.actionBlockedReason)) && <p id={`push-blocked-${scenario.id}`} className="ux-row-actions-note">{conflict ? 'Compare this conflict before transferring.' : scenarioFederation.actionBlockedReason}</p>}
+                              {hostItem?.local_item_id && (
+                                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { void scenarioFederation.compareItems(scenario.id, hostItem) }}>Compare</button>
+                              )}
+                            </RowActions>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              disabled={openingScenarioId === scenario.id}
+                              aria-label={openingScenarioId === scenario.id ? `Opening… (${scenario.name})` : `Inspect ${scenario.name}`}
+                              onClick={() => { void openInspect(scenario) }}
+                            >
+                              {openingScenarioId === scenario.id ? 'Opening…' : 'Inspect'}
+                            </button>
+                            <RowActions className="scenario-more-actions" label={scenario.name}>
+                              {viewRunsButton}
+                            </RowActions>
+                            <span className="cell-muted">Read-only</span>
+                          </>
+                        )}
                       </td>
                     </tr>
-                  )}
-                </Fragment>
-                )
-              })}
-              {pageRemoteScenarios.map(item => {
+                  )
+                }
+
+                const { item } = entry
                 const syncStatus = item.sync_status || 'host only'
                 const conflict = syncStatus === 'conflict'
                 const href = scenarioFederation.remoteItemHref(item)
+                const remoteInspected = inspectedRemoteKey === entry.key
+                const remoteWorkload = item.dependencies?.length ? `${item.dependencies.length} dependencies` : 'No referenced scripts'
+                const remoteProject = item.project_id ? `Project ${item.project_id}` : 'Unmapped'
+
                 return (
-                  <tr key={`remote:${item.kind}:${item.id}`} className="no-hover">
-                    {canManageTests && <td className="library-selection-column"><span className="cell-muted">—</span></td>}
-                    <td>
-                      <span className="script-health-token">Remote</span>
-                    </td>
+                  <tr
+                    key={entry.key}
+                    className={remoteInspected ? 'clickable-row is-inspected' : 'clickable-row'}
+                    onClick={event => {
+                      if ((event.target as HTMLElement | null)?.closest('.library-selection-target, button, a, input, select, summary, [role="dialog"], .ux-row-actions')) return
+                      inspectRemoteScenario(item)
+                    }}
+                  >
+                    {canManageTests && <td className="workspace-col-select library-selection-column"><span className="cell-muted">—</span></td>}
+                    {showScenarioSource && (
+                      <td>
+                        <span className="script-health-token">Remote</span>
+                      </td>
+                    )}
                     <td className="cell-name">
-                      <div>{item.name || item.id}</div>
-                      <div className="scenario-table-assignment-detail">Project {item.project_id || 'unmapped'} · Hash {shortLibraryHash(item.content_hash)}</div>
-                    </td>
-                    <td>
-                      <div className="scenario-table-workload">
-                        <span>{item.dependencies?.length ? `${item.dependencies.length} dependencies` : 'No referenced scripts'}</span>
+                      <div className="workspace-row-primary-wrap">
+                        <button
+                          type="button"
+                          className="workspace-row-primary"
+                          aria-label={item.name || item.id}
+                          aria-pressed={remoteInspected}
+                          title={item.name || item.id}
+                          onClick={() => inspectRemoteScenario(item)}
+                        >
+                          <span className="workspace-cell-truncate">{item.name || item.id}</span>
+                        </button>
                       </div>
                     </td>
-                    <td className="cell-muted">—</td>
-                    <td className="cell-muted">—</td>
-                    <td className="cell-muted">—</td>
-                    <td style={{ textAlign: 'right' }}>
+                    <td>
+                      <span className="workspace-cell-truncate cell-muted" title={remoteWorkload}>{remoteWorkload}</span>
+                    </td>
+                    <td className="num cell-muted">—</td>
+                    <td>
+                      <span className="workspace-cell-truncate cell-muted" title={`${remoteProject} · Hash ${shortLibraryHash(item.content_hash)}`}>{remoteProject}</span>
+                    </td>
+                    <td className="num cell-muted">—</td>
+                    <td className="cell-muted">{formatDate(item.updated_at)}</td>
+                    <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }}>
                       {canManageTests ? (
                         <>
                           <button
+                            type="button"
                             className="btn btn-sm btn-secondary"
-                            onClick={() => void scenarioFederation.pullRemoteItem(item)}
+                            onClick={() => { void scenarioFederation.pullRemoteItem(item) }}
                             disabled={scenarioFederation.actionBlocked || conflict}
                             title={conflict ? 'Compare this conflict before transferring.' : scenarioFederation.actionBlockedReason}
                           >Pull</button>
-                          {item.local_item_id && (
-                            <button className="btn btn-sm btn-ghost" onClick={() => void scenarioFederation.compareItems(item.local_item_id!, item)}>Compare</button>
+                          {(item.local_item_id || href) && (
+                            <RowActions className="scenario-more-actions" label={item.name || item.id}>
+                              {item.local_item_id && (
+                                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { void scenarioFederation.compareItems(item.local_item_id!, item) }}>Compare</button>
+                              )}
+                              {href && <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer">Open in remote workspace</a>}
+                            </RowActions>
                           )}
-                          {href && <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer">Open in remote workspace</a>}
                         </>
                       ) : (
                         <span className="cell-muted">Read-only</span>
@@ -8323,8 +8537,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   </tr>
                 )
               })}
-              {(!showLocalScenarios || sorted.length === 0) && federationRemoteScenarioRows.length === 0 && (
-                <tr>
+              {virtualizeScenarioRows && scenarioVirtualPaddingBottom > 0 && (
+                <tr aria-hidden="true" className="no-hover">
+                  <td aria-hidden="true" colSpan={scenarioColumnCount} style={{ height: scenarioVirtualPaddingBottom, padding: 0, border: 0 }} />
+                </tr>
+              )}
+              {scenarioCombinedRows.length === 0 && (
+                <tr className="no-hover">
                   <td colSpan={scenarioColumnCount} className="cell-muted">
                     {scenarioFilterCount > 0 || scenarioQuery.trim() ? 'No scenarios match these filters.' : 'No scenarios yet. Create a scenario from an existing script.'}
                   </td>
@@ -8333,6 +8552,56 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             </tbody>
           </table>
         </div>
+      </div>
+      <WorkspaceCompanionRail
+        storagePrefix="apexload.scenarioLibrary"
+        ariaLabel="Scenario library inspector and contextual help"
+        testId="scenario-library-right-rail"
+        panelName="scenario details & contextual help panel"
+        collapsedLabel="Details & help"
+        collapsed={libraryRailState.collapsed}
+        onToggleCollapsed={libraryRailState.toggleCollapsed}
+        detailsFocusTrigger={libraryRailState.detailsFocusTrigger}
+        helpFocusTrigger={libraryRailState.helpFocusTrigger}
+        defaultHelpTopic={SCENARIO_LIBRARY_DEFAULT_HELP_TOPIC}
+        activeHelpTopic={getScenarioLibraryHelpTopic(selectedLibraryHelpTarget?.key)}
+        onClearHelpTopic={() => setSelectedLibraryHelpTarget(null)}
+        currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
+        detailsEmptyTitle="Select a scenario to inspect"
+        detailsEmptyHint="Click any scenario row to inspect its load model, script groups, data pools, host placement, and linked runs."
+        detailsSlot={(inspectedScenario || inspectedRemoteScenario) ? (
+          <ScenarioLibraryDetailsPanel
+            scenario={inspectedScenario}
+            remoteItem={inspectedRemoteScenario}
+            duplicateName={inspectedScenario ? duplicateScenarioName(inspectedScenario) : false}
+            shapeName={inspectedScenario ? (shapeNameById.get(scenarioShapeId(inspectedScenario)) || scenarioShapeId(inspectedScenario)) : undefined}
+            scriptNamesById={new Map(scripts.map(script => [script.id, script.name]))}
+            scriptReadinessById={scriptReadiness}
+            canManageTests={canManageTests}
+            openingScenarioId={openingScenarioId}
+            deletingScenarioIds={deletingScenarioIds}
+            assigningScenarioIds={assigningScenarioIds}
+            syncStatus={inspectedScenario ? scenarioFederation.syncStatusForLocal(inspectedScenario.id) : undefined}
+            conflict={inspectedScenario ? scenarioFederation.syncStatusForLocal(inspectedScenario.id) === 'conflict' : false}
+            hostItem={inspectedScenario ? scenarioFederation.hostItemForLocal(inspectedScenario.id) : undefined}
+            federationActionBlocked={scenarioFederation.actionBlocked}
+            federationActionBlockedReason={scenarioFederation.actionBlockedReason}
+            remoteItemHref={inspectedRemoteScenario ? scenarioFederation.remoteItemHref(inspectedRemoteScenario) : undefined}
+            runsContent={inspectedScenario ? renderScenarioRunsContent(inspectedScenario) : undefined}
+            onNewRun={onCreateTestFromScenario}
+            onEdit={(scenario, step) => { if (!assigningScenarioIds.has(scenario.id)) void openEdit(scenario, step) }}
+            onInspect={scenario => { void openInspect(scenario) }}
+            onDuplicate={duplicateScenario}
+            onAddToPlan={addScenarioToPlan}
+            onChangeAssignment={scenario => setAssignmentScenarios([scenario])}
+            onArchiveChanged={refresh}
+            onDelete={scenario => { void requestDeleteScenario(scenario) }}
+            onPushScenario={scenario => { void scenarioFederation.pushLocalItem({ kind: 'scenario', id: scenario.id, name: scenario.name }) }}
+            onCompareScenario={(localId, hostItem) => { void scenarioFederation.compareItems(localId, hostItem) }}
+            onPullRemote={item => { void scenarioFederation.pullRemoteItem(item) }}
+          />
+        ) : null}
+      />
       </div>
       )}
 

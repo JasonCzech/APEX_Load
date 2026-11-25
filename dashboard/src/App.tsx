@@ -1298,13 +1298,13 @@ function AppShell({
   const canViewUserActivity = canAccessOp("view_user_activity");
   const canUseAccessWorkspace =
     canManageServiceAccounts || canManageUserBindings || canViewUserActivity;
-  const canManageRepositoryProjects = hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_projects");
-  const canManageRepositoryReleases = hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_releases");
+  const canManageRepositoryProjects = !isDevUserPreview && effectiveAccessReady && hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_projects");
+  const canManageRepositoryReleases = !isDevUserPreview && effectiveAccessReady && hasEffectiveOp(visibleEffectiveAccessResources, "manage_repository_releases");
   const canManageApplications =
-    effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_applications");
+    !isDevUserPreview && effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_applications");
   const canCreateReleases =
-    effectiveAccessReady && (canManageApplications || canManageRepositoryReleases);
-  const canManageRepository = hasEffectiveOp(visibleEffectiveAccessResources, "manage_application_repository");
+    !isDevUserPreview && effectiveAccessReady && (canManageApplications || canManageRepositoryReleases);
+  const canManageRepository = !isDevUserPreview && effectiveAccessReady && hasEffectiveOp(visibleEffectiveAccessResources, "manage_application_repository");
   const canManageSystem = canAccessOp("manage_system");
   const canManageProjects =
     effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_projects");
@@ -4296,6 +4296,10 @@ function AppShell({
                   activeApplication={activeApplication}
                   activeRelease={activeRelease}
                   activeProjectName={activeProject?.name}
+                  canManageTests={canManageTests}
+                  canManageProjects={canManageProjects}
+                  canManageSystem={canManageSystem}
+                  canOpenAdminSettingsPage={canOpenAdminSettingsPage}
                 />
               )}
               {!routeAssetScopeBlocked &&
@@ -4350,6 +4354,11 @@ function AppShell({
                   canManageRepository={canManageRepository}
                   canManageProjects={canManageRepositoryProjects}
                   canManageReleases={canManageRepositoryReleases}
+                  canDeleteProjects={canManageProjects}
+                  canManageScripts={sharedAssetsPermissions.manageScripts}
+                  canManageTests={canManageTests}
+                  canManageDataPools={sharedAssetsPermissions.manageDataPools}
+                  canOpenAdminSettingsPage={canOpenAdminSettingsPage}
                   onDomainChange={handleSidebarDomainChange}
                   onProjectSelect={handleSidebarProjectChange}
                   onRepositoryRefresh={refreshRepository}

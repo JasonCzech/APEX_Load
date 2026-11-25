@@ -1265,7 +1265,7 @@ describe('ResultsPage', () => {
     expect(container.textContent).not.toContain('Loading comparison…')
   })
 
-  it('opens the completed-run workspace from both the row and its single results action', async () => {
+  it('inspects on single-click and opens the completed-run workspace on double-click or View results', async () => {
     const onSelectTest = vi.fn()
     const onOpenTestArchive = vi.fn()
     const onOpenReport = vi.fn()
@@ -1291,7 +1291,10 @@ describe('ResultsPage', () => {
     const viewResults = rowButtons.find(button => button.textContent?.trim() === 'View results')
     expect(viewResults).toBeDefined()
     expect(rowButtons.some(button => ['Run Dashboard', 'Run Archive', 'Open Report'].includes(button.textContent?.trim() || ''))).toBe(false)
-    await act(async () => row?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    await act(async () => { row?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(onOpenReport).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="results-right-rail"]')?.textContent).toContain('iPhone Checkout')
+    await act(async () => { row?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) })
     expect(onOpenReport).toHaveBeenCalledWith('run-a')
     onOpenReport.mockClear()
     await act(async () => viewResults?.click())
@@ -2008,6 +2011,102 @@ describe('ResultsPage', () => {
       local_id: 'imported-result-1',
       remote_id: 'remote-result-1',
     }))
+  })
+
+  it('keeps table rows single-line, loads on-demand assessment in Details, and allows closing comparison', async () => {
+    await act(async () => {
+      root.render(
+        <ResultsPage
+          testStatuses={{}}
+          onSelectTest={vi.fn()}
+          onOpenCommandCenter={vi.fn()}
+          activeApplication={{ id: 'app-1', name: 'Storefront', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z' }}
+          activeRelease={{ id: 'rel-1', application_id: 'app-1', name: 'Sprint 24', created_at: '2026-05-02T00:00:00Z', updated_at: '2026-05-02T00:00:00Z' }}
+        />,
+      )
+    })
+    await flushPromises()
+
+    expect(container.querySelectorAll('.library-source-table tbody .result-headline')).toHaveLength(0)
+    expect(container.querySelectorAll('.library-source-table tbody .ux-object-history')).toHaveLength(0)
+    expect(apiMock.getTestArchiveReport).not.toHaveBeenCalled()
+
+    const firstRow = sourceRowNamed(container, 'iPhone Checkout')
+    await act(async () => {
+      firstRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="results-right-rail"]')!
+    expect(rail.textContent).toContain('iPhone Checkout')
+    expect(rail.textContent).toContain('run-a')
+    expect(rail.querySelector('[data-testid="results-details-assessment"] .result-headline')).not.toBeNull()
+
+    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('tbody input[type="checkbox"]'))
+    await act(async () => {
+      checkboxes.forEach(checkbox => {
+        checkbox.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+    })
+    await act(async () => {
+      buttonByText(container, 'Run comparison')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const compareTable = container.querySelector('.results-compare-table')
+    expect(compareTable?.getAttribute('data-table-pagination')).toBe('off')
+    const closeButton = buttonByText(container, 'Close comparison')
+    expect(closeButton).toBeDefined()
+    await act(async () => {
+      closeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('.results-compare-card')).toBeNull()
+  })
+
+  it('gates destructive and Baseline write actions for read-only viewers while keeping comparison and help active', async () => {
+    await act(async () => {
+      root.render(
+        <ResultsPage
+          testStatuses={{}}
+          onSelectTest={vi.fn()}
+          onNavigate={vi.fn()}
+          canManageTests={false}
+          canManageProjects={false}
+          canManageSystem={false}
+          canOpenAdminSettingsPage={false}
+          activeApplication={{ id: 'app-1', name: 'Storefront', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z' }}
+          activeRelease={{ id: 'rel-1', application_id: 'app-1', name: 'Sprint 24', created_at: '2026-05-02T00:00:00Z', updated_at: '2026-05-02T00:00:00Z' }}
+        />,
+      )
+    })
+    await flushPromises()
+
+    expect(container.querySelectorAll('tbody input[type="checkbox"]')).toHaveLength(2)
+    expect(buttonByText(container, 'Delete Selected (2)')).toBeUndefined()
+
+    const row = sourceRowNamed(container, 'iPhone Checkout')
+    expect(buttonInRow(row, 'View results')).toBeDefined()
+    expect(buttonInRow(row, 'Delete')).toBeUndefined()
+    expect(row.querySelector('.results-management')).toBeNull()
+
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const rail = container.querySelector('[data-testid="results-right-rail"]')!
+    expect(buttonByText(rail as HTMLElement, 'Pin Baseline')).toBeUndefined()
+    expect(buttonByText(rail as HTMLElement, 'Delete')).toBeUndefined()
+    expect(buttonByText(rail as HTMLElement, 'Add to comparison')).toBeDefined()
+
+    const statusSortButton = Array.from(container.querySelectorAll('thead button')).find(button => button.textContent?.includes('Status')) as HTMLButtonElement | undefined
+    await act(async () => {
+      statusSortButton?.focus()
+      statusSortButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const helpTab = Array.from(rail.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Contextual help')) as HTMLButtonElement | undefined
+    await act(async () => {
+      helpTab?.click()
+    })
+    expect(rail.textContent).toContain('Lifecycle status vs SLA verdict')
   })
 })
 

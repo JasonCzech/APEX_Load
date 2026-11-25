@@ -404,13 +404,24 @@ const mib = (value) => value * 1024 * 1024
 // route (489.78 KiB <= 520.00 KiB), per-asset JS/CSS, and aggregate CSS limits
 // unchanged. Recalibrate only aggregate JS totals to 11.86 MiB raw / 3.48 MiB
 // gzip (~1.1-1.2% headroom).
+//
+// 2026-11-24 Library & Repository UX streamlining (right-rail Details & Help
+// panels + help catalogs + lazy virtualizer chunk on Scripts, Scenarios,
+// Results, and Repository): combined lazy chunks measure 11.90 MiB raw /
+// 3.48 MiB gzip JS (394 .js files; largest gzip asset 186.15 KiB <= 261 KiB)
+// and 1.14 MiB raw / 222.56 KiB gzip CSS (101 .css files; largest gzip asset
+// 35.70 KiB <= 38 KiB) while keeping Initial shell (211.47 KiB <= 212.00 KiB),
+// Scripts library route (213.52 KiB <= 238.00 KiB), Test execution route
+// (489.75 KiB <= 520.00 KiB), per-asset JS/CSS, and aggregate CSS limits
+// unchanged. Recalibrate only aggregate JS totals to 12.06 MiB raw / 3.53 MiB
+// gzip (~1.3% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.86),
-    maxTotalGzipBytes: mib(3.48),
+    maxTotalBytes: mib(12.06),
+    maxTotalGzipBytes: mib(3.53),
   }),
   '.css': Object.freeze({
     label: 'CSS',

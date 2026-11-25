@@ -2,11 +2,18 @@ import { countLabel as plural } from '../utils/numberFormat'
 import LibraryToolbar from './ux/LibraryToolbar'
 import { DEFAULT_REPOSITORY_FILTERS, readRepositoryViewState, writeRepositoryViewState, type RepositoryViewState } from './repositoryViewState'
 import './RepositoryWorkspace.css'
+import './ux/WorkspaceDataTable.css'
 import { repositoryDataPoolHref } from './repositoryAssetNavigation'
+import RowActions from './ux/RowActions'
 import TabList from './ux/TabList'
+import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
+import { useWorkspaceCompanionRailState, useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
+import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import { confirmAction } from './ux/confirmAction'
 import { dataPoolArchiveWarning, scriptsStoppedByArchivingDataPools } from './dataPoolArchiveImpact'
 import { handleTabKey } from './tabKeyboard'
+import RepositoryDetailsPanel from './RepositoryDetailsPanel'
+import { getRepositoryHelpTopic } from './repositoryHelpCatalog'
 import { settingsHref } from './settingsNavigation'
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -41,6 +48,7 @@ import {
   RepositoryCatalogSort,
   RepositoryCatalogTab,
   RepositorySortKey,
+  RepositoryStructureSelection,
   buildRepositoryCatalogRows,
   customRangeInverted,
   filterRepositoryRows,
@@ -50,10 +58,7 @@ import {
   summarizeRepositoryRows,
 } from './repositoryCatalogUtils'
 import { isLegacyReleaseId } from '../utils/legacyPlacement'
-import { testOutcomeStatus } from '../utils/testStatusUtils'
 import { drainBoundedOffsetCatalog } from './catalogPagination'
-import BadgeIcon from './ux/BadgeIcon'
-import InfoPopover from './ux/InfoPopover'
 import {
   createRepositoryCatalogTaskLimiter,
   type RepositoryCatalogTaskLimiter,
@@ -74,6 +79,11 @@ interface Props {
   canManageRepository: boolean
   canManageProjects: boolean
   canManageReleases: boolean
+  canDeleteProjects?: boolean
+  canManageScripts?: boolean
+  canManageTests?: boolean
+  canManageDataPools?: boolean
+  canOpenAdminSettingsPage?: boolean
   onDomainChange: (domain: Domain) => void
   onProjectSelect?: (project: Project) => void
   onRepositoryRefresh: () => Promise<void>
@@ -124,7 +134,6 @@ type ReconciliationTarget = 'repository' | 'projects'
 
 const UNCATEGORIZED_ID = '__uncategorized__'
 const REPOSITORY_CATALOG_VIRTUALIZE_THRESHOLD = 100
-const REPOSITORY_CATALOG_INITIAL_WINDOW = 20
 
 const CATALOG_TABS: Array<{ id: RepositoryCatalogTab; label: string; kind?: RepositoryAssetKind }> = [
   { id: 'all', label: 'All' },
@@ -247,16 +256,6 @@ function renderStatus(row: RepositoryAssetRow) {
   return <span className={`repository-status-pill ${statusTone(row.status)}`}>{row.status || 'Unknown'}</span>
 }
 
-function RepositoryRowInfo({ row }: { row: RepositoryAssetRow }) {
-  return <InfoPopover label={`Details for ${row.name}`} title={row.name} triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
-    <dl className="ux-info-list">
-      <div><dt>Identifier</dt><dd><code>{row.id}</code></dd></div>
-      {row.facts?.map(fact => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}
-      {(row.kind === 'script' || row.kind === 'scenario') && <div><dt>Before running</dt><dd>{LIBRARY_READINESS_NOTE}</dd></div>}
-    </dl>
-  </InfoPopover>
-}
-
 function repositoryRowKey(row: RepositoryAssetRow) {
   return `${row.kind}:${row.id}`
 }
@@ -273,6 +272,11 @@ export default function ApplicationRepositoryPage({
   canManageRepository,
   canManageProjects,
   canManageReleases,
+  canDeleteProjects,
+  canManageScripts = false,
+  canManageTests = false,
+  canManageDataPools = false,
+  canOpenAdminSettingsPage = false,
   onDomainChange,
   onProjectSelect,
   onRepositoryRefresh,
@@ -293,11 +297,15 @@ export default function ApplicationRepositoryPage({
   const [categoryCreationDraft, setCategoryCreationDraft] = useState<CategoryCreationDraft | null>(null)
   const [projectCreationDrafts, setProjectCreationDrafts] = useState<Record<string, ProjectCreationDraft>>({})
   const [releaseCreationDrafts, setReleaseCreationDrafts] = useState<Record<string, ReleaseCreationDraft>>({})
+  const [applicationsByProject, setApplicationsByProject] = useState<Record<string, Application[]>>({})
   const [releasesByProject, setReleasesByProject] = useState<Record<string, Release[]>>({})
   const [scriptsByProject, setScriptsByProject] = useState<Record<string, StoredScript[]>>({})
   const [scenariosByProject, setScenariosByProject] = useState<Record<string, StoredScenario[]>>({})
   const [testsByProject, setTestsByProject] = useState<Record<string, TestSummary[]>>({})
   const [dataPoolsByProject, setDataPoolsByProject] = useState<Record<string, SharedDataPool[]>>({})
+  const repositoryRailState = useWorkspaceCompanionRailState('apexload.repository')
+  const [selectedHelpTarget, setSelectedHelpTarget] = useState<WorkspaceHelpTopicTarget | null>(null)
+  const { callbackRef: repositoryHelpCallbackRef } = useWorkspaceHelpSelection(setSelectedHelpTarget)
   const viewKey = `apexload.repository.view:${activeDomain?.id || ''}:${activeProject?.id || ''}:${activeApplication?.id || ''}`
   const [initialView] = useState(() => {
     const restored = readRepositoryViewState(viewKey)
@@ -308,9 +316,8 @@ export default function ApplicationRepositoryPage({
   const [activeTab, setActiveTab] = useState<RepositoryCatalogTab>(() => initialView.tab)
   const [filters, setFilters] = useState<RepositoryCatalogFilters>(initialView.filters)
   const [sort, setSort] = useState<RepositoryCatalogSort>(initialView.sort)
-  const [page, setPage] = useState(initialView.page)
-  const [pageSize, setPageSize] = useState<RepositoryViewState['pageSize']>(initialView.pageSize)
   const [inspectedKey, setInspectedKey] = useState<string | null>(null)
+  const [inspectedStructure, setInspectedStructure] = useState<{ kind: 'category'; id: string } | { kind: 'project'; id: string } | null>(null)
   const pageRef = useRef<HTMLDivElement | null>(null)
   const restoreScrollRef = useRef<number | null>(initialView.scrollTop)
   if (viewScope !== viewKey) {
@@ -320,14 +327,13 @@ export default function ApplicationRepositoryPage({
     setActiveTab(restored.tab)
     setFilters(restored.filters)
     setSort(restored.sort)
-    setPage(restored.page)
-    setPageSize(restored.pageSize)
     setInspectedKey(null)
+    setInspectedStructure(null)
     restoreScrollRef.current = restored.scrollTop
   }
   const savedViewRef = useRef<RepositoryViewState>(initialView)
-  savedViewRef.current = { tab: activeTab, filters, sort, page, pageSize, scrollTop: savedViewRef.current.scrollTop }
-  useEffect(() => { writeRepositoryViewState(viewKey, savedViewRef.current) }, [viewKey, activeTab, filters, sort, page, pageSize])
+  savedViewRef.current = { tab: activeTab, filters, sort, page: 0, pageSize: 'all', scrollTop: savedViewRef.current.scrollTop }
+  useEffect(() => { writeRepositoryViewState(viewKey, savedViewRef.current) }, [viewKey, activeTab, filters, sort])
   useEffect(() => {
     const scrollElement = pageRef.current?.closest('main')
     const save = () => {
@@ -405,6 +411,7 @@ export default function ApplicationRepositoryPage({
   const loadCatalogAssets = useCallback(async () => {
     if (scopedProjects.length === 0) {
       return {
+        applications: { map: {} as Record<string, Application[]> },
         releases: { map: {} as Record<string, Release[]> },
         scripts: { map: {} as Record<string, StoredScript[]> },
         scenarios: { map: {} as Record<string, StoredScenario[]> },
@@ -414,7 +421,13 @@ export default function ApplicationRepositoryPage({
     }
 
     const limitTask = createRepositoryCatalogTaskLimiter()
-    const [releases, scripts, scenarios, tests, dataPools] = await Promise.all([
+    const [applications, releases, scripts, scenarios, tests, dataPools] = await Promise.all([
+      typeof applicationApi.listApplications === 'function'
+        ? loadProjectAssets(scopedProjects, 'Applications', async project => {
+            const response = await applicationApi.listApplications(project.id)
+            return response.applications || []
+          }, limitTask)
+        : Promise.resolve({ map: {} as Record<string, Application[]> }),
       loadProjectAssets(scopedProjects, 'Releases', async project => {
         const response = await repositoryApi.listProjectReleases(project.id, true)
         return response.releases || []
@@ -450,10 +463,11 @@ export default function ApplicationRepositoryPage({
       }, limitTask),
     ])
 
-    return { releases, scripts, scenarios, tests, dataPools }
-  }, [repositoryApi, scopedProjects, scriptApi, testApi])
+    return { applications, releases, scripts, scenarios, tests, dataPools }
+  }, [applicationApi, repositoryApi, scopedProjects, scriptApi, testApi])
 
   const applyCatalogSnapshot = useCallback((snapshot: Awaited<ReturnType<typeof loadCatalogAssets>>) => {
+    setApplicationsByProject(snapshot.applications.map)
     setReleasesByProject(snapshot.releases.map)
     setScriptsByProject(snapshot.scripts.map)
     setScenariosByProject(snapshot.scenarios.map)
@@ -531,12 +545,13 @@ export default function ApplicationRepositoryPage({
     activeApplication,
     categories,
     projects,
+    applicationsByProject,
     releasesByProject,
     scriptsByProject,
     scenariosByProject,
     testsByProject,
     dataPoolsByProject,
-  }), [activeApplication, activeDomain, categories, dataPoolsByProject, projects, releasesByProject, scenariosByProject, scriptsByProject, testsByProject])
+  }), [activeApplication, activeDomain, applicationsByProject, categories, dataPoolsByProject, projects, releasesByProject, scenariosByProject, scriptsByProject, testsByProject])
 
   const summary = useMemo(() => summarizeRepositoryRows(catalogRows), [catalogRows])
 
@@ -575,18 +590,24 @@ export default function ApplicationRepositoryPage({
 
   const visibleRows = useMemo(() => sortRepositoryRows(filteredRows, sort), [filteredRows, sort])
   const catalogTableScrollRef = useRef<HTMLDivElement | null>(null)
-  const pageCount = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(visibleRows.length / pageSize))
-  const currentPage = Math.min(page, pageCount - 1)
-  const pageStart = pageSize === 'all' ? 0 : currentPage * pageSize
-  const pageRows = pageSize === 'all' ? visibleRows : visibleRows.slice(pageStart, pageStart + pageSize)
-  const virtualizeCatalogRows = pageSize === 'all' && visibleRows.length > REPOSITORY_CATALOG_VIRTUALIZE_THRESHOLD
+  const setCatalogTableViewport = useViewportMaxHeight({
+    maxHeightProperty: '--workspace-table-max-height',
+    minWidthPx: 0,
+    bottomGapPx: 36,
+    minHeightPx: 220,
+  })
+  const attachCatalogTableRef = useCallback((element: HTMLDivElement | null) => {
+    catalogTableScrollRef.current = element
+    setCatalogTableViewport(element)
+  }, [setCatalogTableViewport])
+  const virtualizeCatalogRows = visibleRows.length > REPOSITORY_CATALOG_VIRTUALIZE_THRESHOLD
   const catalogRowVirtualizer = useVirtualizer({
     count: visibleRows.length,
     getScrollElement: () => catalogTableScrollRef.current,
-    estimateSize: () => 82,
-    overscan: 10,
+    estimateSize: () => 38,
+    overscan: 12,
     enabled: virtualizeCatalogRows,
-    initialRect: { width: 1240, height: 720 },
+    initialRect: { width: 1100, height: 640 },
     getItemKey: index => visibleRows[index] ? repositoryRowKey(visibleRows[index]) : index,
   })
   const virtualCatalogRows = virtualizeCatalogRows ? catalogRowVirtualizer.getVirtualItems() : []
@@ -596,13 +617,13 @@ export default function ApplicationRepositoryPage({
             const row = visibleRows[item.index]
             return row ? [{ row, virtualIndex: item.index }] : []
           })
-        : visibleRows.slice(0, REPOSITORY_CATALOG_INITIAL_WINDOW).map((row, index) => ({ row, virtualIndex: index })))
-    : pageRows.map(row => ({ row, virtualIndex: null }))
+        : visibleRows.slice(0, 20).map((row, index) => ({ row, virtualIndex: index })))
+    : visibleRows.map(row => ({ row, virtualIndex: null }))
   const catalogPaddingTop = virtualCatalogRows[0]?.start || 0
   const catalogPaddingBottom = virtualCatalogRows.length > 0
     ? Math.max(0, catalogRowVirtualizer.getTotalSize() - virtualCatalogRows[virtualCatalogRows.length - 1].end)
     : (virtualizeCatalogRows
-        ? Math.max(0, (visibleRows.length - REPOSITORY_CATALOG_INITIAL_WINDOW) * 82)
+        ? Math.max(0, (visibleRows.length - 20) * 38)
         : 0)
   const filterSignature = JSON.stringify([viewKey, activeTab, filters, sort])
   const previousFiltersRef = useRef(filterSignature)
@@ -610,7 +631,6 @@ export default function ApplicationRepositoryPage({
   useEffect(() => {
     if (previousFiltersRef.current !== filterSignature) {
       previousFiltersRef.current = filterSignature
-      if (previousFilterScopeRef.current === viewKey) setPage(0)
       previousFilterScopeRef.current = viewKey
       if (catalogTableScrollRef.current) catalogTableScrollRef.current.scrollTop = 0
       if (virtualizeCatalogRows) catalogRowVirtualizer.scrollToOffset(0)
@@ -626,10 +646,28 @@ export default function ApplicationRepositoryPage({
   useEffect(() => {
     writeStoredString('apexload.repository.tab', activeTab)
   }, [activeTab])
+  const effectiveCanDeleteProjects = canDeleteProjects ?? canManageProjects
+  const canDeleteRow = useCallback((row: RepositoryAssetRow) => {
+    if (row.kind === 'project') return effectiveCanDeleteProjects
+    if (row.kind === 'release') return canManageReleases
+    if (row.kind === 'script') return canManageScripts || canManageRepository
+    if (row.kind === 'scenario' || row.kind === 'test') return canManageTests || canManageRepository
+    if (row.kind === 'data_pool') return canManageDataPools || canManageRepository
+    return false
+  }, [canManageDataPools, canManageReleases, canManageRepository, canManageScripts, canManageTests, effectiveCanDeleteProjects])
+
+  const canArchiveRow = useCallback((row: RepositoryAssetRow) => {
+    if (row.archived) return false
+    if (row.kind === 'release') return canManageReleases
+    if (row.kind === 'data_pool') return canManageDataPools || canManageRepository
+    return false
+  }, [canManageDataPools, canManageReleases, canManageRepository])
+
   const selectableVisibleRows = useMemo(
-    () => activeTab === 'structure' ? [] : visibleRows,
-    [activeTab, visibleRows],
+    () => activeTab === 'structure' ? [] : visibleRows.filter(row => canDeleteRow(row) || canArchiveRow(row)),
+    [activeTab, canArchiveRow, canDeleteRow, visibleRows],
   )
+  const showSelectionColumn = selectableVisibleRows.length > 0
 
   useEffect(() => {
     const visibleKeys = new Set(selectableVisibleRows.map(repositoryRowKey))
@@ -653,9 +691,8 @@ export default function ApplicationRepositoryPage({
     [selectableVisibleRows, selectedRowKeys],
   )
 
-  const selectedPageRows = pageRows.filter(row => selectedRowKeys.has(repositoryRowKey(row)))
-  const allVisibleRowsSelected = pageRows.length > 0 && selectedPageRows.length === pageRows.length
-  const hasPartialVisibleSelection = selectedPageRows.length > 0 && !allVisibleRowsSelected
+  const allVisibleRowsSelected = selectableVisibleRows.length > 0 && selectedVisibleRows.length === selectableVisibleRows.length
+  const hasPartialVisibleSelection = selectedVisibleRows.length > 0 && !allVisibleRowsSelected
 
   const customRangeErrorId = useId()
   const customRangeError = filters.timeframe === 'custom' && customRangeInverted(filters)
@@ -865,9 +902,9 @@ export default function ApplicationRepositoryPage({
     setSelectedRowKeys(prev => {
       const next = new Set(prev)
       if (allVisibleRowsSelected) {
-        pageRows.forEach(row => next.delete(repositoryRowKey(row)))
+        selectableVisibleRows.forEach(row => next.delete(repositoryRowKey(row)))
       } else {
-        pageRows.forEach(row => next.add(repositoryRowKey(row)))
+        selectableVisibleRows.forEach(row => next.add(repositoryRowKey(row)))
       }
       return next
     })
@@ -889,19 +926,6 @@ export default function ApplicationRepositoryPage({
   const clearSelectedRows = () => {
     setSelectedRowKeys(new Set())
   }
-
-  const canDeleteRow = useCallback((row: RepositoryAssetRow) => {
-    if (row.kind === 'project') return canManageProjects
-    if (row.kind === 'release') return canManageReleases
-    return canManageRepository
-  }, [canManageProjects, canManageReleases, canManageRepository])
-
-  const canArchiveRow = useCallback((row: RepositoryAssetRow) => {
-    if (row.archived) return false
-    if (row.kind === 'release') return canManageReleases
-    if (row.kind === 'data_pool') return canManageRepository
-    return false
-  }, [canManageReleases, canManageRepository])
 
   const deletableSelectedRows = useMemo(
     () => selectedVisibleRows.filter(canDeleteRow).sort((left, right) => BULK_DELETE_ORDER[left.kind] - BULK_DELETE_ORDER[right.kind]),
@@ -1152,14 +1176,56 @@ export default function ApplicationRepositoryPage({
 
   const scopedScenarioIds = useMemo(() => new Set(catalogRows.filter(row => row.kind === 'scenario').map(row => `${row.projectId}:${row.id}`)), [catalogRows])
   const scopedRunIds = useMemo(() => new Set(catalogRows.filter(row => row.kind === 'test').map(row => `${row.projectId}:${row.id}`)), [catalogRows])
-  const inspected = catalogRows.find(row => repositoryRowKey(row) === inspectedKey)
+  const inspected = inspectedKey ? (catalogRows.find(row => repositoryRowKey(row) === inspectedKey) ?? null) : null
   const inspectedScenario = inspected?.kind === 'scenario' ? scenariosByProject[inspected.projectId]?.find(item => item.id === inspected.id) : undefined
   const relatedScenarios = inspected?.kind === 'script' ? (scenariosByProject[inspected.projectId] || []).filter(item => scopedScenarioIds.has(`${inspected.projectId}:${item.id}`) && item.scripts.some(script => script.script_id === inspected.id)) : []
   const relatedRuns = inspected ? (testsByProject[inspected.projectId] || []).filter(test =>
     scopedRunIds.has(`${inspected.projectId}:${test.id}`) && (inspected.kind === 'scenario' ? test.scenario_id === inspected.id : inspected.kind === 'script' && test.groups?.some(group => group.script_id === inspected.id))) : []
-  useEffect(() => {
-    if (inspectedKey) pageRef.current?.querySelector<HTMLElement>('.repository-inspection')?.focus()
-  }, [inspectedKey])
+
+  const inspectedStructureSelection = useMemo<RepositoryStructureSelection | null>(() => {
+    if (!inspectedStructure || activeTab !== 'structure') return null
+    if (inspectedStructure.kind === 'category') {
+      const section = structureSections.find(candidate => candidate.id === inspectedStructure.id)
+      if (!section) return null
+      return {
+        kind: 'category',
+        categoryId: section.id,
+        name: section.name,
+        description: section.description,
+        projects: projectsByCategory[section.id] || [],
+      }
+    }
+    const project = scopedProjects.find(candidate => candidate.id === inspectedStructure.id)
+    if (!project) return null
+    const categoryName = (project.category_id && categories.find(category => category.id === project.category_id)?.name) || 'Uncategorized'
+    const counts = summarizeRepositoryRows(catalogRows.filter(row => row.projectId === project.id))
+    return {
+      kind: 'project',
+      project,
+      categoryName,
+      releases: releasesByProject[project.id] || [],
+      counts,
+    }
+  }, [activeTab, catalogRows, categories, inspectedStructure, projectsByCategory, releasesByProject, scopedProjects, structureSections])
+
+  const inspectCatalogRow = useCallback((row: RepositoryAssetRow) => {
+    setInspectedStructure(null)
+    setInspectedKey(repositoryRowKey(row))
+    repositoryRailState.openDetails()
+  }, [repositoryRailState])
+
+  const inspectStructureCategory = useCallback((section: StructureSection) => {
+    setInspectedKey(null)
+    setInspectedStructure({ kind: 'category', id: section.id })
+    repositoryRailState.openDetails()
+  }, [repositoryRailState])
+
+  const inspectStructureProject = useCallback((project: Project) => {
+    setInspectedKey(null)
+    setInspectedStructure({ kind: 'project', id: project.id })
+    repositoryRailState.openDetails()
+  }, [repositoryRailState])
+
   const [structureFocus, setStructureFocus] = useState('')
   useEffect(() => {
     if (activeTab !== 'structure' || !structureFocus) return
@@ -1172,28 +1238,123 @@ export default function ApplicationRepositoryPage({
   if (activeApplication) repositoryOriginParams.set('applicationId', activeApplication.id)
   if (activeRelease) repositoryOriginParams.set('releaseId', activeRelease.id)
   const repositoryOrigin = `#/repository${repositoryOriginParams.size ? `?${repositoryOriginParams}` : ''}`
-  const renderRowAction = (row: RepositoryAssetRow) => {
+
+  const handleDeleteSingleRow = useCallback(async (row: RepositoryAssetRow) => {
+    if (bulkBusy || !canDeleteRow(row)) return
+    if (!(await confirmAction(`Delete ${repositoryKindLabel(row.kind).toLowerCase()} “${row.name}”? This cannot be undone.`, { title: `Delete ${repositoryKindLabel(row.kind).toLowerCase()}`, confirmLabel: 'Delete', destructive: true }))) return
+    setBulkBusy(true)
+    setError('')
+    setStatus('')
+    try {
+      await deleteRepositoryRow(row)
+      const key = repositoryRowKey(row)
+      setSelectedRowKeys(prev => {
+        if (!prev.has(key)) return prev
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
+      if (inspectedKey === key) setInspectedKey(null)
+      setStatus(`Deleted ${row.name}.`)
+      await refreshAfterBulkChange([row])
+    } catch (err) {
+      setError(getErrorMessage(err, `Unable to delete ${row.name}.`))
+    } finally {
+      setBulkBusy(false)
+    }
+  }, [bulkBusy, canDeleteRow, deleteRepositoryRow, inspectedKey, refreshAfterBulkChange])
+
+  const handleArchiveSingleRow = useCallback(async (row: RepositoryAssetRow) => {
+    if (bulkBusy || !canArchiveRow(row)) return
+    let stoppedScripts: number | null = 0
+    if (row.kind === 'data_pool') {
+      setBulkBusy(true)
+      setStatus('Checking which scripts link the selected data pools…')
+      stoppedScripts = await scriptsStoppedByArchivingDataPools([{ id: row.id, projectId: row.projectId }], projectApi.getSharedAssetUsage, { signal: archiveUsageAbortRef.current.signal })
+      if (archiveUsageAbortRef.current.signal.aborted) return
+      setBulkBusy(false)
+      setStatus('')
+    }
+    const extra = row.kind === 'data_pool' ? dataPoolArchiveWarning(stoppedScripts, 1) : ''
+    if (!(await confirmAction(`Archive “${row.name}”?${extra}`, { title: `Archive ${repositoryKindLabel(row.kind).toLowerCase()}`, confirmLabel: 'Archive' }))) return
+    setBulkBusy(true)
+    setError('')
+    setStatus('')
+    try {
+      await archiveRepositoryRow(row)
+      setStatus(`Archived ${row.name}.`)
+      await refreshAfterBulkChange([row])
+    } catch (err) {
+      setError(getErrorMessage(err, `Unable to archive ${row.name}.`))
+    } finally {
+      setBulkBusy(false)
+    }
+  }, [archiveRepositoryRow, bulkBusy, canArchiveRow, projectApi.getSharedAssetUsage, refreshAfterBulkChange])
+
+  const openRowPrimary = useCallback((row: RepositoryAssetRow) => {
     if (row.kind === 'script' && onOpenScript) {
-      return <button type="button" className="btn btn-sm btn-secondary" aria-label={`Edit ${row.name}`} onClick={() => onOpenScript(row.id, row.projectId)}>Edit</button>
+      onOpenScript(row.id, row.projectId)
+    } else if (row.kind === 'scenario' && onCreateTestFromScenario) {
+      onCreateTestFromScenario(row.id, row.projectId)
+    } else if (row.kind === 'test' && onOpenTest) {
+      onOpenTest(row.id, row.projectId)
+    } else if (row.kind === 'project' || row.kind === 'release') {
+      setStructureFocus(row.projectId)
+      setActiveTab('structure')
     }
-    if (row.kind === 'scenario' && onCreateTestFromScenario) {
-      return <button type="button" className="btn btn-sm btn-secondary" aria-label={`New run from ${row.name}`} onClick={() => onCreateTestFromScenario(row.id, row.projectId)}>New run</button>
+  }, [onCreateTestFromScenario, onOpenScript, onOpenTest])
+
+  const showTypeColumn = activeTab === 'all'
+  const showReleaseColumn = activeTab !== 'project' && activeTab !== 'data_pool'
+  const showProtocolColumn = activeTab !== 'project' && activeTab !== 'release' && activeTab !== 'data_pool'
+  const catalogColumnCount = (showSelectionColumn ? 1 : 0) + 1 + (showTypeColumn ? 1 : 0) + 1 + (showReleaseColumn ? 1 : 0) + 1 + (showProtocolColumn ? 1 : 0) + 2
+
+  const renderRowAction = (row: RepositoryAssetRow) => {
+    let primaryAction: JSX.Element | null = null
+    if (row.kind === 'script' && onOpenScript) {
+      primaryAction = <button type="button" className="btn btn-sm btn-secondary" aria-label={`Edit ${row.name}`} onClick={() => onOpenScript(row.id, row.projectId)}>Edit</button>
+    } else if (row.kind === 'scenario' && onCreateTestFromScenario) {
+      primaryAction = <button type="button" className="btn btn-sm btn-secondary" aria-label={`New run from ${row.name}`} onClick={() => onCreateTestFromScenario(row.id, row.projectId)}>New run</button>
+    } else if (row.kind === 'test' && onOpenTest) {
+      primaryAction = <button type="button" className="btn btn-sm btn-secondary" aria-label={`Open ${row.name}`} onClick={() => onOpenTest(row.id, row.projectId)}>Open</button>
+    } else if (row.kind === 'project' || row.kind === 'release') {
+      primaryAction = <button type="button" className="btn btn-sm btn-secondary" aria-label={`Open structure for ${row.name}`} onClick={() => { setStructureFocus(row.projectId); setActiveTab('structure') }}>Open structure</button>
+    } else if (row.kind === 'data_pool') {
+      primaryAction = <a className="btn btn-sm btn-secondary" aria-label={`Open data pool ${row.name}`} href={repositoryDataPoolHref(row.id, row.projectId, repositoryOrigin)}>Open data pool</a>
     }
-    if (row.kind === 'test' && onOpenTest) {
-      return (
-        <div className="repository-row-actions">
-          <button type="button" className="btn btn-sm btn-secondary" aria-label={`Open ${row.name}`} onClick={() => onOpenTest(row.id, row.projectId)}>Open</button>
-          {onOpenCommandCenter && (
-            <button type="button" className="btn btn-sm btn-secondary" aria-label={`Open ${row.name} in Command Center`} onClick={() => onOpenCommandCenter(row.id, row.projectId)}>Command Center</button>
-          )}
-        </div>
-      )
+
+    const canArchive = canArchiveRow(row)
+    const canDelete = canDeleteRow(row)
+    const hasSecondary = (row.kind === 'test' && Boolean(onOpenCommandCenter)) || canArchive || canDelete
+
+    if (!primaryAction && !hasSecondary) {
+      return <span className="cell-muted">—</span>
     }
-    if (row.kind === 'project' || row.kind === 'release') {
-      return <button type="button" className="btn btn-sm btn-secondary" aria-label={`Open structure for ${row.name}`} onClick={() => { setStructureFocus(row.projectId); setActiveTab('structure') }}>Open structure</button>
-    }
-    if (row.kind === 'data_pool') return <a className="btn btn-sm btn-secondary" aria-label={`Open data pool ${row.name}`} href={repositoryDataPoolHref(row.id, row.projectId, repositoryOrigin)}>Open data pool</a>
-    return null
+
+    return (
+      <div className="workspace-inline-actions repository-row-actions">
+        {primaryAction}
+        {hasSecondary && (
+          <RowActions label={row.name}>
+            {row.kind === 'test' && onOpenCommandCenter && (
+              <button type="button" className="btn btn-sm btn-ghost" aria-label={`Open ${row.name} in Command Center`} onClick={() => onOpenCommandCenter(row.id, row.projectId)}>
+                Command Center
+              </button>
+            )}
+            {canArchive && (
+              <button type="button" className="btn btn-sm btn-ghost" disabled={bulkBusy} onClick={() => { void handleArchiveSingleRow(row) }}>
+                Archive
+              </button>
+            )}
+            {canDelete && (
+              <button type="button" className="btn btn-sm btn-ghost" style={{ color: 'var(--danger-text)' }} disabled={bulkBusy} onClick={() => { void handleDeleteSingleRow(row) }}>
+                Delete
+              </button>
+            )}
+          </RowActions>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -1209,7 +1370,7 @@ export default function ApplicationRepositoryPage({
             {activeApplication ? ` for ${activeApplication.name}` : ' across the selected domain'}.
           </p>
         </div>
-        <label className="repository-domain-select">
+        <label className="repository-domain-select" data-help-topic="repo-domain">
           <span>Domain</span>
           <select
             value={activeDomain?.id || ''}
@@ -1238,433 +1399,547 @@ export default function ApplicationRepositoryPage({
         </div>
       ))}
 
-      <section className="repository-catalog-shell">
-        <div className="settings-inline-actions" aria-label="Repository scope">
-          <div className="repository-scope-toggle" role="group" aria-label="Catalog scope">
-            <button type="button" className="btn btn-secondary" disabled={!activeProject} aria-pressed={!!activeProject && filters.projectId === activeProject.id} onClick={() => setFilters(prev => ({ ...prev, projectId: activeProject?.id || 'all', releaseId: 'all' }))}>Current workspace</button>
-            <button type="button" className="btn btn-secondary" aria-pressed={filters.projectId === 'all'} onClick={() => setFilters(prev => ({ ...prev, projectId: 'all', releaseId: 'all' }))}>All accessible projects</button>
-          </div>
-          <span>Catalog: {activeDomain?.name || 'Selected domain'} · {filters.projectId === 'all' ? 'All accessible projects' : scopedProjects.find(project => project.id === filters.projectId)?.name || filters.projectId} · {activeApplication ? `Application ${activeApplication.name} for releases, scripts, scenarios and runs; projects, data pools and unassigned scripts and scenarios are project-wide.` : 'All applications'}</span>
-        </div>
-        <LibraryToolbar filtersActive={Boolean(filterActive)} label="Repository controls" search={<label className="library-search repository-search">
-            <span>Search repository</span>
-            <input
-              value={filters.query}
-              onChange={event => setFilters(prev => ({ ...prev, query: event.target.value }))}
-              placeholder="Find by name, ID, project, release, protocol, status…"
-            />
-          </label>} actions={<button className="btn btn-secondary" type="button" onClick={refreshCatalogAssets} disabled={catalogLoading}>Refresh</button>} filters={<><div className="repository-filter-row" aria-label="Repository filters">
-          <label>
-            <span>Project</span>
-            <select value={filters.projectId} onChange={event => setFilters(prev => ({ ...prev, projectId: event.target.value, releaseId: 'all' }))}>
-              <option value="all">All projects</option>
-              {scopedProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select>
-          </label>
-          <label>
-            <span>Release</span>
-            <select value={filters.releaseId} onChange={event => setFilters(prev => ({ ...prev, releaseId: event.target.value }))}>
-              <option value="all">All releases</option>
-              {releaseOptions.map(option => (
-                <option key={option.id} value={option.id}>
-                  {option.name}{filters.projectId === 'all' && option.projectName ? ` · ${option.projectName}` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>Status</span>
-            <select value={filters.status} onChange={event => setFilters(prev => ({ ...prev, status: event.target.value }))}>
-              <option value="all">All statuses</option>
-              {statusOptions.map(option => <option key={option} value={option}>{formatCatalogStatus(option)}</option>)}
-            </select>
-          </label>
-          <label>
-            <span>Protocol</span>
-            <select value={filters.protocol} onChange={event => setFilters(prev => ({ ...prev, protocol: event.target.value }))}>
-              <option value="all">All protocols</option>
-              {protocolOptions.map(option => <option key={option} value={option}>{option}</option>)}
-            </select>
-          </label>
-          <label>
-            <span>Activity</span>
-            <select
-              value={filters.timeframe}
-              onChange={event => setFilters(prev => ({
-                ...prev,
-                timeframe: event.target.value,
-                customStartDate: event.target.value === 'custom' ? prev.customStartDate : '',
-                customEndDate: event.target.value === 'custom' ? prev.customEndDate : '',
-              }))}
-            >
-              {TIMEFRAME_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-          </label>
-          <button
-            type="button"
-            className="repository-reset-filter"
-            onClick={() => setFilters(DEFAULT_FILTERS)}
-            disabled={!filterActive}
-          >
-            Reset filters
-          </button>
-        </div>
-        {filters.timeframe === 'custom' && (
-          <div className="repository-custom-time-row" role="group" aria-label="Custom activity range">
-            <label>
-              <span>Activity from</span>
-              <input
-                type="date"
-                value={filters.customStartDate}
-                max={filters.customEndDate || undefined}
-                aria-invalid={customRangeError || undefined}
-                aria-describedby={customRangeError ? customRangeErrorId : undefined}
-                onChange={event => setFilters(prev => ({ ...prev, customStartDate: event.target.value }))}
-              />
-            </label>
-            <label>
-              <span>Activity to</span>
-              <input
-                type="date"
-                value={filters.customEndDate}
-                min={filters.customStartDate || undefined}
-                aria-invalid={customRangeError || undefined}
-                aria-describedby={customRangeError ? customRangeErrorId : undefined}
-                onChange={event => setFilters(prev => ({ ...prev, customEndDate: event.target.value }))}
-              />
-            </label>
-            {customRangeError && <p id={customRangeErrorId} className="settings-error-inline" role="alert">Activity from must be on or before Activity to. The date range is not applied until it is corrected.</p>}
-          </div>
-        )}
-
-        </>} />
-        <p className="setting-desc" role="status">{catalogLoading ? 'Loading assets…' : catalogLoadedAt ? `Updated ${formatDate(catalogLoadedAt)}` : 'Not loaded yet'}</p>
-        <TabList className="repository-tab-row" role="tablist" aria-label="Repository asset types" onKeyDown={handleTabKey}>
-          {CATALOG_TABS.map(tab => {
-            const count = tab.id === 'all'
-              ? catalogRows.length
-              : tab.id === 'structure'
-                ? categories.length + scopedProjects.length
-                : summary[tab.kind || 'project']
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                className={`repository-tab ${activeTab === tab.id ? 'active' : ''}`}
-                onClick={() => setActiveTab(tab.id)} tabIndex={(activeTab === tab.id) ? 0 : -1}
-              >
-                <span>{tab.label}</span>
-                <strong>{tab.id === 'structure' || !filterActive ? count : `${filterRepositoryRows(catalogRows, tab.id, filters).length} / ${count}`}</strong>
-              </button>
-            )
-          })}
-        </TabList>
-
-        {Object.values(catalogWarnings).length > 0 && (
-          <div className="repository-warning-list" role="status">
-            {Object.entries(catalogWarnings).map(([key, message]) => <span key={key}>{message}</span>)}
-          </div>
-        )}
-
-        {inspected && activeTab !== 'structure' && <section tabIndex={-1} className="repository-inspection" aria-label={`Inspect ${inspected.name}`}>
-          <header><h2>{inspected.name}</h2><button className="btn btn-secondary btn-sm" type="button" onClick={() => setInspectedKey(null)}>Close inspection</button></header>
-          <dl><dt>Type</dt><dd>{repositoryKindLabel(inspected.kind)}</dd><dt>Project</dt><dd>{inspected.projectName}</dd><dt>Release</dt><dd>{inspected.releaseNames.join(', ') || inspected.releaseName || 'None'}</dd><dt>Summary</dt><dd>{inspected.summary}</dd><dt>Identifier</dt><dd><code>{inspected.id}</code></dd></dl>
-          {renderRowAction(inspected)}
-          {inspectedScenario && <><h3>Scenario scripts</h3><ul>{inspectedScenario.scripts.map(script => <li key={script.script_id}><button className="btn btn-sm btn-secondary" type="button" disabled={!onOpenScript} onClick={() => onOpenScript?.(script.script_id, inspected.projectId)}>{script.script_name || script.script_id}</button></li>)}</ul></>}
-          {inspected.kind === 'script' && <><h3>Used by scenarios</h3>{relatedScenarios.length ? <ul>{relatedScenarios.map(scenario => <li key={scenario.id}><button className="btn btn-sm btn-secondary" type="button" onClick={() => { setFilters(DEFAULT_FILTERS); setActiveTab('scenario'); setInspectedKey(`scenario:${scenario.id}`) }}>{scenario.name}</button></li>)}</ul> : <p>No scenarios in the loaded catalog reference this script.</p>}</>}
-          {(inspected.kind === 'scenario' || inspected.kind === 'script') && <><h3>Run history</h3>{relatedRuns.length ? <ul>{relatedRuns.map(test => <li key={test.id}><button className="btn btn-sm btn-secondary" type="button" disabled={!onOpenTest} onClick={() => onOpenTest?.(test.id, inspected.projectId)}>{test.name} · {test.ref_key || test.id} · {formatCatalogStatus(testOutcomeStatus(test.status, Boolean(test.stopped_by_subject)))}</button></li>)}</ul> : <p>No runs in the loaded catalog reference this asset.</p>}</>}
-        </section>}
-        {activeTab !== 'structure' && (
-          <nav className="repository-pagination" aria-label="Repository pages">
-            <span role="status">Showing {pageRows.length ? pageStart + 1 : 0}–{pageStart + pageRows.length} of {visibleRows.length} matching items</span>
-            <label>Rows <select aria-label="Repository rows per page" value={pageSize} onChange={event => { setPageSize(event.target.value === 'all' ? 'all' : Number(event.target.value) as 10 | 25); setPage(0) }}>
-              <option value="10">10</option><option value="25">25</option><option value="all">All</option>
-            </select></label>
-            <button type="button" className="btn btn-secondary btn-sm" disabled={currentPage === 0 || bulkBusy} onClick={() => setPage(currentPage - 1)}>Previous page</button>
-            <button type="button" className="btn btn-secondary btn-sm" disabled={currentPage + 1 >= pageCount || bulkBusy} onClick={() => setPage(currentPage + 1)}>Next page</button>
-          </nav>
-        )}
-        {activeTab !== 'structure' && selectedVisibleRows.length > 0 && (
-          <div className="repository-bulk-bar" role="region" aria-label="Bulk repository actions">
-            <div className="repository-bulk-summary">
-              <strong>{plural(selectedVisibleRows.length, 'item')} selected ({selectedPageRows.length} on this page)</strong>
-              <span>{archiveableSelectedRows.length > 0 ? plural(archiveableSelectedRows.length, 'archiveable item') : 'No archiveable items'}</span>
+      <div className={`workspace-companion-layout${repositoryRailState.collapsed ? ' right-rail-collapsed' : ''}`}>
+        <div className="workspace-companion-main" ref={repositoryHelpCallbackRef}>
+          <section className="repository-catalog-shell">
+            <div className="settings-inline-actions" aria-label="Repository scope">
+              <div className="repository-scope-toggle" role="group" aria-label="Catalog scope" data-help-topic="repo-scope">
+                <button type="button" className="btn btn-secondary" disabled={!activeProject} aria-pressed={!!activeProject && filters.projectId === activeProject.id} onClick={() => setFilters(prev => ({ ...prev, projectId: activeProject?.id || 'all', releaseId: 'all' }))}>Current workspace</button>
+                <button type="button" className="btn btn-secondary" aria-pressed={filters.projectId === 'all'} onClick={() => setFilters(prev => ({ ...prev, projectId: 'all', releaseId: 'all' }))}>All accessible projects</button>
+              </div>
+              <span>Catalog: {activeDomain?.name || 'Selected domain'} · {filters.projectId === 'all' ? 'All accessible projects' : scopedProjects.find(project => project.id === filters.projectId)?.name || filters.projectId} · {activeApplication ? `Application ${activeApplication.name} for releases, scripts, scenarios and runs; projects, data pools and unassigned scripts and scenarios are project-wide.` : 'All applications'}</span>
             </div>
-            <div className="repository-bulk-actions">
-              {selectedVisibleRows.length < selectableVisibleRows.length && <button type="button" className="btn btn-sm btn-secondary" disabled={bulkBusy} onClick={() => setSelectedRowKeys(new Set(selectableVisibleRows.map(repositoryRowKey)))}>Select all {selectableVisibleRows.length} matching items</button>}
+            <LibraryToolbar filtersActive={Boolean(filterActive)} label="Repository controls" search={<label className="library-search repository-search" data-help-topic="repo-search">
+                <span>Search repository</span>
+                <input
+                  value={filters.query}
+                  onChange={event => setFilters(prev => ({ ...prev, query: event.target.value }))}
+                  placeholder="Find by name, ID, project, release, protocol, status…"
+                />
+              </label>} actions={<button className="btn btn-secondary" type="button" onClick={refreshCatalogAssets} disabled={catalogLoading}>Refresh</button>} filters={<><div className="repository-filter-row" aria-label="Repository filters">
+              <label data-help-topic="repo-project">
+                <span>Project</span>
+                <select value={filters.projectId} onChange={event => setFilters(prev => ({ ...prev, projectId: event.target.value, releaseId: 'all' }))}>
+                  <option value="all">All projects</option>
+                  {scopedProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+                </select>
+              </label>
+              <label data-help-topic="repo-release">
+                <span>Release</span>
+                <select value={filters.releaseId} onChange={event => setFilters(prev => ({ ...prev, releaseId: event.target.value }))}>
+                  <option value="all">All releases</option>
+                  {releaseOptions.map(option => (
+                    <option key={option.id} value={option.id}>
+                      {option.name}{filters.projectId === 'all' && option.projectName ? ` · ${option.projectName}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label data-help-topic="repo-status">
+                <span>Status</span>
+                <select value={filters.status} onChange={event => setFilters(prev => ({ ...prev, status: event.target.value }))}>
+                  <option value="all">All statuses</option>
+                  {statusOptions.map(option => <option key={option} value={option}>{formatCatalogStatus(option)}</option>)}
+                </select>
+              </label>
+              <label data-help-topic="repo-protocol">
+                <span>Protocol</span>
+                <select value={filters.protocol} onChange={event => setFilters(prev => ({ ...prev, protocol: event.target.value }))}>
+                  <option value="all">All protocols</option>
+                  {protocolOptions.map(option => <option key={option} value={option}>{option}</option>)}
+                </select>
+              </label>
+              <label data-help-topic="repo-activity">
+                <span>Activity</span>
+                <select
+                  value={filters.timeframe}
+                  onChange={event => setFilters(prev => ({
+                    ...prev,
+                    timeframe: event.target.value,
+                    customStartDate: event.target.value === 'custom' ? prev.customStartDate : '',
+                    customEndDate: event.target.value === 'custom' ? prev.customEndDate : '',
+                  }))}
+                >
+                  {TIMEFRAME_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+              </label>
               <button
                 type="button"
-                className="btn btn-sm btn-secondary"
-                onClick={handleBulkArchive}
-                disabled={bulkBusy || archiveableSelectedRows.length === 0}
+                className="repository-reset-filter"
+                onClick={() => setFilters(DEFAULT_FILTERS)}
+                disabled={!filterActive}
               >
-                Archive selected ({archiveableSelectedRows.length})
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger-outline"
-                onClick={handleBulkDelete}
-                disabled={bulkBusy || deletableSelectedRows.length === 0}
-              >
-                Delete selected ({deletableSelectedRows.length})
-              </button>
-              <button type="button" className="btn btn-sm btn-secondary" onClick={clearSelectedRows} disabled={bulkBusy}>
-                Clear
+                Reset filters
               </button>
             </div>
-          </div>
-        )}
-
-        {activeTab === 'structure' ? (
-          <div className="repository-structure-panel"><p className="setting-desc">Full domain structure · All projects and applications. Catalog filters do not apply here.</p>
-            {canManageRepository && activeDomain && (
-              <form className="repository-inline-form" onSubmit={submitCategory}>
-                <label>
-                  <span>New Category</span>
+            {filters.timeframe === 'custom' && (
+              <div className="repository-custom-time-row" role="group" aria-label="Custom activity range">
+                <label data-help-topic="repo-activity">
+                  <span>Activity from</span>
                   <input
-                    value={categoryCreationDraft?.domainId === activeDomain.id ? categoryCreationDraft.name : ''}
-                    onChange={event => {
-                      const name = event.target.value
-                      const draft = name
-                        ? { domainId: activeDomain.id, name, sortOrder: categories.length + 1 }
-                        : null
-                      categoryCreationDraftRef.current = draft
-                      setCategoryCreationDraft(draft)
-                    }}
-                    placeholder="Payments, Claims, Search"
+                    type="date"
+                    value={filters.customStartDate}
+                    max={filters.customEndDate || undefined}
+                    aria-invalid={customRangeError || undefined}
+                    aria-describedby={customRangeError ? customRangeErrorId : undefined}
+                    onChange={event => setFilters(prev => ({ ...prev, customStartDate: event.target.value }))}
                   />
                 </label>
-                <button type="submit" disabled={!categoryCreationDraft?.name.trim()}>Add Category</button>
-              </form>
+                <label data-help-topic="repo-activity">
+                  <span>Activity to</span>
+                  <input
+                    type="date"
+                    value={filters.customEndDate}
+                    min={filters.customStartDate || undefined}
+                    aria-invalid={customRangeError || undefined}
+                    aria-describedby={customRangeError ? customRangeErrorId : undefined}
+                    onChange={event => setFilters(prev => ({ ...prev, customEndDate: event.target.value }))}
+                  />
+                </label>
+                {customRangeError && <p id={customRangeErrorId} className="settings-error-inline" role="alert">Activity from must be on or before Activity to. The date range is not applied until it is corrected.</p>}
+              </div>
             )}
 
-            <div className="repository-category-grid">
-              {structureSections.map(section => {
-                const projectDraftKey = `${activeDomain?.id || ''}:${section.id}`
-                const projectDraft = projectCreationDrafts[projectDraftKey]
+            </>} />
+            <p className="setting-desc" role="status">{catalogLoading ? 'Loading assets…' : catalogLoadedAt ? `Updated ${formatDate(catalogLoadedAt)}` : 'Not loaded yet'}</p>
+            <TabList className="repository-tab-row" role="tablist" aria-label="Repository asset types" data-help-topic="repo-tabs" onKeyDown={handleTabKey}>
+              {CATALOG_TABS.map(tab => {
+                const count = tab.id === 'all'
+                  ? catalogRows.length
+                  : tab.id === 'structure'
+                    ? categories.length + scopedProjects.length
+                    : summary[tab.kind || 'project']
                 return (
-                  <section key={section.id} className="repository-category">
-                  <div className="repository-category-header">
-                    <div>
-                      <h2>{section.name}</h2>
-                      {section.description && <p>{section.description}</p>}
-                    </div>
-                    <span>{projectsByCategory[section.id]?.length || 0} projects</span>
-                  </div>
+                  <button
+                    key={tab.id}
+                    id={`repository-tab-${tab.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab.id}
+                    aria-controls={`repository-panel-${tab.id}`}
+                    className={`repository-tab ${activeTab === tab.id ? 'active' : ''}`}
+                    onClick={() => setActiveTab(tab.id)} tabIndex={(activeTab === tab.id) ? 0 : -1}
+                  >
+                    <span>{tab.label}</span>
+                    <strong>{tab.id === 'structure' || !filterActive ? count : `${filterRepositoryRows(catalogRows, tab.id, filters).length} / ${count}`}</strong>
+                  </button>
+                )
+              })}
+            </TabList>
 
-                  {canManageProjects && (
-                    <form className="repository-compact-form" onSubmit={event => submitProject(event, section)}>
-                      <input
-                        value={projectDraft?.name || ''}
-                        onChange={event => {
-                          if (!activeDomain) return
-                          const name = event.target.value
-                          const next = { ...projectCreationDraftsRef.current }
-                          if (name) {
-                            next[projectDraftKey] = {
-                              domainId: activeDomain.id,
-                              categoryId: section.category?.id,
-                              name,
-                            }
-                          } else {
-                            delete next[projectDraftKey]
-                          }
-                          projectCreationDraftsRef.current = next
-                          setProjectCreationDrafts(next)
-                        }}
-                        placeholder="New project name"
-                      />
-                      <button type="submit" disabled={!projectDraft?.name.trim()}>Create Project</button>
+            {Object.values(catalogWarnings).length > 0 && (
+              <div className="repository-warning-list" role="status">
+                {Object.entries(catalogWarnings).map(([key, message]) => <span key={key}>{message}</span>)}
+              </div>
+            )}
+
+            <div
+              role="tabpanel"
+              id={`repository-panel-${activeTab}`}
+              aria-labelledby={`repository-tab-${activeTab}`}
+            >
+              {activeTab !== 'structure' && selectedVisibleRows.length > 0 && (
+                <div className="repository-bulk-bar" role="region" aria-label="Bulk repository actions">
+                  <div className="repository-bulk-summary">
+                    <strong>{plural(selectedVisibleRows.length, 'item')} selected</strong>
+                    <span>{archiveableSelectedRows.length > 0 ? plural(archiveableSelectedRows.length, 'archiveable item') : 'No archiveable items'}</span>
+                  </div>
+                  <div className="repository-bulk-actions">
+                    {selectedVisibleRows.length < selectableVisibleRows.length && <button type="button" className="btn btn-sm btn-secondary" disabled={bulkBusy} onClick={() => setSelectedRowKeys(new Set(selectableVisibleRows.map(repositoryRowKey)))}>Select all {selectableVisibleRows.length} matching items</button>}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      onClick={handleBulkArchive}
+                      disabled={bulkBusy || archiveableSelectedRows.length === 0}
+                    >
+                      Archive selected ({archiveableSelectedRows.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-outline"
+                      onClick={handleBulkDelete}
+                      disabled={bulkBusy || deletableSelectedRows.length === 0}
+                    >
+                      Delete selected ({deletableSelectedRows.length})
+                    </button>
+                    <button type="button" className="btn btn-sm btn-secondary" onClick={clearSelectedRows} disabled={bulkBusy}>
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'structure' ? (
+                <div className="repository-structure-panel" data-help-topic="structure-categories">
+                  <p className="setting-desc">Full domain structure · All projects and applications. Catalog filters do not apply here.</p>
+                  {canManageRepository && activeDomain && (
+                    <form className="repository-inline-form" onSubmit={submitCategory}>
+                      <label>
+                        <span>New Category</span>
+                        <input
+                          value={categoryCreationDraft?.domainId === activeDomain.id ? categoryCreationDraft.name : ''}
+                          onChange={event => {
+                            const name = event.target.value
+                            const draft = name
+                              ? { domainId: activeDomain.id, name, sortOrder: categories.length + 1 }
+                              : null
+                            categoryCreationDraftRef.current = draft
+                            setCategoryCreationDraft(draft)
+                          }}
+                          placeholder="Payments, Claims, Search"
+                        />
+                      </label>
+                      <button type="submit" disabled={!categoryCreationDraft?.name.trim()}>Add Category</button>
                     </form>
                   )}
 
-                  <div className="repository-project-list">
-                    {(projectsByCategory[section.id] || []).map(project => (
-                      <article id={`repository-project-${project.id}`} tabIndex={-1} key={project.id} className="repository-project">
-                        <div className="repository-project-title">
+                  <div className="repository-category-grid">
+                    {structureSections.map(section => {
+                      const projectDraftKey = `${activeDomain?.id || ''}:${section.id}`
+                      const projectDraft = projectCreationDrafts[projectDraftKey]
+                      return (
+                        <section key={section.id} className="repository-category">
+                        <div className="repository-category-header">
                           <div>
-                            <h3>{project.name}</h3>
-                            <p>{project.id}</p>
+                            <h2>
+                              <button
+                                type="button"
+                                className="workspace-row-primary repository-structure-heading-btn"
+                                aria-label={section.name}
+                                aria-pressed={inspectedStructure?.kind === 'category' && inspectedStructure.id === section.id}
+                                onClick={() => inspectStructureCategory(section)}
+                              >
+                                <span className="workspace-cell-truncate">{section.name}</span>
+                              </button>
+                            </h2>
+                            {section.description && <p>{section.description}</p>}
                           </div>
-                          <div className="repository-project-actions">
-                            <span>{(releasesByProject[project.id] || []).length} releases</span>
-                            {onProjectSelect && (
-                              activeProject?.id === project.id ? (
-                                <span className="repository-project-active">Active project</span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() => onProjectSelect(project)}
-                                >
-                                  Set as active
-                                </button>
-                              )
-                            )}
-                          </div>
+                          <span>{projectsByCategory[section.id]?.length || 0} projects</span>
                         </div>
-                        {canManageReleases && (
-                          <form className="repository-compact-form" onSubmit={event => submitRelease(event, project)}>
+
+                        {canManageProjects && (
+                          <form className="repository-compact-form" onSubmit={event => submitProject(event, section)}>
                             <input
-                              value={releaseCreationDrafts[project.id]?.name || ''}
+                              value={projectDraft?.name || ''}
                               onChange={event => {
+                                if (!activeDomain) return
                                 const name = event.target.value
-                                const next = { ...releaseCreationDraftsRef.current }
+                                const next = { ...projectCreationDraftsRef.current }
                                 if (name) {
-                                  next[project.id] = {
-                                    projectId: project.id,
-                                    applicationId: activeApplication?.project_id === project.id ? activeApplication.id : undefined,
+                                  next[projectDraftKey] = {
+                                    domainId: activeDomain.id,
+                                    categoryId: section.category?.id,
                                     name,
                                   }
                                 } else {
-                                  delete next[project.id]
+                                  delete next[projectDraftKey]
                                 }
-                                releaseCreationDraftsRef.current = next
-                                setReleaseCreationDrafts(next)
+                                projectCreationDraftsRef.current = next
+                                setProjectCreationDrafts(next)
                               }}
-                              placeholder="New release name"
+                              placeholder="New project name"
                             />
-                            <button type="submit" disabled={!releaseCreationDrafts[project.id]?.name.trim()}>Add Release</button>
+                            <button type="submit" disabled={!projectDraft?.name.trim()}>Create Project</button>
                           </form>
                         )}
-                        <div className="repository-release-list">
-                          {(releasesByProject[project.id] || []).map(release => (
-                            <span key={release.id}>{release.name}{release.archived_at ? ' · archived' : ''}</span>
+
+                        <div className="repository-project-list">
+                          {(projectsByCategory[section.id] || []).map(project => (
+                            <article id={`repository-project-${project.id}`} tabIndex={-1} key={project.id} className="repository-project">
+                              <div className="repository-project-title">
+                                <div>
+                                  <h3>
+                                    <button
+                                      type="button"
+                                      className="workspace-row-primary repository-structure-heading-btn"
+                                      aria-label={project.name}
+                                      aria-pressed={inspectedStructure?.kind === 'project' && inspectedStructure.id === project.id}
+                                      onClick={() => inspectStructureProject(project)}
+                                    >
+                                      <span className="workspace-cell-truncate">{project.name}</span>
+                                    </button>
+                                  </h3>
+                                </div>
+                                <div className="repository-project-actions">
+                                  <span>{(releasesByProject[project.id] || []).length} releases</span>
+                                  {onProjectSelect && (
+                                    activeProject?.id === project.id ? (
+                                      <span className="repository-project-active">Active project</span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => onProjectSelect(project)}
+                                      >
+                                        Set as active
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+                              </div>
+                              {canManageReleases && (
+                                <form className="repository-compact-form" onSubmit={event => submitRelease(event, project)}>
+                                  <input
+                                    value={releaseCreationDrafts[project.id]?.name || ''}
+                                    onChange={event => {
+                                      const name = event.target.value
+                                      const next = { ...releaseCreationDraftsRef.current }
+                                      if (name) {
+                                        next[project.id] = {
+                                          projectId: project.id,
+                                          applicationId: activeApplication?.project_id === project.id ? activeApplication.id : undefined,
+                                          name,
+                                        }
+                                      } else {
+                                        delete next[project.id]
+                                      }
+                                      releaseCreationDraftsRef.current = next
+                                      setReleaseCreationDrafts(next)
+                                    }}
+                                    placeholder="New release name"
+                                  />
+                                  <button type="submit" disabled={!releaseCreationDrafts[project.id]?.name.trim()}>Add Release</button>
+                                </form>
+                              )}
+                              <div className="repository-release-list">
+                                {(releasesByProject[project.id] || []).map(release => (
+                                  <span key={release.id}>{release.name}{release.archived_at ? ' · archived' : ''}</span>
+                                ))}
+                                {(releasesByProject[project.id] || []).length === 0 && <em>No releases yet</em>}
+                              </div>
+                            </article>
                           ))}
-                          {(releasesByProject[project.id] || []).length === 0 && <em>No releases yet</em>}
+                          {(projectsByCategory[section.id] || []).length === 0 && (
+                            <div className="repository-empty">No projects in this category.</div>
+                          )}
                         </div>
-                      </article>
-                    ))}
-                    {(projectsByCategory[section.id] || []).length === 0 && (
-                      <div className="repository-empty">No projects in this category.</div>
+                        </section>
+                      )
+                    })}
+                    {structureSections.length === 0 && (
+                      <div className="repository-empty wide">No repository structure exists for this domain yet.</div>
                     )}
                   </div>
-                  </section>
-                )
-              })}
-              {structureSections.length === 0 && (
-                <div className="repository-empty wide">No repository structure exists for this domain yet.</div>
+                </div>
+              ) : (
+                <div
+                  ref={attachCatalogTableRef}
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Repository catalog table"
+                  className={`workspace-table-wrap repository-asset-table${virtualizeCatalogRows ? ' repository-asset-table-virtualized' : ''}`}
+                  data-table-pagination="off"
+                >
+                  <table data-table-pagination="off" className="workspace-data-table">
+                    <thead>
+                      <tr>
+                        {showSelectionColumn && (
+                          <th className="workspace-col-select repository-select-cell">
+                            <input
+                              type="checkbox"
+                              className="repository-select-checkbox"
+                              aria-label="Select all matching repository items"
+                              title="Select all matching repository items"
+                              aria-checked={allVisibleRowsSelected ? 'true' : hasPartialVisibleSelection ? 'mixed' : 'false'}
+                              checked={allVisibleRowsSelected}
+                              disabled={selectableVisibleRows.length === 0 || bulkBusy}
+                              onChange={toggleVisibleRowsSelection}
+                            />
+                          </th>
+                        )}
+                        <SortHeader label="Asset" field="name" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-name" />
+                        {showTypeColumn && <SortHeader label="Type" field="kind" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-kind" />}
+                        <SortHeader label="Project" field="project" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-project" />
+                        {showReleaseColumn && <SortHeader label="Release" field="release" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-release" />}
+                        <SortHeader label="Status" field="status" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-status" />
+                        {showProtocolColumn && <SortHeader label="Protocol" field="protocol" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-protocol" />}
+                        <SortHeader label="Activity" field="last_activity" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-activity" />
+                        <th className="workspace-col-actions">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {virtualizeCatalogRows && catalogPaddingTop > 0 && (
+                        <tr aria-hidden="true" className="workspace-virtual-spacer">
+                          <td aria-hidden="true" colSpan={catalogColumnCount} style={{ height: catalogPaddingTop, padding: 0, border: 0 }} />
+                        </tr>
+                      )}
+                      {renderedCatalogRows.map(({ row, virtualIndex }) => {
+                        const rowKey = repositoryRowKey(row)
+                        const isInspected = inspectedKey === rowKey
+                        const rowSelectable = canDeleteRow(row) || canArchiveRow(row)
+                        const releaseItems = row.releaseNames.length > 0 ? row.releaseNames : (row.releaseName ? [row.releaseName] : [])
+                        const primaryRelease = releaseItems[0]
+                        const extraReleaseCount = Math.max(0, releaseItems.length - 1)
+                        const protocols = splitProtocols(row.protocol)
+                        return (
+                          <tr
+                            key={`${row.kind}:${row.projectId}:${row.id}`}
+                            data-index={virtualIndex ?? undefined}
+                            ref={node => {
+                              if (node && virtualIndex !== null) catalogRowVirtualizer.measureElement(node)
+                            }}
+                            className={`clickable-row${isInspected ? ' is-inspected' : ''}${selectedRowKeys.has(rowKey) ? ' selected' : ''}`}
+                            onClick={event => {
+                              if ((event.target as HTMLElement | null)?.closest('.library-selection-target, button, a, input, select, summary, [role="dialog"], .ux-row-actions')) return
+                              inspectCatalogRow(row)
+                            }}
+                            onDoubleClick={event => {
+                              if ((event.target as HTMLElement | null)?.closest('.library-selection-target, button, a, input, select, summary, [role="dialog"], .ux-row-actions')) return
+                              openRowPrimary(row)
+                            }}
+                          >
+                            {showSelectionColumn && (
+                              <td className="workspace-col-select repository-select-cell">
+                                {rowSelectable ? (
+                                  <label className="library-selection-target">
+                                    <input
+                                      type="checkbox"
+                                      className="repository-select-checkbox"
+                                      aria-label={`Select ${row.name}`}
+                                      checked={selectedRowKeys.has(rowKey)}
+                                      onChange={() => toggleRowSelection(row)}
+                                    />
+                                  </label>
+                                ) : (
+                                  <span className="cell-muted">—</span>
+                                )}
+                              </td>
+                            )}
+                            <td aria-label="Repository asset" className="cell-name">
+                              <div className="workspace-row-primary-wrap">
+                                <button
+                                  type="button"
+                                  className="workspace-row-primary"
+                                  aria-label={row.name}
+                                  aria-pressed={isInspected}
+                                  title={row.summary ? `${row.name} · ${row.summary}` : row.name}
+                                  onClick={() => inspectCatalogRow(row)}
+                                >
+                                  <span className="workspace-cell-truncate">{row.name}</span>
+                                </button>
+                                {row.archived && <span className="script-health-token">Archived</span>}
+                              </div>
+                            </td>
+                            {showTypeColumn && (
+                              <td><span className="repository-kind-pill">{repositoryKindLabel(row.kind)}</span></td>
+                            )}
+                            <td aria-label="Repository project">
+                              <span className="workspace-cell-truncate" title={`${row.projectName || 'None'} · ${row.categoryName || 'Uncategorized'}`}>
+                                {row.projectName || 'None'}
+                              </span>
+                            </td>
+                            {showReleaseColumn && (
+                              <td>
+                                {primaryRelease ? (
+                                  <div className="workspace-row-primary-wrap" title={releaseItems.join(', ')}>
+                                    <span className="workspace-cell-truncate">{primaryRelease}</span>
+                                    {extraReleaseCount > 0 && <span className="script-health-token">+{extraReleaseCount}</span>}
+                                  </div>
+                                ) : (
+                                  <span className="cell-muted">None</span>
+                                )}
+                              </td>
+                            )}
+                            <td>{renderStatus(row)}</td>
+                            {showProtocolColumn && (
+                              <td>
+                                {protocols.length > 0 ? (
+                                  <div className="workspace-row-primary-wrap" title={protocols.join(', ')}>
+                                    <span className="protocol-badge">{protocols[0]}</span>
+                                    {protocols.length > 1 && <span className="script-health-token">+{protocols.length - 1}</span>}
+                                  </div>
+                                ) : (
+                                  <span className="cell-muted">N/A</span>
+                                )}
+                              </td>
+                            )}
+                            <td className="cell-muted">
+                              <span className="workspace-cell-truncate">
+                                {formatCompactDate(row.lastActivityAt || row.updatedAt || row.createdAt)}
+                              </span>
+                            </td>
+                            <td className="workspace-col-actions">{renderRowAction(row)}</td>
+                          </tr>
+                        )
+                      })}
+                      {virtualizeCatalogRows && catalogPaddingBottom > 0 && (
+                        <tr aria-hidden="true" className="workspace-virtual-spacer">
+                          <td aria-hidden="true" colSpan={catalogColumnCount} style={{ height: catalogPaddingBottom, padding: 0, border: 0 }} />
+                        </tr>
+                      )}
+                      {visibleRows.length === 0 && (
+                        <tr className="no-hover">
+                          <td colSpan={catalogColumnCount}>
+                            <div className="repository-empty table-empty">
+                              {catalogLoading ? 'Loading repository assets…' : filterActive ? 'No assets match the current filters.' : emptyCatalogMessage}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
-          </div>
-        ) : (
-          <div
-            ref={catalogTableScrollRef}
-            className={`data-table repository-asset-table${virtualizeCatalogRows ? ' repository-asset-table-virtualized' : ''}`}
-            data-table-pagination="off"
-          >
-            <table>
-              <thead>
-                <tr>
-                  <th className="repository-select-cell">
-                    <input
-                      type="checkbox"
-                      className="repository-select-checkbox"
-                      aria-label="Select all items on this page" title="Select all items on this page"
-                      aria-checked={allVisibleRowsSelected ? 'true' : hasPartialVisibleSelection ? 'mixed' : 'false'}
-                      checked={allVisibleRowsSelected}
-                      disabled={pageRows.length === 0 || bulkBusy}
-                      onChange={toggleVisibleRowsSelection}
-                    />
-                  </th>
-                  <SortHeader label="Asset" field="name" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} />
-                  <SortHeader label="Type" field="kind" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} />
-                  <SortHeader label="Project" field="project" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} />
-                  <SortHeader label="Release" field="release" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} />
-                  <SortHeader label="Status" field="status" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} />
-                  <SortHeader label="Protocol" field="protocol" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} />
-                  <SortHeader label="Activity" field="last_activity" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} />
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {virtualizeCatalogRows && catalogPaddingTop > 0 && (
-                  <tr aria-hidden="true">
-					<td aria-hidden="true" colSpan={9} style={{ height: catalogPaddingTop, padding: 0, border: 0 }} />
-                  </tr>
-                )}
-                {renderedCatalogRows.map(({ row, virtualIndex }) => (
-                  <tr
-                    key={repositoryRowKey(row)}
-                    data-index={virtualIndex ?? undefined}
-                    ref={node => {
-                      if (node && virtualIndex !== null) catalogRowVirtualizer.measureElement(node)
-                    }}
-                  >
-                    <td className="repository-select-cell">
-                      <input
-                        type="checkbox"
-                        className="repository-select-checkbox"
-                        aria-label={`Select ${row.name}`}
-                        checked={selectedRowKeys.has(repositoryRowKey(row))}
-                        onChange={() => toggleRowSelection(row)}
-                      />
-                    </td>
-                        <td aria-label="Repository asset">
-                      <div className="repository-asset-name">
-                        <div className="repository-asset-title">
-                          <button type="button" className="btn btn-sm btn-secondary" onClick={() => setInspectedKey(repositoryRowKey(row))}>{row.name}</button>
-                          <RepositoryRowInfo row={row} />
-                        </div>
-                        <span>{row.summary}</span>
-                      </div>
-                    </td>
-                    <td><span className="repository-kind-pill">{repositoryKindLabel(row.kind)}</span></td>
-                        <td aria-label="Repository project and category">
-                      <div className="repository-table-stack">
-                        <strong>{row.projectName || 'None'}</strong>
-                        <span>{row.categoryName || 'Uncategorized'}</span>
-                      </div>
-                    </td>
-                    <td>
-                      {row.releaseName || row.releaseNames.length ? (
-                        <div className="repository-table-stack">
-                          <strong>{row.releaseName || row.releaseNames.join(', ')}</strong>
-                        </div>
-                      ) : (
-                        <span className="cell-muted">None</span>
-                      )}
-                    </td>
-                    <td>{renderStatus(row)}</td>
-                    <td>
-                      {row.protocol ? (
-                        <div className="repository-protocol-list">
-                          {splitProtocols(row.protocol).map(protocol => <span key={protocol} className="protocol-badge">{protocol}</span>)}
-                        </div>
-                      ) : (
-                        <span className="cell-muted">N/A</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="repository-table-stack">
-                        <strong>{formatCompactDate(row.lastActivityAt || row.updatedAt || row.createdAt)}</strong>
-                        {row.detail && !row.facts && <span>{row.detail}</span>}
-                      </div>
-                    </td>
-                    <td><div className="repository-row-actions"><button type="button" className="btn btn-sm btn-secondary" aria-label={`Inspect ${row.name}`} onClick={() => setInspectedKey(repositoryRowKey(row))}>Inspect</button>{renderRowAction(row)}</div></td>
-                  </tr>
-                ))}
-                {virtualizeCatalogRows && catalogPaddingBottom > 0 && (
-                  <tr aria-hidden="true">
-					<td aria-hidden="true" colSpan={9} style={{ height: catalogPaddingBottom, padding: 0, border: 0 }} />
-                  </tr>
-                )}
-                {visibleRows.length === 0 && (
-                  <tr className="no-hover">
-                    <td colSpan={9}>
-                      <div className="repository-empty table-empty">
-                        {catalogLoading ? 'Loading repository assets…' : filterActive ? 'No assets match the current filters.' : emptyCatalogMessage}
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+          </section>
+        </div>
+
+        <WorkspaceCompanionRail
+          storagePrefix="apexload.repository"
+          ariaLabel="Repository inspector and contextual help"
+          testId="repository-right-rail"
+          panelName="asset details & contextual help panel"
+          collapsedLabel="Details & help"
+          collapsed={repositoryRailState.collapsed}
+          onToggleCollapsed={repositoryRailState.toggleCollapsed}
+          detailsFocusTrigger={repositoryRailState.detailsFocusTrigger}
+          helpFocusTrigger={repositoryRailState.helpFocusTrigger}
+          defaultHelpTopic={getRepositoryHelpTopic(null, activeTab === 'structure')}
+          activeHelpTopic={getRepositoryHelpTopic(selectedHelpTarget?.key, activeTab === 'structure')}
+          onClearHelpTopic={() => setSelectedHelpTarget(null)}
+          currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
+          detailsEmptyTitle={activeTab === 'structure' ? 'Select a category or project' : 'Select an asset to inspect'}
+          detailsEmptyHint={activeTab === 'structure'
+            ? 'Click any category or project heading to inspect its limits, releases, and catalog summary.'
+            : 'Click any row to inspect its identifier, releases, scripts, runs, and actions.'}
+          detailsSlot={(inspected || inspectedStructureSelection) ? (
+            <RepositoryDetailsPanel
+              row={inspected}
+              structureSelection={inspectedStructureSelection}
+              domainName={activeDomain?.name}
+              activeProjectId={activeProject?.id}
+              repositoryOrigin={repositoryOrigin}
+              statusBadge={inspected ? renderStatus(inspected) : undefined}
+              inspectedScenario={inspectedScenario}
+              relatedScenarios={relatedScenarios}
+              relatedRuns={relatedRuns}
+              canArchive={inspected ? canArchiveRow(inspected) : false}
+              canDelete={inspected ? canDeleteRow(inspected) : false}
+              canOpenSettings={Boolean(canOpenAdminSettingsPage || canManageProjects)}
+              busy={bulkBusy}
+              onOpenScript={onOpenScript}
+              onOpenTest={onOpenTest}
+              onOpenCommandCenter={onOpenCommandCenter}
+              onCreateTestFromScenario={onCreateTestFromScenario}
+              onOpenStructure={projectId => { setStructureFocus(projectId); setActiveTab('structure') }}
+              onJumpToScenario={scenario => {
+                setFilters(DEFAULT_FILTERS)
+                setActiveTab('scenario')
+                setInspectedStructure(null)
+                setInspectedKey(`scenario:${scenario.id}`)
+              }}
+              onSelectProjectStructure={project => inspectStructureProject(project)}
+              onSetActiveProject={onProjectSelect}
+              onFilterToProject={projectId => {
+                setFilters(prev => ({ ...prev, projectId, releaseId: 'all' }))
+                setActiveTab('all')
+              }}
+              onArchiveRow={row => { void handleArchiveSingleRow(row) }}
+              onDeleteRow={row => { void handleDeleteSingleRow(row) }}
+            />
+          ) : null}
+        />
+      </div>
     </div>
   )
 }
