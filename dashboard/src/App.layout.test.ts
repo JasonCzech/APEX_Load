@@ -87,6 +87,7 @@ describe('workspace companion rail and data table layout', () => {
 
     expect(read('src/components/ResultsPage.tsx')).toContain("import './ux/WorkspaceDataTable.css'")
     expect(read('src/components/ApplicationRepositoryPage.tsx')).toContain("import './ux/WorkspaceDataTable.css'")
+    expect(read('src/components/ActivityPage.tsx')).toContain("import './ux/WorkspaceDataTable.css'")
     expect(read('src/components/ResultHeadline.css')).not.toContain('tbody tr.is-inspected td:last-child')
 
     const uxCss = read('src/components/ux/ux.css')

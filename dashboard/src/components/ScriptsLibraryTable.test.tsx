@@ -558,4 +558,41 @@ describe('ScriptsLibraryTable federation', () => {
     const checkbox = container.querySelector<HTMLInputElement>('td.library-selection-column > label.library-selection-target > input[type="checkbox"][aria-label="Select Local Checkout"]')
     expect(checkbox).not.toBeNull()
   })
+
+  it('displays creator User ID in the Created by column with full-name tooltip and supports sorting by creator', async () => {
+    const onSort = vi.fn()
+    const attributedScript: StoredScript = {
+      ...script,
+      activity: {
+        creator: {
+          id: 'act-1',
+          project_id: 'project-1',
+          resource_type: 'script',
+          resource_id: script.id,
+          resource_name: script.name,
+          action: 'create',
+          actor_type: 'user',
+          actor_subject: 'user:alice',
+          actor_display_name: 'Alice',
+          status: 'success',
+          created_at: '2026-05-01T00:00:00Z',
+        },
+      },
+    }
+    await act(async () => {
+      root.render(<ScriptsLibraryTable {...baseProps} scripts={[attributedScript]} onSort={onSort} />)
+    })
+
+    const createdHeader = Array.from(container.querySelectorAll<HTMLTableCellElement>('th'))
+      .find(header => header.textContent?.includes('Created by'))
+    expect(createdHeader).toBeDefined()
+    const createdCell = container.querySelector('tbody > tr > td[aria-label="Created by"]')
+    expect(createdCell?.textContent?.trim()).toBe('user:alice')
+    expect(createdCell?.querySelector('span')?.getAttribute('title')).toBe('Alice (user:alice)')
+
+    await act(async () => {
+      createdHeader?.querySelector('button')?.click()
+    })
+    expect(onSort).toHaveBeenCalledWith('created_by')
+  })
 })

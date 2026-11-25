@@ -13,3 +13,58 @@
 .object-history.compact { display: inline-block; margin: 0; vertical-align: middle; }
 .modal.object-history-dialog { width: min(960px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - 64px); overflow: auto; }
 .modal.object-history-dialog .object-history { margin: 0; }
+
+.object-activity-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.object-activity-intro p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.object-activity-sort-note {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.object-activity-form .ux-library-toolbar {
+  margin-block: 0;
+}
+
+.activity-events-table .activity-time-cell {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.activity-events-table .activity-actions-column {
+  width: 92px;
+  min-width: 84px;
+}
+
+.activity-changed-fields-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-changed-fields-list code {
+  display: inline-block;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.object-activity-page .object-activity-pager {
+  margin-top: 2px;
+}

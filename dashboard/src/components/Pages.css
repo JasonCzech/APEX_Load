@@ -2899,10 +2899,28 @@
   background: rgba(var(--danger-rgb), 0.12);
 }
 
-/* Single-line script library cells stay aligned with fixed 38px rows. */
-.scripts-library-table td.cell-name,
-.scenario-library-table td.cell-name {
+/* Single-line script and scenario library cells stay aligned with fixed 38px rows. */
+.scripts-library-table td.cell-name {
   min-width: 190px;
+}
+
+.scenario-library-table td.cell-name {
+  min-width: 140px;
+}
+
+.scenario-library-table .workspace-data-table th,
+.scenario-library-table .workspace-data-table td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.scenario-library-table .workspace-data-table th.sortable button {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.scenario-library-table .workspace-data-table .workspace-row-primary {
+  max-width: 180px;
 }
 
 .scripts-library-table td[aria-label="Authoring health"] {
@@ -6466,13 +6484,20 @@
 }
 
 .results-library-source-table {
-  min-width: 1120px;
+  min-width: 920px;
   table-layout: fixed;
 }
 
 .results-library-source-table th,
 .results-library-source-table td {
   vertical-align: middle;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.results-library-source-table th.sortable button {
+  padding-left: 6px;
+  padding-right: 6px;
 }
 
 .results-library-source-table th {
@@ -6480,39 +6505,43 @@
 }
 
 col.results-select-col {
-  width: 44px;
+  width: 36px;
 }
 
 col.results-source-col {
-  width: 92px;
+  width: 60px;
 }
 
 col.results-scenario-col {
-  width: 240px;
+  width: 138px;
 }
 
 col.results-status-col {
-  width: 156px;
+  width: 92px;
 }
 
 col.results-number-col {
-  width: 80px;
+  width: 58px;
+}
+
+col.results-actor-col {
+  width: 92px;
 }
 
 col.results-started-col {
-  width: 188px;
+  width: 144px;
 }
 
 col.results-duration-col {
-  width: 96px;
+  width: 70px;
 }
 
 col.results-archive-col {
-  width: 118px;
+  width: 78px;
 }
 
 col.results-actions-col {
-  width: 124px;
+  width: 104px;
 }
 
 .results-source-cell {
@@ -7511,6 +7540,17 @@ col.results-actions-col {
 
 .repository-asset-table table {
   min-width: 760px;
+}
+
+.repository-asset-table .workspace-data-table th,
+.repository-asset-table .workspace-data-table td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.repository-asset-table .workspace-data-table th.sortable button {
+  padding-left: 8px;
+  padding-right: 8px;
 }
 
 .repository-select-cell {

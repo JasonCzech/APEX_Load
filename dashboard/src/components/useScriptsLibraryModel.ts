@@ -5,13 +5,14 @@ import { StoredScript, TestSummary } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import { parseDurationToSeconds } from '../utils/timeUtils'
 import { assignmentSummary } from './libraryAssignmentModel'
+import { formatActorSortValue, resolveCreatorAttribution } from './objectAttribution'
 import { loadAllTestSummaries } from './testCatalogPagination'
 
 type SortValue = string | number
 
 export const SCRIPT_RUN_CATALOG_CACHE_TTL_MS = 30_000
 
-export type ScriptLibrarySortField = 'name' | 'protocol' | 'version' | 'folder' | 'authoring_health' | 'created_at' | 'scenario_count' | 'assignment' | 'associated_releases' | 'scenario_run_releases' | 'last_run_at'
+export type ScriptLibrarySortField = 'name' | 'protocol' | 'version' | 'folder' | 'authoring_health' | 'created_at' | 'created_by' | 'scenario_count' | 'assignment' | 'associated_releases' | 'scenario_run_releases' | 'last_run_at'
 export type ScriptRunSortField = 'name' | 'status' | 'scenario_id' | 'release_id' | 'start_time' | 'duration'
 
 interface UseScriptsLibraryModelOptions {
@@ -57,6 +58,9 @@ function getScriptSortValue(script: StoredScript, field: ScriptLibrarySortField,
   }
   if (field === 'assignment') {
     return assignmentSummary(script.library_assignment).toLowerCase()
+  }
+  if (field === 'created_by') {
+    return formatActorSortValue(resolveCreatorAttribution(script.activity))
   }
   if (field === 'folder') {
     return script.folder_id ? (folderNameById[script.folder_id] || script.folder_id).toLowerCase() : '\uffff'

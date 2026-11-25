@@ -3,6 +3,7 @@ import { baselineFromSavedScript, reapplyScriptDraft } from '../utils/scriptAuth
 import { brunoDestinationFolderOptions } from './brunoFolderOptions'
 import LibraryAssignmentFilters from './LibraryAssignmentFilters'
 import { assignmentSummary, matchesAssignmentFilter } from './libraryAssignmentModel'
+import { actorSearchTerms, resolveCreatorAttribution, resolveLastEditorAttribution } from './objectAttribution'
 import LibraryAssignmentDialog from './LibraryAssignmentDialog'
 import { useLibraryFilter } from './useLibraryFilter'
 import BulkActions from './ux/BulkActions'
@@ -225,6 +226,8 @@ function scriptSearchText(script: StoredScript, folderNameById: Record<string, s
     script.authoring_health?.status,
     ...(script.associated_releases || []).map(release => release.name),
     ...(script.scenario_run_releases || []).map(release => release.name),
+    ...actorSearchTerms(resolveCreatorAttribution(script.activity)),
+    ...actorSearchTerms(resolveLastEditorAttribution(script.activity)),
   ].filter(Boolean).join(' ').toLowerCase()
 }
 

@@ -12,6 +12,12 @@ import { handleTabKey } from './tabKeyboard'
 import ResultsDetailsPanel from './ResultsDetailsPanel'
 import { RESULTS_DEFAULT_HELP_TOPIC, getResultsHelpTopic } from './resultsHelpCatalog'
 import { formatBaselinePin, formatShortRunId, resultSourceStatusTone, type ResultSourceRow } from './resultsModels'
+import {
+  actorFromFields,
+  formatActorSortValue,
+  formatActorTooltip,
+  formatTableActorId,
+} from './objectAttribution'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -88,7 +94,7 @@ interface Props {
   canOpenAdminSettingsPage?: boolean
 }
 
-type SortField = 'source' | 'name' | 'status' | 'total_vusers' | 'groups' | 'started' | 'duration' | 'archive'
+type SortField = 'source' | 'name' | 'status' | 'total_vusers' | 'groups' | 'created_by' | 'started' | 'duration' | 'archive'
 type StatusFilter = 'all' | 'complete' | 'stopped' | 'failed' | 'aborted'
 type ArchiveFilter = 'all' | 'ready' | 'pending'
 type ComparisonBreakdown = BrowserBreakdown
@@ -684,6 +690,10 @@ function ResultsPage({
           archiveCount: test.archive?.transaction_count,
           totalVusers: test.total_vusers,
           groupCount: test.groups?.length || 1,
+          createdBySubject: test.created_by_subject || test.activity?.creator?.actor_subject,
+          createdByDisplayName: test.created_by_display_name || test.activity?.creator?.actor_display_name,
+          startedBySubject: test.started_by_subject,
+          startedByDisplayName: test.started_by_display_name,
           test,
           item,
         })
@@ -715,6 +725,8 @@ function ResultsPage({
           hasArchive: Boolean(imported.has_archive),
           archiveCount: externalResultNumber(imported, 'transactions'),
           totalVusers: externalResultNumber(imported, 'total_vusers'),
+          createdBySubject: imported.activity?.creator?.actor_subject,
+          createdByDisplayName: imported.activity?.creator?.actor_display_name,
           externalImport: imported,
           item,
         })
@@ -799,6 +811,10 @@ function ResultsPage({
         row.test?.id,
         row.test?.ref_key,
         row.test?.archive?.ref_key,
+        row.createdBySubject,
+        row.createdByDisplayName,
+        row.startedBySubject,
+        row.startedByDisplayName,
         ...(row.test?.groups || []).map(group => group.name || group.script_name || group.script_id),
       ]
         .filter(Boolean)
@@ -828,6 +844,10 @@ function ResultsPage({
         case 'groups':
           aValue = a.groupCount ?? -1
           bValue = b.groupCount ?? -1
+          break
+        case 'created_by':
+          aValue = formatActorSortValue(actorFromFields(a.createdBySubject || a.startedBySubject, a.createdByDisplayName || a.startedByDisplayName))
+          bValue = formatActorSortValue(actorFromFields(b.createdBySubject || b.startedBySubject, b.createdByDisplayName || b.startedByDisplayName))
           break
         case 'started':
           aValue = rowStartedAt(a)
@@ -1351,6 +1371,10 @@ function ResultsPage({
     const transferBlockedByConflict = row.syncStatus === 'conflict'
     const transferBlockTitle = transferBlockedByConflict ? 'Compare this conflict before transferring.' : rowActionBlockedReason
     const isInspected = inspectedRowKey === row.rowKey
+    const rowCreator = actorFromFields(
+      row.createdBySubject || row.startedBySubject,
+      row.createdByDisplayName || row.startedByDisplayName,
+    )
     return (
       <tr
         key={row.rowKey}
@@ -1412,6 +1436,11 @@ function ResultsPage({
         </td>
         <td className="num">{row.totalVusers ?? '-'}</td>
         <td className="num">{row.groupCount ?? '-'}</td>
+        <td aria-label="Created by">
+          <span className="workspace-cell-truncate" title={formatActorTooltip(rowCreator)}>
+            {formatTableActorId(rowCreator)}
+          </span>
+        </td>
         <td className="cell-muted">{row.startedAt ? formatDate(row.startedAt) : '-'}</td>
         <td className="num cell-muted" title={!row.test && row.duration ? 'Source-reported elapsed time' : undefined}>{row.duration || '-'}</td>
         <td className="cell-muted">
@@ -1917,6 +1946,7 @@ function ResultsPage({
                       <col className="results-status-col" />
                       <col className="results-number-col" />
                       <col className="results-number-col" />
+                      <col className="results-actor-col" />
                       <col className="results-started-col" />
                       <col className="results-duration-col" />
                       <col className="results-archive-col" />
@@ -1937,6 +1967,7 @@ function ResultsPage({
                         <SortHeader label="Status" field="status" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-status" />
                         <SortHeader label="VUsers" field="total_vusers" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-vusers" />
                         <SortHeader label="Groups" field="groups" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-groups" />
+                        <SortHeader label="Created by" field="created_by" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-created-by" />
                         <SortHeader label="Started" field="started" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-started" />
                         <SortHeader label="Elapsed" field="duration" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-elapsed" />
                         <SortHeader label="Archive" field="archive" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-archive" />
@@ -1946,7 +1977,7 @@ function ResultsPage({
                     <tbody>
                       {shouldVirtualizeRows && virtualPaddingTop > 0 && (
                         <tr aria-hidden="true" className="results-virtual-spacer-row">
-                          <td colSpan={10} aria-hidden="true" style={{ height: virtualPaddingTop }} />
+                          <td colSpan={11} aria-hidden="true" style={{ height: virtualPaddingTop }} />
                         </tr>
                       )}
                       {shouldVirtualizeRows
@@ -1958,7 +1989,7 @@ function ResultsPage({
                         : sortedRows.map(row => renderResultRow(row))}
                       {shouldVirtualizeRows && virtualPaddingBottom > 0 && (
                         <tr aria-hidden="true" className="results-virtual-spacer-row">
-                          <td colSpan={10} aria-hidden="true" style={{ height: virtualPaddingBottom }} />
+                          <td colSpan={11} aria-hidden="true" style={{ height: virtualPaddingBottom }} />
                         </tr>
                       )}
                     </tbody>

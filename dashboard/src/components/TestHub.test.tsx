@@ -3276,6 +3276,7 @@ describe('TestHub', () => {
     expect(libraryHeaders.some(header => header.includes('Workload'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Groups'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Runs'))).toBe(true)
+    expect(libraryHeaders.some(header => header.includes('Created by'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Updated'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Start'))).toBe(false)
     expect(libraryHeaders.some(header => header.includes('Finish'))).toBe(false)
@@ -10065,11 +10066,51 @@ describe('TestHub', () => {
           ...scenarioFixture('scn-low', 'Low Load'),
           scripts: [{ order: 0, script_id: 's1', vusers: 5 }],
           library_assignment: { revision: 1, application: { id: 'a1', name: 'Payments' }, releases: [] },
+          activity: {
+            creator: {
+              id: 'act-low-create',
+              project_id: 'project-1',
+              resource_type: 'scenario',
+              resource_id: 'scn-low',
+              action: 'create',
+              actor_type: 'user',
+              actor_subject: 'user:zoe',
+              actor_display_name: 'Zoe',
+              status: 'success',
+              created_at: '2026-05-01T00:00:00Z',
+            },
+            last_modifier: {
+              id: 'act-low-mod',
+              project_id: 'project-1',
+              resource_type: 'scenario',
+              resource_id: 'scn-low',
+              action: 'modify',
+              actor_type: 'user',
+              actor_subject: 'user:editor',
+              actor_display_name: 'Editor User',
+              status: 'success',
+              created_at: '2026-05-04T00:00:00Z',
+            },
+          },
         },
         {
           ...scenarioFixture('scn-high', 'High Load'),
           scripts: [{ order: 0, script_id: 's2', vusers: 50 }],
           library_assignment: { revision: 1, application: { id: 'a2', name: 'Billing' }, releases: [] },
+          activity: {
+            creator: {
+              id: 'act-high-create',
+              project_id: 'project-1',
+              resource_type: 'scenario',
+              resource_id: 'scn-high',
+              action: 'create',
+              actor_type: 'user',
+              actor_subject: 'user:amy',
+              actor_display_name: 'Amy',
+              status: 'success',
+              created_at: '2026-05-02T00:00:00Z',
+            },
+          },
         },
         {
           ...scenarioFixture('scn-arch', 'Archived Load'),
@@ -10092,6 +10133,38 @@ describe('TestHub', () => {
     await act(async () => { assignSort.click() })
     const rowsByAssign = Array.from(container.querySelectorAll('.scenario-library-table tbody tr td.cell-name')).map(cell => cell.textContent?.trim())
     expect(rowsByAssign).toEqual(['High Load', 'Low Load'])
+
+    const creatorSort = Array.from(container.querySelectorAll<HTMLButtonElement>('th button')).find(btn => btn.textContent?.includes('Created by'))!
+    await act(async () => { creatorSort.click() })
+    const rowsByCreator = Array.from(container.querySelectorAll('.scenario-library-table tbody tr td.cell-name')).map(cell => cell.textContent?.trim())
+    expect(rowsByCreator).toEqual(['High Load', 'Low Load'])
+    expect(container.querySelector('.scenario-library-table tbody tr td[aria-label="Created by"]')?.textContent?.trim()).toBe('user:amy')
+
+    // Inspect Low Load to verify creator, last editor, and linked run-by attribution in the right rail.
+    apiMock.listScenarioResults.mockResolvedValueOnce({
+      tests: [{
+        id: 'run-scn-low-1',
+        name: 'Low Load Run #1',
+        status: 'COMPLETE',
+        total_vusers: 5,
+        duration: '2m',
+        groups: [],
+        created_at: '2026-05-05T09:00:00Z',
+        started_at: '2026-05-05T09:01:00Z',
+        started_by_subject: 'svc:runner',
+        started_by_display_name: 'Runner Service',
+      }],
+      count: 1,
+    })
+    const lowRow = Array.from(container.querySelectorAll<HTMLTableRowElement>('.scenario-library-table tbody tr'))
+      .find(row => row.textContent?.includes('Low Load'))!
+    await act(async () => { lowRow.click() })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(rail.textContent).toContain('Zoe (user:zoe)')
+    expect(rail.textContent).toContain('Editor User (user:editor)')
+    expect(rail.textContent).toContain('Runner Service (svc:runner)')
+    expect(rail.textContent).toContain('svc:runner')
 
     const archiveSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('.ux-library-filter-fields select')).find(select => select.closest('label')?.textContent?.includes('Scenario archive state'))!
     await act(async () => { setSelectValue(archiveSelect, 'archived') })
