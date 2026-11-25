@@ -63,18 +63,17 @@
 }
 
 .results-actions-column {
-  width: 420px;
-  min-width: 360px;
-  text-align: left;
+  width: 176px;
+  min-width: 168px;
+  text-align: right;
 }
 
 .results-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-start;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 6px;
-  min-width: 360px;
 }
 
 .results-row-actions .btn {
@@ -2581,12 +2580,10 @@
   color: var(--text-primary);
 }
 
-.scripts-library-table th.sortable,
 .scripts-library-runs-table th.sortable {
   padding: 0;
 }
 
-.scripts-library-table th.sortable button,
 .scripts-library-runs-table th.sortable button {
   appearance: none;
   width: 100%;
@@ -2604,16 +2601,24 @@
   text-transform: inherit;
 }
 
-.scripts-library-table th.sortable button:hover,
-.scripts-library-table th.sortable button:focus-visible,
 .scripts-library-runs-table th.sortable button:hover,
 .scripts-library-runs-table th.sortable button:focus-visible {
   color: var(--text-primary);
 }
 
-.scripts-library-table th.sortable button:focus-visible,
 .scripts-library-runs-table th.sortable button:focus-visible {
   outline-offset: -2px;
+}
+
+.topbar-title-mode .library-source-header > div:first-child > .section-title {
+  display: none;
+}
+
+.page.scripts-library-drop-active {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+  border-radius: var(--radius, 8px);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 
 .script-row-toggle,
@@ -2893,15 +2898,18 @@
   background: rgba(var(--danger-rgb), 0.12);
 }
 
-/* Room for a row's badges on one line: the name's protocol, version and info
-   badges, and the health status plus its count badges. */
+/* Single-line script library cells stay aligned with fixed 38px rows. */
 .scripts-library-table td.cell-name,
 .scenario-library-table td.cell-name {
-  min-width: 220px;
+  min-width: 190px;
 }
 
 .scripts-library-table td[aria-label="Authoring health"] {
-  min-width: 180px;
+  min-width: 132px;
+}
+
+.scripts-library-table .script-health-badges {
+  flex-wrap: nowrap;
 }
 
 /* A row's actions stay on one line; the rest are behind More. */
@@ -6456,7 +6464,7 @@
 }
 
 .results-library-source-table {
-  min-width: 1320px;
+  min-width: 1120px;
   table-layout: fixed;
 }
 
@@ -6470,39 +6478,39 @@
 }
 
 col.results-select-col {
-  width: 96px;
+  width: 44px;
 }
 
 col.results-source-col {
-  width: 150px;
+  width: 92px;
 }
 
 col.results-scenario-col {
-  width: 220px;
+  width: 240px;
 }
 
 col.results-status-col {
-  width: 120px;
+  width: 156px;
 }
 
 col.results-number-col {
-  width: 82px;
+  width: 80px;
 }
 
 col.results-started-col {
-  width: 150px;
+  width: 188px;
 }
 
 col.results-duration-col {
-  width: 100px;
+  width: 96px;
 }
 
 col.results-archive-col {
-  width: 115px;
+  width: 118px;
 }
 
 col.results-actions-col {
-  width: 430px;
+  width: 176px;
 }
 
 .results-source-cell {
@@ -7393,9 +7401,10 @@ col.results-actions-col {
 }
 
 .repository-row-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
+  flex-wrap: nowrap;
   justify-content: flex-end;
+  align-items: center;
   gap: 6px;
 }
 
@@ -7495,79 +7504,16 @@ col.results-actions-col {
 }
 
 .repository-asset-table {
-  overflow-x: auto;
-}
-
-.repository-asset-table-virtualized {
-  max-height: min(72vh, 900px);
-  overflow: auto;
-}
-
-.repository-asset-table-virtualized thead {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--bg-card);
+  width: 100%;
 }
 
 .repository-asset-table table {
-  min-width: 1240px;
-  table-layout: fixed;
-}
-
-.repository-asset-table th,
-.repository-asset-table td {
-  padding: 10px;
-}
-
-.repository-asset-table th:nth-child(1),
-.repository-asset-table td:nth-child(1) {
-  width: 48px;
-  min-width: 48px;
-}
-
-.repository-asset-table th:nth-child(2),
-.repository-asset-table td:nth-child(2) {
-  width: 240px;
-}
-
-.repository-asset-table th:nth-child(3),
-.repository-asset-table td:nth-child(3) {
-  width: 120px;
-}
-
-.repository-asset-table th:nth-child(4),
-.repository-asset-table td:nth-child(4) {
-  width: 150px;
-}
-
-.repository-asset-table th:nth-child(5),
-.repository-asset-table td:nth-child(5) {
-  width: 150px;
-}
-
-.repository-asset-table th:nth-child(6),
-.repository-asset-table td:nth-child(6) {
-  width: 130px;
-}
-
-.repository-asset-table th:nth-child(7),
-.repository-asset-table td:nth-child(7) {
-  width: 120px;
-}
-
-.repository-asset-table th:nth-child(8),
-.repository-asset-table td:nth-child(8) {
-  width: 160px;
-}
-
-.repository-asset-table th:last-child,
-.repository-asset-table td:last-child {
-  width: 110px;
-  min-width: 110px;
+  min-width: 760px;
 }
 
 .repository-select-cell {
+  width: 44px;
+  min-width: 44px;
   text-align: center;
   vertical-align: middle;
 }

@@ -98,7 +98,7 @@ export default function LibraryFederationControls({ kind, federation, projectNam
             ))}
           </select>
         </label>}
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-help-topic="source-filter">
           <span>Source</span>
           <select className="settings-input library-source-select" value={sourceFilter} onChange={event => setSourceFilter(event.target.value as LibrarySourceFilter)}>
             {LIBRARY_SOURCE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}

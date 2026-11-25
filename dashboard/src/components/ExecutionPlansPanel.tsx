@@ -31,8 +31,17 @@ import { overrideCount } from './inputsModel'
 import { useEffectiveInputs } from './useEffectiveInputs'
 import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
-import { ALL_RUNTIME_SECTION_PROTOCOLS, isPartialRuntimeDraft, isRuntimeDraftEmpty, legacyRuntimeOverrideFields, normalizeRuntimeOverrideFieldPath, resetOverrideField, runtimeOverrideFieldPaths } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, isRuntimeDraftEmpty, normalizeRuntimeOverrideFieldPath, resetOverrideField } from './runtimeSettingsModel'
 import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import type { ExecutionPlanInspectionContext } from './ExecutionPlanDetailsPanel'
+import {
+  entryInputsBadge,
+  FAILURE_POLICY_OPTIONS,
+  hasPlanEntryRuntimeOverrides,
+  RUN_MODE_OPTIONS,
+  runModeLabel,
+} from './executionPlanModels'
+import { PlanEntryOverridesBadge } from './PlanEntryOverridesBadge'
 import type { ExecutionPlanListItem, ExecutionPlanOverlap, ExecutionPlanOverlapPolicy, ExecutionPlanRunEntry, ExecutionPlanRunEntryView, ExecutionPlanRunView } from '../types/executionPlans'
 import {
   OVERLAP_POLICY_OPTIONS,
@@ -107,35 +116,6 @@ function planEntryRefusedPaths(row: PartialRuntimeSettingsOverride | undefined, 
 
 /** The reference rule, as the plan entry dialog states it. */
 const PLAN_ENTRY_REFERENCE_RULE = 'Credentials here (passwords, tokens, keys and credential-named environment variables) must be {{secret.NAME}} references to project secrets: plans store runtime overrides as written, so typed credentials are refused.'
-
-/** The paths an entry's stored row overrides, for its badge. */
-function planEntryOverridePaths(overrides?: PartialRuntimeSettingsOverride): string[] {
-  if (!overrides) return []
-  return isPartialRuntimeDraft(overrides) ? runtimeOverrideFieldPaths(overrides) : legacyRuntimeOverrideFields(overrides)
-}
-
-/**
- * An entry's "Runtime overrides" pill. It opens (by keyboard or touch too) a
- * list of the settings the entry overrides, by label and path; values stay
- * out, since a value may be a credential reference.
- */
-function PlanEntryOverridesBadge({ overrides, testId }: { overrides?: PartialRuntimeSettingsOverride, testId: string }) {
-  const paths = planEntryOverridePaths(overrides)
-  if (paths.length === 0) return <span className="pp-pill pp-pill-label" data-testid={testId}>Runtime overrides</span>
-  return (
-    <details className="pp-entry-overrides">
-      <summary className="pp-pill pp-pill-label" title={paths.join(', ')} data-testid={testId}>Runtime overrides</summary>
-      <ul aria-label="Overridden settings">
-        {paths.map(path => <li key={path}>{effectiveRuntimeFieldLabel(path)} <code>{path}</code></li>)}
-      </ul>
-    </details>
-  )
-}
-
-/** A stored entry row is kept as saved unless the user changes it; `{}` included. */
-function hasPlanEntryRuntimeOverrides(overrides?: PartialRuntimeSettingsOverride | null): overrides is PartialRuntimeSettingsOverride {
-  return overrides !== undefined && overrides !== null
-}
 
 /**
  * Edits one plan entry's runtime_overrides with the shared runtime settings editor.
@@ -309,15 +289,6 @@ function normalizeEntryInputsValue(value: PlanEntryInputsValue): PlanEntryInputs
   }
 }
 
-function entryInputsBadge(entry: { data_pools: ScenarioDataPoolBinding[]; parameter_overrides?: GroupParameterOverrides }): string {
-  const parts: string[] = []
-  const bindingCount = entry.data_pools.length
-  const overrideTotal = overrideCount(entry.parameter_overrides)
-  if (bindingCount > 0) parts.push(`${bindingCount} data binding${bindingCount === 1 ? '' : 's'}`)
-  if (overrideTotal > 0) parts.push(`${overrideTotal} parameter override${overrideTotal === 1 ? '' : 's'}`)
-  return parts.join(' · ')
-}
-
 function PlanEntryInputsDialog({
   projectId,
   entryLabel,
@@ -472,6 +443,8 @@ interface Props {
   // When set, opens a new-plan draft pre-seeded with this scenario as the first entry.
   seedScenarioId?: string
   onSeedConsumed?: () => void
+  onInspectPlan?: (context: ExecutionPlanInspectionContext | null) => void
+  onRequestOpenDetails?: () => void
 }
 
 type EntryDraft = {
@@ -537,21 +510,6 @@ function emptyDraft(workspace: { applicationId?: string; releaseId?: string } = 
 }
 
 const RUN_TERMINAL = ['completed', 'halted', 'failed']
-
-const RUN_MODE_OPTIONS = [
-  { value: 'parallel', label: 'In parallel' },
-  { value: 'sequential', label: 'One after another' },
-]
-
-function runModeLabel(mode: string): string {
-  return RUN_MODE_OPTIONS.find(option => option.value === mode)?.label || mode
-}
-
-// What an entry's failure policy does, as the editor offers it.
-const FAILURE_POLICY_OPTIONS = [
-  { value: 'halt', label: 'Stop the plan', summary: 'stops the plan if it fails' },
-  { value: 'skip', label: 'Continue with the next', summary: 'continues if it fails' },
-]
 
 // A card lists this many entries, then says how many more there are.
 const CARD_ENTRY_LIMIT = 5
@@ -624,7 +582,17 @@ function entryPill(entry: ExecutionPlanRunEntry | ExecutionPlanRunEntryView): { 
   return { label: status.label, className: `pp-pill pp-pill-label pp-pill-${status.tone}` }
 }
 
-export default function ExecutionPlansPanel({ projectId, canManage = false, canAdmin = false, scenarioOptions, onOpenTest, seedScenarioId, onSeedConsumed }: Props) {
+export default function ExecutionPlansPanel({
+  projectId,
+  canManage = false,
+  canAdmin = false,
+  scenarioOptions,
+  onOpenTest,
+  seedScenarioId,
+  onSeedConsumed,
+  onInspectPlan,
+  onRequestOpenDetails,
+}: Props) {
   const api = useExecutionPlansApi()
   const applicationApi = useApplicationApi()
   const canManageDataPools = useCanManageDataPools(projectId)
@@ -642,6 +610,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
   const [releasesByApplication, setReleasesByApplication] = useState<Record<string, { id: string; name: string }[]>>({})
   const requestedReleaseListsRef = useRef(new Set<string>())
   const [plans, setPlans] = useState<ExecutionPlanListItem[]>([])
+  const [inspectedPlanId, setInspectedPlanId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<PlanDraft | null>(null)
@@ -742,6 +711,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
     setApplications(null)
     setReleasesByApplication({})
     setPlans([])
+    setInspectedPlanId(null)
     setLoading(false)
     setError(null)
     setDraft(null)
@@ -1107,6 +1077,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
       await api.deleteExecutionPlan(deleteTarget.id)
       if (!isCurrentScope(scope)) return
 			setPlans(current => current.filter(plan => plan.id !== deleteTarget.id))
+      setInspectedPlanId(current => current === deleteTarget.id ? null : current)
       setDeleteTarget(null)
       await load()
     } catch (err) {
@@ -1276,6 +1247,56 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
       ? 'A run of this plan is in progress; Run now is available when it ends.'
       : undefined
 
+  const inspectedPlan = useMemo(
+    () => (inspectedPlanId ? plans.find(plan => plan.id === inspectedPlanId) || null : null),
+    [inspectedPlanId, plans],
+  )
+  const inspectActionsRef = useRef({
+    onInspectPlan,
+    entryScenarioName,
+    runPlan,
+    startEdit,
+    setSchedulesTarget,
+    openApprovals,
+    setDeleteTarget,
+    viewPlanRun,
+  })
+  inspectActionsRef.current = {
+    onInspectPlan,
+    entryScenarioName,
+    runPlan,
+    startEdit,
+    setSchedulesTarget,
+    openApprovals,
+    setDeleteTarget,
+    viewPlanRun,
+  }
+  useEffect(() => {
+    const callback = inspectActionsRef.current.onInspectPlan
+    if (!callback) return
+    if (!inspectedPlan) {
+      callback(null)
+      return
+    }
+    callback({
+      plan: inspectedPlan,
+      releaseNames,
+      clock,
+      busy,
+      canManage,
+      entryScenarioName: entry => inspectActionsRef.current.entryScenarioName(entry),
+      onRun: plan => { void inspectActionsRef.current.runPlan(plan) },
+      onEdit: plan => inspectActionsRef.current.startEdit(plan),
+      onSchedules: plan => inspectActionsRef.current.setSchedulesTarget(plan),
+      onApprovals: plan => inspectActionsRef.current.openApprovals(plan),
+      onDelete: plan => inspectActionsRef.current.setDeleteTarget(plan),
+      onViewLastRun: plan => {
+        const lastRun = plan.activity?.last_run
+        if (lastRun) inspectActionsRef.current.viewPlanRun(plan, lastRun)
+      },
+    })
+  }, [busy, canManage, clock, inspectedPlan, releaseNames])
+
   return (
     <div className="pp-panel">
       <div className="pp-toolbar">
@@ -1312,11 +1333,23 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
         <EmptyState title="No execution plans yet." hint="An execution plan runs several scenarios, in parallel or one after another, and says for each what happens if it fails." />
       ) : (
         <div className="pp-list">
-          {plans.map(plan => (
-            <div className="pp-row" key={plan.id}>
+          {plans.map(plan => {
+            const inspected = inspectedPlanId === plan.id
+            return (
+            <div className={`pp-row${inspected ? ' is-inspected' : ''}`} key={plan.id} data-help-topic="plan-run-mode">
               <div className="pp-row-main">
                 <div className="pp-row-title">
-                  {plan.name}
+                  <button
+                    type="button"
+                    className="workspace-row-primary"
+                    aria-pressed={inspected}
+                    onClick={() => {
+                      setInspectedPlanId(plan.id)
+                      onRequestOpenDetails?.()
+                    }}
+                  >
+                    {plan.name}
+                  </button>
                   <span className="pp-pill pp-pill-label pp-pill-info">{runModeLabel(plan.run_mode)}</span>
                 </div>
                 <div className="pp-row-meta">
@@ -1393,7 +1426,8 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                 </div>
               )}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
 

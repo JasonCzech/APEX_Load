@@ -9,15 +9,11 @@
 .result-headline .result-headline-root-cause[data-tone='warning'], .result-headline .result-headline-root-cause[data-tone='danger'] { color: var(--text-secondary); }
 .results-management { min-width: 70px; }
 
-.results-library-source-table .cell-name { min-width: 220px; word-break: normal; overflow-wrap: break-word; }
-.results-library-source-table th:last-child, .results-library-source-table td:last-child { position: sticky; right: 0; background: var(--bg-secondary); z-index: 1; min-width: 160px; }
-.results-library-source-table th:last-child { z-index: 3; }
-.results-library-source-table .results-actions-col { width: 190px; }
-.results-library-source-table .results-select-col { width: 44px; }
-.results-library-source-table .results-source-col { width: 90px; }
-.results-library-source-table .reference-key-copy { flex-shrink: 0; white-space: nowrap; word-break: normal; }
-.results-compact-status { display: none; }
-@media (max-width: 1000px) {
-  .results-library-source-table .cell-name > div { max-width: 180px; }
-  .results-compact-status { display: block; margin-top: 6px; }
+.results-library-source-table .cell-name {
+  min-width: 220px;
 }
+
+.results-library-source-table .results-actions-col { width: 176px; }
+.results-library-source-table .results-select-col { width: 44px; }
+.results-library-source-table .results-source-col { width: 92px; }
+.results-library-source-table .reference-key-copy { flex-shrink: 0; white-space: nowrap; word-break: normal; }
