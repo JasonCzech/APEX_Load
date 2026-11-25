@@ -452,7 +452,8 @@
   top: 12px;
   display: grid;
   gap: 12px;
-  max-height: calc(100vh - 96px);
+  max-height: calc(100vh / var(--dashboard-zoom, 1) - 96px);
+  max-height: calc(100dvh / var(--dashboard-zoom, 1) - 96px);
   min-width: 0;
   overflow: auto;
   border: 1px solid var(--border);
@@ -4531,7 +4532,8 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: min(780px, calc(100vh - 156px));
+  max-height: min(780px, calc(100vh / var(--dashboard-zoom, 1) - 156px));
+  max-height: min(780px, calc(100dvh / var(--dashboard-zoom, 1) - 156px));
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -4640,7 +4642,7 @@
   font-size: 11px;
 }
 
-@media (max-width: 900px) {
+@media (width <= 900px) {
   .run-calendar-top-row {
     grid-template-columns: 1fr;
   }
@@ -4938,7 +4940,7 @@
   color: var(--accent-hover);
 }
 
-@media (min-width: 769px) {
+@media (width > 768px) {
   .topbar-page-section-toggle {
     width: auto;
     flex-wrap: nowrap;
@@ -4956,7 +4958,7 @@
   }
 }
 
-@media (max-width: 768px) {
+@media (width <= 768px) {
   .topbar-title-mode .page > .page-header:has(.new-test-view-switcher) {
     margin-right: -16px;
     margin-left: -16px;
@@ -8152,7 +8154,11 @@ col.results-actions-col {
 
 /* Collapsed run details leave a slim rail, like every collapsed side panel
    (wide layouts only: below 901px the details stack under the calendar). */
-@media (min-width: 901px) { .run-calendar-workspace.detail-collapsed { grid-template-columns: minmax(0, 1fr) 32px; } }
+@media (width > 900px) {
+  .run-calendar-workspace.detail-collapsed { grid-template-columns: minmax(0, 1fr) 32px; }
+  .run-calendar-detail-panel .ux-panel-toggle.ux-panel-rail { flex-direction: column; justify-content: flex-start; min-height: 160px; padding: 8px 0; }
+  .run-calendar-detail-panel .ux-panel-toggle.ux-panel-rail > span { writing-mode: vertical-rl; }
+}
 /* The card library's collapsed rail is quiet too. */
 .dashboard-workspace-library-restore.ux-panel-toggle { border-color: transparent; background: transparent; color: var(--text-secondary); }
 .dashboard-workspace-library-restore.ux-panel-toggle:hover { border-color: var(--border); background: var(--bg-hover); color: var(--text-primary); }

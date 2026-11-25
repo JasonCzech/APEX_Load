@@ -5,13 +5,15 @@ import { preserveWorkspaceScopeHref } from './helpRouteKey'
 
 export const HELP_RIGHT_RAIL_COLLAPSED_KEY = 'apexload.help.rightRailCollapsed'
 export const HELP_RIGHT_RAIL_TAB_KEY = 'apexload.help.rightRailTab'
+const HELP_DESKTOP_WIDE_QUERY = '(width > 1320px)'
 
 function readHelpDesktopWide(): boolean {
   if (typeof window === 'undefined') return false
   if (typeof window.matchMedia === 'function') {
-    return window.matchMedia('(min-width: 1321px)').matches
+    const media = window.matchMedia(HELP_DESKTOP_WIDE_QUERY)
+    if (media && typeof media.matches === 'boolean') return media.matches
   }
-  return window.innerWidth >= 1321
+  return window.innerWidth > 1320
 }
 
 /** Shared collapsed state and wide-desktop breakpoint tracker for HelpRightRail. */
@@ -34,7 +36,7 @@ export function useHelpRightRailState() {
     const update = () => setIsDesktopWide(readHelpDesktopWide())
     update()
     window.addEventListener('resize', update, { passive: true })
-    const media = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1321px)') : null
+    const media = typeof window.matchMedia === 'function' ? window.matchMedia(HELP_DESKTOP_WIDE_QUERY) : null
     media?.addEventListener?.('change', update)
     return () => {
       window.removeEventListener('resize', update)

@@ -241,6 +241,7 @@ export function ImportedMetadataUtilityPanel({
   controller,
   migrationSuggestions,
   onApplyMigrationSuggestion,
+  onFocusSelectedAction,
   onOpenMappedDataSource,
   scriptName,
 }: {
@@ -248,6 +249,7 @@ export function ImportedMetadataUtilityPanel({
   controller: ImportReviewController
   migrationSuggestions: MigrationAssistantSuggestion[]
   onApplyMigrationSuggestion: (suggestion: MigrationAssistantSuggestion) => void
+  onFocusSelectedAction?: (actionIndex: number) => void
   onOpenMappedDataSource: (sourceName?: string | null) => void
   scriptName: string
 }) {
@@ -277,7 +279,7 @@ export function ImportedMetadataUtilityPanel({
             <span className="metric-badge">{importSummary.correlationSuggestions.length} correlations</span>
           </div>
           {activeAction !== null && !sourceReviewIsSourceOnly(sourceReview) && (
-            <button type="button" className="btn btn-sm btn-secondary" onClick={() => controller.focusSourceMappingForAction(activeAction)}>
+            <button type="button" className="btn btn-sm btn-secondary" onClick={() => (onFocusSelectedAction ? onFocusSelectedAction(activeAction) : controller.focusSourceMappingForAction(activeAction))}>
               Focus Selected Action
             </button>
           )}

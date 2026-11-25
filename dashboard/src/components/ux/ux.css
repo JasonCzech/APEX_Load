@@ -59,7 +59,6 @@
   .main-topbar.contextual:has(.topbar-page-section-toggle) .topbar-action-group { flex-wrap: wrap; min-width: 0; }
 }
 @media (max-width: 980px) {
-  .actions-sidebar-restore.ux-panel-toggle, .utility-sidebar-restore.ux-panel-toggle { writing-mode: horizontal-tb; flex-direction: row; justify-content: space-between; padding: 8px 12px; }
   .run-calendar-grid.month, .run-calendar-grid.week { grid-template-columns: minmax(0, 1fr); }
   .run-calendar-grid .run-calendar-day.outside { display: none; }
   .run-calendar-weekdays { display: none; }

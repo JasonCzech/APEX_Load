@@ -2471,7 +2471,7 @@ describe('ScriptEditor', () => {
     const actionsLayoutRule = cssRule(editorCss, '.editor-body.workspace-author .actions-layout')
     const authorCenterRule = cssRule(editorCss, '.editor-body.workspace-author .author-code-center')
 
-    expect(editorCss).toContain('@media (min-width: 901px)')
+    expect(editorCss).toContain('@media (width > 900px)')
     expect(mainContentRule).toContain('display: flex;')
     expect(mainContentRule).toContain('overflow-y: hidden;')
     expect(topbarRule).toContain('margin-bottom: 20px;')
@@ -15807,6 +15807,11 @@ describe('ScriptEditor', () => {
       const onSave = vi.fn((saved: StoredScript) => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={saved.authoring_projection!.script} initialAuthoring={{ projection: saved.authoring_projection!, etag: `"script-authoring-v1:${saved.content_revision}"` }} projectId="project-1" onSave={onSave} />)) })
       await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={pair.projection.script} initialAuthoring={pair} projectId="project-1" onSave={onSave} />)) })
       await flushReact()
+      await act(async () => {
+        findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+      })
+      expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+      expect(document.activeElement).not.toBe(container.querySelector('.author-main-action [data-inspector-focus]'))
       expect(topbarDebug().textContent).toBe('Resolve 2 blockers')
       const before = Number(/^\d+/.exec(issueChip() || '0')?.[0] || 0)
       const frames = new Map<number, FrameRequestCallback>()
@@ -15818,6 +15823,8 @@ describe('ScriptEditor', () => {
         await flushReact()
         await act(async () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(1)) })
       } finally { requestFrame.mockRestore(); cancelFrame.mockRestore() }
+      // Resolve blockers returns narrow Author pane to 'editor' so the repair panel and step heading are visible and focused.
+      expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
       // The blocked step says why and offers the import's repair, focused.
       const panel = () => container.querySelector<HTMLElement>('[data-blocker-repair]')
       expect(selectionPath()).toContain('init[0]')
@@ -22237,5 +22244,394 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
     expect(container.querySelector('.script-save-status')?.textContent || '').not.toContain('Saved')
+  })
+
+  it('returns narrow Author panes to editor when collapsing sidebars and syncs narrow Debug Panel toggle', async () => {
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    const editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    expect(editorEl).not.toBeNull()
+    const rectSpy = vi.spyOn(editorEl, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      bottom: 800,
+      right: 900,
+      width: 900,
+      height: 800,
+      toJSON: () => ({}),
+    } as DOMRect)
+
+    try {
+      const authorPaneGroup = container.querySelector('[role="group"][aria-label="Author panes"]')!
+      await act(async () => {
+        findButtonByText(authorPaneGroup, 'Context')!.click()
+      })
+      expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+      const collapseRight = container.querySelector<HTMLButtonElement>('.editor-utility-sidebar button[aria-label="Collapse right sidebar"]')!
+      await act(async () => { collapseRight.click() })
+      expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(true)
+      expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+
+      await act(async () => {
+        findButtonByText(authorPaneGroup, 'Outline')!.click()
+      })
+      expect(editorEl.getAttribute('data-author-pane')).toBe('outline')
+      const collapseOutline = container.querySelector<HTMLButtonElement>('.actions-sidebar button[aria-label="Collapse outline side panel"]')!
+      await act(async () => { collapseOutline.click() })
+      expect(container.querySelector('.actions-sidebar')?.classList.contains('collapsed')).toBe(true)
+      expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+
+      const workspaceGroup = container.querySelector('[role="group"][aria-label="Script workspace"]')!
+      await act(async () => {
+        findButtonByText(workspaceGroup, 'Debug')!.click()
+      })
+      await flushReact()
+
+      const quickActions = container.querySelector('.script-ide-quick-actions')!
+      const panelBtn = () => Array.from(quickActions.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Panel'))!
+      const debugShell = () => container.querySelector('.debugger-shell')!
+
+      // At narrow container width (900 <= 1100), narrowPane starts on 'editor' so Detail is hidden and Panel is not pressed.
+      expect(debugShell().getAttribute('data-narrow-pane')).toBe('editor')
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('false')
+
+      await act(async () => { panelBtn().click() })
+      expect(debugShell().getAttribute('data-narrow-pane')).toBe('inspector')
+      expect(container.querySelector('#debug-detail-panel')?.classList.contains('collapsed')).toBe(false)
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('true')
+
+      await act(async () => { panelBtn().click() })
+      expect(debugShell().getAttribute('data-narrow-pane')).toBe('editor')
+      expect(container.querySelector('#debug-detail-panel')?.classList.contains('collapsed')).toBe(true)
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('false')
+
+      // Zoom compensation: zoomed-in width 1350px at --dashboard-zoom: 1.5 resolves to 900px local container width (<= 1100),
+      // while zoomed-out 840px at --dashboard-zoom: 0.7 resolves to 1200px (> 1100) via MutationObserver on root style.
+      rectSpy.mockReturnValue({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        bottom: 800,
+        right: 1350,
+        width: 1350,
+        height: 800,
+        toJSON: () => ({}),
+      } as DOMRect)
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '1.5')
+        await Promise.resolve()
+      })
+      await flushReact()
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('false')
+      await act(async () => { panelBtn().click() })
+      expect(debugShell().getAttribute('data-narrow-pane')).toBe('inspector')
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('true')
+
+      rectSpy.mockReturnValue({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        bottom: 800,
+        right: 840,
+        width: 840,
+        height: 800,
+        toJSON: () => ({}),
+      } as DOMRect)
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '0.7')
+        await Promise.resolve()
+      })
+      await flushReact()
+      // Unzoomed width > 1100 disables narrowDebugContainer, so Panel reflects !debugDetailCollapsed even when switching out.
+      expect(panelBtn().getAttribute('aria-pressed')).toBe('true')
+
+      // Edit in Author from Debug resets narrowAuthorPane back to 'editor' even if Author visited Context earlier.
+      await act(async () => {
+        findButtonByText(workspaceGroup, 'Author')!.click()
+      })
+      await flushReact()
+      await act(async () => {
+        findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+      })
+      expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+      await act(async () => {
+        findButtonByText(workspaceGroup, 'Debug')!.click()
+      })
+      await flushReact()
+      await act(async () => {
+        findCenterTab(container, 'DSL')!.click()
+      })
+      await flushReact()
+      const editInAuthorBtn = findButtonByText(container.querySelector('.center-tab-panel.active .debug-readonly-banner')!, 'Edit in Author')!
+      await act(async () => { editInAuthorBtn.click() })
+      await flushReact()
+      expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    } finally {
+      document.documentElement.style.removeProperty('--dashboard-zoom')
+      rectSpy.mockRestore()
+    }
+  })
+
+  it('switches narrow Author and Debug panes to editor from parameter usage lookups', async () => {
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    const editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    const authorPaneGroup = container.querySelector('[role="group"][aria-label="Author panes"]')!
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    const paramUsageTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data and parameters"] [role="tab"]'))
+      .find(button => button.textContent === 'Usage')!
+    await act(async () => { paramUsageTab.click() })
+    await act(async () => { findButtonByText(authorPaneGroup, 'Context')!.click() })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+    const showUsesBtn = findButtonByText(container.querySelector('[aria-label="Data and parameters"]')!, 'Show uses in DSL')!
+    expect(showUsesBtn).toBeTruthy()
+    await act(async () => { showUsesBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
+
+    const workspaceGroup = container.querySelector('[role="group"][aria-label="Script workspace"]')!
+    await act(async () => { findButtonByText(workspaceGroup, 'Debug')!.click() })
+    await flushReact()
+
+    const accountPill = container.querySelector<HTMLButtonElement>('.debug-outline-parameters button')!
+    expect(accountPill).not.toBeNull()
+    await act(async () => { accountPill.click() })
+    await flushReact()
+
+    const debugPaneGroup = container.querySelector('[role="group"][aria-label="Debug panes"]')!
+    await act(async () => { findButtonByText(debugPaneGroup, 'Inspector')!.click() })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    const findUsagesBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-detail-panel button'))
+      .find(button => button.textContent === 'Find usages in source')!
+    expect(findUsagesBtn).toBeTruthy()
+    await act(async () => { findUsagesBtn.click() })
+    await flushReact()
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+  })
+
+  it('switches narrow Author pane to editor from Review Selectors and Correlation Inspector action jumps', async () => {
+    const browserScript: ScriptDefinition = {
+      ...initialScript,
+      name: 'BrowserSelectorNarrowScript',
+      protocol: 'browser',
+      actions: [
+        { name: 'ClickBtn', type: 'browser_click', target: 'https://example.test/page', selector: 'div > span:nth-child(4)', assertions: [{ type: 'status_code', expected: 200 }] },
+      ],
+    }
+
+    await act(async () => { root.render(<ScriptEditor initialScript={browserScript} projectId="project-1" />) })
+    await flushReact()
+
+    const editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
+    await flushReact()
+    await act(async () => { container.querySelector<HTMLButtonElement>('#script-json-companion-tab-insights')!.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+    const repairDetails = Array.from(container.querySelectorAll<HTMLDetailsElement>('.editor-utility-sidebar details.utility-optional'))
+      .find(el => el.querySelector('summary')?.textContent?.includes('Repair and import review'))!
+    repairDetails.open = true
+    const reviewSelectorsBtn = Array.from(repairDetails.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Review Selectors')!
+    await act(async () => { reviewSelectorsBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
+
+    const importedScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        initialScript.actions[0],
+        {
+          name: 'Complete Checkout',
+          type: 'request',
+          method: 'POST',
+          target: '/checkout',
+          body: '{"cart_id":"demo"}',
+          extractors: [],
+          assertions: [{ type: 'status_code', expected: 200 }],
+        },
+      ],
+      metadata: {
+        import: {
+          source: 'sample-import',
+          source_script_name: 'checkout.har',
+          preserved: {
+            correlation_suggestions: [
+              {
+                name: 'session_id',
+                source: 'response',
+                expression: '$.sessionId',
+                sample_value: 'abc123',
+                found_at: 'Step 1',
+                used_at: ['Step 2'],
+              },
+            ],
+          },
+        },
+      },
+    }
+
+    await act(async () => { root.render(<ScriptEditor initialScript={importedScript} />) })
+    await flushReact()
+
+    const updatedEditorEl = container.querySelector<HTMLElement>('.script-editor')!
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
+    await flushReact()
+    await act(async () => { container.querySelector<HTMLButtonElement>('#script-json-companion-tab-insights')!.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(updatedEditorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+    const openUseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open use Step 2: Complete Checkout for session_id"]')!
+    expect(openUseBtn).not.toBeNull()
+    await act(async () => { openUseBtn.click() })
+    await flushReact()
+    expect(updatedEditorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(container.querySelector('.action-item.active')?.textContent).toContain('Complete Checkout')
+  })
+
+  it('switches narrow Author pane to editor from import focus, insert think-time, and inspector ActionEditor jumps', async () => {
+    const importedSourceReviewScript: ScriptDefinition = {
+      ...initialScript,
+      metadata: {
+        import: {
+          source: 'enterprise_script_archive',
+          source_script_name: 'checkout.usr',
+          preserved: {
+            source_review: {
+              source_files: [
+                {
+                  path: 'Action.c',
+                  language: 'c',
+                  content: 'Action()\\n{\\n\\tweb_url("Login", "URL=https://example.com/login", LAST);\\n}',
+                },
+              ],
+              mappings: [
+                {
+                  id: 'login-action',
+                  source_file: 'Action.c',
+                  start_line: 3,
+                  end_line: 3,
+                  function: 'web_url',
+                  target_path: 'actions[0]',
+                  target_name: 'Login',
+                  target_kind: 'action',
+                  status: 'converted',
+                },
+              ],
+            },
+          },
+        },
+      },
+    }
+
+    await act(async () => { root.render(<ScriptEditor initialScript={importedSourceReviewScript} />) })
+    await flushReact()
+
+    let editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    await act(async () => { findCenterTab(container, 'Source Mapping')?.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+
+    const focusSelectedActionBtn = findButtonByText(container.querySelector('.editor-utility-sidebar')!, 'Focus Selected Action')!
+    expect(focusSelectedActionBtn).toBeTruthy()
+    await act(async () => { focusSelectedActionBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+
+    // Outline row menu -> Insert step after… -> Open think time settings returns narrow Author pane to editor.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Outline')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('outline')
+    const firstActionRow = container.querySelector<HTMLElement>('nav[aria-label="Script outline"] [role="tree"] [role="treeitem"][aria-level="2"]')!
+    expect(firstActionRow).not.toBeNull()
+    await act(async () => {
+      firstActionRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }))
+    })
+    const insertMenuItem = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'))
+      .find(item => item.textContent === 'Insert step after…')!
+    expect(insertMenuItem).toBeTruthy()
+    await act(async () => { insertMenuItem.click() })
+    await flushReact()
+    await flushReact()
+
+    const thinkTimeHintBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent === 'Open think time settings')!
+    expect(thinkTimeHintBtn).toBeTruthy()
+    await act(async () => { thinkTimeHintBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
+
+    // ActionEditor Timing -> View all step think-time overrides resets narrow Author pane to editor.
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+    const authorCenter = container.querySelector('.author-code-center')!
+    const timingTab = Array.from(authorCenter.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent === 'Timing')!
+    expect(timingTab).toBeTruthy()
+    await act(async () => { timingTab.click() })
+    const thinkOverridesBtn = findButtonByText(authorCenter, 'View all step think-time overrides →')!
+    expect(thinkOverridesBtn).toBeTruthy()
+    await act(async () => { thinkOverridesBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
+
+    // CatalogActionForm -> Edit in DSL resets narrow Author pane to editor.
+    const catalogScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { name: 'Custom Step', type: 'custom_unknown', target: '/custom', assertions: [] },
+      ],
+    }
+    await act(async () => { root.render(<ScriptEditor initialScript={catalogScript} />) })
+    await flushReact()
+    editorEl = container.querySelector<HTMLElement>('.script-editor')!
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(editorEl.getAttribute('data-author-pane')).toBe('inspector')
+    const editInDslBtn = findButtonByText(container.querySelector('.author-code-center')!, 'Edit in DSL')!
+    expect(editInDslBtn).toBeTruthy()
+    await act(async () => { editInDslBtn.click() })
+    await flushReact()
+    expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
   })
 })

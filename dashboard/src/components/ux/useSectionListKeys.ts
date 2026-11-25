@@ -33,11 +33,19 @@ function attachSectionNavMaxHeight(
 ): () => void {
   const scroller = el.closest<HTMLElement>('.main-content')
   let rafId: number | null = null
+  const narrowMedia = narrowBreakpointPx >= 0 && typeof window.matchMedia === 'function'
+    ? window.matchMedia(`(width <= ${narrowBreakpointPx}px)`)
+    : null
 
   const updateMaxHeight = () => {
     if (!el.isConnected) return
+    const isNarrow = narrowBreakpointPx >= 0 && (
+      narrowMedia && typeof narrowMedia.matches === 'boolean'
+        ? narrowMedia.matches
+        : window.innerWidth <= narrowBreakpointPx
+    )
     // Narrow screens collapse side panels into stacked or inline layouts.
-    if ((narrowBreakpointPx >= 0 && window.innerWidth <= narrowBreakpointPx) || el.hidden || el.closest('[hidden]')) {
+    if (isNarrow || el.hidden || el.closest('[hidden]')) {
       el.style.removeProperty(cssVarName)
       return
     }
@@ -71,6 +79,7 @@ function attachSectionNavMaxHeight(
   updateMaxHeight()
   scroller?.addEventListener('scroll', scheduleUpdate, { passive: true })
   window.addEventListener('resize', scheduleUpdate, { passive: true })
+  narrowMedia?.addEventListener?.('change', scheduleUpdate)
 
   let ro: ResizeObserver | undefined
   const observedSiblings = new Set<Element>()
@@ -123,6 +132,7 @@ function attachSectionNavMaxHeight(
     if (rafId !== null) window.cancelAnimationFrame(rafId)
     scroller?.removeEventListener('scroll', scheduleUpdate)
     window.removeEventListener('resize', scheduleUpdate)
+    narrowMedia?.removeEventListener?.('change', scheduleUpdate)
     ro?.disconnect()
     observedSiblings.clear()
     elMo?.disconnect()

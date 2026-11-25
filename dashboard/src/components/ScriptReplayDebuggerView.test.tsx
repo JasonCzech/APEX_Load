@@ -62,6 +62,9 @@ function Harness({
   script = SAMPLE_SCRIPT,
   onReplayOptions,
   onPromoteSessionOverrides,
+  replayFailingEvent = null,
+  replayFailingEventIndex = -1,
+  replayVariableTimeline = [],
   selectedOutlineParameterName = null,
   selectOutlineParameter = () => {},
   onSelectDebugParameter = () => {},
@@ -70,6 +73,9 @@ function Harness({
   script?: ScriptDefinition
   onReplayOptions?: (options: ReplayOptionsState) => void
   onPromoteSessionOverrides?: (update: (config: ScriptConfig) => ScriptConfig) => void
+  replayFailingEvent?: BrowserReplayEvent | null
+  replayFailingEventIndex?: number
+  replayVariableTimeline?: Array<{ key: string; name: string; action: string; index: number; previous?: string; next: string }>
   selectedOutlineParameterName?: string | null
   selectOutlineParameter?: (parameterName: string) => void
   onSelectDebugParameter?: (parameterName: string) => void
@@ -153,8 +159,8 @@ function Harness({
       problemCount={0}
       projectId="project-1"
       replayActivity={[]}
-      replayFailingEvent={null}
-      replayFailingEventIndex={-1}
+      replayFailingEvent={replayFailingEvent}
+      replayFailingEventIndex={replayFailingEventIndex}
       replaying={false}
       replayOptions={replayOptions}
       replayReport={report}
@@ -168,7 +174,7 @@ function Harness({
       onInspectRuntimeFrame={() => {}}
       runtimeInspectionMode="retained"
       onRuntimeInspectionMode={() => {}}
-      replayVariableTimeline={[]}
+      replayVariableTimeline={replayVariableTimeline}
       saving={false}
       script={script}
       scriptId="script-1"
@@ -809,6 +815,17 @@ describe('ScriptReplayDebuggerView', () => {
       Array.from(inspector.querySelectorAll('button')).find(b => b.textContent === 'Find usages in source')!.click()
     })
     expect(selectOutlineParameter).toHaveBeenCalledWith('account')
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Collapse debug detail panel"]')!.click()
+    })
+    expect(host.querySelector('button[aria-label="Expand debug detail panel"]')).not.toBeNull()
+    expect(host.querySelector('section#debug-detail-panel')?.classList.contains('collapsed')).toBe(true)
+
+    await act(async () => { accountBtn.click() })
+    expect(host.querySelector('button[aria-label="Expand debug detail panel"]')).toBeNull()
+    expect(host.querySelector('section#debug-detail-panel')?.classList.contains('collapsed')).toBe(false)
+    expect(host.querySelector('section[aria-label="Debug parameter account"]')).not.toBeNull()
   })
 
   it('uses a section landmark for #debug-detail-panel, defaults right rail to Variables, pairs tablists, and offers full-override handoff in Debug options', async () => {
@@ -870,5 +887,229 @@ describe('ScriptReplayDebuggerView', () => {
     expect(optionsBtn.hasAttribute('aria-controls')).toBe(false)
     await act(async () => { optionsBtn.click() })
     expect(document.activeElement).toBe(host.querySelector('#debug-session-options input'))
+  })
+
+  it('switches narrowPane to editor and expands debug detail when Inspect is clicked from First failing action', async () => {
+    const onOpenRequestResponse = vi.fn()
+    const passEvent: BrowserReplayEvent = {
+      phase: 'action',
+      action_index: 0,
+      action_name: 'Load catalog',
+      action_type: 'request',
+      method: 'GET',
+      target: 'https://api.example.test/catalog',
+      status_code: 200,
+      success: true,
+      duration_ms: 12,
+      started_at: '2026-05-14T20:00:00Z',
+      completed_at: '2026-05-14T20:00:01Z',
+    }
+    const failEvent: BrowserReplayEvent = {
+      phase: 'action',
+      action_index: 0,
+      action_name: 'Checkout',
+      action_type: 'request',
+      method: 'POST',
+      target: 'https://api.example.test/checkout',
+      status_code: 500,
+      success: false,
+      error_message: 'Internal server error',
+      duration_ms: 25,
+      started_at: '2026-05-14T20:00:01Z',
+      completed_at: '2026-05-14T20:00:02Z',
+    }
+    const report: BrowserReplayReport = {
+      replay_session_id: 'debug-fail-1',
+      group: 'Checkout_Debug_Test-debug',
+      protocol: 'http',
+      started_at: '2026-05-14T20:00:00Z',
+      completed_at: '2026-05-14T20:00:02Z',
+      success: false,
+      events: [passEvent, failEvent],
+    }
+    const session: ScriptDebugSession = {
+      id: 'debug-fail-1',
+      group: report.group,
+      protocol: 'http',
+      status: 'failed',
+      log_level: 'info',
+      current_event_index: 2,
+      started_at: report.started_at,
+      completed_at: report.completed_at,
+      events: [passEvent, failEvent],
+      report,
+    }
+
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={report}
+          session={session}
+          initialExpandedEvent={0}
+          replayFailingEvent={failEvent}
+          replayFailingEventIndex={1}
+          onOpenRequestResponse={onOpenRequestResponse}
+        />,
+      )
+    })
+
+    const paneGroup = host.querySelector('[role="group"][aria-label="Debug panes"]')!
+    const collapseBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Collapse debug detail panel"]')!
+    await act(async () => { collapseBtn.click() })
+    await act(async () => {
+      Array.from(paneGroup.querySelectorAll('button')).find(btn => btn.textContent === 'Outline')!.click()
+    })
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('outline')
+    expect(host.querySelector('section#debug-detail-panel')?.classList.contains('collapsed')).toBe(true)
+
+    const inspectBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('.debugger-failure-pin button')).find(btn => btn.textContent === 'Inspect')!
+    await act(async () => { inspectBtn.click() })
+
+    expect(onOpenRequestResponse).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    expect(host.querySelector('section#debug-detail-panel')?.classList.contains('collapsed')).toBe(false)
+  })
+
+  it('switches narrowPane to editor from Variable Timeline, Engine logs jump links, and Debug options settings link', async () => {
+    const onOpenRequestResponse = vi.fn()
+    const onOpenRuntimeSettings = vi.fn()
+    const event: BrowserReplayEvent = {
+      phase: 'action',
+      action_index: 0,
+      action_name: 'Load catalog',
+      action_type: 'request',
+      method: 'GET',
+      target: 'https://api.example.test/catalog',
+      status_code: 200,
+      success: true,
+      duration_ms: 12,
+      started_at: '2026-05-14T20:00:00Z',
+      completed_at: '2026-05-14T20:00:01Z',
+    }
+    const report: BrowserReplayReport = {
+      replay_session_id: 'debug-nav-1',
+      group: 'Checkout_Debug_Test-debug',
+      protocol: 'http',
+      started_at: '2026-05-14T20:00:00Z',
+      completed_at: '2026-05-14T20:00:01Z',
+      success: true,
+      events: [event],
+    }
+    const session: ScriptDebugSession = {
+      id: 'debug-nav-1',
+      group: report.group,
+      protocol: 'http',
+      status: 'completed',
+      log_level: 'info',
+      current_event_index: 1,
+      started_at: report.started_at,
+      completed_at: report.completed_at,
+      events: [event],
+      logs: [
+        {
+          id: 'log-1',
+          timestamp: '2026-05-14T20:00:00Z',
+          level: 'info',
+          category: 'action',
+          message: 'Catalog request completed',
+          phase: 'action',
+          action_index: 0,
+        },
+      ],
+      report,
+    }
+
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={report}
+          session={session}
+          initialExpandedEvent={0}
+          replayVariableTimeline={[{ key: 'vt-0', name: 'token', action: 'Load catalog', index: 0, next: 'abc' }]}
+          onOpenRequestResponse={onOpenRequestResponse}
+          onOpenRuntimeSettings={onOpenRuntimeSettings}
+        />,
+      )
+    })
+
+    const paneGroup = host.querySelector('[role="group"][aria-label="Debug panes"]')!
+    const clickPane = async (label: string) => {
+      await act(async () => {
+        Array.from(paneGroup.querySelectorAll('button')).find(btn => btn.textContent === label)!.click()
+      })
+    }
+
+    // 1. Variable Timeline row while in Inspector switches narrowPane back to 'editor'.
+    await clickPane('Inspector')
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+    const timelineRow = host.querySelector<HTMLButtonElement>('.replay-variable-timeline-row')!
+    await act(async () => { timelineRow.click() })
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    expect(onOpenRequestResponse).toHaveBeenCalledTimes(1)
+
+    // 2. Jumpable Engine log line while on Outline & detail collapsed expands detail and switches to 'editor'.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Collapse debug detail panel"]')!.click()
+    })
+    await clickPane('Outline')
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('outline')
+    expect(host.querySelector('section#debug-detail-panel')?.classList.contains('collapsed')).toBe(true)
+    const logLine = host.querySelector<HTMLButtonElement>('.debug-log-line.jumpable')!
+    await act(async () => { logLine.click() })
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    expect(host.querySelector('section#debug-detail-panel')?.classList.contains('collapsed')).toBe(false)
+    expect(onOpenRequestResponse).toHaveBeenCalledTimes(2)
+
+    // 3. Debug options -> Open all session overrides while on Outline switches narrowPane to 'editor'.
+    await clickPane('Outline')
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('outline')
+    const optionsBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.startsWith('Debug options'))!
+    await act(async () => { optionsBtn.click() })
+    await vi.waitFor(() => expect(host.querySelector('#debug-session-options [data-testid="debug-open-all-session-overrides"]')).toBeTruthy())
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('#debug-session-options [data-testid="debug-open-all-session-overrides"]')!.click()
+    })
+    expect(onOpenRuntimeSettings).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+  })
+
+  it('switches narrowPane to editor when Find usages in source is clicked from DebugParameterInspector', async () => {
+    const selectOutlineParameter = vi.fn()
+    const parameterizedScript: ScriptDefinition = {
+      ...SAMPLE_SCRIPT,
+      parameters: [{ name: 'account', type: 'list', values: ['acct-1'] }],
+    }
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={null}
+          session={null}
+          script={parameterizedScript}
+          selectedOutlineParameterName="account"
+          selectOutlineParameter={selectOutlineParameter}
+        />,
+      )
+    })
+
+    const paneGroup = host.querySelector('[role="group"][aria-label="Debug panes"]')!
+    await act(async () => {
+      Array.from(paneGroup.querySelectorAll('button')).find(btn => btn.textContent === 'Inspector')!.click()
+    })
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+
+    const varsTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Debug detail views"] [role="tab"]'))
+      .find(button => button.textContent?.includes('Variables'))!
+    await act(async () => { varsTab.click() })
+
+    const inspector = host.querySelector<HTMLElement>('section[aria-label="Debug parameter account"]')!
+    expect(inspector).not.toBeNull()
+    await act(async () => {
+      Array.from(inspector.querySelectorAll('button')).find(b => b.textContent === 'Find usages in source')!.click()
+    })
+    expect(selectOutlineParameter).toHaveBeenCalledWith('account')
+    expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
   })
 })

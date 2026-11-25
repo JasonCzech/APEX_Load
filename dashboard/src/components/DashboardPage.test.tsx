@@ -871,7 +871,7 @@ describe('DashboardPage', () => {
       stylesheet.match(/\.dash-dashboard-layout \{[\s\S]*?\n\}/)?.[0] ?? '',
       stylesheet.match(/\.dash-dashboard-layout\.snapshot-collapsed \{[\s\S]*?\n\}/)?.[0] ?? '',
       stylesheet.match(/\.dash-main-column \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/@media \(max-width:\s980px\) \{[\s\S]*?\.dash-main-column \{[\s\S]*?\n\s{2}\}/)?.[0] ?? '',
+      stylesheet.match(/@media \(width <= 980px\) \{[\s\S]*?\.dash-main-column \{[\s\S]*?\n\s{2}\}/)?.[0] ?? '',
       stylesheet.match(/\.dash-release-panel \{[\s\S]*?\n\}/)?.[0] ?? '',
       stylesheet.match(/\.release-panel-card \{[\s\S]*?\n\}/)?.[0] ?? '',
       stylesheet.match(/\.release-panel-rail \{[\s\S]*?writing-mode: vertical-rl[\s\S]*?\n\}/)?.[0] ?? '',
@@ -885,7 +885,9 @@ describe('DashboardPage', () => {
     expect(layoutCss).toContain('flex-direction: column')
     expect(layoutCss).toContain('display: contents')
     expect(layoutCss).toContain('position: sticky')
-    expect(layoutCss).toContain('max-height: calc(100vh - 112px)')
+    expect(layoutCss).toContain('max-height: calc(100vh / var(--dashboard-zoom, 1) - 112px)')
+    expect(layoutCss).toContain('max-height: calc(100dvh / var(--dashboard-zoom, 1) - 112px)')
+    expect(stylesheet).not.toContain('grid-template-columns: minmax(0, 1fr) 54px')
     expect(layoutCss).toContain('writing-mode: vertical-rl')
     expect(layoutCss).toContain('max-height: var(--dashboard-table-max-height, none)')
     expect(stylesheet).not.toContain('max-height: 260px')

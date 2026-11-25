@@ -1,0 +1,1 @@
+import{t as e}from"./confirmAction-BSdgMc8R.js";function t(t,n,r=`Discard the runtime settings changes you have not applied?`){return()=>{if(!t()){n();return}e(r,{title:`Discard edits`,confirmLabel:`Discard edits`,destructive:!0}).then(e=>{e&&n()})}}export{t};
