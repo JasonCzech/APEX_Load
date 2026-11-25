@@ -994,7 +994,10 @@ func (s *Server) loadRunByteAnalysisSelection(ctx context.Context, project strin
 	if s.runner == nil {
 		return nil, "", errors.New("completed run archive or live runner required for byte analysis")
 	}
-	live, exists := s.runner.GetTestMetricsWindow(selection.RunID, nil, 1000)
+	live, exists, err := s.runner.GetTestMetricsWindowContext(ctx, selection.RunID, nil, 1000)
+	if err != nil {
+		return nil, "", err
+	}
 	if !exists || live.StartedAt == nil {
 		return nil, "", errors.New("execution start unavailable")
 	}

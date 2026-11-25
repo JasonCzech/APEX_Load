@@ -1419,6 +1419,15 @@ func (o *sqliteStoreOverlay) CountDataPoolRows(a0 string) (int, error) {
 	return o.base().CountDataPoolRows(a0)
 }
 
+func (o *sqliteStoreOverlay) CountRunIntervalRows(a0 context.Context, a1 string) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		CountRunIntervalRows(context.Context, string) (int64, error)
+	}); ok {
+		return fake.CountRunIntervalRows(a0, a1)
+	}
+	return o.base().CountRunIntervalRows(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) CountScenarioScheduleOccurrencesByStatus() (map[string]int, error) {
 	if fake, ok := o.fake.(interface {
 		CountScenarioScheduleOccurrencesByStatus() (map[string]int, error)
@@ -2555,6 +2564,15 @@ func (o *sqliteStoreOverlay) DeletePrometheusConnectionIfRevision(a0 string, a1 
 		return fake.DeletePrometheusConnectionIfRevision(a0, a1, a2)
 	}
 	return o.base().DeletePrometheusConnectionIfRevision(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) DeletePrunedIntervalRows(a0 context.Context, a1 string, a2 int) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		DeletePrunedIntervalRows(context.Context, string, int) (int64, error)
+	}); ok {
+		return fake.DeletePrunedIntervalRows(a0, a1, a2)
+	}
+	return o.base().DeletePrunedIntervalRows(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) DeleteRejectedCapacityReservationsBefore(a0 time.Time) (int64, error) {
@@ -4488,6 +4506,15 @@ func (o *sqliteStoreOverlay) InsertDataPool(a0 *storage.SharedDataPool) error {
 	return o.base().InsertDataPool(a0)
 }
 
+func (o *sqliteStoreOverlay) IntervalRowsPrunedAt(a0 context.Context, a1 string) (*time.Time, error) {
+	if fake, ok := o.fake.(interface {
+		IntervalRowsPrunedAt(context.Context, string) (*time.Time, error)
+	}); ok {
+		return fake.IntervalRowsPrunedAt(a0, a1)
+	}
+	return o.base().IntervalRowsPrunedAt(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) InvalidateDynatraceSecretPreparations(a0 string, a1 string, a2 time.Time) ([]storage.Preparation, error) {
 	if fake, ok := o.fake.(interface {
 		InvalidateDynatraceSecretPreparations(string, string, time.Time) ([]storage.Preparation, error)
@@ -5357,6 +5384,15 @@ func (o *sqliteStoreOverlay) ListIncompleteGitHubCheckLinks(a0 int) ([]*storage.
 	return o.base().ListIncompleteGitHubCheckLinks(a0)
 }
 
+func (o *sqliteStoreOverlay) ListIntervalRowRetentionCandidates(a0 context.Context, a1 time.Time, a2 int) ([]string, error) {
+	if fake, ok := o.fake.(interface {
+		ListIntervalRowRetentionCandidates(context.Context, time.Time, int) ([]string, error)
+	}); ok {
+		return fake.ListIntervalRowRetentionCandidates(a0, a1, a2)
+	}
+	return o.base().ListIntervalRowRetentionCandidates(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) ListLatestAnalysisDefinitions(a0 string, a1 string) ([]storage.AnalysisDefinition, error) {
 	if fake, ok := o.fake.(interface {
 		ListLatestAnalysisDefinitions(string, string) ([]storage.AnalysisDefinition, error)
@@ -5625,6 +5661,15 @@ func (o *sqliteStoreOverlay) ListProvisioningRequests(a0 string, a1 int, a2 int)
 		return fake.ListProvisioningRequests(a0, a1, a2)
 	}
 	return o.base().ListProvisioningRequests(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) ListPrunedRunsWithIntervalRows(a0 context.Context, a1 int) ([]string, error) {
+	if fake, ok := o.fake.(interface {
+		ListPrunedRunsWithIntervalRows(context.Context, int) ([]string, error)
+	}); ok {
+		return fake.ListPrunedRunsWithIntervalRows(a0, a1)
+	}
+	return o.base().ListPrunedRunsWithIntervalRows(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) ListRCAAutoAdmissions(a0 context.Context, a1 string, a2 int) ([]storage.RCAAutoAdmission, string, error) {
@@ -6328,6 +6373,15 @@ func (o *sqliteStoreOverlay) PruneRunChangeLog(a0 time.Time, a1 int) (int64, err
 		return fake.PruneRunChangeLog(a0, a1)
 	}
 	return o.base().PruneRunChangeLog(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) PruneRunIntervalRows(a0 context.Context, a1 string, a2 time.Time, a3 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		PruneRunIntervalRows(context.Context, string, time.Time, time.Time) (bool, error)
+	}); ok {
+		return fake.PruneRunIntervalRows(a0, a1, a2, a3)
+	}
+	return o.base().PruneRunIntervalRows(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) PublishAnalysisImportAttempt(a0 context.Context, a1 storage.AnalysisAttemptPublication) (*storage.AnalysisImport, error) {
@@ -8038,6 +8092,15 @@ func (o *sqliteStoreOverlay) SetTestComparisonBaseline(a0 string, a1 *time.Time)
 		return fake.SetTestComparisonBaseline(a0, a1)
 	}
 	return o.base().SetTestComparisonBaseline(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) StampIntervalRowsPruned(a0 context.Context, a1 string, a2 time.Time, a3 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		StampIntervalRowsPruned(context.Context, string, time.Time, time.Time) (bool, error)
+	}); ok {
+		return fake.StampIntervalRowsPruned(a0, a1, a2, a3)
+	}
+	return o.base().StampIntervalRowsPruned(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) StartAdmissionRevision() (int64, error) {

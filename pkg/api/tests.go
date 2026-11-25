@@ -41,9 +41,20 @@ func (tr *TestRunner) GetTestSummary(id string) (*ManagedTest, bool) {
 // so a small dashboard window does not copy the controller's complete retained
 // history while holding tr.mu.
 func (tr *TestRunner) GetTestMetricsWindow(id string, since *time.Time, limit int) (*ManagedTest, bool) {
+	test, ok, err := tr.GetTestMetricsWindowContext(context.Background(), id, since, limit)
+	if err != nil {
+		slog.Warn("failed to load terminal test history", "test_id", id, "error", err)
+	}
+	return test, ok
+}
+
+// GetTestMetricsWindowContext is GetTestMetricsWindow for request handlers:
+// a run whose interval rows retention removed and whose archive cannot be
+// read returns errIntervalHistoryUnavailable instead of an empty history.
+func (tr *TestRunner) GetTestMetricsWindowContext(ctx context.Context, id string, since *time.Time, limit int) (*ManagedTest, bool, error) {
 	test, ok := tr.getTestSnapshot(id, false)
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 
 	tr.mu.RLock()
@@ -61,7 +72,9 @@ func (tr *TestRunner) GetTestMetricsWindow(id string, since *time.Time, limit in
 	// instead of hydrating the runner-wide maximum and trimming it afterward.
 	if isTerminalTestStatus(test.Status) && tr.historyStore != nil && (limit > 0 || !canonicalMatches) {
 		loaded := &ManagedTest{ID: test.ID}
-		if err := tr.loadStoredTestHistoryLimit(loaded, limit); err == nil {
+		if err := tr.loadStoredTestHistoryLimitContext(ctx, loaded, limit); errors.Is(err, errIntervalHistoryUnavailable) {
+			return nil, true, err
+		} else if err == nil {
 			// A prior execution handle may remain attached for teardown. Its
 			// replacement's current point must come from durable history too,
 			// independently of the caller's since filter for historical points.
@@ -76,7 +89,9 @@ func (tr *TestRunner) GetTestMetricsWindow(id string, since *time.Time, limit in
 		// An unbounded request keeps the endpoint's historical contract. Loading the
 		// full terminal series is intentional here; unlike bounded dashboard polls,
 		// the caller explicitly omitted a limit.
-		tr.attachStoredTerminalHistory(test)
+		if err := tr.attachStoredTerminalHistoryContext(ctx, test); errors.Is(err, errIntervalHistoryUnavailable) {
+			return nil, true, err
+		}
 		test.History = selectLiveMetricsHistory(test.History, since, 0)
 	}
 	tr.attachTerminalArchiveCatalog(test)
@@ -89,7 +104,7 @@ func (tr *TestRunner) GetTestMetricsWindow(id string, since *time.Time, limit in
 	for i := range test.History {
 		scrubLiveTelemetry(test.History[i], scrubber)
 	}
-	return test, true
+	return test, true, nil
 }
 
 func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedTest, bool) {

@@ -79,7 +79,7 @@ var runChangeTrackedColumns = []string{
 	"analysis_policy_selections_json", "telemetry_acceptance_policy_id", "telemetry_budget_policy_id",
 	"scenario_auto_assigned", "start_authorization_json", "execution_plan_approval_json", "execution_plan_json",
 	"initial_provenance_json", "timeslot_id", "continuity_checkpoint_json", "execution_generation",
-	"runtime_settings_json", "materialization_key", "terminal_summary_json",
+	"runtime_settings_json", "materialization_key", "terminal_summary_json", "interval_rows_pruned_at",
 }
 
 // runChangeDifferenceSQL is the "a tracked value changed" predicate over OLD

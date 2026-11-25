@@ -865,6 +865,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			runtime_settings_json TEXT,
 			materialization_key TEXT,
 			terminal_summary_json TEXT,
+			interval_rows_pruned_at DATETIME,
 			FOREIGN KEY(timeslot_id) REFERENCES capacity_reservations(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS test_history (

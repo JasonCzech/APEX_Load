@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -152,13 +153,20 @@ func sameStoredTestHistoryIdentity(left, right *ManagedTest) bool {
 // runner-wide weighted LRU. The canonical ManagedTest retains only its latest
 // point, keeping boot and steady-state memory bounded by the cache budget.
 func (tr *TestRunner) attachStoredTerminalHistory(test *ManagedTest) {
+	_ = tr.attachStoredTerminalHistoryContext(context.Background(), test)
+}
+
+// attachStoredTerminalHistoryContext attaches the history and returns the
+// load error; failures are also logged, as attachStoredTerminalHistory's
+// callers rely on.
+func (tr *TestRunner) attachStoredTerminalHistoryContext(ctx context.Context, test *ManagedTest) error {
 	if tr == nil || test == nil || !isTerminalTestStatus(test.Status) || tr.historyStore == nil || tr.storedHistoryCache == nil {
-		return
+		return nil
 	}
 	key := storedTestHistoryCacheKey(test)
 	load := func() (*storedTestHistorySnapshot, error) {
 		loaded := &ManagedTest{ID: test.ID}
-		if err := tr.loadStoredTestHistoryLimit(loaded, maxManagedTestHistory); err != nil {
+		if err := tr.loadStoredTestHistoryLimitContext(ctx, loaded, maxManagedTestHistory); err != nil {
 			return nil, err
 		}
 		return &storedTestHistorySnapshot{
@@ -175,7 +183,7 @@ func (tr *TestRunner) attachStoredTerminalHistory(test *ManagedTest) {
 			if err != nil {
 				slog.Warn("failed to load terminal test history", "test_id", test.ID, "error", err)
 			}
-			return
+			return err
 		}
 		if tr.leadership != nil && !snapshot.LoadedAt.IsZero() && time.Since(snapshot.LoadedAt) >= storedTestHistoryHARevalidateInterval {
 			tr.storedHistoryCache.deleteTestIfRevision(test.ID, revision)
@@ -212,9 +220,10 @@ func (tr *TestRunner) attachStoredTerminalHistory(test *ManagedTest) {
 		}
 		tr.mu.RUnlock()
 		if !identityCurrent || attached {
-			return
+			return nil
 		}
 	}
+	return nil
 }
 
 func mergeStoredHistoryWithCanonicalTail(history []*LiveMetrics, canonicalTail *LiveMetrics) []*LiveMetrics {
