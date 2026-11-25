@@ -98,6 +98,11 @@ func (s *SQLiteStore) SaveArchiveFinalizationJob(job *ArchiveFinalizationJob) er
 		return err
 	}
 	defer tx.Rollback()
+	// The job's project before the run row: DeleteProject locks the project,
+	// then every run.
+	if err := keyShareOwningProjectFirst(tx, job.ProjectID); err != nil {
+		return err
+	}
 	projectQuery := `SELECT project_id FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		projectQuery += ` FOR UPDATE`
@@ -212,6 +217,9 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphan(job *ArchiveFinalizatio
 		if err != nil || !held {
 			return false, err
 		}
+	}
+	if err := keyShareOwningProjectFirst(tx, job.ProjectID); err != nil {
+		return false, err
 	}
 	projectQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0) FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
@@ -548,6 +556,9 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 		if err != nil || !held {
 			return false, err
 		}
+	}
+	if err := keyShareRunProjectFirst(tx, testID); err != nil {
+		return false, err
 	}
 	testQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0) FROM tests WHERE id = ?`
 	jobQuery := `SELECT COALESCE(intent_token, ''), project_id, archive_record_json FROM archive_finalization_jobs WHERE test_id = ?`

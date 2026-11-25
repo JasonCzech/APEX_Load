@@ -17,6 +17,11 @@ func bumpArchiveRefreshJobTx(tx *storeTx, dialect storeDialect, testID string) (
 	if testID == "" {
 		return nil, errors.New("archive refresh test id is required")
 	}
+	// The project before the run row (DeleteProject's order): the job row's
+	// project key would otherwise wait on the project while holding the run.
+	if err := keyShareRunProjectFirst(tx, testID); err != nil {
+		return nil, err
+	}
 	projectQuery := `SELECT project_id FROM tests WHERE id = ?`
 	if dialect == storeDialectPostgres {
 		projectQuery += ` FOR UPDATE`
@@ -145,6 +150,9 @@ func (s *SQLiteStore) RebindArchiveRefreshToFinalization(testID string, refreshT
 		return nil, false, err
 	}
 	defer tx.Rollback()
+	if err := keyShareRunProjectFirst(tx, testID); err != nil {
+		return nil, false, err
+	}
 	testQuery := `SELECT project_id FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`

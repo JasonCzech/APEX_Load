@@ -121,55 +121,18 @@ func TestMeasureRunChangeWriteThroughput(t *testing.T) {
 
 // TestRunChangeLogRecordsTimeslotSetNullCascade: deleting a capacity
 // reservation clears tests.timeslot_id through ON DELETE SET NULL (an RI
-// action UPDATE), and that change is logged.
+// action UPDATE), and that change is logged (shared with SQLite).
 func TestRunChangeLogRecordsTimeslotSetNullCascade(t *testing.T) {
 	store, _ := newPostgresTestStore(t, "run_change_setnull")
-	s := store.SQLiteStore
-	ids := seedRunChangeRuns(t, s, 1, "slot")
-	now := time.Now().UTC()
-	if _, err := s.db.Exec(`INSERT INTO capacity_reservations (id, project_id, start_at, end_at, approval_state, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
-		"res-1", DefaultProjectID, now, now.Add(time.Hour), now, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`UPDATE tests SET timeslot_id = 'res-1' WHERE id = ?`, ids[0]); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := s.GetRunChangeHead()
-	if _, err := s.db.Exec(`DELETE FROM capacity_reservations WHERE id = 'res-1'`); err != nil {
-		t.Fatal(err)
-	}
-	after, _ := s.GetRunChangeHead()
-	changes, _ := s.ListRunChangesAfter(before.Revision, 10)
-	if after.Revision != before.Revision+1 || len(changes) != 1 || changes[0].TestID != ids[0] {
-		t.Fatalf("SET NULL cascade not logged: head %d->%d changes %+v", before.Revision, after.Revision, changes)
-	}
+	exerciseRunChangeLogRecordsTimeslotSetNullCascade(t, store.SQLiteStore)
 }
 
 // TestRunChangeLogUpsertAndNullTransitions: ON CONFLICT DO UPDATE of a
-// tracked column logs; NULL -> ” logs; ” -> ” does not; an upsert that sets
-// only an untracked column does not.
+// tracked column logs; NULL -> ” logs; ” -> ” does not; an upsert that
+// sets only an untracked column does not (shared with SQLite).
 func TestRunChangeLogUpsertAndNullTransitions(t *testing.T) {
 	store, _ := newPostgresTestStore(t, "run_change_upsert")
-	s := store.SQLiteStore
-	ids := seedRunChangeRuns(t, s, 1, "ups")
-	id := ids[0]
-	step := func(label, stmt string, want int64) {
-		t.Helper()
-		before, _ := s.GetRunChangeHead()
-		if _, err := s.db.Exec(stmt, id); err != nil {
-			t.Fatalf("%s: %v", label, err)
-		}
-		after, _ := s.GetRunChangeHead()
-		if got := after.Revision - before.Revision; got != want {
-			t.Errorf("%s: revision moved %d, want %d", label, got, want)
-		}
-	}
-	step("set null", `UPDATE tests SET error = NULL WHERE id = ?`, 1)
-	step("null to empty", `UPDATE tests SET error = '' WHERE id = ?`, 1)
-	step("empty to empty", `UPDATE tests SET error = '' WHERE id = ?`, 0)
-	step("upsert tracked", `INSERT INTO tests (id, name, status, project_id, start_time) SELECT id, 'renamed', status, project_id, start_time FROM tests WHERE id = ? ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`, 1)
-	step("upsert untracked", `INSERT INTO tests (id, name, status, project_id, start_time) SELECT id, name, status, project_id, start_time FROM tests WHERE id = ? ON CONFLICT (id) DO UPDATE SET telemetry_checkpoint_json = 'x'`, 0)
-	step("delete", `DELETE FROM tests WHERE id = ?`, 1)
+	exerciseRunChangeLogUpsertAndNullTransitions(t, store.SQLiteStore)
 }
 
 // TestMeasureRunWriteWaitBehindSchedulerHolder (measurement, skipped unless

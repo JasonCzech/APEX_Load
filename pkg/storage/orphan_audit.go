@@ -15,8 +15,11 @@ import (
 
 // The orphan audit (data-model remediation WP4.4, with the WP4.12 checks for
 // facts stored twice) counts child rows whose parent row is missing, for every
-// reference the database does not enforce with a FOREIGN KEY. It must be clean
-// for a reference before WP4.5 constrains it (ruling R12).
+// reference the database does not enforce with a FOREIGN KEY. It had to be
+// clean for a reference before WP4.5 constrained it (ruling R12); since
+// WP4.5 it covers what is still unenforced: the logical references kept
+// without a key and any hub column a database lacks a key on (a database
+// whose constraints are missing or were dropped).
 //
 // The reference list is derived, never copied: schemacatalog.LogicalRefs plus
 // every project_id/domain_id column (schemacatalog.HubColumns) that the live

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // ErrOwnedProjectNotFound is returned when a project-owned mutation names a
@@ -38,6 +39,26 @@ func keyShareOwningProjectFirstContext(ctx context.Context, executor testSaveExe
 		return fmt.Errorf("lock the owning project: %w", err)
 	}
 	return nil
+}
+
+// keyShareRunProjectFirst is keyShareOwningProjectFirst for a writer that
+// knows only the run: it reads the run's project without a lock and
+// key-shares it before the caller locks the run row (DeleteProject locks the
+// project, then every run). A missing run is left to the caller's own lock to
+// report. A no-op on SQLite and outside a transaction.
+func keyShareRunProjectFirst(executor testSaveExecutor, testID string) error {
+	tx, ok := executor.(*storeTx)
+	if !ok || tx.dialect != storeDialectPostgres {
+		return nil
+	}
+	var projectID string
+	if err := tx.QueryRow(`SELECT project_id FROM tests WHERE id = ?`, strings.TrimSpace(testID)).Scan(&projectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("read the run's project: %w", err)
+	}
+	return keyShareOwningProjectFirst(tx, projectID)
 }
 
 func lockProjectForOwnedMutation(tx *storeTx, projectID string) (string, error) {

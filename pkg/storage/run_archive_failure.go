@@ -51,6 +51,9 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 			return false, err
 		}
 	}
+	if err := keyShareOwningProjectFirst(tx, failure.ProjectID); err != nil {
+		return false, err
+	}
 	query := `SELECT project_id, start_time, end_time, status FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
@@ -119,6 +122,17 @@ func (s *SQLiteStore) GetRunArchiveFailure(testID string) (*RunArchiveFailure, e
 		return nil, err
 	}
 	return &failure, nil
+}
+
+// keyShareTerminalRunProjectFirst is the first lock of a status transaction
+// that ends in recordUnconfirmedTerminalArchive (or a failed occurrence): both
+// write project-keyed rows after the run row is locked by the status UPDATE,
+// so the project is key-shared before it (DeleteProject's order).
+func keyShareTerminalRunProjectFirst(tx *storeTx, id, status string) error {
+	if status != "COMPLETE" && status != "FAILED" && status != "ABORTED" {
+		return nil
+	}
+	return keyShareRunProjectFirst(tx, id)
 }
 
 // recordUnconfirmedTerminalArchive shares the lifecycle transaction: a terminal

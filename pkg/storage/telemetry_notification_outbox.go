@@ -152,6 +152,11 @@ var errTelemetryNotificationCapacity = errors.New("telemetry notification run li
 // The archive completion path shares this transaction; it must not acknowledge
 // the catalog before the immutable notification decision is durable.
 func (s *SQLiteStore) enqueueTelemetryNotificationTx(tx *storeTx, in TelemetryNotification, id, raw string, now time.Time) (string, string, error) {
+	// The event's project before the run row (DeleteProject's order); inside
+	// archive completion the project is already key-shared.
+	if err := keyShareOwningProjectFirst(tx, in.ProjectID); err != nil {
+		return id, "", err
+	}
 	held, err := s.lockTelemetryNotificationRun(tx, in)
 	if err != nil || !held {
 		return id, "fenced", err

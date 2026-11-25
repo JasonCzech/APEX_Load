@@ -165,7 +165,7 @@ func TestNoStorageFunctionWritesSchedulerTablesAfterAdmissionOnlyTables(t *testi
 // scenario and schedule deletes are not here: they lock the two singletons in
 // order before they commit (lockPostgresRevisionSingletonsBeforeCommit).
 var runRevisionLockOrderExceptions = map[string]string{
-	"sqlite_scenario_occurrence_lifecycle.go: reconcileQueuedScenarioScheduleOccurrenceForTest writes scenario_schedules after scenario_schedule_occurrences": "its one caller, the run start, locks scheduler_content_revision then start_admission_revision explicitly before commit (validateExpectedPostgresStartAdmissionRevision), so the deferred triggers find both held",
+	"sqlite_scenario_occurrence_lifecycle.go: reconcileQueuedScenarioScheduleOccurrenceForTest writes scenario_schedules after scenario_schedule_occurrences": "the run start (deployment_lease.go) locks scheduler_content_revision then start_admission_revision explicitly before commit (validateExpectedPostgresStartAdmissionRevision), so the deferred triggers find both held; its other callers, the prelaunch abort in SaveTest and the FAILED transitions of UpdateTestStatus*, need none: at run time they write the parent schedule before the occurrence and no admission-only table earlier, so the deferred triggers take scheduler then admission (TestPostgresFailedOccurrenceReconcileLocksRevisionSingletonsInOrder)",
 }
 
 // revisionGuardCalls reports whether body calls the named function.

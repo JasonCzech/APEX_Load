@@ -349,15 +349,11 @@ func (s *SQLiteStore) updateScriptConditional(
 		return nil, err
 	}
 	script.UpdatedAt = versionTimestamp()
-	query := `UPDATE scripts SET
-		ref_key = ?, name = ?, protocol = ?, version = ?, folder_id = ?,
-		generated_by = ?, generated_from = ?, metadata_json = ?, goal_config_json = ?, config = ?, data_sources = ?, parameters = ?, init = ?, actions = ?, teardown = ?, updated_at = ?
+	// The shared body assignment list (core_table_columns.go): a blank
+	// incoming ref_key keeps the stored one.
+	query := `UPDATE scripts SET ` + scriptBodyFromArgs + `
 		WHERE id = ? AND project_id = ? AND CAST(updated_at AS TEXT) = ?`
-	args := []any{
-		script.RefKey, script.Name, script.Protocol, script.Version, script.FolderID,
-		script.GeneratedBy, script.GeneratedFrom,
-		encoded.metadata, encoded.goals, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown,
-		script.UpdatedAt, script.ID, script.ProjectID, currentUpdatedRaw}
+	args := joinArgs(scriptBodyUpdateValues(script, encoded), []any{script.ID, script.ProjectID, currentUpdatedRaw})
 	if expected != nil {
 		query += ` AND content_revision = ?`
 		args = append(args, expected.ContentRevision)

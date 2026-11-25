@@ -1437,6 +1437,15 @@ func (o *sqliteStoreOverlay) CountRunIntervalRows(a0 context.Context, a1 string)
 	return o.base().CountRunIntervalRows(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) CountRunIntervalRowsWithLatency(a0 context.Context, a1 string) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		CountRunIntervalRowsWithLatency(context.Context, string) (int64, error)
+	}); ok {
+		return fake.CountRunIntervalRowsWithLatency(a0, a1)
+	}
+	return o.base().CountRunIntervalRowsWithLatency(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) CountScenarioScheduleOccurrencesByStatus() (map[string]int, error) {
 	if fake, ok := o.fake.(interface {
 		CountScenarioScheduleOccurrencesByStatus() (map[string]int, error)

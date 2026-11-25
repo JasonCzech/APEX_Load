@@ -87,6 +87,39 @@ const (
 	archiveRetentionKeptUnchecked           = "kept: interval row retention could not be checked"
 )
 
+// errArchiveKeptPrunedHistory refuses an archive delete, under the run's
+// archive commit fence, when the run's interval rows were pruned: the archive
+// is then the only copy of its interval history. Interval-row retention takes
+// the same fence, so a prune between the retention plan and the delete is
+// seen here (the plan's keepPrunedHistoryArchives read is advisory).
+// archivePruneBeforeObjectDeleteTestHook, when set by a test, runs just
+// before pruneRunArchiveUnderFence's last pruned-history check.
+var archivePruneBeforeObjectDeleteTestHook func(testID string)
+
+var errArchiveKeptPrunedHistory = errors.New("archive kept: the run's interval rows were pruned and the archive is their only copy")
+
+// errArchiveKeptUnreadableStamp is errArchiveKeptPrunedHistory when the
+// prune stamp could not be read.
+var errArchiveKeptUnreadableStamp = fmt.Errorf("%w (%s)", errArchiveKeptPrunedHistory, archiveRetentionKeptUnchecked)
+
+// refuseArchiveDeleteOfPrunedHistory is the fenced re-check: nil when
+// APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY=1, when the run is gone
+// (run and project deletes clean up after the durable delete) or not pruned.
+// An unreadable stamp also keeps the archive.
+func (s *Server) refuseArchiveDeleteOfPrunedHistory(ctx context.Context, testID string) error {
+	if s == nil || s.runner == nil || strings.TrimSpace(os.Getenv(envArchiveRetentionIncludePrunedHistory)) == "1" {
+		return nil
+	}
+	prunedAt, err := s.runner.intervalRowsPrunedAt(ctx, testID)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errArchiveKeptUnreadableStamp, err)
+	}
+	if prunedAt != nil {
+		return errArchiveKeptPrunedHistory
+	}
+	return nil
+}
+
 // keepPrunedHistoryArchives takes out of candidates the archives of runs
 // whose interval rows were pruned: the archive is then the only copy of the
 // run's interval history. APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY=1
@@ -304,7 +337,17 @@ func (s *Server) handleApplyArchiveRetention(w http.ResponseWriter, r *http.Requ
 		if !ok && candidate.ArchivePath != "" {
 			record = &storage.RunArchiveRecord{TestID: candidate.TestID, ArchivePath: candidate.ArchivePath}
 		}
-		if err := s.pruneRunArchive(r.Context(), record); err != nil {
+		if err := s.pruneRunArchive(r.Context(), record); errors.Is(err, errArchiveKeptPrunedHistory) {
+			// Pruned after the plan: kept, as the plan would have.
+			reason := archiveRetentionKeptPrunedHistory
+			if errors.Is(err, errArchiveKeptUnreadableStamp) {
+				reason = archiveRetentionKeptUnchecked
+			}
+			kept = append(kept, ArchiveRetentionKept{TestID: candidate.TestID, ArchivePath: candidate.ArchivePath, Reason: reason})
+			summary.KeptCount++
+			result.Status = "kept"
+			result.Reason = reason
+		} else if err != nil {
 			result.Status = "failed"
 			result.Error = err.Error()
 			summary.FailedCount++
@@ -382,6 +425,9 @@ func (s *Server) pruneRunArchiveUnderFence(ctx context.Context, record *storage.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := s.refuseArchiveDeleteOfPrunedHistory(ctx, record.TestID); err != nil {
+		return err
+	}
 	if err := s.ensureArchiveCleanupIntent(record); err != nil {
 		return err
 	}
@@ -406,6 +452,22 @@ func (s *Server) pruneRunArchiveUnderFence(ctx context.Context, record *storage.
 				return fmt.Errorf("cancel archive refresh before prune: %w", err)
 			}
 		}
+	}
+	// Once more just before the first irreversible step: the fence is this
+	// controller's, so a new leader after an execution-lease handoff may
+	// have stamped the run since the check above (its interval-row retention
+	// saw no cleanup intent yet). The archive is then kept and the intent
+	// written above is withdrawn.
+	if hook := archivePruneBeforeObjectDeleteTestHook; hook != nil {
+		hook(record.TestID)
+	}
+	if err := s.refuseArchiveDeleteOfPrunedHistory(ctx, record.TestID); err != nil {
+		if errors.Is(err, errArchiveKeptPrunedHistory) {
+			if cleanupErr := s.completeArchiveCleanupIntent(record.TestID); cleanupErr != nil {
+				return errors.Join(err, cleanupErr)
+			}
+		}
+		return err
 	}
 	if err := deleteArchiveBackendObjects(ctx, record); err != nil {
 		return err

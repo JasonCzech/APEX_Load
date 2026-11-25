@@ -168,10 +168,8 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 		{name: "DeleteScenario run count", query: `SELECT COUNT(*) FROM tests WHERE scenario_id = ?`, args: []any{scenario}, index: "idx_tests_scenario_id"},
 		{name: "DeleteFolder run count", query: `SELECT COUNT(*) FROM tests WHERE folder_id = ?`, args: []any{"folder-plan"}, index: "idx_tests_folder_id"},
 		// The run terms of the reference counts in sqlite_projects.go, as written.
-		{name: "DeleteApplication run count", query: `SELECT COUNT(*) FROM tests WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)`, args: []any{application, application}, index: "idx_tests_application_id",
-			postgresScans: "the OR with an IN (subquery) term becomes a hashed SubPlan filter, which no index or BitmapOr can serve; the indexes serve the foreign-key checks and this count only on SQLite until the statement is rewritten"},
-		{name: "DeleteApplication run count: release branch", query: `SELECT COUNT(*) FROM tests WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)`, args: []any{application, application}, index: "idx_tests_release_id",
-			postgresScans: "the OR with an IN (subquery) term becomes a hashed SubPlan filter, which no index or BitmapOr can serve; the indexes serve the foreign-key checks and this count only on SQLite until the statement is rewritten"},
+		{name: "DeleteApplication run count", query: applicationRunCountQuery, args: []any{application}, index: "idx_tests_application_id"},
+		{name: "DeleteApplication run count: release branch", query: applicationReleaseRunCountQuery, args: []any{application}, index: "idx_tests_release_id"},
 		{name: "ArchiveRelease and DeleteRelease run count", query: `SELECT COUNT(*) FROM tests WHERE release_id IN (SELECT id FROM releases WHERE project_id = ? AND COALESCE(NULLIF(group_id, ''), id) = ?)`, args: []any{project, release}, index: "idx_tests_release_id"},
 		// WP2.3 ref-key lookups.
 		{name: "GetTestContext by ref key", query: getTestByIDOrRefKeyQuery, args: []any{run.RefKey, run.RefKey}, index: "idx_tests_ref_key"},

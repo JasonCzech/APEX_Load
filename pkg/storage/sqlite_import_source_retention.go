@@ -104,6 +104,11 @@ func (s *SQLiteStore) RetainImportSource(retention *ImportSourceRetention) (*Imp
 		return nil, err
 	}
 	defer tx.Rollback()
+	// The project before the script row (DeleteProject's order): the revision
+	// rows written below are project-keyed.
+	if err := keyShareOwningProjectFirst(tx, projectID); err != nil {
+		return nil, err
+	}
 
 	// Retention is a second durable boundary after the script commit. Lock the
 	// live script before reading it, then keep that lock through revision

@@ -18,8 +18,10 @@ package api
 // database rows refuse with ErrIntervalRowsPruned.
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -238,6 +240,17 @@ func (tr *TestRunner) verifyArchiveHoldsIntervalRows(ctx context.Context, store 
 	if strings.TrimSpace(record.ManifestSHA256) == "" {
 		return errors.New("archive record has no manifest checksum")
 	}
+	// An archive with a pending cleanup is going away (retention or a
+	// publication change queued it): it is not a copy to prune against.
+	if cleanup, ok := tr.archiveStore.(interface {
+		GetArchiveCleanupJob(string) (*storage.ArchiveCleanupJob, error)
+	}); ok {
+		if _, err := cleanup.GetArchiveCleanupJob(testID); err == nil {
+			return errors.New("archive cleanup is pending")
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check archive cleanup: %w", err)
+		}
+	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
 		return fmt.Errorf("open archive: %w", err)
@@ -266,7 +279,7 @@ func (tr *TestRunner) verifyArchiveHoldsIntervalRows(ctx context.Context, store 
 	if manifest.IntervalSummariesFile == "" || manifest.IntervalSummaryCount <= 0 {
 		return errors.New("archive has no interval file")
 	}
-	archived, err := countArchiveIntervalRows(ctx, record, manifest)
+	archived, archivedLatency, err := countArchiveIntervalRows(ctx, record, manifest)
 	if err != nil {
 		return err
 	}
@@ -280,33 +293,61 @@ func (tr *TestRunner) verifyArchiveHoldsIntervalRows(ctx context.Context, store 
 	if archived < stored {
 		return fmt.Errorf("archive holds %d intervals, the database %d", archived, stored)
 	}
+	// The latency probe series exists only in the rows and in archives
+	// written since the archive recorded it: an older archive is not a copy.
+	storedLatency, err := store.CountRunIntervalRowsWithLatency(ctx, testID)
+	if err != nil {
+		return fmt.Errorf("count interval latency probes: %w", err)
+	}
+	if archivedLatency < storedLatency {
+		return fmt.Errorf("archive holds %d interval latency probes, the database %d", archivedLatency, storedLatency)
+	}
 	return nil
 }
 
-// countArchiveIntervalRows counts the interval file's records without
-// decoding them; the caller holds the materialization lease.
-func countArchiveIntervalRows(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) (int64, error) {
+// archiveIntervalLatencyProbe decodes only whether an archived interval
+// carries a latency probe.
+type archiveIntervalLatencyProbe struct {
+	Latency *json.RawMessage `json:"latency,omitempty"`
+}
+
+// countArchiveIntervalRows counts the interval file's records, and those that
+// carry a latency probe; the caller holds the materialization lease.
+func countArchiveIntervalRows(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) (int64, int64, error) {
 	file, _, err := openArchiveArtifactForRead(record.ArchivePath, manifest.IntervalSummariesFile)
 	if err != nil {
-		return 0, fmt.Errorf("open archive interval file: %w", err)
+		return 0, 0, fmt.Errorf("open archive interval file: %w", err)
 	}
 	defer file.Close()
 	scanner := newArchiveJSONLScanner(file)
-	var count int64
+	var count, latency int64
 	for scanner.Scan() {
 		if count%4096 == 0 {
 			if err := ctx.Err(); err != nil {
-				return 0, err
+				return 0, 0, err
 			}
 		}
-		if len(strings.TrimSpace(scanner.Text())) > 0 {
-			count++
+		line := scanner.Bytes()
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		count++
+		// Most rows have no probe: decode only rows that name the key.
+		if !bytes.Contains(line, []byte(`"latency"`)) {
+			continue
+		}
+		var probe archiveIntervalLatencyProbe
+		if err := json.Unmarshal(line, &probe); err != nil {
+			return 0, 0, fmt.Errorf("decode archived interval %d: %w", count, err)
+		}
+		if probe.Latency != nil && string(*probe.Latency) != "null" {
+			latency++
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return 0, fmt.Errorf("read archive interval file: %w", err)
+		return 0, 0, fmt.Errorf("read archive interval file: %w", err)
 	}
-	return count, nil
+	return count, latency, nil
 }
 
 // intervalRowsPrunedAt reports when retention pruned the run's interval rows
@@ -479,6 +520,7 @@ type archiveHistoryRow struct {
 	Browser             *BrowserLiveMetrics                    `json:"browser,omitempty"`
 	BrowserByDevice     map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
 	Telemetry           *TelemetryHealth                       `json:"telemetry,omitempty"`
+	Latency             *NetworkLatency                        `json:"latency,omitempty"`
 }
 
 // archiveHistoryHeap is a min-heap by timestamp of the newest rows seen.
@@ -554,8 +596,8 @@ func readArchiveHistoryWindow(ctx context.Context, record *storage.RunArchiveRec
 }
 
 // archiveHistoryRowToLiveMetrics restores an archived interval as the
-// database row would have (intervalSummaryRecordToLiveMetrics). The archive
-// row keeps no native interval evidence and no latency probe; those stay
+// database row would have (intervalSummaryRecordToLiveMetrics), latency probe
+// included. The archive row keeps no native interval evidence; it stays
 // absent, and native evidence of a finished run is read from the archive's
 // own evidence files.
 func archiveHistoryRowToLiveMetrics(row *archiveHistoryRow) *LiveMetrics {
@@ -589,6 +631,7 @@ func archiveHistoryRowToLiveMetrics(row *archiveHistoryRow) *LiveMetrics {
 		ByRegion:            archiveIntervalTransactionsToLive(row.ByRegion),
 		Browser:             row.Browser,
 		BrowserByDevice:     row.BrowserByDevice,
+		Latency:             row.Latency,
 	}
 	if telemetry := row.Telemetry; telemetry != nil {
 		live.Telemetry = &TelemetryHealth{

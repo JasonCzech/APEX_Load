@@ -153,7 +153,7 @@ var schemaLintAllowances = map[schemaLintKey]string{
 
 	// L4: project_id / test_id with no foreign key. Seeded from
 	// retainedAfterProjectDeletionTables, retainedAfterTestDeletionTables
-	// (sqlite_deletion_graph_coverage_test.go) and cmd/datamodeldoc logicalRefs.
+	// (orphan_audit_policy.go) and schemacatalog.LogicalRefs.
 	{schemaLintRuleScopeForeignKey, "analysis_attempt_journal.project_id"}:          "Exact writer/publication proof survives project deletion; retained after project delete, so no foreign key (WP4.5: leave)",
 	{schemaLintRuleScopeForeignKey, "analysis_cleanup_jobs.project_id"}:             "Physical analytics cleanup must outlive project metadata; retained after project delete, so no foreign key (WP4.5: leave)",
 	{schemaLintRuleScopeForeignKey, "analysis_upload_writers.project_id"}:           "Exact upload owners survive project deletion; retained after project delete, so no foreign key (WP4.5: leave)",
