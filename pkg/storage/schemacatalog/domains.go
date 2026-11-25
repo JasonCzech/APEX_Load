@@ -38,8 +38,8 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "Script authoring & import",
-		Summary: "A script belongs to a project and can sit in a project folder; scripts outside any folder have no folder_id. A script's DSL body (configuration, parameters, data sources, init, actions and teardown) is stored in columns of its own row. Recordings, import receipts and Bruno source revisions record where a script came from.",
-		Tables: []string{"folders", "scripts", "script_recordings", "reusable_blocks", "correlation_rulesets", "object_repositories",
+		Summary: "A script belongs to a project and can sit in a project folder; scripts outside any folder have no folder_id. A script's DSL body (configuration, parameters, data sources, init, actions and teardown) is stored in columns of its own row. Recordings, import receipts and Bruno source revisions record where a script came from. script_data_pool_links holds one row per dataset that links a shared data pool, and scripts.import_source the import source the metadata names; both are copies kept in step with the script's JSON on every write, for the filters that would otherwise scan it.",
+		Tables: []string{"folders", "scripts", "script_data_pool_links", "script_recordings", "reusable_blocks", "correlation_rulesets", "object_repositories",
 			"authoring_sessions", "authoring_mutation_receipts", "import_assets", "direct_import_receipts",
 			"bruno_source_artifacts", "bruno_source_revisions", "bruno_native_import_batches", "grafana_import_sessions",
 			"protected_source_secret_sessions", "replay_session_leases", "replay_artifact_receipts"},

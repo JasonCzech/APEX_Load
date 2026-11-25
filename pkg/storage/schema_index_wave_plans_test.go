@@ -177,7 +177,10 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 		{name: "GetScenarioAuthoringSnapshotByRefKey", query: scenarioAuthoringByRefKeyQuery, args: []any{scenarioRef}, index: "idx_scenarios_ref_key"},
 		// scripts and the library.
 		{name: "ListScriptAuthoringSnapshots(project)", query: `SELECT ` + scriptSelectColumns(f.store.db.dialect) + ` FROM scripts WHERE project_id = ? ORDER BY created_at DESC, id`, args: []any{project}, index: "idx_scripts_project_id_created_at_id", noSort: true,
-			postgresSorts: "a project holds about ten scripts at M and forty at L: PostgreSQL reads them through the index and sorts them in memory, which costs less than an ordered index scan"},
+			postgresSorts: "a project holds about ten scripts at M and forty at L: PostgreSQL reads them through the index and sorts them in memory, which costs less than an ordered index scan",
+			// WP5.6: idx_scripts_project_id_import_source also leads on
+			// project_id and is the smaller index, so a plan that sorts may read it.
+			postgresIndexes: []string{"idx_scripts_project_id_created_at_id", "idx_scripts_project_id_import_source"}},
 		{name: "DeleteFolder script count", query: `SELECT COUNT(*) FROM scripts WHERE folder_id = ?`, args: []any{"folder-plan"}, index: "idx_scripts_folder_id"},
 		{name: "scenarios using a script", query: `SELECT DISTINCT scenario_id FROM scenario_scripts WHERE script_id = ?`, args: []any{script}, index: "idx_scenario_scripts_script_id"},
 		// Tables seedIndexWavePlanTables fills.
@@ -209,6 +212,14 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 		{name: "ListGitHubWebhookDeliveries", query: `SELECT delivery_id, received_at FROM github_webhook_deliveries ORDER BY received_at DESC LIMIT ?`, args: []any{50}, index: "idx_github_webhook_deliveries_received_at", noSort: true},
 		{name: "ListUsageAccountingSnapshots", query: `SELECT id, project_id, generated_at, payload_json, created_at FROM usage_accounting_snapshots ORDER BY generated_at DESC, created_at DESC LIMIT ? OFFSET ?`, args: []any{100, 0}, index: "idx_usage_accounting_snapshots_generated_at_created_at", noSort: true},
 		{name: "ListCapacityReservationsByTimeRange", query: capacityReservationSelect + ` WHERE start_at < ? AND end_at > ? ORDER BY start_at ASC`, args: []any{windowStart.Add(24 * time.Hour), windowStart}, index: "idx_capacity_reservations_start_at_end_at", noSort: true},
+		// WP5.6 promoted fields: the three rewritten reads, and the monitor
+		// source check on the existing source_id column.
+		{name: "ListProjectDataPoolScriptLinks", query: projectDataPoolScriptLinksQuery(f.store.db.dialect), args: []any{project}, index: "idx_script_data_pool_links_project_id"},
+		{name: "DeleteDataPool linking scripts", query: scriptsLinkingDataPoolQuery, args: []any{indexWavePlanPoolID(1)}, index: "idx_script_data_pool_links_pool_id"},
+		{name: "ListImportedScriptIdentities", query: importedScriptIdentitiesQuery(f.store.db.dialect), args: []any{project, "jmeter"}, index: "idx_scripts_project_id_import_source"},
+		{name: "PollDynatraceCancellationJobs", query: dynatraceCancellationJobsQuery, args: dynatraceCancellationJobsArgs(f.seed.Epoch, 100), index: "idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id", noSort: true,
+			postgresSorts: "about 200 of 20,000 jobs at M are Dynatrace jobs holding a cursor: PostgreSQL reads them through the index with a bitmap scan and sorts them in memory, cheaper than an ordered index scan"},
+		{name: "monitorResourceInUseTx source", query: monitorSourceJobInUseQuery, args: joinArgs([]any{project, indexWavePlanMonitorSourceID(1)}, monitorJobLiveArgs), index: "idx_monitor_jobs_source"},
 		// Tables the fixture leaves empty: SQLite only.
 		{name: "deleteRCAForTestTx critiques", query: `DELETE FROM rca_critiques WHERE test_id = ?`, args: []any{run.ID}, index: "idx_rca_critiques_test_id", sqliteOnly: true},
 		{name: "ListProjectLiveTableMaintenance attachment probe", query: `SELECT 1 FROM project_live_table_attachments a WHERE a.table_id = ? AND a.state = 'detached'`, args: []any{"table-plan"}, index: "idx_project_live_table_attachments_table_id", sqliteOnly: true},
@@ -219,6 +230,59 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 }
 
 func indexWavePlanPoolID(n int) string { return fmt.Sprintf("plan-pool-%03d", n) }
+
+func indexWavePlanMonitorSourceID(n int) string { return fmt.Sprintf("plan-source-%03d", n) }
+
+// seedPromotedFieldPlanTables (WP5.6) gives the promoted fields their
+// volume: about half the fixture's scripts name an import source, link rows
+// spread over the scripts and the plan pools, and monitor jobs spread over
+// packs, sources and expiry times with a cursor on one in a hundred.
+func seedPromotedFieldPlanTables(t *testing.T, f *scaleFixture, rowsPerTable int, runs []string, at func(int) time.Time) {
+	t.Helper()
+	type scriptRef struct{ id, project string }
+	var scripts []scriptRef
+	rows, err := f.store.db.Query(`SELECT id, project_id FROM scripts ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var ref scriptRef
+		if err := rows.Scan(&ref.id, &ref.project); err != nil {
+			t.Fatal(err)
+		}
+		scripts = append(scripts, ref)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	for n, script := range scripts {
+		source := []any{"jmeter", "har", nil, nil}[n%4]
+		if _, err := f.store.db.Exec(`UPDATE scripts SET import_source = ? WHERE id = ?`, source, script.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var seeded [][]any
+	for n := range rowsPerTable {
+		script := scripts[n%len(scripts)]
+		seeded = append(seeded, []any{script.id, n / len(scripts), script.project, indexWavePlanPoolID(n % 50), "dataset"})
+	}
+	planBulkInsert(t, f, "script_data_pool_links", []string{"script_id", "ordinal", "project_id", "pool_id", "alias"}, seeded)
+
+	packs := []string{"prometheus", "elastic", "appdynamics", "dynatrace"}
+	states := []string{"collecting", "reconciling", "stopped", "incomplete"}
+	seeded = nil
+	for n := range rowsPerTable {
+		run := runs[n%len(runs)]
+		seeded = append(seeded, []any{fmt.Sprintf("plan-job-%06d", n), DefaultProjectID, run, "", states[n%len(states)], at(n), "{}",
+			indexWavePlanMonitorSourceID(n % 200), packs[n%len(packs)], n%100 == 3, false})
+	}
+	planBulkInsert(t, f, "run_monitor_jobs", []string{"id", "project_id", "test_id", "collector_id", "state", "expires_at", "payload", "source_id", "pack", "has_provider_cursor", "retired_continuations_pending"}, seeded)
+	// The project of each job is its run's, as startRunMonitorsTx writes it.
+	if _, err := f.store.db.Exec(`UPDATE run_monitor_jobs SET project_id = (SELECT project_id FROM tests WHERE tests.id = run_monitor_jobs.test_id) WHERE id LIKE 'plan-job-%'`); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // planBulkInsert writes rows into table in multi-row INSERTs.
 func planBulkInsert(t *testing.T, f *scaleFixture, table string, columns []string, rows [][]any) {
@@ -355,4 +419,5 @@ func seedIndexWavePlanTables(t *testing.T, f *scaleFixture) {
 		}
 		planBulkInsert(t, f, table.name, table.columns, seeded)
 	}
+	seedPromotedFieldPlanTables(t, f, rowsPerTable, runs, at)
 }
