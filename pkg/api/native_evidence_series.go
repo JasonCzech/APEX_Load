@@ -84,6 +84,12 @@ func nativeMetricUnit(q storage.AnalyticsQuery) string {
 		return "observations"
 	}
 }
+
+// handleNativeEvidenceSeries answers a live query of a run whose interval
+// rows were pruned from its archive, 409 when the query has no archive form
+// and 503 when the archive cannot be read (WP5.7).
+//
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleNativeEvidenceSeries(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	var q storage.AnalyticsQuery
@@ -108,12 +114,32 @@ func (s *Server) handleNativeEvidenceSeries(w http.ResponseWriter, r *http.Reque
 	}
 	var result NativeEvidenceResponse
 	var err error
-	if q.EvidenceMode == "live" {
+	// A finished run whose interval rows retention removed has no live native
+	// evidence left: its archive answers the query (WP5.7).
+	prunedLive := false
+	if q.EvidenceMode == "live" && s.runner != nil {
+		if prunedAt, pruneErr := s.runner.intervalRowsPrunedAt(ctx, run.ID); pruneErr != nil {
+			writeError(w, 500, "failed to check interval row retention")
+			return
+		} else if prunedAt != nil {
+			prunedLive = true
+			q.EvidenceMode, q.LiveBucketMode = "archive", ""
+			if err := storage.ValidateNativeEvidenceQuery(q); err != nil {
+				writeError(w, 409, "the run's interval rows were removed by retention and this live query has no archive equivalent: "+err.Error())
+				return
+			}
+		}
+	}
+	if q.EvidenceMode == "live" && !prunedLive {
 		if s.runner == nil {
 			writeError(w, 409, "live history unavailable")
 			return
 		}
-		live, exists := s.runner.GetTestMetricsWindow(run.ID, nil, 1000)
+		live, exists, liveErr := s.runner.GetTestMetricsWindowContext(ctx, run.ID, nil, 1000)
+		if liveErr != nil {
+			writeIntervalHistoryUnavailable(w, liveErr)
+			return
+		}
 		if !exists || live.StartedAt == nil {
 			writeError(w, 409, "execution start unavailable")
 			return
@@ -126,6 +152,9 @@ func (s *Server) handleNativeEvidenceSeries(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		result, err = buildNativeGroupedArchive(ctx, record, q)
+		if err == nil && prunedLive {
+			result.Warnings = append(result.Warnings, "The run's interval rows were removed by retention; this series is built from its completed archive.")
+		}
 	}
 	if err == nil && q.Derivation != nil {
 		err = applyNativeEvidenceDerivation(run.ProjectID, q, &result)

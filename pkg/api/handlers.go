@@ -780,13 +780,21 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 
+// handleGetMetrics answers 503 when a run's interval rows were pruned and
+// its archive cannot be read (WP5.7).
+//
+// OpenAPI-Responses: 503
 func (s *Server) handleGetMetrics(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	historySince, historyLimit, ok := liveMetricsHistoryWindowFromQuery(w, r.URL.Query())
 	if !ok {
 		return
 	}
-	test, ok := s.runner.GetTestMetricsWindow(id, historySince, historyLimit)
+	test, ok, err := s.runner.GetTestMetricsWindowContext(r.Context(), id, historySince, historyLimit)
+	if err != nil {
+		writeIntervalHistoryUnavailable(w, err)
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "test not found")
 		return

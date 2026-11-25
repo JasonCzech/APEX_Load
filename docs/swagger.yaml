@@ -44489,6 +44489,21 @@ paths:
                       required:
                         - path
                         - status
+                  kept:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        archive_path:
+                          type: string
+                        reason:
+                          type: string
+                        test_id:
+                          type: string
+                      required:
+                        - archive_path
+                        - reason
+                        - test_id
                   plan_fingerprint:
                     type: string
                   results:
@@ -44528,6 +44543,9 @@ paths:
                         type: integer
                         format: int64
                       har_pruned_count:
+                        type: integer
+                        format: int64
+                      kept_count:
                         type: integer
                         format: int64
                       pruned_count:
@@ -44682,6 +44700,21 @@ paths:
                       required:
                         - path
                         - status
+                  kept:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        archive_path:
+                          type: string
+                        reason:
+                          type: string
+                        test_id:
+                          type: string
+                      required:
+                        - archive_path
+                        - reason
+                        - test_id
                   plan_fingerprint:
                     type: string
                   results:
@@ -44721,6 +44754,9 @@ paths:
                         type: integer
                         format: int64
                       har_pruned_count:
+                        type: integer
+                        format: int64
+                      kept_count:
                         type: integer
                         format: int64
                       pruned_count:
@@ -661455,6 +661491,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
@@ -662930,6 +662972,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:

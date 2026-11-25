@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 100,
-  "fingerprint": "c787d6ce1bdd06cc9d6b3c0f39c53786f2a05d2f2053f32ce38c37836c42c10b",
+  "fingerprint": "b8c9b00aeae1dffc397f3218ddff5c20df7d503804f45da80606f4840ffc2baf",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -4226,6 +4226,7 @@
         {"name":"groups_json","type":"TEXT"},
         {"name":"id","type":"TEXT"},
         {"name":"initial_provenance_json","type":"TEXT"},
+        {"name":"interval_rows_pruned_at","type":"DATETIME"},
         {"name":"joint_evidence_json","type":"TEXT"},
         {"name":"materialization_key","type":"TEXT"},
         {"name":"monitor_bindings_json","type":"TEXT"},

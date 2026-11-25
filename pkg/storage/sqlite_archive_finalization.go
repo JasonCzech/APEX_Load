@@ -648,7 +648,7 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 			completed_at=excluded.completed_at`, record.TestID, record.RefKey, record.SchemaVersion,
 		record.ArchiveBackend, record.ArchivePath, record.ManifestPath, record.ManifestSHA256,
 		record.ArchiveURI, record.ManifestURI, record.TransactionCount, record.ResourceSampleCount,
-		record.IntervalSummaryCount, record.TrendPointJSON, record.CreatedAt, record.CompletedAt); err != nil {
+		record.IntervalSummaryCount, record.TrendPointJSON, record.CreatedAt.UTC(), record.CompletedAt.UTC()); err != nil {
 		return false, err
 	}
 	result, err := tx.Exec(`DELETE FROM archive_finalization_jobs WHERE test_id = ? AND intent_token = ?`, testID, intentToken)

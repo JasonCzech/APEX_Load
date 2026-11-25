@@ -2059,10 +2059,18 @@ func (tr *TestRunner) loadStoredTestHistoryFrom(test *ManagedTest, prefetch *sto
 }
 
 func (tr *TestRunner) loadStoredTestHistoryLimit(test *ManagedTest, limit int) error {
-	return tr.loadStoredTestHistoryLimitFrom(test, limit, nil)
+	return tr.loadStoredTestHistoryLimitContext(context.Background(), test, limit)
+}
+
+func (tr *TestRunner) loadStoredTestHistoryLimitContext(ctx context.Context, test *ManagedTest, limit int) error {
+	return tr.loadStoredTestHistoryLimitFromContext(ctx, test, limit, nil)
 }
 
 func (tr *TestRunner) loadStoredTestHistoryLimitFrom(test *ManagedTest, limit int, prefetch *storedRunPrefetch) error {
+	return tr.loadStoredTestHistoryLimitFromContext(context.Background(), test, limit, prefetch)
+}
+
+func (tr *TestRunner) loadStoredTestHistoryLimitFromContext(ctx context.Context, test *ManagedTest, limit int, prefetch *storedRunPrefetch) error {
 	if tr.historyStore == nil {
 		return nil
 	}
@@ -2081,6 +2089,16 @@ func (tr *TestRunner) loadStoredTestHistoryLimitFrom(test *ManagedTest, limit in
 	entryLimit := maxManagedTestHistory
 	if limit > 0 && limit < entryLimit {
 		entryLimit = limit
+	}
+	// Retention stamps a run before it deletes its rows in chunks, so the
+	// stamp is checked after the rows are read: a stamped run (whatever rows
+	// remain) is served from the archive's interval file, and an unstamped
+	// one had all its rows when they were read (WP5.7). Prefetched boot reads
+	// cover unfinished runs only, which retention never prunes.
+	if !prefetched {
+		if pruned, err := tr.loadPrunedRunHistoryFromArchive(ctx, test, entryLimit); pruned || err != nil {
+			return err
+		}
 	}
 	for _, entry := range history {
 		switch metrics := entry.(type) {

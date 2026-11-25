@@ -61,8 +61,9 @@ var postgresFunctionSearchPathLine = regexp.MustCompile(`(?m)^\s*SET search_path
 
 // The columns the baseline adds to tests, as the catalog JSON and the
 // canonical table text print them: scenario_auto_assigned (scripts-only run
-// scenarios) and terminal_summary_json (WP5.3, the finished-run summary).
-var intendedTestsColumns = []string{"scenario_auto_assigned", "terminal_summary_json"}
+// scenarios), terminal_summary_json (WP5.3, the finished-run summary) and
+// interval_rows_pruned_at (WP5.7, interval-row retention).
+var intendedTestsColumns = []string{"scenario_auto_assigned", "terminal_summary_json", "interval_rows_pruned_at"}
 
 func intendedTestsColumnJSON(column string) *regexp.Regexp {
 	return regexp.MustCompile(`\{"Name":"` + regexp.QuoteMeta(column) + `"[^}]*\},?`)
@@ -659,7 +660,8 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 	definition = withoutIntendedPlainColumns(t, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
 	// was auto-assigned (scripts_only_run_scenario.go), and
-	// tests.terminal_summary_json holds a finished run's summary (WP5.3):
+	// tests.terminal_summary_json holds a finished run's summary (WP5.3), and
+	// tests.interval_rows_pruned_at records interval-row retention (WP5.7):
 	// columns the baseline adds on purpose.
 	if strings.HasSuffix(key, ":tests") && !strings.HasPrefix(key, "relation:") {
 		for _, column := range intendedTestsColumns {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -22,7 +23,11 @@ type ArchiveRetentionPlanResponse struct {
 	Results       []ArchiveRetentionResult     `json:"results,omitempty"`
 	HARCandidates []HARArtifactPruneCandidate  `json:"har_candidates,omitempty"`
 	HARResults    []HARArtifactRetentionResult `json:"har_results,omitempty"`
-	Summary       ArchiveRetentionRunSummary   `json:"summary"`
+	// Kept lists expired archives retention keeps because they hold the only
+	// copy of a run's interval history (interval-row retention pruned the
+	// database rows).
+	Kept    []ArchiveRetentionKept     `json:"kept,omitempty"`
+	Summary ArchiveRetentionRunSummary `json:"summary"`
 	// PlanFingerprint identifies the candidate set (archives and HAR artifacts).
 	// A client that confirmed a plan sends it back as expected_plan_fingerprint
 	// so apply refuses, instead of pruning, when the plan changed in between.
@@ -69,7 +74,45 @@ type ArchiveRetentionResult struct {
 	Error           string `json:"error,omitempty"`
 }
 
+// ArchiveRetentionKept is an expired archive the plan keeps, and why.
+type ArchiveRetentionKept struct {
+	TestID      string `json:"test_id"`
+	ArchivePath string `json:"archive_path"`
+	Reason      string `json:"reason"`
+}
+
+const (
+	envArchiveRetentionIncludePrunedHistory = "APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY"
+	archiveRetentionKeptPrunedHistory       = "kept: interval rows pruned"
+	archiveRetentionKeptUnchecked           = "kept: interval row retention could not be checked"
+)
+
+// keepPrunedHistoryArchives takes out of candidates the archives of runs
+// whose interval rows were pruned: the archive is then the only copy of the
+// run's interval history. APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY=1
+// deletes them with the rest. A stamp that cannot be read keeps the archive.
+func (s *Server) keepPrunedHistoryArchives(ctx context.Context, candidates []ArchivePruneCandidate) ([]ArchivePruneCandidate, []ArchiveRetentionKept) {
+	if strings.TrimSpace(os.Getenv(envArchiveRetentionIncludePrunedHistory)) == "1" || s == nil || s.runner == nil {
+		return candidates, nil
+	}
+	remaining := make([]ArchivePruneCandidate, 0, len(candidates))
+	var kept []ArchiveRetentionKept
+	for _, candidate := range candidates {
+		prunedAt, err := s.runner.intervalRowsPrunedAt(ctx, candidate.TestID)
+		switch {
+		case err != nil:
+			kept = append(kept, ArchiveRetentionKept{TestID: candidate.TestID, ArchivePath: candidate.ArchivePath, Reason: archiveRetentionKeptUnchecked})
+		case prunedAt != nil:
+			kept = append(kept, ArchiveRetentionKept{TestID: candidate.TestID, ArchivePath: candidate.ArchivePath, Reason: archiveRetentionKeptPrunedHistory})
+		default:
+			remaining = append(remaining, candidate)
+		}
+	}
+	return remaining, kept
+}
+
 type ArchiveRetentionRunSummary struct {
+	KeptCount         int `json:"kept_count,omitempty"`
 	CandidateCount    int `json:"candidate_count"`
 	PrunedCount       int `json:"pruned_count"`
 	FailedCount       int `json:"failed_count"`
@@ -189,14 +232,16 @@ func archiveRetentionPolicyMatches(policy ArchiveRetentionPolicy, test *ManagedT
 func (s *Server) handlePlanArchiveRetention(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	settings, tests := s.archiveDomainService().RetentionInputs()
-	candidates := planArchiveRetentionPrune(now, settings, tests)
+	candidates, kept := s.keepPrunedHistoryArchives(r.Context(), planArchiveRetentionPrune(now, settings, tests))
 	harCandidates := planHARArtifactRetention(now, settings)
 	writeJSON(w, http.StatusOK, ArchiveRetentionPlanResponse{
 		GeneratedAt:   now,
 		DryRun:        true,
 		Candidates:    candidates,
+		Kept:          kept,
 		HARCandidates: harCandidates,
 		Summary: ArchiveRetentionRunSummary{
+			KeptCount:         len(kept),
 			CandidateCount:    len(candidates),
 			HARCandidateCount: len(harCandidates),
 		},
@@ -215,7 +260,7 @@ func (s *Server) handleApplyArchiveRetention(w http.ResponseWriter, r *http.Requ
 	now := time.Now().UTC()
 	archives := s.archiveDomainService()
 	settings, tests := archives.RetentionInputs()
-	candidates := planArchiveRetentionPrune(now, settings, tests)
+	candidates, kept := s.keepPrunedHistoryArchives(r.Context(), planArchiveRetentionPrune(now, settings, tests))
 	harCandidates := planHARArtifactRetention(now, settings)
 	fingerprint := archiveRetentionPlanFingerprint(candidates, harCandidates)
 	if expected := strings.TrimSpace(req.ExpectedPlanFingerprint); expected != "" && expected != fingerprint {
@@ -226,8 +271,10 @@ func (s *Server) handleApplyArchiveRetention(w http.ResponseWriter, r *http.Requ
 				GeneratedAt:   now,
 				DryRun:        true,
 				Candidates:    candidates,
+				Kept:          kept,
 				HARCandidates: harCandidates,
 				Summary: ArchiveRetentionRunSummary{
+					KeptCount:         len(kept),
 					CandidateCount:    len(candidates),
 					HARCandidateCount: len(harCandidates),
 				},
@@ -237,7 +284,7 @@ func (s *Server) handleApplyArchiveRetention(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	results := make([]ArchiveRetentionResult, 0, len(candidates))
-	summary := ArchiveRetentionRunSummary{CandidateCount: len(candidates)}
+	summary := ArchiveRetentionRunSummary{CandidateCount: len(candidates), KeptCount: len(kept)}
 	for _, candidate := range candidates {
 		result := ArchiveRetentionResult{
 			TestID:          candidate.TestID,
@@ -288,6 +335,7 @@ func (s *Server) handleApplyArchiveRetention(w http.ResponseWriter, r *http.Requ
 		DryRun:          false,
 		Candidates:      candidates,
 		Results:         results,
+		Kept:            kept,
 		HARCandidates:   harCandidates,
 		HARResults:      harResults,
 		Summary:         summary,
