@@ -1145,6 +1145,9 @@ func (s *SQLiteStore) UpdateTestStatusWithSummary(id string, status string, endT
 		return err
 	}
 	defer tx.Rollback()
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return err
+	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	if _, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+` WHERE id = ?`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id})...); err != nil {
 		return err
@@ -1181,6 +1184,9 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveWithSummary(id string, status stri
 		return "", err
 	}
 	defer tx.Rollback()
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return "", err
+	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
 		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, status}, activeRunStatusArgs)...)
@@ -1261,6 +1267,9 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(i
 		return "", err
 	}
 	defer tx.Rollback()
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return "", err
+	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
 		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
@@ -1319,6 +1328,9 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	}
 	if !held {
 		return TestStatusTransitionFenced, nil
+	}
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return "", err
 	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
@@ -1406,6 +1418,9 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 	}
 	if !held {
 		return TestStatusTransitionFenced, nil
+	}
+	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
+		return "", err
 	}
 
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)

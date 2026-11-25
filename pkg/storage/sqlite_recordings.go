@@ -367,6 +367,10 @@ func (s *SQLiteStore) SaveScriptRecording(record *ScriptRecordingRecord) error {
 		return err
 	}
 	defer tx.Rollback()
+	// The project before the script row (DeleteProject's order).
+	if err := keyShareOwningProjectFirst(tx, record.ProjectID); err != nil {
+		return err
+	}
 	parentProjectID, parentIncarnation, parentUpdatedAt, err := scriptRecordingParentTx(tx, s.db.dialect, record.ScriptID)
 	if err != nil {
 		return err

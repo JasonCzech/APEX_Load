@@ -99,8 +99,9 @@ var queryObserver atomic.Pointer[QueryObserver]
 
 // SetQueryObserver installs observer for every store in the process (nil
 // removes it) and returns the previously installed observer, so a caller can
-// restore it. pkg/api uses it to feed metrics without pkg/storage importing a
-// metrics client; tests use it to count statements.
+// restore it. Tests use it to count statements; no production code installs
+// one (a metrics hookup would, without pkg/storage importing a metrics
+// client).
 func SetQueryObserver(observer QueryObserver) QueryObserver {
 	var next *QueryObserver
 	if observer != nil {

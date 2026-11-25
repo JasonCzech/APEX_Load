@@ -736,12 +736,66 @@ func (s *SQLiteStore) ListRunningExecutionPlanRuns() ([]*ExecutionPlanRun, error
 // entries_json, with no foreign key: each holds the scenario use locks
 // (scenario_use_locks.go) while it writes.
 
+// ErrExecutionPlanTimeslotInvalid refuses an execution plan whose timeslot
+// (the plan's or an entry's) is another project's reservation, as
+// ErrScheduleTimeslotInvalid does for schedules.
+var ErrExecutionPlanTimeslotInvalid = errors.New("invalid execution plan timeslot")
+
+// executionPlanTimeslotIDs names the plan's timeslot and its entries'. A
+// missing reservation is left to the plan's timeslot_id key (a reference
+// conflict) or, for an entry (inside entries_json, no key), to the run's own
+// bind.
+func executionPlanTimeslotIDs(plan *ExecutionPlan) []string {
+	var ids []string
+	if id := strings.TrimSpace(derefString(plan.TimeslotID)); id != "" {
+		ids = append(ids, id)
+	}
+	for _, entry := range plan.Entries {
+		if id := strings.TrimSpace(derefString(entry.TimeslotID)); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// withExecutionPlanWriteLocks is withProjectAndScenarioUseLocks for a plan
+// write that also checks, in storage, that every timeslot it names is a
+// reservation of the plan's project: the project is key-shared first, then
+// each reservation (FOR KEY SHARE on PostgreSQL, the lock the plan's
+// timeslot_id key takes) before any scenario row, as schedules do.
+func withExecutionPlanWriteLocks(executor testSaveExecutor, plan *ExecutionPlan, write func(testSaveExecutor) error) error {
+	return withProjectAndScenarioUseLocksThen(executor, plan.ProjectID, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+		return checkExecutionPlanTimeslotsIn(e, normalizeProjectID(plan.ProjectID), executionPlanTimeslotIDs(plan))
+	}, write)
+}
+
+func checkExecutionPlanTimeslotsIn(executor testSaveExecutor, projectID string, ids []string) error {
+	query := `SELECT project_id FROM capacity_reservations WHERE id = ?`
+	if tx, ok := executor.(*storeTx); ok && tx.dialect == storeDialectPostgres {
+		query += ` FOR KEY SHARE`
+	}
+	for _, id := range ids {
+		var owner string
+		err := executor.QueryRow(query, id).Scan(&owner)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if normalizeProjectID(owner) != projectID {
+			return fmt.Errorf("%w: timeslot %q is another project's reservation", ErrExecutionPlanTimeslotInvalid, id)
+		}
+	}
+	return nil
+}
+
 func saveExecutionPlanWithExecutor(executor testSaveExecutor, plan *ExecutionPlan) error {
 	if plan == nil {
 		return saveExecutionPlanLocked(executor, plan)
 	}
 	original := plan.Revision
-	err := withProjectAndScenarioUseLocks(executor, plan.ProjectID, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+	err := withExecutionPlanWriteLocks(executor, plan, func(e testSaveExecutor) error {
 		return saveExecutionPlanLocked(e, plan)
 	})
 	if err != nil {
@@ -756,7 +810,7 @@ func createExecutionPlanIfAbsentWithExecutor(executor testSaveExecutor, plan *Ex
 	}
 	original := plan.Revision
 	var created bool
-	err := withProjectAndScenarioUseLocks(executor, plan.ProjectID, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+	err := withExecutionPlanWriteLocks(executor, plan, func(e testSaveExecutor) error {
 		var err error
 		created, err = createExecutionPlanIfAbsentLocked(e, plan)
 		return err
@@ -774,7 +828,7 @@ func compareAndSwapExecutionPlanWithExecutor(executor testSaveExecutor, plan *Ex
 	}
 	original := plan.Revision
 	var swapped bool
-	err := withProjectAndScenarioUseLocks(executor, plan.ProjectID, executionPlanScenarioIDs(plan.Entries), func(e testSaveExecutor) error {
+	err := withExecutionPlanWriteLocks(executor, plan, func(e testSaveExecutor) error {
 		var err error
 		swapped, err = compareAndSwapExecutionPlanLocked(e, plan, expectedRevision)
 		return err

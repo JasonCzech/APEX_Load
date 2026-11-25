@@ -172,6 +172,10 @@ func (s *SQLiteStore) SaveGrafanaDashboardSnapshot(snapshot *GrafanaDashboardSna
 		return err
 	}
 	defer tx.Rollback()
+	// The project before the run row (DeleteProject's order).
+	if err := keyShareOwningProjectFirst(tx, snapshot.ProjectID); err != nil {
+		return err
+	}
 	query := `SELECT project_id FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`

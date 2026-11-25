@@ -50,6 +50,38 @@ const (
 	CapacityBindingReleaseFenced   CapacityBindingReleaseResult = "fenced"
 )
 
+// keyShareCapacityBindingProjectsFirst is a bind's first lock on PostgreSQL:
+// the reservation's project, the run's project (by testID, when the run
+// exists) and projectID (a run being created) are key-shared before the
+// reservation and run rows. DeleteProject locks the project, then every run,
+// then deletes the reservations; a bind that held the reservation while
+// waiting for the run would deadlock with it. Taken first, the bind waits for
+// the delete instead. A no-op on SQLite.
+func keyShareCapacityBindingProjectsFirst(tx *storeTx, reservationID, testID, projectID string) error {
+	if tx.dialect != storeDialectPostgres {
+		return nil
+	}
+	var reservationProject string
+	err := tx.QueryRow(`SELECT project_id FROM capacity_reservations WHERE id = ?`, reservationID).Scan(&reservationProject)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read the reservation's project: %w", err)
+	}
+	if err == nil {
+		if err := keyShareOwningProjectFirst(tx, reservationProject); err != nil {
+			return err
+		}
+	}
+	if testID != "" {
+		if err := keyShareRunProjectFirst(tx, testID); err != nil {
+			return err
+		}
+	}
+	if projectID != "" && normalizeProjectID(projectID) != normalizeProjectID(reservationProject) {
+		return keyShareOwningProjectFirst(tx, projectID)
+	}
+	return nil
+}
+
 func (s *SQLiteStore) CreateTestAndBindCapacityReservation(test *TestRecord, reservationID string, boundAt time.Time) (CapacityBindingResult, error) {
 	return s.createTestAndBindCapacityReservation(test, reservationID, boundAt, "", "", false)
 }
@@ -77,6 +109,9 @@ func (s *SQLiteStore) createTestAndBindCapacityReservationWithTerm(test *TestRec
 		return CapacityBindingFenced, err
 	}
 	defer tx.Rollback()
+	if err := keyShareCapacityBindingProjectsFirst(tx, reservationID, "", test.ProjectID); err != nil {
+		return CapacityBindingFenced, err
+	}
 	reservation, err := capacityReservationForUpdate(tx, s.db.dialect, reservationID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -154,6 +189,9 @@ func (s *SQLiteStore) createTestAndBindCapacityReservation(test *TestRecord, res
 		if !held {
 			return CapacityBindingFenced, nil
 		}
+	}
+	if err := keyShareCapacityBindingProjectsFirst(tx, reservationID, "", test.ProjectID); err != nil {
+		return CapacityBindingFenced, err
 	}
 
 	reservation, err := capacityReservationForUpdate(tx, s.db.dialect, reservationID)
@@ -255,6 +293,9 @@ func (s *SQLiteStore) bindCapacityReservationToTest(reservationID, testID string
 		if !held {
 			return CapacityBindingFenced, nil
 		}
+	}
+	if err := keyShareCapacityBindingProjectsFirst(tx, reservationID, testID, ""); err != nil {
+		return CapacityBindingFenced, err
 	}
 
 	reservation, err := capacityReservationForUpdate(tx, s.db.dialect, reservationID)

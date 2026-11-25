@@ -127,6 +127,8 @@ type contentRefreshFixture struct {
 	// replica is a second connection to the same database, standing in for
 	// another controller replica writing rows this one has cached.
 	replica *sql.DB
+	// rebind adapts exec's ?-placeholders to the replica's driver.
+	rebind func(string) string
 }
 
 const (
@@ -137,13 +139,34 @@ const (
 	contentFixtureBinding  = "content-binding"
 )
 
-func newContentRefreshFixture(t *testing.T) *contentRefreshFixture {
+// contentRefreshBase opens the fixture's store and a second connection to
+// the same database (another replica); rebind adapts a ?-placeholder query to
+// that connection's driver (nil: unchanged).
+type contentRefreshBase func(t *testing.T) (base *storage.SQLiteStore, replica *sql.DB, rebind func(string) string)
+
+func openContentRefreshSQLite(t *testing.T) (*storage.SQLiteStore, *sql.DB, func(string) string) {
 	t.Helper()
 	base, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { base.Close() })
+	replica, err := sql.Open("sqlite", base.BackendInfo().DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { replica.Close() })
+	return base, replica, nil
+}
+
+func newContentRefreshFixture(t *testing.T) *contentRefreshFixture {
+	t.Helper()
+	return newContentRefreshFixtureOn(t, openContentRefreshSQLite)
+}
+
+func newContentRefreshFixtureOn(t *testing.T, open contentRefreshBase) *contentRefreshFixture {
+	t.Helper()
+	base, replica, rebind := open(t)
 	now := time.Now().UTC()
 	if err := base.SaveScript(&dsl.Script{ID: contentFixtureScript, Name: "Checkout", Protocol: "http", ProjectID: storage.DefaultProjectID}); err != nil {
 		t.Fatal(err)
@@ -167,11 +190,6 @@ func newContentRefreshFixture(t *testing.T) *contentRefreshFixture {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	replica, err := sql.Open("sqlite", base.BackendInfo().DSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { replica.Close() })
 	store := &countingContentStore{SQLiteStore: base}
 	runner := &TestRunner{
 		scripts:            map[string]*StoredScript{},
@@ -182,11 +200,14 @@ func newContentRefreshFixture(t *testing.T) *contentRefreshFixture {
 		scenarioStore:      store,
 		leadership:         &executionLeadership{},
 	}
-	return &contentRefreshFixture{store: store, runner: runner, replica: replica}
+	return &contentRefreshFixture{store: store, runner: runner, replica: replica, rebind: rebind}
 }
 
 func (f *contentRefreshFixture) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
+	if f.rebind != nil {
+		query = f.rebind(query)
+	}
 	result, err := f.replica.Exec(query, args...)
 	if err != nil {
 		t.Fatalf("replica write %q: %v", query, err)
@@ -226,7 +247,12 @@ func (f *contentRefreshFixture) cachedScenario(t *testing.T) *StoredScenario {
 }
 
 func TestContentRefreshSkipsReloadWhenTokenUnchanged(t *testing.T) {
-	f := newContentRefreshFixture(t)
+	exerciseContentRefreshSkipsReloadWhenTokenUnchanged(t, openContentRefreshSQLite)
+}
+
+func exerciseContentRefreshSkipsReloadWhenTokenUnchanged(t *testing.T, open contentRefreshBase) {
+	t.Helper()
+	f := newContentRefreshFixtureOn(t, open)
 
 	f.runner.refreshScriptsForHARead(true)
 	f.assertCounts(t, "first script refresh", 1, 0)
@@ -248,7 +274,12 @@ func TestContentRefreshSkipsReloadWhenTokenUnchanged(t *testing.T) {
 }
 
 func TestContentRefreshWithoutTokenKeepsUnconditionalReload(t *testing.T) {
-	f := newContentRefreshFixture(t)
+	exerciseContentRefreshWithoutTokenKeepsUnconditionalReload(t, openContentRefreshSQLite)
+}
+
+func exerciseContentRefreshWithoutTokenKeepsUnconditionalReload(t *testing.T, open contentRefreshBase) {
+	t.Helper()
+	f := newContentRefreshFixtureOn(t, open)
 	f.runner.scriptStore = unversionedScriptStore{f.store}
 	f.runner.scenarioStore = unversionedScenarioStore{f.store}
 
@@ -263,6 +294,11 @@ func TestContentRefreshWithoutTokenKeepsUnconditionalReload(t *testing.T) {
 // Each table the two reloads read gets one case: a write by another replica
 // must make the next forced refresh reload and install the new value.
 func TestContentRefreshReloadsAfterEachCoveredTableChanges(t *testing.T) {
+	exerciseContentRefreshReloadsAfterEachCoveredTableChanges(t, openContentRefreshSQLite)
+}
+
+func exerciseContentRefreshReloadsAfterEachCoveredTableChanges(t *testing.T, open contentRefreshBase) {
+	t.Helper()
 	cases := []struct {
 		name  string
 		write func(t *testing.T, f *contentRefreshFixture)
@@ -384,7 +420,7 @@ func TestContentRefreshReloadsAfterEachCoveredTableChanges(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newContentRefreshFixture(t)
+			f := newContentRefreshFixtureOn(t, open)
 			f.runner.refreshScriptsForHARead(true)
 			f.runner.refreshScenariosForHARead(true)
 			f.runner.refreshScriptsForHARead(true)
@@ -408,6 +444,11 @@ func TestContentRefreshReloadsAfterEachCoveredTableChanges(t *testing.T) {
 // The script read path on its own, without a scenario refresh in between,
 // reloads after each table it reads changes.
 func TestScriptContentRefreshReloadsAfterScriptTablesChange(t *testing.T) {
+	exerciseScriptContentRefreshReloadsAfterScriptTablesChange(t, openContentRefreshSQLite)
+}
+
+func exerciseScriptContentRefreshReloadsAfterScriptTablesChange(t *testing.T, open contentRefreshBase) {
+	t.Helper()
 	cases := []struct {
 		name  string
 		write func(t *testing.T, f *contentRefreshFixture)
@@ -427,7 +468,7 @@ func TestScriptContentRefreshReloadsAfterScriptTablesChange(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newContentRefreshFixture(t)
+			f := newContentRefreshFixtureOn(t, open)
 			f.runner.refreshScriptsForHARead(true)
 			f.runner.refreshScriptsForHARead(true)
 			f.assertCounts(t, "primed", 1, 0)
@@ -443,7 +484,12 @@ func TestScriptContentRefreshReloadsAfterScriptTablesChange(t *testing.T) {
 // right after another replica's write even inside the window an unforced
 // refresh just opened, and it does not reload while the token is unchanged.
 func TestContentRefreshForcedCallChecksTokenWithinWindow(t *testing.T) {
-	f := newContentRefreshFixture(t)
+	exerciseContentRefreshForcedCallChecksTokenWithinWindow(t, openContentRefreshSQLite)
+}
+
+func exerciseContentRefreshForcedCallChecksTokenWithinWindow(t *testing.T, open contentRefreshBase) {
+	t.Helper()
+	f := newContentRefreshFixtureOn(t, open)
 	f.runner.refreshScriptsForHARead()
 	f.runner.refreshScenariosForHARead()
 	f.assertCounts(t, "first unforced refreshes", 2, 1)
@@ -467,7 +513,12 @@ func TestContentRefreshForcedCallChecksTokenWithinWindow(t *testing.T) {
 // A caller that knows the cache disagrees with the durable rows forgets the
 // token, so its forced refresh reloads although no tracked table changed.
 func TestContentRefreshAfterDurableMismatchReloadsWithUnchangedToken(t *testing.T) {
-	f := newContentRefreshFixture(t)
+	exerciseContentRefreshAfterDurableMismatchReloadsWithUnchangedToken(t, openContentRefreshSQLite)
+}
+
+func exerciseContentRefreshAfterDurableMismatchReloadsWithUnchangedToken(t *testing.T, open contentRefreshBase) {
+	t.Helper()
+	f := newContentRefreshFixtureOn(t, open)
 	f.runner.refreshScenariosForHARead(true)
 	f.runner.refreshScenariosForHARead(true)
 	f.assertCounts(t, "primed", 1, 1)

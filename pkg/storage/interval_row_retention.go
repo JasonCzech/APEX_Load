@@ -57,6 +57,9 @@ type IntervalRowRetentionStore interface {
 	ListPrunedRunsWithIntervalRows(ctx context.Context, limit int) ([]string, error)
 	// CountRunIntervalRows counts the run's test_interval_summaries rows.
 	CountRunIntervalRows(ctx context.Context, testID string) (int64, error)
+	// CountRunIntervalRowsWithLatency counts those rows that carry a network
+	// latency probe.
+	CountRunIntervalRowsWithLatency(ctx context.Context, testID string) (int64, error)
 	// StampIntervalRowsPruned stamps an eligible run with now and reports
 	// whether it did.
 	StampIntervalRowsPruned(ctx context.Context, testID string, cutoff, now time.Time) (bool, error)
@@ -150,6 +153,15 @@ func (s *SQLiteStore) ListPrunedRunsWithIntervalRows(ctx context.Context, limit 
 func (s *SQLiteStore) CountRunIntervalRows(ctx context.Context, testID string) (int64, error) {
 	var count int64
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM test_interval_summaries WHERE test_id = ?`, strings.TrimSpace(testID)).Scan(&count)
+	return count, err
+}
+
+// CountRunIntervalRowsWithLatency counts the run's interval rows that carry a
+// network latency probe (latency_json): interval-row retention prunes a run
+// only when its archive holds at least as many probes.
+func (s *SQLiteStore) CountRunIntervalRowsWithLatency(ctx context.Context, testID string) (int64, error) {
+	var count int64
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM test_interval_summaries WHERE test_id = ? AND latency_json IS NOT NULL AND latency_json <> ''`, strings.TrimSpace(testID)).Scan(&count)
 	return count, err
 }
 
