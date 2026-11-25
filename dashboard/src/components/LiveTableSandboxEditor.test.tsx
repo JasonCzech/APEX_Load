@@ -99,3 +99,21 @@ it('says when the kind does not match what the script\'s steps need', async () =
   await act(async () => root.render(<LiveTableSandboxEditor value={JSON.stringify(seeds)} usage={usage} onChange={change} />))
   expect(container.querySelector('[role="status"]')?.textContent).toContain('need a work queue table')
 })
+
+it('clears the created banner when resetVersion increments or value resets externally', async () => {
+  const change = vi.fn()
+  const usage = [{ alias: 'jobs', columns: ['job_id'], operations: ['lease'], nativeOperations: [], mutates: true, kinds: ['native_queue' as const], readsEachIteration: false, suppliedByScript: false, steps: [] }]
+  await act(async () => root.render(<LiveTableSandboxEditor value="" usage={usage} resetVersion={0} onChange={change} />))
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Create tables from this script')!.click())
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('Added jobs')
+  await act(async () => root.render(<LiveTableSandboxEditor value="" usage={usage} resetVersion={1} onChange={change} />))
+  expect(container.querySelector('[role="status"]')).toBeNull()
+  expect(container.querySelector('textarea')).not.toBeNull()
+})
+
+it('uses h3 table headings when hideHeading is true so heading levels do not skip inside Debug options', async () => {
+  const seeds = JSON.stringify([{ alias: 'work', profile: 'native_queue', columns: ['id'], rows: [] }])
+  await act(async () => root.render(<LiveTableSandboxEditor value={seeds} hideHeading onChange={vi.fn()} />))
+  expect(container.querySelector('h3')?.textContent).toBe('work')
+  expect(container.querySelector('h4')).toBeNull()
+})

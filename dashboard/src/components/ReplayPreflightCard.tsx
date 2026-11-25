@@ -120,8 +120,8 @@ export default function ReplayPreflightCard({
           </div>
         ))}
       </div>
-      {compact && foldedPassedChecks.length > 0 && <details><summary>Passed static checks ({foldedPassedChecks.length})</summary>
-        <div className="replay-preflight-checks">{foldedPassedChecks.map(check => <div key={check.id} className="replay-preflight-check pass"><span>{check.label}</span><strong>Passed</strong><small>{check.detail}</small></div>)}</div>
+      {compact && foldedPassedChecks.length > 0 && <details className="debugger-popover-section"><summary><span className="debugger-popover-section-title">Passed static checks ({foldedPassedChecks.length})</span></summary>
+        <div className="debugger-popover-section-body"><div className="replay-preflight-checks">{foldedPassedChecks.map(check => <div key={check.id} className="replay-preflight-check pass"><span>{check.label}</span><strong>Passed</strong><small>{check.detail}</small></div>)}</div></div>
       </details>}
       {secretStatusState && (
         <div className="replay-preflight-alerts" role="status">

@@ -5040,7 +5040,7 @@ details.replay-code-block > summary,
   .parameter-data-dialog { min-height: auto; }
   .editor-dialog-header { flex-direction: column; align-items: stretch; }
   .parameter-draft-grid { grid-template-columns: 1fr; }
-  .replay-options-grid { grid-template-columns: 1fr; }
+  .replay-options-grid { grid-template-columns: minmax(0, 1fr); }
   .replay-diagnosis-panel { grid-template-columns: 1fr; }
   .debug-raw-toolbar { align-items: stretch; }
   .debug-raw-toolbar label { width: 100%; }
@@ -5276,20 +5276,112 @@ details.replay-code-block > summary,
   top: 52px;
   left: 12px;
   z-index: 30;
-  width: min(640px, calc(100% - 24px));
+  box-sizing: border-box;
+  width: fit-content;
+  min-width: min(440px, calc(100% - 24px));
+  max-width: min(680px, calc(100% - 24px));
+  height: auto;
   max-height: min(76vh, calc(100% - 64px));
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--dropdown-menu-bg);
   box-shadow: 0 18px 40px rgba(15, 23, 42, 0.28);
 }
+.debugger-readiness-popover {
+  min-width: min(380px, calc(100% - 24px));
+  max-width: min(560px, calc(100% - 24px));
+}
+.debugger-readiness-popover > .debug-readiness-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  gap: 10px;
+}
 .debugger-settings-popover[hidden] {
   display: none !important;
+}
+.debugger-settings-popover > .replay-panel-subtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.debugger-settings-popover .replay-options-grid > :is(p, .form-hint, .full-width) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.debugger-settings-popover .replay-options-grid > :is(p, .form-hint) {
+  margin: 0;
+}
+.debugger-toggle-row {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+.debugger-settings-popover .debugger-toggle-row label.replay-checkbox {
+  min-height: 28px;
+  align-self: center;
+  justify-content: flex-start;
+}
+.debugger-settings-popover .replay-options-grid > label,
+.debug-profile-save-row > label,
+.debugger-settings-popover .settings-inline-actions > label {
+  min-width: 0;
+}
+.replay-variables-field :is(h3, h4) {
+  overflow-wrap: anywhere;
+}
+.debugger-settings-popover .replay-options-grid :is(input:not([type='checkbox']):not([type='radio']), select, textarea) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.debug-profiles-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.debug-profile-save-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .debugger-settings-popover .replay-options-grid,
+  .debug-profile-save-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.readiness-validation-summary {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.debugger-readiness-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.debugger-readiness-trigger.readiness-ok .script-status-mark {
+  background: var(--success);
+}
+.debugger-readiness-trigger.readiness-warn .script-status-mark {
+  background: var(--warning);
+}
+.debugger-readiness-trigger.readiness-bad .script-status-mark {
+  background: var(--danger);
 }
 
 /* Debug run dropdown */
@@ -5387,8 +5479,17 @@ details.replay-code-block > summary,
 }
 .debugger-settings-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px 10px;
+}
+.debugger-settings-head-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 .debugger-settings-head strong {
   color: var(--text-primary);
@@ -7127,9 +7228,10 @@ span.script-outline-gutter { cursor: inherit; }
   opacity: 1;
 }
 
+.replay-variables-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; }
 .replay-variables-table { width: 100%; border-collapse: collapse; }
 .replay-variables-table th, .replay-variables-table td { padding: 4px 8px 4px 0; text-align: left; vertical-align: top; }
-.replay-variables-table input { width: 100%; }
+.replay-variables-table input { width: 100%; min-width: 0; box-sizing: border-box; }
 .replay-variables-table small { display: block; margin-top: 2px; color: var(--text-secondary); }
 
 /* Step 4 UX Redesign: Runtime think-time disclosure, imported archive summary, and Source Mapping view switcher */

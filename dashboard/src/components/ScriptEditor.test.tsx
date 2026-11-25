@@ -7388,7 +7388,14 @@ describe('ScriptEditor', () => {
   })
 
   it.each(['script', 'project'])('clears isolated sandbox inputs when switching %s scope', async scope => {
-    await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />))
+    const liveTableScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        ...initialScript.actions,
+        { name: 'Take work', type: 'live_table', target: '', params: { alias: 'work', operation: 'pop', result_prefix: 'taken' } },
+      ],
+    }
+    await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={liveTableScript} projectId="project-1" />))
     await act(async () => findOpenDebuggerButton(container)!.click())
     await act(async () => container.querySelector<HTMLButtonElement>('button.debug-options-summary-trigger')!.click())
     const seedText = JSON.stringify([{ alias: 'work', columns: ['id'], rows: [{ values: { id: 'private-seed' } }] }])
@@ -7397,9 +7404,9 @@ describe('ScriptEditor', () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, seedText)
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />))
+    await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={liveTableScript} projectId="project-1" />))
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Sandbox seeds (JSON)"]')?.value).toBe(seedText)
-    await act(async () => root.render(<ScriptEditor scriptId={scope === 'script' ? 'script-2' : 'script-1'} initialScript={initialScript} projectId={scope === 'project' ? 'project-2' : 'project-1'} />))
+    await act(async () => root.render(<ScriptEditor scriptId={scope === 'script' ? 'script-2' : 'script-1'} initialScript={liveTableScript} projectId={scope === 'project' ? 'project-2' : 'project-1'} />))
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Sandbox seeds (JSON)"]')?.value).toBe('')
   })
 
@@ -7583,8 +7590,26 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
     await act(async () => { findOpenDebuggerButton(container)?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    const optionsButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
+    let optionsButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
     await act(async () => { optionsButton.click() })
+    // Scripts without live_table actions omit Isolated live tables from Debug options.
+    expect(container.querySelector('[data-testid="debug-section-live-tables"]')).toBeNull()
+
+    const liveTableScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        ...initialScript.actions,
+        { name: 'Take work', type: 'live_table', target: '', params: { alias: 'work', operation: 'pop', result_prefix: 'taken' } },
+      ],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-1" initialScript={liveTableScript} projectId="project-1" />)
+    })
+    await flushReact()
+    optionsButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
+    if (!container.querySelector('#debug-session-options')) {
+      await act(async () => { optionsButton.click() })
+    }
     expect(container.textContent).toContain('Project secret-store values are always hidden. Credentials and other values written in the script are shown in debugger sessions and exports.')
     expect(container.textContent).not.toContain('redacted automatically')
     expect(container.textContent).not.toContain('unredacted credentials')
@@ -7608,6 +7633,7 @@ describe('ScriptEditor', () => {
     expect(optionsButton.textContent).toContain('Debug options (2)')
     // Before any run, the effective configuration already reflects the choice.
     expect(failurePolicy()).toBe('Continue on error')
+    expect(container.querySelector<HTMLDetailsElement>('[data-testid="debug-section-live-tables"]')?.open).toBe(true)
     const seeds = [{ alias: 'work', columns: ['id'], rows: [{ values: { id: 'isolated-input' } }] }]
     const seedInput = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Sandbox seeds (JSON)"]')!
     await act(async () => {
@@ -9819,10 +9845,10 @@ describe('ScriptEditor', () => {
     const readinessCard = findReadinessCard(container)
     expect(readinessCard?.textContent).toContain('Authoring health')
     expect(readinessCard?.textContent).toContain('Blocked · 58')
-    expect(readinessCard?.textContent).toContain('Data-Source Fit')
+    expect(readinessCard?.textContent).toContain('Data-source fit')
     expect(readinessCard?.textContent).toContain('Unique data usage requires more rows than the data source provides.')
     expect(readinessCard?.textContent).toContain('Source users · Parameter login_email · Column email · 3/10 rows')
-    expect(readinessCard?.textContent).toContain('AI Draft Guardrails')
+    expect(readinessCard?.textContent).toContain('AI draft guardrails')
     expect(readinessCard?.textContent).toContain('AI-generated drafts require replay evidence before promotion.')
     expect(container.querySelector('.editor-feedback-strip')?.textContent || '').not.toContain('Authoring health')
   })
@@ -9891,7 +9917,7 @@ describe('ScriptEditor', () => {
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(approvalItem?.textContent).toContain('needs evidence')
     expect(approvalItem?.textContent).not.toContain('ready')
-    expect(approvalItem?.querySelector('button')?.disabled).toBe(true)
+    expect(approvalItem?.querySelector('button')).toBeNull()
 
   })
 
@@ -9962,8 +9988,9 @@ describe('ScriptEditor', () => {
     expect(approvalItem?.textContent).toContain('needs evidence')
     expect(approvalItem?.textContent).not.toContain('ready')
     const debugEvidenceItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
-      .find(item => item.textContent?.includes('Debug Evidence'))
+      .find(item => item.textContent?.includes('Debug evidence'))
     expect(debugEvidenceItem?.textContent).toContain('missing')
+    expect(debugEvidenceItem?.querySelector('button')).toBeNull()
   })
 
   it('requires a new replay after a configuration change even when the edited draft revalidates', async () => {
@@ -10014,7 +10041,7 @@ describe('ScriptEditor', () => {
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(approvalItem?.textContent).toContain('needs evidence')
     const debugEvidenceItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
-      .find(item => item.textContent?.includes('Debug Evidence'))
+      .find(item => item.textContent?.includes('Debug evidence'))
     expect(debugEvidenceItem?.textContent).toContain('stale')
   })
 
@@ -10043,7 +10070,7 @@ describe('ScriptEditor', () => {
       findCenterTab(container, 'Runtime settings')?.click()
     })
     const debugEvidenceItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
-      .find(item => item.textContent?.includes('Debug Evidence'))
+      .find(item => item.textContent?.includes('Debug evidence'))
     expect(debugEvidenceItem?.textContent).toContain('passed')
     expect(debugEvidenceItem?.textContent).not.toContain('stale')
   })
@@ -10074,7 +10101,7 @@ describe('ScriptEditor', () => {
     const readyApprovalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(readyApprovalItem?.textContent).toContain('ready')
-    expect(readyApprovalItem?.querySelector('button')?.disabled).toBe(false)
+    expect(readyApprovalItem?.querySelector('button')).toBeNull()
     await act(async () => {
       findCenterTab(container, 'DSL')?.click()
     })
@@ -10099,7 +10126,7 @@ describe('ScriptEditor', () => {
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(approvalItem?.textContent).toContain('needs evidence')
     expect(approvalItem?.textContent).not.toContain('ready')
-    expect(approvalItem?.querySelector('button')?.disabled).toBe(true)
+    expect(approvalItem?.querySelector('button')).toBeNull()
 
     await act(async () => {
       findCenterTab(container, 'DSL')?.click()
@@ -10129,7 +10156,7 @@ describe('ScriptEditor', () => {
       .find(item => item.textContent?.includes('Approval readiness'))
     expect(validationStaleApprovalItem?.textContent).toContain('needs evidence')
     expect(validationStaleApprovalItem?.textContent).not.toContain('ready')
-    expect(validationStaleApprovalItem?.querySelector('button')?.disabled).toBe(true)
+    expect(validationStaleApprovalItem?.querySelector('button')).toBeNull()
   })
 
   it('uses backend validation preflight for edit-page debug readiness', async () => {
@@ -17012,6 +17039,240 @@ describe('ScriptEditor', () => {
       expect(container.querySelector('[data-testid="concurrency-status-strip"]')?.textContent).toContain('Stopping')
     })
 
+    it('reconciles Checks & readiness button tone and accessible description across secret probe states, blockers, and validation errors', async () => {
+      const secretScript: ScriptDefinition = {
+        ...initialScript,
+        actions: [{
+          ...initialScript.actions[0],
+          headers: { Authorization: 'Bearer {{secret.API_TOKEN}}' },
+        }],
+      }
+      let rejectProbe!: (err: Error) => void
+      apiMock.getProjectSecretStatuses.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectProbe = reject
+      }))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={secretScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+
+      const readinessBtn = () => container.querySelector<HTMLButtonElement>('.debugger-readiness-trigger')!
+      const readinessDescription = () => {
+        const id = readinessBtn().getAttribute('aria-describedby')
+        return id ? document.getElementById(id)?.textContent : null
+      }
+
+      // 1. Pending secret probe -> warn + 'Checking credentials'
+      expect(readinessBtn().classList.contains('readiness-warn')).toBe(true)
+      expect(readinessDescription()).toBe('Checking credentials')
+      expect(readinessBtn().title).toBe('Checking credentials')
+
+      // 2. Probe failure -> warn + 'Credential status unavailable'
+      await act(async () => { rejectProbe(new Error('Secret store unreachable')) })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-warn')).toBe(true)
+      expect(readinessDescription()).toBe('Credential status unavailable')
+
+      // 3. Retry resolves with unconfigured secret -> bad + '1 replay blocker'
+      apiMock.getProjectSecretStatuses.mockResolvedValueOnce({
+        project_id: 'project-1',
+        capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, source_secret_migration_policy_enabled: false },
+        secrets: [{ name: 'API_TOKEN', configured: false }],
+      })
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      const retryBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button'))
+        .find(button => button.textContent?.trim() === 'Retry credential check')!
+      expect(retryBtn).toBeTruthy()
+      await act(async () => { retryBtn.click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(readinessDescription()).toBe('1 replay blocker')
+
+      // 4. Clean script where deferred Recheck rejects across validating=true -> false on non-DSL tab,
+      //    keeps topbar checked chip + Checks & readiness aligned across DSL tab switches, and clears on structured edit
+      const checkedChip = () => Array.from(container.querySelectorAll<HTMLElement>('.script-status-chip'))
+        .find(chip => /^(Unchecked|Recheck|Checked|Needs review|Checks failed):/.test(chip.textContent || ''))!
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-2" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-ok')).toBe(true)
+
+      let rejectValidate!: (err: Error) => void
+      apiMock.validateScript.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectValidate = reject
+      }))
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      const recheckBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button'))
+        .find(button => button.textContent?.trim() === 'Recheck')!
+      await act(async () => { recheckBtn.click() })
+      // Commit render with validating === true (needsEagerCanonicalJson === true) before rejecting!
+      await flushReact()
+      expect(Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button')).some(button => button.textContent?.trim() === 'Checking…')).toBe(true)
+      await act(async () => { rejectValidate(new Error('Validation service offline')) })
+      await flushReact()
+
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(readinessDescription()).toBe('Validation service offline')
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: check failed; recheck this draft.')
+      expect(checkedChip().classList.contains('bad')).toBe(true)
+      expect(checkedChip().textContent?.startsWith('Checks failed:')).toBe(true)
+      expect(checkedChip().title).toBe('Validation evidence: check failed; recheck this draft. Checks & readiness has the details.')
+
+      // Switching to the DSL tab (needsEagerCanonicalJson false -> true) preserves the unbound failure.
+      await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(checkedChip().textContent?.startsWith('Checks failed:')).toBe(true)
+
+      // Editing a structured field (jsonDirty === false) clears the unbound failure across all surfaces.
+      const topbarName = container.querySelector<HTMLInputElement>('[data-testid="topbar-contribution"] input[aria-label="Script name"]')!
+      await act(async () => { changeInputValue(topbarName, 'Checkout Flow v2') })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-ok')).toBe(true)
+      expect(checkedChip().textContent?.startsWith('Unchecked:')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: not checked.')
+    })
+
+    it('clears validationSidebarResult on Save after import-review validation and when fixing invalid Script JSON after a parse failure', async () => {
+      const updatedScript: ScriptDefinition = { ...initialScript, name: 'Edited Checkout Flow' }
+      apiMock.validateDraftScript.mockResolvedValueOnce({
+        valid: false,
+        issues: ['import fidelity blocker: Imported script needs import review before promotion: MANUAL_REVIEW.'],
+        warnings: [],
+      })
+      apiMock.updateScript.mockResolvedValueOnce(savedAuthoringFixture(updatedScript))
+
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />)) })
+      await flushReact()
+
+      const nameInput = container.querySelector<HTMLInputElement>('[data-testid="topbar-contribution"] input[aria-label="Script name"]')!
+      await act(async () => { changeInputValue(nameInput, updatedScript.name) })
+      await flushReact()
+
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const readinessBtn = () => container.querySelector<HTMLButtonElement>('.debugger-readiness-trigger')!
+      const readinessDescription = () => {
+        const id = readinessBtn().getAttribute('aria-describedby')
+        return id ? document.getElementById(id)?.textContent : null
+      }
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      const recheckBtn = () => Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button'))
+        .find(button => button.textContent?.trim() === 'Recheck')!
+      await act(async () => { recheckBtn().click() })
+      await flushReact()
+
+      expect(readinessBtn().classList.contains('readiness-warn')).toBe(true)
+      expect(readinessDescription()).toBe('Needs import review before promotion')
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: needs import review before promotion.')
+
+      // Saving clears validationSidebarResult alongside validationEvidence so Checks & readiness returns cleanly to ok / not checked.
+      const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="topbar-contribution"] button'))
+        .find(button => button.textContent?.trim() === 'Save')!
+      await act(async () => { saveBtn.click(); await Promise.resolve() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-ok')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: not checked.')
+      expect(container.querySelector('#debug-checks-readiness .readiness-validation-result')).toBeNull()
+
+      // Breaking Script JSON, failing Recheck, and then fixing JSON clears the unbound error immediately.
+      await act(async () => { modeChip('Author').click() })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      const editJsonBtn = findButtonByText(container, 'Edit JSON')
+      if (editJsonBtn) {
+        await act(async () => { editJsonBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      }
+      const codeArea = () => container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+      await act(async () => { changeTextareaValue(codeArea(), '{broken') })
+      await flushReact()
+
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      await act(async () => { recheckBtn().click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(readinessDescription()).toBe('Fix the Script JSON before debugging.')
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: check failed; recheck this draft.')
+
+      await act(async () => { modeChip('Author').click() })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      await act(async () => { changeTextareaValue(codeArea(), JSON.stringify(updatedScript, null, 2)) })
+      await flushReact()
+
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-ok')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: not checked.')
+      expect(container.querySelector('#debug-checks-readiness .readiness-validation-result')).toBeNull()
+    })
+
+    it('admits both passing and failing Recheck results when a valid unapplied Aura envelope draft is flushed', async () => {
+      const message = JSON.stringify({ actions: [{ id: '1;a', descriptor: 'aura://RecordUiController/ACTION$getRecord', params: { recordId: '001OLD' } }] })
+      const auraBody = `message=${encodeURIComponent(message)}&aura.token={{var.aura_token}}`
+      const auraScript: ScriptDefinition = {
+        ...initialScript,
+        actions: [{ name: 'Aura_Record', type: 'request', method: 'POST', target: '/aura', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: auraBody }],
+      }
+      window.localStorage.setItem('scriptEditorCenterTabs:script-aura', JSON.stringify({ tabs: ['script-json', 'request-body'], activeTabId: 'request-body' }))
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-aura" initialScript={auraScript} projectId="project-1" />)) })
+      await flushReact()
+
+      const checkedChip = () => Array.from(container.querySelectorAll<HTMLElement>('.script-status-chip'))
+        .find(chip => /^(Unchecked|Recheck|Checked|Needs review|Checks failed):/.test(chip.textContent || ''))!
+      const typeAuraParams = async (text: string) => {
+        const paramsArea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Parameters (JSON) for RecordUiController.getRecord"]')!
+        expect(paramsArea).toBeTruthy()
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(paramsArea, text)
+          paramsArea.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        await flushReact()
+      }
+
+      // 1. Valid unapplied Aura draft + passing Recheck in Debug is admitted (not dropped as superseded)
+      await typeAuraParams('{"recordId":"001NEW"}')
+      apiMock.validateDraftScript.mockResolvedValueOnce({ valid: true, issues: [], warnings: [] })
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      const readinessBtn = () => container.querySelector<HTMLButtonElement>('.debugger-readiness-trigger')!
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      const recheckBtn = () => Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-checks-readiness button'))
+        .find(button => button.textContent?.trim() === 'Recheck')!
+      await act(async () => { recheckBtn().click() })
+      await flushReact()
+      expect(checkedChip().textContent?.startsWith('Checked:')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: passed.')
+
+      // 2. Valid unapplied Aura draft + rejected Recheck in Debug surfaces error (not dropped by validationRequestIsCurrent)
+      await act(async () => { modeChip('Author').click() })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'Request body')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      await typeAuraParams('{"recordId":"001THIRD"}')
+      apiMock.validateDraftScript.mockRejectedValueOnce(new Error('Aura validation failed'))
+      await act(async () => { modeChip('Debug').click() })
+      await flushReact()
+      await act(async () => { readinessBtn().click() })
+      await flushReact()
+      await act(async () => { recheckBtn().click() })
+      await flushReact()
+      expect(readinessBtn().classList.contains('readiness-bad')).toBe(true)
+      expect(checkedChip().textContent?.startsWith('Checks failed:')).toBe(true)
+      expect(container.querySelector('#debug-checks-readiness')?.textContent).toContain('Validation evidence: check failed; recheck this draft.')
+    })
+
     it('places Close editor and History in the topbar in both Author mode and Debug mode', async () => {
       const onClose = vi.fn()
       await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" onClose={onClose} />)) })
@@ -19255,8 +19516,8 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     expect(debugOptionsBtn.getAttribute('aria-expanded')).toBe('true')
-    const heading = Array.from(container.querySelectorAll('h3')).find(h => h.textContent === 'Session variables')
-    expect(heading).toBeDefined()
+    const variablesSummary = container.querySelector('[data-testid="debug-section-session-variables"] > summary')
+    expect(variablesSummary?.textContent).toContain('Session variables')
   })
 
   it('pastes a block into a dataset as one undoable change', async () => {
