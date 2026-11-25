@@ -6,7 +6,6 @@ import type { ScenarioAuthoringRouteState } from '../appRouting'
 import { useScenarioRunHistory } from './useScenarioRunHistory'
 import { runtimeConfigField, runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 import MonitorRuleEditor from './MonitorRuleEditor'
-import ObjectArchiveControls from './ObjectArchiveControls'
 import LibraryAssignmentFilters from './LibraryAssignmentFilters'
 import { matchesAssignmentFilter } from './libraryAssignmentModel'
 import LibraryAssignmentDialog from './LibraryAssignmentDialog'
@@ -14,7 +13,6 @@ import { assignmentSummary } from './libraryAssignmentModel'
 import { useLibraryFilter } from './useLibraryFilter'
 import LibraryPagination from './LibraryPagination'
 import { useLibraryPagination } from './useLibraryPagination'
-import RowActions from './ux/RowActions'
 import BulkActions from './ux/BulkActions'
 import FormField from './ux/FormField'
 import IntegerField from './ux/IntegerField'
@@ -2396,7 +2394,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
   }, [activeProjectId, editingId, scenarioSourceMode, scenarioStartPath, selectedCloneScenario, showForm, wizardStep])
 
-  const inspectScenarioRow = (scenario: StoredScenario, forceRefreshRuns = false) => {
+  const inspectScenarioRow = (scenario: StoredScenario, forceRefreshRuns = true) => {
     setInspectedRemoteKey(null)
     setInspectedScenarioId(scenario.id)
     libraryRailState.openDetails()
@@ -2407,14 +2405,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setInspectedScenarioId(null)
     setInspectedRemoteKey(`remote:${item.kind}:${item.id}`)
     libraryRailState.openDetails()
-  }
-
-  const toggleScenarioRuns = async (scenario: StoredScenario) => {
-    if (inspectedScenarioId === scenario.id && !libraryRailState.collapsed) {
-      setInspectedScenarioId(null)
-      return
-    }
-    inspectScenarioRow(scenario, true)
   }
 
   // Reset every builder field to a pristine "new scenario" state. Does not touch
@@ -8313,9 +8303,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               {renderedScenarioRows.map(({ entry }) => {
                 if (entry.kind === 'local') {
                   const { scenario } = entry
-                  const syncStatus = scenarioFederation.syncStatusForLocal(scenario.id)
-                  const hostItem = scenarioFederation.hostItemForLocal(scenario.id)
-                  const conflict = syncStatus === 'conflict'
                   const isInspected = inspectedScenarioId === scenario.id
                   const isSelected = selectedScenarioIds.has(scenario.id)
                   const rowClass = [
@@ -8326,16 +8313,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   const shapeLabel = shapeNameById.get(scenarioShapeId(scenario)) || 'Custom model'
                   const workloadText = `${shapeLabel} · ${peakVUsers(scenario)} VUsers · ${scenario.duration}`
                   const assignmentText = assignmentSummary(scenario.library_assignment)
-                  const runsVisibleForScenario = isInspected && !libraryRailState.collapsed
-                  const viewRunsButton = (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => { void toggleScenarioRuns(scenario) }}
-                    >
-                      {runsVisibleForScenario ? 'Hide runs' : 'View runs'}
-                    </button>
-                  )
                   const editButton = (
                     <button
                       type="button"
@@ -8415,34 +8392,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       </td>
                       <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }}>
                         {canManageTests ? (
-                          <>
-                            {onCreateTestFromScenario
-                              ? <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at} aria-label={`New run from ${scenario.name}`} onClick={() => onCreateTestFromScenario(scenario.id)}>New run</button>
-                              : editButton}
-                            <RowActions className="scenario-more-actions" label={scenario.name}>
-                              {viewRunsButton}
-                              {onCreateTestFromScenario && editButton}
-                              {([['run', 'Edit run settings'], ['data', 'Edit data']] as const).map(([step, label]) => (
-                                <button key={step} type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || openingScenarioId === scenario.id} onClick={() => { if (!assigningScenarioIds.has(scenario.id)) void openEdit(scenario, step) }}>{label}</button>
-                              ))}
-                              <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)} onClick={() => setAssignmentScenarios([scenario])}>Change application/releases…</button>
-                              <button type="button" className="btn btn-sm btn-ghost" onClick={() => duplicateScenario(scenario)}>Duplicate</button>
-                              <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at} onClick={() => addScenarioToPlan(scenario.id)} title="Seed a new execution plan with this scenario">Add to plan</button>
-                              <ObjectArchiveControls inMenu resourceType="scenario" resourceId={scenario.id} resourceName={scenario.name} archivedAt={scenario.archived_at} updatedAt={scenario.updated_at} canManage={canManageTests} onChanged={refresh} />
-                              <button type="button" className="btn btn-sm btn-ghost" style={{ color: 'var(--danger-text)' }} disabled={deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)} onClick={() => { void requestDeleteScenario(scenario) }}>{deletingScenarioIds.has(scenario.id) ? 'Deleting…' : 'Delete'}</button>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-ghost"
-                                onClick={() => { void scenarioFederation.pushLocalItem({ kind: 'scenario', id: scenario.id, name: scenario.name }) }}
-                                disabled={scenarioFederation.actionBlocked || conflict}
-                                aria-describedby={conflict || (scenarioFederation.actionBlocked && scenarioFederation.actionBlockedReason) ? `push-blocked-${scenario.id}` : undefined}
-                              >Push</button>
-                              {(conflict || (scenarioFederation.actionBlocked && scenarioFederation.actionBlockedReason)) && <p id={`push-blocked-${scenario.id}`} className="ux-row-actions-note">{conflict ? 'Compare this conflict before transferring.' : scenarioFederation.actionBlockedReason}</p>}
-                              {hostItem?.local_item_id && (
-                                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { void scenarioFederation.compareItems(scenario.id, hostItem) }}>Compare</button>
-                              )}
-                            </RowActions>
-                          </>
+                          onCreateTestFromScenario
+                            ? <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at} aria-label={`New run from ${scenario.name}`} onClick={() => onCreateTestFromScenario(scenario.id)}>New run</button>
+                            : editButton
                         ) : (
                           <>
                             <button
@@ -8454,9 +8406,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                             >
                               {openingScenarioId === scenario.id ? 'Opening…' : 'Inspect'}
                             </button>
-                            <RowActions className="scenario-more-actions" label={scenario.name}>
-                              {viewRunsButton}
-                            </RowActions>
                             <span className="cell-muted">Read-only</span>
                           </>
                         )}
@@ -8468,7 +8417,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 const { item } = entry
                 const syncStatus = item.sync_status || 'host only'
                 const conflict = syncStatus === 'conflict'
-                const href = scenarioFederation.remoteItemHref(item)
                 const remoteInspected = inspectedRemoteKey === entry.key
                 const remoteWorkload = item.dependencies?.length ? `${item.dependencies.length} dependencies` : 'No referenced scripts'
                 const remoteProject = item.project_id ? `Project ${item.project_id}` : 'Unmapped'
@@ -8513,23 +8461,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     <td className="cell-muted">{formatDate(item.updated_at)}</td>
                     <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }}>
                       {canManageTests ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-secondary"
-                            onClick={() => { void scenarioFederation.pullRemoteItem(item) }}
-                            disabled={scenarioFederation.actionBlocked || conflict}
-                            title={conflict ? 'Compare this conflict before transferring.' : scenarioFederation.actionBlockedReason}
-                          >Pull</button>
-                          {(item.local_item_id || href) && (
-                            <RowActions className="scenario-more-actions" label={item.name || item.id}>
-                              {item.local_item_id && (
-                                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { void scenarioFederation.compareItems(item.local_item_id!, item) }}>Compare</button>
-                              )}
-                              {href && <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer">Open in remote workspace</a>}
-                            </RowActions>
-                          )}
-                        </>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary"
+                          onClick={() => { void scenarioFederation.pullRemoteItem(item) }}
+                          disabled={scenarioFederation.actionBlocked || conflict}
+                          title={conflict ? 'Compare this conflict before transferring.' : scenarioFederation.actionBlockedReason}
+                        >Pull</button>
                       ) : (
                         <span className="cell-muted">Read-only</span>
                       )}
@@ -8599,6 +8537,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             onPushScenario={scenario => { void scenarioFederation.pushLocalItem({ kind: 'scenario', id: scenario.id, name: scenario.name }) }}
             onCompareScenario={(localId, hostItem) => { void scenarioFederation.compareItems(localId, hostItem) }}
             onPullRemote={item => { void scenarioFederation.pullRemoteItem(item) }}
+            onCloseDetails={() => setInspectedScenarioId(null)}
           />
         ) : null}
       />

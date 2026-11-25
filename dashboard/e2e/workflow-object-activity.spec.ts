@@ -2,10 +2,10 @@ import { test, expect, seedScript, seedScenario, json, login, signOut, showLibra
 import { createWorkspace, scopeQuery } from './support/workspace'
 import type { Locator } from '@playwright/test'
 
-/** Archive and Restore live in a library row's More menu. */
+/** Archive and Restore live in the companion Details inspector when a library row is selected. */
 async function rowMenuAction(row: Locator, action: RegExp) {
-  await row.getByRole('button', { name: /^More actions for/ }).click()
-  await row.getByRole('button', { name: action }).click()
+  await row.locator('.workspace-row-primary').click()
+  await row.page().locator('[data-testid="script-library-right-rail"], [data-testid="scenario-library-right-rail"]').getByRole('button', { name: action }).click()
 }
 
 test('archive, restore, dependency admission and retained deleted history', async ({ page }) => {
@@ -91,7 +91,9 @@ test('project viewers can inspect deleted history but cannot archive or restore'
   await json(await request.post(`/api/v1/auth/users/${viewer.id}/bindings`, { data: { scope_type: 'domain', scope_id: workspace.domainId, role: 'viewer' } }))
   await signOut(page); await login(page, 'user')
   await page.goto(`/#/scripts?${scopeQuery(workspace)}`); await page.reload()
-  await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible()
+  const viewerRow = page.getByRole('row').filter({ hasText: name })
+  await expect(viewerRow).toBeVisible()
+  await viewerRow.locator('.workspace-row-primary').click()
   await expect(page.getByRole('button', { name: /^Archive\b/ })).toHaveCount(0)
   expect((await request.post(`/api/v1/scripts/${id}/archive`, { data: {} })).status()).toBe(403)
   expect((await request.post(`/api/v1/scripts/${id}/restore`, { data: {} })).status()).toBe(403)

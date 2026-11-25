@@ -2,8 +2,6 @@ package storage
 
 import "strings"
 
-var scriptAuthoredColumns = []string{"id", "ref_key", "name", "protocol", "version", "project_id", "folder_id", "generated_by", "generated_from", "metadata_json", "goal_config_json", "config", "data_sources", "parameters", "init", "actions", "teardown", "created_at"}
-
 func scriptRevisionMintSQL(dialect storeDialect) string {
 	if dialect == storeDialectPostgres {
 		return `'scr-v1-' || replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '')`
@@ -16,8 +14,8 @@ func scriptAuthoredDifferenceSQL(dialect storeDialect) string {
 	if dialect == storeDialectPostgres {
 		operator = " IS DISTINCT FROM "
 	}
-	predicates := make([]string, 0, len(scriptAuthoredColumns))
-	for _, column := range scriptAuthoredColumns {
+	predicates := make([]string, 0, len(baselineScriptAuthoredColumns))
+	for _, column := range baselineScriptAuthoredColumns {
 		predicates = append(predicates, "OLD."+column+operator+"NEW."+column)
 	}
 	return strings.Join(predicates, " OR ")
@@ -32,7 +30,7 @@ func sqliteScriptRevisionTriggers() []scriptRevisionTrigger {
 	}
 	definitions := []scriptRevisionTrigger{
 		{"apexload_script_content_insert", "scripts", `AFTER INSERT ON scripts BEGIN ` + bump("NEW.id") + ` END`},
-		{"apexload_script_content_update", "scripts", `AFTER UPDATE OF ` + strings.Join(scriptAuthoredColumns, ", ") + ` ON scripts WHEN ` + scriptAuthoredDifferenceSQL(storeDialectSQLite) + ` BEGIN ` + bump("NEW.id") + ` END`},
+		{"apexload_script_content_update", "scripts", `AFTER UPDATE OF ` + strings.Join(baselineScriptAuthoredColumns[:], ", ") + ` ON scripts WHEN ` + scriptAuthoredDifferenceSQL(storeDialectSQLite) + ` BEGIN ` + bump("NEW.id") + ` END`},
 		{"apexload_script_placement_insert", "script_library_assignments", `AFTER INSERT ON script_library_assignments WHEN NEW.application_id IS NOT NULL BEGIN ` + bump("NEW.item_id") + ` END`},
 		{"apexload_script_placement_delete", "script_library_assignments", `AFTER DELETE ON script_library_assignments WHEN OLD.application_id IS NOT NULL BEGIN ` + bump("OLD.item_id") + ` END`},
 		{"apexload_script_placement_update", "script_library_assignments", `AFTER UPDATE ON script_library_assignments WHEN OLD.application_id IS NOT NEW.application_id OR (OLD.item_id IS NOT NEW.item_id AND (OLD.application_id IS NOT NULL OR NEW.application_id IS NOT NULL OR EXISTS (SELECT 1 FROM script_library_assignments_releases WHERE item_id IN (OLD.item_id, NEW.item_id)))) BEGIN UPDATE scripts SET content_revision = ` + mint + ` WHERE id IN (OLD.item_id, NEW.item_id); END`},

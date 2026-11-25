@@ -37,22 +37,124 @@ export interface SuggestedExtractorFix {
   failingStepLocationLabel?: string
   variableName: string
   sampleValue?: string
+  producerSurfaceLabel?: string
+  consumerSurfaceLabel?: string
+  matchKind?: 'unresolved_variable' | 'literal_reuse'
+  producerActionName?: string
+  consumerActionName?: string
   reason: string
+}
+
+export interface FailedExtractorObservation {
+  name: string
+  extractor?: ScriptExtractorDefinition
+  errorMessage: string
 }
 
 export interface CorrelationDiffRow {
   actionIndex: number
   step?: ScriptStepRef
   stepLocationLabel?: string
+  eventIndex?: number
   actionName: string
   method: string
   target: string
   statusCode?: number
   success: boolean
+  errorMessage?: string
+  runIteration?: number
   extractedVariables: string[]
   observedExtractions: Record<string, string>
   unresolvedVariables: string[]
+  failedExtractors?: FailedExtractorObservation[]
   suggestedFixes: SuggestedExtractorFix[]
+}
+
+export interface BrokenExtractorFinding {
+  key: string
+  eventIndex: number
+  actionIndex: number
+  step: ScriptStepRef
+  stepLocationLabel: string
+  actionName: string
+  method: string
+  statusCode?: number
+  extractorName: string
+  extractor?: ScriptExtractorDefinition
+  errorMessage: string
+}
+
+export type UnresolvedVariableStatus =
+  | 'blocked_by_upstream_failure'
+  | 'evidence_trimmed'
+  | 'missing_extractor'
+
+export interface UnresolvedVariableStepRef {
+  eventIndex: number
+  actionIndex: number
+  step: ScriptStepRef
+  stepLocationLabel: string
+  actionName: string
+  statusCode?: number
+  success: boolean
+}
+
+export interface UnresolvedVariableFinding {
+  key: string
+  variableName: string
+  status: UnresolvedVariableStatus
+  authoredOnSteps: Array<{
+    step: ScriptStepRef
+    stepLocationLabel: string
+    actionName: string
+  }>
+  blockedBy?: {
+    eventIndex?: number
+    step?: ScriptStepRef
+    stepLocationLabel?: string
+    actionName?: string
+    reason?: string
+  }
+  affectedSteps: UnresolvedVariableStepRef[]
+}
+
+export interface GroupedCorrelationCandidateConsumer {
+  eventIndex: number
+  actionIndex: number
+  step: ScriptStepRef
+  stepLocationLabel: string
+  actionName: string
+  method: string
+  statusCode?: number
+  success: boolean
+  consumerSurfaceLabel?: string
+  runIteration?: number
+}
+
+export interface GroupedCorrelationCandidate {
+  key: string
+  variableName: string
+  producerActionIndex: number
+  producerStep: ScriptStepRef
+  producerStepLocationLabel: string
+  producerActionName: string
+  producerSurfaceLabel?: string
+  sampleValue?: string
+  fixesUnresolvedVariable: boolean
+  extractor: ScriptExtractorDefinition
+  fix: SuggestedExtractorFix
+  consumers: GroupedCorrelationCandidateConsumer[]
+}
+
+export interface ReplayCorrelationSummary {
+  rows: CorrelationDiffRow[]
+  brokenExtractors: BrokenExtractorFinding[]
+  unresolvedVariables: UnresolvedVariableFinding[]
+  groupedCandidates: GroupedCorrelationCandidate[]
+  cleanStepCount: number
+  actionableCount: number
+  multiVUserSkipped: boolean
+  evidenceTrimmed: boolean
 }
 
 const correlationStepRefMap = new WeakMap<CorrelationStep, ScriptStepRef>()
@@ -493,13 +595,302 @@ function resolveEventStepTarget(
 interface ProducedTokenCandidate {
   step: ScriptStepRef
   stepLocationLabel: string
+  actionName: string
   variableName: string
   value: string
+  producerSurfaceLabel: string
   extractor: ScriptExtractorDefinition
   alreadyExtracted: boolean
 }
 
 const TOKEN_KEY_PATTERN = /(token|csrf|xsrf|session|sid|nonce|state|ticket|auth|jwt|bearer|key|secret|id)$/i
+const HEADER_TOKEN_KEY_PATTERN = /(token|csrf|xsrf|session|sid|nonce|ticket|auth|jwt|bearer|secret|api[-_]?key|session[-_]?id|xsrf[-_]?token|csrf[-_]?token)$/i
+const TELEMETRY_HEADER_ID_PATTERN = /(^|[-_])(request|trace|span|correlation|debug|cloud|amzn|amz|sfdc|ms|cf)[-_]?id$/i
+const HTML_TOKEN_INPUT_PATTERN = /(csrf|xsrf|token|nonce|state|ticket|viewstate|requestverification|authenticity|saml|relaystate|session|sid|code|^lt$|^cshc$)/i
+
+const NON_CORRELATION_HEADER_NAMES = new Set([
+  'request-id',
+  'x-request-id',
+  'sfdc-request-id',
+  'x-correlation-id',
+  'correlation-id',
+  'x-amzn-requestid',
+  'x-amz-request-id',
+  'x-amz-id-2',
+  'x-ms-request-id',
+  'x-ms-client-request-id',
+  'x-trace-id',
+  'trace-id',
+  'traceparent',
+  'tracestate',
+  'cf-ray',
+  'x-b3-traceid',
+  'x-b3-spanid',
+  'x-cloud-trace-context',
+  'etag',
+  'date',
+  'age',
+  'server',
+  'via',
+  'x-powered-by',
+  'content-length',
+  'content-type',
+  'cache-control',
+  'x-cache',
+  'x-served-by',
+  'x-timer',
+  'x-runtime',
+  'x-frame-options',
+  'strict-transport-security',
+  'vary',
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'content-encoding',
+  'expires',
+  'last-modified',
+  'pragma',
+])
+
+const TRIVIAL_LITERAL_VALUES = new Set([
+  'true',
+  'false',
+  'null',
+  'undefined',
+  'yes',
+  'no',
+  'on',
+  'off',
+  'page',
+  'us',
+  'en',
+  'en-us',
+  'en_us',
+  'utf-8',
+  'utf8',
+  '0',
+  '1',
+  '200',
+  'ok',
+  'none',
+  'default',
+  'auto',
+])
+
+const MASKED_SECRET_PATTERNS = [
+  /^\*+$/,
+  /^\[?redacted\]?$/i,
+  /^<redacted>$/i,
+  /^\[?masked\]?$/i,
+  /^\[?secret\]?$/i,
+]
+
+const FAILING_EXTRACTOR_QUOTED = /extractor\s+"((?:[^"\\]|\\.)*)"\s+(?:found no match|failed|output rejected)\b/gi
+const FAILING_EXTRACTOR_UNQUOTED = /extractor\s+([A-Za-z0-9_.-]+)\s+(?:found no match|failed|output rejected)\b/gi
+
+type ReplayEventWithConcurrency = ScriptReplayActionEvent & {
+  vuser_id?: number
+  run_iteration?: number
+}
+
+function stepIdentityKey(step: ScriptStepRef): string {
+  return `${normalizeStepPhase(step.phase)}:${step.actionIndex}#${(step.stepPath || []).join('/')}`
+}
+
+function hasMultipleVUsers(events: readonly ScriptReplayActionEvent[]): boolean {
+  const vusers = new Set<number>()
+  for (const event of events as readonly ReplayEventWithConcurrency[]) {
+    if (typeof event.vuser_id === 'number') {
+      vusers.add(event.vuser_id)
+      if (vusers.size > 1) return true
+    }
+  }
+  return false
+}
+
+function isMaskedOrTrivialValue(value: string, explicitTokenKey = false): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) return true
+  if (/\{\{.*\}\}/.test(trimmed)) return true
+  if (MASKED_SECRET_PATTERNS.some(pattern => pattern.test(trimmed))) return true
+  if (TRIVIAL_LITERAL_VALUES.has(trimmed.toLowerCase())) return true
+  return trimmed.length < (explicitTokenKey ? 3 : 4)
+}
+
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+function hasTokenBoundaryMatch(haystack: string, needle: string): boolean {
+  if (!haystack || !needle) return false
+  const pattern = new RegExp(`(^|[^A-Za-z0-9_-])${escapeRegExpLiteral(needle)}($|[^A-Za-z0-9_-])`)
+  return pattern.test(haystack)
+}
+
+function findJsonValuePath(value: unknown, needle: string, pathPrefix: string, depth = 0): string | null {
+  if (depth > 6) return null
+  if (typeof value === 'string') {
+    return value === needle ? pathPrefix : null
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) {
+      const found = findJsonValuePath(value[index], needle, `${pathPrefix}[${index}]`, depth + 1)
+      if (found) return found
+    }
+    return null
+  }
+  if (isRecord(value)) {
+    for (const [key, child] of Object.entries(value)) {
+      const found = findJsonValuePath(child, needle, `${pathPrefix}.${key}`, depth + 1)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function findStructuredRequestMatch(
+  value: string,
+  requestUrl: string,
+  requestBody: string | undefined,
+  requestHeaders: Record<string, string>,
+  enabledHeaderList: Array<{ name: string; value: string }>,
+): string | null {
+  if (!value || /\{\{.*\}\}/.test(value)) return null
+
+  const allHeaders: Array<[string, string]> = [
+    ...Object.entries(requestHeaders),
+    ...enabledHeaderList.map(h => [h.name, h.value] as [string, string]),
+  ]
+  for (const [headerName, headerVal] of allHeaders) {
+    if (!headerVal) continue
+    if (headerName.trim().toLowerCase() === 'cookie') {
+      for (const pair of headerVal.split(';')) {
+        const eq = pair.indexOf('=')
+        if (eq <= 0) continue
+        const cookieName = pair.slice(0, eq).trim()
+        const cookieVal = pair.slice(eq + 1).trim()
+        if (cookieVal === value || safeDecodeURIComponent(cookieVal) === value) {
+          return `Cookie "${cookieName}"`
+        }
+      }
+      continue
+    }
+    const trimmed = headerVal.trim()
+    if (
+      trimmed === value ||
+      trimmed === `Bearer ${value}` ||
+      trimmed === `Basic ${value}` ||
+      (value.length >= 4 && hasTokenBoundaryMatch(trimmed, value))
+    ) {
+      return `Header "${headerName}"`
+    }
+  }
+
+  if (requestUrl) {
+    const qIdx = requestUrl.indexOf('?')
+    if (qIdx >= 0) {
+      const queryPart = requestUrl.slice(qIdx + 1).split('#')[0]
+      const params = new URLSearchParams(queryPart)
+      for (const [key, val] of params.entries()) {
+        if (val === value) return `Query param "${key}"`
+      }
+      for (const part of queryPart.split('&')) {
+        const eq = part.indexOf('=')
+        if (eq <= 0) continue
+        if (part.slice(eq + 1) === value) return `Query param "${part.slice(0, eq)}"`
+      }
+    }
+    try {
+      const parsed = new URL(requestUrl, 'https://example.invalid')
+      for (const segment of parsed.pathname.split('/')) {
+        if (!segment) continue
+        if (value.length >= 4 && (segment === value || safeDecodeURIComponent(segment) === value)) {
+          return 'URL path'
+        }
+      }
+    } catch {
+      const pathOnly = (qIdx >= 0 ? requestUrl.slice(0, qIdx) : requestUrl).split('#')[0]
+      for (const segment of pathOnly.split('/')) {
+        if (value.length >= 4 && segment === value) return 'URL path'
+      }
+    }
+  }
+
+  if (typeof requestBody === 'string' && requestBody.length > 0) {
+    const trimmedBody = requestBody.trim()
+    if (trimmedBody.startsWith('{') || trimmedBody.startsWith('[')) {
+      try {
+        const jsonMatchPath = findJsonValuePath(JSON.parse(trimmedBody), value, '$')
+        if (jsonMatchPath) return `Body JSON ${jsonMatchPath}`
+      } catch {
+        // Fall through to form/token-boundary matching.
+      }
+    }
+    if (trimmedBody.includes('=') && !trimmedBody.startsWith('<')) {
+      const formParams = new URLSearchParams(requestBody)
+      for (const [key, val] of formParams.entries()) {
+        if (val === value) return `Body field "${key}"`
+        if ((val.startsWith('{') || val.startsWith('[')) && val.includes(value)) {
+          try {
+            if (findJsonValuePath(JSON.parse(val), value, '$')) return `Body field "${key}"`
+          } catch {
+            // Ignore non-JSON field contents.
+          }
+        }
+      }
+      for (const part of requestBody.split('&')) {
+        const eq = part.indexOf('=')
+        if (eq <= 0) continue
+        if (part.slice(eq + 1) === value) return `Body field "${part.slice(0, eq)}"`
+      }
+    }
+    if (value.length >= 6 && hasTokenBoundaryMatch(requestBody, value)) {
+      return 'Request body'
+    }
+  }
+
+  return null
+}
+
+function parseFailedExtractors(
+  event: ScriptReplayActionEvent,
+  existingExtractors: ScriptExtractorDefinition[],
+): FailedExtractorObservation[] {
+  if (event.success) return []
+  const errorMessage = event.error_message || event.diagnosis?.cause || ''
+  if (!errorMessage) return []
+  const found = new Map<string, FailedExtractorObservation>()
+  const record = (name: string) => {
+    if (!name || found.has(name)) return
+    found.set(name, {
+      name,
+      extractor: existingExtractors.find(ext => ext.name === name),
+      errorMessage,
+    })
+  }
+  for (const text of [event.error_message, event.diagnosis?.cause]) {
+    if (!text) continue
+    FAILING_EXTRACTOR_QUOTED.lastIndex = 0
+    for (const match of text.matchAll(FAILING_EXTRACTOR_QUOTED)) {
+      if (!match[1]) continue
+      try {
+        const unescaped = JSON.parse(`"${match[1]}"`) as unknown
+        if (typeof unescaped === 'string') record(unescaped)
+      } catch {
+        record(match[1])
+      }
+    }
+    FAILING_EXTRACTOR_UNQUOTED.lastIndex = 0
+    for (const match of text.matchAll(FAILING_EXTRACTOR_UNQUOTED)) {
+      if (match[1]) record(match[1])
+    }
+  }
+  return [...found.values()]
+}
 
 function sanitizeVariableName(raw: string): string {
   const cleaned = raw
@@ -542,9 +933,15 @@ function collectJsonTokenCandidates(
 function extractProducedTokens(
   step: ScriptStepRef,
   stepLocationLabel: string,
+  actionName: string,
   event: ScriptReplayActionEvent,
   existingExtractors: ScriptExtractorDefinition[],
 ): ProducedTokenCandidate[] {
+  const status = event.snapshot?.response_status ?? event.status_code
+  if (!event.success || (typeof status === 'number' && status >= 400)) {
+    return []
+  }
+
   const candidates: ProducedTokenCandidate[] = []
   const existingNames = new Set(existingExtractors.map(ext => ext.name))
   const existingExpressions = new Set(existingExtractors.map(ext => `${ext.source}:${ext.type}:${ext.expression}`))
@@ -555,13 +952,28 @@ function extractProducedTokens(
     expression: string,
   ): ScriptExtractorDefinition => ({ name, source, type, expression, on_miss: 'fail' })
 
-  const addCandidate = (variableName: string, value: string, extractor: ScriptExtractorDefinition) => {
-    if (!value) return
+  const addCandidate = (
+    variableName: string,
+    value: string,
+    extractor: ScriptExtractorDefinition,
+    producerSurfaceLabel: string,
+    explicitTokenKey = false,
+  ) => {
+    if (isMaskedOrTrivialValue(value, explicitTokenKey)) return
     const alreadyExtracted =
       existingNames.has(variableName) ||
       existingExpressions.has(`${extractor.source}:${extractor.type}:${extractor.expression}`)
     if (candidates.some(c => c.variableName === variableName && c.value === value)) return
-    candidates.push({ step, stepLocationLabel, variableName, value, extractor, alreadyExtracted })
+    candidates.push({
+      step,
+      stepLocationLabel,
+      actionName,
+      variableName,
+      value,
+      producerSurfaceLabel,
+      extractor,
+      alreadyExtracted,
+    })
   }
 
   const responseBody = event.snapshot?.response_body
@@ -572,16 +984,36 @@ function extractProducedTokens(
       collectJsonTokenCandidates(parsed, '$', jsonEntries)
       jsonEntries.sort((a, b) => Number(b.priority) - Number(a.priority))
       for (const entry of jsonEntries) {
-        addCandidate(entry.variableName, entry.value, mkExt(entry.variableName, 'body', 'jsonpath', entry.expression))
+        addCandidate(
+          entry.variableName,
+          entry.value,
+          mkExt(entry.variableName, 'body', 'jsonpath', entry.expression),
+          `JSON ${entry.expression}`,
+          entry.priority,
+        )
       }
     } catch {
-      for (const match of responseBody.matchAll(/<input[^>]*name=["']([^"']+)["'][^>]*value=["']([^"']+)["'][^>]*>/gi)) {
-        const [, rawName, val] = match
+      for (const tagMatch of responseBody.matchAll(/<input\b[^>]*>/gi)) {
+        const tag = tagMatch[0]
+        const nameMatch = /\bname=["']([^"']+)["']/i.exec(tag)
+        const valueMatch = /\bvalue=["']([^"']+)["']/i.exec(tag)
+        if (!nameMatch || !valueMatch) continue
+        const [, rawName] = nameMatch
+        const [, val] = valueMatch
+        const typeMatch = /\btype=["']([^"']+)["']/i.exec(tag)
+        const isHidden = (typeMatch?.[1] || '').trim().toLowerCase() === 'hidden'
+        if (!isHidden && !HTML_TOKEN_INPUT_PATTERN.test(rawName)) continue
         const varName = sanitizeVariableName(rawName)
+        const nameBeforeValue = nameMatch.index <= valueMatch.index
+        const expression = nameBeforeValue
+          ? `name=["']${escapeRegExpLiteral(rawName)}["'][^>]*value=["']([^"']+)["']`
+          : `value=["']([^"']+)["'][^>]*name=["']${escapeRegExpLiteral(rawName)}["']`
         addCandidate(
           varName,
           val,
-          mkExt(varName, 'body', 'regex', `name=["']${escapeRegExpLiteral(rawName)}["'][^>]*value=["']([^"']+)["']`),
+          mkExt(varName, 'body', 'regex', expression),
+          isHidden ? `HTML hidden input "${rawName}"` : `HTML input "${rawName}"`,
+          isHidden || HTML_TOKEN_INPUT_PATTERN.test(rawName),
         )
       }
     }
@@ -591,7 +1023,8 @@ function extractProducedTokens(
   if (responseHeaders) {
     for (const [headerName, headerValue] of Object.entries(responseHeaders)) {
       if (!headerValue) continue
-      if (headerName.toLowerCase() === 'set-cookie') {
+      const lowerHeader = headerName.trim().toLowerCase()
+      if (lowerHeader === 'set-cookie') {
         for (const line of headerValue.split('\n')) {
           const firstPair = line.split(';')[0]?.trim() || ''
           const eqIdx = firstPair.indexOf('=')
@@ -599,18 +1032,40 @@ function extractProducedTokens(
           const cookieName = firstPair.slice(0, eqIdx).trim()
           const cookieVal = firstPair.slice(eqIdx + 1).trim()
           const varName = sanitizeVariableName(cookieName)
-          addCandidate(varName, cookieVal, mkExt(varName, 'header', 'regex', `${escapeRegExpLiteral(cookieName)}=([^;\\s]+)`))
+          addCandidate(
+            varName,
+            cookieVal,
+            mkExt(varName, 'header', 'regex', `${escapeRegExpLiteral(cookieName)}=([^;\\s]+)`),
+            `Set-Cookie "${cookieName}"`,
+            true,
+          )
         }
-      } else if (TOKEN_KEY_PATTERN.test(headerName)) {
+      } else if (
+        !NON_CORRELATION_HEADER_NAMES.has(lowerHeader) &&
+        !TELEMETRY_HEADER_ID_PATTERN.test(lowerHeader) &&
+        HEADER_TOKEN_KEY_PATTERN.test(headerName)
+      ) {
         const varName = sanitizeVariableName(headerName.replace(/^x-/i, ''))
-        addCandidate(varName, headerValue.trim(), mkExt(varName, 'header', 'header', headerName))
+        addCandidate(
+          varName,
+          headerValue.trim(),
+          mkExt(varName, 'header', 'header', headerName),
+          `Response header "${headerName}"`,
+          true,
+        )
       }
     }
   }
 
   if (event.extractions) {
     for (const [name, value] of Object.entries(event.extractions)) {
-      addCandidate(name, value, existingExtractors.find(ext => ext.name === name) ?? mkExt(name, 'body', 'jsonpath', `$.${name}`))
+      addCandidate(
+        name,
+        value,
+        existingExtractors.find(ext => ext.name === name) ?? mkExt(name, 'body', 'jsonpath', `$.${name}`),
+        `Extracted value "${name}"`,
+        true,
+      )
     }
   }
 
@@ -639,13 +1094,14 @@ export function diagnoseCorrelations(
   script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'> | null | undefined,
   events: ScriptReplayActionEvent[] | undefined,
 ): CorrelationDiffRow[] {
-  if (!events || events.length === 0) return []
+  if (!events || events.length === 0 || hasMultipleVUsers(events)) return []
   const walked = walkScriptSteps(script)
   const rows: CorrelationDiffRow[] = []
   const producedSoFar: ProducedTokenCandidate[] = []
   const availableVariables = new Set<string>()
 
-  for (const event of events) {
+  for (let eventIndex = 0; eventIndex < events.length; eventIndex++) {
+    const event = events[eventIndex] as ReplayEventWithConcurrency
     if (!hasReplayObservationEvidence(event)) continue
     const resolved = resolveEventStepTarget(script, walked, event)
     if (!resolved) continue
@@ -659,14 +1115,6 @@ export function diagnoseCorrelations(
         : target.action.extractors || []
       : []
 
-    const extractedVariables = [
-      ...new Set([
-        ...existingExtractors.map(ext => ext.name).filter(Boolean),
-        ...Object.keys(event.extractions || {}),
-      ]),
-    ]
-    const observedExtractions: Record<string, string> = { ...(event.extractions || {}) }
-
     const requestUrl = event.snapshot?.request_url || event.target || actionDef?.target || ''
     const requestBody = event.snapshot?.request_body ?? event.body ?? actionDef?.body
     const requestHeaders: Record<string, string> = {
@@ -677,6 +1125,18 @@ export function diagnoseCorrelations(
     const enabledHeaderList = Array.isArray(actionDef?.header_list)
       ? actionDef!.header_list!.filter(h => isRecord(h) && h.enabled !== false)
       : []
+
+    const actionName = event.action_name || actionDef?.name || `${eventHttpMethod(event, actionDef)} ${requestUrl}`
+    const failedExtractors = parseFailedExtractors(event, existingExtractors)
+    const failedExtractorNames = new Set(failedExtractors.map(item => item.name))
+
+    const extractedVariables = [
+      ...new Set([
+        ...existingExtractors.map(ext => ext.name).filter(Boolean),
+        ...Object.keys(event.extractions || {}),
+      ]),
+    ]
+    const observedExtractions: Record<string, string> = { ...(event.extractions || {}) }
 
     const authoredAndRuntimeTexts: Array<string | undefined> = [
       actionDef?.target,
@@ -697,18 +1157,14 @@ export function diagnoseCorrelations(
     }
 
     const suggestedFixes: SuggestedExtractorFix[] = []
-    const combinedRequestSurface = [
-      requestUrl,
-      requestBody || '',
-      ...Object.entries(requestHeaders).map(([k, v]) => `${k}: ${v}`),
-      ...enabledHeaderList.map(h => `${h.name}: ${h.value}`),
-    ].join('\n')
 
     const pushSuggestedFix = (
       producer: ProducedTokenCandidate,
       variableName: string,
       extractor: ScriptExtractorDefinition,
       preposition: 'before' | 'for',
+      matchKind: 'unresolved_variable' | 'literal_reuse',
+      consumerSurfaceLabel?: string,
     ) => {
       suggestedFixes.push({
         actionIndex: producer.step.actionIndex,
@@ -720,21 +1176,33 @@ export function diagnoseCorrelations(
         failingStepLocationLabel: stepLocationLabel,
         variableName,
         sampleValue: producer.value,
+        producerSurfaceLabel: producer.producerSurfaceLabel,
+        consumerSurfaceLabel,
+        matchKind,
+        producerActionName: producer.actionName,
+        consumerActionName: actionName,
         reason: `Extract ${variableName} from ${producer.stepLocationLabel} ${preposition} ${stepLocationLabel}.`,
       })
     }
 
     const reversedProducers = [...producedSoFar].reverse()
     for (const unresolvedVar of unresolvedSet) {
-      const matchingProducer =
-        reversedProducers.find(candidate => candidate.variableName === unresolvedVar) ??
-        reversedProducers.find(candidate => !candidate.alreadyExtracted && TOKEN_KEY_PATTERN.test(candidate.variableName))
+      const matchingProducer = reversedProducers.find(candidate => candidate.variableName === unresolvedVar)
       if (matchingProducer && !matchingProducer.alreadyExtracted) {
+        const matchedSurface = findStructuredRequestMatch(
+          matchingProducer.value,
+          requestUrl,
+          requestBody,
+          requestHeaders,
+          enabledHeaderList,
+        )
         pushSuggestedFix(
           matchingProducer,
           unresolvedVar,
           { ...matchingProducer.extractor, name: unresolvedVar },
           'before',
+          'unresolved_variable',
+          matchedSurface || `Template {{var.${unresolvedVar}}}`,
         )
       }
     }
@@ -744,46 +1212,350 @@ export function diagnoseCorrelations(
       if (suggestedFixes.some(fix => sameStepRef(fix.step, producer.step) && fix.variableName === producer.variableName)) {
         continue
       }
-      const valueUsedInRequest = producer.value.length >= 2 && combinedRequestSurface.includes(producer.value)
-      const status = event.snapshot?.response_status ?? event.status_code
-      const authFailureWithToken =
-        (!event.success || status === 401 || status === 403) &&
-        TOKEN_KEY_PATTERN.test(producer.variableName) &&
-        !referencedVars.includes(producer.variableName)
-
-      if (valueUsedInRequest || authFailureWithToken) {
-        pushSuggestedFix(producer, producer.variableName, producer.extractor, 'for')
+      const consumerSurface = findStructuredRequestMatch(
+        producer.value,
+        requestUrl,
+        requestBody,
+        requestHeaders,
+        enabledHeaderList,
+      )
+      if (consumerSurface) {
+        pushSuggestedFix(
+          producer,
+          producer.variableName,
+          producer.extractor,
+          'for',
+          'literal_reuse',
+          consumerSurface,
+        )
       }
     }
 
-    const stepProduced = extractProducedTokens(step, stepLocationLabel, event, existingExtractors)
+    const stepProduced = extractProducedTokens(step, stepLocationLabel, actionName, event, existingExtractors)
     for (const item of stepProduced) {
       if (item.alreadyExtracted && !(item.variableName in observedExtractions)) {
         observedExtractions[item.variableName] = item.value
       }
-      producedSoFar.push(item)
+      const existingIdx = producedSoFar.findIndex(
+        existing => sameStepRef(existing.step, item.step) && existing.variableName === item.variableName,
+      )
+      if (existingIdx >= 0) {
+        producedSoFar[existingIdx] = item
+      } else {
+        producedSoFar.push(item)
+      }
     }
     for (const varName of extractedVariables) {
-      availableVariables.add(varName)
+      if (!failedExtractorNames.has(varName)) {
+        availableVariables.add(varName)
+      }
     }
 
     rows.push({
       actionIndex: step.actionIndex,
       step,
       stepLocationLabel,
-      actionName: event.action_name || actionDef?.name || `${eventHttpMethod(event, actionDef)} ${requestUrl}`,
+      eventIndex,
+      actionName,
       method: eventHttpMethod(event, actionDef),
       target: requestUrl,
       statusCode: event.snapshot?.response_status ?? event.status_code,
       success: event.success,
+      ...(event.error_message ? { errorMessage: event.error_message } : {}),
+      ...(typeof event.run_iteration === 'number' ? { runIteration: event.run_iteration } : {}),
       extractedVariables,
       observedExtractions,
       unresolvedVariables: [...unresolvedSet],
+      ...(failedExtractors.length > 0 ? { failedExtractors } : {}),
       suggestedFixes,
     })
   }
 
   return rows
+}
+
+/**
+ * Produce the grouped correlation diagnosis summary for the Recording diff UI:
+ * elevates broken extractors (root causes), distinguishes upstream-blocked or
+ * trimmed-evidence unresolved variables from truly missing extractors, and
+ * groups repeated downstream token matches into single candidate cards.
+ */
+export function diagnoseReplaySummary(
+  script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'> | null | undefined,
+  events: ScriptReplayActionEvent[] | undefined,
+  options?: { evidenceTrimmed?: boolean },
+): ReplayCorrelationSummary {
+  const evidenceTrimmed = Boolean(options?.evidenceTrimmed)
+  if (!events || events.length === 0) {
+    return {
+      rows: [],
+      brokenExtractors: [],
+      unresolvedVariables: [],
+      groupedCandidates: [],
+      cleanStepCount: 0,
+      actionableCount: 0,
+      multiVUserSkipped: false,
+      evidenceTrimmed,
+    }
+  }
+  if (hasMultipleVUsers(events)) {
+    return {
+      rows: [],
+      brokenExtractors: [],
+      unresolvedVariables: [],
+      groupedCandidates: [],
+      cleanStepCount: 0,
+      actionableCount: 0,
+      multiVUserSkipped: true,
+      evidenceTrimmed,
+    }
+  }
+
+  const walked = walkScriptSteps(script)
+  const stepOrderIndex = new Map<string, number>()
+  const authoredExtractors = new Map<
+    string,
+    Array<{ step: ScriptStepRef; stepLocationLabel: string; actionName: string; extractor: ScriptExtractorDefinition }>
+  >()
+  walked.forEach((target, idx) => {
+    const key = stepIdentityKey(target.step)
+    stepOrderIndex.set(key, idx)
+    const actionName = targetActionOf(target).name || formatStepLocation(target.step)
+    const locationLabel = formatStepLocation(target.step)
+    for (const ext of target.extractors) {
+      if (!ext?.name) continue
+      const list = authoredExtractors.get(ext.name) || []
+      list.push({ step: target.step, stepLocationLabel: locationLabel, actionName, extractor: ext })
+      authoredExtractors.set(ext.name, list)
+    }
+  })
+
+  const rows = diagnoseCorrelations(script, events)
+  const brokenExtractors: BrokenExtractorFinding[] = []
+  const brokenKeys = new Set<string>()
+  const failedStepsByKey = new Map<
+    string,
+    { eventIndex: number; step: ScriptStepRef; stepLocationLabel: string; actionName: string; reason?: string }
+  >()
+  let firstFailure:
+    | { eventIndex: number; step: ScriptStepRef; stepLocationLabel: string; actionName: string; reason?: string }
+    | undefined
+
+  for (const row of rows) {
+    const rowStep = row.step ?? { phase: 'action' as const, actionIndex: row.actionIndex }
+    const rowStepKey = stepIdentityKey(rowStep)
+    const rowLoc = row.stepLocationLabel || formatStepLocation(rowStep)
+    const evIdx = row.eventIndex ?? 0
+
+    if (!row.success) {
+      const failureInfo = {
+        eventIndex: evIdx,
+        step: rowStep,
+        stepLocationLabel: rowLoc,
+        actionName: row.actionName,
+        reason: row.errorMessage || (typeof row.statusCode === 'number' ? `HTTP ${row.statusCode}` : 'Step failed'),
+      }
+      if (!firstFailure) firstFailure = failureInfo
+      if (!failedStepsByKey.has(rowStepKey)) failedStepsByKey.set(rowStepKey, failureInfo)
+    }
+
+    for (const failedExt of row.failedExtractors || []) {
+      const key = `${rowStepKey}:${failedExt.name}`
+      if (brokenKeys.has(key)) continue
+      brokenKeys.add(key)
+      brokenExtractors.push({
+        key,
+        eventIndex: evIdx,
+        actionIndex: row.actionIndex,
+        step: rowStep,
+        stepLocationLabel: rowLoc,
+        actionName: row.actionName,
+        method: row.method,
+        statusCode: row.statusCode,
+        extractorName: failedExt.name,
+        extractor: failedExt.extractor,
+        errorMessage: failedExt.errorMessage,
+      })
+    }
+  }
+
+  const candidateMap = new Map<
+    string,
+    {
+      candidate: GroupedCorrelationCandidate
+      consumerKeys: Set<string>
+    }
+  >()
+  const candidateVariableNames = new Set<string>()
+
+  for (const row of rows) {
+    const consumerStep = row.step ?? { phase: 'action' as const, actionIndex: row.actionIndex }
+    const consumerLoc = row.stepLocationLabel || formatStepLocation(consumerStep)
+    const evIdx = row.eventIndex ?? 0
+
+    for (const fix of row.suggestedFixes) {
+      const producerStep = fix.step ?? { phase: 'action' as const, actionIndex: fix.actionIndex }
+      const producerLoc = fix.stepLocationLabel || formatStepLocation(producerStep)
+      const groupKey = [
+        stepIdentityKey(producerStep),
+        fix.variableName,
+        fix.extractor.source || '',
+        fix.extractor.type || '',
+        fix.extractor.expression || '',
+      ].join('\u0000')
+      candidateVariableNames.add(fix.variableName)
+
+      let entry = candidateMap.get(groupKey)
+      if (!entry) {
+        entry = {
+          candidate: {
+            key: groupKey,
+            variableName: fix.variableName,
+            producerActionIndex: producerStep.actionIndex,
+            producerStep,
+            producerStepLocationLabel: producerLoc,
+            producerActionName: fix.producerActionName || producerLoc,
+            producerSurfaceLabel: fix.producerSurfaceLabel,
+            sampleValue: fix.sampleValue,
+            fixesUnresolvedVariable: fix.matchKind === 'unresolved_variable',
+            extractor: fix.extractor,
+            fix,
+            consumers: [],
+          },
+          consumerKeys: new Set<string>(),
+        }
+        candidateMap.set(groupKey, entry)
+      } else if (fix.matchKind === 'unresolved_variable') {
+        entry.candidate.fixesUnresolvedVariable = true
+      }
+
+      const consumerKey = `${stepIdentityKey(consumerStep)}:${fix.consumerSurfaceLabel || ''}`
+      if (!entry.consumerKeys.has(consumerKey)) {
+        entry.consumerKeys.add(consumerKey)
+        entry.candidate.consumers.push({
+          eventIndex: evIdx,
+          actionIndex: consumerStep.actionIndex,
+          step: consumerStep,
+          stepLocationLabel: consumerLoc,
+          actionName: row.actionName,
+          method: row.method,
+          statusCode: row.statusCode,
+          success: row.success,
+          consumerSurfaceLabel: fix.consumerSurfaceLabel,
+          runIteration: row.runIteration,
+        })
+      }
+    }
+  }
+
+  const groupedCandidates = [...candidateMap.values()].map(entry => entry.candidate)
+
+  const unresolvedAgg = new Map<
+    string,
+    {
+      affectedSteps: UnresolvedVariableStepRef[]
+      seenStepKeys: Set<string>
+    }
+  >()
+  for (const row of rows) {
+    const rowStep = row.step ?? { phase: 'action' as const, actionIndex: row.actionIndex }
+    const rowStepKey = stepIdentityKey(rowStep)
+    const rowLoc = row.stepLocationLabel || formatStepLocation(rowStep)
+    const evIdx = row.eventIndex ?? 0
+    for (const varName of row.unresolvedVariables) {
+      let bucket = unresolvedAgg.get(varName)
+      if (!bucket) {
+        bucket = { affectedSteps: [], seenStepKeys: new Set<string>() }
+        unresolvedAgg.set(varName, bucket)
+      }
+      if (!bucket.seenStepKeys.has(rowStepKey)) {
+        bucket.seenStepKeys.add(rowStepKey)
+        bucket.affectedSteps.push({
+          eventIndex: evIdx,
+          actionIndex: rowStep.actionIndex,
+          step: rowStep,
+          stepLocationLabel: rowLoc,
+          actionName: row.actionName,
+          statusCode: row.statusCode,
+          success: row.success,
+        })
+      }
+    }
+  }
+
+  const unresolvedVariables: UnresolvedVariableFinding[] = []
+  for (const [variableName, bucket] of unresolvedAgg.entries()) {
+    const authored = authoredExtractors.get(variableName) || []
+    if (authored.length > 0) {
+      const failedAuthored = authored
+        .map(item => failedStepsByKey.get(stepIdentityKey(item.step)))
+        .find(Boolean)
+      const firstFailureOrder = firstFailure ? stepOrderIndex.get(stepIdentityKey(firstFailure.step)) : undefined
+      const maxAuthoredOrder = Math.max(
+        ...authored.map(item => stepOrderIndex.get(stepIdentityKey(item.step)) ?? -1),
+      )
+      const blockedEarlier =
+        failedAuthored ||
+        (firstFailure && (firstFailureOrder === undefined || maxAuthoredOrder < 0 || firstFailureOrder <= maxAuthoredOrder)
+          ? firstFailure
+          : undefined)
+
+      const status: UnresolvedVariableStatus =
+        !failedAuthored && evidenceTrimmed && !blockedEarlier
+          ? 'evidence_trimmed'
+          : 'blocked_by_upstream_failure'
+
+      unresolvedVariables.push({
+        key: `unresolved:${variableName}`,
+        variableName,
+        status,
+        authoredOnSteps: authored.map(item => ({
+          step: item.step,
+          stepLocationLabel: item.stepLocationLabel,
+          actionName: item.actionName,
+        })),
+        blockedBy: blockedEarlier,
+        affectedSteps: bucket.affectedSteps,
+      })
+      continue
+    }
+
+    if (candidateVariableNames.has(variableName)) {
+      continue
+    }
+
+    unresolvedVariables.push({
+      key: `unresolved:${variableName}`,
+      variableName,
+      status: 'missing_extractor',
+      authoredOnSteps: [],
+      affectedSteps: bucket.affectedSteps,
+    })
+  }
+
+  const cleanStepCount = rows.filter(
+    row =>
+      row.success &&
+      (row.failedExtractors?.length ?? 0) === 0 &&
+      row.unresolvedVariables.length === 0 &&
+      row.suggestedFixes.length === 0,
+  ).length
+
+  const actionableCount =
+    brokenExtractors.length +
+    unresolvedVariables.filter(item => item.status === 'missing_extractor').length +
+    groupedCandidates.length
+
+  return {
+    rows,
+    brokenExtractors,
+    unresolvedVariables,
+    groupedCandidates,
+    cleanStepCount,
+    actionableCount,
+    multiVUserSkipped: false,
+    evidenceTrimmed,
+  }
 }
 
 interface HarHeader { name?: string; value?: string }

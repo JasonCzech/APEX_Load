@@ -570,11 +570,11 @@ describe('ApplicationRepositoryPage', () => {
 
     const row = Array.from(container.querySelectorAll('tbody tr')).find(candidate => candidate.textContent?.includes('Checkout Run'))
     expect(row).toBeDefined()
+    expect(row?.querySelector('.ux-row-actions-toggle')).toBeNull()
     const buttons = Array.from(row?.querySelectorAll('button') ?? []) as HTMLButtonElement[]
     const openButton = buttons.find(button => button.textContent?.trim() === 'Open')
-    const runDashboardButton = buttons.find(button => button.textContent?.trim() === 'Command Center')
     expect(openButton).toBeDefined()
-    expect(runDashboardButton).toBeDefined()
+    expect(buttons.find(button => button.textContent?.trim() === 'Command Center')).toBeUndefined()
 
     await act(async () => {
       openButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -582,6 +582,16 @@ describe('ApplicationRepositoryPage', () => {
 
     expect(onOpenTest).toHaveBeenCalledWith('test-1', project.id)
     expect(onOpenCommandCenter).not.toHaveBeenCalled()
+
+    await act(async () => {
+      row?.querySelector<HTMLButtonElement>('.workspace-row-primary')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="repository-right-rail"]') as HTMLElement
+    const runDashboardButton = Array.from(rail.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Command Center') as HTMLButtonElement | undefined
+    expect(runDashboardButton).toBeDefined()
+    expect(runDashboardButton?.getAttribute('aria-label')).toBe('Open Checkout Run in Command Center')
 
     await act(async () => {
       runDashboardButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))

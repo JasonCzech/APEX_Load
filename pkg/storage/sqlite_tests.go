@@ -261,13 +261,11 @@ func lockActiveReleaseForNewTest(executor testSaveExecutor, test *TestRecord) er
 	return nil
 }
 
-// scenarioAutoAssignedValue is tests.scenario_auto_assigned, an INTEGER
-// (BIGINT on PostgreSQL): 1 for a run with an auto-assigned scenario.
-func scenarioAutoAssignedValue(test *TestRecord) int {
-	if test.ScenarioAutoAssigned && strings.TrimSpace(test.ScenarioID) != "" {
-		return 1
-	}
-	return 0
+// scenarioAutoAssignedValue is tests.scenario_auto_assigned (INTEGER 0/1 on
+// SQLite, BOOLEAN on PostgreSQL): true for a run with an auto-assigned
+// scenario.
+func scenarioAutoAssignedValue(test *TestRecord) bool {
+	return test.ScenarioAutoAssigned && strings.TrimSpace(test.ScenarioID) != ""
 }
 
 func prepareTestSaveArgs(test *TestRecord) ([]any, error) {

@@ -251,7 +251,10 @@ revert the edit and write a migration. The baseline reference
 (`pkg/storage/testdata/baseline_reference_*.json`, `TestBaselineMatchesMainFreshInstall`)
 records what `origin/main` built before WP3.1 and is never regenerated either. Before the seal,
 schema changes edited the baseline and developers recreated their databases; that no longer
-applies: releases now upgrade existing databases by running migrations.
+applies: releases now upgrade existing databases by running migrations. (The seal was reopened
+once, by owner decision on 2026-11-25, for the schema items of the end-of-program audit, while
+no real install existed, and sealed again; `schema_baseline_fingerprint_test.go` records it.
+That is not a precedent.)
 
 **Every schema change is one migration.** Append one `schemaMigration` to `schemaMigrations`
 (`pkg/storage/schema_migration_runner.go`; next version from 101, a unique lower-case name)
@@ -267,8 +270,22 @@ migration is never edited, reordered or removed; fix one with a new one. In the 
   diff: from now on they move only with migrations;
 - the Go struct field, and the table's column list and its values (the core tables keep one
   list each in `pkg/storage/core_table_columns.go`, plus their select and scan helpers);
-- the authored-column lists the content-revision triggers watch (`scriptAuthoredColumns`,
-  `scenarioAuthoredColumns` and its child-table lists) when the column is authored content;
+- the column's revision tracking. The baseline's tracking triggers and functions (content
+  revision, run change log, scheduler content, start admission) are sealed text built from
+  frozen `baseline*` column lists (`pkg/storage/revision_tracked_columns.go`), so they never
+  see a column a migration adds, and tracking one needs the migration-declared triggers and
+  functions deferred below. Until then: a new `tests` column goes in `runChangeIgnoredColumns`
+  (`TestRunChangeTrackedColumnsCoverTests`), and a writer whose change of it an HA follower
+  must see also sets a tracked column of the row in the same `UPDATE`; a new authored
+  `scripts`/`scenarios` (or scenario child-table) column stays out of `scriptAuthoredColumns`
+  and `scenarioAuthoredColumns` (`TestTrackedColumnListsMatchTheSealedBaseline`), and its
+  writer also changes an authored column or mints the row's `content_revision` in the same
+  `UPDATE` (for a scenario child table, which has neither, the writer mints the parent
+  scenario's `content_revision` in the same transaction); a new column on a scheduler-content
+  or start-admission table is compared by neither revision's update triggers, so its writer
+  also changes a baseline column of the row (`updated_at`) when the change must move the
+  revisions; `scenario_scripts` has no `updated_at`, so its writer sets the parent
+  `scenarios.updated_at` or mints the scenario's `content_revision` in the same transaction;
 - the table's domain and every `*_id` column's classification for `cmd/datamodeldoc`
   (`pkg/storage/schemacatalog/domains.go`, `cmd/datamodeldoc/domains.go`), then
   `go generate ./pkg/storage` to regenerate `docs/DATA_MODEL.md`, and the dashboard bundle

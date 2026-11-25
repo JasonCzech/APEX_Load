@@ -570,9 +570,15 @@ describe('ScriptsPage', () => {
     await flushPromises()
     await flushPromises()
 
-    const configureButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+    await act(async () => {
+      container.querySelector('.script-row-toggle')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    const configureButton = Array.from(rail.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.trim() === 'Configure secrets')
-    expect(configureButton).not.toBeNull()
+    expect(configureButton).toBeDefined()
     await act(async () => {
       configureButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -669,7 +675,12 @@ describe('ScriptsPage', () => {
     await act(async () => root.render(<ScriptsPage />))
     await flushPromises()
     await flushPromises()
-    const deleteButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.scripts-library-table tbody button'))
+    await act(async () => {
+      container.querySelector('.script-row-toggle')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    const deleteButton = Array.from(rail.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent === 'Delete')
     expect(deleteButton).toBeDefined()
     await act(async () => {
@@ -710,7 +721,10 @@ describe('ScriptsPage', () => {
     await flushPromises()
 
     const alphaRow = Array.from(container.querySelectorAll('tr')).find(row => row.textContent?.includes('Alpha Script'))
-    const retry = Array.from(alphaRow?.querySelectorAll('button') || []).find(button => button.textContent?.trim() === 'Retry secret check')
+    await act(async () => alphaRow?.querySelector('.script-row-toggle')?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    const retry = Array.from(rail.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Retry secret check')
     expect(retry).toBeDefined()
     await act(async () => retry?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     await flushPromises()
@@ -1793,7 +1807,12 @@ describe('ScriptsPage', () => {
     })
 
     await flushPromises()
-    const deleteButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.scripts-library-table tbody button'))
+    await act(async () => {
+      container.querySelector('.script-row-toggle')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    const deleteButton = Array.from(rail.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent === 'Delete')
     expect(deleteButton).toBeDefined()
     await act(async () => {

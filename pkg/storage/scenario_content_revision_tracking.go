@@ -2,11 +2,6 @@ package storage
 
 import "strings"
 
-var scenarioAuthoredColumns = []string{"id", "ref_key", "name", "workload_shape_id", "duration", "start_delay", "scenario_mode", "termination_mode", "shakeout_enabled", "resource_baseline_enabled", "assignment_json", "goal_config_json", "runtime_settings_json", "traffic_profile_json", "joint_evidence_json", "telemetry_acceptance_policy_id", "telemetry_budget_policy_id", "created_at", "materialization_key"}
-var scenarioGroupAuthoredColumns = []string{"scenario_id", "sort_order", "name", "script_id", "vusers", "ramp_up", "ramp_down", "start_offset", "stages_json", "iterations", "initialization", "role", "runtime_settings_json", "assignment_json", "transaction_response_time_sla_ms", "parameter_overrides_json"}
-var scenarioPoolAuthoredColumns = []string{"id", "scenario_id", "pool_id", "alias", "access_mode", "selection_strategy", "live_options_json", "scope", "project_table_id"}
-var scenarioMonitorAuthoredColumns = []string{"scenario_id", "project_id", "revision", "payload"}
-
 func scenarioRevisionMintSQL(dialect storeDialect) string {
 	if dialect == storeDialectPostgres {
 		return `'scn-v1-' || replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '')`
@@ -15,7 +10,7 @@ func scenarioRevisionMintSQL(dialect storeDialect) string {
 }
 
 func scenarioAuthoredDifferenceSQL(dialect storeDialect) string {
-	return scenarioColumnsDifferenceSQL(dialect, scenarioAuthoredColumns)
+	return scenarioColumnsDifferenceSQL(dialect, baselineScenarioAuthoredColumns[:])
 }
 
 func scenarioColumnsDifferenceSQL(dialect storeDialect, columns []string) string {
@@ -39,7 +34,7 @@ func sqliteScenarioRevisionTriggers() []scenarioRevisionTrigger {
 	}
 	definitions := []scenarioRevisionTrigger{
 		{"apexload_scenario_content_insert", "scenarios", `AFTER INSERT ON scenarios BEGIN ` + bump("NEW.id") + ` END`},
-		{"apexload_scenario_content_update", "scenarios", `AFTER UPDATE OF ` + strings.Join(scenarioAuthoredColumns, ", ") + ` ON scenarios WHEN ` + scenarioAuthoredDifferenceSQL(storeDialectSQLite) + ` BEGIN ` + bump("NEW.id") + ` END`},
+		{"apexload_scenario_content_update", "scenarios", `AFTER UPDATE OF ` + strings.Join(baselineScenarioAuthoredColumns[:], ", ") + ` ON scenarios WHEN ` + scenarioAuthoredDifferenceSQL(storeDialectSQLite) + ` BEGIN ` + bump("NEW.id") + ` END`},
 		{"apexload_scenario_placement_insert", "scenario_library_assignments", `AFTER INSERT ON scenario_library_assignments WHEN NEW.application_id IS NOT NULL BEGIN ` + bump("NEW.item_id") + ` END`},
 		{"apexload_scenario_placement_delete", "scenario_library_assignments", `AFTER DELETE ON scenario_library_assignments WHEN OLD.application_id IS NOT NULL BEGIN ` + bump("OLD.item_id") + ` END`},
 		{"apexload_scenario_placement_update", "scenario_library_assignments", `AFTER UPDATE ON scenario_library_assignments WHEN OLD.application_id IS NOT NEW.application_id OR (OLD.item_id IS NOT NEW.item_id AND (OLD.application_id IS NOT NULL OR NEW.application_id IS NOT NULL OR EXISTS (SELECT 1 FROM scenario_library_assignments_releases WHERE item_id IN (OLD.item_id, NEW.item_id)))) BEGIN UPDATE scenarios SET content_revision = ` + mint + ` WHERE id IN (OLD.item_id, NEW.item_id); END`},
@@ -51,9 +46,9 @@ func sqliteScenarioRevisionTriggers() []scenarioRevisionTrigger {
 		name, table string
 		columns     []string
 	}{
-		{"group", "scenario_scripts", scenarioGroupAuthoredColumns},
-		{"pool", "scenario_data_pool_bindings", scenarioPoolAuthoredColumns},
-		{"monitor", "monitor_bindings", scenarioMonitorAuthoredColumns},
+		{"group", "scenario_scripts", baselineScenarioGroupAuthoredColumns[:]},
+		{"pool", "scenario_data_pool_bindings", baselineScenarioPoolAuthoredColumns[:]},
+		{"monitor", "monitor_bindings", baselineScenarioMonitorAuthoredColumns[:]},
 	} {
 		definitions = append(definitions,
 			scenarioRevisionTrigger{"apexload_scenario_" + child.name + "_insert", child.table, "AFTER INSERT ON " + child.table + " BEGIN " + bump("NEW.scenario_id") + " END"},
@@ -130,7 +125,7 @@ END;`},
 		name    string
 		columns []string
 	}{
-		{"group", scenarioGroupAuthoredColumns}, {"pool", scenarioPoolAuthoredColumns}, {"monitor", scenarioMonitorAuthoredColumns},
+		{"group", baselineScenarioGroupAuthoredColumns[:]}, {"pool", baselineScenarioPoolAuthoredColumns[:]}, {"monitor", baselineScenarioMonitorAuthoredColumns[:]},
 	} {
 		functions = append(functions, scenarioRevisionFunction{"apexload_bump_scenario_" + child.name + "_revision", `DECLARE
  old_id TEXT;

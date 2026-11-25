@@ -78,8 +78,8 @@ test('execution plan entry edits layer one field, refuse a typed password and ke
   } })))
   await page.goto(`/#/tests?view=plans&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('button', { name: 'More actions for Runtime override plan', exact: true }).click()
-  await page.getByRole('group', { name: 'Actions for Runtime override plan' }).getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.locator('.pp-row').filter({ hasText: 'Runtime override plan' }).locator('.workspace-row-primary').click()
+  await page.getByTestId('execution-plans-right-rail').getByRole('button', { name: 'Edit', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit execution plan', exact: true })
   const runtime = page.getByTestId('plan-entry-runtime-dialog')
 

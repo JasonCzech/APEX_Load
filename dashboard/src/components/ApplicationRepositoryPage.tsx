@@ -4,7 +4,6 @@ import { DEFAULT_REPOSITORY_FILTERS, readRepositoryViewState, writeRepositoryVie
 import './RepositoryWorkspace.css'
 import './ux/WorkspaceDataTable.css'
 import { repositoryDataPoolHref } from './repositoryAssetNavigation'
-import RowActions from './ux/RowActions'
 import TabList from './ux/TabList'
 import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
 import { useWorkspaceCompanionRailState, useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
@@ -1323,36 +1322,13 @@ export default function ApplicationRepositoryPage({
       primaryAction = <a className="btn btn-sm btn-secondary" aria-label={`Open data pool ${row.name}`} href={repositoryDataPoolHref(row.id, row.projectId, repositoryOrigin)}>Open data pool</a>
     }
 
-    const canArchive = canArchiveRow(row)
-    const canDelete = canDeleteRow(row)
-    const hasSecondary = (row.kind === 'test' && Boolean(onOpenCommandCenter)) || canArchive || canDelete
-
-    if (!primaryAction && !hasSecondary) {
+    if (!primaryAction) {
       return <span className="cell-muted">—</span>
     }
 
     return (
       <div className="workspace-inline-actions repository-row-actions">
         {primaryAction}
-        {hasSecondary && (
-          <RowActions label={row.name}>
-            {row.kind === 'test' && onOpenCommandCenter && (
-              <button type="button" className="btn btn-sm btn-ghost" aria-label={`Open ${row.name} in Command Center`} onClick={() => onOpenCommandCenter(row.id, row.projectId)}>
-                Command Center
-              </button>
-            )}
-            {canArchive && (
-              <button type="button" className="btn btn-sm btn-ghost" disabled={bulkBusy} onClick={() => { void handleArchiveSingleRow(row) }}>
-                Archive
-              </button>
-            )}
-            {canDelete && (
-              <button type="button" className="btn btn-sm btn-ghost" style={{ color: 'var(--danger-text)' }} disabled={bulkBusy} onClick={() => { void handleDeleteSingleRow(row) }}>
-                Delete
-              </button>
-            )}
-          </RowActions>
-        )}
       </div>
     )
   }

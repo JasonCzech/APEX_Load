@@ -35,8 +35,8 @@ func TestBaselineIndexesAndTriggersAreAllDeclared(t *testing.T) {
 				}
 			}
 			for _, trigger := range table.Triggers {
-				if !declared["trigger:"+table.Name+"."+strings.ToLower(trigger)] {
-					t.Errorf("%s: baseline trigger %s.%s is not declared", dialect, table.Name, trigger)
+				if !declared["trigger:"+table.Name+"."+strings.ToLower(trigger.Name)] {
+					t.Errorf("%s: baseline trigger %s.%s is not declared", dialect, table.Name, trigger.Name)
 				}
 			}
 		}

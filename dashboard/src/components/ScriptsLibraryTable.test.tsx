@@ -93,20 +93,18 @@ describe('ScriptsLibraryTable federation', () => {
     expect(onCreate).not.toHaveBeenCalled()
   })
 
-  it('offers moving only addressable local scripts and disables conflicting actions while moving', async () => {
-    const onMove = vi.fn()
+  it('keeps row Actions to the primary button without More and disables Edit while moving', async () => {
     const scripts = [script, { ...script, id: '', name: 'Legacy Script' }]
-    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} scripts={scripts} federation={makeFederation()} onMove={onMove} />))
-    const moveButtons = [...container.querySelectorAll('button')].filter(button => button.textContent === 'Move to folder…')
-    expect(moveButtons).toHaveLength(1)
-    await act(async () => moveButtons[0].click())
-    expect(onMove).toHaveBeenCalledExactlyOnceWith(script)
-    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} onMove={onMove} movingScriptIds={new Set([script.id])} />))
-    for (const name of ['Edit', 'Delete', 'Move to folder…']) {
-      expect([...container.querySelectorAll('button')].find(button => button.textContent === name)?.disabled).toBe(true)
-    }
-    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} onMove={onMove} canManageScripts={false} />))
+    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} scripts={scripts} federation={makeFederation()} />))
+    expect(container.querySelector('.ux-row-actions-toggle')).toBeNull()
     expect(container.textContent).not.toContain('Move to folder')
+    const rows = Array.from(container.querySelectorAll('tbody > tr'))
+    expect(rows[0].querySelector('td.library-row-actions-cell')?.textContent?.trim()).toBe('Edit')
+    expect(rows[1].querySelector('td.library-row-actions-cell')?.textContent?.trim()).toBe('Unavailable')
+    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} movingScriptIds={new Set([script.id])} />))
+    expect(findButton('Edit')?.disabled).toBe(true)
+    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} canManageScripts={false} />))
+    expect(container.textContent).toContain('Read-only')
   })
 
   it('keeps the script cell to name and archive state while offloading identity and metadata to Details', async () => {
@@ -330,16 +328,16 @@ describe('ScriptsLibraryTable federation', () => {
     const missing = buttonByLabel(/^View 1 missing secret detail for /)!
     expect(missing.textContent).toBe('1')
     await act(async () => missing.click())
+    expect(onConfigureSecrets).toHaveBeenCalledTimes(1)
     expect(onConfigureSecrets).toHaveBeenCalledWith(script)
-    const configure = findButton('Configure secrets')
-    await act(async () => configure?.click())
-    expect(onConfigureSecrets).toHaveBeenCalledTimes(2)
+    expect(findButton('Configure secrets')).toBeUndefined()
   })
 
-  it('keeps secret binding configuration available after every value is configured', async () => {
+  it('keeps secret badges ready and free of row More menus after every value is configured', async () => {
     const onConfigureSecrets = vi.fn()
     const secretBackedScript: StoredScript = {
       ...script,
+      authoring_health: { score: 100, status: 'ready', inputs: [] },
       script: {
         name: script.name,
         version: script.version,
@@ -376,8 +374,9 @@ describe('ScriptsLibraryTable federation', () => {
       )
     })
 
-    await act(async () => findButton('Configure secrets')?.click())
-    expect(onConfigureSecrets).toHaveBeenCalledWith(secretBackedScript)
+    expect(container.querySelector('.ux-row-actions-toggle')).toBeNull()
+    expect(findButton('Configure secrets')).toBeUndefined()
+    expect(buttonByLabel(/^Authoring health for /)?.getAttribute('aria-label')).toContain('Static checks passed')
   })
 
   it('never presents a secret-backed script as healthy when credential status is unavailable', async () => {
@@ -410,13 +409,10 @@ describe('ScriptsLibraryTable federation', () => {
     expect(status.getAttribute('aria-label')).toContain('Secret status unavailable')
     expect(status.className).toContain('warning')
     expect(container.textContent).not.toContain('ready')
-    await act(async () => findButton('Configure secrets')?.click())
-    await act(async () => findButton('Retry secret check')?.click())
-    expect(onConfigureSecrets).toHaveBeenCalledWith(secretBackedScript)
-    expect(onRetrySecretStatus).toHaveBeenCalledWith(secretBackedScript)
+    expect(container.querySelector('.ux-row-actions-toggle')).toBeNull()
   })
 
-  it('adds a Source column and renders local and remote rows with transfer actions', async () => {
+  it('adds a Source column and renders local and remote rows with primary actions', async () => {
     const federation = makeFederation()
     await act(async () => {
       root.render(<ScriptsLibraryTable {...baseProps} federation={federation} />)
@@ -432,18 +428,14 @@ describe('ScriptsLibraryTable federation', () => {
     const sourceCells = Array.from(container.querySelectorAll('tbody > tr > td:first-child')).map(cell => cell.textContent?.trim())
     expect(sourceCells).toEqual(['Local', 'Remote'])
 
-    const pushButton = findButton('Push')
-    expect(pushButton).toBeDefined()
-    await act(async () => { pushButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    expect(federation.onPushScript).toHaveBeenCalledWith(script)
+    expect(container.querySelector('.ux-row-actions-toggle')).toBeNull()
+    expect(findButton('Push')).toBeUndefined()
+    expect(Array.from(container.querySelectorAll('a')).find(a => a.textContent?.includes('Open in remote workspace'))).toBeUndefined()
 
     const pullButton = findButton('Pull')
     expect(pullButton).toBeDefined()
     await act(async () => { pullButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     expect(federation.onPullRemote).toHaveBeenCalledWith(remoteItem)
-
-    const openLink = Array.from(container.querySelectorAll('a')).find(a => a.textContent?.includes('Open in remote workspace'))
-    expect(openLink).toBeDefined()
   })
 
   it('hides local rows when the source filter is remote-only', async () => {
@@ -465,15 +457,15 @@ describe('ScriptsLibraryTable federation', () => {
     expect(container.querySelector('tbody > tr > td:first-child')?.classList.contains('cell-name')).toBe(true)
   })
 
-  it('keeps Archive in the More menu and marks archived scripts in the name cell', async () => {
+  it('omits Archive and More menus from table Actions and marks archived scripts in the name cell', async () => {
     await act(async () => {
       root.render(<ScriptsLibraryTable {...baseProps} canManageScripts scripts={[{ ...script, archived_at: '2026-10-08T00:00:00Z', script: { ...script.script!, updated_at: '2026-10-08T00:00:00Z' } }]} />)
     })
     const row = container.querySelector('tbody > tr')!
-    const restore = row.querySelector<HTMLButtonElement>('button[aria-label^="Restore "]')
-    expect(restore?.closest('.ux-row-actions-menu')).not.toBeNull()
+    expect(row.querySelector('.ux-row-actions-toggle')).toBeNull()
+    expect(row.querySelector('button[aria-label^="Restore "]')).toBeNull()
     expect(row.querySelector('.cell-name')?.textContent).toContain('Archived')
-    expect(row.querySelector('.library-row-actions-cell')).not.toBeNull()
+    expect(row.querySelector('.library-row-actions-cell')?.textContent?.trim()).toBe('View')
   })
 
   it('disables transfers and suppresses them in read-only mode', async () => {

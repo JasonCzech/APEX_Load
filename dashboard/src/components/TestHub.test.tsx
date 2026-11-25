@@ -3188,13 +3188,13 @@ describe('TestHub', () => {
     apiMock.listScenarioResults.mockResolvedValue({ tests: [{ id: 'recovered-run', name: 'Recovered history', status: 'COMPLETE', duration: '1m', created_at: '2026-10-17T00:00:00Z' }], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
     await flushPromises()
-    await clickButton('View runs')
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
     await flushPromises()
     expect(apiMock.listScenarioResults).toHaveBeenCalledTimes(1)
     if (failure) expect(container.textContent).not.toContain('No runs for this scenario yet.')
     else expect(container.textContent).toContain('No runs for this scenario yet.')
-    await clickButton('Hide runs')
-    await clickButton('View runs')
+    await clickButton('Close details')
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
     await flushPromises()
     expect(apiMock.listScenarioResults).toHaveBeenCalledTimes(2)
     expect(container.textContent).toContain('Recovered history')
@@ -3207,7 +3207,7 @@ describe('TestHub', () => {
     apiMock.listScenarioResults.mockResolvedValueOnce({ tests: populated ? [previous] : [], count: populated ? 1 : 0 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
     await flushPromises()
-    await clickButton('View runs')
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
     await flushPromises()
     expect(container.textContent).toContain(populated ? 'Previous history run' : 'No runs for this scenario yet.')
 
@@ -3217,8 +3217,8 @@ describe('TestHub', () => {
     expect(container.querySelector<HTMLButtonElement>('.scenario-linked-runs-header button')?.disabled).toBe(true)
     expect(container.textContent).toContain('Loading runs…')
     // Reopening a pending refresh reuses that read rather than starting another.
-    await clickButton('Hide runs')
-    await clickButton('View runs')
+    await clickButton('Close details')
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
     expect(apiMock.listScenarioResults).toHaveBeenCalledTimes(2)
     await act(async () => pending.resolve({ tests: [{ ...previous, id: 'new', name: 'Latest history run', status: 'COMPLETE' }], count: 1 }))
     expect(container.textContent).toContain('Latest history run')
@@ -3283,8 +3283,9 @@ describe('TestHub', () => {
     // No remote workspace rows: every row is local, so there is no Source column.
     expect(libraryHeaders).not.toContain('Source')
     expect(libraryHeaders.some(header => header.includes('Assignment'))).toBe(true)
-    // Archive lives in the row's More menu.
-    expect(container.querySelector('.scenario-library-table button[aria-label="Archive Pinned Checkout"]')?.closest('.ux-row-actions-menu')).not.toBeNull()
+    // Archive and other secondary actions live in Details rather than a row More menu.
+    expect(container.querySelector('.scenario-library-table .ux-row-actions-toggle')).toBeNull()
+    expect(container.querySelector('.scenario-library-table button[aria-label="Archive Pinned Checkout"]')).toBeNull()
     const row = container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr')!
     expect(row.textContent).toContain('Pinned Checkout')
     expect(row.textContent).not.toContain('gen-a, gen-b')
@@ -3293,6 +3294,7 @@ describe('TestHub', () => {
     await act(async () => { row.click() })
     await flushPromises()
     const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(rail.querySelector('button[aria-label="Archive Pinned Checkout"]')).not.toBeNull()
     expect(rail.textContent).toContain('Specific Hosts')
     expect(rail.textContent).toContain('gen-a, gen-b')
     expect(rail.textContent).toContain('PI29')
@@ -3320,12 +3322,16 @@ describe('TestHub', () => {
     await clickButton('Reset filters')
     expect(searchInput.value).toBe('')
 
-    const viewRunsButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('View runs'))
-    expect(viewRunsButton).toBeTruthy()
-    if (!viewRunsButton) return
+    await act(async () => {
+      container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr')?.click()
+    })
+    await flushPromises()
+    const refreshRunsButton = Array.from(rail.querySelectorAll('button')).find(button => button.textContent?.includes('Refresh runs'))
+    expect(refreshRunsButton).toBeTruthy()
+    if (!refreshRunsButton) return
 
     await act(async () => {
-      viewRunsButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      refreshRunsButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     await flushPromises()
@@ -3443,7 +3449,13 @@ describe('TestHub', () => {
     })
     await flushPromises()
 
-    const deleteTrigger = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Delete')
+    await act(async () => {
+      container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click()
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    const deleteTrigger = Array.from(rail.querySelectorAll('button')).find(button => button.textContent === 'Delete')
     expect(deleteTrigger).toBeDefined()
     await act(async () => {
       deleteTrigger?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -4181,7 +4193,12 @@ describe('TestHub', () => {
       cancel?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flushPromises()
-    const duplicateButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Duplicate')
+    await act(async () => {
+      container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click()
+    })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    const duplicateButton = Array.from(rail.querySelectorAll('button')).find(button => button.textContent === 'Duplicate')
     expect(duplicateButton).toBeDefined()
     await act(async () => {
       duplicateButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -4933,11 +4950,15 @@ describe('TestHub', () => {
     apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
     await flushPromises()
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
+    await flushPromises()
     await clickButton('Edit run settings')
     await flushPromises()
     expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
     expect(container.querySelector('.scenario-builder-mode')?.textContent).toBe('Editing')
     await clickButton('Cancel')
+    await flushPromises()
+    await act(async () => { container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click() })
     await flushPromises()
     await clickButton('Edit data')
     await flushPromises()
@@ -5113,17 +5134,26 @@ describe('TestHub', () => {
     expect(container.querySelector('.library-pagination')).toBeNull()
 
     const rows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.scenario-library-table tbody tr'))
-    // One action in the row; View runs, Edit and the rest are in More.
+    // Only the primary New run action lives in the row; secondary actions live in Details.
     const cell = rows[0].querySelector('.library-row-actions-cell')!
-    expect(Array.from(cell.querySelectorAll(':scope > button')).map(button => button.textContent)).toEqual(['New run'])
-    const more = Array.from(cell.querySelectorAll('.scenario-more-actions button')).map(button => button.textContent)
-    expect(more).toEqual(expect.arrayContaining(['View runs', 'Edit', 'Edit run settings', 'Edit data', 'Duplicate']))
+    expect(cell.querySelector('.ux-row-actions-toggle')).toBeNull()
+    expect(Array.from(cell.querySelectorAll('button')).map(button => button.textContent)).toEqual(['New run'])
     // The load model by name stays on one line, while Duplicate name and ref keys live in Details.
     expect(rows[0].textContent).toContain('Closed VUser')
     expect(rows[0].textContent).not.toContain('closed-vuser')
     await act(async () => { rows[0].click() })
     await flushPromises()
     const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(Array.from(rail.querySelectorAll('button')).map(button => button.textContent?.trim())).toEqual(expect.arrayContaining([
+      'Edit',
+      'Edit run settings',
+      'Edit data',
+      'Duplicate',
+      'Change application/releases…',
+      'Archive',
+      'Delete',
+      'Close details',
+    ]))
     expect(rail.textContent).toContain('Duplicate name')
     expect(rail.textContent).toContain('SCN-0001')
     await act(async () => { rows[1].click() })
@@ -5831,7 +5861,12 @@ describe('TestHub', () => {
       await flushPromises()
       vi.stubGlobal('confirm', vi.fn(() => true))
       await act(async () => {
-        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Delete')?.click()
+        container.querySelector<HTMLElement>('.scenario-library-table tbody tr')?.click()
+      })
+      await flushPromises()
+      const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+      await act(async () => {
+        Array.from(rail.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Delete')?.click()
       })
       await flushPromises()
       expect(apiMock.deleteScenario).toHaveBeenCalledWith('scenario-conflict', '2026-05-12T00:00:00Z')

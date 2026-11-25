@@ -87,21 +87,20 @@ func TestAnalystVerdictIsSharedByEveryReportAudience(t *testing.T) {
 	}
 }
 
-func TestAnalystVerdictFallsBackToLatestLegacyProfileVerdict(t *testing.T) {
+// TestAnalystVerdictIsOnlyTheRunVerdict: the verdict is stored once per run
+// (run_report_verdicts). A profile commentary document that happens to carry
+// a verdict is not read as one: every install starts at the baseline, where no
+// pre-run-verdict profile records exist, so there is no legacy fallback.
+func TestAnalystVerdictIsOnlyTheRunVerdict(t *testing.T) {
 	server, testID := newReportAnnotationsTestServer(t)
-	older := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
-	for _, ann := range []*ReportAnnotations{
-		{TestID: testID, Profile: "engineer", SectionComments: map[string]string{}, VerdictOverride: "Fail", VerdictExplanation: "old", UpdatedAt: older, UpdatedBy: "Eng"},
-		{TestID: testID, Profile: "executive", SectionComments: map[string]string{}, VerdictOverride: "Pass", VerdictExplanation: "newest", UpdatedAt: older.Add(time.Hour), UpdatedBy: "Exec"},
-		{TestID: testID, Profile: "audit", SectionComments: map[string]string{}, UpdatedAt: older.Add(2 * time.Hour), UpdatedBy: "Auditor"},
-	} {
-		if err := saveReportAnnotations(server.store, ann); err != nil {
-			t.Fatal(err)
-		}
+	at := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+	if err := saveReportAnnotations(server.store, &ReportAnnotations{TestID: testID, Profile: "executive", SectionComments: map[string]string{},
+		VerdictOverride: "Pass", VerdictExplanation: "profile copy", UpdatedAt: at, UpdatedBy: "Exec"}); err != nil {
+		t.Fatal(err)
 	}
 	got := getReportAnnotations(t, server, testID, "audit")
-	if got.VerdictOverride != "Pass" || got.VerdictExplanation != "newest" || got.VerdictProfile != "executive" || got.VerdictAuthor() != "Exec" {
-		t.Fatalf("legacy verdict = %+v, want the newest saved profile verdict", got)
+	if got.VerdictOverride != "" || got.VerdictExplanation != "" || got.VerdictProfile != "" {
+		t.Fatalf("a profile document's verdict was read as the run verdict: %+v", got)
 	}
 }
 

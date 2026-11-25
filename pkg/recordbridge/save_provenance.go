@@ -24,10 +24,6 @@ const (
 	browserRecordingHARBaselineNeededKey = "browser_recorder_har_baseline_required"
 	browserRecordingSaveActorDomain      = "apexload:browser-recorder-save-actor:v1"
 	browserRecordingSaveProofDomain      = "apexload:browser-recorder-save-proof:v1"
-	browserRecordingSaveLocatorDomain    = "apexload:browser-recorder-save-locator:v1"
-	browserRecordingSaveLocatorKeyPrefix = "import.browser_recorder.locator.v1."
-	browserRecordingSaveLocatorStaged    = "staged"
-	browserRecordingSaveLocatorPublished = "published"
 )
 
 type BrowserRecordingSaveProvenanceProof struct {

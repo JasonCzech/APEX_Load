@@ -180,5 +180,83 @@ describe('ScriptLibraryDetailsPanel', () => {
     await act(async () => { compareBtn?.click() })
     expect(onPullRemote).toHaveBeenCalledWith(remoteItem)
     expect(onCompare).toHaveBeenCalledWith('local-1', remoteItem)
+
+    const remoteHref = container.querySelector<HTMLAnchorElement>('a[href*="scriptId=remote-1"]')
+    expect(remoteHref?.textContent).toContain('Open in remote workspace')
+  })
+
+  it('exposes Configure secrets, Retry secret check, Move, Assign, GitHub, Delete, and Push blocked notes in Details', async () => {
+    const secretScript: StoredScript = {
+      ...baseScript,
+      script: {
+        ...baseScript.script!,
+        actions: [{ name: 'Call API', type: 'request', target: '/', headers: { Authorization: 'Bearer {{secret.ORDER_API_TOKEN}}' } }],
+      },
+    }
+    const onMove = vi.fn()
+    const onChangeAssignment = vi.fn()
+    const onConfigureSecrets = vi.fn()
+    const onRetrySecretStatus = vi.fn()
+    const onDelete = vi.fn()
+    const onGitHubPush = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <ScriptLibraryDetailsPanel
+          script={secretScript}
+          folderPathById={{ 'child-folder': 'Checkout / API' }}
+          canManageScripts
+          movingScriptIds={new Set()}
+          deletingScriptIds={new Set()}
+          secretStatusState="error"
+          github={{ enabled: true, onPush: onGitHubPush }}
+          federation={{
+            sourceFilter: 'all',
+            remoteRows: [],
+            actionBlocked: true,
+            actionBlockedReason: 'Connect a remote workspace first.',
+            onPushScript: vi.fn(),
+            onPullRemote: vi.fn(),
+            onCompare: vi.fn(),
+            hostItemForLocal: () => undefined,
+            syncStatusForLocal: () => 'local only',
+            remoteItemHref: () => '',
+          }}
+          onEdit={vi.fn()}
+          onMove={onMove}
+          onChangeAssignment={onChangeAssignment}
+          onConfigureSecrets={onConfigureSecrets}
+          onRetrySecretStatus={onRetrySecretStatus}
+          onArchiveChanged={vi.fn()}
+          onDelete={onDelete}
+        />,
+      )
+    })
+
+    const clickAction = async (label: string) => {
+      const btn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === label)
+      expect(btn).toBeDefined()
+      await act(async () => { btn?.click() })
+      return btn
+    }
+
+    await clickAction('Move to folder…')
+    await clickAction('Change application/releases…')
+    await clickAction('Configure secrets')
+    await clickAction('Retry secret check')
+    await clickAction('GitHub')
+    await clickAction('Delete')
+
+    expect(onMove).toHaveBeenCalledWith(secretScript)
+    expect(onChangeAssignment).toHaveBeenCalledWith(secretScript)
+    expect(onConfigureSecrets).toHaveBeenCalledWith(secretScript)
+    expect(onRetrySecretStatus).toHaveBeenCalledWith(secretScript)
+    expect(onGitHubPush).toHaveBeenCalledWith(secretScript)
+    expect(onDelete).toHaveBeenCalledWith('script-1')
+
+    const pushBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Push')
+    expect(pushBtn?.disabled).toBe(true)
+    expect(pushBtn?.getAttribute('aria-describedby')).toBe('push-blocked-script-1')
+    expect(container.querySelector('#push-blocked-script-1')?.textContent).toContain('Connect a remote workspace first.')
   })
 })

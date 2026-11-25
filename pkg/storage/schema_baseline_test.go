@@ -62,8 +62,128 @@ var postgresFunctionSearchPathLine = regexp.MustCompile(`(?m)^\s*SET search_path
 // The columns the baseline adds to tests, as the catalog JSON and the
 // canonical table text print them: scenario_auto_assigned (scripts-only run
 // scenarios), terminal_summary_json (WP5.3, the finished-run summary) and
-// interval_rows_pruned_at (WP5.7, interval-row retention).
-var intendedTestsColumns = []string{"scenario_auto_assigned", "terminal_summary_json", "interval_rows_pruned_at"}
+// interval_rows_pruned_at and interval_rows_deleted_at (WP5.7, interval-row
+// retention; the second from the 2026-11-25 reseal).
+var intendedTestsColumns = []string{"scenario_auto_assigned", "terminal_summary_json", "interval_rows_pruned_at", "interval_rows_deleted_at"}
+
+// intendedTestsIndexes are the indexes the baseline adds on tests: the two
+// partial indexes of interval-row retention's lists (2026-11-25 reseal).
+var intendedTestsIndexes = []string{"idx_tests_status_end_time_id", "idx_tests_interval_rows_pruned_at_id"}
+
+// intendedRenamedIndexes are the reference indexes the baseline builds under
+// their R6 names (idx_<table>_<columns>, 2026-11-25 reseal): the six Entra
+// and directory indexes. withIntendedIndexNamesRestored gives each its
+// reference name back in its "index:" (and PostgreSQL "relation:") object and
+// its table's "catalog:" object.
+var intendedRenamedIndexes = []struct{ table, now, reference string }{
+	{"users", "idx_users_entra_tenant_id_entra_object_id", "idx_users_entra_identity"},
+	{"entra_login_attempts", "idx_entra_login_attempts_expires_at", "idx_entra_login_attempts_expiry"},
+	{"entra_sessions", "idx_entra_sessions_expires_at", "idx_entra_sessions_expiry"},
+	{"entra_sessions", "idx_entra_sessions_user_id_expires_at", "idx_entra_sessions_user"},
+	{"directory_role_mapping_grants", "idx_directory_role_mapping_grants_scope_type_scope_id", "idx_directory_grants_scope"},
+	{"user_directory_memberships", "idx_user_directory_memberships_kind_external_id", "idx_directory_memberships_source"},
+}
+
+// withIntendedIndexNamesRestored renames each intendedRenamedIndexes index
+// back to its reference name, after checking it is there under the new one.
+func withIntendedIndexNamesRestored(t *testing.T, dialect storeDialect, objects map[string]string) map[string]string {
+	t.Helper()
+	restored := make(map[string]string, len(objects))
+	for key, definition := range objects {
+		restored[key] = definition
+	}
+	move := func(prefix, now, reference string, rename bool) {
+		definition, ok := restored[prefix+now]
+		if !ok {
+			t.Errorf("renamed index object %s%s is missing", prefix, now)
+			return
+		}
+		delete(restored, prefix+now)
+		if rename {
+			if strings.Count(definition, now) != 1 {
+				t.Errorf("%s%s does not name the index once: %s", prefix, now, definition)
+			}
+			definition = strings.Replace(definition, now, reference, 1)
+		}
+		restored[prefix+reference] = definition
+	}
+	catalogs := map[string][]int{}
+	for i, change := range intendedRenamedIndexes {
+		move("index:", change.now, change.reference, true)
+		if dialect == storeDialectPostgres {
+			move("relation:", change.now, change.reference, false)
+		}
+		catalogs[change.table] = append(catalogs[change.table], i)
+	}
+	for table, changes := range catalogs {
+		key := "catalog:" + table
+		var catalog baselineCatalogTable
+		if err := json.Unmarshal([]byte(restored[key]), &catalog); err != nil {
+			t.Errorf("%s: %v", key, err)
+			continue
+		}
+		for _, i := range changes {
+			change, found := intendedRenamedIndexes[i], false
+			for j := range catalog.Indexes {
+				if catalog.Indexes[j].Name == change.now {
+					catalog.Indexes[j].Name, found = change.reference, true
+				}
+			}
+			if !found {
+				t.Errorf("%s has no index %s", key, change.now)
+			}
+		}
+		sort.SliceStable(catalog.Indexes, func(i, j int) bool { return catalog.Indexes[i].Name < catalog.Indexes[j].Name })
+		encoded, err := json.Marshal(catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored[key] = string(encoded)
+	}
+	return restored
+}
+
+// withoutIntendedRevisionUpdateChange respells the scheduler-content and
+// start-admission update triggers (SQLite) and functions (PostgreSQL) as the
+// reference built them, before they skipped an UPDATE that changes no column
+// (audit M6, 2026-11-25 reseal), after checking the added test is there once.
+func withoutIntendedRevisionUpdateChange(t *testing.T, dialect storeDialect, key, definition string) string {
+	t.Helper()
+	strip := func(now, reference string) string {
+		if got := strings.Count(definition, now); got != 1 {
+			t.Errorf("%s: the no-op update test appears %d times, want once", key, got)
+		}
+		return strings.Replace(definition, now, reference, 1)
+	}
+	if dialect == storeDialectPostgres {
+		for function, tables := range map[string][]string{
+			"function:apexload_bump_scheduler_content_revision()": schedulerContentRevisionTables(),
+			"function:apexload_bump_start_admission_revision()":   startAdmissionRevisionTables(),
+		} {
+			if key == function {
+				return strip(postgresRowUnchangedReturnSQL(tables)+"\n\t\t\t", "")
+			}
+		}
+		return definition
+	}
+	for _, table := range schedulerContentRevisionTables() {
+		if key == "trigger:apexload_scheduler_content_"+table+"_UPDATE" {
+			return strip(" WHEN "+rowChangedSQL(storeDialectSQLite, baselineRevisionColumnsOf(table))+" BEGIN", " BEGIN")
+		}
+	}
+	for _, table := range startAdmissionRevisionTables() {
+		if key != "trigger:apexload_start_admission_"+table+"_UPDATE" {
+			continue
+		}
+		changed := "(" + rowChangedSQL(storeDialectSQLite, baselineRevisionColumnsOf(table)) + ")"
+		if table == "app_settings" {
+			return strip(" WHEN (OLD.key = 'system_settings' OR NEW.key = 'system_settings') AND "+changed+" BEGIN",
+				" WHEN OLD.key = 'system_settings' OR NEW.key = 'system_settings' BEGIN")
+		}
+		return strip(" WHEN "+changed+" BEGIN", " BEGIN")
+	}
+	return definition
+}
 
 func intendedTestsColumnJSON(column string) *regexp.Regexp {
 	return regexp.MustCompile(`\{"Name":"` + regexp.QuoteMeta(column) + `"[^}]*\},?`)
@@ -188,6 +308,10 @@ var intendedAddedTables = []struct {
 	{table: "run_report_verdicts", foreignKeys: []string{"test_id"}},
 	{table: "run_notification_claims", foreignKeys: []string{"test_id"}},
 	{table: "rca_auto_admissions", foreignKeys: []string{"test_id", "project_id"}, indexes: []string{"idx_rca_auto_admissions_project_id"}},
+	// A stopped browser recording's save locator (R11, 2026-11-25 reseal),
+	// which was a per-recording app_settings key.
+	{table: "browser_recording_save_locators", foreignKeys: []string{"project_id"}, indexes: []string{"idx_browser_recording_save_locators_project_id"},
+		checks: []string{"project_id", "state"}},
 	// Service-account grants as rows (WP4.11). Each has a composite primary
 	// key leading on service_account_id, which also serves its foreign key.
 	{table: "service_account_role_bindings", foreignKeys: []string{"service_account_id"}, indexes: []string{"idx_service_account_role_bindings_scope_type_scope_id"}},
@@ -407,6 +531,12 @@ func baselineAddedObjects(dialect storeDialect) map[string]bool {
 	}
 	for _, key := range intendedAddedRoutines[dialect] {
 		added[key] = true
+	}
+	for _, index := range intendedTestsIndexes {
+		added["index:"+index] = true
+		if dialect == storeDialectPostgres {
+			added["relation:"+index] = true
+		}
 	}
 	for _, change := range intendedAddedPlainColumns {
 		for _, index := range change.indexes {
@@ -658,6 +788,7 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 	definition = withoutWP45References(t, dialect, key, definition)
 	definition = withoutWP46DeleteActions(t, dialect, key, definition)
 	definition = withoutIntendedPlainColumns(t, key, definition)
+	definition = withoutIntendedRevisionUpdateChange(t, dialect, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
 	// was auto-assigned (scripts_only_run_scenario.go), and
 	// tests.terminal_summary_json holds a finished run's summary (WP5.3), and
@@ -670,6 +801,16 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 			}
 			definition = intendedTestsColumnJSON(column).ReplaceAllString(definition, "")
 			definition = intendedTestsColumnLine(column).ReplaceAllString(definition, "")
+		}
+		if strings.HasPrefix(key, "catalog:") {
+			for _, index := range intendedTestsIndexes {
+				pattern := regexp.MustCompile(`\{"Name":"` + regexp.QuoteMeta(index) + `"[^}]*\},?`)
+				if got := len(pattern.FindAllString(definition, -1)); got != 1 {
+					t.Errorf("%s lists %s %d times, want once", key, index, got)
+				}
+				definition = pattern.ReplaceAllString(definition, "")
+			}
+			definition = strings.ReplaceAll(definition, ",]", "]")
 		}
 		if strings.HasPrefix(key, "catalog:") {
 			triggers := intendedTestsTriggers[dialect]
@@ -718,6 +859,7 @@ func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
 	reference := readBaselineReference(t, dialect)
 	objects, rows := renderBaselineObjects(t, s)
 	dumpBaselineObjects(t, dialect, "current", objects, rows)
+	objects = withIntendedIndexNamesRestored(t, dialect, objects)
 	removed := map[string]bool{}
 	for _, key := range baselineRemovedObjects[dialect] {
 		removed[key] = true
