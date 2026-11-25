@@ -495,6 +495,7 @@ export function ScriptReplayDebuggerView({
     currentDebugStepKey,
     debugBreakpoints,
     debugDetailCollapsed,
+    narrowPane,
     debugEvents,
     debugFilteredLogs,
     debuggerBottomHeight,
@@ -526,6 +527,7 @@ export function ScriptReplayDebuggerView({
     selectedReplayEvent,
     selectedReplayEventIndex,
     setDebugDetailCollapsed,
+    setNarrowPane,
     setDebuggerBottomTab,
     setDebuggerReadinessOpen,
     setDebuggerSettingsOpen,
@@ -681,7 +683,6 @@ export function ScriptReplayDebuggerView({
   }, [controller.debuggerReadinessBtnRef, controller.debuggerSettingsBtnRef, debuggerReadinessOpen, debuggerReadinessRef, debuggerSettingsOpen, debuggerSettingsRef])
   // What a test run of this script does after a failure, for the default choice.
   const testRunContinues = debugContinuesAfterFailure({ afterFailure: 'test-run' }, script)
-  const [narrowPane, setNarrowPane] = useState<'outline' | 'editor' | 'inspector'>('editor')
   const [dockCollapsed, setDockCollapsed] = useState(true)
   const hideRightRunConfigTab = activeWorkspace === 'runtime-settings'
   useEffect(() => {
@@ -1068,6 +1069,7 @@ export function ScriptReplayDebuggerView({
                         onOpenAllOverrides={onOpenRuntimeSettings ? () => {
                           setDebuggerSettingsOpen(false)
                           onOpenRuntimeSettings()
+                          setNarrowPane('editor')
                         } : undefined}
                       />
                     </Suspense>
@@ -1269,6 +1271,7 @@ export function ScriptReplayDebuggerView({
                       setDebuggerTab('variables')
                       onOpenRequestResponse?.()
                       setDebugDetailCollapsed(false)
+                      setNarrowPane('editor')
                       setExpandedReplayEvent(replayFailingEventIndex)
                     }}
                   >
@@ -1339,7 +1342,7 @@ export function ScriptReplayDebuggerView({
                             className={`debug-outline-parameter${selected ? ' selected' : ''}`}
                             aria-pressed={selected}
                             disabled={!parameter.name}
-                            onClick={() => { if (parameter.name) { onSelectDebugParameter(parameter.name); setDebuggerTab('variables'); setVariablesSubtab('values'); setNarrowPane('inspector') } }}
+                            onClick={() => { if (parameter.name) { onSelectDebugParameter(parameter.name); setDebuggerTab('variables'); setVariablesSubtab('values'); setDebugDetailCollapsed(false); setNarrowPane('inspector') } }}
                           >
                             <span>{parameter.name || `Parameter ${index + 1}`}</span>
                             <small>{parameter.type || 'list'} · {refSummary}</small>
@@ -1629,7 +1632,7 @@ export function ScriptReplayDebuggerView({
                                 evidenceUnavailable={runtimeVariablesUnavailable}
                                 runtimeParameter={currentRuntimeSnapshot?.parameters.find(item => item.name === selectedOutlineParameterName)}
                                 currentMode={runtimeInspectionMode === 'current'}
-                                onFindUsages={() => selectOutlineParameter(selectedOutlineParameterName)}
+                                onFindUsages={() => { selectOutlineParameter(selectedOutlineParameterName); setNarrowPane('editor') }}
                                 onEdit={onEditParameterDefinition}
                               />
                             )}
@@ -1646,6 +1649,7 @@ export function ScriptReplayDebuggerView({
                                       setDebuggerTab('variables')
                                       setExpandedReplayEvent(item.index)
                                       onOpenRequestResponse?.()
+                                      setNarrowPane('editor')
                                     }}
                                   >
                                     <span>{item.name}</span>
@@ -1903,6 +1907,8 @@ export function ScriptReplayDebuggerView({
                                     setDebuggerTab('variables')
                                     setExpandedReplayEvent(jumpPosition)
                                     onOpenRequestResponse?.()
+                                    setDebugDetailCollapsed(false)
+                                    setNarrowPane('editor')
                                   }}
                                 >
                                   <DebugConsoleLogEntry entry={entry} />
@@ -1919,7 +1925,7 @@ export function ScriptReplayDebuggerView({
                         <p className="debugger-empty" data-testid="debugger-timeline-summary-active">
                           Transaction waterfall is shown in the Summary workspace above.
                           {onOpenRequestResponse && (
-                            <> <button type="button" className="link-button" onClick={onOpenRequestResponse}>Inspect requests</button></>
+                            <> <button type="button" className="link-button" onClick={() => { onOpenRequestResponse?.(); setNarrowPane('editor') }}>Inspect requests</button></>
                           )}
                         </p>
                       ) : (

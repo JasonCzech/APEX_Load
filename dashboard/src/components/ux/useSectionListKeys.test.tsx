@@ -419,4 +419,107 @@ describe('useSectionListKeys', () => {
       if (!unmounted) await act(async () => innerRoot.unmount())
     }
   })
+
+  it('prefers matchMedia range queries over integer innerWidth and removes change listeners on unmount', async () => {
+    const originalMatchMediaDesc = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+    const queries: string[] = []
+    const listenersByQuery = new Map<string, Set<() => void>>()
+    const matchesByQuery = new Map<string, boolean>([
+      ['(width <= 1100px)', false],
+      ['(width <= 1320px)', false],
+    ])
+    const addSpy = vi.fn()
+    const removeSpy = vi.fn()
+
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => {
+        queries.push(query)
+        let listeners = listenersByQuery.get(query)
+        if (!listeners) {
+          listeners = new Set()
+          listenersByQuery.set(query, listeners)
+        }
+        return {
+          media: query,
+          get matches() { return Boolean(matchesByQuery.get(query)) },
+          onchange: null,
+          addEventListener: (_type: string, cb: () => void) => {
+            addSpy(query)
+            listeners!.add(cb)
+          },
+          removeEventListener: (_type: string, cb: () => void) => {
+            removeSpy(query)
+            listeners!.delete(cb)
+          },
+          dispatchEvent: () => true,
+        }
+      },
+    })
+
+    function DualRails() {
+      const navRef = useSectionListKeys()
+      const railRef = useViewportMaxHeight({ maxHeightProperty: '--settings-right-rail-max-height', minWidthPx: 1321 })
+      const tableRef = useViewportMaxHeight({ maxHeightProperty: '--workspace-table-max-height', minWidthPx: 0 })
+      return (
+        <div>
+          <nav ref={navRef} aria-label="Sections"><button type="button">General</button></nav>
+          <aside ref={railRef} aria-label="Companion"><button type="button">Help</button></aside>
+          <div ref={tableRef} className="workspace-table-wrap">Rows</div>
+        </div>
+      )
+    }
+
+    const innerRoot = createRoot(host)
+    let unmounted = false
+    try {
+      // Simulate fractional-zoom viewport slightly above CSS 1100/1320 integer edge while matchMedia reports narrow.
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1320.5 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+      await act(async () => { innerRoot.render(<DualRails />) })
+
+      const nav = host.querySelector<HTMLElement>('nav')!
+      const rail = host.querySelector<HTMLElement>('aside')!
+      const tableWrap = host.querySelector<HTMLElement>('.workspace-table-wrap')!
+      vi.spyOn(nav, 'getBoundingClientRect').mockImplementation(() => ({
+        top: 100, bottom: 400, left: 0, right: 240, width: 240, height: 300, x: 0, y: 100, toJSON: () => {},
+      }))
+      vi.spyOn(rail, 'getBoundingClientRect').mockImplementation(() => ({
+        top: 100, bottom: 400, left: 960, right: 1280, width: 320, height: 300, x: 960, y: 100, toJSON: () => {},
+      }))
+      vi.spyOn(tableWrap, 'getBoundingClientRect').mockImplementation(() => ({
+        top: 100, bottom: 400, left: 0, right: 800, width: 800, height: 300, x: 0, y: 100, toJSON: () => {},
+      }))
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+      expect(queries).toContain('(width <= 1100px)')
+      expect(queries).toContain('(width <= 1320px)')
+      expect(queries).not.toContain('(width <= -1px)')
+      expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('772px')
+      expect(rail.style.getPropertyValue('--settings-right-rail-max-height')).toBe('772px')
+      expect(tableWrap.style.getPropertyValue('--workspace-table-max-height')).toBe('772px')
+
+      matchesByQuery.set('(width <= 1320px)', true)
+      await act(async () => {
+        listenersByQuery.get('(width <= 1320px)')?.forEach(cb => cb())
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+      expect(rail.style.getPropertyValue('--settings-right-rail-max-height')).toBe('')
+      expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('772px')
+      expect(tableWrap.style.getPropertyValue('--workspace-table-max-height')).toBe('772px')
+
+      await act(async () => innerRoot.unmount())
+      unmounted = true
+      expect(addSpy).toHaveBeenCalledTimes(2)
+      expect(removeSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      if (!unmounted) await act(async () => innerRoot.unmount())
+      if (originalMatchMediaDesc) Object.defineProperty(window, 'matchMedia', originalMatchMediaDesc)
+      else delete (window as { matchMedia?: unknown }).matchMedia
+    }
+  })
 })

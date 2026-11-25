@@ -87,7 +87,43 @@ test('stopped outcomes and report drill-down agree across populations', async ({
   await expect(page.getByRole('combobox', { name: 'Archived action', exact: true })).toHaveValue('orders')
   await page.goto(`/#/monitoring?${scopeQuery(workspace)}`)
   await page.getByRole('tablist', { name: 'Monitor categories' }).getByRole('tab', { name: 'Schedules', exact: true }).click()
-  await expect(page.locator('.run-calendar-event').filter({ hasText: 'Crosscut stopped run' }).first()).toContainText('Stopped by operator')
+  const calendarEvent = page.locator('.run-calendar-event').filter({ hasText: 'Crosscut stopped run' }).first()
+  await expect(calendarEvent).toContainText('Stopped by operator')
+
+  // At 901..980px (960x800), collapsing the inline Run details rail keeps it vertical inside its 32px track without overflowing.
+  await page.setViewportSize({ width: 960, height: 800 })
+  const collapseMonitorRail = page.getByRole('button', { name: 'Collapse monitoring companion panel', exact: true })
+  if (await collapseMonitorRail.isVisible()) await collapseMonitorRail.click()
+  await calendarEvent.click()
+  const detailsPanel = page.locator('#calendar-run-details')
+  await expect(detailsPanel).toBeVisible()
+  await page.getByRole('button', { name: 'Collapse run details', exact: true }).click()
+  const detailsRailBtn = detailsPanel.locator('.ux-panel-toggle.ux-panel-rail')
+  await expect(detailsRailBtn).toBeVisible()
+  await expect.poll(async () => {
+    const [panelBox, btnBox, writingMode] = await Promise.all([
+      detailsPanel.boundingBox(),
+      detailsRailBtn.boundingBox(),
+      detailsRailBtn.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(
+      panelBox
+      && btnBox
+      && writingMode === 'vertical-rl'
+      && btnBox.height > btnBox.width
+      && btnBox.width <= panelBox.width + 1,
+    )
+  }).toBe(true)
+
+  // Below 901px (880x800), Run details stacks beneath the calendar and flips horizontal.
+  await page.setViewportSize({ width: 880, height: 800 })
+  await expect.poll(async () => {
+    const [btnBox, writingMode] = await Promise.all([
+      detailsRailBtn.boundingBox(),
+      detailsRailBtn.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(btnBox && writingMode === 'horizontal-tb' && btnBox.width > btnBox.height)
+  }).toBe(true)
 })
 
 test('nested script editor owns title and help and returns the scenario context', async ({ page }) => {

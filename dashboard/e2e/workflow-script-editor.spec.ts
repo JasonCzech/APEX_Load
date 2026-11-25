@@ -79,6 +79,12 @@ test('operator can widen the editor and debugger right panels by drag and keyboa
   const editorWidth = await page.locator('.script-editor').evaluate(el => el.getBoundingClientRect().width)
   expect(editorWidth).toBeGreaterThan(700)
   expect(editorWidth).toBeLessThanOrEqual(1100)
+  const outlineBorder = await page.locator('#script-outline-panel').evaluate(el => {
+    const s = getComputedStyle(el)
+    return { right: s.borderRightWidth, bottom: parseFloat(s.borderBottomWidth) }
+  })
+  expect(outlineBorder.right).toBe('0px')
+  expect(outlineBorder.bottom).toBeGreaterThan(0)
   await authorHandle.focus()
   await page.keyboard.press('Home')
   await expect.poll(async () => (await authorPanel.boundingBox())?.width ?? 0).toBeLessThan(230)
@@ -107,6 +113,48 @@ test('operator can widen the editor and debugger right panels by drag and keyboa
   await expect.poll(async () => (await authorPanel.boundingBox())?.width ?? 0).toBeLessThan(230)
   await page.keyboard.press('ArrowLeft')
   await expect.poll(async () => (await authorPanel.boundingBox())?.width ?? 0).toBeGreaterThan(235)
+
+  // Compact landscape (900x750): collapsed outline lies flat at top without clipping while collapsed right rail stays vertical on the right.
+  await page.setViewportSize({ width: 900, height: 750 })
+  const outlineRestore = page.locator('.actions-sidebar-restore')
+  await expect(outlineRestore).toBeVisible()
+  await expect.poll(async () => {
+    const [sidebarBox, btnBox, mode] = await Promise.all([
+      page.locator('#script-outline-panel').boundingBox(),
+      outlineRestore.boundingBox(),
+      outlineRestore.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(sidebarBox && btnBox && btnBox.width > btnBox.height && btnBox.height >= 30 && sidebarBox.height >= btnBox.height - 1 && mode === 'horizontal-tb')
+  }).toBe(true)
+  await page.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
+  const rightRestore = page.locator('.utility-sidebar-restore')
+  await expect(rightRestore).toBeVisible()
+  await expect.poll(async () => {
+    const [codeBox, restoreBox, mode] = await Promise.all([
+      page.locator('.author-code-center').boundingBox(),
+      rightRestore.boundingBox(),
+      rightRestore.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(codeBox && restoreBox && codeBox.x + codeBox.width <= restoreBox.x + 2 && restoreBox.height > restoreBox.width && mode === 'vertical-rl')
+  }).toBe(true)
+  await rightRestore.click()
+  await expect(authorPanel).toBeVisible()
+  await page.setViewportSize({ width: 900, height: 580 })
+  await expect(authorPanel).toHaveCSS('max-height', 'none')
+  await expect(page.locator('.author-code-center')).toHaveCSS('max-height', 'none')
+
+  // Phone portrait (390x844, <= 700px container): collapsing Context returns to Editor instead of leaving a tall empty slot.
+  await page.setViewportSize({ width: 390, height: 844 })
+  const authorPanes = page.getByRole('group', { name: 'Author panes' })
+  await expect(authorPanes).toBeVisible()
+  await authorPanes.getByRole('button', { name: 'Context', exact: true }).click()
+  await expect(authorPanel).toBeVisible()
+  await page.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
+  await expect(authorPanes.getByRole('button', { name: 'Editor', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.author-code-center')).toBeVisible()
+  await expect(authorPanel).toBeHidden()
+  await authorPanes.getByRole('button', { name: 'Context', exact: true }).click()
+  await expect(authorPanel).toBeVisible()
 
   await page.setViewportSize({ width: 1920, height: 1000 })
 
@@ -137,9 +185,26 @@ test('operator can widen the editor and debugger right panels by drag and keyboa
   await expect(page.getByRole('button', { name: 'Expand debug detail panel' })).toBeFocused()
   await expect(debugDetail).toBeVisible()
   await expect.poll(async () => (await debugDetail.boundingBox())?.width ?? 0).toBeLessThanOrEqual(48)
+  const debugRestoreWide = page.locator('.debugger-detail-restore')
+  await expect(debugRestoreWide).toBeVisible()
+  await expect.poll(async () => {
+    const [box, mode] = await Promise.all([
+      debugRestoreWide.boundingBox(),
+      debugRestoreWide.locator('> span').evaluate(el => getComputedStyle(el).writingMode),
+    ])
+    return Boolean(box && box.height > box.width && mode === 'vertical-rl')
+  }).toBe(true)
   await page.getByRole('button', { name: 'Expand debug detail panel' }).click()
   await expect(page.getByRole('button', { name: 'Collapse debug detail panel' })).toBeFocused()
   await expect.poll(async () => (await debugDetail.boundingBox())?.width ?? 0).toBeGreaterThan(220)
+
+  // Moving from a collapsed wide viewport to compact landscape (<= 1100px container) and picking Inspector opens Debug detail cleanly.
+  await page.getByRole('button', { name: 'Collapse debug detail panel' }).click()
+  await page.setViewportSize({ width: 900, height: 750 })
+  await page.getByRole('group', { name: 'Debug panes' }).getByRole('button', { name: 'Inspector', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Expand debug detail panel' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Collapse debug detail panel' })).toBeVisible()
+  await expect.poll(async () => (await debugDetail.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(200)
 
   // At intermediate widths the debugger presents full-width panes rather than
   // stacking overlapping grid tracks. Each pane and the dock remain reachable.
@@ -172,6 +237,14 @@ test('operator can widen the editor and debugger right panels by drag and keyboa
   await dock.scrollIntoViewIfNeeded()
   await expect(dock).toBeInViewport()
   expect(await debugShell.evaluate(el => getComputedStyle(el).overflowY)).toBe('visible')
+
+  // Phone portrait (390x844, <= 700px container): wrapped collapsed bottom dock grows rather than clipping at 38px.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(debugShell).toHaveClass(/debug-dock-collapsed/)
+  await expect.poll(async () => {
+    const metrics = await dock.evaluate(el => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }))
+    return metrics.scrollHeight <= metrics.clientHeight + 1
+  }).toBe(true)
 })
 
 test('operator edits the failed nested browser assertion and reruns without losing source fields', async ({ page }, testInfo) => {

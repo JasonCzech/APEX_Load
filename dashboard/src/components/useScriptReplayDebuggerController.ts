@@ -34,6 +34,7 @@ import {
 } from './scriptEditorWorkbench'
 
 export type DebuggerTab = 'variables' | 'run-config' | 'help' | 'agent'
+export type DebuggerNarrowPane = 'outline' | 'editor' | 'inspector'
 export type DebuggerBottomTab = 'console' | 'timeline' | 'problems'
 export type DebugVUserFilter = 'all' | number | readonly number[]
 
@@ -193,6 +194,7 @@ export function useScriptReplayDebuggerController({
   const [debuggerSettingsOpen, setDebuggerSettingsOpen] = useState(false)
   const [debuggerReadinessOpen, setDebuggerReadinessOpen] = useState(false)
   const [debugDetailCollapsed, setDebugDetailCollapsed] = useState(false)
+  const [narrowPane, setNarrowPane] = useState<DebuggerNarrowPane>('editor')
   const [debuggerBottomTab, setDebuggerBottomTab] = useState<DebuggerBottomTab>('console')
   const [debugRawLevel, setDebugRawLevel] = useState<ScriptDebugLogLevel | 'all'>('all')
   const [debugVUserFilter, setDebugVUserFilter] = useState<DebugVUserFilter>('all')
@@ -428,6 +430,7 @@ export function useScriptReplayDebuggerController({
     currentDebugStepKey,
     debugBreakpoints,
     debugDetailCollapsed,
+    narrowPane,
     debugEvents,
     debugFilteredLogs,
     debuggerBottomHeight,
@@ -463,6 +466,7 @@ export function useScriptReplayDebuggerController({
     selectedReplayEventIndex,
     setDebugBreakpoints,
     setDebugDetailCollapsed,
+    setNarrowPane,
     setDebuggerBottomTab,
     setDebuggerReadinessOpen,
     setDebuggerSettingsOpen,
