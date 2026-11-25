@@ -1,5 +1,6 @@
 import type { ExecutionPlanEntry } from '../types'
 import type { ExecutionPlanListItem } from '../types/executionPlans'
+import { formatDateTime } from '../utils/dateTime'
 import {
   effectiveOverlapPolicy,
   OVERLAP_POLICY_OPTIONS,
@@ -77,6 +78,8 @@ export default function ExecutionPlanDetailsPanel({ inspection }: { inspection: 
           <div><dt>Overlap policy</dt><dd>{overlapLabel}</dd></div>
           <div><dt>Target placement</dt><dd>{planReleaseSentence(plan, releaseNames)}</dd></div>
           <div><dt>Entries</dt><dd>{enabledCount} enabled · {sortedEntries.length} total</dd></div>
+          {plan.created_at && <div><dt>Created</dt><dd>{formatDateTime(plan.created_at)}</dd></div>}
+          {plan.updated_at && <div><dt>Updated</dt><dd>{formatDateTime(plan.updated_at)}</dd></div>}
           {lastRunText && <div><dt>Latest activity</dt><dd>{lastRunText}</dd></div>}
         </dl>
 

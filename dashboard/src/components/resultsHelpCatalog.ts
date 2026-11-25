@@ -113,6 +113,13 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     summary:
       'Number of script groups participating in the run. Select the row to view each group’s protocol, script, and virtual user allocation in Details.',
   },
+  'col-created-by': {
+    id: 'col-created-by',
+    eyebrow: 'Column · Sortable',
+    title: 'Created by',
+    summary:
+      'User ID or service principal that created or imported the result. Full display name, User ID, run-by, stopped-by, and last-edited attribution appear in Details.',
+  },
   'col-started': {
     id: 'col-started',
     eyebrow: 'Column · Sortable',

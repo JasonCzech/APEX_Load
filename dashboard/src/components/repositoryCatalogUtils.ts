@@ -1,6 +1,15 @@
 import { countLabel as plural } from '../utils/numberFormat'
 import { testOutcomeStatus } from '../utils/testStatusUtils'
 import {
+  type ActorAttribution,
+  actorSearchTerms,
+  formatActorSortValue,
+  resolveCreatorAttribution,
+  resolveLastEditorAttribution,
+  resolveRunByAttribution,
+  resolveStoppedByAttribution,
+} from './objectAttribution'
+import {
   Application,
   Domain,
   Project,
@@ -15,7 +24,7 @@ import {
 export type RepositoryAssetKind = 'project' | 'release' | 'script' | 'scenario' | 'test' | 'data_pool'
 export type RepositoryCatalogTab = 'all' | RepositoryAssetKind | 'structure'
 export type RepositorySortDirection = 'asc' | 'desc'
-export type RepositorySortKey = 'name' | 'kind' | 'project' | 'release' | 'status' | 'protocol' | 'created_at' | 'updated_at' | 'last_activity'
+export type RepositorySortKey = 'name' | 'kind' | 'project' | 'release' | 'status' | 'protocol' | 'created_by' | 'created_at' | 'updated_at' | 'last_activity'
 
 export interface RepositoryCatalogFilters {
   query: string
@@ -63,6 +72,10 @@ export interface RepositoryAssetRow {
   createdAt?: string
   updatedAt?: string
   lastActivityAt?: string
+  createdBy?: ActorAttribution
+  lastEditedBy?: ActorAttribution
+  runBy?: ActorAttribution
+  stoppedBy?: ActorAttribution
   archived?: boolean
   searchText: string
 }
@@ -361,6 +374,9 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         ...(script.associated_releases || []),
         ...(script.scenario_run_releases || []),
       ], activeApplicationId, releaseMap)
+      const createdBy = resolveCreatorAttribution(script.activity, { createdAt: script.created_at }) ?? undefined
+      const lastEditedBy = resolveLastEditorAttribution(script.activity, script.script?.updated_at) ?? undefined
+      const updatedAt = script.activity?.last_modifier?.created_at || script.script?.updated_at
       rows.push({
         id: script.id,
         kind: 'script',
@@ -383,8 +399,26 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         summary: `${script.version || '1.0.0'} · ${plural(script.scenario_count || 0, 'scenario')}`,
         ...libraryAssignmentFacts(script),
         createdAt: script.created_at,
-        lastActivityAt: newestTimestamp([script.last_run_at, script.created_at]),
-        searchText: buildSearchText([script.id, script.ref_key, script.name, script.protocol, script.version, status, project.name, category?.name, releaseNames, script.library_assignment?.application?.name, 'script', script.library_assignment?.application ? '' : 'unassigned']),
+        updatedAt,
+        lastActivityAt: newestTimestamp([script.archived_at, script.last_run_at, updatedAt, script.created_at]),
+        createdBy,
+        lastEditedBy,
+        searchText: buildSearchText([
+          script.id,
+          script.ref_key,
+          script.name,
+          script.protocol,
+          script.version,
+          status,
+          project.name,
+          category?.name,
+          releaseNames,
+          script.library_assignment?.application?.name,
+          ...actorSearchTerms(createdBy),
+          ...actorSearchTerms(lastEditedBy),
+          'script',
+          script.library_assignment?.application ? '' : 'unassigned',
+        ]),
       })
     }
   }
@@ -403,6 +437,9 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
       const status = 'Saved'
       const assignedReleaseRefs = releaseRefsForApplication(scenario.library_assignment?.releases, activeApplicationId, releaseMap)
       const historicalReleaseRefs = releaseRefsForApplication(scenario.associated_releases, activeApplicationId, releaseMap)
+      const createdBy = resolveCreatorAttribution(scenario.activity, { createdAt: scenario.created_at }) ?? undefined
+      const lastEditedBy = resolveLastEditorAttribution(scenario.activity, scenario.updated_at) ?? undefined
+      const updatedAt = scenario.activity?.last_modifier?.created_at || scenario.updated_at
       rows.push({
         id: scenario.id,
         kind: 'scenario',
@@ -425,8 +462,10 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         summary: `${scenarioModeLabel(scenario.scenario_mode)} · ${scenario.duration || 'No duration'} · ${plural(scenario.script_count || scenario.scripts.length, 'script')} · ${plural(scenario.result_count || 0, 'run')}`,
         ...libraryAssignmentFacts(scenario),
         createdAt: scenario.created_at,
-        updatedAt: scenario.updated_at,
-        lastActivityAt: newestTimestamp([scenario.last_run_at, scenario.updated_at, scenario.created_at]),
+        updatedAt,
+        lastActivityAt: newestTimestamp([scenario.archived_at, scenario.last_run_at, updatedAt, scenario.created_at]),
+        createdBy,
+        lastEditedBy,
         searchText: buildSearchText([
           scenario.id,
           scenario.ref_key,
@@ -440,6 +479,8 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
           releaseNames,
           (scenario.scripts || []).map(script => `${script.name || ''} ${script.script_name || ''} ${script.script_id || ''}`),
           (scenario.data_pools || []).map(pool => `${pool.alias || ''} ${pool.pool_name || ''} ${pool.pool_id || ''}`),
+          ...actorSearchTerms(createdBy),
+          ...actorSearchTerms(lastEditedBy),
           'scenario',
         ]),
       })
@@ -458,6 +499,14 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
       const resolvedAppId = test.application_id || release?.application_id
       const applicationName = resolvedAppId ? applicationMap.get(resolvedAppId)?.name : undefined
       const scenarioName = test.scenario_id ? scenarioNames?.get(test.scenario_id) : undefined
+      const createdBy = resolveCreatorAttribution(test.activity, {
+        subject: test.created_by_subject,
+        displayName: test.created_by_display_name,
+        createdAt: test.created_at,
+      }) ?? undefined
+      const runBy = resolveRunByAttribution(test) ?? undefined
+      const stoppedBy = resolveStoppedByAttribution(test) ?? undefined
+      const lastEditedBy = resolveLastEditorAttribution(test.activity) ?? undefined
       rows.push({
         id: test.id,
         kind: 'test',
@@ -484,6 +533,10 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         createdAt: test.created_at,
         updatedAt: test.ended_at || test.started_at,
         lastActivityAt: newestTimestamp([test.ended_at, test.started_at, test.created_at]),
+        createdBy,
+        lastEditedBy,
+        runBy,
+        stoppedBy,
         searchText: buildSearchText([
           test.id,
           test.ref_key,
@@ -499,6 +552,9 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
           test.scenario_id,
           scenarioName,
           (test.groups || []).map(group => `${group.name || ''} ${group.script_name || ''} ${group.script_id || ''}`),
+          ...actorSearchTerms(createdBy),
+          ...actorSearchTerms(runBy),
+          ...actorSearchTerms(lastEditedBy),
           'test run',
         ]),
       })
@@ -604,6 +660,8 @@ function sortValue(row: RepositoryAssetRow, key: RepositorySortKey) {
       return row.status || ''
     case 'protocol':
       return row.protocol || ''
+    case 'created_by':
+      return formatActorSortValue(row.createdBy)
     case 'created_at':
       return row.createdAt || ''
     case 'updated_at':

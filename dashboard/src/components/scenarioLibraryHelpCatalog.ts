@@ -117,6 +117,13 @@ const SCENARIO_LIBRARY_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     summary:
       'Total recorded results linked to this scenario. Click the row to browse and refresh past runs in Details.',
   },
+  'col-created-by': {
+    id: 'col-created-by',
+    eyebrow: 'Column · Sortable',
+    title: 'Created by',
+    summary:
+      'User ID or service principal that created the scenario. Full display name, User ID, last editor, and timestamps appear in Details.',
+  },
   'col-updated': {
     id: 'col-updated',
     eyebrow: 'Column · Sortable',

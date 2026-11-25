@@ -13,6 +13,7 @@ import { dataPoolArchiveWarning, scriptsStoppedByArchivingDataPools } from './da
 import { handleTabKey } from './tabKeyboard'
 import RepositoryDetailsPanel from './RepositoryDetailsPanel'
 import { getRepositoryHelpTopic } from './repositoryHelpCatalog'
+import { formatActorTooltip, formatTableActorId } from './objectAttribution'
 import { settingsHref } from './settingsNavigation'
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -1306,7 +1307,8 @@ export default function ApplicationRepositoryPage({
   const showTypeColumn = activeTab === 'all'
   const showReleaseColumn = activeTab !== 'project' && activeTab !== 'data_pool'
   const showProtocolColumn = activeTab !== 'project' && activeTab !== 'release' && activeTab !== 'data_pool'
-  const catalogColumnCount = (showSelectionColumn ? 1 : 0) + 1 + (showTypeColumn ? 1 : 0) + 1 + (showReleaseColumn ? 1 : 0) + 1 + (showProtocolColumn ? 1 : 0) + 2
+  const showCreatorColumn = activeTab !== 'project' && activeTab !== 'release' && activeTab !== 'data_pool'
+  const catalogColumnCount = (showSelectionColumn ? 1 : 0) + 1 + (showTypeColumn ? 1 : 0) + 1 + (showReleaseColumn ? 1 : 0) + 1 + (showProtocolColumn ? 1 : 0) + (showCreatorColumn ? 1 : 0) + 2
 
   const renderRowAction = (row: RepositoryAssetRow) => {
     let primaryAction: JSX.Element | null = null
@@ -1729,6 +1731,7 @@ export default function ApplicationRepositoryPage({
                         {showReleaseColumn && <SortHeader label="Release" field="release" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-release" />}
                         <SortHeader label="Status" field="status" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-status" />
                         {showProtocolColumn && <SortHeader label="Protocol" field="protocol" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-protocol" />}
+                        {showCreatorColumn && <SortHeader label="Created by" field="created_by" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-created-by" />}
                         <SortHeader label="Activity" field="last_activity" sort={{ field: sort.key, direction: sort.direction }} onSort={updateSort} helpTopic="col-activity" />
                         <th className="workspace-col-actions">Action</th>
                       </tr>
@@ -1827,6 +1830,13 @@ export default function ApplicationRepositoryPage({
                                 ) : (
                                   <span className="cell-muted">N/A</span>
                                 )}
+                              </td>
+                            )}
+                            {showCreatorColumn && (
+                              <td aria-label="Created by">
+                                <span className="workspace-cell-truncate" title={formatActorTooltip(row.createdBy)}>
+                                  {formatTableActorId(row.createdBy)}
+                                </span>
                               </td>
                             )}
                             <td className="cell-muted">

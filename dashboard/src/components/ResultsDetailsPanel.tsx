@@ -5,6 +5,14 @@ import type { TestSummary } from '../types'
 import type { LibraryCatalogItem } from '../types/library'
 import DesktopApiResourceLink from './DesktopApiResourceLink'
 import { formatLibraryDateTime, shortLibraryHash } from './libraryFederationUtils'
+import ActorAttributionValue from './ActorAttributionValue'
+import {
+  resolveCreatorAttribution,
+  resolveLastEditorAttribution,
+  resolveRunByAttribution,
+  resolveStartedByAttribution,
+  resolveStoppedByAttribution,
+} from './objectAttribution'
 import ObjectHistory from './ObjectHistory'
 import ReferenceKeyBadge from './ReferenceKeyBadge'
 import ResultHeadline from './ResultHeadline'
@@ -34,11 +42,6 @@ interface Props {
   onPushLocal?: (item: LibraryCatalogItem) => void
   onPullRemote?: (item: LibraryCatalogItem, dest: { applicationId?: string; releaseId?: string }) => void
   onCompareFederation?: (localId: string, hostItem: LibraryCatalogItem) => void
-}
-
-function actorLabel(displayName?: string, subject?: string): string {
-  if (displayName && subject && displayName !== subject) return `${displayName} (${subject})`
-  return displayName || subject || 'System'
 }
 
 export default function ResultsDetailsPanel({
@@ -157,6 +160,7 @@ export default function ResultsDetailsPanel({
   if (row.externalImport) {
     const imported = row.externalImport
     const resolvedImportPushItem = pushItem ?? row.item
+    const importLastEditedBy = resolveLastEditorAttribution(imported.activity)
     const archiveHref = imported.has_archive
       ? `/api/v1/library/results/${encodeURIComponent(imported.id)}/archive`
       : ''
@@ -226,7 +230,10 @@ export default function ResultsDetailsPanel({
             <div><dt>Peak VUsers</dt><dd>{row.totalVusers ?? 'Unknown'}</dd></div>
             <div><dt>Archive</dt><dd>{row.archiveCount !== undefined ? `${row.archiveCount.toLocaleString()} transactions` : row.hasArchive ? 'Ready' : 'Unavailable'}</dd></div>
             <div><dt>Content hash</dt><dd>{shortLibraryHash(imported.content_hash)}</dd></div>
-            <div><dt>Imported</dt><dd>{formatDateTime(imported.created_at)}</dd></div>
+            <div><dt>Imported by</dt><dd><ActorAttributionValue actor={resolveCreatorAttribution(imported.activity, { createdAt: imported.created_at })} fallbackDate={imported.created_at} /></dd></div>
+            {importLastEditedBy && (
+              <div><dt>Last edited by</dt><dd><ActorAttributionValue actor={importLastEditedBy} /></dd></div>
+            )}
             <div><dt>Sync status</dt><dd>{row.syncStatus}</dd></div>
           </dl>
         </div>
@@ -251,6 +258,7 @@ export default function ResultsDetailsPanel({
   const displayStatus = resolvedStatus || row.status
   const pauseSeconds = test.cumulative_pause_ns ? Math.round(test.cumulative_pause_ns / 1_000_000_000) : 0
   const planLink = test.execution_plan
+  const lastEditedBy = resolveLastEditorAttribution(test.activity)
 
   return (
     <>
@@ -433,12 +441,49 @@ export default function ResultsDetailsPanel({
         <dl className="settings-help-kv">
           <div><dt>Started</dt><dd>{formatDateTime(test.start_time || test.started_at || test.created_at)}</dd></div>
           {test.ended_at && <div><dt>Ended</dt><dd>{formatDateTime(test.ended_at)}</dd></div>}
-          <div><dt>Created By</dt><dd>{actorLabel(test.created_by_display_name, test.created_by_subject)}</dd></div>
-          {(test.started_by_display_name || test.started_by_subject) && (
-            <div><dt>Started By</dt><dd>{actorLabel(test.started_by_display_name, test.started_by_subject)}</dd></div>
+          <div>
+            <dt>Created by</dt>
+            <dd>
+              <ActorAttributionValue
+                actor={resolveCreatorAttribution(test.activity, {
+                  subject: test.created_by_subject,
+                  displayName: test.created_by_display_name,
+                  createdAt: test.created_at,
+                })}
+                fallbackDate={test.created_at}
+                emptyLabel="System"
+                emptyActorWithDateLabel="System"
+              />
+            </dd>
+          </div>
+          {(test.started_by_display_name || test.started_by_subject || test.start_time || test.started_at) && (
+            <div>
+              <dt>Run by</dt>
+              <dd>
+                <ActorAttributionValue
+                  actor={resolveStartedByAttribution(test) || resolveRunByAttribution(test)}
+                  fallbackDate={test.start_time || test.started_at}
+                  emptyLabel="System"
+                  emptyActorWithDateLabel="System"
+                />
+              </dd>
+            </div>
           )}
           {(test.stopped_by_display_name || test.stopped_by_subject) && (
-            <div><dt>Stopped By</dt><dd>{actorLabel(test.stopped_by_display_name, test.stopped_by_subject)}</dd></div>
+            <div>
+              <dt>Stopped by</dt>
+              <dd>
+                <ActorAttributionValue actor={resolveStoppedByAttribution(test)} fallbackDate={test.ended_at} />
+              </dd>
+            </div>
+          )}
+          {lastEditedBy && (
+            <div>
+              <dt>Last edited by</dt>
+              <dd>
+                <ActorAttributionValue actor={lastEditedBy} />
+              </dd>
+            </div>
           )}
         </dl>
         <ObjectHistory

@@ -147,6 +147,13 @@ const REPOSITORY_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     summary:
       'Primary load protocol for scripts, scenarios, and runs; additional protocols appear as a count chip and full list in Details.',
   },
+  'col-created-by': {
+    id: 'col-created-by',
+    eyebrow: 'Column · Sortable',
+    title: 'Created by',
+    summary:
+      'User ID or service principal that created the asset. Full display name, User ID, last editor, and run-by attribution appear in Details.',
+  },
   'col-activity': {
     id: 'col-activity',
     eyebrow: 'Column · Sortable',

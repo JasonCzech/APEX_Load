@@ -20,6 +20,10 @@ export interface ResultSourceRow {
   archiveCount?: number
   totalVusers?: number
   groupCount?: number
+  createdBySubject?: string
+  createdByDisplayName?: string
+  startedBySubject?: string
+  startedByDisplayName?: string
   test?: TestSummary
   externalImport?: ExternalResultImport
   item?: LibraryCatalogItem

@@ -1366,7 +1366,7 @@ describe('ResultsPage', () => {
     expect(Array.from(container.querySelectorAll('h3.section-title')).map(header => header.textContent)).toEqual(['Result runs'])
     const headerLabels = Array.from(container.querySelectorAll('.library-source-table thead th'))
       .map(header => (header.textContent || '').replace(/[↕↑↓]/g, '').trim())
-    expect(headerLabels).toEqual(['', 'Source', 'Run', 'Status', 'VUsers', 'Groups', 'Started', 'Elapsed', 'Archive', 'Actions'])
+    expect(headerLabels).toEqual(['', 'Source', 'Run', 'Status', 'VUsers', 'Groups', 'Created by', 'Started', 'Elapsed', 'Archive', 'Actions'])
     const sourceSortButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.library-source-table thead th.sortable > button'))
       .find(button => button.textContent?.includes('Source'))
     const startedSortButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.library-source-table thead th.sortable > button'))
@@ -1379,7 +1379,7 @@ describe('ResultsPage', () => {
     expect(sourceSortButton?.closest('th')?.getAttribute('aria-sort')).toBe('ascending')
     const sourceCell = sourceRowNamed(container, 'iPhone Checkout').querySelector('.results-source-cell')
     expect(sourceCell?.textContent?.trim()).toBe('Local')
-    const actualDurationCell = sourceRowNamed(container, 'iPhone Checkout').querySelectorAll('td')[7]
+    const actualDurationCell = sourceRowNamed(container, 'iPhone Checkout').querySelectorAll('td')[8]
     expect(actualDurationCell?.textContent?.trim()).toBe('Not recorded')
     expect(container.textContent).not.toContain('local only')
     expect(container.textContent).not.toContain('Visible Sources')
@@ -2247,6 +2247,169 @@ describe('ResultsPage', () => {
     expect(pullBtn?.disabled).toBe(true)
     expect(pullBtn?.getAttribute('aria-describedby')).toBe('pull-blocked-remote-1')
     expect(container.querySelector('#pull-blocked-remote-1')?.textContent).toContain('Compare this conflict before transferring.')
+  })
+
+  it('displays User ID in Results table Created by column and full name + ID + dates in Details', async () => {
+    apiMock.listTests.mockResolvedValue({
+      tests: [
+        {
+          id: 'run-attr-1',
+          name: 'Attributed Run A',
+          status: 'COMPLETE',
+          application_id: 'app-1',
+          release_id: 'rel-1',
+          total_vusers: 10,
+          duration: '5m',
+          created_at: '2026-05-12T18:00:00Z',
+          started_at: '2026-05-12T18:01:00Z',
+          ended_at: '2026-05-12T18:06:00Z',
+          created_by_subject: 'user:zoe',
+          created_by_display_name: 'Zoe',
+          started_by_subject: 'svc:runner',
+          started_by_display_name: 'CI Runner',
+          stopped_by_subject: 'user:admin',
+          stopped_by_display_name: 'Admin User',
+          groups: [{ name: 'main', script_id: 'scr-1', protocol: 'http', vusers: 10 }],
+          archive: { transaction_count: 250 },
+        },
+        {
+          id: 'run-attr-2',
+          name: 'Attributed Run B',
+          status: 'COMPLETE',
+          application_id: 'app-1',
+          release_id: 'rel-1',
+          total_vusers: 10,
+          duration: '5m',
+          created_at: '2026-05-12T19:00:00Z',
+          started_at: '2026-05-12T19:01:00Z',
+          created_by_subject: 'user:alice',
+          created_by_display_name: 'Alice',
+          activity: {
+            last_modifier: {
+              id: 'evt-start',
+              project_id: 'project-1',
+              resource_type: 'test',
+              resource_id: 'run-attr-2',
+              resource_name: 'Attributed Run B',
+              action: 'start',
+              actor_type: 'user',
+              actor_subject: 'user:alice',
+              actor_display_name: 'Alice',
+              status: 'success',
+              created_at: '2026-05-12T19:01:00Z',
+            },
+          },
+          groups: [{ name: 'main', script_id: 'scr-1', protocol: 'http', vusers: 10 }],
+          archive: { transaction_count: 300 },
+        },
+      ],
+      count: 2,
+      total: 2,
+      limit: 1000,
+      offset: 0,
+    })
+
+    await act(async () => {
+      root.render(
+        <ResultsPage
+          testStatuses={{}}
+          onSelectTest={vi.fn()}
+          activeApplication={{ id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'rel-1', application_id: 'app-1', name: 'Sprint 24', created_at: '', updated_at: '' }}
+        />,
+      )
+    })
+    await flushPromises()
+
+    const runARow = sourceRowNamed(container, 'Attributed Run A')
+    const creatorCell = runARow.querySelector('td[aria-label="Created by"]')
+    expect(creatorCell?.textContent?.trim()).toBe('user:zoe')
+    expect(creatorCell?.querySelector('span')?.getAttribute('title')).toBe('Zoe (user:zoe)')
+
+    const createdBySort = Array.from(container.querySelectorAll<HTMLButtonElement>('.library-source-table thead th.sortable > button'))
+      .find(button => button.textContent?.includes('Created by'))!
+    await act(async () => { createdBySort.click() })
+    const sortedNames = Array.from(container.querySelectorAll('.library-source-table tbody tr .workspace-row-primary'))
+      .map(el => el.textContent?.trim())
+    expect(sortedNames).toEqual(['Attributed Run B', 'Attributed Run A'])
+
+    await act(async () => { sourceRowNamed(container, 'Attributed Run A').click() })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="results-right-rail"]')!
+    expect(rail.textContent).toContain('Zoe (user:zoe)')
+    expect(rail.textContent).toContain('CI Runner (svc:runner)')
+    expect(rail.textContent).toContain('Admin User (user:admin)')
+
+    await act(async () => { sourceRowNamed(container, 'Attributed Run B').click() })
+    await flushPromises()
+    expect(rail.textContent).not.toContain('Last edited by')
+    const timelineCard = Array.from(rail.querySelectorAll('.settings-companion-card'))
+      .find(card => card.textContent?.includes('Timeline & activity'))!
+    expect(timelineCard.textContent).not.toContain('Not recorded')
+  })
+
+  it('shows Imported by and Last edited by attribution on external result details', async () => {
+    await act(async () => {
+      root.render(
+        <ResultsDetailsPanel
+          row={{
+            rowKey: 'external:ext-1',
+            source: 'Local',
+            syncStatus: 'local only',
+            name: 'JMeter Baseline',
+            status: 'Complete',
+            startedAt: '2026-05-12T10:00:00Z',
+            hasArchive: false,
+            externalImport: {
+              id: 'ext-1',
+              provider: 'jmeter',
+              name: 'JMeter Baseline',
+              project_id: 'project-1',
+              created_at: '2026-05-12T10:00:00Z',
+              activity: {
+                creator: {
+                  id: 'evt-1',
+                  project_id: 'project-1',
+                  resource_type: 'external_result_import',
+                  resource_id: 'ext-1',
+                  resource_name: 'JMeter Baseline',
+                  action: 'create',
+                  actor_type: 'user',
+                  actor_subject: 'user:alice',
+                  actor_display_name: 'Alice',
+                  status: 'success',
+                  created_at: '2026-05-12T10:00:00Z',
+                },
+                last_modifier: {
+                  id: 'evt-2',
+                  project_id: 'project-1',
+                  resource_type: 'external_result_import',
+                  resource_id: 'ext-1',
+                  resource_name: 'JMeter Baseline',
+                  action: 'modify',
+                  actor_type: 'user',
+                  actor_subject: 'user:bob',
+                  actor_display_name: 'Bob',
+                  status: 'success',
+                  created_at: '2026-05-13T11:00:00Z',
+                },
+              },
+            },
+          }}
+          isSelectedForCompare={false}
+          canSelectForCompare={false}
+          deleting={false}
+          canManageTests
+          federationActionBlocked={false}
+          pullDestination={{}}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Imported by')
+    expect(container.textContent).toContain('Alice (user:alice)')
+    expect(container.textContent).toContain('Last edited by')
+    expect(container.textContent).toContain('Bob (user:bob)')
   })
 })
 

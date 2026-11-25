@@ -14,7 +14,7 @@ export interface RepositoryViewState {
   scrollTop: number
 }
 const tabs = ['all', 'project', 'release', 'script', 'scenario', 'test', 'data_pool', 'structure']
-const sortKeys = ['name', 'kind', 'project', 'release', 'status', 'protocol', 'created_at', 'updated_at', 'last_activity']
+const sortKeys = ['name', 'kind', 'project', 'release', 'status', 'protocol', 'created_by', 'created_at', 'updated_at', 'last_activity']
 
 export function readRepositoryViewState(key: string): RepositoryViewState {
   const fallback: RepositoryViewState = { tab: 'all', filters: { ...DEFAULT_REPOSITORY_FILTERS }, sort: { ...DEFAULT_REPOSITORY_SORT }, page: 0, pageSize: 10, scrollTop: 0 }

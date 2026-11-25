@@ -4,6 +4,8 @@ import { testOutcomeStatus } from '../utils/testStatusUtils'
 import { formatDateTime } from '../utils/dateTime'
 import type { Project, StoredScenario, TestSummary } from '../types'
 import ReferenceKeyBadge from './ReferenceKeyBadge'
+import ActorAttributionValue from './ActorAttributionValue'
+import { formatRailActorText, resolveRunByAttribution } from './objectAttribution'
 import { repositoryDataPoolHref } from './repositoryAssetNavigation'
 import { formatCatalogStatus, repositoryKindLabel, type RepositoryAssetRow, type RepositoryStructureSelection } from './repositoryCatalogUtils'
 import { settingsHref } from './settingsNavigation'
@@ -326,8 +328,64 @@ export default function RepositoryDetailsPanel({
               </button>
             </dd>
           </div>
-          {row.createdAt && <div><dt>Created</dt><dd>{formatDateTime(row.createdAt)}</dd></div>}
-          {row.updatedAt && <div><dt>Updated</dt><dd>{formatDateTime(row.updatedAt)}</dd></div>}
+          {(row.kind === 'script' || row.kind === 'scenario' || row.kind === 'test') ? (
+            <>
+              <div>
+                <dt>Created by</dt>
+                <dd>
+                  <ActorAttributionValue
+                    actor={row.createdBy}
+                    fallbackDate={row.createdAt}
+                    emptyLabel={row.kind === 'test' ? 'System' : 'Not recorded'}
+                    emptyActorWithDateLabel={row.kind === 'test' ? 'System' : 'Not recorded'}
+                  />
+                </dd>
+              </div>
+              {row.kind === 'test' ? (
+                <>
+                  <div>
+                    <dt>Run by</dt>
+                    <dd>
+                      <ActorAttributionValue
+                        actor={row.runBy || row.createdBy}
+                        fallbackDate={row.createdAt}
+                        emptyLabel="System"
+                        emptyActorWithDateLabel="System"
+                      />
+                    </dd>
+                  </div>
+                  {row.stoppedBy && (
+                    <div>
+                      <dt>Stopped by</dt>
+                      <dd><ActorAttributionValue actor={row.stoppedBy} fallbackDate={row.updatedAt} /></dd>
+                    </div>
+                  )}
+                  {row.lastEditedBy && (
+                    <div>
+                      <dt>Last edited by</dt>
+                      <dd><ActorAttributionValue actor={row.lastEditedBy} /></dd>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div>
+                  <dt>Last edited by</dt>
+                  <dd>
+                    <ActorAttributionValue
+                      actor={row.lastEditedBy}
+                      fallbackDate={row.updatedAt}
+                      emptyLabel="No edits recorded"
+                    />
+                  </dd>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {row.createdAt && <div><dt>Created</dt><dd>{formatDateTime(row.createdAt)}</dd></div>}
+              {row.updatedAt && <div><dt>Updated</dt><dd>{formatDateTime(row.updatedAt)}</dd></div>}
+            </>
+          )}
           {row.lastActivityAt && <div><dt>Last activity</dt><dd>{formatDateTime(row.lastActivityAt)}</dd></div>}
         </dl>
       </div>
@@ -382,18 +440,28 @@ export default function RepositoryDetailsPanel({
           </div>
           {relatedRuns.length > 0 ? (
             <ul className="workspace-details-list">
-              {relatedRuns.map(test => (
-                <li key={test.id} className="workspace-details-list-item">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-secondary"
-                    disabled={!onOpenTest}
-                    onClick={() => onOpenTest?.(test.id, row.projectId)}
-                  >
-                    {test.name} · {test.ref_key || test.id} · {formatCatalogStatus(testOutcomeStatus(test.status, Boolean(test.stopped_by_subject)))}
-                  </button>
-                </li>
-              ))}
+              {relatedRuns.map(test => {
+                const runBy = resolveRunByAttribution(test)
+                const runByText = runBy?.subject || runBy?.displayName ? `Run by ${formatRailActorText(runBy)}` : ''
+                return (
+                  <li key={test.id} className="workspace-details-list-item">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      disabled={!onOpenTest}
+                      onClick={() => onOpenTest?.(test.id, row.projectId)}
+                    >
+                      {[
+                        test.name,
+                        test.ref_key || test.id,
+                        formatCatalogStatus(testOutcomeStatus(test.status, Boolean(test.stopped_by_subject))),
+                        runByText,
+                        formatDateTime(test.start_time || test.created_at),
+                      ].filter(Boolean).join(' · ')}
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
           ) : (
             <p className="settings-help-copy">No runs in the loaded catalog reference this asset.</p>
