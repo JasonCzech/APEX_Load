@@ -179,3 +179,46 @@ func TestPostgresReservationRetentionSkipsReservationReferencedMidBatch(t *testi
 		t.Fatalf("referenced reservation: %v, %v", kept, err)
 	}
 }
+
+// Deleting a run that does not exist takes no project or run lock (there is
+// no row), so it must not walk the run's graph: its cleanup inserts and its
+// final DELETE would wait on a concurrent create of the same id, and with a
+// second delete or the creator waiting back, deadlock (seen in the stress
+// test as deleteRun victims "while deleting tuple in relation tests" and
+// "while inserting index tuple in analysis_cleanup_jobs"). It returns at once.
+// The open transaction holds what a concurrent delete or create of the same
+// id holds: the run's analysis cleanup key, uncommitted.
+func TestPostgresDeleteOfMissingRunDoesNotWaitOnItsRecreation(t *testing.T) {
+	store := openRaceStore(t, "race_delmissing")
+	s := store.SQLiteStore
+	now := time.Now().UTC()
+	creator, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = creator.Rollback() }()
+	if _, err := creator.Exec(`INSERT INTO tests (id, name, status, project_id, start_time) VALUES (?, ?, 'QUEUED', ?, ?)`, "delmissing-run", "run", DefaultProjectID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creator.Exec(`INSERT INTO analysis_cleanup_jobs (kind, project_id, resource_id, not_before) VALUES ('monitor', ?, ?, ?)`, DefaultProjectID, "delmissing-run", now); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.DeleteTest("delmissing-run") }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("DeleteTest of a missing run = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		_ = creator.Rollback()
+		<-done
+		t.Fatal("DeleteTest of a missing run waited on a concurrent create of the same id")
+	}
+	if err := creator.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, store, `SELECT COUNT(*) FROM tests WHERE id = ?`, "delmissing-run"); n != 1 {
+		t.Fatalf("the run created meanwhile: %d rows", n)
+	}
+}

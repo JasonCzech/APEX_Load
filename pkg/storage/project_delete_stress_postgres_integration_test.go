@@ -71,6 +71,33 @@ func projectDeleteStressOps(s *SQLiteStore, project string) []stressOp {
 		}},
 		{"deletePool", func(r *rand.Rand) error { return s.DeleteDataPool(pool) }},
 		{"saveScript", func(r *rand.Rand) error { return saveScript(pick(r, scripts), false) }},
+		// The ...Each operations save every fixture row: the seed uses them,
+		// so it never depends on which ids a random pick lands on.
+		{"saveScriptEach", func(r *rand.Rand) error {
+			for _, id := range scripts {
+				if err := saveScript(id, false); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
+		{"saveReservationEach", func(r *rand.Rand) error {
+			start := now().Add(time.Hour)
+			for _, id := range reservations {
+				if err := s.SaveCapacityReservation(&CapacityReservation{ID: id, ProjectID: project, StartAt: start, EndAt: start.Add(2 * time.Hour), ApprovalState: "pending"}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
+		{"saveRunEach", func(r *rand.Rand) error {
+			for _, id := range runs {
+				if err := s.SaveTest(runRecord(id, "QUEUED")); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
 		{"saveScriptLinked", func(r *rand.Rand) error { return saveScript(scripts[1], true) }},
 		{"deleteScript", func(r *rand.Rand) error { return s.DeleteScript(pick(r, scripts)) }},
 		{"saveScenario", func(r *rand.Rand) error {
@@ -286,11 +313,11 @@ func TestPostgresStressEntryPointsWithProjectDeleteNoDeadlock(t *testing.T) {
 	}
 	// Seed in dependency order, ignoring refusals.
 	seedRand := rand.New(rand.NewSource(1))
-	for _, name := range []string{"saveProject", "savePool", "saveScript", "saveScript", "saveScriptLinked", "saveScenario", "saveReservation", "saveReservation", "saveReservation", "saveSchedule", "saveRun", "saveRun", "saveRun", "saveRun", "saveRun", "savePlan"} {
+	for _, name := range []string{"saveProject", "savePool", "saveScriptEach", "saveScriptLinked", "saveScenario", "saveReservationEach", "saveSchedule", "saveRunEach", "savePlan"} {
 		for _, op := range all {
 			if op.name == name {
 				if err := op.run(seedRand); err != nil {
-					t.Logf("seed %s: %v", name, err)
+					t.Fatalf("seed %s: %v", name, err)
 				}
 			}
 		}
@@ -347,6 +374,11 @@ func TestPostgresStressEntryPointsWithProjectDeleteNoDeadlock(t *testing.T) {
 							text = text[:110]
 						}
 						mu.Lock()
+						// A foreign-key refusal is named (ErrReferenceConflict,
+						// a 409 at the API): not a raw refusal.
+						if errors.Is(err, ErrReferenceConflict) {
+							text = "[reference conflict] " + text
+						}
 						errorKinds[op.name+": "+text]++
 						mu.Unlock()
 					}
@@ -367,7 +399,7 @@ func TestPostgresStressEntryPointsWithProjectDeleteNoDeadlock(t *testing.T) {
 		var unexpected []string
 		for _, kind := range kinds {
 			lower := strings.ToLower(kind)
-			if strings.Contains(lower, "error:") || strings.Contains(lower, "violates") {
+			if (strings.Contains(lower, "error:") || strings.Contains(lower, "violates")) && !strings.Contains(lower, "[reference conflict]") {
 				unexpected = append(unexpected, kind)
 			}
 		}

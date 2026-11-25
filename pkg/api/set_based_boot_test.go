@@ -203,7 +203,12 @@ func countBootStatements(t *testing.T, run func()) map[string]int {
 		}
 		// The observer is process-wide: background loops of other tests'
 		// servers (analysis import recovery and the like) are not this boot.
-		if strings.Contains(event.Statement, "analysis_") {
+		// The runtime-credential recovery sweep is a timer of every runner
+		// (this test's earlier ones and other tests' that were never shut
+		// down); it fires whenever it is due, so it lands in a measurement by
+		// chance (a larger seed measures longer). It is one statement per
+		// sweep, independent of the run count.
+		if strings.Contains(event.Statement, "analysis_") || strings.Contains(event.Statement, "runtime_secret_provisioning_attempts") {
 			return
 		}
 		mu.Lock()
@@ -256,11 +261,14 @@ func measureBootStatements(t *testing.T, open func(*testing.T) *storage.SQLiteSt
 	store := open(t)
 	seedSetBasedBootStore(t, store, seed)
 	// A first boot settles any startup backfill or repair, so the measured
-	// boot reads a current database.
-	_ = bootFollower(wrap(store), store)
+	// boot reads a current database. Its background recovery sweep is
+	// stopped so it cannot fire inside the measurements.
+	warmup := bootFollower(wrap(store), store)
+	warmup.stopRuntimeOverrideSecretAttemptReconciliation()
 	var runner *TestRunner
 	counts := bootStatementCounts{}
 	counts.boot = countBootStatements(t, func() { runner = bootFollower(wrap(store), store) })
+	runner.stopRuntimeOverrideSecretAttemptReconciliation()
 	runner.mu.Lock()
 	runner.tests = map[string]*ManagedTest{}
 	runner.mu.Unlock()

@@ -1779,7 +1779,17 @@ func (s *SQLiteStore) DeleteTest(id string) error {
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 	}
-	if err := tx.QueryRow(testQuery, id).Scan(&projectID); err != nil && err != sql.ErrNoRows {
+	if err := tx.QueryRow(testQuery, id).Scan(&projectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// Nothing to delete. The graph walk is not run for an absent
+			// run: it took no project or run lock (there was no row to
+			// lock), so its cleanup inserts and its final DELETE would wait
+			// on a concurrent create of the same id and deadlock with it
+			// (TestPostgresDeleteOfMissingRunDoesNotWaitOnItsRecreation).
+			// The run's own delete already removed its graph; foreign keys
+			// cascade what a run row owns.
+			return tx.Commit()
+		}
 		return err
 	}
 	if err := deleteTestGraphTx(tx, id, projectID); err != nil {
