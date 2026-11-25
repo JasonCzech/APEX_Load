@@ -248,6 +248,7 @@ type Server struct {
 	auditRetentionCancel              context.CancelFunc
 	timeslotRetentionCancel           context.CancelFunc
 	scheduleOccurrenceRetentionCancel context.CancelFunc
+	runChangeLogPruneCancel           context.CancelFunc
 	archiveCleanupCancel              context.CancelFunc
 	archiveCleanupDone                chan struct{}
 	providerMonitoringCancel          context.CancelFunc
@@ -1953,6 +1954,7 @@ func (s *Server) Start() (startErr error) {
 	s.startAuditRetentionCadence()
 	s.startTimeslotRetentionCadence()
 	s.startScheduleOccurrenceRetentionCadence()
+	s.startRunChangeLogPruneCadence()
 	s.startArchiveCleanupRetry()
 	s.startReplayArtifactCleanup()
 	s.startArchiveFinalizationRetry()
@@ -2568,6 +2570,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 		&s.auditRetentionCancel,
 		&s.timeslotRetentionCancel,
 		&s.scheduleOccurrenceRetentionCancel,
+		&s.runChangeLogPruneCancel,
 		&s.brunoSessionCleanupCancel,
 		&s.grafanaSessionCleanupCancel,
 		&s.receiptOutcomeCleanupCancel,

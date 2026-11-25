@@ -1,7 +1,8 @@
 import type { ScriptAuthoringBaseline, ScriptSaveOptions } from '../types/storedContent'
 import { baselineFromSavedScript, reapplyScriptDraft } from '../utils/scriptAuthoringRevision'
+import { brunoDestinationFolderOptions } from './brunoFolderOptions'
 import LibraryAssignmentFilters from './LibraryAssignmentFilters'
-import { matchesAssignmentFilter } from './libraryAssignmentModel'
+import { assignmentSummary, matchesAssignmentFilter } from './libraryAssignmentModel'
 import LibraryAssignmentDialog from './LibraryAssignmentDialog'
 import { useLibraryFilter } from './useLibraryFilter'
 import BulkActions from './ux/BulkActions'
@@ -9,6 +10,7 @@ import MoveScriptsDialog from './MoveScriptsDialog'
 import { confirmAction } from './ux/confirmAction'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ApplicationRepository, AuthoringCorrelationPreviewRequest, AuthoringCorrelationPreviewResponse, AuthoringSession, DashboardAuthEffectiveAccessResource, Folder, GitHubConfigResponse, GitHubPushResponse, GitHubScriptStatus, StoredScript } from '../types'
+import { type LibraryCatalogItem } from '../types/library'
 import { useApi } from '../hooks/useApi'
 import { useGitHubApi } from '../hooks/api/useGitHubApi'
 import { useProject } from '../hooks/useProject'
@@ -17,6 +19,8 @@ import AuthoringSessionsPanel from './AuthoringSessionsPanel'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import ScriptsAuthoringShell from './ScriptsAuthoringShell'
 import ScriptsLibraryTable, { type ScriptLibraryFederation } from './ScriptsLibraryTable'
+import ScriptLibraryDetailsPanel from './ScriptLibraryDetailsPanel'
+import { SCRIPT_LIBRARY_DEFAULT_HELP_TOPIC, getScriptLibraryHelpTopic } from './scriptLibraryHelpCatalog'
 import { isAddressableScriptId } from './scriptIdentity'
 import PageViewToggle from './PageViewToggle'
 import LibraryFederationControls from './LibraryFederationControls'
@@ -24,6 +28,8 @@ import { useLibraryFederation } from './useLibraryFederation'
 import { type NavPage } from './Sidebar'
 import { type ScriptSecretStatus } from '../types/secrets'
 import { useScriptsLibraryModel } from './useScriptsLibraryModel'
+import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
+import { useWorkspaceCompanionRailState, useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
 import { githubImportNotices, importWarningsText } from './importSaveWarnings'
 import { type ImportedSaveResult, type ScriptsAuthoringEntryView, type ScriptsAuthoringSubView, useScriptsAuthoringState } from './useScriptsAuthoringState'
 import type { ScriptsBuilderCategory, ScriptsBuilderWorkflow, ScriptsPageStep, ScriptsRecordMethod } from '../appRouting'
@@ -208,15 +214,24 @@ function scriptMatchesHealthFilter(script: StoredScript, filter: AuthoringHealth
   return true
 }
 
-function scriptSearchText(script: StoredScript) {
+function scriptSearchText(script: StoredScript, folderNameById: Record<string, string>) {
   return [
     script.name,
+    script.ref_key,
     script.protocol,
     script.version,
+    script.folder_id ? folderNameById[script.folder_id] || script.folder_id : 'Unfiled',
+    assignmentSummary(script.library_assignment),
     script.authoring_health?.status,
     ...(script.associated_releases || []).map(release => release.name),
     ...(script.scenario_run_releases || []).map(release => release.name),
   ].filter(Boolean).join(' ').toLowerCase()
+}
+
+function scriptRowIdentityKey(script: StoredScript) {
+  return isAddressableScriptId(script.id)
+    ? script.id
+    : `legacy-unaddressable:${script.ref_key || script.name}`
 }
 
 const healthFilterKeys = healthFilters.map(filter => filter.key)
@@ -280,6 +295,10 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
   const [moveScripts, setMoveScripts] = useState<StoredScript[] | null>(null)
   const [movingScriptIds, setMovingScriptIds] = useState<Set<string>>(new Set())
   const [deletingScriptIds, setDeletingScriptIds] = useState<Set<string>>(new Set())
+  const railState = useWorkspaceCompanionRailState('apexload.scriptLibrary')
+  const [inspectedTarget, setInspectedTarget] = useState<{ kind: 'local'; id: string } | { kind: 'remote'; key: string } | null>(null)
+  const [selectedHelpTarget, setSelectedHelpTarget] = useState<WorkspaceHelpTopicTarget | null>(null)
+  const { callbackRef: libraryHelpCallbackRef } = useWorkspaceHelpSelection(setSelectedHelpTarget)
   const projectScopeRef = useRef({ id: activeProjectId, generation: 0 })
   const scriptsRequestGenerationRef = useRef(0)
   const authoringSessionsRequestGenerationRef = useRef(0)
@@ -315,7 +334,12 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
     onNavigate?.('settings')
   }, [onNavigate])
 
-  useEffect(() => { setSecretDialogScript(null); setSecretDialogQueue([]) }, [activeProjectId])
+  useEffect(() => {
+    setSecretDialogScript(null)
+    setSecretDialogQueue([])
+    setInspectedTarget(null)
+    setSelectedHelpTarget(null)
+  }, [activeProjectId])
   useEffect(() => {
     if (secretDialogScript || secretDialogQueue.length === 0) return
     setSecretDialogScript(secretDialogQueue[0])
@@ -771,12 +795,12 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
   }, [scripts])
 
   const folderOptions = useMemo(
-    () => [...scriptFolders].sort((left, right) => left.name.localeCompare(right.name)),
+    () => brunoDestinationFolderOptions(scriptFolders),
     [scriptFolders],
   )
   const folderNameById = useMemo(
-    () => Object.fromEntries(scriptFolders.map(folder => [folder.id, folder.name])),
-    [scriptFolders],
+    () => Object.fromEntries(folderOptions.map(({ folder, label }) => [folder.id, label])),
+    [folderOptions],
   )
 
   const scriptsMatchingLibraryFilters = useMemo(() => {
@@ -787,9 +811,9 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
       if (folderFilter === 'unfiled' && script.folder_id) return false
       if (folderFilter !== 'all' && folderFilter !== 'unfiled' && script.folder_id !== folderFilter) return false
       if (!query) return true
-      return scriptSearchText(script).includes(query)
+      return scriptSearchText(script, folderNameById).includes(query)
     })
-  }, [folderFilter, libraryQuery, releaseFilter, scripts, assignedApplicationFilter, assignedReleaseFilter])
+  }, [folderFilter, folderNameById, libraryQuery, releaseFilter, scripts, assignedApplicationFilter, assignedReleaseFilter])
   const filteredScripts = useMemo(() => scriptsMatchingLibraryFilters.filter(script => scriptMatchesHealthFilter(script, healthFilter)), [scriptsMatchingLibraryFilters, healthFilter])
 
   const healthFilterCounts = useMemo(() => {
@@ -815,6 +839,7 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
     scriptRuns,
     scriptRunErrors,
     loadingRunsFor,
+    ensureScriptRuns,
     onToggleScriptRuns,
     onRetryScriptRuns,
     innerSortField,
@@ -1049,6 +1074,53 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
     remoteItemHref: federation.remoteItemHref,
   }), [federation, federationRemoteRows])
 
+  const inspectedScript = useMemo(() => {
+    if (inspectedTarget?.kind !== 'local' || federation.sourceFilter === 'host') return null
+    return sortedScripts.find(script => scriptRowIdentityKey(script) === inspectedTarget.id) || null
+  }, [federation.sourceFilter, inspectedTarget, sortedScripts])
+
+  const inspectedRemoteItem = useMemo(() => {
+    if (inspectedTarget?.kind !== 'remote' || federation.sourceFilter === 'local') return null
+    return federationRemoteRows.find(item => `remote:${item.kind}:${item.id}` === inspectedTarget.key) || null
+  }, [federation.sourceFilter, federationRemoteRows, inspectedTarget])
+
+  useEffect(() => {
+    if (!inspectedTarget) return
+    if (inspectedTarget.kind === 'local' && !inspectedScript) {
+      setInspectedTarget(null)
+    } else if (inspectedTarget.kind === 'remote' && !inspectedRemoteItem) {
+      setInspectedTarget(null)
+    }
+  }, [inspectedRemoteItem, inspectedScript, inspectedTarget])
+
+  const inspectLocalScript = useCallback((script: StoredScript) => {
+    setInspectedTarget({ kind: 'local', id: scriptRowIdentityKey(script) })
+    railState.openDetails()
+    if (isAddressableScriptId(script.id)) {
+      void ensureScriptRuns(script)
+    }
+  }, [ensureScriptRuns, railState])
+
+  const inspectRemoteItem = useCallback((item: LibraryCatalogItem) => {
+    setInspectedTarget({ kind: 'remote', key: `remote:${item.kind}:${item.id}` })
+    railState.openDetails()
+  }, [railState])
+
+  const activeHelpTopic = useMemo(
+    () => getScriptLibraryHelpTopic(selectedHelpTarget?.key),
+    [selectedHelpTarget],
+  )
+
+  const inspectedScriptId = inspectedScript && isAddressableScriptId(inspectedScript.id)
+    ? inspectedScript.id
+    : null
+  const inspectedScriptDuplicateName = useMemo(() => {
+    if (!inspectedScript) return false
+    const targetFolder = inspectedScript.folder_id || ''
+    const targetName = (inspectedScript.name || '').trim().toLowerCase()
+    return sortedScripts.filter(candidate => (candidate.folder_id || '') === targetFolder && (candidate.name || '').trim().toLowerCase() === targetName).length > 1
+  }, [inspectedScript, sortedScripts])
+
   useEffect(() => { refresh() }, [refresh, archiveState])
   useEffect(() => { refreshAuthoringSessions() }, [refreshAuthoringSessions])
   useEffect(() => {
@@ -1128,6 +1200,7 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
       if (!isProjectScopeCurrent(scope)) return
       secretStatusSignatureByScriptRef.current.delete(id)
       setScripts(current => current.filter(script => script.id !== id))
+      setInspectedTarget(current => current?.kind === 'local' && current.id === id ? null : current)
       setSelectedScriptIds(current => {
         const next = new Set(current)
         next.delete(id)
@@ -1178,6 +1251,7 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
     if (isProjectScopeCurrent(scope)) {
       const deleted = new Set(deletedIds)
       setScripts(current => current.filter(script => !script.id || !deleted.has(script.id)))
+      setInspectedTarget(current => current?.kind === 'local' && deleted.has(current.id) ? null : current)
       setSelectedScriptIds(current => {
         const next = new Set(current)
         deletedIds.forEach(id => next.delete(id))
@@ -1486,7 +1560,11 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
           </p>
         )}
 
-        <div className="page-section">
+        <div
+          ref={libraryHelpCallbackRef}
+          className={`workspace-companion-layout${railState.collapsed ? ' right-rail-collapsed' : ''}`}
+        >
+        <div className="page-section workspace-companion-main">
           {canManageScripts && authoringSessions.length > 0 && (
             <details className="ux-review-queue"><summary>Authoring review · {authoringSessions.length} session{authoringSessions.length === 1 ? "" : "s"}</summary><AuthoringSessionsPanel
               sessions={authoringSessions}
@@ -1510,21 +1588,21 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
             projectName={activeProject?.name}
             onConfigureRemotes={openRemoteSettings}
             summaryText={`${matchingScriptCount} matching script${matchingScriptCount === 1 ? '' : 's'} · Project library across applications and releases.`}
-            searchControl={(<label className="project-redaction-rule-field">
+            searchControl={(<label className="project-redaction-rule-field" data-help-topic="script-search">
                   <span>Search scripts</span>
                   <input
                     className="settings-input"
                     type="search" autoComplete="off"
                     value={libraryQuery}
                     onChange={(event) => setLibraryQuery(event.target.value)}
-                    placeholder="Find scripts by name, protocol, or release…"
+                    placeholder="Find scripts by name, ref key, protocol, folder, or release…"
                   />
                 </label>)}
             filterControls={(
               <>
-            <label>Script archive state <select className="settings-input" value={archiveState} onChange={event => setArchiveState(event.target.value as typeof archiveState)}><option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option></select></label>
-              <LibraryAssignmentFilters items={scripts} application={assignedApplicationFilter} release={assignedReleaseFilter} onApplication={setAssignedApplicationFilter} onRelease={setAssignedReleaseFilter} />
-                <label className="project-redaction-rule-field">
+            <label data-help-topic="archive-state">Script archive state <select className="settings-input" value={archiveState} onChange={event => setArchiveState(event.target.value as typeof archiveState)}><option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option></select></label>
+              <LibraryAssignmentFilters helpTopic="assignment-filter" items={scripts} application={assignedApplicationFilter} release={assignedReleaseFilter} onApplication={setAssignedApplicationFilter} onRelease={setAssignedReleaseFilter} />
+                <label className="project-redaction-rule-field" data-help-topic="run-release-filter">
                   <span>Run release</span>
                   <select
                     className="settings-input library-source-select library-release-filter"
@@ -1538,7 +1616,7 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
                     {releaseOptions.map(name => <option key={name} value={name}>{name}</option>)}
                   </select>
                 </label>
-                <label className="project-redaction-rule-field">
+                <label className="project-redaction-rule-field" data-help-topic="folder-filter">
                   <span>Folder</span>
                   <select
                     className="settings-input library-source-select library-folder-filter"
@@ -1547,17 +1625,17 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
                   >
                     <option value="all">All folders</option>
                     <option value="unfiled">Unfiled</option>
-                    {folderFilter !== 'all' && folderFilter !== 'unfiled' && !folderOptions.some(folder => folder.id === folderFilter) && (
+                    {folderFilter !== 'all' && folderFilter !== 'unfiled' && !folderOptions.some(({ folder }) => folder.id === folderFilter) && (
                       <option value={folderFilter}>{folderNameById[folderFilter] || folderFilter}</option>
                     )}
-                    {folderOptions.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+                    {folderOptions.map(({ folder, label }) => <option key={folder.id} value={folder.id}>{label}</option>)}
                   </select>
                 </label>
 
               </>
             )}
           />
-          <div className="library-health-filters" aria-label="Local authoring health filters">
+          <div className="library-health-filters" aria-label="Local authoring health filters" data-help-topic="health-filters">
             <span className="cell-muted">Local authoring health</span>
             {healthFilters.map(filter => (
               <button
@@ -1599,9 +1677,14 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
             paginationScope={filterScope}
             onArchiveChanged={refresh}
             scripts={sortedScripts}
+            folderPathById={folderNameById}
             sortField={sortField}
             sortDirection={sortDirection}
             onSort={onSort}
+            inspectedScriptId={inspectedScriptId}
+            inspectedRemoteKey={inspectedTarget?.kind === 'remote' ? inspectedTarget.key : null}
+            onInspectScript={inspectLocalScript}
+            onInspectRemoteItem={inspectRemoteItem}
             expandedScriptId={expandedScriptId}
             onToggleScriptRuns={(script) => { void onToggleScriptRuns(script) }}
             loadingRunsFor={loadingRunsFor}
@@ -1640,6 +1723,53 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
               Drop <code>.zip</code> / <code>.usz</code> archives, VuGen folders, Bruno collections, <code>.har</code>, <code>.jmx</code>, or API specs anywhere on this library to import.
             </p>
           )}
+        </div>
+        <WorkspaceCompanionRail
+          storagePrefix="apexload.scriptLibrary"
+          ariaLabel="Script library inspector and contextual help"
+          testId="script-library-right-rail"
+          panelName="script details & contextual help panel"
+          collapsedLabel="Details & help"
+          collapsed={railState.collapsed}
+          onToggleCollapsed={railState.toggleCollapsed}
+          detailsFocusTrigger={railState.detailsFocusTrigger}
+          helpFocusTrigger={railState.helpFocusTrigger}
+          defaultHelpTopic={SCRIPT_LIBRARY_DEFAULT_HELP_TOPIC}
+          activeHelpTopic={activeHelpTopic}
+          onClearHelpTopic={() => setSelectedHelpTarget(null)}
+          currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
+          detailsEmptyTitle="Select a script to inspect"
+          detailsEmptyHint="Click any row to inspect identity, authoring health, secret readiness, linked scenarios, and recent runs."
+          detailsSlot={(inspectedScript || inspectedRemoteItem) ? (
+            <ScriptLibraryDetailsPanel
+              script={inspectedScript}
+              remoteItem={inspectedRemoteItem}
+              folderPathById={folderNameById}
+              duplicateName={inspectedScriptDuplicateName}
+              canManageScripts={canManageScripts}
+              movingScriptIds={movingScriptIds}
+              deletingScriptIds={deletingScriptIds}
+              secretStatus={inspectedScriptId ? secretStatusByScript[inspectedScriptId] : undefined}
+              secretStatusState={inspectedScriptId ? secretStatusStateByScript[inspectedScriptId] : undefined}
+              github={canManageScripts && githubReady ? { enabled: true, onPush: setGithubPushScript, statusByScript: githubStatusByScript } : undefined}
+              federation={scriptFederation}
+              currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
+              scriptRuns={inspectedScriptId ? getSortedInnerRuns(scriptRuns[inspectedScriptId] || []) : []}
+              loadingRuns={Boolean(inspectedScriptId && loadingRunsFor === inspectedScriptId)}
+              runsError={inspectedScriptId ? scriptRunErrors[inspectedScriptId] || '' : ''}
+              onRetryRuns={(script) => { void onRetryScriptRuns(script) }}
+              onSelectRun={onSelectScenario}
+              onEdit={(id) => { void handleEdit(id) }}
+              onMove={script => setMoveScripts([script])}
+              onChangeAssignment={script => setAssignmentScripts([script])}
+              onConfigureSecrets={openProjectSecrets}
+              onRetrySecretStatus={retryScriptSecretStatus}
+              onArchiveChanged={refresh}
+              onDelete={(id) => { void handleDelete(id) }}
+              onValidateScriptDetails={api.validateScript}
+            />
+          ) : null}
+        />
         </div>
       </div>
       {assignmentScripts && activeProjectId && canManageScripts && <LibraryAssignmentDialog key={activeProjectId} projectId={activeProjectId} kind="scripts" items={assignmentScripts} onClose={() => setAssignmentScripts(null)} onBusy={ids => setMovingScriptIds(new Set(ids))} onResult={(values, notice) => {

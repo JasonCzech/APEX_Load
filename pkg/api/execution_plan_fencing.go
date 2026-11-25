@@ -367,6 +367,7 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 	now := atMicrosecond(time.Now().UTC())
 	var durable *storage.TestRecord
 	if tr.testStore != nil {
+		summary := tr.executionPlanStagedTestTerminalSummary(testID, expectedKey, terminalStatus)
 		var result storage.TestStatusTransitionResult
 		var transitionErr error
 		if tr.durableExecutionFence {
@@ -374,11 +375,18 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 			if !ok {
 				return fmt.Errorf("execution-plan test storage does not support lease-term materialization fencing")
 			}
+			summaryStore, withSummary := tr.testStore.(leaseTermMaterializationFencedTestStatusSummaryPersistence)
 			transitionErr = retryDurableTransition(func() error {
 				var err error
-				result, err = store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(
-					testID, expectedKey, terminalStatus, &now, detail, executionLeaseName, term.ownerID, term.generation,
-				)
+				if withSummary {
+					result, err = summaryStore.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(
+						testID, expectedKey, terminalStatus, &now, detail, summary, executionLeaseName, term.ownerID, term.generation,
+					)
+				} else {
+					result, err = store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(
+						testID, expectedKey, terminalStatus, &now, detail, executionLeaseName, term.ownerID, term.generation,
+					)
+				}
 				return err
 			})
 		} else {
@@ -386,9 +394,14 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 			if !ok {
 				return fmt.Errorf("execution-plan test storage does not support materialization fencing")
 			}
+			summaryStore, withSummary := tr.testStore.(materializationFencedTestStatusSummaryPersistence)
 			transitionErr = retryDurableTransition(func() error {
 				var err error
-				result, err = store.UpdateTestStatusIfActiveAndMaterializationKey(testID, expectedKey, terminalStatus, &now, detail)
+				if withSummary {
+					result, err = summaryStore.UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(testID, expectedKey, terminalStatus, &now, detail, summary)
+				} else {
+					result, err = store.UpdateTestStatusIfActiveAndMaterializationKey(testID, expectedKey, terminalStatus, &now, detail)
+				}
 				return err
 			})
 		}

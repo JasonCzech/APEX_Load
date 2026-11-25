@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "f5e30aaa7859f4e6e128084d9a12e6f5d683d3f00da2f039193a293739587551",
+  "fingerprint": "82649cf985be72b8f97093c5cd400e06b8af6accb119e901fd7d28595feccae5",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3124,6 +3124,32 @@
       ]
     },
     {
+      "name": "run_change_log",
+      "primary_key": ["revision","test_id"],
+      "columns": [
+        {"name":"changed_at","type":"timestamp with time zone","not_null":true},
+        {"name":"op","type":"text","not_null":true},
+        {"name":"revision","type":"bigint","not_null":true},
+        {"name":"test_id","type":"text","not_null":true}
+      ],
+      "indexes": [
+        {"name":"idx_run_change_log_changed_at","columns":["changed_at"],"origin":"index","definition":"USING btree (changed_at)"},
+        {"name":"run_change_log_pkey","columns":["revision","test_id"],"unique":true,"origin":"primary_key","definition":"USING btree (revision, test_id)"}
+      ]
+    },
+    {
+      "name": "run_change_revision",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"id","type":"bigint","not_null":true},
+        {"name":"pruned_through","type":"bigint","not_null":true,"default":"0"},
+        {"name":"revision","type":"bigint","not_null":true}
+      ],
+      "indexes": [
+        {"name":"run_change_revision_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ]
+    },
+    {
       "name": "run_evidence_receipts",
       "primary_key": ["test_id","source_identity","source_generation"],
       "columns": [
@@ -4218,6 +4244,7 @@
         {"name":"telemetry_budget_policy_id","type":"text"},
         {"name":"telemetry_checkpoint_json","type":"text"},
         {"name":"telemetry_checkpoint_revision","type":"bigint","not_null":true,"default":"0"},
+        {"name":"terminal_summary_json","type":"text"},
         {"name":"termination_mode","type":"text","not_null":true,"default":"'duration'::text"},
         {"name":"timeslot_id","type":"text"},
         {"name":"total_vusers","type":"bigint"},
@@ -4243,6 +4270,9 @@
         {"name":"idx_tests_status_start_time","columns":["status","start_time"],"descending":[false,true],"origin":"index","definition":"USING btree (status, start_time DESC)"},
         {"name":"idx_tests_timeslot","columns":["timeslot_id"],"origin":"index","definition":"USING btree (timeslot_id)"},
         {"name":"tests_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "triggers": [
+        "apexload_run_change_tests"
       ]
     },
     {

@@ -660,6 +660,10 @@ func deleteScenarioScheduleGuardedIfRevisionWithExecutor(executor scenarioSchedu
 	if affected != 1 {
 		return ScheduleDeleteMissing, nil
 	}
+	// Every caller commits right after a deletion.
+	if err := lockPostgresRevisionSingletonsBeforeCommit(executor); err != nil {
+		return "", err
+	}
 	return ScheduleDeleteDeleted, nil
 }
 

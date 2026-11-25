@@ -186,6 +186,43 @@ var schemaLintAllowances = map[schemaLintKey]string{
 	{schemaLintRuleDialectParity, "index:object_activity_events.idx_object_activity_scope_time=(project_id,created_at,id)/(project_id,created_at,insert_seq,id)"}: "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq) carried into the keyset index (WP5.8); SQLite rowid already numbers rows in insertion order",
 }
 
+// schemaLintApprovedNewTableExceptions are owner-approved exceptions to R7
+// for a table newer than schemaLintBaselineTables, each with its reason and
+// decision. They are kept apart from schemaLintAllowances, so the baseline
+// allow-list and its counts stay as R8 pins them; the set is pinned too
+// (TestSchemaLintApprovedNewTableExceptionsAreRecorded).
+var schemaLintApprovedNewTableExceptions = map[schemaLintKey]string{
+	{schemaLintRuleScopeForeignKey, "run_change_log.test_id"}: "a delete entry must outlive its run so an HA follower can evict it; owner decision 2026-11-23 (WP5.4: no foreign key on the log's test_id)",
+}
+
+// schemaLintApprovedNewTableExceptionCount pins the size of
+// schemaLintApprovedNewTableExceptions: raising it is an owner decision.
+const schemaLintApprovedNewTableExceptionCount = 1
+
+// withoutApprovedNewTableExceptions drops the findings an owner-approved R7
+// exception covers and reports each in-scope exception that did not fire.
+func withoutApprovedNewTableExceptions(findings []schemaLintFinding, rules ...string) (kept []schemaLintFinding, stale []string) {
+	inScope := map[string]bool{}
+	for _, rule := range rules {
+		inScope[rule] = true
+	}
+	fired := map[schemaLintKey]bool{}
+	for _, finding := range findings {
+		if _, ok := schemaLintApprovedNewTableExceptions[finding.schemaLintKey]; ok {
+			fired[finding.schemaLintKey] = true
+			continue
+		}
+		kept = append(kept, finding)
+	}
+	for key := range schemaLintApprovedNewTableExceptions {
+		if inScope[key.rule] && !fired[key] {
+			stale = append(stale, key.String())
+		}
+	}
+	sort.Strings(stale)
+	return kept, stale
+}
+
 // schemaLintDeclaredIndexPattern names the index a CREATE INDEX statement makes.
 var schemaLintDeclaredIndexPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)`)
 
@@ -595,6 +632,11 @@ func schemaLintForeignKeysByColumns(table *CatalogTable) map[string]CatalogForei
 // fires (a stale allowance must be deleted and its rule's count lowered).
 func assertSchemaLintFindingsAllowed(t *testing.T, label string, findings []schemaLintFinding, rules ...string) {
 	t.Helper()
+	findings, staleExceptions := withoutApprovedNewTableExceptions(findings, rules...)
+	if len(staleExceptions) > 0 {
+		t.Errorf("%s: %d owner-approved R7 exceptions no longer fire; delete them and lower schemaLintApprovedNewTableExceptionCount:\n\t%s",
+			label, len(staleExceptions), strings.Join(staleExceptions, "\n\t"))
+	}
 	verdict := checkSchemaLintFindings(findings, schemaLintAllowances, schemaLintBaselineTables, rules...)
 	for _, duplicate := range verdict.duplicates {
 		t.Errorf("%s: duplicate lint finding %s", label, duplicate)
@@ -727,6 +769,27 @@ func assertSchemaLintBaselineTablesPresent(t *testing.T, catalog *SchemaCatalog)
 	if len(missing) > 0 {
 		t.Errorf("%s catalog lacks baseline tables %v; remove a dropped table from schemaLintBaselineTables and lower schemaLintBaselineTableCount",
 			catalog.Dialect, missing)
+	}
+}
+
+// TestSchemaLintApprovedNewTableExceptionsAreRecorded pins the owner-approved
+// R7 exceptions: their number, a real reason each, and that each names a
+// table outside the baseline (a baseline table takes an allowance instead).
+func TestSchemaLintApprovedNewTableExceptionsAreRecorded(t *testing.T) {
+	if got := len(schemaLintApprovedNewTableExceptions); got != schemaLintApprovedNewTableExceptionCount {
+		t.Errorf("%d owner-approved R7 exceptions, recorded %d; each one is an owner decision", got, schemaLintApprovedNewTableExceptionCount)
+	}
+	for key, reason := range schemaLintApprovedNewTableExceptions {
+		if _, ok := schemaLintBaselineTables[schemaLintSubjectTable(key)]; ok {
+			t.Errorf("exception %s names baseline table %q; a baseline finding takes an allowance", key, schemaLintSubjectTable(key))
+		}
+		if _, ok := schemaLintAllowances[key]; ok {
+			t.Errorf("exception %s is also an allowance", key)
+		}
+		trimmed := strings.TrimSpace(reason)
+		if len(trimmed) < 20 || !strings.Contains(trimmed, "owner decision") || strings.Contains(trimmed, "\n") {
+			t.Errorf("exception %s needs a one-line reason naming the owner decision, got %q", key, reason)
+		}
 	}
 }
 

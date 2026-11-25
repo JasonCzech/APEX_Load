@@ -405,24 +405,25 @@ const mib = (value) => value * 1024 * 1024
 // unchanged. Recalibrate only aggregate JS totals to 11.86 MiB raw / 3.48 MiB
 // gzip (~1.1-1.2% headroom).
 //
-// 2026-11-24 Multi-VUser debug run (WP1-WP5b merged with origin/main 53a407453,
-// PR #447 Scenario Builder UX follow-up & WP4.5-4.11): deferred multi-VUser
-// debugger dialogs, status strip, summary, and saved-runs views combined with
-// main's scenarioFieldHelpCatalog measure 11.93 MiB raw / 3.50 MiB gzip JS
-// (402 .js files; largest gzip asset 194.47 KiB <= 261 KiB) and 1.15 MiB raw /
-// 224.81 KiB gzip CSS (104 .css files; largest gzip asset 35.77 KiB <= 38 KiB)
-// while keeping Initial shell (211.77 KiB <= 212.00 KiB), Scripts library route
-// (204.69 KiB <= 238.00 KiB), Test execution route (490.66 KiB <= 520.00 KiB),
-// CSS aggregate raw total (1204 KiB), and all per-asset ceilings unchanged.
-// Recalibrate aggregate JS totals to 12.08 MiB raw / 3.55 MiB gzip (~1.3%
-// headroom) and aggregate CSS gzip total to 228 KiB (~1.4% headroom).
+// 2026-11-24 Library & Repository UX streamlining (right-rail Details & Help
+// panels + help catalogs + lazy virtualizer chunk on Scripts, Scenarios,
+// Results, and Repository) + Multi-VUser debug run (WP1-WP5b merged with
+// origin/main a57e46323, PRs #452 WP5.3, #453 Library UX, #454 WP5.4):
+// combined lazy chunks measure 12.03 MiB raw / 3.52 MiB gzip JS (405 .js
+// files; largest gzip asset 194.47 KiB <= 261 KiB) and 1.16 MiB raw /
+// 225.85 KiB gzip CSS (105 .css files; largest gzip asset 35.70 KiB <= 38 KiB)
+// while keeping Initial shell (211.91 KiB <= 212.00 KiB), Scripts library route
+// (213.82 KiB <= 238.00 KiB), Test execution route (490.60 KiB <= 520.00 KiB),
+// CSS aggregate limits (1204 KiB raw / 228 KiB gzip), and all per-asset
+// ceilings unchanged. Recalibrate only aggregate JS totals to 12.18 MiB raw /
+// 3.57 MiB gzip (~1.3% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(12.08),
-    maxTotalGzipBytes: mib(3.55),
+    maxTotalBytes: mib(12.18),
+    maxTotalGzipBytes: mib(3.57),
   }),
   '.css': Object.freeze({
     label: 'CSS',

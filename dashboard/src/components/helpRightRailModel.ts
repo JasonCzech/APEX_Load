@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { helpArticles, type HelpArticle } from '../helpContent'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
-import { WORKSPACE_SCOPE_PARAMS } from './helpRouteKey'
+import { preserveWorkspaceScopeHref } from './helpRouteKey'
 
 export const HELP_RIGHT_RAIL_COLLAPSED_KEY = 'apexload.help.rightRailCollapsed'
 export const HELP_RIGHT_RAIL_TAB_KEY = 'apexload.help.rightRailTab'
@@ -70,6 +70,7 @@ const ARTICLE_APP_LINKS: Record<string, HelpRelatedLink[]> = {
   orientation: [
     { label: 'Dashboard', href: '#/dashboard', description: 'Project readiness and active runs' },
     { label: 'Scenarios', href: '#/tests', description: 'Browse scenarios and execution plans' },
+    { label: 'Repository', href: '#/repository', description: 'Browse projects, releases, scripts, scenarios, runs, and data pools' },
   ],
   authoring: [
     { label: 'Scripts', href: '#/scripts', description: 'Open the script library and builder' },
@@ -233,22 +234,6 @@ const ARTICLE_APP_LINKS: Record<string, HelpRelatedLink[]> = {
 const IMPORT_ARTICLE_IDS = new Set(['lr-web', 'lr-java', 'lr-truclient', 'lr-java-vuser'])
 const UTILITY_ARTICLE_IDS = new Set(['capabilities', 'changes', 'support'])
 
-function scopedHref(baseHash: string, currentHash: string): string {
-  const queryIndex = currentHash.indexOf('?')
-  if (queryIndex < 0) return baseHash
-  const currentParams = new URLSearchParams(currentHash.slice(queryIndex + 1))
-  const scopeEntries: [string, string][] = []
-  for (const key of WORKSPACE_SCOPE_PARAMS) {
-    const value = currentParams.get(key)
-    if (value) scopeEntries.push([key, value])
-  }
-  if (scopeEntries.length === 0) return baseHash
-  const [path, existingQuery = ''] = baseHash.split('?')
-  const params = new URLSearchParams(existingQuery)
-  for (const [key, value] of scopeEntries) params.set(key, value)
-  return `${path}?${params}`
-}
-
 /** Returns role-gated in-app links related to a Help article while carrying active workspace scope. */
 export function getRelatedAppLinks(
   articleId: string,
@@ -282,7 +267,7 @@ export function getRelatedAppLinks(
           return true
       }
     })
-    .map(link => ({ ...link, href: scopedHref(link.href, currentHash) }))
+    .map(link => ({ ...link, href: preserveWorkspaceScopeHref(link.href, currentHash) }))
 }
 
 /** Returns up to 5 sibling articles sharing the current article's area and catalog group. */

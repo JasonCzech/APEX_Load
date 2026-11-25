@@ -146,12 +146,12 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 		managed.runtimeHydrationError = err.Error()
 		slog.Error("failed to restore test runtime during durable read", "test_id", managed.ID, "error", err)
 	}
-	if includeHistory {
-		if isTerminalTestStatus(managed.Status) {
-			tr.loadStoredTerminalTestSummary(managed)
-		} else {
-			tr.loadStoredTestHistory(managed)
-		}
+	// A finished run's stored summary costs no read, so it is applied whether
+	// or not history was asked for.
+	if isTerminalTestStatus(managed.Status) {
+		tr.loadStoredTerminalTestSummary(managed)
+	} else if includeHistory {
+		tr.loadStoredTestHistory(managed)
 	}
 	// Do not publish an archive pointer until the durable identity has won the
 	// final cache race below. loadStoredTestArchive writes tr.archives eagerly and
@@ -226,7 +226,7 @@ func (tr *TestRunner) refreshTestsForHARead() {
 	if err := tr.haTestRefresh.refresh(haTestRefreshInterval, func() error {
 		tr.testReloadMu.Lock()
 		defer tr.testReloadMu.Unlock()
-		return tr.reloadStoredTestsLocked()
+		return tr.refreshStoredTestsForFollowerLocked()
 	}); err != nil {
 		slog.Warn("failed to refresh tests for HA read", "error", err)
 	}
@@ -517,9 +517,9 @@ const maxComparisonBaselineBreakdownEntries = 500
 // point; a run terminalized in this process has had those maps released by
 // compactTerminalManagedTestLocked and serves the bounded copy captured just
 // before that (captureComparisonBaselineBreakdown). A run re-hydrated after a
-// restart has neither - its stored history is typed interval summaries, which
-// carry no per-transaction breakdown - and reports no baseline, exactly as
-// before.
+// restart serves the same bounded copy from its stored terminal summary
+// (WP5.3), which records it; a run whose summary is missing reports no
+// baseline.
 func comparableBaselineBreakdown(test *ManagedTest) (map[string]*TxMetrics, map[string]*TxMetrics, bool) {
 	if metrics := latestMetricsWithComparableBreakdown(test); metrics != nil {
 		return cloneTxMetricsMap(metrics.Transactions), cloneTxMetricsMap(metrics.DependencyHealth), true

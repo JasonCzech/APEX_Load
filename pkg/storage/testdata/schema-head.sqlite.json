@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 100,
-  "fingerprint": "699a20128e6a9e4cf393411a46f187de0328770b40e68641f91700020498729c",
+  "fingerprint": "5b30c32d42d0a29d6e8e60705f9871f097bb633138422b730b2e7ca9098a41d5",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3125,6 +3125,29 @@
       ]
     },
     {
+      "name": "run_change_log",
+      "primary_key": ["revision","test_id"],
+      "columns": [
+        {"name":"changed_at","type":"DATETIME","not_null":true},
+        {"name":"op","type":"TEXT","not_null":true},
+        {"name":"revision","type":"BIGINT","not_null":true},
+        {"name":"test_id","type":"TEXT","not_null":true}
+      ],
+      "indexes": [
+        {"name":"idx_run_change_log_changed_at","columns":["changed_at"],"origin":"index"},
+        {"name":"sqlite_autoindex_run_change_log_1","columns":["revision","test_id"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "run_change_revision",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"id","type":"INTEGER"},
+        {"name":"pruned_through","type":"BIGINT","not_null":true,"default":"0"},
+        {"name":"revision","type":"BIGINT","not_null":true}
+      ]
+    },
+    {
       "name": "run_evidence_receipts",
       "primary_key": ["test_id","source_identity","source_generation"],
       "columns": [
@@ -4248,6 +4271,7 @@
         {"name":"telemetry_budget_policy_id","type":"TEXT"},
         {"name":"telemetry_checkpoint_json","type":"TEXT"},
         {"name":"telemetry_checkpoint_revision","type":"BIGINT","not_null":true,"default":"0"},
+        {"name":"terminal_summary_json","type":"TEXT"},
         {"name":"termination_mode","type":"TEXT","not_null":true,"default":"'duration'"},
         {"name":"timeslot_id","type":"TEXT"},
         {"name":"total_vusers","type":"INTEGER"},
@@ -4273,6 +4297,11 @@
         {"name":"idx_tests_status_start_time","columns":["status","start_time"],"descending":[false,true],"origin":"index"},
         {"name":"idx_tests_timeslot","columns":["timeslot_id"],"origin":"index"},
         {"name":"sqlite_autoindex_tests_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "triggers": [
+        "apexload_run_change_delete",
+        "apexload_run_change_insert",
+        "apexload_run_change_update"
       ]
     },
     {

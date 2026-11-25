@@ -344,3 +344,60 @@ describe('formatCatalogStatus', () => {
     expect(['COMPLETE', 'ready', 'Active', 'SHAKEOUT_REVIEW', ''].map(formatCatalogStatus)).toEqual(['Complete', 'Ready', 'Active', 'Shakeout review', ''])
   })
 })
+
+describe('application and scenario name resolution', () => {
+  it('resolves release application names and run scenario names from catalog context', () => {
+    const rows = buildRepositoryCatalogRows({
+      activeDomain: domain,
+      categories: [category],
+      projects: [project],
+      applicationsByProject: {
+        [project.id]: [{ id: 'app-1', project_id: project.id, name: 'Storefront Web', created_at: '', updated_at: '' }],
+      },
+      releasesByProject: {
+        [project.id]: [
+          { id: 'release-1', application_id: 'app-1', project_id: project.id, name: '2026.05', created_at: '2026-01-04T00:00:00Z', updated_at: '2026-01-05T00:00:00Z' },
+        ],
+      },
+      scriptsByProject: { [project.id]: [] },
+      scenariosByProject: {
+        [project.id]: [{
+          id: 'scenario-1',
+          name: 'Peak Checkout Model',
+          ref_key: 'SCN-42',
+          duration: '15m',
+          scripts: [],
+          script_count: 0,
+          created_at: '2026-01-08T00:00:00Z',
+          updated_at: '2026-01-08T00:00:00Z',
+        }],
+      },
+      testsByProject: {
+        [project.id]: [{
+          id: 'test-1',
+          ref_key: 'RUN-99',
+          name: 'Nightly Regression',
+          status: 'COMPLETE',
+          project_id: project.id,
+          release_id: 'release-1',
+          scenario_id: 'scenario-1',
+          groups: [],
+          total_vusers: 10,
+          duration: '15m',
+          created_at: '2026-01-10T00:00:00Z',
+        }],
+      },
+      dataPoolsByProject: { [project.id]: [] },
+    })
+
+    const releaseRow = rows.find(row => row.kind === 'release' && row.id === 'release-1')!
+    const runRow = rows.find(row => row.kind === 'test' && row.id === 'test-1')!
+    expect(releaseRow.applicationName).toBe('Storefront Web')
+    expect(releaseRow.summary).toBe('Storefront Web')
+    expect(runRow.scenarioName).toBe('Peak Checkout Model')
+    expect(runRow.detail).toBe('Peak Checkout Model')
+    expect(runRow.applicationName).toBe('Storefront Web')
+    expect(runRow.refKey).toBe('RUN-99')
+    expect(filterRepositoryRows(rows, 'all', { ...defaultFilters, query: 'run-99' }).map(r => r.id)).toEqual(['test-1'])
+  })
+})

@@ -480,6 +480,21 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			revision BIGINT NOT NULL CHECK (revision > 0)
 		)`,
+		// Run change log (WP5.4, run_change_log.go). test_id has no foreign
+		// key: a delete entry must outlive its run (owner-approved R7
+		// exception, schemaLintApprovedNewTableExceptions).
+		`CREATE TABLE IF NOT EXISTS run_change_revision (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			revision BIGINT NOT NULL CHECK (revision > 0),
+			pruned_through BIGINT NOT NULL DEFAULT 0 CHECK (pruned_through >= 0)
+		)`,
+		`CREATE TABLE IF NOT EXISTS run_change_log (
+			revision BIGINT NOT NULL,
+			test_id TEXT NOT NULL,
+			op TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
+			changed_at DATETIME NOT NULL,
+			PRIMARY KEY (revision, test_id)
+		)`,
 		`CREATE TABLE IF NOT EXISTS replay_session_leases (
 			session_id TEXT PRIMARY KEY,
 			owner_token TEXT NOT NULL,
@@ -828,6 +843,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			execution_generation BIGINT NOT NULL DEFAULT 0,
 			runtime_settings_json TEXT,
 			materialization_key TEXT,
+			terminal_summary_json TEXT,
 			FOREIGN KEY(timeslot_id) REFERENCES capacity_reservations(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS test_history (
@@ -2260,6 +2276,8 @@ var schemaIndexesAfterIndexWave = []schemaIndex{
 	{name: "idx_scenario_schedule_occurrences_scenario_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_scenario_id ON scenario_schedule_occurrences(scenario_id)`},
 	{name: "idx_scenario_schedules_timeslot_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedules_timeslot_id ON scenario_schedules(timeslot_id)`},
 	{name: "idx_script_recordings_project_id", query: `CREATE INDEX IF NOT EXISTS idx_script_recordings_project_id ON script_recordings(project_id)`},
+	// WP5.4: the leader's 24-hour prune of the run change log (PruneRunChangeLog).
+	{name: "idx_run_change_log_changed_at", query: `CREATE INDEX IF NOT EXISTS idx_run_change_log_changed_at ON run_change_log(changed_at)`},
 }
 
 var schemaIndexesBeforeIndexWave = []schemaIndex{

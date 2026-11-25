@@ -2384,7 +2384,7 @@ func (b *distributedExecutionBackend) completeDistributedTestRun(tr *TestRunner,
 		// Commit terminality before creating/publishing the archive intent. If the
 		// controller crashes after staging, startup orphan recovery now sees the
 		// authoritative terminal row instead of reconciling the run as FAILED.
-		err := tr.persistStoredTestStatus(test.ID, test.executionFence, finalStatus, &completedAt, finalError)
+		err := tr.persistStoredTerminalTestStatusUnlocked(test, finalStatus, &completedAt, finalError)
 		if isStoredTestTransitionCancelled(err) {
 			// The durable row was deleted by the current owner; this stale remote
 			// completion must not publish an archive or enqueue publication retries.

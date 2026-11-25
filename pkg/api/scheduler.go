@@ -2439,13 +2439,14 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	if current.TimeslotID != nil {
 		slotID = strings.TrimSpace(*current.TimeslotID)
 	}
+	failedSummary := terminalRunSummaryJSONForStatus(current, "FAILED")
 
 	tr.mu.Unlock()
 	var persistErr error
 	if _, supportsMissingRowFence := tr.testStore.(interface {
 		UpdateTestStatusIfActive(string, string, *time.Time, string) (storage.TestStatusTransitionResult, error)
 	}); supportsMissingRowFence || tr.durableExecutionFence {
-		persistErr = tr.persistStoredTestStatus(testID, executionFence, "FAILED", &now, message)
+		persistErr = tr.persistStoredTestStatusWithSummary(testID, executionFence, "FAILED", &now, message, failedSummary)
 	} else {
 		// Compatibility for focused legacy stores. Production SQLite/PostgreSQL
 		// use the missing-row-safe partial transition above.

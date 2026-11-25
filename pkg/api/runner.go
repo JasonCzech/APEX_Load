@@ -266,6 +266,7 @@ type TestRunner struct {
 	haScriptRefresh          haRefreshCoalescer
 	haScriptContent          haContentToken
 	testReloadMu             sync.Mutex
+	runChangeSync            runChangeCursor // follower's run change log position; guarded by testReloadMu
 	haTestRefresh            haRefreshCoalescer
 	capacityBindingRefresh   haRefreshCoalescer
 	haScenarioRefreshMu      sync.Mutex
@@ -803,6 +804,11 @@ type ManagedTest struct {
 	expectedStartAdmissionRevision int64
 	historyBytes                   int64
 	historyWeights                 []int64
+	// storedTerminalSummary is the row's undecoded terminal summary
+	// (tests.terminal_summary_json, WP5.3), carried from managedTestFromRecord
+	// to the hydration that applies it (loadStoredTerminalTestSummary), so a
+	// reload that reuses its replica never decodes it.
+	storedTerminalSummary string
 	// terminalGroupRuntimeTrimmed records that terminal compaction discarded
 	// process-private group material needed to reconstruct groups_json. Legacy
 	// compatibility stores that still require a full-row SaveTest use it to

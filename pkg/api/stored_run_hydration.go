@@ -34,8 +34,8 @@ type batchedScenarioPartsPersistence interface {
 // storedHydrationBatchSize bounds the rows one prefetch covers.
 const storedHydrationBatchSize = 500
 
-// storedRunPrefetch holds one batch's set-based reads: each run's newest
-// history point and its archive catalog row. A nil prefetch, or a run it does
+// storedRunPrefetch holds one batch's set-based reads: each unfinished run's
+// newest history point and each run's archive catalog row. A nil prefetch, or a run it does
 // not cover, reads per row.
 //
 // It never holds a live history window. An active run loads its window (up
@@ -43,8 +43,8 @@ const storedHydrationBatchSize = 500
 // keeps at most one decoded point per run however many of its runs are
 // active, and each point is dropped from the prefetch once it is taken.
 type storedRunPrefetch struct {
-	// newest is GetHistoryLimit(id, 1) for every covered run: nil when the
-	// run has no history.
+	// newest is GetHistoryLimit(id, 1) for every covered unfinished run: nil
+	// when the run has no history.
 	newest map[string][]any
 	// archives is the catalog row of every covered run that has one; a covered
 	// run without a row has none.
@@ -53,31 +53,37 @@ type storedRunPrefetch struct {
 	archiveCovered map[string]struct{}
 }
 
-// prefetchStoredRunHydration reads, for records, each run's newest history
-// point and archive catalog row. A finished run loads only its newest point;
-// so does an interrupted run that startup reconciliation fails before it is
-// hydrated. Any other run reads its live window per row.
+// prefetchStoredRunHydration reads, for records, each unfinished run's newest
+// history point and every run's archive catalog row. A finished run reads no
+// history: its live point and sparkline are its stored terminal summary
+// (WP5.3). An interrupted run that startup reconciliation fails before it is
+// hydrated builds its summary from its newest point; any other unfinished run
+// reads its live window per row.
 func (tr *TestRunner) prefetchStoredRunHydration(records []*storage.TestRecord) *storedRunPrefetch {
 	if tr == nil || len(records) == 0 {
 		return nil
 	}
 	ids := make([]string, 0, len(records))
+	var unfinished []string
 	for _, record := range records {
 		if record != nil {
 			ids = append(ids, record.ID)
+			if !isTerminalTestStatus(record.Status) {
+				unfinished = append(unfinished, record.ID)
+			}
 		}
 	}
 	if len(ids) == 0 {
 		return nil
 	}
 	prefetch := &storedRunPrefetch{}
-	if batched, ok := tr.historyStore.(batchedHistoryPersistence); ok {
-		newest, err := batched.ListLatestHistoryByTestIDs(ids)
+	if batched, ok := tr.historyStore.(batchedHistoryPersistence); ok && len(unfinished) > 0 {
+		newest, err := batched.ListLatestHistoryByTestIDs(unfinished)
 		if err != nil {
-			slog.Warn("set-based history read failed; reading per run", "runs", len(ids), "error", err)
+			slog.Warn("set-based history read failed; reading per run", "runs", len(unfinished), "error", err)
 		} else {
-			prefetch.newest = make(map[string][]any, len(ids))
-			for _, id := range ids {
+			prefetch.newest = make(map[string][]any, len(unfinished))
+			for _, id := range unfinished {
 				prefetch.newest[id] = newest[id]
 			}
 		}

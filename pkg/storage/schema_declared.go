@@ -78,7 +78,7 @@ func declaredSchemaRoutines(dialect storeDialect) []declaredRoutine {
 func baselineDeclaredRoutines(dialect storeDialect) []declaredRoutine {
 	var routines []declaredRoutine
 	if dialect == storeDialectPostgres {
-		for _, tracking := range []postgresDeferredRevisionTracking{postgresSchedulerContentTracking(), postgresStartAdmissionTracking()} {
+		for _, tracking := range postgresDeferredRevisionTrackings() {
 			routines = append(routines, declaredRoutine{kind: "function", name: strings.TrimSuffix(tracking.function, "()"), statement: rewriteSQL(tracking.functionSQL, dialect)})
 			for _, table := range tracking.tables {
 				name := tracking.triggerName(table)
@@ -98,7 +98,7 @@ func baselineDeclaredRoutines(dialect storeDialect) []declaredRoutine {
 			routines = append(routines, declaredRoutine{kind: "trigger", name: trigger.name, table: trigger.table, statement: rewriteSQL(postgresScenarioRevisionTriggerSQL(trigger), dialect)})
 		}
 	} else {
-		for _, triggers := range [][]sqliteNamedTrigger{sqliteSchedulerContentTriggers(), sqliteStartAdmissionTriggers()} {
+		for _, triggers := range sqliteRevisionTriggerSets() {
 			for _, trigger := range triggers {
 				routines = append(routines, declaredRoutine{kind: "trigger", name: trigger.name, table: trigger.table, statement: trigger.sql})
 			}
