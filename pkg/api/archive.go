@@ -587,6 +587,11 @@ type IntervalSummaryRecord struct {
 	TelemetryStatus   *TelemetryRunHealth                    `json:"telemetry_status,omitempty"`
 	ELK               *ELKCaptureStatus                      `json:"elk,omitempty"`
 	Dynatrace         *DynatraceCaptureStatus                `json:"dynatrace,omitempty"`
+	// Latency is the interval's network latency probe (DNS, connect, TLS,
+	// first byte per target), as the database row's latency_json: it feeds
+	// the route-latency chart after interval-row retention. Archives written
+	// before it was recorded carry none.
+	Latency *NetworkLatency `json:"latency,omitempty"`
 }
 
 // IntervalTransactionMetrics is the bounded, chart-focused transaction

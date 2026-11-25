@@ -1147,7 +1147,7 @@ export function ValidationEvidencePanel({ evidence }: { evidence: ValidationEvid
       {dataFit && (
         <section className="validation-evidence-section">
           <div className="validation-evidence-section-header">
-            <strong>Data-Source Fit</strong>
+            <strong>Data-source fit</strong>
             <span className={`validation-evidence-status ${dataFit.status}`}>{formatValidationStatus(dataFit.status)}</span>
           </div>
           {dataFit.items.length === 0 ? (
@@ -1168,7 +1168,7 @@ export function ValidationEvidencePanel({ evidence }: { evidence: ValidationEvid
       {aiGuardrails && (
         <section className="validation-evidence-section">
           <div className="validation-evidence-section-header">
-            <strong>AI Draft Guardrails</strong>
+            <strong>AI draft guardrails</strong>
             <span className={`validation-evidence-status ${aiGuardrails.status}`}>{formatValidationStatus(aiGuardrails.status)}</span>
           </div>
           <ul>

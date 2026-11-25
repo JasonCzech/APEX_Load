@@ -156,7 +156,7 @@ func (vu *VUser) makeLogger(cfg dsl.LogConfig) *slog.Logger {
 		if cfg.OnErrorOnly {
 			return vu.errorOnlyLogger(cfg)
 		}
-		return slog.New(&runtimePublicationLogHandler{next: slog.Default().Handler(), vu: vu}).With(attrs...)
+		return slog.New(&runtimePublicationLogHandler{next: vu.baseLogHandler(), vu: vu}).With(attrs...)
 	}
 }
 
@@ -2041,6 +2041,14 @@ func (vu *VUser) recordDataRowError(err error) {
 	message := scrubSensitiveTextWithConfig(err.Error(), vu.RedactionConfig)
 	vu.makeLogger(vu.Script.Config.Log).Error("data row load failed", "error", message)
 	if vu.Metrics != nil {
+		prevAuthored := vu.currentAuthoredAction
+		prevActionIndex := vu.debugActionIndex
+		vu.currentAuthoredAction = nil
+		vu.debugActionIndex = 0
+		defer func() {
+			vu.currentAuthoredAction = prevAuthored
+			vu.debugActionIndex = prevActionIndex
+		}()
 		vu.recordResult(&protocol.Result{ActionName: "data source", StartTime: time.Now(), ErrorMessage: message, Success: false}, vu.Script.Config.ErrorHandling, vu.Script.Config.Log)
 	}
 }

@@ -1,10 +1,17 @@
 import type { ScriptDefinition } from '../types/scripts'
+import { liveTableSandboxError, parseLiveTableSandboxSeeds } from './liveTableSandboxModel'
 import { parseReplayVariablesText } from './scriptEditorUtils'
 import { DEFAULT_REPLAY_OPTIONS, type ReplayOptionsState } from './scriptEditorState'
 
 export function sessionVariablesError(text: string): string | null {
   try { parseReplayVariablesText(text); return null }
   catch (error) { return error instanceof Error ? error.message : 'Enter valid JSON before starting Debug.' }
+}
+
+export function hasActiveLiveTableSandboxSeeds(text: string | undefined): boolean {
+  if (!text || !text.trim()) return false
+  if (liveTableSandboxError(text)) return true
+  return parseLiveTableSandboxSeeds(text).length > 0
 }
 
 const DEBUG_RUN_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
@@ -27,7 +34,15 @@ export function debugContinuesAfterFailure(options: Pick<ReplayOptionsState, 'af
 }
 
 export function debugOverrideCount(options: ReplayOptionsState): number {
-  return (Object.keys(DEFAULT_REPLAY_OPTIONS) as (keyof ReplayOptionsState)[]).filter(key => key === 'variablesText' ? Boolean(sessionVariablesError(options.variablesText)) || Object.keys(parseReplayVariablesText(options.variablesText) || {}).length > 0 : key === 'networkTrace' ? (options.networkTrace ?? true) !== (DEFAULT_REPLAY_OPTIONS.networkTrace ?? true) : options[key] !== DEFAULT_REPLAY_OPTIONS[key]).length
+  return (Object.keys(DEFAULT_REPLAY_OPTIONS) as (keyof ReplayOptionsState)[]).filter(key =>
+    key === 'variablesText'
+      ? Boolean(sessionVariablesError(options.variablesText)) || Object.keys(parseReplayVariablesText(options.variablesText) || {}).length > 0
+      : key === 'liveTableSeedsText'
+        ? hasActiveLiveTableSandboxSeeds(options.liveTableSeedsText)
+        : key === 'networkTrace'
+          ? (options.networkTrace ?? true) !== (DEFAULT_REPLAY_OPTIONS.networkTrace ?? true)
+          : options[key] !== DEFAULT_REPLAY_OPTIONS[key],
+  ).length
 }
 
 export function parameterUsageLabel(script: ScriptDefinition, path: string): string {

@@ -20,7 +20,7 @@ const newerSyntaxView = `UPDATE sqlite_master SET sql = 'CREATE VIEW newer_synta
 
 func newerLedgerWithNewerSyntax() []string {
 	return []string{
-		`INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (101, 'release-101', 'f', CURRENT_TIMESTAMP)`,
+		newerLedgerRow(),
 		`CREATE VIEW newer_syntax_view AS SELECT 1 AS x`,
 		`PRAGMA writable_schema=ON`,
 		newerSyntaxView,

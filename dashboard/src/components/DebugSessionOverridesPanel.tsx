@@ -14,9 +14,11 @@ import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
 import { runtimeFieldEffectiveDefault } from './runtime-settings/runtimeEffectiveDefaults'
 import {
   browserEmulationUserAgent,
+  DEBUG_MULTI_VUSER_PACING_LABEL,
   DEBUG_PACING_SKIPPED_LABEL,
   DEBUG_SESSION_PRECEDENCE,
   effectiveDebugValue,
+  hasPacingSessionOverride,
   inheritedDebugValue,
   isSessionOverridden,
   resetSessionOverride,
@@ -35,12 +37,14 @@ import {
   debugOverrideFieldsFor,
   debugOverrideSearchFields,
   isDebugHttpLikeProtocol,
+  pacingModeUsesField,
   sessionHeaderOverrides,
   sessionPromotePreview,
   thinkTimeModeUsesField,
   unrenderedSessionOverrides,
   type DebugOverrideFieldSpec,
 } from './debugSessionOverrideFields'
+import { concurrencyDebugProtocolUnsupportedReason } from './debugConcurrencyModel'
 import { ENGINE_DEFAULTS_FALLBACK } from './debugEngineDefaults'
 import { RuntimeUnitHint } from './MillisecondsInput'
 
@@ -74,7 +78,12 @@ export interface DebugSessionOverridesPanelProps {
   onActiveGroupChange?: (group: CanonicalRuntimeGroupId) => void
   /** Compact variant inside #debug-session-options keeps Base URL + active override list and links out to full Runtime settings. */
   variant?: 'compact' | 'full'
+  /** Hides the inner heading when hosted inside a parent disclosure summary. */
+  hideHeader?: boolean
   onOpenAllOverrides?: () => void
+  multiVUser?: boolean
+  /** Increments when the parent resets all debug options so transient confirmation/notice state clears. */
+  resetVersion?: number
 }
 
 /** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
@@ -101,7 +110,10 @@ export default function DebugSessionOverridesPanel({
   onSelectField,
   onActiveGroupChange,
   variant = 'full',
+  hideHeader = false,
   onOpenAllOverrides,
+  multiVUser = false,
+  resetVersion,
 }: DebugSessionOverridesPanelProps) {
   const sectionRef = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -118,28 +130,54 @@ export default function DebugSessionOverridesPanel({
   const [headerValue, setHeaderValue] = useState('')
   const [notice, setNotice] = useState('')
   const [confirmingPromote, setConfirmingPromote] = useState(false)
+  const [showMultiVUserPacing, setShowMultiVUserPacing] = useState(false)
+  const lastResetVersionRef = useRef(resetVersion)
+  useEffect(() => {
+    if (lastResetVersionRef.current === resetVersion) return
+    lastResetVersionRef.current = resetVersion
+    setConfirmingPromote(false)
+    setNotice('')
+    setHeaderName('')
+    setHeaderValue('')
+  }, [resetVersion])
   const protocol = script.protocol || 'http'
   const httpLike = isDebugHttpLikeProtocol(protocol)
-  const count = sessionOverrideCount(overrides)
-  const provenance = useMemo(() => sessionOverrideProvenance(overrides), [overrides])
+  const concurrencySupported = !concurrencyDebugProtocolUnsupportedReason(protocol)
+  const pacingFieldsEnabled = concurrencySupported && (multiVUser || showMultiVUserPacing || hasPacingSessionOverride(overrides))
+  const effectiveMultiVUser = Boolean(multiVUser || pacingFieldsEnabled)
+  const count = sessionOverrideCount(overrides, effectiveMultiVUser)
+  useEffect(() => {
+    if (count === 0 && confirmingPromote) setConfirmingPromote(false)
+  }, [confirmingPromote, count])
+  const provenance = useMemo(() => sessionOverrideProvenance(overrides, effectiveMultiVUser), [effectiveMultiVUser, overrides])
   const layers = { script: script.config, engine: engineDefaults ?? ENGINE_DEFAULTS_FALLBACK }
-  const thinkTimeType = effectiveDebugValue('think_time.type', { session: overrides, ...layers }).value
-  // Search hits exactly what the panel renders (the same think-time filter, the headers editor).
-  const searchFields = useMemo(() => debugOverrideSearchFields(protocol, { thinkTimeType, overrides }), [protocol, thinkTimeType, overrides])
-  // Mode-specific think-time fields show for the type that uses them, and
-  // whenever the session sets them, so an override always keeps its reset.
-  const fields = debugOverrideFieldsFor(groupId, protocol)
-    .filter(spec => thinkTimeModeUsesField(spec, thinkTimeType) || isSessionOverridden(overrides, spec.path))
-  const leftover = unrenderedSessionOverrides(overrides, protocol)
+  const thinkTimeType = effectiveDebugValue('think_time.type', { session: overrides, ...layers }, effectiveMultiVUser).value
+  const pacingType = effectiveDebugValue('pacing.type', { session: overrides, ...layers }, effectiveMultiVUser).value
+  // Search hits exactly what the panel renders (think-time/pacing filter, headers editor).
+  const searchFields = useMemo(
+    () => debugOverrideSearchFields(protocol, { thinkTimeType, pacingType, multiVUser: effectiveMultiVUser, overrides }),
+    [effectiveMultiVUser, overrides, pacingType, protocol, thinkTimeType],
+  )
+  // Mode-specific think-time and pacing fields show for the type that uses them,
+  // and whenever the session sets them, so an override always keeps its reset.
+  const fields = debugOverrideFieldsFor(groupId, protocol, effectiveMultiVUser)
+    .filter(spec => (
+      (thinkTimeModeUsesField(spec, thinkTimeType) && pacingModeUsesField(spec, pacingType))
+      || isSessionOverridden(overrides, spec.path, effectiveMultiVUser)
+    ))
+  const leftover = unrenderedSessionOverrides(overrides, protocol, effectiveMultiVUser)
   const emulatedUserAgent = browserEmulationUserAgent(script.config)
   const usernameTokenSet = (() => {
-    const username = effectiveDebugValue('soap.ws_security.username_token.username', { session: overrides, script: script.config }).value
+    const username = effectiveDebugValue('soap.ws_security.username_token.username', { session: overrides, script: script.config }, effectiveMultiVUser).value
     return typeof username === 'string' && username.trim() !== ''
   })()
-  const promotePreview = confirmingPromote ? sessionPromotePreview(script.config, overrides) : undefined
+  const promotePreview = confirmingPromote && count > 0 ? sessionPromotePreview(script.config, overrides, effectiveMultiVUser) : undefined
 
-  const set = (path: string, value: unknown) => { setNotice(''); onChange(setSessionOverride(overrides, path, value)) }
-  const reset = (path: string) => { setNotice(''); onChange(resetSessionOverride(overrides, path)) }
+  const set = (path: string, value: unknown) => {
+    setNotice('')
+    onChange(setSessionOverride(overrides, path, value, effectiveMultiVUser))
+  }
+  const reset = (path: string) => { setNotice(''); setConfirmingPromote(false); onChange(resetSessionOverride(overrides, path)) }
 
   /** Why a field cannot take a session value now, or '' when it can. */
   const fieldBlockedReason = (spec: DebugOverrideFieldSpec): string => {
@@ -157,8 +195,8 @@ export default function DebugSessionOverridesPanel({
   }
 
   const renderControl = (spec: DebugOverrideFieldSpec) => {
-    const overridden = isSessionOverridden(overrides, spec.path)
-    const value = sessionOverrideValue(overrides, spec.path)
+    const overridden = isSessionOverridden(overrides, spec.path, effectiveMultiVUser)
+    const value = sessionOverrideValue(overrides, spec.path, effectiveMultiVUser)
     const inherited = inheritedDebugValue(spec.path, layers)
     // A blocked field keeps an existing override editable so it can be cleared.
     const blocked = Boolean(fieldBlockedReason(spec)) && !overridden
@@ -299,7 +337,15 @@ export default function DebugSessionOverridesPanel({
   }
 
   const groupNote = (() => {
-    if (groupId === 'run_logic_pacing') return `Pacing: ${DEBUG_PACING_SKIPPED_LABEL}. Iterations come from the Debug run mode, and the action sequence follows the script.`
+    if (groupId === 'run_logic_pacing') {
+      if (multiVUser) {
+        return `Pacing: ${DEBUG_MULTI_VUSER_PACING_LABEL}. Stop conditions and VUsers come from the multi-VUser run configuration.`
+      }
+      if (effectiveMultiVUser) {
+        return `Pacing: ${DEBUG_MULTI_VUSER_PACING_LABEL}. Single-VUser debug replay still skips pacing.`
+      }
+      return `Pacing: ${DEBUG_PACING_SKIPPED_LABEL}. Iterations come from the Debug run mode, and the action sequence follows the script.`
+    }
     if (groupId === 'think_time' && ignoreThinkTime) return 'Ignore think time is on in Debug options, so this run skips think time. These overrides apply once you turn it off.'
     if (groupId === 'errors_logging_diagnostics') return 'What follows a failure is a Debug option and wins over these settings. The Log level Debug option filters only the debugger log; Log level here sets the script’s VUser logging.'
     return ''
@@ -308,24 +354,25 @@ export default function DebugSessionOverridesPanel({
   // Promote stays visibly unavailable, with the reason beside it, until a session override exists.
   const promoteBlockedReason = count === 0 ? 'Nothing to promote yet: set a session override first.' : promoteDisabledReason
   const baseUrlSpec = useMemo(
-    () => debugOverrideFieldsFor('target_identity', protocol).find(spec => spec.path === 'base_url'),
-    [protocol],
+    () => debugOverrideFieldsFor('target_identity', protocol, effectiveMultiVUser).find(spec => spec.path === 'base_url'),
+    [effectiveMultiVUser, protocol],
   )
   const compactOtherOverrides = useMemo(
-    () => sessionOverridePaths(overrides).filter(path => path !== 'base_url'),
-    [overrides],
+    () => sessionOverridePaths(overrides, effectiveMultiVUser).filter(path => path !== 'base_url'),
+    [effectiveMultiVUser, overrides],
   )
 
   const renderSpecField = (spec: DebugOverrideFieldSpec) => {
     const blockedReason = fieldBlockedReason(spec)
     const emulationOwns = spec.path === 'http.user_agent' && Boolean(emulatedUserAgent)
+    const overridden = isSessionOverridden(overrides, spec.path, effectiveMultiVUser)
     return (
       <RuntimeOverrideField
         key={spec.path}
         path={spec.path}
         label={spec.label}
-        provenance={!emulationOwns && isSessionOverridden(overrides, spec.path) ? 'session_override' : inheritedDebugValue(spec.path, layers).provenance}
-        overridden={isSessionOverridden(overrides, spec.path)}
+        provenance={!emulationOwns && overridden ? 'session_override' : inheritedDebugValue(spec.path, layers).provenance}
+        overridden={overridden}
         onReset={() => reset(spec.path)}
       >
         {renderControl(spec)}
@@ -342,20 +389,33 @@ export default function DebugSessionOverridesPanel({
       aria-label="Session overrides"
       data-testid="debug-session-runtime-overrides"
     >
-      <div className="debugger-settings-head">
-        <strong>Session overrides{count > 0 ? ` (${count})` : ''}</strong>
-      </div>
-      <p className="replay-panel-subtitle" data-testid="debug-session-overrides-source">
-        {storedUnmodified
-          ? 'Runs the saved script with these overrides applied by the controller. The script itself is not sent, so imported credentials and Java VUser approval stay valid.'
-          : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}
-      </p>
-      <p className="replay-panel-subtitle">{DEBUG_SESSION_PRECEDENCE}</p>
+      {!hideHeader && (
+        <div className="debugger-settings-head">
+          <strong>Session overrides{count > 0 ? ` (${count})` : ''}</strong>
+        </div>
+      )}
+      {variant === 'compact' ? (
+        <p className="form-hint" data-testid="debug-session-overrides-source">
+          {storedUnmodified
+            ? 'Applied by the controller to the saved script. The script itself is not sent. Debug options win over session overrides.'
+            : 'The run sends the editor’s copy of the script with these overrides applied on top. Debug options win over session overrides.'}
+        </p>
+      ) : (
+        <>
+          <p className="replay-panel-subtitle" data-testid="debug-session-overrides-source">
+            {storedUnmodified
+              ? 'Runs the saved script with these overrides applied by the controller. The script itself is not sent, so imported credentials and Java VUser approval stay valid.'
+              : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}
+          </p>
+          <p className="replay-panel-subtitle">{DEBUG_SESSION_PRECEDENCE}</p>
+        </>
+      )}
       {variant === 'compact' ? (
         <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled}>
+          <legend className="sr-only">Session runtime overrides</legend>
           {baseUrlSpec && renderSpecField(baseUrlSpec)}
           <RuntimeOverridePanelList
-            entries={compactOtherOverrides.map(path => ({ path, value: sessionOverrideValue(overrides, path) }))}
+            entries={compactOtherOverrides.map(path => ({ path, value: sessionOverrideValue(overrides, path, effectiveMultiVUser) }))}
             provenance="session_override"
             onReset={reset}
           />
@@ -366,7 +426,19 @@ export default function DebugSessionOverridesPanel({
       ) : (
         <RuntimeSettingsEditor mode="debug" protocol={protocol} script={script} activeGroupId={groupId} onSelectGroup={next => { setGroupId(next); onSelectField?.(null) }} provenance={provenance} searchFields={searchFields}>
           <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled} data-canonical-group={groupId}>
+            <legend className="sr-only">Session runtime overrides</legend>
             {groupNote && <p className="form-hint">{groupNote}</p>}
+            {groupId === 'run_logic_pacing' && concurrencySupported && !multiVUser && (
+              <label className="checkbox-label full-width">
+                <input
+                  type="checkbox"
+                  checked={pacingFieldsEnabled}
+                  disabled={disabled || hasPacingSessionOverride(overrides)}
+                  onChange={event => setShowMultiVUserPacing(event.target.checked)}
+                />
+                <span>Configure multi-VUser pacing overrides</span>
+              </label>
+            )}
             {fields.map(renderSpecField)}
             {showHeaders && (
               <div className="full-width debug-session-header-overrides" data-catalog-path="config.http.default_headers">
@@ -393,11 +465,11 @@ export default function DebugSessionOverridesPanel({
                 <small>Adds to or replaces the script’s default header of the same name (any letter case) for this session. A header an action sets itself still wins.</small>
               </div>
             )}
-            {fields.length === 0 && !showHeaders && groupId !== 'run_logic_pacing' && (
+            {fields.length === 0 && !showHeaders && (groupId !== 'run_logic_pacing' || effectiveMultiVUser) && (
               <p className="form-hint" data-testid="debug-session-overrides-empty-group">No session overrides in this section. {DEBUG_SESSION_OVERRIDE_SCOPE} Change other settings in Runtime settings.</p>
             )}
             <RuntimeOverridePanelList
-              entries={leftover.map(path => ({ path, value: sessionOverrideValue(overrides, path) }))}
+              entries={leftover.map(path => ({ path, value: sessionOverrideValue(overrides, path, effectiveMultiVUser) }))}
               provenance="session_override"
               onReset={reset}
             />

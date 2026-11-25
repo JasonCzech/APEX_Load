@@ -715,13 +715,14 @@ func (s *SQLiteStore) CommitGitHubScriptImport(script *dsl.Script, link *GitHubS
 		if err := tx.QueryRow(`SELECT CAST(updated_at AS TEXT) FROM scripts WHERE id = ?`, script.ID).Scan(&currentUpdatedRaw); err != nil {
 			return GitHubScriptImportConflict, err
 		}
-		result, err := tx.Exec(`UPDATE scripts SET
-			ref_key = ?, name = ?, protocol = ?, version = ?, folder_id = ?, generated_by = ?, generated_from = ?,
-			metadata_json = ?, goal_config_json = ?, config = ?, data_sources = ?, parameters = ?, init = ?, actions = ?, teardown = ?, updated_at = ?
+		// The shared body assignment list (core_table_columns.go): a blank
+		// incoming ref_key keeps the stored one, which the link then names.
+		if strings.TrimSpace(script.RefKey) == "" {
+			script.RefKey = current.RefKey
+		}
+		result, err := tx.Exec(`UPDATE scripts SET `+scriptBodyFromArgs+`
 			WHERE id = ? AND project_id = ? AND CAST(updated_at AS TEXT) = ?`,
-			script.RefKey, script.Name, script.Protocol, script.Version, script.FolderID, script.GeneratedBy, script.GeneratedFrom,
-			encoded.metadata, encoded.goals, encoded.config, encoded.dataSources, encoded.parameters, encoded.init, encoded.actions, encoded.teardown,
-			script.UpdatedAt, script.ID, script.ProjectID, currentUpdatedRaw)
+			joinArgs(scriptBodyUpdateValues(script, encoded), []any{script.ID, script.ProjectID, currentUpdatedRaw})...)
 		if err != nil {
 			return GitHubScriptImportConflict, err
 		}

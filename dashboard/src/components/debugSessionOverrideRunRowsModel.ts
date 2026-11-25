@@ -10,8 +10,8 @@ import { formatOverrideEntryValue } from './runtime-settings/scenarioOverrideVal
 
 export interface DebugSessionOverrideRunRow { path: string; label: string; value: string }
 
-export function debugSessionOverrideRunRows(session?: DebugSessionOverrideDraft): DebugSessionOverrideRunRow[] {
-  return sessionOverridePaths(session).map(path => {
+export function debugSessionOverrideRunRows(session?: DebugSessionOverrideDraft, multiVUser = false): DebugSessionOverrideRunRow[] {
+  return sessionOverridePaths(session, multiVUser).map(path => {
     const value = overrideFieldValue(session, path)
     return {
       path,

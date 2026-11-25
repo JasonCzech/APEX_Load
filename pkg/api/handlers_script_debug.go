@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -17,30 +18,32 @@ import (
 // number of action-phase iterations to run, 1 to maxScriptDebugIterations;
 // 0 or omitted runs one.
 type ScriptDebugStartRequest struct {
-	LiveTableSeeds   []engine.LiveTableSandboxSeed `json:"live_table_seeds,omitempty"`
-	GroupName        string                        `json:"group_name,omitempty"`
-	ProjectID        string                        `json:"project_id,omitempty"`
-	ReplaySessionID  string                        `json:"replay_session_id,omitempty"`
-	ReplayProfile    string                        `json:"replay_profile,omitempty"`
-	RuntimeProfile   *engine.ReplayRuntimeProfile  `json:"runtime_profile,omitempty"`
-	Variables        map[string]string             `json:"variables,omitempty"`
-	RedactionRules   []engine.RedactionRule        `json:"redaction_rules,omitempty"`
-	StartPaused      bool                          `json:"start_paused,omitempty"`
-	Iterations       int                           `json:"iterations,omitempty"`
-	Breakpoints      []ScriptDebugBreakpoint       `json:"breakpoints,omitempty"`
-	BreakOnFailure   bool                          `json:"break_on_failure,omitempty"`
-	RunID            string                        `json:"run_id,omitempty"`
-	ContinueOnError  *bool                         `json:"continue_on_error,omitempty"`
-	LogLevel         string                        `json:"log_level,omitempty"`
-	Browser          *dsl.BrowserConfig            `json:"browser,omitempty"`
-	IgnoreThinkTime  *bool                         `json:"ignore_think_time,omitempty"`
-	RuntimeOverrides *RuntimeSettingsOverride      `json:"runtime_overrides,omitempty"`
-	Script           *dsl.Script                   `json:"script,omitempty"`
+	LiveTableSeeds   []engine.LiveTableSandboxSeed  `json:"live_table_seeds,omitempty"`
+	GroupName        string                         `json:"group_name,omitempty"`
+	ProjectID        string                         `json:"project_id,omitempty"`
+	ReplaySessionID  string                         `json:"replay_session_id,omitempty"`
+	ReplayProfile    string                         `json:"replay_profile,omitempty"`
+	RuntimeProfile   *engine.ReplayRuntimeProfile   `json:"runtime_profile,omitempty"`
+	Variables        map[string]string              `json:"variables,omitempty"`
+	RedactionRules   []engine.RedactionRule         `json:"redaction_rules,omitempty"`
+	StartPaused      bool                           `json:"start_paused,omitempty"`
+	Iterations       int                            `json:"iterations,omitempty"`
+	Breakpoints      []ScriptDebugBreakpoint        `json:"breakpoints,omitempty"`
+	BreakOnFailure   bool                           `json:"break_on_failure,omitempty"`
+	RunID            string                         `json:"run_id,omitempty"`
+	ContinueOnError  *bool                          `json:"continue_on_error,omitempty"`
+	LogLevel         string                         `json:"log_level,omitempty"`
+	Browser          *dsl.BrowserConfig             `json:"browser,omitempty"`
+	IgnoreThinkTime  *bool                          `json:"ignore_think_time,omitempty"`
+	RuntimeOverrides *RuntimeSettingsOverride       `json:"runtime_overrides,omitempty"`
+	Script           *dsl.Script                    `json:"script,omitempty"`
+	Concurrency      *ScriptDebugConcurrencyOptions `json:"concurrency,omitempty"`
 	// ExpectedContentRevision, on a stored-script start without a script body,
 	// is the stored revision the client shows. A different stored revision
 	// answers 409 rather than running content the client never saw; the run
 	// then uses the durable script at exactly that revision.
 	ExpectedContentRevision string                `json:"expected_content_revision,omitempty"`
+	ResolvedContentRevision string                `json:"-"`
 	Mode                    string                `json:"-"`
 	Preflight               *ReplayPreflight      `json:"-"`
 	SecretResolver          engine.SecretResolver `json:"-"`
@@ -51,6 +54,19 @@ type ScriptDebugStartRequest struct {
 	storedBaseScript        *dsl.Script
 	executionContext        context.Context
 	releaseExecutionContext context.CancelFunc
+	rawJSONKeys             map[string]json.RawMessage
+}
+
+func (r *ScriptDebugStartRequest) setRawJSONKeys(keys map[string]json.RawMessage) {
+	if len(keys) == 0 {
+		r.rawJSONKeys = nil
+		return
+	}
+	normalized := make(map[string]json.RawMessage, len(keys))
+	for k, v := range keys {
+		normalized[strings.ToLower(k)] = v
+	}
+	r.rawJSONKeys = normalized
 }
 
 type ScriptDebugStepRequest struct {
@@ -118,6 +134,9 @@ func (s *Server) handleStartScriptDebugScript(w http.ResponseWriter, r *http.Req
 	}
 	req.trustedPreservedImport = trustedPreservedImport
 	req.storedBaseScript = stored.Script
+	if req.Script == nil {
+		req.ResolvedContentRevision = stored.ContentRevision
+	}
 
 	s.handleStartScriptDebugRequest(w, r, stored.ID, script, req)
 }
@@ -157,6 +176,9 @@ func (s *Server) handleStartReplaySessionScript(w http.ResponseWriter, r *http.R
 	}
 	req.trustedPreservedImport = trustedPreservedImport
 	req.storedBaseScript = stored.Script
+	if req.Script == nil {
+		req.ResolvedContentRevision = stored.ContentRevision
+	}
 	req.Mode = "replay"
 	s.handleStartScriptDebugRequest(w, r, stored.ID, script, req)
 }
@@ -277,6 +299,10 @@ func (s *Server) handleStartScriptDebugRequest(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "redaction config: "+err.Error())
 		return
 	}
+	if req.Concurrency != nil {
+		s.handleStartScriptDebugConcurrency(w, r, id, storedBase, script, req, runtimeSecretValues)
+		return
+	}
 	script = applyScriptDebugOverrides(script, &req)
 	iterations, err := replayIterations(script, req.RuntimeOverrides, req.Iterations)
 	if err != nil {
@@ -390,10 +416,171 @@ func applyScriptDebugOverrides(script *dsl.Script, req *ScriptDebugStartRequest)
 	return script
 }
 
+func (s *Server) handleStartScriptDebugConcurrency(
+	w http.ResponseWriter,
+	r *http.Request,
+	id string,
+	storedBase *dsl.Script,
+	script *dsl.Script,
+	req ScriptDebugStartRequest,
+	runtimeSecretValues map[string]string,
+) {
+	if req.Mode != "" && req.Mode != "script_debug" {
+		writeError(w, http.StatusBadRequest, "concurrency mode is only supported for script-debug sessions")
+		return
+	}
+	if err := validateConcurrencyStartRequest(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	preparedScript, issues, warnings, actionGraphDigest, linkChecks, ok := s.prepareClassicReplayScriptWithDigest(w, script, true, req.trustedPreservedImport)
+	if !ok {
+		return
+	}
+	preparedScript.Config.Browser.HARArtifactDir = strings.TrimSpace(s.runner.GetSystemSettings().ArchiveRetention.HARArtifactDir)
+	if id != "" {
+		if err := s.runner.checkArchivedExecution("", []string{id}); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+	}
+	secretResolver := overlayRuntimeSecretResolver(runtimeSecretValues, s.runner.secretResolverForScript(preparedScript))
+	preflightWarnings := append([]string(nil), warnings...)
+	if len(req.Variables) > 0 {
+		preflightWarnings = appendUniqueStrings(preflightWarnings, "Debugger seed variables do not apply to multi-VUser runs.")
+	}
+	basePreflight := withoutSealedSessionSecretNames(preparedScript, buildReplayPreflight(preparedScript, nil, issues, preflightWarnings, secretResolver))
+	basePreflight.Checks = append(basePreflight.Checks, linkChecks...)
+	projectID := ""
+	if preparedScript != nil {
+		projectID = normalizeProjectID(preparedScript.ProjectID)
+	}
+	plan := evaluateScriptDebugConcurrencyPreflight(
+		s.scriptDebug,
+		projectID,
+		preparedScript,
+		*req.Concurrency,
+		runtimeOverrideAppliedPaths(req.RuntimeOverrides),
+		req.LogLevel,
+		req.ContinueOnError,
+		basePreflight,
+	)
+	if plan.GlobalCapacityReached {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, plan.AdmissionConflictReason)
+		return
+	}
+	if !plan.Preflight.Valid {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":              strings.Join(plan.Preflight.Issues, "; "),
+			"script_id":          id,
+			"valid":              false,
+			"issues":             plan.Preflight.Issues,
+			"warnings":           plan.Preflight.Warnings,
+			"preflight":          plan.Preflight.Preflight,
+			"limits":             plan.Preflight.Limits,
+			"effective_settings": plan.Preflight.EffectiveSettings,
+			"data_requirements":  plan.Preflight.DataRequirements,
+		})
+		return
+	}
+
+	req.Mode = "concurrency"
+	req.ActionGraphDigest = actionGraphDigest
+	req.Preflight = plan.Preflight.Preflight
+	req.SecretResolver = secretResolver
+	req.executionContext, req.releaseExecutionContext = s.runner.executionOperationContext(context.Background())
+
+	session, err := s.scriptDebug.StartConcurrencyChecked(id, preparedScript, req, plan, runtimeSecretValues)
+	if err != nil {
+		req.releaseExecutionContext()
+		if status, matched := concurrencyStartErrorHTTPStatus(err); matched {
+			if status == http.StatusServiceUnavailable {
+				w.Header().Set("Retry-After", "5")
+			}
+			writeError(w, status, err.Error())
+			return
+		}
+		if errors.Is(err, errScriptDebugSessionCapacity) || errors.Is(err, errScriptDebugManagerClosed) || errors.Is(err, errReplaySessionCapacity) || errors.Is(err, errReplaySessionProjectCapacity) || errors.Is(err, errReplaySessionLeaseUnavailable) {
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		if writeScriptReplayBlocked(w, err) {
+			return
+		}
+		if errors.Is(err, errScriptDebugSessionIDConflict) || errors.Is(err, errReplaySessionIDConflict) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to start multi-VUser script debug session: "+err.Error())
+		return
+	}
+
+	s.recordReplaySupportRedaction(session.ID, preparedScript, storedBase, req.RedactionRules, nil, runtimeSecretValues)
+	auditDetails := map[string]any{
+		"script_id":               session.ScriptID,
+		"script_name":             preparedScript.Name,
+		"status":                  session.Status,
+		"mode":                    session.Mode,
+		"vusers":                  plan.Options.VUsers,
+		"stop_mode":               plan.TerminationMode,
+		"log_level":               session.LogLevel,
+		"runtime_override_fields": session.RuntimeOverrideFields,
+	}
+	if plan.TerminationMode == dsl.TerminationDuration {
+		auditDetails["duration_seconds"] = plan.Options.Stop.DurationSeconds
+	} else {
+		auditDetails["iterations_per_vuser"] = plan.Options.Stop.IterationsPerVUser
+	}
+	s.recordAuditEvent(r, "script_debug.session.start", "success", "script_debug_session", session.ID, session.ProjectID, auditDetails)
+	writeJSON(w, http.StatusOK, ScriptDebugStartResponse{
+		ScriptID:        id,
+		ReplaySessionID: session.ID,
+		DebugSessionID:  session.ID,
+		Session:         session,
+		Preflight:       plan.Preflight.Preflight,
+		Warnings:        plan.Preflight.Warnings,
+	})
+}
+
+func parseOptionalNonNegIntCursor(raw string) (*int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	val, err := strconv.Atoi(trimmed)
+	if err != nil || val < 0 {
+		return nil, fmt.Errorf("cursor must be a non-negative integer")
+	}
+	return &val, nil
+}
+
+func parseOptionalNonNegInt64Cursor(raw string) (*int64, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	val, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || val < 0 {
+		return nil, fmt.Errorf("cursor must be a non-negative integer")
+	}
+	return &val, nil
+}
+
 func (s *Server) handleGetScriptDebugSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("session_id")
+	eventsAfter, err := parseOptionalNonNegIntCursor(r.URL.Query().Get("events_after"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid events_after cursor: "+err.Error())
+		return
+	}
+	logsAfter, err := parseOptionalNonNegInt64Cursor(r.URL.Query().Get("logs_after"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid logs_after cursor: "+err.Error())
+		return
+	}
 	authorizedProjectID, _ := authorizedProjectFromRequest(r)
-	session, ok := s.scriptDebug.GetForProject(sessionID, authorizedProjectID)
+	session, ok := s.scriptDebug.GetForProjectWithCursors(sessionID, authorizedProjectID, eventsAfter, logsAfter)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script debug session not found")
 		return
@@ -404,9 +591,13 @@ func (s *Server) handleGetScriptDebugSession(w http.ResponseWriter, r *http.Requ
 func (s *Server) handlePauseScriptDebugSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("session_id")
 	authorizedProjectID, _ := authorizedProjectFromRequest(r)
-	session, ok, changed := s.scriptDebug.PauseForProject(sessionID, authorizedProjectID)
+	session, ok, changed, err := s.scriptDebug.PauseForProjectChecked(sessionID, authorizedProjectID)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script debug session not found")
+		return
+	}
+	if errors.Is(err, errScriptDebugNotAvailableForConcurrency) {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	if !changed {
@@ -420,9 +611,13 @@ func (s *Server) handlePauseScriptDebugSession(w http.ResponseWriter, r *http.Re
 func (s *Server) handleResumeScriptDebugSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("session_id")
 	authorizedProjectID, _ := authorizedProjectFromRequest(r)
-	session, ok, changed := s.scriptDebug.ResumeForProject(sessionID, authorizedProjectID)
+	session, ok, changed, err := s.scriptDebug.ResumeForProjectChecked(sessionID, authorizedProjectID)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script debug session not found")
+		return
+	}
+	if errors.Is(err, errScriptDebugNotAvailableForConcurrency) {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	if !changed {
@@ -447,9 +642,13 @@ func (s *Server) handleStepScriptDebugSession(w http.ResponseWriter, r *http.Req
 		mode = req.Mode
 	}
 	authorizedProjectID, _ := authorizedProjectFromRequest(r)
-	session, ok, changed := s.scriptDebug.StepModeForProject(sessionID, authorizedProjectID, mode)
+	session, ok, changed, err := s.scriptDebug.StepModeForProjectChecked(sessionID, authorizedProjectID, mode)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script debug session not found")
+		return
+	}
+	if errors.Is(err, errScriptDebugNotAvailableForConcurrency) {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	if !changed {
@@ -479,9 +678,13 @@ func (s *Server) handleUpdateScriptDebugBreakpoints(w http.ResponseWriter, r *ht
 		return
 	}
 	authorizedProjectID, _ := authorizedProjectFromRequest(r)
-	session, ok := s.scriptDebug.UpdateBreakpointsForProject(sessionID, authorizedProjectID, req.Breakpoints)
+	session, ok, err := s.scriptDebug.UpdateBreakpointsForProjectChecked(sessionID, authorizedProjectID, req.Breakpoints)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script debug session not found")
+		return
+	}
+	if errors.Is(err, errScriptDebugNotAvailableForConcurrency) {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	s.recordAuditEvent(r, "script_debug.breakpoints.update", "success", "script_debug_session", session.ID, session.ProjectID, map[string]any{"script_id": session.ScriptID, "breakpoints": len(session.Breakpoints)})
@@ -499,9 +702,13 @@ func (s *Server) handleUpdateScriptDebugOptions(w http.ResponseWriter, r *http.R
 		return
 	}
 	authorizedProjectID, _ := authorizedProjectFromRequest(r)
-	session, ok := s.scriptDebug.SetBreakOnFailureForProject(sessionID, authorizedProjectID, *req.BreakOnFailure)
+	session, ok, err := s.scriptDebug.SetBreakOnFailureForProjectChecked(sessionID, authorizedProjectID, *req.BreakOnFailure)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script debug session not found")
+		return
+	}
+	if errors.Is(err, errScriptDebugNotAvailableForConcurrency) {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	s.recordAuditEvent(r, "script_debug.options.update", "success", "script_debug_session", session.ID, session.ProjectID, map[string]any{"script_id": session.ScriptID, "break_on_failure": session.BreakOnFailure})
@@ -529,13 +736,19 @@ func (s *Server) handleExportScriptDebugSession(w http.ResponseWriter, r *http.R
 		_, _ = w.Write(payload)
 		return
 	}
-	payload, contentType, ok := s.scriptDebug.ExportForProject(sessionID, authorizedProjectID, format)
+	payload, contentType, ok, err := s.scriptDebug.ExportForProjectChecked(sessionID, authorizedProjectID, format)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script debug session not found")
 		return
 	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	extension := "json"
-	if strings.HasPrefix(contentType, "text/plain") {
+	if strings.HasPrefix(contentType, "text/csv") {
+		extension = "csv"
+	} else if strings.HasPrefix(contentType, "text/plain") {
 		extension = "log"
 	}
 	w.Header().Set("Content-Type", contentType)

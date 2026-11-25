@@ -600,7 +600,7 @@ func broadOperationResponses() map[string]oasResponse {
 }
 
 func deprecatedRoute(path string) bool {
-	return strings.HasPrefix(path, "/api/v1/script-debug/sessions/")
+	return strings.HasPrefix(path, "/api/v1/script-debug/sessions/") && !strings.HasSuffix(path, "/save")
 }
 
 func openAPIComponentSchemas() map[string]oasSchema {

@@ -29,6 +29,12 @@ var schemaIndexWave = []schemaIndex{
 	{name: "idx_tests_folder_id", online: true, query: `CREATE INDEX IF NOT EXISTS idx_tests_folder_id ON tests(folder_id)`},                                                     // FK tests.folder_id; the run count in DeleteFolder
 	{name: "idx_tests_application_id", online: true, query: `CREATE INDEX IF NOT EXISTS idx_tests_application_id ON tests(application_id)`},                                      // FK tests.application_id (the check when an application is deleted); the run count in DeleteApplication on SQLite (PostgreSQL scans for that OR-subquery statement as written)
 	{name: "idx_tests_release_id", online: true, query: `CREATE INDEX IF NOT EXISTS idx_tests_release_id ON tests(release_id)`},                                                  // FK tests.release_id; the run counts in ArchiveRelease and DeleteRelease, and in DeleteApplication on SQLite
+	// Interval-row retention (WP5.7, interval_row_retention.go). The candidate
+	// list reads only the finished runs not yet stamped, never the pruned
+	// history; the finish list reads only the stamped runs whose deletion has
+	// not finished (interval_rows_deleted_at), never every pruned run.
+	{name: "idx_tests_status_end_time_id", online: true, query: `CREATE INDEX IF NOT EXISTS idx_tests_status_end_time_id ON tests(status, end_time, id) WHERE interval_rows_pruned_at IS NULL AND end_time IS NOT NULL`},
+	{name: "idx_tests_interval_rows_pruned_at_id", online: true, query: `CREATE INDEX IF NOT EXISTS idx_tests_interval_rows_pruned_at_id ON tests(interval_rows_pruned_at, id) WHERE interval_rows_pruned_at IS NOT NULL AND interval_rows_deleted_at IS NULL`},
 	// scripts.
 	{name: "idx_scripts_project_id_created_at_id", online: true, query: `CREATE INDEX IF NOT EXISTS idx_scripts_project_id_created_at_id ON scripts(project_id, created_at DESC, id)`}, // ListScriptAuthoringSnapshots(project) ORDER BY created_at DESC, id; FK scripts.project_id
 	{name: "idx_scripts_folder_id", online: true, query: `CREATE INDEX IF NOT EXISTS idx_scripts_folder_id ON scripts(folder_id)`},                                                     // FK scripts.folder_id; the script count in DeleteFolder

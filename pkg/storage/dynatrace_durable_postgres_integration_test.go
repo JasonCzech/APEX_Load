@@ -75,7 +75,7 @@ func TestDynatraceDurablePostgresHeadsCursorScanAndOwnerFence(t *testing.T) {
 	}
 	defer store.Close()
 	status, err := store.SchemaStatus()
-	if err != nil || status.AppliedVersion != baselineSchemaVersion {
+	if err != nil || status.AppliedVersion != currentSchemaRelease(storeDialectPostgres).Version {
 		t.Fatal(status, err)
 	}
 	connection, err := store.GetDynatraceConnection(source.ConnectionID)

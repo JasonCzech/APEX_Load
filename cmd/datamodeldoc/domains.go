@@ -20,15 +20,17 @@ var (
 // catalogue keys. validate() requires every unmatched *_id column to be here,
 // in logicalRefs, or in polymorphicRefs.
 var notReferences = map[columnRef]bool{
-	{"directory_role_mappings", "client_id"}:      true,
-	{"directory_role_mappings", "external_id"}:    true,
-	{"directory_role_mappings", "tenant_id"}:      true,
-	{"entra_graph_sync_requests", "request_id"}:   true,
-	{"entra_offboarded_identities", "object_id"}:  true,
-	{"entra_offboarded_identities", "tenant_id"}:  true,
-	{"user_directory_memberships", "external_id"}: true,
-	{"users", "entra_object_id"}:                  true,
-	{"users", "entra_tenant_id"}:                  true,
+	// A stopped browser recording session: no table of its own.
+	{"browser_recording_save_locators", "recording_id"}: true,
+	{"directory_role_mappings", "client_id"}:            true,
+	{"directory_role_mappings", "external_id"}:          true,
+	{"directory_role_mappings", "tenant_id"}:            true,
+	{"entra_graph_sync_requests", "request_id"}:         true,
+	{"entra_offboarded_identities", "object_id"}:        true,
+	{"entra_offboarded_identities", "tenant_id"}:        true,
+	{"user_directory_memberships", "external_id"}:       true,
+	{"users", "entra_object_id"}:                        true,
+	{"users", "entra_tenant_id"}:                        true,
 	// Cloud provider identities.
 	{"cloud_connections", "aws_access_key_id"}: true, {"cloud_connections", "aws_account_id"}: true,
 	{"cloud_connections", "azure_client_id"}: true, {"cloud_connections", "azure_subscription_id"}: true,
@@ -51,7 +53,8 @@ var notReferences = map[columnRef]bool{
 	// Claim, attempt, session and upload tokens.
 	{"github_script_sync_claims", "claim_id"}: true, {"github_script_sync_target_claims", "claim_id"}: true,
 	{"dynatrace_scan_reservations", "attempt_id"}: true, {"replay_session_leases", "session_id"}: true,
-	{"analysis_upload_writers", "file_id"}: true, {"import_assets", "import_id"}: true,
+	{"script_debug_runs", "source_session_id"}: true,
+	{"analysis_upload_writers", "file_id"}:     true, {"import_assets", "import_id"}: true,
 	{"run_monitor_observation_heads", "evidence_trace_id"}: true,
 	// Reserved: the API only ever clears it.
 	{"capacity_reservations", "approval_id"}: true,

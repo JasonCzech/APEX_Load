@@ -21,11 +21,19 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 		return errors.New("run archive record is nil")
 	}
 	record.SchemaVersion = normalizeTelemetrySchemaVersion(record.SchemaVersion, archiveRecordSchemaVersion)
+	// Archive times are stored in UTC so SQLite's text comparison orders them
+	// as instants (interval-row retention compares completed_at to a cutoff).
+	record.CreatedAt, record.CompletedAt = record.CreatedAt.UTC(), record.CompletedAt.UTC()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// The run's project before the run row: the Confluence publication queued
+	// below is project-keyed (DeleteProject's order).
+	if err := keyShareRunProjectFirst(tx, record.TestID); err != nil {
+		return err
+	}
 	existenceQuery := `SELECT 1 FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		existenceQuery += ` FOR UPDATE`
@@ -71,8 +79,8 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 		record.ResourceSampleCount,
 		record.IntervalSummaryCount,
 		record.TrendPointJSON,
-		record.CreatedAt,
-		record.CompletedAt,
+		record.CreatedAt.UTC(),
+		record.CompletedAt.UTC(),
 	)
 	if err != nil {
 		return err
@@ -166,8 +174,8 @@ func (s *SQLiteStore) UpdateRunArchiveTrendPointIfUnchanged(expected *RunArchive
 		expected.ResourceSampleCount,
 		expected.IntervalSummaryCount,
 		expected.TrendPointJSON,
-		expected.CreatedAt,
-		expected.CompletedAt,
+		expected.CreatedAt.UTC(),
+		expected.CompletedAt.UTC(),
 	)
 	if err != nil {
 		return false, err
@@ -290,8 +298,8 @@ func (s *SQLiteStore) DeleteRunArchiveIfUnchanged(expected *RunArchiveRecord) (b
 		expected.TransactionCount,
 		expected.ResourceSampleCount,
 		expected.IntervalSummaryCount,
-		expected.CreatedAt,
-		expected.CompletedAt,
+		expected.CreatedAt.UTC(),
+		expected.CompletedAt.UTC(),
 	)
 	if err != nil {
 		return false, err
@@ -349,6 +357,11 @@ func (s *SQLiteStore) SaveReleaseSLAWaiver(waiver *ReleaseSLAWaiver) error {
 		return err
 	}
 	defer tx.Rollback()
+	// The waiver's project before the release row: DeleteProject locks the
+	// project, then deletes its releases.
+	if err := keyShareOwningProjectFirst(tx, waiver.ProjectID); err != nil {
+		return err
+	}
 
 	// Validate the complete ownership chain rather than relying on the nullable
 	// foreign keys alone. This also makes the check portable to legacy databases

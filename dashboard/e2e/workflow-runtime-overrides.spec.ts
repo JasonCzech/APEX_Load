@@ -78,8 +78,8 @@ test('execution plan entry edits layer one field, refuse a typed password and ke
   } })))
   await page.goto(`/#/tests?view=plans&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('button', { name: 'More actions for Runtime override plan', exact: true }).click()
-  await page.getByRole('group', { name: 'Actions for Runtime override plan' }).getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.locator('.pp-row').filter({ hasText: 'Runtime override plan' }).locator('.workspace-row-primary').click()
+  await page.getByTestId('execution-plans-right-rail').getByRole('button', { name: 'Edit', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit execution plan', exact: true })
   const runtime = page.getByTestId('plan-entry-runtime-dialog')
 
@@ -168,6 +168,7 @@ test('debugger session override reaches the controller, and Promote writes it to
   await mode.getByRole('button', { name: 'Debug', exact: true }).click()
   await page.getByRole('button', { name: /^Debug options \(\d+\)$/ }).click()
   const options = page.getByRole('region', { name: 'Debug options' })
+  await options.locator('[data-testid="debug-section-session-overrides"] > summary').click()
   const session = options.getByRole('region', { name: 'Session overrides' })
   await session.getByRole('textbox', { name: 'Base URL', exact: true }).fill(target.url)
   await expect(page.getByRole('button', { name: 'Debug options (1)', exact: true })).toBeVisible()

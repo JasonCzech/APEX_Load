@@ -250,12 +250,30 @@ func isRawScriptDebugRequest(r *http.Request) bool {
 	if r == nil || r.URL == nil {
 		return false
 	}
-	path := r.URL.Path
-	if strings.HasPrefix(path, "/api/v1/script-debug/sessions/") || strings.HasPrefix(path, "/api/v1/replay/sessions/") {
+	segments, _, ok := splitEscapedPathString(r.URL.EscapedPath())
+	if !ok {
+		path := r.URL.Path
+		return strings.HasPrefix(path, "/api/v1/script-debug/sessions/") || strings.HasPrefix(path, "/api/v1/replay/sessions/")
+	}
+	if len(segments) >= 5 && segments[0] == "api" && segments[1] == "v1" &&
+		(segments[2] == "script-debug" || segments[2] == "replay") && segments[3] == "sessions" {
 		return true
 	}
-	return r.Method == http.MethodPost && strings.HasPrefix(path, "/api/v1/scripts/") &&
-		(strings.HasSuffix(path, "/debug/sessions") || strings.HasSuffix(path, "/replay/sessions"))
+	if r.Method == http.MethodPost && len(segments) >= 5 && segments[0] == "api" && segments[1] == "v1" && segments[2] == "scripts" {
+		if len(segments) == 5 && (segments[3] == "debug" || segments[3] == "replay") && segments[4] == "sessions" {
+			return true
+		}
+		if len(segments) == 6 && (segments[4] == "debug" || segments[4] == "replay") && segments[5] == "sessions" {
+			return true
+		}
+	}
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && len(segments) == 8 &&
+		segments[0] == "api" && segments[1] == "v1" && segments[2] == "scripts" &&
+		segments[4] == "debug" && segments[5] == "runs" &&
+		(segments[7] == "evidence" || segments[7] == "export") {
+		return true
+	}
+	return false
 }
 
 func (o authMiddlewareOptions) requestSettings(r *http.Request, fallback func() AuthSettings, store storage.Store) (AuthSettings, error) {

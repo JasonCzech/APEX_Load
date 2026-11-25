@@ -28,7 +28,10 @@ type DependencyEvidenceResponse struct {
 
 // The graph describes one actual interval, never an average of interval P95s.
 // Explicit source service bindings supply association; host-name resemblance
-// alone is not evidence of a dependency or a cause.
+// alone is not evidence of a dependency or a cause. A run whose interval rows
+// were pruned and whose archive cannot be read answers 503.
+//
+// OpenAPI-Responses: 503
 func (s *Server) handleDependencyEvidence(w http.ResponseWriter, r *http.Request) {
 	project, status, message := resolveTestProjectID(r, s.store)
 	if status != 0 {
@@ -49,7 +52,11 @@ func (s *Server) handleDependencyEvidence(w http.ResponseWriter, r *http.Request
 		at = parsed.UTC()
 	}
 	since := at.Add(-time.Hour)
-	test, ok := s.runner.GetTestMetricsWindow(r.PathValue("id"), &since, 3600)
+	test, ok, err := s.runner.GetTestMetricsWindowContext(r.Context(), r.PathValue("id"), &since, 3600)
+	if err != nil {
+		writeIntervalHistoryUnavailable(w, err)
+		return
+	}
 	if !ok {
 		writeError(w, 404, "run not found")
 		return

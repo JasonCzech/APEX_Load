@@ -1917,6 +1917,11 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 			aggregate.BrowserByDevice = mergeRemoteArchiveSummaryBrowserByDevice(aggregate.BrowserByDevice, record.BrowserByDevice)
 			aggregate.Telemetry = mergeRemoteArchiveSummaryTelemetry(aggregate.Telemetry, record.Telemetry)
 			aggregate.TelemetryStatus = mergeRemoteArchiveSummaryTelemetryStatus(aggregate.TelemetryStatus, record.TelemetryStatus)
+			// No latency probe is merged: generators do not probe today (their
+			// archived interval has no latency field). If they start, also
+			// archive the generator probe here, or interval-row retention will
+			// refuse those runs (verifyArchiveHoldsIntervalRows compares probe
+			// counts with the database rows).
 			rowAttempts := record.TotalTx + record.TotalErrors
 			if rowAttempts > 0 {
 				durations.Add(rowAttempts, record.DurationDigest, record.DurationSketch)

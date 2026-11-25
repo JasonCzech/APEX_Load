@@ -17398,6 +17398,11 @@ export interface operations {
               "path": string;
               "status": string;
             }>;
+            "kept"?: Array<{
+              "archive_path": string;
+              "reason": string;
+              "test_id": string;
+            }>;
             "plan_fingerprint": string;
             "results"?: Array<{
               "archive_path": string;
@@ -17413,6 +17418,7 @@ export interface operations {
               "har_candidate_count"?: number;
               "har_failed_count"?: number;
               "har_pruned_count"?: number;
+              "kept_count"?: number;
               "pruned_count": number;
             };
           };
@@ -66634,6 +66640,43 @@ export interface operations {
       };
     };
   };
+  "handleDeleteScriptDebugRun": {
+    parameters: {
+      "path": {
+        "id": string;
+        "run_id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "204": {
+        content?: never;
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleDeleteServiceAccount": {
     parameters: {
       "path": {
@@ -77431,6 +77474,59 @@ export interface operations {
       };
     };
   };
+  "handleExportScriptDebugRun": {
+    parameters: {
+      "path": {
+        "id": string;
+        "run_id": string;
+      };
+      "query"?: {
+        "format"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": string;
+          "text/csv": string;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleExportScriptDebugSession": {
     parameters: {
       "path": {
@@ -77445,6 +77541,11 @@ export interface operations {
       "200": {
         content: {
           "application/json": string;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -77486,6 +77587,11 @@ export interface operations {
       "200": {
         content: {
           "application/json": string;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -81791,6 +81897,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -81842,6 +81949,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -82001,6 +82109,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -82043,6 +82152,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "id": string;
@@ -82141,6 +82251,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -82161,6 +82272,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -90000,6 +90112,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -112795,10 +112912,127 @@ export interface operations {
       };
     };
   };
+  "handleGetScriptDebugRun": {
+    parameters: {
+      "path": {
+        "id": string;
+        "run_id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "run": {
+              "completed_at": string;
+              "config": unknown;
+              "created_at": string;
+              "created_by": string;
+              "duration_ms": number;
+              "evidence_bytes": number;
+              "expires_at": string;
+              "header": unknown;
+              "id": string;
+              "iterations": number;
+              "mode": string;
+              "name": string;
+              "note": string;
+              "outcome": string;
+              "project_id": string;
+              "protocol": string;
+              "script_content_hash": string;
+              "script_content_revision": string;
+              "script_id": string;
+              "source_session_id": string;
+              "started_at": string;
+              "stop_mode": string;
+              "summary"?: unknown;
+              "vusers": number;
+            };
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetScriptDebugRunEvidence": {
+    parameters: {
+      "path": {
+        "id": string;
+        "run_id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "client_context": unknown;
+            "evidence": unknown;
+            "header": unknown;
+            "mode": string;
+            "project_id": string;
+            "run_id": string;
+            "script_id": string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetScriptDebugSession": {
     parameters: {
       "path": {
         "session_id": string;
+      };
+      "query"?: {
+        "events_after"?: number;
+        "logs_after"?: number;
       };
     };
     requestBody?: never;
@@ -112819,6 +113053,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -112827,6 +113240,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -113075,6 +113489,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -113126,6 +113541,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -113285,6 +113701,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -113327,6 +113744,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -113355,7 +113773,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -113453,6 +113874,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -113473,6 +113895,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -113585,6 +114008,11 @@ export interface operations {
               "status": string;
             }) | null;
           };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -113612,6 +114040,10 @@ export interface operations {
       "path": {
         "session_id": string;
       };
+      "query"?: {
+        "events_after"?: number;
+        "logs_after"?: number;
+      };
     };
     requestBody?: never;
     responses: {
@@ -113631,6 +114063,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -113639,6 +114250,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -113887,6 +114499,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -113938,6 +114551,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -114097,6 +114711,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -114139,6 +114754,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -114167,7 +114783,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -114265,6 +114884,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -114285,6 +114905,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -114397,6 +115018,11 @@ export interface operations {
               "status": string;
             }) | null;
           };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -135503,6 +136129,76 @@ export interface operations {
       };
     };
   };
+  "handleListScriptDebugRuns": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "limit"?: number;
+        "mode"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "count": number;
+            "limit": number;
+            "runs": Array<{
+              "completed_at": string;
+              "created_at": string;
+              "created_by": string;
+              "duration_ms": number;
+              "evidence_bytes": number;
+              "expires_at": string;
+              "header": unknown;
+              "id": string;
+              "iterations": number;
+              "mode": string;
+              "name": string;
+              "note": string;
+              "outcome": string;
+              "project_id": string;
+              "protocol": string;
+              "script_content_hash": string;
+              "script_content_revision": string;
+              "script_id": string;
+              "source_session_id": string;
+              "started_at": string;
+              "stop_mode": string;
+              "vusers": number;
+            }>;
+            "script_id": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleListScriptLoadRuns": {
     parameters: {
       "path": {
@@ -140736,6 +141432,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -142183,6 +142884,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -142234,6 +142936,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -142393,6 +143096,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -142435,6 +143139,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "id": string;
@@ -142533,6 +143238,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -142553,6 +143259,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -142798,6 +143505,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -142806,6 +143692,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -143054,6 +143941,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -143105,6 +143993,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -143264,6 +144153,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -143306,6 +144196,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -143334,7 +144225,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -143432,6 +144326,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -143452,6 +144347,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -143615,6 +144511,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -143623,6 +144698,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -143871,6 +144947,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -143922,6 +144999,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -144081,6 +145159,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -144123,6 +145202,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -144151,7 +145231,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -144249,6 +145332,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -144269,6 +145353,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -151659,6 +152744,11 @@ export interface operations {
               "path": string;
               "status": string;
             }>;
+            "kept"?: Array<{
+              "archive_path": string;
+              "reason": string;
+              "test_id": string;
+            }>;
             "plan_fingerprint": string;
             "results"?: Array<{
               "archive_path": string;
@@ -151674,6 +152764,7 @@ export interface operations {
               "har_candidate_count"?: number;
               "har_failed_count"?: number;
               "har_pruned_count"?: number;
+              "kept_count"?: number;
               "pruned_count": number;
             };
           };
@@ -192235,6 +193326,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -192286,6 +193378,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -192445,6 +193538,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -192487,6 +193581,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "id": string;
@@ -192585,6 +193680,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -192605,6 +193701,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -192850,6 +193947,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -192858,6 +194134,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -193106,6 +194383,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -193157,6 +194435,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -193316,6 +194595,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -193358,6 +194638,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -193386,7 +194667,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -193484,6 +194768,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -193504,6 +194789,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -193667,6 +194953,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -193675,6 +195140,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -193923,6 +195389,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -193974,6 +195441,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -194133,6 +195601,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -194175,6 +195644,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -194203,7 +195673,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -194301,6 +195774,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -194321,6 +195795,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -200012,6 +201487,133 @@ export interface operations {
       };
     };
   };
+  "handleSaveScriptDebugSession": {
+    parameters: {
+      "path": {
+        "session_id": string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          "client_context"?: unknown;
+          "name"?: string;
+          "note"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "created": boolean;
+            "run": {
+              "completed_at": string;
+              "config": unknown;
+              "created_at": string;
+              "created_by": string;
+              "duration_ms": number;
+              "evidence_bytes": number;
+              "expires_at": string;
+              "header": unknown;
+              "id": string;
+              "iterations": number;
+              "mode": string;
+              "name": string;
+              "note": string;
+              "outcome": string;
+              "project_id": string;
+              "protocol": string;
+              "script_content_hash": string;
+              "script_content_revision": string;
+              "script_id": string;
+              "source_session_id": string;
+              "started_at": string;
+              "stop_mode": string;
+              "summary"?: unknown;
+              "vusers": number;
+            };
+          };
+        };
+      };
+      "201": {
+        content: {
+          "application/json": {
+            "created": boolean;
+            "run": {
+              "completed_at": string;
+              "config": unknown;
+              "created_at": string;
+              "created_by": string;
+              "duration_ms": number;
+              "evidence_bytes": number;
+              "expires_at": string;
+              "header": unknown;
+              "id": string;
+              "iterations": number;
+              "mode": string;
+              "name": string;
+              "note": string;
+              "outcome": string;
+              "project_id": string;
+              "protocol": string;
+              "script_content_hash": string;
+              "script_content_revision": string;
+              "script_id": string;
+              "source_session_id": string;
+              "started_at": string;
+              "stop_mode": string;
+              "summary"?: unknown;
+              "vusers": number;
+            };
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleScaleVUsers": {
     parameters: {
       "path": {
@@ -200306,6 +201908,2996 @@ export interface operations {
             "occurrences": Array<string>;
             "timezone": string;
           }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleScriptDebugConcurrencyPreflightDraft": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": {
+          "break_on_failure"?: boolean;
+          "breakpoints"?: Array<{
+            "action_index"?: number;
+            "disabled"?: boolean;
+            "hit_count"?: number;
+            "iteration"?: (number) | null;
+            "once"?: boolean;
+            "phase"?: string;
+            "request_index"?: (number) | null;
+            "step_path"?: Array<string>;
+          }>;
+          "browser"?: ({
+            "available_screen_height"?: number;
+            "available_screen_width"?: number;
+            "cache_content_urls"?: (boolean) | null;
+            "cache_enabled"?: (boolean) | null;
+            "capture_document_metrics"?: (boolean) | null;
+            "capture_interactions"?: (boolean) | null;
+            "capture_screenshots"?: string;
+            "check_newer_versions"?: (boolean) | null;
+            "client_certificates"?: Array<{
+              "cert_path"?: string;
+              "key_path"?: string;
+              "origin"?: string;
+              "passphrase"?: string;
+              "pfx_path"?: string;
+            }>;
+            "client_metrics"?: (boolean) | null;
+            "device_profile"?: string;
+            "download_resources"?: string;
+            "engine"?: string;
+            "ept_calibration"?: (boolean) | null;
+            "experience_canary"?: boolean;
+            "geolocation"?: {
+              "accuracy"?: (number) | null;
+              "latitude"?: (number) | null;
+              "longitude"?: (number) | null;
+            };
+            "har_artifact_dir"?: string;
+            "har_capture"?: string;
+            "har_capture_policy"?: string;
+            "har_sla_threshold_ms"?: number;
+            "headless"?: (boolean) | null;
+            "http_credentials"?: {
+              "origin"?: string;
+              "password"?: string;
+              "send"?: string;
+              "username"?: string;
+            };
+            "locale"?: string;
+            "new_user_per_iteration"?: (boolean) | null;
+            "orientation"?: string;
+            "proxy"?: {
+              "bypass"?: string;
+              "password"?: string;
+              "server"?: string;
+              "username"?: string;
+            };
+            "quic"?: string;
+            "review_policy"?: {
+              "allow_review_required"?: boolean;
+              "allow_reviewed_javascript"?: boolean;
+            };
+            "session"?: ({
+              "identities"?: Array<{
+                "password"?: string;
+                "storage_state"?: string;
+                "username"?: string;
+              }>;
+              "jwt"?: ({
+                "audience"?: string;
+                "client_id"?: string;
+                "login_url"?: string;
+                "private_key"?: string;
+                "start_url"?: string;
+              }) | null;
+              "preflight_url"?: string;
+              "start_gap_ms"?: number;
+              "strategy"?: string;
+            }) | null;
+            "slow_mo_ms"?: number;
+            "storage_state"?: string;
+            "system_language"?: string;
+            "timezone"?: string;
+            "touch_mode"?: (boolean) | null;
+            "traceparent"?: (boolean) | null;
+            "user_agent"?: string;
+            "viewport"?: {
+              "height"?: number;
+              "width"?: number;
+            };
+          }) | null;
+          "concurrency": ({
+            "capture"?: {
+              "sampled_vusers"?: (number) | null;
+            };
+            "ramp_up_seconds"?: number;
+            "stop"?: {
+              "duration_seconds"?: number;
+              "iterations_per_vuser"?: number;
+              "mode"?: string;
+            };
+            "think_time"?: string;
+            "vusers"?: number;
+          }) | null;
+          "continue_on_error"?: (boolean) | null;
+          "expected_content_revision"?: string;
+          "group_name"?: string;
+          "ignore_think_time"?: (boolean) | null;
+          "iterations"?: number;
+          "live_table_seeds"?: Array<{
+            "alias"?: string;
+            "columns"?: Array<string>;
+            "profile"?: string;
+            "rows"?: Array<{
+              "delivery_attempts"?: number;
+              "id"?: string;
+              "state"?: string;
+              "values"?: Record<string, string>;
+              "version"?: number;
+            }>;
+          }>;
+          "log_level"?: string;
+          "project_id"?: string;
+          "redaction_rules"?: Array<{
+            "name"?: string;
+            "pattern"?: string;
+            "replacement"?: string;
+          }>;
+          "replay_profile"?: string;
+          "replay_session_id"?: string;
+          "run_id"?: string;
+          "runtime_overrides"?: ({
+            "appium"?: ({
+              "capabilities"?: Record<string, unknown>;
+              "element_timeout_ms"?: number;
+              "server_url"?: string;
+              "session_timeout_ms"?: number;
+            }) | null;
+            "auto_transactions"?: string;
+            "base_url"?: string;
+            "browser"?: ({
+              "device_profile"?: string;
+              "headless"?: (boolean) | null;
+              "orientation"?: string;
+              "touch_mode"?: (boolean) | null;
+            }) | null;
+            "browser_config"?: ({
+              "available_screen_height"?: number;
+              "available_screen_width"?: number;
+              "cache_content_urls"?: (boolean) | null;
+              "cache_enabled"?: (boolean) | null;
+              "capture_document_metrics"?: (boolean) | null;
+              "capture_interactions"?: (boolean) | null;
+              "capture_screenshots"?: string;
+              "check_newer_versions"?: (boolean) | null;
+              "client_certificates"?: Array<{
+                "cert_path"?: string;
+                "key_path"?: string;
+                "origin"?: string;
+                "passphrase"?: string;
+                "pfx_path"?: string;
+              }>;
+              "client_metrics"?: (boolean) | null;
+              "device_profile"?: string;
+              "download_resources"?: string;
+              "engine"?: string;
+              "ept_calibration"?: (boolean) | null;
+              "experience_canary"?: boolean;
+              "geolocation"?: {
+                "accuracy"?: (number) | null;
+                "latitude"?: (number) | null;
+                "longitude"?: (number) | null;
+              };
+              "har_artifact_dir"?: string;
+              "har_capture"?: string;
+              "har_capture_policy"?: string;
+              "har_sla_threshold_ms"?: number;
+              "headless"?: (boolean) | null;
+              "http_credentials"?: {
+                "origin"?: string;
+                "password"?: string;
+                "send"?: string;
+                "username"?: string;
+              };
+              "locale"?: string;
+              "new_user_per_iteration"?: (boolean) | null;
+              "orientation"?: string;
+              "proxy"?: {
+                "bypass"?: string;
+                "password"?: string;
+                "server"?: string;
+                "username"?: string;
+              };
+              "quic"?: string;
+              "review_policy"?: {
+                "allow_review_required"?: boolean;
+                "allow_reviewed_javascript"?: boolean;
+              };
+              "session"?: ({
+                "identities"?: Array<Record<string, unknown>>;
+                "jwt"?: (Record<string, unknown>) | null;
+                "preflight_url"?: string;
+                "start_gap_ms"?: number;
+                "strategy"?: string;
+              }) | null;
+              "slow_mo_ms"?: number;
+              "storage_state"?: string;
+              "system_language"?: string;
+              "timezone"?: string;
+              "touch_mode"?: (boolean) | null;
+              "traceparent"?: (boolean) | null;
+              "user_agent"?: string;
+              "viewport"?: {
+                "height"?: number;
+                "width"?: number;
+              };
+            }) | null;
+            "browser_emulation"?: ({
+              "browser_type"?: string;
+              "browser_version"?: string;
+              "cache"?: ({
+                "cache_content_urls"?: (boolean) | null;
+                "check_newer_versions"?: (boolean) | null;
+                "clear_cache_for_new_user"?: (boolean) | null;
+                "download_non_html_resources"?: (boolean) | null;
+                "new_user_each_iteration"?: (boolean) | null;
+                "simulate_cache"?: (boolean) | null;
+                "simulate_prefetch"?: (boolean) | null;
+              }) | null;
+              "custom_user_agent"?: string;
+              "language"?: string;
+              "mode"?: string;
+              "platform"?: string;
+            }) | null;
+            "database"?: ({
+              "conn_max_lifetime_ms"?: number;
+              "driver"?: string;
+              "dsn"?: string;
+              "dsn_secret"?: string;
+              "max_idle_conns"?: number;
+              "max_open_conns"?: number;
+              "max_rows"?: number;
+              "query_timeout_ms"?: number;
+              "read_only"?: boolean;
+              "rollback_on_teardown"?: boolean;
+            }) | null;
+            "env"?: Record<string, string>;
+            "error_handling"?: ({
+              "continue_on_error"?: (boolean) | null;
+              "fail_transaction_on_error_message"?: (boolean) | null;
+              "honor_retry_after"?: boolean;
+              "max_retries"?: number;
+              "retry_after_max_ms"?: number;
+              "retry_backoff"?: string;
+              "retry_delay_ms"?: number;
+              "retry_on"?: Array<string>;
+              "snapshot_on_error"?: boolean;
+            }) | null;
+            "eventhubs"?: ({
+              "auth_type"?: string;
+              "checkpoint_container_url"?: string;
+              "connection_string"?: string;
+              "connection_string_secret"?: string;
+              "consumer_group"?: string;
+              "consumer_mode"?: string;
+              "event_hub"?: string;
+              "mock"?: boolean;
+              "namespace"?: string;
+              "observe_partition_tail"?: boolean;
+              "owner_level"?: (number) | null;
+              "partition_id"?: string;
+              "partition_key"?: string;
+              "processor_max_partitions"?: number;
+              "start_position"?: string;
+              "tail_poll_interval_ms"?: number;
+              "timeout_ms"?: number;
+            }) | null;
+            "grpc"?: ({
+              "authority"?: string;
+              "max_recv_msg_size"?: number;
+              "metadata"?: Record<string, string>;
+              "plain_text"?: boolean;
+              "proto_files"?: Array<string>;
+              "timeout_ms"?: number;
+              "use_reflection"?: boolean;
+            }) | null;
+            "http"?: ({
+              "accept_encoding"?: string;
+              "accept_language"?: string;
+              "aura_recorded_failures"?: string;
+              "auth"?: {
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              };
+              "cache_enabled"?: (boolean) | null;
+              "cache_excluded_mime_types"?: Array<string>;
+              "cache_max_unused_iterations"?: number;
+              "challenge_delay_ms"?: number;
+              "clear_cookies_per_iteration"?: (boolean) | null;
+              "connect_timeout_ms"?: number;
+              "content_check_error_limit"?: number;
+              "cookies_enabled"?: (boolean) | null;
+              "default_header_list"?: Array<Record<string, unknown>>;
+              "default_headers"?: Record<string, string>;
+              "dns_cache"?: (boolean) | null;
+              "fail_noncritical_resources"?: (boolean) | null;
+              "html_excluded_mime_types"?: Array<string>;
+              "html_parse_mode"?: string;
+              "http_errors_as_warnings"?: (boolean) | null;
+              "idle_timeout_ms"?: number;
+              "ip_version"?: string;
+              "keep_alive"?: (boolean) | null;
+              "legacy_html_checks"?: (boolean) | null;
+              "max_conns_per_host"?: number;
+              "max_idle_conns"?: number;
+              "max_meta_refresh"?: number;
+              "max_redirects"?: (number) | null;
+              "page_timeout_ms"?: number;
+              "proxy"?: {
+                "no_proxy"?: Array<string>;
+                "pac_url"?: string;
+                "password"?: string;
+                "url"?: string;
+                "username"?: string;
+              };
+              "proxy_mode"?: string;
+              "quic"?: ({
+                "alt_svc_cache"?: string;
+                "broken_ttl_ms"?: (number) | null;
+                "handshake_timeout_ms"?: number;
+                "keep_alive_ms"?: number;
+                "max_idle_timeout_ms"?: number;
+              }) | null;
+              "receive_buffer_bytes"?: number;
+              "request_timeout_ms"?: number;
+              "resource_timeout_as_warning"?: (boolean) | null;
+              "tls"?: {
+                "ca_cert_file"?: string;
+                "client_cert_file"?: string;
+                "client_key_file"?: string;
+                "insecure_skip_verify"?: boolean;
+                "max_version"?: string;
+                "min_version"?: string;
+              };
+              "tls_timeout_ms"?: number;
+              "traceparent"?: (boolean) | null;
+              "traceparent_sampled"?: (boolean) | null;
+              "user_agent"?: string;
+              "version"?: string;
+            }) | null;
+            "iterations"?: (number) | null;
+            "java_http"?: ({
+              "accept"?: string;
+              "body_encoding"?: string;
+              "codec"?: string;
+              "content_type"?: string;
+              "extractor_type"?: string;
+              "helper_mode"?: string;
+              "object_schema"?: string;
+              "preserve_binary_result"?: boolean;
+              "request_mapping"?: Record<string, string>;
+              "response_mapping"?: Record<string, string>;
+            }) | null;
+            "java_vuser"?: ({
+              "action_timeout_ms"?: number;
+              "additional_vm_parameters"?: Array<string>;
+              "classpath"?: Array<string>;
+              "dedicated_class_loader"?: (boolean) | null;
+              "jdk_home"?: string;
+              "jdk_selection"?: string;
+              "jvm_sharing"?: string;
+              "param_left_brace"?: string;
+              "param_right_brace"?: string;
+              "skip_parameter_evaluation"?: (boolean) | null;
+              "startup_timeout_ms"?: number;
+              "use_xbootclasspath"?: (boolean) | null;
+              "vusers_per_jvm"?: number;
+            }) | null;
+            "jms"?: ({
+              "acknowledgement"?: string;
+              "broker_url"?: string;
+              "client_id"?: string;
+              "delivery_mode"?: string;
+              "destination"?: string;
+              "destination_type"?: string;
+              "message_vpn"?: string;
+              "mock"?: boolean;
+              "password"?: string;
+              "properties"?: Record<string, string>;
+              "provider"?: string;
+              "reply_to"?: string;
+              "subscription"?: string;
+              "timeout_ms"?: number;
+              "tls"?: ({
+                "ca_cert_secret"?: string;
+                "insecure_skip_verify"?: boolean;
+                "trust_store_ref"?: string;
+              }) | null;
+              "username"?: string;
+            }) | null;
+            "kafka"?: ({
+              "acks"?: string;
+              "auto_offset_reset"?: string;
+              "brokers"?: Array<string>;
+              "client_id"?: string;
+              "compression"?: string;
+              "consumer_group"?: string;
+              "consumer_transactions"?: boolean;
+              "idempotence"?: string;
+              "isolation_level"?: string;
+              "max_message_bytes"?: number;
+              "mock"?: boolean;
+              "oauth"?: ({
+                "authentication_method"?: string;
+                "client_id"?: string;
+                "client_secret"?: string;
+                "client_secret_ref"?: string;
+                "mode"?: string;
+                "scope"?: string;
+                "token_url"?: string;
+              }) | null;
+              "oauth_scope"?: string;
+              "partition_strategy"?: string;
+              "partitions"?: number;
+              "producer"?: ({
+                "admission_timeout_ms"?: (number) | null;
+                "batch_bytes"?: (number) | null;
+                "buffer_bytes"?: (number) | null;
+                "delivery_timeout_ms"?: (number) | null;
+                "linger_ms"?: (number) | null;
+                "max_in_flight_requests"?: (number) | null;
+                "request_timeout_ms"?: (number) | null;
+                "retries"?: (number) | null;
+              }) | null;
+              "profile"?: string;
+              "properties"?: Record<string, string>;
+              "sasl_mechanism"?: string;
+              "sasl_password"?: string;
+              "sasl_password_secret"?: string;
+              "sasl_username"?: string;
+              "schema"?: string;
+              "schema_id"?: number;
+              "schema_registry_url"?: string;
+              "security_protocol"?: string;
+              "serialization"?: string;
+              "subject"?: string;
+              "timeout_ms"?: number;
+              "tls"?: ({
+                "ca_cert_file"?: string;
+                "client_cert_file"?: string;
+                "client_key_file"?: string;
+                "insecure_skip_verify"?: boolean;
+                "max_version"?: string;
+                "min_version"?: string;
+              }) | null;
+              "topic"?: string;
+              "transactional_id"?: string;
+            }) | null;
+            "log"?: ({
+              "error_buffer_bytes"?: number;
+              "extended_options"?: Array<string>;
+              "level"?: string;
+              "max_response_bytes"?: number;
+              "on_error_only"?: boolean;
+              "redact_run_evidence"?: (boolean) | null;
+            }) | null;
+            "log_level"?: string;
+            "network"?: ({
+              "address"?: string;
+              "base_dn"?: string;
+              "from"?: string;
+              "host"?: string;
+              "password"?: string;
+              "port"?: number;
+              "subprotocol"?: string;
+              "timeout_ms"?: number;
+              "tls"?: boolean;
+              "to"?: Array<string>;
+              "username"?: string;
+            }) | null;
+            "override_fields"?: Array<string>;
+            "pacing"?: ({
+              "arrival_process"?: string;
+              "burstiness"?: number;
+              "delay_ms"?: number;
+              "interval_ms"?: number;
+              "max_delay_ms"?: number;
+              "max_interval_ms"?: number;
+              "min_delay_ms"?: number;
+              "min_interval_ms"?: number;
+              "quota"?: ({
+                "adaptive_aimd"?: boolean;
+                "burst_tokens"?: number;
+                "default_tokens"?: number;
+                "estimated_tokens_per_request"?: number;
+                "headroom_ratio"?: number;
+                "rpm"?: number;
+                "tpm"?: number;
+              }) | null;
+              "rate_stages"?: Array<{
+                "duration_seconds"?: number;
+                "end_tps"?: (number) | null;
+                "target_tps"?: number;
+                "warmup"?: boolean;
+              }>;
+              "seed"?: (number) | null;
+              "tps"?: number;
+              "type"?: string;
+            }) | null;
+            "redaction_rules"?: Array<{
+              "name"?: string;
+              "pattern"?: string;
+              "replacement"?: string;
+            }>;
+            "results"?: ({
+              "csv_exports"?: Array<{
+                "action_name"?: string;
+                "columns"?: Array<Record<string, unknown>>;
+                "file_name"?: string;
+                "id"?: string;
+              }>;
+              "message_detail"?: ({
+                "include_resources"?: (boolean) | null;
+                "max_item_bytes"?: number;
+                "max_items"?: number;
+                "max_total_bytes"?: number;
+                "mode"?: string;
+                "sample_rate"?: number;
+              }) | null;
+              "property_analytics"?: Array<{
+                "extraction"?: string;
+                "name"?: string;
+                "values"?: Array<string>;
+              }>;
+              "protocol_mix"?: ({
+                "max_fallback_ratio"?: (number) | null;
+                "max_quic_failure_ratio"?: (number) | null;
+                "min_samples"?: number;
+              }) | null;
+            }) | null;
+            "run_logic"?: ({
+              "action_sequence"?: Array<string>;
+              "auto_transactions"?: string;
+              "block_scheduling"?: string;
+              "blocks"?: Array<{
+                "children"?: Array<Record<string, unknown>>;
+                "iterations"?: number;
+                "mode"?: string;
+                "name"?: string;
+              }>;
+              "global_iterations"?: number;
+              "iterations"?: number;
+              "max_in_flight"?: number;
+              "max_transactions"?: number;
+              "termination_mode"?: string;
+              "workload_model"?: string;
+            }) | null;
+            "soap"?: ({
+              "fault_handling"?: {
+                "fail_on_fault"?: (boolean) | null;
+              };
+              "namespaces"?: Record<string, string>;
+              "version"?: string;
+              "ws_security"?: ({
+                "timestamp"?: (Record<string, unknown>) | null;
+                "username_token"?: (Record<string, unknown>) | null;
+              }) | null;
+            }) | null;
+            "think_time"?: ({
+              "distribution"?: string;
+              "force"?: boolean;
+              "ignore"?: boolean;
+              "limit_ms"?: number;
+              "max_ms"?: number;
+              "max_percent"?: number;
+              "mean_ms"?: number;
+              "min_ms"?: number;
+              "min_percent"?: number;
+              "multiplier"?: number;
+              "std_ms"?: number;
+              "type"?: string;
+            }) | null;
+            "web_runtime"?: ({
+              "additional_attributes"?: Record<string, string>;
+              "content_checks"?: Array<{
+                "case_insensitive"?: boolean;
+                "fail_if_found"?: (boolean) | null;
+                "left_boundary"?: string;
+                "right_boundary"?: string;
+                "scope"?: string;
+                "text"?: string;
+              }>;
+              "data_formatting"?: {
+                "auto_detect"?: boolean;
+                "chain"?: Array<Record<string, unknown>>;
+              };
+              "download_filters"?: {
+                "hosts"?: Array<string>;
+                "mode"?: string;
+              };
+              "network_profiles"?: Array<{
+                "name"?: string;
+                "weight"?: number;
+              }>;
+              "network_simulation"?: {
+                "bandwidth_kbps"?: number;
+                "jitter_ms"?: number;
+                "latency_ms"?: number;
+                "mode"?: string;
+                "packet_loss_pct"?: number;
+                "preset"?: string;
+              };
+              "source_ips"?: Array<string>;
+              "streaming"?: {
+                "bandwidth_estimation"?: string;
+                "buffer_size_seconds"?: number;
+                "fixed_bitrate_kbps"?: number;
+                "mode"?: string;
+              };
+            }) | null;
+            "websocket"?: ({
+              "callback_interval_ms"?: number;
+              "compression"?: boolean;
+              "max_message_size"?: number;
+              "origin"?: string;
+              "read_timeout_ms"?: number;
+              "reconnect"?: (boolean) | null;
+              "subprotocol"?: string;
+              "write_timeout_ms"?: number;
+            }) | null;
+          }) | null;
+          "runtime_profile"?: ({
+            "browser_engine"?: string;
+            "capture_mode"?: string;
+            "device_profile"?: string;
+            "experience_canary"?: boolean;
+            "failure_policy"?: string;
+            "har_capture_policy"?: string;
+            "har_options"?: ({
+              "bodies"?: string;
+              "max_body_bytes"?: number;
+              "max_total_body_bytes"?: number;
+              "redirects"?: boolean;
+              "timings"?: boolean;
+            }) | null;
+            "headless"?: (boolean) | null;
+            "ignore_think_time"?: boolean;
+            "log_level"?: string;
+            "name"?: string;
+            "network_trace"?: (boolean) | null;
+          }) | null;
+          "script": ({
+            "actions"?: Array<{
+              "assertions"?: Array<Record<string, unknown>>;
+              "attribution"?: ({
+                "hierarchy_path"?: string;
+                "page_name"?: string;
+              }) | null;
+              "auth"?: ({
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              }) | null;
+              "body"?: string;
+              "body_encoding"?: string;
+              "body_file"?: string;
+              "body_multipart"?: ({
+                "parts"?: Array<Record<string, unknown>>;
+              }) | null;
+              "body_template_encoding"?: string;
+              "capture"?: ({
+                "full_page"?: boolean;
+                "html"?: boolean;
+                "screenshot"?: boolean;
+              }) | null;
+              "control"?: ({
+                "branches"?: Array<Record<string, unknown>>;
+                "cases"?: Array<Record<string, unknown>>;
+                "concurrency"?: number;
+                "condition"?: (Record<string, unknown>) | null;
+                "count"?: number;
+                "default"?: Array<Record<string, unknown>>;
+                "do_while"?: boolean;
+                "else"?: Array<Record<string, unknown>>;
+                "fail_fast"?: boolean;
+                "for_each"?: (Record<string, unknown>) | null;
+                "max_iterations"?: number;
+                "steps"?: Array<Record<string, unknown>>;
+              }) | null;
+              "extractors"?: Array<Record<string, unknown>>;
+              "header_list"?: Array<Record<string, unknown>>;
+              "headers"?: Record<string, string>;
+              "http_version"?: "auto" | "1.1" | "2" | "auto+h3" | "3";
+              "max_redirects"?: (number) | null;
+              "metadata"?: Record<string, unknown>;
+              "method"?: string;
+              "name"?: string;
+              "object_ref"?: string;
+              "pacing_ids"?: Array<string>;
+              "params"?: Record<string, unknown>;
+              "selector"?: string;
+              "soap"?: ({
+                "action"?: string;
+                "body_mode"?: string;
+                "operation"?: string;
+              }) | null;
+              "sync"?: ({
+                "stable_ms"?: number;
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+              "target"?: string;
+              "think_time"?: {
+                "distribution"?: string;
+                "force"?: boolean;
+                "ignore"?: boolean;
+                "limit_ms"?: number;
+                "max_ms"?: number;
+                "max_percent"?: number;
+                "mean_ms"?: number;
+                "min_ms"?: number;
+                "min_percent"?: number;
+                "multiplier"?: number;
+                "std_ms"?: number;
+                "type"?: string;
+              };
+              "think_time_after"?: boolean;
+              "timeout_ms"?: number;
+              "type"?: string;
+              "value"?: string;
+              "wait_for"?: ({
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+            }>;
+            "archived_at"?: (string) | null;
+            "config"?: {
+              "appium"?: {
+                "capabilities"?: Record<string, unknown>;
+                "element_timeout_ms"?: number;
+                "server_url"?: string;
+                "session_timeout_ms"?: number;
+              };
+              "base_url"?: string;
+              "browser"?: {
+                "available_screen_height"?: number;
+                "available_screen_width"?: number;
+                "cache_content_urls"?: (boolean) | null;
+                "cache_enabled"?: (boolean) | null;
+                "capture_document_metrics"?: (boolean) | null;
+                "capture_interactions"?: (boolean) | null;
+                "capture_screenshots"?: string;
+                "check_newer_versions"?: (boolean) | null;
+                "client_certificates"?: Array<Record<string, unknown>>;
+                "client_metrics"?: (boolean) | null;
+                "device_profile"?: string;
+                "download_resources"?: string;
+                "engine"?: string;
+                "ept_calibration"?: (boolean) | null;
+                "experience_canary"?: boolean;
+                "geolocation"?: Record<string, unknown>;
+                "har_artifact_dir"?: string;
+                "har_capture"?: string;
+                "har_capture_policy"?: string;
+                "har_sla_threshold_ms"?: number;
+                "headless"?: (boolean) | null;
+                "http_credentials"?: Record<string, unknown>;
+                "locale"?: string;
+                "new_user_per_iteration"?: (boolean) | null;
+                "orientation"?: string;
+                "proxy"?: Record<string, unknown>;
+                "quic"?: string;
+                "review_policy"?: Record<string, unknown>;
+                "session"?: (Record<string, unknown>) | null;
+                "slow_mo_ms"?: number;
+                "storage_state"?: string;
+                "system_language"?: string;
+                "timezone"?: string;
+                "touch_mode"?: (boolean) | null;
+                "traceparent"?: (boolean) | null;
+                "user_agent"?: string;
+                "viewport"?: Record<string, unknown>;
+              };
+              "browser_emulation"?: ({
+                "browser_type"?: string;
+                "browser_version"?: string;
+                "cache"?: (Record<string, unknown>) | null;
+                "custom_user_agent"?: string;
+                "language"?: string;
+                "mode"?: string;
+                "platform"?: string;
+              }) | null;
+              "bruno"?: {
+                "bundle_ref"?: string;
+                "bundle_sha256"?: string;
+                "compatibility_version"?: string;
+                "default_environment"?: string;
+                "default_global_environment"?: string;
+                "dependency_snapshot_ref"?: string;
+                "limits"?: Record<string, unknown>;
+                "manifest_sha256"?: string;
+                "persist_session_across_iterations"?: boolean;
+                "runner_profile"?: string;
+                "sandbox"?: string;
+                "secret_bindings"?: Record<string, string>;
+                "source_format"?: string;
+                "source_revision"?: string;
+              };
+              "database"?: {
+                "conn_max_lifetime_ms"?: number;
+                "driver"?: string;
+                "dsn"?: string;
+                "dsn_secret"?: string;
+                "max_idle_conns"?: number;
+                "max_open_conns"?: number;
+                "max_rows"?: number;
+                "query_timeout_ms"?: number;
+                "read_only"?: boolean;
+                "rollback_on_teardown"?: boolean;
+              };
+              "error_handling"?: {
+                "continue_on_error"?: (boolean) | null;
+                "fail_transaction_on_error_message"?: (boolean) | null;
+                "honor_retry_after"?: boolean;
+                "max_retries"?: number;
+                "retry_after_max_ms"?: number;
+                "retry_backoff"?: string;
+                "retry_delay_ms"?: number;
+                "retry_on"?: Array<string>;
+                "snapshot_on_error"?: boolean;
+              };
+              "eventhubs"?: {
+                "auth_type"?: string;
+                "checkpoint_container_url"?: string;
+                "connection_string"?: string;
+                "connection_string_secret"?: string;
+                "consumer_group"?: string;
+                "consumer_mode"?: string;
+                "event_hub"?: string;
+                "mock"?: boolean;
+                "namespace"?: string;
+                "observe_partition_tail"?: boolean;
+                "owner_level"?: (number) | null;
+                "partition_id"?: string;
+                "partition_key"?: string;
+                "processor_max_partitions"?: number;
+                "start_position"?: string;
+                "tail_poll_interval_ms"?: number;
+                "timeout_ms"?: number;
+              };
+              "grpc"?: {
+                "authority"?: string;
+                "max_recv_msg_size"?: number;
+                "metadata"?: Record<string, string>;
+                "plain_text"?: boolean;
+                "proto_files"?: Array<string>;
+                "timeout_ms"?: number;
+                "use_reflection"?: boolean;
+              };
+              "http"?: {
+                "accept_encoding"?: string;
+                "accept_language"?: string;
+                "aura_recorded_failures"?: string;
+                "auth"?: Record<string, unknown>;
+                "cache_enabled"?: (boolean) | null;
+                "cache_excluded_mime_types"?: Array<string>;
+                "cache_max_unused_iterations"?: number;
+                "challenge_delay_ms"?: number;
+                "clear_cookies_per_iteration"?: (boolean) | null;
+                "connect_timeout_ms"?: number;
+                "content_check_error_limit"?: number;
+                "cookies_enabled"?: (boolean) | null;
+                "default_header_list"?: Array<Record<string, unknown>>;
+                "default_headers"?: Record<string, string>;
+                "dns_cache"?: (boolean) | null;
+                "fail_noncritical_resources"?: (boolean) | null;
+                "html_excluded_mime_types"?: Array<string>;
+                "html_parse_mode"?: string;
+                "http_errors_as_warnings"?: (boolean) | null;
+                "idle_timeout_ms"?: number;
+                "ip_version"?: string;
+                "keep_alive"?: (boolean) | null;
+                "legacy_html_checks"?: (boolean) | null;
+                "max_conns_per_host"?: number;
+                "max_idle_conns"?: number;
+                "max_meta_refresh"?: number;
+                "max_redirects"?: (number) | null;
+                "page_timeout_ms"?: number;
+                "proxy"?: Record<string, unknown>;
+                "proxy_mode"?: string;
+                "quic"?: (Record<string, unknown>) | null;
+                "receive_buffer_bytes"?: number;
+                "request_timeout_ms"?: number;
+                "resource_timeout_as_warning"?: (boolean) | null;
+                "tls"?: Record<string, unknown>;
+                "tls_timeout_ms"?: number;
+                "traceparent"?: (boolean) | null;
+                "traceparent_sampled"?: (boolean) | null;
+                "user_agent"?: string;
+                "version"?: string;
+              };
+              "java_http"?: {
+                "accept"?: string;
+                "body_encoding"?: string;
+                "codec"?: string;
+                "content_type"?: string;
+                "extractor_type"?: string;
+                "helper_mode"?: string;
+                "object_schema"?: string;
+                "preserve_binary_result"?: boolean;
+                "request_mapping"?: Record<string, string>;
+                "response_mapping"?: Record<string, string>;
+              };
+              "java_vuser"?: {
+                "action_timeout_ms"?: number;
+                "additional_vm_parameters"?: Array<string>;
+                "classpath"?: Array<string>;
+                "classpath_assets"?: Array<Record<string, unknown>>;
+                "dedicated_class_loader"?: (boolean) | null;
+                "enabled"?: boolean;
+                "harness_jar"?: string;
+                "jdk_home"?: string;
+                "jdk_selection"?: string;
+                "jvm_sharing"?: string;
+                "max_processes"?: number;
+                "param_left_brace"?: string;
+                "param_right_brace"?: string;
+                "runner_command"?: string;
+                "skip_parameter_evaluation"?: (boolean) | null;
+                "startup_timeout_ms"?: number;
+                "use_xbootclasspath"?: (boolean) | null;
+                "vusers_per_jvm"?: number;
+                "work_dir"?: string;
+              };
+              "jmeter"?: ({
+                "configuration_id"?: string;
+                "context_confirmed"?: boolean;
+                "producer_lifecycle"?: string;
+                "profile"?: string;
+                "sample_timing"?: string;
+                "source_group_id"?: string;
+                "source_plan_id"?: string;
+                "timezone"?: string;
+              }) | null;
+              "jms"?: {
+                "acknowledgement"?: string;
+                "broker_url"?: string;
+                "client_id"?: string;
+                "delivery_mode"?: string;
+                "destination"?: string;
+                "destination_type"?: string;
+                "message_vpn"?: string;
+                "mock"?: boolean;
+                "password"?: string;
+                "properties"?: Record<string, string>;
+                "provider"?: string;
+                "reply_to"?: string;
+                "subscription"?: string;
+                "timeout_ms"?: number;
+                "tls"?: (Record<string, unknown>) | null;
+                "username"?: string;
+              };
+              "kafka"?: {
+                "acks"?: string;
+                "auto_offset_reset"?: string;
+                "brokers"?: Array<string>;
+                "client_id"?: string;
+                "compression"?: string;
+                "consumer_group"?: string;
+                "consumer_transactions"?: boolean;
+                "idempotence"?: string;
+                "isolation_level"?: string;
+                "max_message_bytes"?: number;
+                "mock"?: boolean;
+                "oauth"?: (Record<string, unknown>) | null;
+                "oauth_scope"?: string;
+                "partition_strategy"?: string;
+                "partitions"?: number;
+                "producer"?: (Record<string, unknown>) | null;
+                "profile"?: string;
+                "properties"?: Record<string, string>;
+                "sasl_mechanism"?: string;
+                "sasl_password"?: string;
+                "sasl_password_secret"?: string;
+                "sasl_username"?: string;
+                "schema"?: string;
+                "schema_id"?: number;
+                "schema_registry_url"?: string;
+                "security_protocol"?: string;
+                "serialization"?: string;
+                "subject"?: string;
+                "timeout_ms"?: number;
+                "tls"?: (Record<string, unknown>) | null;
+                "topic"?: string;
+                "transactional_id"?: string;
+              };
+              "log"?: {
+                "error_buffer_bytes"?: number;
+                "extended_options"?: Array<string>;
+                "level"?: string;
+                "max_response_bytes"?: number;
+                "on_error_only"?: boolean;
+                "redact_run_evidence"?: (boolean) | null;
+              };
+              "native_services"?: ({
+                "live_tables"?: Array<Record<string, unknown>>;
+              }) | null;
+              "network"?: {
+                "address"?: string;
+                "base_dn"?: string;
+                "from"?: string;
+                "host"?: string;
+                "password"?: string;
+                "port"?: number;
+                "subprotocol"?: string;
+                "timeout_ms"?: number;
+                "tls"?: boolean;
+                "to"?: Array<string>;
+                "username"?: string;
+              };
+              "observability"?: {
+                "external_metrics"?: Array<Record<string, unknown>>;
+                "trace_carrier"?: string;
+              };
+              "pacing"?: {
+                "arrival_process"?: string;
+                "burstiness"?: number;
+                "delay_ms"?: number;
+                "interval_ms"?: number;
+                "max_delay_ms"?: number;
+                "max_interval_ms"?: number;
+                "min_delay_ms"?: number;
+                "min_interval_ms"?: number;
+                "quota"?: (Record<string, unknown>) | null;
+                "rate_stages"?: Array<Record<string, unknown>>;
+                "seed"?: (number) | null;
+                "tps"?: number;
+                "type"?: string;
+              };
+              "results"?: {
+                "csv_exports"?: Array<Record<string, unknown>>;
+                "message_detail"?: (Record<string, unknown>) | null;
+                "property_analytics"?: Array<Record<string, unknown>>;
+                "protocol_mix"?: (Record<string, unknown>) | null;
+              };
+              "run_logic"?: {
+                "action_sequence"?: Array<string>;
+                "auto_transactions"?: string;
+                "block_scheduling"?: string;
+                "blocks"?: Array<Record<string, unknown>>;
+                "global_iterations"?: number;
+                "iterations"?: number;
+                "max_in_flight"?: number;
+                "max_transactions"?: number;
+                "termination_mode"?: string;
+                "workload_model"?: string;
+              };
+              "sampler_schedules"?: Array<{
+                "id"?: string;
+                "segments"?: Array<Record<string, unknown>>;
+              }>;
+              "sapgui"?: {
+                "auto_logon"?: boolean;
+                "client"?: string;
+                "connection_string"?: string;
+                "language"?: string;
+                "password"?: string;
+                "session_behavior"?: string;
+                "sync_timeout_ms"?: number;
+                "username"?: string;
+              };
+              "soap"?: {
+                "fault_handling"?: Record<string, unknown>;
+                "namespaces"?: Record<string, string>;
+                "version"?: string;
+                "ws_security"?: (Record<string, unknown>) | null;
+              };
+              "think_time"?: {
+                "distribution"?: string;
+                "force"?: boolean;
+                "ignore"?: boolean;
+                "limit_ms"?: number;
+                "max_ms"?: number;
+                "max_percent"?: number;
+                "mean_ms"?: number;
+                "min_ms"?: number;
+                "min_percent"?: number;
+                "multiplier"?: number;
+                "std_ms"?: number;
+                "type"?: string;
+              };
+              "web_runtime"?: {
+                "additional_attributes"?: Record<string, string>;
+                "content_checks"?: Array<Record<string, unknown>>;
+                "data_formatting"?: Record<string, unknown>;
+                "download_filters"?: Record<string, unknown>;
+                "network_profiles"?: Array<Record<string, unknown>>;
+                "network_simulation"?: Record<string, unknown>;
+                "source_ips"?: Array<string>;
+                "streaming"?: Record<string, unknown>;
+              };
+              "websocket"?: {
+                "callback_interval_ms"?: number;
+                "compression"?: boolean;
+                "max_message_size"?: number;
+                "origin"?: string;
+                "read_timeout_ms"?: number;
+                "reconnect"?: (boolean) | null;
+                "subprotocol"?: string;
+                "write_timeout_ms"?: number;
+              };
+            };
+            "created_at"?: string;
+            "data_sources"?: Array<{
+              "columns"?: Array<string>;
+              "content_type"?: string;
+              "delimiter"?: string;
+              "encoding"?: string;
+              "fields"?: Record<string, string>;
+              "file_name"?: string;
+              "first_row_header"?: boolean;
+              "inline_data"?: string;
+              "name"?: string;
+              "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
+              "staged_asset"?: string;
+              "storage_ref"?: string;
+              "strategy"?: string;
+              "type"?: string;
+            }>;
+            "folder_id"?: (string) | null;
+            "generated_by"?: string;
+            "generated_from"?: string;
+            "goal_config"?: ({
+              "max_avg_server_processing_ms"?: (number) | null;
+              "max_avg_transfer_ms"?: (number) | null;
+              "max_error_count"?: (number) | null;
+              "max_error_pct"?: (number) | null;
+              "max_vusers"?: (number) | null;
+              "min_vusers"?: (number) | null;
+              "p95_latency_ms"?: (number) | null;
+              "sla_breach_window"?: string;
+              "stop_on_max_errors"?: boolean;
+              "stop_on_sla_breach"?: boolean;
+              "target_average_tps"?: (number) | null;
+              "transaction_rules"?: Array<{
+                "comparator"?: string;
+                "group"?: string;
+                "iterations"?: string;
+                "metric"?: string;
+                "phase"?: string;
+                "population"?: string;
+                "protocol"?: string;
+                "severity"?: string;
+                "threshold"?: number;
+                "transaction"?: string;
+              }>;
+            }) | null;
+            "id"?: string;
+            "init"?: Array<{
+              "assertions"?: Array<Record<string, unknown>>;
+              "attribution"?: ({
+                "hierarchy_path"?: string;
+                "page_name"?: string;
+              }) | null;
+              "auth"?: ({
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              }) | null;
+              "body"?: string;
+              "body_encoding"?: string;
+              "body_file"?: string;
+              "body_multipart"?: ({
+                "parts"?: Array<Record<string, unknown>>;
+              }) | null;
+              "body_template_encoding"?: string;
+              "capture"?: ({
+                "full_page"?: boolean;
+                "html"?: boolean;
+                "screenshot"?: boolean;
+              }) | null;
+              "control"?: ({
+                "branches"?: Array<Record<string, unknown>>;
+                "cases"?: Array<Record<string, unknown>>;
+                "concurrency"?: number;
+                "condition"?: (Record<string, unknown>) | null;
+                "count"?: number;
+                "default"?: Array<Record<string, unknown>>;
+                "do_while"?: boolean;
+                "else"?: Array<Record<string, unknown>>;
+                "fail_fast"?: boolean;
+                "for_each"?: (Record<string, unknown>) | null;
+                "max_iterations"?: number;
+                "steps"?: Array<Record<string, unknown>>;
+              }) | null;
+              "extractors"?: Array<Record<string, unknown>>;
+              "header_list"?: Array<Record<string, unknown>>;
+              "headers"?: Record<string, string>;
+              "http_version"?: "auto" | "1.1" | "2" | "auto+h3" | "3";
+              "max_redirects"?: (number) | null;
+              "metadata"?: Record<string, unknown>;
+              "method"?: string;
+              "name"?: string;
+              "object_ref"?: string;
+              "pacing_ids"?: Array<string>;
+              "params"?: Record<string, unknown>;
+              "selector"?: string;
+              "soap"?: ({
+                "action"?: string;
+                "body_mode"?: string;
+                "operation"?: string;
+              }) | null;
+              "sync"?: ({
+                "stable_ms"?: number;
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+              "target"?: string;
+              "think_time"?: {
+                "distribution"?: string;
+                "force"?: boolean;
+                "ignore"?: boolean;
+                "limit_ms"?: number;
+                "max_ms"?: number;
+                "max_percent"?: number;
+                "mean_ms"?: number;
+                "min_ms"?: number;
+                "min_percent"?: number;
+                "multiplier"?: number;
+                "std_ms"?: number;
+                "type"?: string;
+              };
+              "think_time_after"?: boolean;
+              "timeout_ms"?: number;
+              "type"?: string;
+              "value"?: string;
+              "wait_for"?: ({
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+            }>;
+            "metadata"?: ({
+              "import"?: ({
+                "inputs"?: Record<string, Record<string, unknown>>;
+                "preserved"?: Record<string, unknown>;
+                "source"?: string;
+                "source_script_name"?: string;
+              }) | null;
+              "runtime_policy"?: ({
+                "allowed_target_hosts"?: Array<string>;
+              }) | null;
+            }) | null;
+            "name"?: string;
+            "parameters"?: Array<{
+              "auto_allocate"?: boolean;
+              "block_size"?: number;
+              "charset"?: string;
+              "column"?: string;
+              "data_source"?: string;
+              "end"?: number;
+              "format"?: string;
+              "format_dialect"?: string;
+              "length"?: number;
+              "max"?: number;
+              "min"?: number;
+              "name"?: string;
+              "offset_seconds"?: number;
+              "on_exhaustion"?: string;
+              "pad_char"?: string;
+              "pad_width"?: number;
+              "random_algorithm"?: string;
+              "same_line_as"?: string;
+              "scope"?: string;
+              "scope_id"?: string;
+              "seed"?: (number) | null;
+              "selection"?: string;
+              "start"?: number;
+              "start_row"?: number;
+              "step"?: number;
+              "timezone"?: string;
+              "type"?: string;
+              "update"?: string;
+              "value_for_each_vuser"?: boolean;
+              "values"?: Array<string>;
+            }>;
+            "project_id"?: string;
+            "protocol"?: string;
+            "ref_key"?: string;
+            "teardown"?: Array<{
+              "assertions"?: Array<Record<string, unknown>>;
+              "attribution"?: ({
+                "hierarchy_path"?: string;
+                "page_name"?: string;
+              }) | null;
+              "auth"?: ({
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              }) | null;
+              "body"?: string;
+              "body_encoding"?: string;
+              "body_file"?: string;
+              "body_multipart"?: ({
+                "parts"?: Array<Record<string, unknown>>;
+              }) | null;
+              "body_template_encoding"?: string;
+              "capture"?: ({
+                "full_page"?: boolean;
+                "html"?: boolean;
+                "screenshot"?: boolean;
+              }) | null;
+              "control"?: ({
+                "branches"?: Array<Record<string, unknown>>;
+                "cases"?: Array<Record<string, unknown>>;
+                "concurrency"?: number;
+                "condition"?: (Record<string, unknown>) | null;
+                "count"?: number;
+                "default"?: Array<Record<string, unknown>>;
+                "do_while"?: boolean;
+                "else"?: Array<Record<string, unknown>>;
+                "fail_fast"?: boolean;
+                "for_each"?: (Record<string, unknown>) | null;
+                "max_iterations"?: number;
+                "steps"?: Array<Record<string, unknown>>;
+              }) | null;
+              "extractors"?: Array<Record<string, unknown>>;
+              "header_list"?: Array<Record<string, unknown>>;
+              "headers"?: Record<string, string>;
+              "http_version"?: "auto" | "1.1" | "2" | "auto+h3" | "3";
+              "max_redirects"?: (number) | null;
+              "metadata"?: Record<string, unknown>;
+              "method"?: string;
+              "name"?: string;
+              "object_ref"?: string;
+              "pacing_ids"?: Array<string>;
+              "params"?: Record<string, unknown>;
+              "selector"?: string;
+              "soap"?: ({
+                "action"?: string;
+                "body_mode"?: string;
+                "operation"?: string;
+              }) | null;
+              "sync"?: ({
+                "stable_ms"?: number;
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+              "target"?: string;
+              "think_time"?: {
+                "distribution"?: string;
+                "force"?: boolean;
+                "ignore"?: boolean;
+                "limit_ms"?: number;
+                "max_ms"?: number;
+                "max_percent"?: number;
+                "mean_ms"?: number;
+                "min_ms"?: number;
+                "min_percent"?: number;
+                "multiplier"?: number;
+                "std_ms"?: number;
+                "type"?: string;
+              };
+              "think_time_after"?: boolean;
+              "timeout_ms"?: number;
+              "type"?: string;
+              "value"?: string;
+              "wait_for"?: ({
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+            }>;
+            "updated_at"?: string;
+            "version"?: string;
+          }) | null;
+          "start_paused"?: boolean;
+          "variables"?: Record<string, string>;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "data_requirements"?: Array<{
+              "data_source"?: string;
+              "exhaustion_policy": string;
+              "parameter": string;
+              "rows_available": number;
+              "rows_needed": unknown;
+            }>;
+            "effective_settings": {
+              "error_handling": string;
+              "iteration_cap": number;
+              "iteration_cap_overridden": boolean;
+              "log_level": string;
+              "network_profile": string;
+              "pacing": string;
+              "runtime_override_fields"?: Array<string>;
+              "think_time": string;
+            };
+            "issues"?: Array<string>;
+            "limits": {
+              "max_active": number;
+              "max_duration_seconds": number;
+              "max_iterations": number;
+              "max_per_project": number;
+              "max_vusers": number;
+            };
+            "preflight"?: ({
+              "action_count": number;
+              "blocking_variables"?: Array<string>;
+              "browser_required": boolean;
+              "checks"?: Array<{
+                "detail"?: string;
+                "id": string;
+                "label": string;
+                "status": string;
+              }>;
+              "config_blocking_variables"?: Array<string>;
+              "data_source_count": number;
+              "data_source_issues"?: Array<string>;
+              "expected_action_count": number;
+              "issues"?: Array<string>;
+              "late_produced_variables"?: Array<string>;
+              "missing_secrets"?: Array<string>;
+              "missing_variables"?: Array<string>;
+              "param_blocking_variables"?: Array<string>;
+              "parameter_count": number;
+              "placeholder_variables"?: Array<string>;
+              "required_environment"?: Array<string>;
+              "required_secrets"?: Array<string>;
+              "runtime_prerequisites"?: Array<string>;
+              "unreadable_environment"?: Array<string>;
+              "valid": boolean;
+              "warnings"?: Array<string>;
+            }) | null;
+            "valid": boolean;
+            "warnings"?: Array<string>;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleScriptDebugConcurrencyPreflightStored": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "break_on_failure"?: boolean;
+          "breakpoints"?: Array<{
+            "action_index"?: number;
+            "disabled"?: boolean;
+            "hit_count"?: number;
+            "iteration"?: (number) | null;
+            "once"?: boolean;
+            "phase"?: string;
+            "request_index"?: (number) | null;
+            "step_path"?: Array<string>;
+          }>;
+          "browser"?: ({
+            "available_screen_height"?: number;
+            "available_screen_width"?: number;
+            "cache_content_urls"?: (boolean) | null;
+            "cache_enabled"?: (boolean) | null;
+            "capture_document_metrics"?: (boolean) | null;
+            "capture_interactions"?: (boolean) | null;
+            "capture_screenshots"?: string;
+            "check_newer_versions"?: (boolean) | null;
+            "client_certificates"?: Array<{
+              "cert_path"?: string;
+              "key_path"?: string;
+              "origin"?: string;
+              "passphrase"?: string;
+              "pfx_path"?: string;
+            }>;
+            "client_metrics"?: (boolean) | null;
+            "device_profile"?: string;
+            "download_resources"?: string;
+            "engine"?: string;
+            "ept_calibration"?: (boolean) | null;
+            "experience_canary"?: boolean;
+            "geolocation"?: {
+              "accuracy"?: (number) | null;
+              "latitude"?: (number) | null;
+              "longitude"?: (number) | null;
+            };
+            "har_artifact_dir"?: string;
+            "har_capture"?: string;
+            "har_capture_policy"?: string;
+            "har_sla_threshold_ms"?: number;
+            "headless"?: (boolean) | null;
+            "http_credentials"?: {
+              "origin"?: string;
+              "password"?: string;
+              "send"?: string;
+              "username"?: string;
+            };
+            "locale"?: string;
+            "new_user_per_iteration"?: (boolean) | null;
+            "orientation"?: string;
+            "proxy"?: {
+              "bypass"?: string;
+              "password"?: string;
+              "server"?: string;
+              "username"?: string;
+            };
+            "quic"?: string;
+            "review_policy"?: {
+              "allow_review_required"?: boolean;
+              "allow_reviewed_javascript"?: boolean;
+            };
+            "session"?: ({
+              "identities"?: Array<{
+                "password"?: string;
+                "storage_state"?: string;
+                "username"?: string;
+              }>;
+              "jwt"?: ({
+                "audience"?: string;
+                "client_id"?: string;
+                "login_url"?: string;
+                "private_key"?: string;
+                "start_url"?: string;
+              }) | null;
+              "preflight_url"?: string;
+              "start_gap_ms"?: number;
+              "strategy"?: string;
+            }) | null;
+            "slow_mo_ms"?: number;
+            "storage_state"?: string;
+            "system_language"?: string;
+            "timezone"?: string;
+            "touch_mode"?: (boolean) | null;
+            "traceparent"?: (boolean) | null;
+            "user_agent"?: string;
+            "viewport"?: {
+              "height"?: number;
+              "width"?: number;
+            };
+          }) | null;
+          "concurrency": ({
+            "capture"?: {
+              "sampled_vusers"?: (number) | null;
+            };
+            "ramp_up_seconds"?: number;
+            "stop"?: {
+              "duration_seconds"?: number;
+              "iterations_per_vuser"?: number;
+              "mode"?: string;
+            };
+            "think_time"?: string;
+            "vusers"?: number;
+          }) | null;
+          "continue_on_error"?: (boolean) | null;
+          "expected_content_revision"?: string;
+          "group_name"?: string;
+          "ignore_think_time"?: (boolean) | null;
+          "iterations"?: number;
+          "live_table_seeds"?: Array<{
+            "alias"?: string;
+            "columns"?: Array<string>;
+            "profile"?: string;
+            "rows"?: Array<{
+              "delivery_attempts"?: number;
+              "id"?: string;
+              "state"?: string;
+              "values"?: Record<string, string>;
+              "version"?: number;
+            }>;
+          }>;
+          "log_level"?: string;
+          "project_id"?: string;
+          "redaction_rules"?: Array<{
+            "name"?: string;
+            "pattern"?: string;
+            "replacement"?: string;
+          }>;
+          "replay_profile"?: string;
+          "replay_session_id"?: string;
+          "run_id"?: string;
+          "runtime_overrides"?: ({
+            "appium"?: ({
+              "capabilities"?: Record<string, unknown>;
+              "element_timeout_ms"?: number;
+              "server_url"?: string;
+              "session_timeout_ms"?: number;
+            }) | null;
+            "auto_transactions"?: string;
+            "base_url"?: string;
+            "browser"?: ({
+              "device_profile"?: string;
+              "headless"?: (boolean) | null;
+              "orientation"?: string;
+              "touch_mode"?: (boolean) | null;
+            }) | null;
+            "browser_config"?: ({
+              "available_screen_height"?: number;
+              "available_screen_width"?: number;
+              "cache_content_urls"?: (boolean) | null;
+              "cache_enabled"?: (boolean) | null;
+              "capture_document_metrics"?: (boolean) | null;
+              "capture_interactions"?: (boolean) | null;
+              "capture_screenshots"?: string;
+              "check_newer_versions"?: (boolean) | null;
+              "client_certificates"?: Array<{
+                "cert_path"?: string;
+                "key_path"?: string;
+                "origin"?: string;
+                "passphrase"?: string;
+                "pfx_path"?: string;
+              }>;
+              "client_metrics"?: (boolean) | null;
+              "device_profile"?: string;
+              "download_resources"?: string;
+              "engine"?: string;
+              "ept_calibration"?: (boolean) | null;
+              "experience_canary"?: boolean;
+              "geolocation"?: {
+                "accuracy"?: (number) | null;
+                "latitude"?: (number) | null;
+                "longitude"?: (number) | null;
+              };
+              "har_artifact_dir"?: string;
+              "har_capture"?: string;
+              "har_capture_policy"?: string;
+              "har_sla_threshold_ms"?: number;
+              "headless"?: (boolean) | null;
+              "http_credentials"?: {
+                "origin"?: string;
+                "password"?: string;
+                "send"?: string;
+                "username"?: string;
+              };
+              "locale"?: string;
+              "new_user_per_iteration"?: (boolean) | null;
+              "orientation"?: string;
+              "proxy"?: {
+                "bypass"?: string;
+                "password"?: string;
+                "server"?: string;
+                "username"?: string;
+              };
+              "quic"?: string;
+              "review_policy"?: {
+                "allow_review_required"?: boolean;
+                "allow_reviewed_javascript"?: boolean;
+              };
+              "session"?: ({
+                "identities"?: Array<Record<string, unknown>>;
+                "jwt"?: (Record<string, unknown>) | null;
+                "preflight_url"?: string;
+                "start_gap_ms"?: number;
+                "strategy"?: string;
+              }) | null;
+              "slow_mo_ms"?: number;
+              "storage_state"?: string;
+              "system_language"?: string;
+              "timezone"?: string;
+              "touch_mode"?: (boolean) | null;
+              "traceparent"?: (boolean) | null;
+              "user_agent"?: string;
+              "viewport"?: {
+                "height"?: number;
+                "width"?: number;
+              };
+            }) | null;
+            "browser_emulation"?: ({
+              "browser_type"?: string;
+              "browser_version"?: string;
+              "cache"?: ({
+                "cache_content_urls"?: (boolean) | null;
+                "check_newer_versions"?: (boolean) | null;
+                "clear_cache_for_new_user"?: (boolean) | null;
+                "download_non_html_resources"?: (boolean) | null;
+                "new_user_each_iteration"?: (boolean) | null;
+                "simulate_cache"?: (boolean) | null;
+                "simulate_prefetch"?: (boolean) | null;
+              }) | null;
+              "custom_user_agent"?: string;
+              "language"?: string;
+              "mode"?: string;
+              "platform"?: string;
+            }) | null;
+            "database"?: ({
+              "conn_max_lifetime_ms"?: number;
+              "driver"?: string;
+              "dsn"?: string;
+              "dsn_secret"?: string;
+              "max_idle_conns"?: number;
+              "max_open_conns"?: number;
+              "max_rows"?: number;
+              "query_timeout_ms"?: number;
+              "read_only"?: boolean;
+              "rollback_on_teardown"?: boolean;
+            }) | null;
+            "env"?: Record<string, string>;
+            "error_handling"?: ({
+              "continue_on_error"?: (boolean) | null;
+              "fail_transaction_on_error_message"?: (boolean) | null;
+              "honor_retry_after"?: boolean;
+              "max_retries"?: number;
+              "retry_after_max_ms"?: number;
+              "retry_backoff"?: string;
+              "retry_delay_ms"?: number;
+              "retry_on"?: Array<string>;
+              "snapshot_on_error"?: boolean;
+            }) | null;
+            "eventhubs"?: ({
+              "auth_type"?: string;
+              "checkpoint_container_url"?: string;
+              "connection_string"?: string;
+              "connection_string_secret"?: string;
+              "consumer_group"?: string;
+              "consumer_mode"?: string;
+              "event_hub"?: string;
+              "mock"?: boolean;
+              "namespace"?: string;
+              "observe_partition_tail"?: boolean;
+              "owner_level"?: (number) | null;
+              "partition_id"?: string;
+              "partition_key"?: string;
+              "processor_max_partitions"?: number;
+              "start_position"?: string;
+              "tail_poll_interval_ms"?: number;
+              "timeout_ms"?: number;
+            }) | null;
+            "grpc"?: ({
+              "authority"?: string;
+              "max_recv_msg_size"?: number;
+              "metadata"?: Record<string, string>;
+              "plain_text"?: boolean;
+              "proto_files"?: Array<string>;
+              "timeout_ms"?: number;
+              "use_reflection"?: boolean;
+            }) | null;
+            "http"?: ({
+              "accept_encoding"?: string;
+              "accept_language"?: string;
+              "aura_recorded_failures"?: string;
+              "auth"?: {
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              };
+              "cache_enabled"?: (boolean) | null;
+              "cache_excluded_mime_types"?: Array<string>;
+              "cache_max_unused_iterations"?: number;
+              "challenge_delay_ms"?: number;
+              "clear_cookies_per_iteration"?: (boolean) | null;
+              "connect_timeout_ms"?: number;
+              "content_check_error_limit"?: number;
+              "cookies_enabled"?: (boolean) | null;
+              "default_header_list"?: Array<Record<string, unknown>>;
+              "default_headers"?: Record<string, string>;
+              "dns_cache"?: (boolean) | null;
+              "fail_noncritical_resources"?: (boolean) | null;
+              "html_excluded_mime_types"?: Array<string>;
+              "html_parse_mode"?: string;
+              "http_errors_as_warnings"?: (boolean) | null;
+              "idle_timeout_ms"?: number;
+              "ip_version"?: string;
+              "keep_alive"?: (boolean) | null;
+              "legacy_html_checks"?: (boolean) | null;
+              "max_conns_per_host"?: number;
+              "max_idle_conns"?: number;
+              "max_meta_refresh"?: number;
+              "max_redirects"?: (number) | null;
+              "page_timeout_ms"?: number;
+              "proxy"?: {
+                "no_proxy"?: Array<string>;
+                "pac_url"?: string;
+                "password"?: string;
+                "url"?: string;
+                "username"?: string;
+              };
+              "proxy_mode"?: string;
+              "quic"?: ({
+                "alt_svc_cache"?: string;
+                "broken_ttl_ms"?: (number) | null;
+                "handshake_timeout_ms"?: number;
+                "keep_alive_ms"?: number;
+                "max_idle_timeout_ms"?: number;
+              }) | null;
+              "receive_buffer_bytes"?: number;
+              "request_timeout_ms"?: number;
+              "resource_timeout_as_warning"?: (boolean) | null;
+              "tls"?: {
+                "ca_cert_file"?: string;
+                "client_cert_file"?: string;
+                "client_key_file"?: string;
+                "insecure_skip_verify"?: boolean;
+                "max_version"?: string;
+                "min_version"?: string;
+              };
+              "tls_timeout_ms"?: number;
+              "traceparent"?: (boolean) | null;
+              "traceparent_sampled"?: (boolean) | null;
+              "user_agent"?: string;
+              "version"?: string;
+            }) | null;
+            "iterations"?: (number) | null;
+            "java_http"?: ({
+              "accept"?: string;
+              "body_encoding"?: string;
+              "codec"?: string;
+              "content_type"?: string;
+              "extractor_type"?: string;
+              "helper_mode"?: string;
+              "object_schema"?: string;
+              "preserve_binary_result"?: boolean;
+              "request_mapping"?: Record<string, string>;
+              "response_mapping"?: Record<string, string>;
+            }) | null;
+            "java_vuser"?: ({
+              "action_timeout_ms"?: number;
+              "additional_vm_parameters"?: Array<string>;
+              "classpath"?: Array<string>;
+              "dedicated_class_loader"?: (boolean) | null;
+              "jdk_home"?: string;
+              "jdk_selection"?: string;
+              "jvm_sharing"?: string;
+              "param_left_brace"?: string;
+              "param_right_brace"?: string;
+              "skip_parameter_evaluation"?: (boolean) | null;
+              "startup_timeout_ms"?: number;
+              "use_xbootclasspath"?: (boolean) | null;
+              "vusers_per_jvm"?: number;
+            }) | null;
+            "jms"?: ({
+              "acknowledgement"?: string;
+              "broker_url"?: string;
+              "client_id"?: string;
+              "delivery_mode"?: string;
+              "destination"?: string;
+              "destination_type"?: string;
+              "message_vpn"?: string;
+              "mock"?: boolean;
+              "password"?: string;
+              "properties"?: Record<string, string>;
+              "provider"?: string;
+              "reply_to"?: string;
+              "subscription"?: string;
+              "timeout_ms"?: number;
+              "tls"?: ({
+                "ca_cert_secret"?: string;
+                "insecure_skip_verify"?: boolean;
+                "trust_store_ref"?: string;
+              }) | null;
+              "username"?: string;
+            }) | null;
+            "kafka"?: ({
+              "acks"?: string;
+              "auto_offset_reset"?: string;
+              "brokers"?: Array<string>;
+              "client_id"?: string;
+              "compression"?: string;
+              "consumer_group"?: string;
+              "consumer_transactions"?: boolean;
+              "idempotence"?: string;
+              "isolation_level"?: string;
+              "max_message_bytes"?: number;
+              "mock"?: boolean;
+              "oauth"?: ({
+                "authentication_method"?: string;
+                "client_id"?: string;
+                "client_secret"?: string;
+                "client_secret_ref"?: string;
+                "mode"?: string;
+                "scope"?: string;
+                "token_url"?: string;
+              }) | null;
+              "oauth_scope"?: string;
+              "partition_strategy"?: string;
+              "partitions"?: number;
+              "producer"?: ({
+                "admission_timeout_ms"?: (number) | null;
+                "batch_bytes"?: (number) | null;
+                "buffer_bytes"?: (number) | null;
+                "delivery_timeout_ms"?: (number) | null;
+                "linger_ms"?: (number) | null;
+                "max_in_flight_requests"?: (number) | null;
+                "request_timeout_ms"?: (number) | null;
+                "retries"?: (number) | null;
+              }) | null;
+              "profile"?: string;
+              "properties"?: Record<string, string>;
+              "sasl_mechanism"?: string;
+              "sasl_password"?: string;
+              "sasl_password_secret"?: string;
+              "sasl_username"?: string;
+              "schema"?: string;
+              "schema_id"?: number;
+              "schema_registry_url"?: string;
+              "security_protocol"?: string;
+              "serialization"?: string;
+              "subject"?: string;
+              "timeout_ms"?: number;
+              "tls"?: ({
+                "ca_cert_file"?: string;
+                "client_cert_file"?: string;
+                "client_key_file"?: string;
+                "insecure_skip_verify"?: boolean;
+                "max_version"?: string;
+                "min_version"?: string;
+              }) | null;
+              "topic"?: string;
+              "transactional_id"?: string;
+            }) | null;
+            "log"?: ({
+              "error_buffer_bytes"?: number;
+              "extended_options"?: Array<string>;
+              "level"?: string;
+              "max_response_bytes"?: number;
+              "on_error_only"?: boolean;
+              "redact_run_evidence"?: (boolean) | null;
+            }) | null;
+            "log_level"?: string;
+            "network"?: ({
+              "address"?: string;
+              "base_dn"?: string;
+              "from"?: string;
+              "host"?: string;
+              "password"?: string;
+              "port"?: number;
+              "subprotocol"?: string;
+              "timeout_ms"?: number;
+              "tls"?: boolean;
+              "to"?: Array<string>;
+              "username"?: string;
+            }) | null;
+            "override_fields"?: Array<string>;
+            "pacing"?: ({
+              "arrival_process"?: string;
+              "burstiness"?: number;
+              "delay_ms"?: number;
+              "interval_ms"?: number;
+              "max_delay_ms"?: number;
+              "max_interval_ms"?: number;
+              "min_delay_ms"?: number;
+              "min_interval_ms"?: number;
+              "quota"?: ({
+                "adaptive_aimd"?: boolean;
+                "burst_tokens"?: number;
+                "default_tokens"?: number;
+                "estimated_tokens_per_request"?: number;
+                "headroom_ratio"?: number;
+                "rpm"?: number;
+                "tpm"?: number;
+              }) | null;
+              "rate_stages"?: Array<{
+                "duration_seconds"?: number;
+                "end_tps"?: (number) | null;
+                "target_tps"?: number;
+                "warmup"?: boolean;
+              }>;
+              "seed"?: (number) | null;
+              "tps"?: number;
+              "type"?: string;
+            }) | null;
+            "redaction_rules"?: Array<{
+              "name"?: string;
+              "pattern"?: string;
+              "replacement"?: string;
+            }>;
+            "results"?: ({
+              "csv_exports"?: Array<{
+                "action_name"?: string;
+                "columns"?: Array<Record<string, unknown>>;
+                "file_name"?: string;
+                "id"?: string;
+              }>;
+              "message_detail"?: ({
+                "include_resources"?: (boolean) | null;
+                "max_item_bytes"?: number;
+                "max_items"?: number;
+                "max_total_bytes"?: number;
+                "mode"?: string;
+                "sample_rate"?: number;
+              }) | null;
+              "property_analytics"?: Array<{
+                "extraction"?: string;
+                "name"?: string;
+                "values"?: Array<string>;
+              }>;
+              "protocol_mix"?: ({
+                "max_fallback_ratio"?: (number) | null;
+                "max_quic_failure_ratio"?: (number) | null;
+                "min_samples"?: number;
+              }) | null;
+            }) | null;
+            "run_logic"?: ({
+              "action_sequence"?: Array<string>;
+              "auto_transactions"?: string;
+              "block_scheduling"?: string;
+              "blocks"?: Array<{
+                "children"?: Array<Record<string, unknown>>;
+                "iterations"?: number;
+                "mode"?: string;
+                "name"?: string;
+              }>;
+              "global_iterations"?: number;
+              "iterations"?: number;
+              "max_in_flight"?: number;
+              "max_transactions"?: number;
+              "termination_mode"?: string;
+              "workload_model"?: string;
+            }) | null;
+            "soap"?: ({
+              "fault_handling"?: {
+                "fail_on_fault"?: (boolean) | null;
+              };
+              "namespaces"?: Record<string, string>;
+              "version"?: string;
+              "ws_security"?: ({
+                "timestamp"?: (Record<string, unknown>) | null;
+                "username_token"?: (Record<string, unknown>) | null;
+              }) | null;
+            }) | null;
+            "think_time"?: ({
+              "distribution"?: string;
+              "force"?: boolean;
+              "ignore"?: boolean;
+              "limit_ms"?: number;
+              "max_ms"?: number;
+              "max_percent"?: number;
+              "mean_ms"?: number;
+              "min_ms"?: number;
+              "min_percent"?: number;
+              "multiplier"?: number;
+              "std_ms"?: number;
+              "type"?: string;
+            }) | null;
+            "web_runtime"?: ({
+              "additional_attributes"?: Record<string, string>;
+              "content_checks"?: Array<{
+                "case_insensitive"?: boolean;
+                "fail_if_found"?: (boolean) | null;
+                "left_boundary"?: string;
+                "right_boundary"?: string;
+                "scope"?: string;
+                "text"?: string;
+              }>;
+              "data_formatting"?: {
+                "auto_detect"?: boolean;
+                "chain"?: Array<Record<string, unknown>>;
+              };
+              "download_filters"?: {
+                "hosts"?: Array<string>;
+                "mode"?: string;
+              };
+              "network_profiles"?: Array<{
+                "name"?: string;
+                "weight"?: number;
+              }>;
+              "network_simulation"?: {
+                "bandwidth_kbps"?: number;
+                "jitter_ms"?: number;
+                "latency_ms"?: number;
+                "mode"?: string;
+                "packet_loss_pct"?: number;
+                "preset"?: string;
+              };
+              "source_ips"?: Array<string>;
+              "streaming"?: {
+                "bandwidth_estimation"?: string;
+                "buffer_size_seconds"?: number;
+                "fixed_bitrate_kbps"?: number;
+                "mode"?: string;
+              };
+            }) | null;
+            "websocket"?: ({
+              "callback_interval_ms"?: number;
+              "compression"?: boolean;
+              "max_message_size"?: number;
+              "origin"?: string;
+              "read_timeout_ms"?: number;
+              "reconnect"?: (boolean) | null;
+              "subprotocol"?: string;
+              "write_timeout_ms"?: number;
+            }) | null;
+          }) | null;
+          "runtime_profile"?: ({
+            "browser_engine"?: string;
+            "capture_mode"?: string;
+            "device_profile"?: string;
+            "experience_canary"?: boolean;
+            "failure_policy"?: string;
+            "har_capture_policy"?: string;
+            "har_options"?: ({
+              "bodies"?: string;
+              "max_body_bytes"?: number;
+              "max_total_body_bytes"?: number;
+              "redirects"?: boolean;
+              "timings"?: boolean;
+            }) | null;
+            "headless"?: (boolean) | null;
+            "ignore_think_time"?: boolean;
+            "log_level"?: string;
+            "name"?: string;
+            "network_trace"?: (boolean) | null;
+          }) | null;
+          "script"?: ({
+            "actions"?: Array<{
+              "assertions"?: Array<Record<string, unknown>>;
+              "attribution"?: ({
+                "hierarchy_path"?: string;
+                "page_name"?: string;
+              }) | null;
+              "auth"?: ({
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              }) | null;
+              "body"?: string;
+              "body_encoding"?: string;
+              "body_file"?: string;
+              "body_multipart"?: ({
+                "parts"?: Array<Record<string, unknown>>;
+              }) | null;
+              "body_template_encoding"?: string;
+              "capture"?: ({
+                "full_page"?: boolean;
+                "html"?: boolean;
+                "screenshot"?: boolean;
+              }) | null;
+              "control"?: ({
+                "branches"?: Array<Record<string, unknown>>;
+                "cases"?: Array<Record<string, unknown>>;
+                "concurrency"?: number;
+                "condition"?: (Record<string, unknown>) | null;
+                "count"?: number;
+                "default"?: Array<Record<string, unknown>>;
+                "do_while"?: boolean;
+                "else"?: Array<Record<string, unknown>>;
+                "fail_fast"?: boolean;
+                "for_each"?: (Record<string, unknown>) | null;
+                "max_iterations"?: number;
+                "steps"?: Array<Record<string, unknown>>;
+              }) | null;
+              "extractors"?: Array<Record<string, unknown>>;
+              "header_list"?: Array<Record<string, unknown>>;
+              "headers"?: Record<string, string>;
+              "http_version"?: "auto" | "1.1" | "2" | "auto+h3" | "3";
+              "max_redirects"?: (number) | null;
+              "metadata"?: Record<string, unknown>;
+              "method"?: string;
+              "name"?: string;
+              "object_ref"?: string;
+              "pacing_ids"?: Array<string>;
+              "params"?: Record<string, unknown>;
+              "selector"?: string;
+              "soap"?: ({
+                "action"?: string;
+                "body_mode"?: string;
+                "operation"?: string;
+              }) | null;
+              "sync"?: ({
+                "stable_ms"?: number;
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+              "target"?: string;
+              "think_time"?: {
+                "distribution"?: string;
+                "force"?: boolean;
+                "ignore"?: boolean;
+                "limit_ms"?: number;
+                "max_ms"?: number;
+                "max_percent"?: number;
+                "mean_ms"?: number;
+                "min_ms"?: number;
+                "min_percent"?: number;
+                "multiplier"?: number;
+                "std_ms"?: number;
+                "type"?: string;
+              };
+              "think_time_after"?: boolean;
+              "timeout_ms"?: number;
+              "type"?: string;
+              "value"?: string;
+              "wait_for"?: ({
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+            }>;
+            "archived_at"?: (string) | null;
+            "config"?: {
+              "appium"?: {
+                "capabilities"?: Record<string, unknown>;
+                "element_timeout_ms"?: number;
+                "server_url"?: string;
+                "session_timeout_ms"?: number;
+              };
+              "base_url"?: string;
+              "browser"?: {
+                "available_screen_height"?: number;
+                "available_screen_width"?: number;
+                "cache_content_urls"?: (boolean) | null;
+                "cache_enabled"?: (boolean) | null;
+                "capture_document_metrics"?: (boolean) | null;
+                "capture_interactions"?: (boolean) | null;
+                "capture_screenshots"?: string;
+                "check_newer_versions"?: (boolean) | null;
+                "client_certificates"?: Array<Record<string, unknown>>;
+                "client_metrics"?: (boolean) | null;
+                "device_profile"?: string;
+                "download_resources"?: string;
+                "engine"?: string;
+                "ept_calibration"?: (boolean) | null;
+                "experience_canary"?: boolean;
+                "geolocation"?: Record<string, unknown>;
+                "har_artifact_dir"?: string;
+                "har_capture"?: string;
+                "har_capture_policy"?: string;
+                "har_sla_threshold_ms"?: number;
+                "headless"?: (boolean) | null;
+                "http_credentials"?: Record<string, unknown>;
+                "locale"?: string;
+                "new_user_per_iteration"?: (boolean) | null;
+                "orientation"?: string;
+                "proxy"?: Record<string, unknown>;
+                "quic"?: string;
+                "review_policy"?: Record<string, unknown>;
+                "session"?: (Record<string, unknown>) | null;
+                "slow_mo_ms"?: number;
+                "storage_state"?: string;
+                "system_language"?: string;
+                "timezone"?: string;
+                "touch_mode"?: (boolean) | null;
+                "traceparent"?: (boolean) | null;
+                "user_agent"?: string;
+                "viewport"?: Record<string, unknown>;
+              };
+              "browser_emulation"?: ({
+                "browser_type"?: string;
+                "browser_version"?: string;
+                "cache"?: (Record<string, unknown>) | null;
+                "custom_user_agent"?: string;
+                "language"?: string;
+                "mode"?: string;
+                "platform"?: string;
+              }) | null;
+              "bruno"?: {
+                "bundle_ref"?: string;
+                "bundle_sha256"?: string;
+                "compatibility_version"?: string;
+                "default_environment"?: string;
+                "default_global_environment"?: string;
+                "dependency_snapshot_ref"?: string;
+                "limits"?: Record<string, unknown>;
+                "manifest_sha256"?: string;
+                "persist_session_across_iterations"?: boolean;
+                "runner_profile"?: string;
+                "sandbox"?: string;
+                "secret_bindings"?: Record<string, string>;
+                "source_format"?: string;
+                "source_revision"?: string;
+              };
+              "database"?: {
+                "conn_max_lifetime_ms"?: number;
+                "driver"?: string;
+                "dsn"?: string;
+                "dsn_secret"?: string;
+                "max_idle_conns"?: number;
+                "max_open_conns"?: number;
+                "max_rows"?: number;
+                "query_timeout_ms"?: number;
+                "read_only"?: boolean;
+                "rollback_on_teardown"?: boolean;
+              };
+              "error_handling"?: {
+                "continue_on_error"?: (boolean) | null;
+                "fail_transaction_on_error_message"?: (boolean) | null;
+                "honor_retry_after"?: boolean;
+                "max_retries"?: number;
+                "retry_after_max_ms"?: number;
+                "retry_backoff"?: string;
+                "retry_delay_ms"?: number;
+                "retry_on"?: Array<string>;
+                "snapshot_on_error"?: boolean;
+              };
+              "eventhubs"?: {
+                "auth_type"?: string;
+                "checkpoint_container_url"?: string;
+                "connection_string"?: string;
+                "connection_string_secret"?: string;
+                "consumer_group"?: string;
+                "consumer_mode"?: string;
+                "event_hub"?: string;
+                "mock"?: boolean;
+                "namespace"?: string;
+                "observe_partition_tail"?: boolean;
+                "owner_level"?: (number) | null;
+                "partition_id"?: string;
+                "partition_key"?: string;
+                "processor_max_partitions"?: number;
+                "start_position"?: string;
+                "tail_poll_interval_ms"?: number;
+                "timeout_ms"?: number;
+              };
+              "grpc"?: {
+                "authority"?: string;
+                "max_recv_msg_size"?: number;
+                "metadata"?: Record<string, string>;
+                "plain_text"?: boolean;
+                "proto_files"?: Array<string>;
+                "timeout_ms"?: number;
+                "use_reflection"?: boolean;
+              };
+              "http"?: {
+                "accept_encoding"?: string;
+                "accept_language"?: string;
+                "aura_recorded_failures"?: string;
+                "auth"?: Record<string, unknown>;
+                "cache_enabled"?: (boolean) | null;
+                "cache_excluded_mime_types"?: Array<string>;
+                "cache_max_unused_iterations"?: number;
+                "challenge_delay_ms"?: number;
+                "clear_cookies_per_iteration"?: (boolean) | null;
+                "connect_timeout_ms"?: number;
+                "content_check_error_limit"?: number;
+                "cookies_enabled"?: (boolean) | null;
+                "default_header_list"?: Array<Record<string, unknown>>;
+                "default_headers"?: Record<string, string>;
+                "dns_cache"?: (boolean) | null;
+                "fail_noncritical_resources"?: (boolean) | null;
+                "html_excluded_mime_types"?: Array<string>;
+                "html_parse_mode"?: string;
+                "http_errors_as_warnings"?: (boolean) | null;
+                "idle_timeout_ms"?: number;
+                "ip_version"?: string;
+                "keep_alive"?: (boolean) | null;
+                "legacy_html_checks"?: (boolean) | null;
+                "max_conns_per_host"?: number;
+                "max_idle_conns"?: number;
+                "max_meta_refresh"?: number;
+                "max_redirects"?: (number) | null;
+                "page_timeout_ms"?: number;
+                "proxy"?: Record<string, unknown>;
+                "proxy_mode"?: string;
+                "quic"?: (Record<string, unknown>) | null;
+                "receive_buffer_bytes"?: number;
+                "request_timeout_ms"?: number;
+                "resource_timeout_as_warning"?: (boolean) | null;
+                "tls"?: Record<string, unknown>;
+                "tls_timeout_ms"?: number;
+                "traceparent"?: (boolean) | null;
+                "traceparent_sampled"?: (boolean) | null;
+                "user_agent"?: string;
+                "version"?: string;
+              };
+              "java_http"?: {
+                "accept"?: string;
+                "body_encoding"?: string;
+                "codec"?: string;
+                "content_type"?: string;
+                "extractor_type"?: string;
+                "helper_mode"?: string;
+                "object_schema"?: string;
+                "preserve_binary_result"?: boolean;
+                "request_mapping"?: Record<string, string>;
+                "response_mapping"?: Record<string, string>;
+              };
+              "java_vuser"?: {
+                "action_timeout_ms"?: number;
+                "additional_vm_parameters"?: Array<string>;
+                "classpath"?: Array<string>;
+                "classpath_assets"?: Array<Record<string, unknown>>;
+                "dedicated_class_loader"?: (boolean) | null;
+                "enabled"?: boolean;
+                "harness_jar"?: string;
+                "jdk_home"?: string;
+                "jdk_selection"?: string;
+                "jvm_sharing"?: string;
+                "max_processes"?: number;
+                "param_left_brace"?: string;
+                "param_right_brace"?: string;
+                "runner_command"?: string;
+                "skip_parameter_evaluation"?: (boolean) | null;
+                "startup_timeout_ms"?: number;
+                "use_xbootclasspath"?: (boolean) | null;
+                "vusers_per_jvm"?: number;
+                "work_dir"?: string;
+              };
+              "jmeter"?: ({
+                "configuration_id"?: string;
+                "context_confirmed"?: boolean;
+                "producer_lifecycle"?: string;
+                "profile"?: string;
+                "sample_timing"?: string;
+                "source_group_id"?: string;
+                "source_plan_id"?: string;
+                "timezone"?: string;
+              }) | null;
+              "jms"?: {
+                "acknowledgement"?: string;
+                "broker_url"?: string;
+                "client_id"?: string;
+                "delivery_mode"?: string;
+                "destination"?: string;
+                "destination_type"?: string;
+                "message_vpn"?: string;
+                "mock"?: boolean;
+                "password"?: string;
+                "properties"?: Record<string, string>;
+                "provider"?: string;
+                "reply_to"?: string;
+                "subscription"?: string;
+                "timeout_ms"?: number;
+                "tls"?: (Record<string, unknown>) | null;
+                "username"?: string;
+              };
+              "kafka"?: {
+                "acks"?: string;
+                "auto_offset_reset"?: string;
+                "brokers"?: Array<string>;
+                "client_id"?: string;
+                "compression"?: string;
+                "consumer_group"?: string;
+                "consumer_transactions"?: boolean;
+                "idempotence"?: string;
+                "isolation_level"?: string;
+                "max_message_bytes"?: number;
+                "mock"?: boolean;
+                "oauth"?: (Record<string, unknown>) | null;
+                "oauth_scope"?: string;
+                "partition_strategy"?: string;
+                "partitions"?: number;
+                "producer"?: (Record<string, unknown>) | null;
+                "profile"?: string;
+                "properties"?: Record<string, string>;
+                "sasl_mechanism"?: string;
+                "sasl_password"?: string;
+                "sasl_password_secret"?: string;
+                "sasl_username"?: string;
+                "schema"?: string;
+                "schema_id"?: number;
+                "schema_registry_url"?: string;
+                "security_protocol"?: string;
+                "serialization"?: string;
+                "subject"?: string;
+                "timeout_ms"?: number;
+                "tls"?: (Record<string, unknown>) | null;
+                "topic"?: string;
+                "transactional_id"?: string;
+              };
+              "log"?: {
+                "error_buffer_bytes"?: number;
+                "extended_options"?: Array<string>;
+                "level"?: string;
+                "max_response_bytes"?: number;
+                "on_error_only"?: boolean;
+                "redact_run_evidence"?: (boolean) | null;
+              };
+              "native_services"?: ({
+                "live_tables"?: Array<Record<string, unknown>>;
+              }) | null;
+              "network"?: {
+                "address"?: string;
+                "base_dn"?: string;
+                "from"?: string;
+                "host"?: string;
+                "password"?: string;
+                "port"?: number;
+                "subprotocol"?: string;
+                "timeout_ms"?: number;
+                "tls"?: boolean;
+                "to"?: Array<string>;
+                "username"?: string;
+              };
+              "observability"?: {
+                "external_metrics"?: Array<Record<string, unknown>>;
+                "trace_carrier"?: string;
+              };
+              "pacing"?: {
+                "arrival_process"?: string;
+                "burstiness"?: number;
+                "delay_ms"?: number;
+                "interval_ms"?: number;
+                "max_delay_ms"?: number;
+                "max_interval_ms"?: number;
+                "min_delay_ms"?: number;
+                "min_interval_ms"?: number;
+                "quota"?: (Record<string, unknown>) | null;
+                "rate_stages"?: Array<Record<string, unknown>>;
+                "seed"?: (number) | null;
+                "tps"?: number;
+                "type"?: string;
+              };
+              "results"?: {
+                "csv_exports"?: Array<Record<string, unknown>>;
+                "message_detail"?: (Record<string, unknown>) | null;
+                "property_analytics"?: Array<Record<string, unknown>>;
+                "protocol_mix"?: (Record<string, unknown>) | null;
+              };
+              "run_logic"?: {
+                "action_sequence"?: Array<string>;
+                "auto_transactions"?: string;
+                "block_scheduling"?: string;
+                "blocks"?: Array<Record<string, unknown>>;
+                "global_iterations"?: number;
+                "iterations"?: number;
+                "max_in_flight"?: number;
+                "max_transactions"?: number;
+                "termination_mode"?: string;
+                "workload_model"?: string;
+              };
+              "sampler_schedules"?: Array<{
+                "id"?: string;
+                "segments"?: Array<Record<string, unknown>>;
+              }>;
+              "sapgui"?: {
+                "auto_logon"?: boolean;
+                "client"?: string;
+                "connection_string"?: string;
+                "language"?: string;
+                "password"?: string;
+                "session_behavior"?: string;
+                "sync_timeout_ms"?: number;
+                "username"?: string;
+              };
+              "soap"?: {
+                "fault_handling"?: Record<string, unknown>;
+                "namespaces"?: Record<string, string>;
+                "version"?: string;
+                "ws_security"?: (Record<string, unknown>) | null;
+              };
+              "think_time"?: {
+                "distribution"?: string;
+                "force"?: boolean;
+                "ignore"?: boolean;
+                "limit_ms"?: number;
+                "max_ms"?: number;
+                "max_percent"?: number;
+                "mean_ms"?: number;
+                "min_ms"?: number;
+                "min_percent"?: number;
+                "multiplier"?: number;
+                "std_ms"?: number;
+                "type"?: string;
+              };
+              "web_runtime"?: {
+                "additional_attributes"?: Record<string, string>;
+                "content_checks"?: Array<Record<string, unknown>>;
+                "data_formatting"?: Record<string, unknown>;
+                "download_filters"?: Record<string, unknown>;
+                "network_profiles"?: Array<Record<string, unknown>>;
+                "network_simulation"?: Record<string, unknown>;
+                "source_ips"?: Array<string>;
+                "streaming"?: Record<string, unknown>;
+              };
+              "websocket"?: {
+                "callback_interval_ms"?: number;
+                "compression"?: boolean;
+                "max_message_size"?: number;
+                "origin"?: string;
+                "read_timeout_ms"?: number;
+                "reconnect"?: (boolean) | null;
+                "subprotocol"?: string;
+                "write_timeout_ms"?: number;
+              };
+            };
+            "created_at"?: string;
+            "data_sources"?: Array<{
+              "columns"?: Array<string>;
+              "content_type"?: string;
+              "delimiter"?: string;
+              "encoding"?: string;
+              "fields"?: Record<string, string>;
+              "file_name"?: string;
+              "first_row_header"?: boolean;
+              "inline_data"?: string;
+              "name"?: string;
+              "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
+              "staged_asset"?: string;
+              "storage_ref"?: string;
+              "strategy"?: string;
+              "type"?: string;
+            }>;
+            "folder_id"?: (string) | null;
+            "generated_by"?: string;
+            "generated_from"?: string;
+            "goal_config"?: ({
+              "max_avg_server_processing_ms"?: (number) | null;
+              "max_avg_transfer_ms"?: (number) | null;
+              "max_error_count"?: (number) | null;
+              "max_error_pct"?: (number) | null;
+              "max_vusers"?: (number) | null;
+              "min_vusers"?: (number) | null;
+              "p95_latency_ms"?: (number) | null;
+              "sla_breach_window"?: string;
+              "stop_on_max_errors"?: boolean;
+              "stop_on_sla_breach"?: boolean;
+              "target_average_tps"?: (number) | null;
+              "transaction_rules"?: Array<{
+                "comparator"?: string;
+                "group"?: string;
+                "iterations"?: string;
+                "metric"?: string;
+                "phase"?: string;
+                "population"?: string;
+                "protocol"?: string;
+                "severity"?: string;
+                "threshold"?: number;
+                "transaction"?: string;
+              }>;
+            }) | null;
+            "id"?: string;
+            "init"?: Array<{
+              "assertions"?: Array<Record<string, unknown>>;
+              "attribution"?: ({
+                "hierarchy_path"?: string;
+                "page_name"?: string;
+              }) | null;
+              "auth"?: ({
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              }) | null;
+              "body"?: string;
+              "body_encoding"?: string;
+              "body_file"?: string;
+              "body_multipart"?: ({
+                "parts"?: Array<Record<string, unknown>>;
+              }) | null;
+              "body_template_encoding"?: string;
+              "capture"?: ({
+                "full_page"?: boolean;
+                "html"?: boolean;
+                "screenshot"?: boolean;
+              }) | null;
+              "control"?: ({
+                "branches"?: Array<Record<string, unknown>>;
+                "cases"?: Array<Record<string, unknown>>;
+                "concurrency"?: number;
+                "condition"?: (Record<string, unknown>) | null;
+                "count"?: number;
+                "default"?: Array<Record<string, unknown>>;
+                "do_while"?: boolean;
+                "else"?: Array<Record<string, unknown>>;
+                "fail_fast"?: boolean;
+                "for_each"?: (Record<string, unknown>) | null;
+                "max_iterations"?: number;
+                "steps"?: Array<Record<string, unknown>>;
+              }) | null;
+              "extractors"?: Array<Record<string, unknown>>;
+              "header_list"?: Array<Record<string, unknown>>;
+              "headers"?: Record<string, string>;
+              "http_version"?: "auto" | "1.1" | "2" | "auto+h3" | "3";
+              "max_redirects"?: (number) | null;
+              "metadata"?: Record<string, unknown>;
+              "method"?: string;
+              "name"?: string;
+              "object_ref"?: string;
+              "pacing_ids"?: Array<string>;
+              "params"?: Record<string, unknown>;
+              "selector"?: string;
+              "soap"?: ({
+                "action"?: string;
+                "body_mode"?: string;
+                "operation"?: string;
+              }) | null;
+              "sync"?: ({
+                "stable_ms"?: number;
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+              "target"?: string;
+              "think_time"?: {
+                "distribution"?: string;
+                "force"?: boolean;
+                "ignore"?: boolean;
+                "limit_ms"?: number;
+                "max_ms"?: number;
+                "max_percent"?: number;
+                "mean_ms"?: number;
+                "min_ms"?: number;
+                "min_percent"?: number;
+                "multiplier"?: number;
+                "std_ms"?: number;
+                "type"?: string;
+              };
+              "think_time_after"?: boolean;
+              "timeout_ms"?: number;
+              "type"?: string;
+              "value"?: string;
+              "wait_for"?: ({
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+            }>;
+            "metadata"?: ({
+              "import"?: ({
+                "inputs"?: Record<string, Record<string, unknown>>;
+                "preserved"?: Record<string, unknown>;
+                "source"?: string;
+                "source_script_name"?: string;
+              }) | null;
+              "runtime_policy"?: ({
+                "allowed_target_hosts"?: Array<string>;
+              }) | null;
+            }) | null;
+            "name"?: string;
+            "parameters"?: Array<{
+              "auto_allocate"?: boolean;
+              "block_size"?: number;
+              "charset"?: string;
+              "column"?: string;
+              "data_source"?: string;
+              "end"?: number;
+              "format"?: string;
+              "format_dialect"?: string;
+              "length"?: number;
+              "max"?: number;
+              "min"?: number;
+              "name"?: string;
+              "offset_seconds"?: number;
+              "on_exhaustion"?: string;
+              "pad_char"?: string;
+              "pad_width"?: number;
+              "random_algorithm"?: string;
+              "same_line_as"?: string;
+              "scope"?: string;
+              "scope_id"?: string;
+              "seed"?: (number) | null;
+              "selection"?: string;
+              "start"?: number;
+              "start_row"?: number;
+              "step"?: number;
+              "timezone"?: string;
+              "type"?: string;
+              "update"?: string;
+              "value_for_each_vuser"?: boolean;
+              "values"?: Array<string>;
+            }>;
+            "project_id"?: string;
+            "protocol"?: string;
+            "ref_key"?: string;
+            "teardown"?: Array<{
+              "assertions"?: Array<Record<string, unknown>>;
+              "attribution"?: ({
+                "hierarchy_path"?: string;
+                "page_name"?: string;
+              }) | null;
+              "auth"?: ({
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              }) | null;
+              "body"?: string;
+              "body_encoding"?: string;
+              "body_file"?: string;
+              "body_multipart"?: ({
+                "parts"?: Array<Record<string, unknown>>;
+              }) | null;
+              "body_template_encoding"?: string;
+              "capture"?: ({
+                "full_page"?: boolean;
+                "html"?: boolean;
+                "screenshot"?: boolean;
+              }) | null;
+              "control"?: ({
+                "branches"?: Array<Record<string, unknown>>;
+                "cases"?: Array<Record<string, unknown>>;
+                "concurrency"?: number;
+                "condition"?: (Record<string, unknown>) | null;
+                "count"?: number;
+                "default"?: Array<Record<string, unknown>>;
+                "do_while"?: boolean;
+                "else"?: Array<Record<string, unknown>>;
+                "fail_fast"?: boolean;
+                "for_each"?: (Record<string, unknown>) | null;
+                "max_iterations"?: number;
+                "steps"?: Array<Record<string, unknown>>;
+              }) | null;
+              "extractors"?: Array<Record<string, unknown>>;
+              "header_list"?: Array<Record<string, unknown>>;
+              "headers"?: Record<string, string>;
+              "http_version"?: "auto" | "1.1" | "2" | "auto+h3" | "3";
+              "max_redirects"?: (number) | null;
+              "metadata"?: Record<string, unknown>;
+              "method"?: string;
+              "name"?: string;
+              "object_ref"?: string;
+              "pacing_ids"?: Array<string>;
+              "params"?: Record<string, unknown>;
+              "selector"?: string;
+              "soap"?: ({
+                "action"?: string;
+                "body_mode"?: string;
+                "operation"?: string;
+              }) | null;
+              "sync"?: ({
+                "stable_ms"?: number;
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+              "target"?: string;
+              "think_time"?: {
+                "distribution"?: string;
+                "force"?: boolean;
+                "ignore"?: boolean;
+                "limit_ms"?: number;
+                "max_ms"?: number;
+                "max_percent"?: number;
+                "mean_ms"?: number;
+                "min_ms"?: number;
+                "min_percent"?: number;
+                "multiplier"?: number;
+                "std_ms"?: number;
+                "type"?: string;
+              };
+              "think_time_after"?: boolean;
+              "timeout_ms"?: number;
+              "type"?: string;
+              "value"?: string;
+              "wait_for"?: ({
+                "timeout_ms"?: number;
+                "type"?: string;
+                "value"?: string;
+              }) | null;
+            }>;
+            "updated_at"?: string;
+            "version"?: string;
+          }) | null;
+          "start_paused"?: boolean;
+          "variables"?: Record<string, string>;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "data_requirements"?: Array<{
+              "data_source"?: string;
+              "exhaustion_policy": string;
+              "parameter": string;
+              "rows_available": number;
+              "rows_needed": unknown;
+            }>;
+            "effective_settings": {
+              "error_handling": string;
+              "iteration_cap": number;
+              "iteration_cap_overridden": boolean;
+              "log_level": string;
+              "network_profile": string;
+              "pacing": string;
+              "runtime_override_fields"?: Array<string>;
+              "think_time": string;
+            };
+            "issues"?: Array<string>;
+            "limits": {
+              "max_active": number;
+              "max_duration_seconds": number;
+              "max_iterations": number;
+              "max_per_project": number;
+              "max_vusers": number;
+            };
+            "preflight"?: ({
+              "action_count": number;
+              "blocking_variables"?: Array<string>;
+              "browser_required": boolean;
+              "checks"?: Array<{
+                "detail"?: string;
+                "id": string;
+                "label": string;
+                "status": string;
+              }>;
+              "config_blocking_variables"?: Array<string>;
+              "data_source_count": number;
+              "data_source_issues"?: Array<string>;
+              "expected_action_count": number;
+              "issues"?: Array<string>;
+              "late_produced_variables"?: Array<string>;
+              "missing_secrets"?: Array<string>;
+              "missing_variables"?: Array<string>;
+              "param_blocking_variables"?: Array<string>;
+              "parameter_count": number;
+              "placeholder_variables"?: Array<string>;
+              "required_environment"?: Array<string>;
+              "required_secrets"?: Array<string>;
+              "runtime_prerequisites"?: Array<string>;
+              "unreadable_environment"?: Array<string>;
+              "valid": boolean;
+              "warnings"?: Array<string>;
+            }) | null;
+            "valid": boolean;
+            "warnings"?: Array<string>;
+          };
         };
       };
       "400": {
@@ -203360,6 +207952,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -203411,6 +208004,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -203570,6 +208164,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -203612,6 +208207,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "id": string;
@@ -203710,6 +208306,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -203730,6 +208327,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -205494,6 +210092,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -205545,6 +210144,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -205704,6 +210304,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -205746,6 +210347,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "id": string;
@@ -205844,6 +210446,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -205864,6 +210467,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -206205,6 +210809,19 @@ export interface operations {
               "width"?: number;
             };
           }) | null;
+          "concurrency"?: ({
+            "capture"?: {
+              "sampled_vusers"?: (number) | null;
+            };
+            "ramp_up_seconds"?: number;
+            "stop"?: {
+              "duration_seconds"?: number;
+              "iterations_per_vuser"?: number;
+              "mode"?: string;
+            };
+            "think_time"?: string;
+            "vusers"?: number;
+          }) | null;
           "continue_on_error"?: (boolean) | null;
           "expected_content_revision"?: string;
           "group_name"?: string;
@@ -207549,6 +212166,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -207557,6 +212353,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -207805,6 +212602,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -207856,6 +212654,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -208015,6 +212814,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -208057,6 +212857,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -208085,7 +212886,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -208183,6 +212987,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -208203,6 +213008,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -208459,6 +213265,19 @@ export interface operations {
               "width"?: number;
             };
           }) | null;
+          "concurrency"?: ({
+            "capture"?: {
+              "sampled_vusers"?: (number) | null;
+            };
+            "ramp_up_seconds"?: number;
+            "stop"?: {
+              "duration_seconds"?: number;
+              "iterations_per_vuser"?: number;
+              "mode"?: string;
+            };
+            "think_time"?: string;
+            "vusers"?: number;
+          }) | null;
           "continue_on_error"?: (boolean) | null;
           "expected_content_revision"?: string;
           "group_name"?: string;
@@ -209803,6 +214622,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -209811,6 +214809,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -210059,6 +215058,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -210110,6 +215110,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -210269,6 +215270,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -210311,6 +215313,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -210339,7 +215342,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -210437,6 +215443,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -210457,6 +215464,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -210709,6 +215717,19 @@ export interface operations {
               "width"?: number;
             };
           }) | null;
+          "concurrency"?: ({
+            "capture"?: {
+              "sampled_vusers"?: (number) | null;
+            };
+            "ramp_up_seconds"?: number;
+            "stop"?: {
+              "duration_seconds"?: number;
+              "iterations_per_vuser"?: number;
+              "mode"?: string;
+            };
+            "think_time"?: string;
+            "vusers"?: number;
+          }) | null;
           "continue_on_error"?: (boolean) | null;
           "expected_content_revision"?: string;
           "group_name"?: string;
@@ -212053,6 +217074,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -212061,6 +217261,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -212309,6 +217510,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -212360,6 +217562,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -212519,6 +217722,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -212561,6 +217765,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -212589,7 +217794,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -212687,6 +217895,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -212707,6 +217916,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -212963,6 +218173,19 @@ export interface operations {
               "width"?: number;
             };
           }) | null;
+          "concurrency"?: ({
+            "capture"?: {
+              "sampled_vusers"?: (number) | null;
+            };
+            "ramp_up_seconds"?: number;
+            "stop"?: {
+              "duration_seconds"?: number;
+              "iterations_per_vuser"?: number;
+              "mode"?: string;
+            };
+            "think_time"?: string;
+            "vusers"?: number;
+          }) | null;
           "continue_on_error"?: (boolean) | null;
           "expected_content_revision"?: string;
           "group_name"?: string;
@@ -214307,6 +219530,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -214315,6 +219717,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -214563,6 +219966,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -214614,6 +220018,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -214773,6 +220178,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -214815,6 +220221,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -214843,7 +220250,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -214941,6 +220351,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -214961,6 +220372,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -215244,6 +220656,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -215252,6 +220843,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -215500,6 +221092,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -215551,6 +221144,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -215710,6 +221304,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -215752,6 +221347,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -215780,7 +221376,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -215878,6 +221477,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -215898,6 +221498,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -216070,6 +221671,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -216078,6 +221858,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -216326,6 +222107,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -216377,6 +222159,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -216536,6 +222319,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -216578,6 +222362,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -216606,7 +222391,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -216704,6 +222492,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -216724,6 +222513,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -217143,6 +222933,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -217194,6 +222985,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -217353,6 +223145,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -217395,6 +223188,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "id": string;
@@ -217493,6 +223287,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -217513,6 +223308,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -217802,6 +223598,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -217810,6 +223785,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -218058,6 +224034,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -218109,6 +224086,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -218268,6 +224246,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -218310,6 +224289,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -218338,7 +224318,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -218436,6 +224419,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -218456,6 +224440,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -218614,6 +224599,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -218622,6 +224786,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -218870,6 +225035,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -218921,6 +225087,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -219080,6 +225247,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -219122,6 +225290,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -219150,7 +225319,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -219248,6 +225420,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -219268,6 +225441,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -238081,6 +244255,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -238089,6 +244442,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -238337,6 +244691,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -238388,6 +244743,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -238547,6 +244903,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -238589,6 +244946,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -238617,7 +244975,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -238715,6 +245076,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -238735,6 +245097,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -238865,6 +245228,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -238907,6 +245275,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -238915,6 +245462,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -239163,6 +245711,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -239214,6 +245763,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -239373,6 +245923,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -239415,6 +245966,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -239443,7 +245995,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -239541,6 +246096,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -239561,6 +246117,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -239691,6 +246248,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -239733,6 +246295,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -239741,6 +246482,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -239989,6 +246731,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -240040,6 +246783,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -240199,6 +246943,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -240241,6 +246986,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -240269,7 +247015,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -240367,6 +247116,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -240387,6 +247137,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -240517,6 +247268,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -240559,6 +247315,185 @@ export interface operations {
                 "step_path"?: Array<string>;
               }>;
               "completed_at"?: (string) | null;
+              "concurrency"?: ({
+                "config": {
+                  "capture"?: {
+                    "sampled_vusers"?: (number) | null;
+                  };
+                  "ramp_up_seconds"?: number;
+                  "stop": {
+                    "duration_seconds"?: number;
+                    "iterations_per_vuser"?: number;
+                    "mode": string;
+                  };
+                  "think_time"?: string;
+                  "vusers": number;
+                };
+                "progress"?: ({
+                  "active_vusers": number;
+                  "duration_ms"?: number;
+                  "elapsed_ms": number;
+                  "errors_per_sec": number;
+                  "failures": number;
+                  "iterations_completed": number;
+                  "phase": string;
+                  "planned_vusers": number;
+                  "requests": number;
+                  "requests_per_sec": number;
+                  "started_vusers": number;
+                  "transactions": number;
+                }) | null;
+                "summary"?: ({
+                  "caveats"?: Array<string>;
+                  "completed_at"?: (string) | null;
+                  "config": {
+                    "capture"?: {
+                      "sampled_vusers"?: (number) | null;
+                    };
+                    "ramp_up_seconds"?: number;
+                    "stop": {
+                      "duration_seconds"?: number;
+                      "iterations_per_vuser"?: number;
+                      "mode": string;
+                    };
+                    "think_time"?: string;
+                    "vusers": number;
+                  };
+                  "content_hash"?: string;
+                  "content_revision"?: string;
+                  "elapsed_ms": number;
+                  "error_groups"?: Array<{
+                    "action": string;
+                    "class": string;
+                    "count": number;
+                    "first_seen_offset_ms": number;
+                    "last_seen_offset_ms": number;
+                    "message": string;
+                    "phase"?: string;
+                    "sample_event_ids"?: Array<string>;
+                    "status_code"?: number;
+                    "vusers_affected"?: Array<number>;
+                  }>;
+                  "errors_truncated"?: boolean;
+                  "evidence": {
+                    "events_dropped": number;
+                    "events_retained": number;
+                    "failure_events_dropped": number;
+                    "failure_events_retained": number;
+                    "logs_dropped": number;
+                    "logs_retained": number;
+                    "sampled_vuser_ids"?: Array<number>;
+                  };
+                  "iterations": {
+                    "completed": number;
+                    "expected"?: number;
+                    "failed": number;
+                    "interrupted": number;
+                    "passed": number;
+                    "started": number;
+                  };
+                  "outcome": string;
+                  "outcome_reasons"?: Array<string>;
+                  "ramp_up_ms"?: number;
+                  "reconciliation": {
+                    "engine_dropped_results": number;
+                    "engine_iterations_completed": number;
+                    "engine_transaction_errors": number;
+                    "engine_transactions": number;
+                    "note"?: string;
+                    "sink_iterations_completed": number;
+                    "sink_transaction_failures": number;
+                    "sink_transactions": number;
+                    "status": string;
+                  };
+                  "requests"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "schema": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "started_at"?: (string) | null;
+                  "steady_state_ms"?: number;
+                  "timeline"?: Array<{
+                    "active_vusers": number;
+                    "failures": number;
+                    "percentile_quality"?: string;
+                    "request_p95_ms": number;
+                    "requests": number;
+                    "second_offset": number;
+                    "timestamp": string;
+                    "transactions": number;
+                  }>;
+                  "totals": {
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "error_rate": number;
+                    "request_failures": number;
+                    "request_interrupted": number;
+                    "requests": number;
+                    "steady_state_rps": number;
+                    "throughput_rps": number;
+                    "transaction_failures": number;
+                    "transaction_interrupted": number;
+                    "transactions": number;
+                  };
+                  "transactions"?: Array<{
+                    "avg_ms": number;
+                    "bytes": number;
+                    "count": number;
+                    "error_breakdown"?: Record<string, number>;
+                    "failures": number;
+                    "interrupted": number;
+                    "max_ms": number;
+                    "min_ms": number;
+                    "name": string;
+                    "p50_ms": number;
+                    "p90_ms": number;
+                    "p95_ms": number;
+                    "p99_ms": number;
+                    "percentile_quality"?: string;
+                    "phase": string;
+                  }>;
+                  "vuser_rows"?: Array<{
+                    "avg_iteration_ms": number;
+                    "failures": number;
+                    "first_error"?: ({
+                      "action": string;
+                      "message": string;
+                      "offset_ms": number;
+                      "phase"?: string;
+                    }) | null;
+                    "init_error"?: string;
+                    "init_failed"?: boolean;
+                    "iterations_completed": number;
+                    "iterations_failed": number;
+                    "requests": number;
+                    "sampled": boolean;
+                    "vuser_id": number;
+                  }>;
+                  "vusers": {
+                    "init_failures": number;
+                    "peak_active": number;
+                    "planned": number;
+                    "started": number;
+                  };
+                  "warnings"?: Array<string>;
+                }) | null;
+              }) | null;
               "condition_evidence"?: Record<string, {
                 "branch"?: string;
                 "expr"?: string;
@@ -240567,6 +247502,7 @@ export interface operations {
                 "result": boolean;
                 "right"?: string;
               }>;
+              "content_hash"?: string;
               "continue_on_error": boolean;
               "current_action"?: ({
                 "action_index": number;
@@ -240815,6 +247751,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -240866,6 +247803,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -241025,6 +247963,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -241067,6 +248006,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "har": {
@@ -241095,7 +248035,10 @@ export interface operations {
                 "message": string;
                 "phase"?: string;
                 "raw"?: string;
+                "run_iteration"?: number;
+                "seq"?: number;
                 "timestamp": string;
+                "vuser_id"?: (number) | null;
               }>;
               "mode"?: string;
               "preflight"?: ({
@@ -241193,6 +248136,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -241213,6 +248157,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -241343,6 +248288,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -247577,6 +254527,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -247628,6 +254579,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }) | null;
               "current_event_index": number;
               "dropped_event_count"?: number;
@@ -247787,6 +254739,7 @@ export interface operations {
                 "request_count"?: number;
                 "request_index"?: (number) | null;
                 "response_body_state"?: string;
+                "run_iteration"?: number;
                 "screenshot_base64"?: string;
                 "screenshot_omitted"?: boolean;
                 "selector"?: string;
@@ -247829,6 +254782,7 @@ export interface operations {
                 "unapplied_extractions"?: Record<string, string>;
                 "unapplied_extractions_omitted_count"?: number;
                 "value"?: string;
+                "vuser_id"?: (number) | null;
               }>;
               "group": string;
               "id": string;
@@ -247927,6 +254881,7 @@ export interface operations {
                   "request_count"?: number;
                   "request_index"?: (number) | null;
                   "response_body_state"?: string;
+                  "run_iteration"?: number;
                   "screenshot_base64"?: string;
                   "screenshot_omitted"?: boolean;
                   "selector"?: string;
@@ -247947,6 +254902,7 @@ export interface operations {
                   "unapplied_extractions"?: Record<string, string>;
                   "unapplied_extractions_omitted_count"?: number;
                   "value"?: string;
+                  "vuser_id"?: (number) | null;
                 }>;
                 "final_variables"?: Record<string, string>;
                 "group": string;
@@ -249528,6 +256484,9 @@ export interface paths {
   "/api/v1/script-debug/sessions/{session_id}/resume": {
     "post": operations["handleResumeScriptDebugSession_2"];
   };
+  "/api/v1/script-debug/sessions/{session_id}/save": {
+    "post": operations["handleSaveScriptDebugSession"];
+  };
   "/api/v1/script-debug/sessions/{session_id}/step": {
     "post": operations["handleStepScriptDebugSession_2"];
   };
@@ -249571,6 +256530,9 @@ export interface paths {
   };
   "/api/v1/scripts/browser-to-http/preview": {
     "post": operations["handlePreviewBrowserToHTTP"];
+  };
+  "/api/v1/scripts/debug/concurrency/preflight": {
+    "post": operations["handleScriptDebugConcurrencyPreflightDraft"];
   };
   "/api/v1/scripts/debug/sessions": {
     "post": operations["handleStartScriptDebugDraftScript"];
@@ -249801,6 +256763,22 @@ export interface paths {
   };
   "/api/v1/scripts/{id}/clone-draft": {
     "post": operations["handleCloneScriptDraft"];
+  };
+  "/api/v1/scripts/{id}/debug/concurrency/preflight": {
+    "post": operations["handleScriptDebugConcurrencyPreflightStored"];
+  };
+  "/api/v1/scripts/{id}/debug/runs": {
+    "get": operations["handleListScriptDebugRuns"];
+  };
+  "/api/v1/scripts/{id}/debug/runs/{run_id}": {
+    "get": operations["handleGetScriptDebugRun"];
+    "delete": operations["handleDeleteScriptDebugRun"];
+  };
+  "/api/v1/scripts/{id}/debug/runs/{run_id}/evidence": {
+    "get": operations["handleGetScriptDebugRunEvidence"];
+  };
+  "/api/v1/scripts/{id}/debug/runs/{run_id}/export": {
+    "get": operations["handleExportScriptDebugRun"];
   };
   "/api/v1/scripts/{id}/debug/sessions": {
     "post": operations["handleStartScriptDebugScript"];

@@ -208,6 +208,36 @@ describe('ExecutionPlansPanel', () => {
     expect([...actions.querySelectorAll('.ux-row-actions-menu button')].map(button => button.textContent)).toEqual(['Edit', 'Schedules', 'Approvals', 'Delete'])
   })
 
+  it('omits the More menu when paired with the Details inspector and selects on row click', async () => {
+    const onInspectPlan = vi.fn()
+    const onRequestOpenDetails = vi.fn()
+    plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({})], count: 1 })
+    await act(async () => {
+      root.render(
+        <ExecutionPlansPanel
+          projectId="proj-a"
+          canManage
+          onInspectPlan={onInspectPlan}
+          onRequestOpenDetails={onRequestOpenDetails}
+        />,
+      )
+    })
+    await flush()
+
+    const actions = container.querySelector('.pp-row-actions') as HTMLElement
+    expect(actions.querySelector('.ux-row-actions-toggle')).toBeNull()
+    expect([...actions.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['Run'])
+
+    onInspectPlan.mockClear()
+    onRequestOpenDetails.mockClear()
+    const titleButton = container.querySelector('.pp-row .workspace-row-primary') as HTMLButtonElement
+    await act(async () => { titleButton.click() })
+    expect(onRequestOpenDetails).toHaveBeenCalled()
+    expect(onInspectPlan).toHaveBeenCalledWith(expect.objectContaining({
+      plan: expect.objectContaining({ id: 'p1', name: 'nightly' }),
+    }))
+  })
+
   it('names each entry for its scenario and tells duplicate scenario names apart', async () => {
     plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [plan({ entries: [{ order: 0, scenario_id: 's1', enabled: true }] })], count: 1 })
     await act(async () => {

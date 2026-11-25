@@ -79,6 +79,7 @@ func wantPostgresRefusal(t *testing.T, scopedURL string, cause SchemaRefusalCaus
 // baseline gets its own trigger functions: the build resolves names in the
 // target schema only.
 func TestPostgresEmptySchemaBeforeABuiltOne(t *testing.T) {
+	withSchemaMigrations(t)
 	admin, databaseURL := baselinePostgresAdmin(t)
 	full := baselinePostgresSchema(t, admin, "full", true)
 	closePostgresStore(t, openPostgresBootStore(t, postgresURLWithSearchPath(t, databaseURL, full)))
@@ -180,7 +181,8 @@ func TestPostgresStartRefusesOddSchemas(t *testing.T) {
 		schema := baselinePostgresSchema(t, admin, "newer", true)
 		scoped := postgresURLWithSearchPath(t, databaseURL, schema)
 		closePostgresStore(t, openPostgresBootStore(t, scoped))
-		if _, err := admin.Exec("INSERT INTO " + quotePostgresIdentifier(schema) + ".schema_migrations (version, name, fingerprint, applied_at) VALUES (101, 'next', 'f', NOW())"); err != nil {
+		next := currentSchemaRelease(storeDialectPostgres).Version + 1
+		if _, err := admin.Exec(fmt.Sprintf("INSERT INTO %s.schema_migrations (version, name, fingerprint, applied_at) VALUES (%d, 'next', 'f', NOW())", quotePostgresIdentifier(schema), next)); err != nil {
 			t.Fatal(err)
 		}
 		refusal := wantPostgresRefusal(t, scoped, SchemaRefusalNewerBuild)

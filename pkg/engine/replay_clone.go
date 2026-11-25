@@ -109,6 +109,10 @@ func cloneReplayActionEvent(event ReplayActionEvent) *ReplayActionEvent {
 		idx := *event.RequestIndex
 		cloned.RequestIndex = &idx
 	}
+	if event.VUserID != nil {
+		vuserID := *event.VUserID
+		cloned.VUserID = &vuserID
+	}
 	if event.Iteration != nil {
 		it := *event.Iteration
 		cloned.Iteration = &it

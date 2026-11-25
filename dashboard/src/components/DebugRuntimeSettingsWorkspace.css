@@ -113,6 +113,12 @@
   overflow-wrap: anywhere;
 }
 
+.debug-runtime-effective-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .debug-runtime-effective-baseline {
   color: var(--text-muted);
   font-size: 12px;

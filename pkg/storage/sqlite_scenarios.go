@@ -559,6 +559,10 @@ func (s *SQLiteStore) deleteScenario(id string, guard *ScenarioWriterGuard) erro
 	if _, err := tx.Exec(`DELETE FROM scenario_data_pool_bindings WHERE scenario_id = ?`, id); err != nil {
 		return err
 	}
+	// Polymorphic (resource_type, resource_id), no key: goes with the scenario.
+	if _, err := tx.Exec(`DELETE FROM object_archive_states WHERE resource_type = 'scenario' AND resource_id = ?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM scenarios WHERE id = ?`, id); err != nil {
 		return err
 	}
@@ -618,6 +622,10 @@ func (s *SQLiteStore) DeleteScenarioIfUnchanged(id string, expectedUpdatedAt tim
 		return false, err
 	}
 	if _, err := tx.Exec(`DELETE FROM scenario_data_pool_bindings WHERE scenario_id = ?`, id); err != nil {
+		return false, err
+	}
+	// Rolled back with the delete when the scenario changed meanwhile.
+	if _, err := tx.Exec(`DELETE FROM object_archive_states WHERE resource_type = 'scenario' AND resource_id = ?`, id); err != nil {
 		return false, err
 	}
 	deleted, err := tx.Exec(`DELETE FROM scenarios WHERE id = ? AND CAST(updated_at AS TEXT) = ?`, id, currentUpdatedRaw)

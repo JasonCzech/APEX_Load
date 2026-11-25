@@ -84,6 +84,65 @@ Recommended retention boundaries:
 - Prometheus remote-write: fleet, controller, and generator operations over weeks/months.
 - Object archives: immutable run evidence according to compliance class.
 
+#### Interval-row retention
+
+Each run stores up to 3,600 interval rows in `test_interval_summaries` (and,
+for metrics the typed table cannot hold, `test_history`). Once a finished
+run's archive is complete, the archive's interval file holds the same
+intervals. Interval-row retention deletes the database copy of older runs.
+It is off by default.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APEXLOAD_INTERVAL_ROW_RETENTION_DAYS` | `0` (off) | Delete the interval rows of finished runs whose archive completed at least this many days ago. `0`, a negative value or a value that is not a whole number turns retention off. |
+| `APEXLOAD_INTERVAL_ROW_RETENTION_INTERVAL` | `1h` | How often the pass runs. |
+| `APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY` | unset | Set to `1` to let archive retention delete the archives of runs whose interval rows were pruned. |
+
+How it behaves:
+
+- Only the execution leader runs the pass, and it stops when the controller
+  loses the execution lease. Each pass handles at most 25 runs, oldest
+  archive first.
+- A run is pruned only when it is finished and its archive is complete. The
+  run is skipped while its archive has a finalization job (pending or
+  failing), a refresh job, a recorded archive failure, a replica hold, an
+  unresolved collection intent or a cleanup job.
+- Before a run is pruned, the controller opens its archive and checks it:
+  - the manifest matches the checksum the catalog records;
+  - the interval file holds exactly the number of intervals the manifest
+    counts, and no fewer than the database holds;
+  - every generator source was collected;
+  - the interval-distribution sidecar is present, and so is the
+    joint-interval sidecar when the run has a joint evidence projection.
+    Both are copied from the database rows and cannot be rebuilt afterwards.
+
+  A run that fails any check keeps its rows, and the reason is logged.
+- The pass first records `tests.interval_rows_pruned_at`, then deletes the
+  rows in chunks of 5,000, one statement each. A pass that stops part way is
+  finished by a later pass; the delete that finds nothing left records
+  `tests.interval_rows_deleted_at`, and no later pass reads that run again.
+  Neither stamp is ever cleared.
+- From the stamp on, run metrics, the history window, dependency evidence
+  and byte series are read from the archive's interval and transaction files.
+  A live-mode native evidence query is answered from the archive with a
+  warning (see [Native Analytics](NATIVE_ANALYTICS.md)). The archive's
+  interval rows hold no native evidence and no latency probe, so those fields
+  are absent from a pruned run's history points.
+- If a pruned run's archive cannot be read, those routes answer `503` with
+  `interval history unavailable` and a `ref` to the logged detail. They never
+  answer with an empty history.
+- If a sidecar was never written for a pruned run, an adjunct refresh logs
+  `interval rows of this run were removed by retention` and leaves it absent.
+  The pass does not prune such runs.
+- Archive retention keeps the archive of a pruned run, because it is the
+  only copy of the run's interval history. The plan and apply responses list
+  it under `kept` with the reason `kept: interval rows pruned`. Set
+  `APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY=1` to delete these
+  archives with the rest; their interval history is then gone.
+- With TimescaleDB, `test_interval_summaries` is a hypertable. Each chunk
+  delete names one run and selects its oldest rows by `(test_id, timestamp)`,
+  so it uses each hypertable chunk's index and never drops chunks.
+
 ### HA Controller Notes
 
 Use at least two controller replicas with:
@@ -502,15 +561,16 @@ independent copy gives the same cause; otherwise the check starts again.
 | `hot_journal` | SQLite only: a rollback-journal file whose `-journal` holds a transaction the program that last wrote it did not finish, when the file is read-only, `APEXLOAD_DB` opens it read-only (`mode=ro`), there is not enough free space beside it for the copy that checks it, or that copy cannot be made or read (a writable one is otherwise rolled back unless it would be refused for another cause) | For a read-only file: make it writable. For `mode=ro`: remove it for one start. For free space: free the space the message names. For a copy that could not be made: make the folder writable. Or let that program recover it, or open it with the `sqlite3` shell as a user who may write it, which rolls the journal back; keep the `-journal` file next to the database |
 | `cannot_inspect` | SQLite only: a WAL file with a `-wal` in a directory the controller may not write (`read-only directory`: SQLite cannot create or use the `-shm` it needs to read the `-wal`), or one SQLite could not read read-only for another reason (`could not read it read-only`, with SQLite's error), or a schema this build cannot parse whose ledger cannot be read either (`unparsable_schema`) | Make the directory writable, or open the database once with the program that wrote it (or `sqlite3`) so it closes cleanly; for SQLite's own error, fix what it names; then start again. For `unparsable_schema`: a newer build most likely wrote it; open it with that build, or restore a backup (reopening it changes nothing) |
 | `corrupt` | SQLite only: a page of the database file does not parse and no other process was changing it (`the database file is damaged`, with SQLite's error) | Restore it from a backup, or keep the file for SQLite's `.recover` command (`sqlite3 <file> .recover`), and start on a new, empty database; in the desktop app Start fresh moves it aside |
-| `fingerprint_mismatch` | A baseline row from a different draft of the baseline, or an applied migration from a different draft of that migration (a development or pre-release build) | Start on a new, empty database |
+| `fingerprint_mismatch` | A baseline row from a different draft of the baseline (a development or pre-release build from before the baseline was sealed), or an applied migration from a different draft of that migration | Start on a new, empty database |
 | `newer_build` | A ledger version above this build's | Run the build that created it, or a newer one |
 | `missing_schema` | PostgreSQL only: the first schema `search_path` names does not exist (a `"$user"` entry without such a schema is skipped, as PostgreSQL does), or it names none | Create the schema, or fix `search_path` in `APEXLOAD_DATABASE_URL` |
 | `schema_not_usable` | PostgreSQL only: that schema exists, but the login has no `USAGE` privilege on it; or the first entry is a system schema (`pg_catalog`, any `pg_*`, `information_schema`) | Grant `USAGE` (and `CREATE` for the first start), or fix `search_path` |
 | `trigger_functions_changed` | PostgreSQL only: a revision-tracking function's body or `search_path` is not the baseline's for this schema (the schema was renamed after its build, or a function replaced or repointed), or the function is missing | After a rename, run the statements the message prints, exactly as printed: `ALTER FUNCTION "<schema>".<function>() SET search_path = "<schema>", pg_temp;` for each function, the schema quoted as an identifier; a replaced body needs a restore or a new schema; a missing function: start once with `APEXLOAD_SCHEMA_REPAIR=1` |
 | `pending_migrations_read_only` | The database is this build's baseline with schema migrations still to apply, but the controller may not change it: a read-only file or folder, `mode=ro` in `APEXLOAD_DB`, a PostgreSQL login that may only read, a read-only session or a standby. Nothing was applied (a login that writes rows but does not own the schema gets an error naming the missing privilege instead) | Start once where the controller may write (a login that owns the schema, on the primary); later starts may be read-only again. No Start fresh |
 
-**Schema migrations after the baseline.** The migration registry is empty until the baseline is
-sealed: until then a schema change edits the baseline, and every install is fresh. A database
+**Schema migrations after the baseline.** The baseline is sealed: it never changes again, and
+every later schema change ships as a numbered migration (version 101 onwards), so a release
+upgrades a database at the baseline, or at an earlier release's migrations, in place. A database
 whose ledger is the baseline (version 100) followed by some of this build's migrations, in order
 and with no gap, is migrated on start, never refused: each pending migration runs in a
 transaction of its own under the database's write lock (its statements, as written, then its
@@ -716,6 +776,11 @@ other upgrade steps, because no earlier database is upgraded.
 
 Upgrades and HA:
 
+- **Databases at the baseline are upgraded in place.** The baseline is
+  sealed: from this release on, a later release changes the schema only
+  through numbered migrations, which run once at startup on a database this
+  release (or a later one) created; no database needs to be recreated for a
+  schema change.
 - **A database created before the new schema cannot be upgraded.** A
   database an earlier build created (ledger versions 1 to 98, or APEX Load
   tables without a ledger) is refused and left unchanged; its data is not
@@ -736,10 +801,9 @@ Upgrades and HA:
   for SQLite, stop the controller and copy the database file with its `-wal`
   file, if there is one).
 
-Later releases add numbered migrations after the baseline that run once at
-startup, each in its own transaction (see **Schema migrations after the
-baseline** above). No release has one yet: until the first does, every
-install is fresh. Support for changing an installed database beyond running
+Later releases add numbered migrations after the sealed baseline that run
+once at startup, each in its own transaction (see **Schema migrations after
+the baseline** above). Support for changing an installed database beyond running
 a migration's own statements (SQLite table rebuilds, retiring objects,
 statement-level validation, migration-declared triggers, functions and online
 indexes, and checks that make a rolling upgrade across a migration safe) is

@@ -63,6 +63,10 @@ func (vu *VUser) cutOffByStop(message string) bool {
 }
 
 func (vu *VUser) recordResult(result *protocol.Result, errCfg dsl.ErrorHandlingConfig, logCfg dsl.LogConfig) error {
+	return vu.recordResultWithDebugMeta(result, errCfg, logCfg, nil)
+}
+
+func (vu *VUser) recordResultWithDebugMeta(result *protocol.Result, errCfg dsl.ErrorHandlingConfig, logCfg dsl.LogConfig, debugMeta *debugActionMeta) error {
 	if result == nil {
 		return nil
 	}
@@ -185,6 +189,9 @@ func (vu *VUser) recordResult(result *protocol.Result, errCfg dsl.ErrorHandlingC
 	vu.handleSnapshot(result, errCfg)
 	if vu.ResultSink != nil {
 		_ = vu.ResultSink.RecordResult(result)
+	}
+	if vu.debugSink != nil && !result.BusinessTransaction && (debugMeta == nil || !debugMeta.SuppressDebugEvent) && (vu.debugSampled || !result.Success) {
+		vu.emitDebugActionEvent(result, debugMeta)
 	}
 	return extractionErr
 }
@@ -1411,6 +1418,7 @@ func (vu *VUser) executeHTTPSequenceAction(ctx context.Context, action dsl.Actio
 		aggregate.Success = false
 		aggregate.ErrorMessage = err.Error()
 		aggregate.Duration = time.Since(start)
+		vu.emitDebugActionFailure(action.Name, action.Type, start, aggregate.Duration, err, vu.newDebugSequenceActionMeta(action, nil, "", false, 0, 0))
 		return aggregate, nil
 	}
 	for index, child := range children {
@@ -1421,9 +1429,11 @@ func (vu *VUser) executeHTTPSequenceAction(ctx context.Context, action dsl.Actio
 			return aggregate, ctx.Err()
 		}
 		resolved := vu.resolveAction(child)
+		childStart := time.Now()
 		result, execErr := vu.executeWithRetry(ctx, resolved, errCfg)
 		if execErr != nil {
 			if ctx.Err() != nil {
+				vu.emitDebugActionFailure(child.Name, child.Type, childStart, time.Since(childStart), execErr, vu.newDebugSequenceActionMeta(child, resolved, action.Name, true, index, len(children)))
 				aggregate.Success = false
 				aggregate.ErrorMessage = ctx.Err().Error()
 				aggregate.Duration = sequenceAggregateDuration(measuredDuration, start)
@@ -1433,9 +1443,11 @@ func (vu *VUser) executeHTTPSequenceAction(ctx context.Context, action dsl.Actio
 			aggregate.ErrorMessage = execErr.Error()
 			if result != nil {
 				vu.logDiagnosticResult("sequence action", child.Name, resolved, result)
-				vu.recordResult(result, errCfg, vu.Script.Config.Log)
+				vu.recordResultWithDebugMeta(result, errCfg, vu.Script.Config.Log, vu.newDebugSequenceActionMeta(child, resolved, action.Name, true, index, len(children)))
 				measuredDuration += result.Duration
 				copySequenceSourceResult(aggregate, result)
+			} else {
+				vu.emitDebugActionFailure(child.Name, child.Type, childStart, time.Since(childStart), execErr, vu.newDebugSequenceActionMeta(child, resolved, action.Name, true, index, len(children)))
 			}
 			aggregate.Duration = sequenceAggregateDuration(measuredDuration, start)
 			if !errCfg.ContinueOnErrorEnabled() {
@@ -1455,7 +1467,7 @@ func (vu *VUser) executeHTTPSequenceAction(ctx context.Context, action dsl.Actio
 		}
 		vu.logDiagnosticResult("sequence action", child.Name, resolved, result)
 		rawExtractions := cloneStringMap(result.Extractions)
-		vu.recordResult(result, errCfg, vu.Script.Config.Log)
+		vu.recordResultWithDebugMeta(result, errCfg, vu.Script.Config.Log, vu.newDebugSequenceActionMeta(child, resolved, action.Name, true, index, len(children)))
 		measuredDuration += result.Duration
 		copySequenceSourceResult(aggregate, result)
 		for key, value := range rawExtractions {
@@ -1464,6 +1476,7 @@ func (vu *VUser) executeHTTPSequenceAction(ctx context.Context, action dsl.Actio
 				aggregate.Extractions = nil
 				aggregate.ErrorMessage = fmt.Sprintf("http_sequence extraction retention failed: %v", err)
 				aggregate.Duration = sequenceAggregateDuration(measuredDuration, start)
+				vu.emitDebugActionFailure(action.Name, action.Type, start, aggregate.Duration, fmt.Errorf("%s", aggregate.ErrorMessage), vu.newDebugSequenceActionMeta(action, nil, "", false, 0, 0))
 				return aggregate, nil
 			}
 		}

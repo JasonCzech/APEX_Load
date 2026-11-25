@@ -4,10 +4,18 @@ import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 import './DebugCompletionSummary.css'
 import { debugTransactionRows } from './debugTransactionModel'
 import { DebugWaterfallPanel } from './DebugWaterfallPanel'
+import { isConcurrencySession } from './debugConcurrencyModel'
 import type { BrowserReplayEvent } from '../types/replay'
 import TabList from './ux/TabList'
 import type { DebugLoadComparisonSource } from './DebugLoadComparisonPanel'
 import LazyLoadBoundary from './LazyLoadBoundary'
+import {
+  DebugSavedRunBanner,
+  DebugSaveRunForm,
+  DebugSaveRunTrigger,
+  type DebugSavedRunBannerData,
+  type DebugSaveRunConfig,
+} from './DebugSaveRunControl'
 // The Debug vs load panel (and its model) loads on first use, off ScriptEditor's chunk.
 const DebugLoadComparisonPanel = lazy(() => import('./DebugLoadComparisonPanel'))
 
@@ -221,7 +229,7 @@ export function DebugSummaryRecordingDiff({ children, consumeFocusRequest, showH
   </section>
 }
 
-export default function DebugCompletionSummary({ snapshot, stale, unavailable, onSelectEvent, onOpenTimeline, onDownloadHAR, onExportSession, onRevealInScript, canRevealInScript, canEditAction, onEditAction, recordingDiff, loadComparison, tabRequest, consumeRecordingDiffFocus }: {
+export default function DebugCompletionSummary({ snapshot, stale, unavailable, onSelectEvent, onOpenTimeline, onDownloadHAR, onExportSession, onRevealInScript, canRevealInScript, canEditAction, onEditAction, recordingDiff, recordingDiffCount, loadComparison, tabRequest, consumeRecordingDiffFocus, saveRun, savedRun }: {
   snapshot: DebugCompletionSnapshot; stale: boolean; unavailable: boolean
   onSelectEvent: (index: number) => void
   onOpenTimeline?: () => void
@@ -235,17 +243,35 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
   onExportSession: () => Promise<void> | void
   /** The run compared with a recording (non-browser scripts), shown as the Recording diff sub-tab. */
   recordingDiff?: ReactNode
+  /** Optional count of actionable correlation findings displayed on the Recording diff tab badge. */
+  recordingDiffCount?: number
   /** Loads the script's load runs for the Debug vs load sub-tab; absent for an unsaved script. */
   loadComparison?: DebugLoadComparisonSource
   /** Opens a sub-tab from elsewhere (Request/Response's "Compare with recording"). */
   tabRequest?: DebugSummaryTabRequest | null
   /** Focuses the plain Recording diff (no sub-tabs while evidence is unavailable) after such a request. */
   consumeRecordingDiffFocus?: () => boolean
+  /** Configures Save run button and inline save form when viewing an unsaved completed run. */
+  saveRun?: DebugSaveRunConfig | null
+  /** Displays the read-only Saved run banner and trimmed evidence notice when viewing a persisted run. */
+  savedRun?: DebugSavedRunBannerData | null
 }) {
   const model = useMemo(() => debugSummaryModel(snapshot), [snapshot])
   const heading = useRef<HTMLHeadingElement>(null)
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState('')
+  const propSavedName = saveRun?.savedRunName ?? null
+  const [saveFormOpen, setSaveFormOpen] = useState(false)
+  const [savedName, setSavedName] = useState<string | null>(null)
+  const [prevPropSavedName, setPrevPropSavedName] = useState<string | null>(propSavedName)
+  if (prevPropSavedName !== propSavedName) {
+    setPrevPropSavedName(propSavedName)
+    if (!propSavedName && savedName) {
+      setSavedName(null)
+      setSaveFormOpen(false)
+    }
+  }
+  const resolvedSavedName = propSavedName || savedName
   const [activeTabByRun, setActiveTabByRun] = useState<{ key: string; tab: DebugSummaryTab } | null>(null)
   // A request seen at mount is already answered: only a newer one switches tabs.
   const [mountTabRequestId] = useState(() => tabRequest?.id ?? null)
@@ -294,7 +320,15 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
       <div><h2 ref={heading} tabIndex={-1}>Debug summary</h2><p role="status">{model.outcome}{model.incomplete || hidden ? ' · Incomplete evidence' : ''}</p></div>
       <div className="debug-summary-actions">
         <button type="button" className="btn btn-secondary" onClick={() => { void onExportSession() }}>Export session</button>
-        {!hidden && har?.eligible && har.available && (
+        {!savedRun && saveRun && (
+          <DebugSaveRunTrigger
+            saveRun={saveRun}
+            formOpen={saveFormOpen}
+            onToggleForm={() => setSaveFormOpen(prev => !prev)}
+            savedName={resolvedSavedName}
+          />
+        )}
+        {!hidden && !savedRun && har?.eligible && har.available && (
           <button
             type="button"
             className="btn btn-secondary"
@@ -312,6 +346,20 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
         )}
       </div>
     </header>
+    {savedRun && <DebugSavedRunBanner savedRun={savedRun} />}
+    {!savedRun && saveRun && !saveRun.canSave && saveRun.disabledReason && (
+      <p className="debug-save-disabled-note" role="status">{saveRun.disabledReason}</p>
+    )}
+    {!savedRun && saveRun && saveRun.canSave && saveFormOpen && !resolvedSavedName && (
+      <DebugSaveRunForm
+        saveRun={saveRun}
+        onCancel={() => setSaveFormOpen(false)}
+        onSaved={name => {
+          setSavedName(name)
+          setSaveFormOpen(false)
+        }}
+      />
+    )}
     {!hidden && downloadError && <p role="alert" className="error-message">{downloadError}</p>}
     {stale && <p className="warning-message">These results describe an earlier draft. Start a new run from the Debug menu to check your current changes.</p>}
     {hidden && <p className="warning-message">Runtime evidence unavailable. Run details and downloads cannot be shown.</p>}
@@ -375,6 +423,9 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
             onClick={() => setActiveTab('recording-diff')}
           >
             <span>Recording diff</span>
+            {typeof recordingDiffCount === 'number' && recordingDiffCount > 0 && (
+              <span className="debug-summary-tab-badge">{recordingDiffCount}</span>
+            )}
           </button>
         )}
         {loadComparison && (
@@ -416,6 +467,7 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
             <DebugWaterfallPanel
               key={snapshot.key}
               variant="summary"
+              mode={isConcurrencySession(snapshot.session) ? 'concurrency' : 'single'}
               ariaLabel="Transactions and executions"
               events={timelineEvents}
               eventIndices={timelineIndices}

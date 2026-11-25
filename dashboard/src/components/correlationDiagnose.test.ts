@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   diagnoseCorrelations,
+  diagnoseReplaySummary,
   duplicateCorrelationStepIds,
   eventStep,
   formatStepLocation,
@@ -628,5 +629,255 @@ describe('harToSteps', () => {
     expect(() => harToSteps({
       log: { entries: [{ request: { url: '/large' }, response: { content: { text: '123456' } } }] },
     }, { maxDecodedChars: 5 })).toThrow(HarToStepsLimitError)
+  })
+})
+
+describe('diagnoseReplaySummary and noise filtering', () => {
+  it('filters telemetry headers, 401 producers, masked secrets, and static 2-char HTML inputs while elevating broken extractors and blocked variables', () => {
+    const script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'> = {
+      init: [
+        {
+          name: 'T01_Launch',
+          type: 'GET',
+          method: 'GET',
+          target: '/login-page',
+        },
+        {
+          name: 'T02_Login',
+          type: 'POST',
+          method: 'POST',
+          target: '/login-submit',
+          body: 'lt=lt_dynamic_98765&locale=us&rememberun=true',
+          extractors: [
+            { name: 'c_cshc', source: 'body', type: 'regex', expression: 'cshc=([^&]+)', on_miss: 'fail' },
+          ],
+        },
+        {
+          name: 'T03_OAuthToken',
+          type: 'POST',
+          method: 'POST',
+          target: '/services/oauth2/token',
+          extractors: [
+            { name: 'c_access_token', source: 'body', type: 'jsonpath', expression: '$.access_token', on_miss: 'fail' },
+          ],
+        },
+      ],
+      actions: [],
+      teardown: [
+        {
+          name: 'T26_Logout_assigned',
+          type: 'GET',
+          method: 'GET',
+          target: '/services/apexrest/customPermission',
+          headers: { Authorization: 'Bearer {{var.c_access_token}}' },
+        },
+        {
+          name: 'T26_Logout_revoke',
+          type: 'POST',
+          method: 'POST',
+          target: '/services/oauth2/revoke',
+          headers: { Authorization: 'Bearer {{var.c_access_token}}' },
+          body: 'unknown={{var.never_defined}}',
+        },
+      ],
+    }
+
+    const events: ScriptReplayActionEvent[] = [
+      {
+        phase: 'init',
+        action_index: 0,
+        action_name: 'T01_Launch',
+        action_type: 'GET',
+        target: '/login-page',
+        started_at: '',
+        completed_at: '',
+        duration_ms: 10,
+        status_code: 200,
+        success: true,
+        snapshot: {
+          request_url: '/login-page',
+          response_status: 200,
+          response_headers: {
+            'x-request-id': 'req-111111',
+            'sfdc-request-id': 'sfdc-222222',
+            traceparent: '00-abc-def-01',
+          },
+          response_body: [
+            '<form>',
+            '<input type="hidden" name="lt" value="lt_dynamic_98765">',
+            '<input type="hidden" name="locale" value="us">',
+            '<input type="checkbox" name="rememberun" value="true">',
+            '<input type="hidden" name="secret_hint" value="********">',
+            '</form>',
+          ].join(''),
+        },
+      },
+      {
+        phase: 'init',
+        action_index: 1,
+        action_name: 'T02_Login',
+        action_type: 'POST',
+        target: '/login-submit',
+        started_at: '',
+        completed_at: '',
+        duration_ms: 15,
+        status_code: 200,
+        success: false,
+        error_message: 'extractor "c_cshc" found no match: extraction found no match: no match for regex "cshc=([^&]+)"',
+        snapshot: {
+          request_url: '/login-submit',
+          request_body: 'lt=lt_dynamic_98765&locale=us&rememberun=true',
+          response_status: 200,
+          response_headers: {
+            'sfdc-request-id': 'sfdc-333333',
+          },
+          response_body: '<html>ok without cshc</html>',
+        },
+      },
+      {
+        phase: 'teardown',
+        action_index: 0,
+        action_name: 'T26_Logout_assigned',
+        action_type: 'GET',
+        target: '/services/apexrest/customPermission',
+        started_at: '',
+        completed_at: '',
+        duration_ms: 8,
+        status_code: 401,
+        success: false,
+        snapshot: {
+          request_url: '/services/apexrest/customPermission',
+          request_headers: { Authorization: 'Bearer ' },
+          response_status: 401,
+          response_headers: { 'sfdc-request-id': 'sfdc-444444' },
+        },
+      },
+      {
+        phase: 'teardown',
+        action_index: 1,
+        action_name: 'T26_Logout_revoke',
+        action_type: 'POST',
+        target: '/services/oauth2/revoke',
+        started_at: '',
+        completed_at: '',
+        duration_ms: 9,
+        status_code: 400,
+        success: false,
+        snapshot: {
+          request_url: '/services/oauth2/revoke',
+          request_headers: { Authorization: 'Bearer ' },
+          request_body: 'unknown=',
+          response_status: 400,
+        },
+      },
+    ]
+
+    const summary = diagnoseReplaySummary(script, events)
+
+    // Broken extractor c_cshc is elevated at the top.
+    expect(summary.brokenExtractors).toHaveLength(1)
+    expect(summary.brokenExtractors[0]).toMatchObject({
+      eventIndex: 1,
+      stepLocationLabel: 'Init #2',
+      extractorName: 'c_cshc',
+      extractor: { name: 'c_cshc', source: 'body', type: 'regex', expression: 'cshc=([^&]+)', on_miss: 'fail' },
+    })
+
+    // Telemetry headers, static "us"/"true", masked secrets, and 401 responses produce zero candidates.
+    expect(summary.groupedCandidates).toHaveLength(1)
+    expect(summary.groupedCandidates[0]).toMatchObject({
+      variableName: 'lt',
+      producerStepLocationLabel: 'Init #1',
+      producerSurfaceLabel: 'HTML hidden input "lt"',
+      sampleValue: 'lt_dynamic_98765',
+    })
+    expect(summary.groupedCandidates[0].consumers).toHaveLength(1)
+    expect(summary.groupedCandidates[0].consumers[0]).toMatchObject({
+      stepLocationLabel: 'Init #2',
+      consumerSurfaceLabel: 'Body field "lt"',
+    })
+
+    // c_access_token is blocked by Init #2's failure (NOT hijacked by sfdc_request_id); never_defined is missing_extractor.
+    const accessToken = summary.unresolvedVariables.find(u => u.variableName === 'c_access_token')
+    expect(accessToken).toMatchObject({
+      status: 'blocked_by_upstream_failure',
+      authoredOnSteps: [expect.objectContaining({ stepLocationLabel: 'Init #3' })],
+      blockedBy: expect.objectContaining({ eventIndex: 1, stepLocationLabel: 'Init #2' }),
+    })
+    expect(accessToken?.affectedSteps.map(s => s.stepLocationLabel)).toEqual(['Teardown #1', 'Teardown #2'])
+
+    const neverDefined = summary.unresolvedVariables.find(u => u.variableName === 'never_defined')
+    expect(neverDefined).toMatchObject({ status: 'missing_extractor' })
+
+    // Actionable count excludes upstream-blocked variables and clean steps.
+    expect(summary.actionableCount).toBe(3) // 1 broken + 1 missing_extractor + 1 grouped candidate
+    expect(summary.cleanStepCount).toBe(1) // Init #1
+  })
+
+  it('groups repeated downstream uses and multi-iteration replays into one candidate card and detects trimmed evidence', () => {
+    const script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'> = {
+      init: [
+        { name: 'Auth', type: 'POST', method: 'POST', target: '/auth', extractors: [{ name: 'trimmed_var', source: 'body', type: 'jsonpath', expression: '$.trimmed' }] },
+      ],
+      actions: [
+        { name: 'GetToken', type: 'GET', method: 'GET', target: '/csrf' },
+        { name: 'StepA', type: 'POST', method: 'POST', target: '/a', body: '{"token":"tok-multi-99"}' },
+        { name: 'StepB', type: 'POST', method: 'POST', target: '/b?token=tok-multi-99&trimmed={{var.trimmed_var}}' },
+      ],
+    }
+
+    type ExtendedEvent = ScriptReplayActionEvent & { run_iteration?: number }
+    const events: ExtendedEvent[] = [
+      {
+        phase: 'action', action_index: 0, action_name: 'GetToken', action_type: 'GET', target: '/csrf',
+        run_iteration: 1, started_at: '', completed_at: '', duration_ms: 1, status_code: 200, success: true,
+        snapshot: { request_url: '/csrf', response_status: 200, response_body: '{"csrf_tok":"tok-multi-99"}' },
+      },
+      {
+        phase: 'action', action_index: 1, action_name: 'StepA', action_type: 'POST', target: '/a',
+        run_iteration: 1, started_at: '', completed_at: '', duration_ms: 1, status_code: 200, success: true,
+        snapshot: { request_url: '/a', request_body: '{"token":"tok-multi-99"}', response_status: 200 },
+      },
+      {
+        phase: 'action', action_index: 2, action_name: 'StepB', action_type: 'POST', target: '/b',
+        run_iteration: 1, started_at: '', completed_at: '', duration_ms: 1, status_code: 200, success: true,
+        snapshot: { request_url: '/b?token=tok-multi-99&trimmed=', response_status: 200 },
+      },
+      // Iteration 2 repeats
+      {
+        phase: 'action', action_index: 0, action_name: 'GetToken', action_type: 'GET', target: '/csrf',
+        run_iteration: 2, started_at: '', completed_at: '', duration_ms: 1, status_code: 200, success: true,
+        snapshot: { request_url: '/csrf', response_status: 200, response_body: '{"csrf_tok":"tok-multi-99"}' },
+      },
+      {
+        phase: 'action', action_index: 1, action_name: 'StepA', action_type: 'POST', target: '/a',
+        run_iteration: 2, started_at: '', completed_at: '', duration_ms: 1, status_code: 200, success: true,
+        snapshot: { request_url: '/a', request_body: '{"token":"tok-multi-99"}', response_status: 200 },
+      },
+    ]
+
+    const summary = diagnoseReplaySummary(script, events, { evidenceTrimmed: true })
+    expect(summary.evidenceTrimmed).toBe(true)
+    expect(summary.groupedCandidates).toHaveLength(1)
+    expect(summary.groupedCandidates[0].consumers.map(c => `${c.stepLocationLabel}:${c.consumerSurfaceLabel}`)).toEqual([
+      '#2:Body JSON $.token',
+      '#3:Query param "token"',
+    ])
+    expect(summary.unresolvedVariables.find(u => u.variableName === 'trimmed_var')?.status).toBe('evidence_trimmed')
+  })
+
+  it('skips correlation diagnosis on multi-VUser concurrency event streams', () => {
+    const script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'> = {
+      actions: [{ name: 'Hit', type: 'GET', method: 'GET', target: '/hit' }],
+    }
+    type ConcurrencyEvent = ScriptReplayActionEvent & { vuser_id?: number }
+    const events: ConcurrencyEvent[] = [
+      { phase: 'action', action_index: 0, action_name: 'Hit', action_type: 'GET', target: '/hit', vuser_id: 1, started_at: '', completed_at: '', duration_ms: 1, success: true },
+      { phase: 'action', action_index: 0, action_name: 'Hit', action_type: 'GET', target: '/hit', vuser_id: 2, started_at: '', completed_at: '', duration_ms: 1, success: true },
+    ]
+    const summary = diagnoseReplaySummary(script, events)
+    expect(summary.multiVUserSkipped).toBe(true)
+    expect(summary.rows).toEqual([])
+    expect(diagnoseCorrelations(script, events)).toEqual([])
   })
 })

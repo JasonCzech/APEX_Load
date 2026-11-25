@@ -127,7 +127,8 @@ func (s *Server) handleCreateCapacityReservation(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "project_id is required")
 		return
 	}
-	// capacity_reservations.project_id has no foreign key to projects.
+	// capacity_reservations.project_id is a foreign key (WP4.5); checked here
+	// so a missing project is a 400 naming it, not a reference conflict.
 	if !s.requireStorableProjectID(w, req.ProjectID) {
 		return
 	}
@@ -166,7 +167,7 @@ func (s *Server) handleCreateCapacityReservation(w http.ResponseWriter, r *http.
 	_, req.ConflictSummary = s.summarizeReservationConflicts(req.ProjectID, req.ID, req.StartAt, req.EndAt)
 
 	if err := s.store.SaveCapacityReservation(&req); err != nil {
-		if writeScenarioDeletedConflict(w, err) {
+		if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())

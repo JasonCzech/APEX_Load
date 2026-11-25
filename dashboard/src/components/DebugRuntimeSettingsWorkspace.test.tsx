@@ -178,4 +178,69 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     })
     expect(onSelectField).toHaveBeenLastCalledWith(null)
   })
+
+  it('includes opted-in multi-VUser pacing overrides in effective counts with a Multi-VUser only chip while in single-VUser view', async () => {
+    const { setSessionOverride } = await import('./debugSessionOverrides')
+    const options: ReplayOptionsState = {
+      ...DEFAULT_REPLAY_OPTIONS,
+      ignoreThinkTime: false,
+      runtimeOverrides: setSessionOverride(undefined, 'pacing.delay_ms', 500, true),
+    }
+
+    await act(async () => {
+      root.render(
+        <DebugRuntimeSettingsWorkspace
+          script={sampleScript()}
+          replayOptions={options}
+          onChangeReplayOptions={vi.fn()}
+          disabled={false}
+          storedUnmodified
+          activeSection="script_config"
+          activeHTTPTransportTab="timeouts"
+          onSelectSection={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()}
+          onEditInAuthor={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    const workspace = host.querySelector('[data-testid="debug-runtime-workspace"]')!
+    expect(workspace.querySelector('[data-testid="debug-single-vuser-contract"]')?.textContent).toBe('1 VUser · sequential step replay')
+    expect(workspace.querySelector('[data-testid="debug-runtime-view-effective"]')?.textContent).toContain('Session overrides & effective (1)')
+    const row = workspace.querySelector('[data-testid="effective-override-row-pacing.delay_ms"]')!
+    expect(row.textContent).toContain('Session override')
+    expect(row.textContent).toContain('Multi-VUser only')
+    const resetBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
+      button => button.textContent?.trim() === 'Reset session overrides',
+    )!
+    expect(resetBtn.disabled).toBe(false)
+
+    // Switching to a protocol without multi-VUser debug support ignores pacing overrides consistently.
+    await act(async () => {
+      root.render(
+        <DebugRuntimeSettingsWorkspace
+          script={{ ...sampleScript(), protocol: 'browser' }}
+          replayOptions={options}
+          onChangeReplayOptions={vi.fn()}
+          disabled={false}
+          storedUnmodified
+          activeSection="script_config"
+          activeHTTPTransportTab="timeouts"
+          onSelectSection={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()}
+          onEditInAuthor={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(workspace.querySelector('[data-testid="debug-runtime-view-effective"]')?.textContent?.trim()).toBe('Session overrides & effective')
+    expect(workspace.textContent).toContain('0 active session overrides')
+  })
 })

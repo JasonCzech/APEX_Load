@@ -389,6 +389,10 @@ func openSQLiteStore(path string) (*SQLiteStore, error) {
 	// calling ListUserRoleBindings for each).
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
+	if err := requireSQLiteForeignKeys(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	s := newSQLStore(db, storeDialectSQLite, StoreBackendInfo{
 		Type:             "sqlite",
@@ -404,6 +408,26 @@ func openSQLiteStore(path string) (*SQLiteStore, error) {
 	}
 
 	return s, nil
+}
+
+// ErrSQLiteForeignKeysOff refuses a SQLite database path whose pragmas turn
+// foreign-key enforcement off (_pragma=foreign_keys(0), say). The schema's
+// ownership graph is its foreign keys: run, project and scenario deletes rely
+// on ON DELETE CASCADE and SET NULL (no manual child deletes remain), so with
+// enforcement off a delete would leave orphaned rows behind.
+var ErrSQLiteForeignKeysOff = errors.New("the SQLite database path turns foreign keys off (a _pragma=foreign_keys setting); APEX Load needs foreign-key enforcement: remove that setting from the database path")
+
+// requireSQLiteForeignKeys checks, before the store reads or writes
+// anything, that the connection enforces foreign keys.
+func requireSQLiteForeignKeys(db *sql.DB) error {
+	var enabled int
+	if err := db.QueryRow(`PRAGMA foreign_keys`).Scan(&enabled); err != nil {
+		return fmt.Errorf("failed to open sqlite db: read foreign_keys: %w", err)
+	}
+	if enabled != 1 {
+		return ErrSQLiteForeignKeysOff
+	}
+	return nil
 }
 
 func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timescaleDB bool) (*PostgresStore, error) {
@@ -662,12 +686,15 @@ var (
 		// run_monitor_jobs' promoted payload flags (WP5.6), always bound as Go bools.
 		{regexp.MustCompile(`(?i)\bhas_provider_cursor\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "has_provider_cursor BOOLEAN NOT NULL DEFAULT FALSE"},
 		{regexp.MustCompile(`(?i)\bretired_continuations_pending\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "retired_continuations_pending BOOLEAN NOT NULL DEFAULT FALSE"},
+		// tests.scenario_auto_assigned (scripts-only run scenarios), bound as a Go bool.
+		{regexp.MustCompile(`(?i)\bscenario_auto_assigned\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "scenario_auto_assigned BOOLEAN NOT NULL DEFAULT FALSE"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)shakeout_enabled\s*,\s*0\s*\)`), "COALESCE(${1}shakeout_enabled, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)resource_baseline_enabled\s*,\s*0\s*\)`), "COALESCE(${1}resource_baseline_enabled, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)auto_promote_on_heal\s*,\s*0\s*\)`), "COALESCE(${1}auto_promote_on_heal, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)enabled\s*,\s*1\s*\)`), "COALESCE(${1}enabled, TRUE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)baseline_pinned\s*,\s*0\s*\)`), "COALESCE(${1}baseline_pinned, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)base_missing\s*,\s*0\s*\)`), "COALESCE(${1}base_missing, FALSE)"},
+		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)scenario_auto_assigned\s*,\s*0\s*\)`), "COALESCE(${1}scenario_auto_assigned, FALSE)"},
 		{regexp.MustCompile(`(?i)\bactive\s*=\s*1\b`), "active = TRUE"},
 	}
 	// postgresDDLIntegerType widens every remaining DDL INTEGER to BIGINT. SQLite

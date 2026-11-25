@@ -9,6 +9,7 @@ import (
 )
 
 func TestPostgresBaselineMatchesMainFreshInstall(t *testing.T) {
+	withSchemaMigrations(t)
 	store := openPostgresBootStore(t, postgresBootTestURL(t, "baseline_fresh"))
 	t.Cleanup(func() { _ = store.Close() })
 	assertBaselineMatchesReference(t, store.SQLiteStore)
@@ -89,6 +90,7 @@ func TestPostgresStartRefusesBaselineFingerprintMismatch(t *testing.T) {
 }
 
 func TestPostgresEmptyDatabaseGetsTheBaselineAtomically(t *testing.T) {
+	withSchemaMigrations(t)
 	for _, step := range baselineBuildFailureSteps {
 		t.Run(step, func(t *testing.T) {
 			scopedURL := postgresBootTestURL(t, "atomic")

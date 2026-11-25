@@ -105,7 +105,12 @@ func followerRunName(runner *TestRunner, id string) (string, bool) {
 }
 
 func TestFollowerAppliesOnlyChangedRuns(t *testing.T) {
-	store := openSetBasedBootSQLite(t)
+	exerciseFollowerAppliesOnlyChangedRuns(t, openSetBasedBootSQLite)
+}
+
+func exerciseFollowerAppliesOnlyChangedRuns(t *testing.T, open func(*testing.T) *storage.SQLiteStore) {
+	t.Helper()
+	store := open(t)
 	const runs = 300
 	seedFollowerRuns(t, store, runs)
 	follower := bootSettledFollower(t, store, store)
@@ -164,7 +169,12 @@ func TestFollowerAppliesOnlyChangedRuns(t *testing.T) {
 }
 
 func TestFollowerFallsBackToFullReloadPastHorizon(t *testing.T) {
-	store := openSetBasedBootSQLite(t)
+	exerciseFollowerFallsBackToFullReloadPastHorizon(t, openSetBasedBootSQLite)
+}
+
+func exerciseFollowerFallsBackToFullReloadPastHorizon(t *testing.T, open func(*testing.T) *storage.SQLiteStore) {
+	t.Helper()
+	store := open(t)
 	seedFollowerRuns(t, store, 20)
 	follower := bootSettledFollower(t, store, store)
 	renameStoredRun(t, store, "follow-run-0001", "Renamed")
@@ -230,7 +240,12 @@ func (f *runChangeFloodStore) ListRunChangesAfter(after int64, limit int) ([]sto
 }
 
 func TestDeletedRunDisappearsFromFollower(t *testing.T) {
-	store := openSetBasedBootSQLite(t)
+	exerciseDeletedRunDisappearsFromFollower(t, openSetBasedBootSQLite)
+}
+
+func exerciseDeletedRunDisappearsFromFollower(t *testing.T, open func(*testing.T) *storage.SQLiteStore) {
+	t.Helper()
+	store := open(t)
 	seedFollowerRuns(t, store, 10)
 	follower := bootSettledFollower(t, store, store)
 	if _, ok := followerRunName(follower, "follow-run-0005"); !ok {
@@ -256,7 +271,12 @@ func TestDeletedRunDisappearsFromFollower(t *testing.T) {
 }
 
 func TestLeaderReloadInvalidatesRunChangeCursor(t *testing.T) {
-	store := openSetBasedBootSQLite(t)
+	exerciseLeaderReloadInvalidatesRunChangeCursor(t, openSetBasedBootSQLite)
+}
+
+func exerciseLeaderReloadInvalidatesRunChangeCursor(t *testing.T, open func(*testing.T) *storage.SQLiteStore) {
+	t.Helper()
+	store := open(t)
 	seedFollowerRuns(t, store, 3)
 	leader := NewTestRunner(2, NewHub(), store)
 	leader.runChangeSync = runChangeCursor{valid: true, revision: 1, fullAt: time.Now()}
@@ -277,7 +297,12 @@ func setFollowerPassiveToken(runner *TestRunner, id, token string) {
 // An incremental refresh that defers a run (a passive operation owns it)
 // reads it again once the operation ends.
 func TestFollowerRetriesRunDeferredByIncrementalRefresh(t *testing.T) {
-	store := openSetBasedBootSQLite(t)
+	exerciseFollowerRetriesRunDeferredByIncrementalRefresh(t, openSetBasedBootSQLite)
+}
+
+func exerciseFollowerRetriesRunDeferredByIncrementalRefresh(t *testing.T, open func(*testing.T) *storage.SQLiteStore) {
+	t.Helper()
+	store := open(t)
 	seedFollowerRuns(t, store, 3)
 	follower := bootSettledFollower(t, store, store)
 	setFollowerPassiveToken(follower, "follow-run-0001", "op")
@@ -295,7 +320,12 @@ func TestFollowerRetriesRunDeferredByIncrementalRefresh(t *testing.T) {
 // with the runs it deferred, so the change it skipped is read again once the
 // passive operation ends rather than at the next reconcile.
 func TestFollowerRetriesRunDeferredByFullReload(t *testing.T) {
-	store := openSetBasedBootSQLite(t)
+	exerciseFollowerRetriesRunDeferredByFullReload(t, openSetBasedBootSQLite)
+}
+
+func exerciseFollowerRetriesRunDeferredByFullReload(t *testing.T, open func(*testing.T) *storage.SQLiteStore) {
+	t.Helper()
+	store := open(t)
 	seedFollowerRuns(t, store, 3)
 	follower := bootSettledFollower(t, store, store)
 	setFollowerPassiveToken(follower, "follow-run-0001", "op")
@@ -317,7 +347,12 @@ func TestFollowerRetriesRunDeferredByFullReload(t *testing.T) {
 // applied is kept and retried: once the runtime ends the next refresh removes
 // it, as the old 250 ms full poll did.
 func TestFollowerRemovesDeletedRunOnceItsRuntimeEnds(t *testing.T) {
-	store := openSetBasedBootSQLite(t)
+	exerciseFollowerRemovesDeletedRunOnceItsRuntimeEnds(t, openSetBasedBootSQLite)
+}
+
+func exerciseFollowerRemovesDeletedRunOnceItsRuntimeEnds(t *testing.T, open func(*testing.T) *storage.SQLiteStore) {
+	t.Helper()
+	store := open(t)
 	leases := openSetBasedBootSQLite(t) // separate lease store: no durable fence
 	seedFollowerRuns(t, store, 3)
 	follower := bootSettledFollower(t, store, leases)

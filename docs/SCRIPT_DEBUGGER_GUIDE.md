@@ -30,7 +30,7 @@ Debug normally starts from the **Debug** menu at the head of the session bar (th
 
 None of these depends on the **Step through (start paused)** option in Debug options; **Break on failure** applies to all of them. `F5` starts one iteration that honors breakpoints and **Step through (start paused)**, or continues a paused session. While the script has replay blockers, the button reads **Resolve N blockers** and opens them instead. While only the saved copy is blocked and your unsaved changes would clear it, the button reads **Save and debug**: it saves, then starts one iteration as `F5` does, honoring breakpoints and **Step through (start paused)**. The **Debug** menu returns once the saved script is ready.
 
-**Debug options** shows the temporary debug settings, an inline session summary, and session runtime overrides, with their count. While debugging, **DSL**, **Data and parameters**, and **Runtime settings** are read-only so a replay never alters your draft unintentionally (**Edit in Author** returns to the same tab in Author); **Runtime settings** opens on **Session overrides & effective** alongside **Script defaults (read-only)**. Under **Session variables**, review or edit key/value overrides in a table (with **Edit as JSON** to edit raw JSON): a variable named `data.<dataset>.<column>` overrides `{{data.<dataset>.<column>}}` for that session, while script parameters cannot be overridden per session. Review logging, think-time handling, start-paused behavior, break-on-failure behavior, and **Session variables** before starting a replay. **After a failure** decides whether the session continues to the next action or stops the iteration; by default it does what a test run of the script would (continue, unless the script stops on error). **Break on failure** pauses at the failed action first. **Run identity** is the value of `{{run.id}}` in the session; left blank, each session uses its own `debug-<session id>`, so a script that tags requests with its run can be debugged as it runs in a test. Reset restores debugger defaults; these options do not modify saved runtime settings.
+**Debug options** shows the core execution and capture settings upfront, with expandable disclosures for **Session overrides**, **HAR capture** (for HTTP and browser scripts), **Session variables**, **Isolated live tables** (when the script uses live-table steps or has sandbox seeds), and **Run identity & profiles**—each badged with its active state and auto-expanded when overrides or validation errors exist. While debugging, **DSL**, **Data and parameters**, and **Runtime settings** are read-only so a replay never alters your draft unintentionally (**Edit in Author** returns to the same tab in Author); **Runtime settings** opens on **Session overrides & effective** alongside **Script defaults (read-only)**. Under **Session variables**, review or edit key/value overrides in a table (with **Edit as JSON** to edit raw JSON): a variable named `data.<dataset>.<column>` overrides `{{data.<dataset>.<column>}}` for that session, while script parameters cannot be overridden per session. **After a failure** decides whether the session continues to the next action or stops the iteration; by default it does what a test run of the script would (continue, unless the script stops on error). **Break on failure** pauses at the failed action first. **Run identity** is the value of `{{run.id}}` in the session; left blank, each session uses its own `debug-<session id>`, so a script that tags requests with its run can be debugged as it runs in a test. Reset restores debugger defaults; these options do not modify saved runtime settings.
 
 With **Follow execution** on, a paused session selects and scrolls to the action about to run and shows its **Next request** with the values the session holds now; a reference with no value yet stays as written, and secrets stay hidden. Select an executed action to see its evidence. **Checks & readiness** sits next to **Debug options** in the session bar and distinguishes static checks from runtime prerequisites and recorded replay evidence.
 
@@ -40,13 +40,13 @@ Selecting a parameter in Debug keeps its authored definition separate from runti
 
 ## Session runtime overrides
 
-**Debug options** also holds **Session runtime overrides**: temporary runtime settings for the next debug run only, in the same editor the script's runtime settings use. They cover the base URL, HTTP, SOAP, think time, error handling and logging settings, including default headers to add or replace (a header an action sets itself still wins). Each field shows where its value comes from, and the count on **Debug options** includes them. Overrides never change the script.
+**Debug options** includes a **Session overrides** section for temporary runtime settings that apply to the next debug run only: it exposes the base URL, a summary of active overrides with reset and promote actions, and a handoff to the **Runtime settings** tab (**Session overrides & effective**) for the full editor covering HTTP, SOAP, think time, error handling, logging, and default headers to add or replace (a header an action sets itself still wins). Each field shows where its value comes from, and the count on **Debug options** includes them. Overrides never change the script.
 
-- **Precedence.** Debug options win over session runtime overrides, which win over the script's runtime settings, which win over engine defaults. **After a failure** and **Ignore think time** therefore override the error handling and think time set here, and the **Log level** Debug option filters only the debugger log, while **Log level** here sets the script's VUser logging. Pacing is skipped in single-VUser debug replay.
+- **Precedence.** Debug options win over session runtime overrides, which win over the script's runtime settings, which win over engine defaults. **After a failure** and **Ignore think time** therefore override the session runtime overrides for error handling and think time, and the **Log level** Debug option filters only the debugger log, while **Log level** in session runtime overrides sets the script's VUser logging. Pacing is skipped in single-VUser debug replay.
 - **Saved script or editor copy.** When the script is saved, has no unsaved edits and its saved revision is loaded, the run sends no script: the controller applies the overrides to the saved script, so imported credentials and a Java VUser approval stay valid. Otherwise the run sends the editor's copy and the overrides apply on top of it. On an approved Java VUser script, overrides that change the classpath, JDK, VM parameters or actions, or move it into thread mode, are refused; make those changes in the script and re-approve it.
 - **Browser replay.** Native browser replay applies the overrides too, over the browser settings the session mirrors from the script.
-- **Credentials.** A credential typed here is treated as a secret for that session: it is hidden in session output, and a browser session that uses it keeps no screenshots and records no browser HAR.
-- **Promote session overrides to script** writes the values into the script's runtime settings as an unsaved edit and clears them here. Save the script to keep them; the next debug run then sends the editor's copy.
+- **Credentials.** A credential typed into a session override is treated as a secret for that session: it is hidden in session output, and a browser session that uses it keeps no screenshots and records no browser HAR.
+- **Promote session overrides to script** writes the values into the script's runtime settings as an unsaved edit and clears the session overrides. Save the script to keep them; the next debug run then sends the editor's copy.
 
 The API takes the same overrides as `runtime_overrides` on the replay and debug start routes; the [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) describes the row.
 
@@ -75,7 +75,8 @@ The **Run configuration** tab in the right rail presents **Effective run configu
 When a debug run completes, fails, or stops, **Summary** opens in the main debug
 workspace. It shows the run outcome, source revision, elapsed time, and retained action
 counts, with **Export session** and (when retained traffic is available) **Download HAR**
-at the top of the summary and two tabs below: **Transactions** and a sortable, filterable **Errors and warnings** table.
+at the top of the summary and two tabs below: **Transactions** and a sortable, filterable **Errors and warnings** table. For a saved script, **Save run** sits beside **Export session** and **Download HAR**.
+
 **Inspect** opens an action's evidence, and the debugger's tabs return to the evidence
 views. To check the current draft, start a new run from the **Debug** menu.
 Editing the script leaves the completed snapshot intact and marks it as results
@@ -147,6 +148,16 @@ Options apply to a new run, can be saved in a run profile, and appear in the
 completed summary and HAR metadata. Changing them does not enrich an earlier
 run. Native HAR file disposal and session access/expiry rules remain unchanged.
 
+## Saved debug runs
+
+Interactive debug sessions (both single-user and multi-VUser) live in controller memory only for the session retention window (2 hours by default). Use **Save run** from the completion summary of a completed, failed, or stopped run of a stored script to persist a named snapshot in `script_debug_runs` for up to 90 days (up to 20 saved runs per script across both modes, pruned automatically by the leader controller when expired). Saving the same session twice returns the existing saved run. Draft runs and native `replay` canary sessions cannot be saved (`409`); use **Export session** instead. Once the live session expires from server memory (`404`), Save is unavailable while exports stay available as long as the browser tab stays open.
+
+- **Single-user disclosure and secret masking:** Saving a single-user run stores what the debugger showed, including runtime variable values and unredacted request/response content. Values resolved through `{{secret.NAME}}` stay masked (`maskDebugSecrets`); there is no claim of general PII or credential redaction beyond secret-store masking. Client context sent with a save keeps transaction definitions, target, failure policy, iteration/data-source counts, think-time/capture flags, seed variable **names** only, and runtime override **paths** only — never variable values, override values, breakpoints, or script bodies.
+- **Multi-VUser disclosure and re-scrubbing:** Saving a multi-VUser (`concurrency`) run persists the saved run header, the aggregate summary (bounded to 1 MiB), retained sampled-VUser events, failure records (prioritizing up to 32 failures), and engine logs. Before persisting, saved multi-VUser payloads and summary error messages are re-scrubbed with the session's redaction configuration (`ScrubReplayActionEvent` / `ScrubSensitiveTextWithConfig`). Raw HAR archives and full unsampled logs remain on live session export only.
+- **Size ceiling and trim order:** Evidence payloads default to a 4 MiB ceiling (`APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES`, hard cap 16 MiB). When a single-user snapshot exceeds that limit, the server trims and records counts in this order: browser screenshots, HTML snapshots, network entry bodies, raw output lines, debug/trace logs, compacting oldest passing events, then dropping oldest passing events; non-debug logs and failed events trim last. When a multi-VUser snapshot exceeds the cap, the server trims in this order: sampled passing events (oldest first), info/debug logs, non-sample failure events, error/warn logs, and finally sample failure events referenced by error groups. Reopening a trimmed run shows **"Some evidence was trimmed when this run was saved"** with the trimmed counts.
+- **Reopening, exporting, and comparing:** **Saved runs** appears beside **Recent runs** in the debugger sidebar. Project editors can open saved single-user and multi-VUser runs in read-only **Saved run** mode (showing tabs, error/event drill-down, **Execution waterfall**, **Debug vs load**, **Export session** for single-user JSON, and **Export JSON** / **Export CSV** for multi-VUser runs; **Recording diff** appears for single-user runs when the script still has a recording), pick saved single-user runs in **Compare timing between runs**, or delete any saved run.
+- **Access and audit:** Project viewers see the saved run list and viewer-safe header/summary facts (`outcome`, `protocol`, `vusers`, `stop_mode`, `iterations`, counts or error rate, elapsed time, trimmed flag, timestamps, creator) and never receive saved evidence payloads, client context, single-user error messages, or targets. Saving (`script_debug.run.save`), reading or exporting saved runs (`script_debug.run.evidence_read` for single-user reads and all saved-run exports), and deleting (`script_debug.run.delete`) emit audit events.
+
 ## Routes
 
 Use `/api/v1/replay/sessions/{session_id}` for session reads and transport controls; it is the canonical route family. The older `/api/v1/script-debug/sessions/{session_id}` routes are still registered but marked deprecated in `swagger.yaml`. Browser replay canary sessions still use `/api/v1/browser-replay/sessions/{session_id}`.
@@ -199,6 +210,41 @@ These keys work while the script editor is open, and `?` lists them with the res
 
 `break_on_failure` pauses immediately after a failed action, before the replay engine applies the script failure policy. This lets an operator inspect request, response, variables, condition evidence, and logs before choosing resume, step, or stop.
 
+## Multi-VUser Debug Runs
+
+From the Debug toolbar run menu, choose **Run with multiple VUsers…** to run supported protocol scripts (`http`, `soap`, `websocket`, and `grpc`) with multiple concurrent virtual users directly on the controller for shakeout and race-condition diagnosis before launching a full load test.
+
+### What It Checks And Safety Limits
+
+Before launching, the dialog runs server preflight (`POST /api/v1/scripts/{script_id}/debug/concurrency/preflight` or the draft equivalent) and enforces controller safety ceilings:
+
+- Protocols: `http`, `soap`, `websocket`, and `grpc` only; open-model (`workload_model: "open"`) scripts and shared live tables require a managed load test.
+- Bounds: up to 50 VUsers, 10 minutes (`600` seconds) duration, or 100 iterations per VUser by default, ramp-up strictly shorter than duration, and 1 active multi-VUser debug run per project (unless raised by environment configuration under [Session Retention](#session-retention)).
+- Unique data check: preflight warns or blocks when unique parameter pools lack enough rows for the configured VUser count and iterations.
+
+### Live Execution And What Is Unavailable
+
+While a multi-VUser debug run is active, the status strip reports phase, active VUsers, completed iterations, failure counts, request throughput, and elapsed time, with **Stop** (and **Stop immediately** while draining).
+
+Because multiple goroutines execute concurrently:
+
+- Single-VUser stepping (**Pause**, **Step**, **Run to selected action**), breakpoints (**Toggle breakpoint** / `F9` / `Cmd/Ctrl` + `B`), **Break on failure**, single-VUser seed variables, live variable watches during execution, and browser script debugging are unavailable.
+- Session pacing overrides apply only during multi-VUser runs (`Skipped in single-VUser debug replay` otherwise), unless opted into explicitly for multi-VUser trial runs on supported protocols.
+- Full request/response events and engine logs are captured from the configured **Sampled VUsers** subset (up to 10 VUsers) plus captured failure samples, while counts, rates, error groups, and duration percentiles aggregate across all VUsers.
+
+### Reading The Multi-VUser Summary
+
+Once a multi-VUser run finishes or stops, the **Debug summary** opens automatically with headline outcome reasons, VUser lifecycle stats, reconciliation and evidence retention notices, a **How to read this** disclosure, and seven tabs:
+
+- **Overview**: volume totals, VUser and iteration counts, ramp-up vs steady-state timing, and a **Fails only under concurrency** callout when an action failed here after passing in the latest single-VUser run of the same script content under **Recent runs**.
+- **Transactions** and **Requests**: sortable tables showing count, failures, interrupted count, error rate, min/avg/P50/P90/P95/P99/max latency, and request bytes. Values prefixed with `≈` come from merged duration sketches accurate within 0.5% of rank.
+- **VUsers**: per-VUser capture mode (`Sampled` or metrics only), status, iterations, requests, failures, average iteration duration, and first/init errors, with **View in timeline** and **Filter logs** actions for sampled VUsers.
+- **Errors**: grouped failures by class, phase, action, HTTP status, message, and affected VUsers, with **Inspect sample** to open retained request/response evidence and **Filter logs** to narrow **Engine logs** to affected VUsers.
+- **Timeline**: active VUsers, requests/s, failures/s, and P95 latency over time with CSV/SVG chart exports and a shortcut to the per-VUser waterfall.
+- **Debug vs load**: compares sampled traces against archived load runs alongside the caveat that controller-to-target network topology differs from generator runs.
+
+Export buttons support **Export JSON**, **Export CSV** (multi-VUser sections for Overview, Transactions, Requests, VUsers, Error Groups, and Timeline), **Save run** (for finished runs of stored scripts), **Download HAR** when retained HTTP evidence is eligible, and **Download log**, plus **Re-run** and **Edit & run** actions. Comparing two multi-VUser runs inside **Recent runs** shows per-row count, failure, and P95 latency deltas.
+
 ## Session Retention
 
 Debug/replay session managers keep sessions in memory and prune them with safe defaults:
@@ -213,13 +259,27 @@ Environment overrides:
 - `APEXLOAD_REPLAY_SESSION_IDLE_CANCEL` or `APEXLOAD_REPLAY_SESSION_IDLE_CANCEL_SECONDS`
 - `APEXLOAD_REPLAY_SESSION_MAX` or `APEXLOAD_REPLAY_SESSION_MAX_SESSIONS`
 
+Multi-VUser debug sessions use additional server-side capacity and safety ceilings:
+
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_VUSERS` (default `50`, hard ceiling `500`)
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_DURATION` or `APEXLOAD_DEBUG_CONCURRENCY_MAX_DURATION_SECONDS` (default `10m`, hard ceiling `60m`)
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_ITERATIONS` (default `100`, hard ceiling `1000`)
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_PER_PROJECT` (default `1` concurrent run per project)
+- `APEXLOAD_DEBUG_CONCURRENCY_MAX_ACTIVE` (default `2` concurrent runs controller-wide)
+
+Persisted snapshots saved via **Save run** (`script_debug_runs`) are retained separately:
+
+- Retention TTL: 90 days (pruned automatically by the leader controller)
+- Maximum saved runs per script: 20 across both modes
+- `APEXLOAD_DEBUG_SAVED_RUN_MAX_BYTES`: maximum saved evidence JSON size per run (default 4 MiB / `4194304` bytes, ceiling 16 MiB / `16777216` bytes)
+
 Setting very high values effectively disables pruning for local diagnostics, but production deployments should keep bounded retention.
 
 ## Logs And Exports
 
 `log_level` accepts `trace`, `debug`, `info`, `warn`, or `error`. Lower-severity messages are filtered before they enter the session logs and raw output.
 
-Exports default to JSON and include the current session state. `?format=log`, `?format=txt`, or `?format=text` returns raw debugger output as text.
+Exports default to JSON and include the current session state. `?format=log`, `?format=txt`, or `?format=text` returns raw debugger output as text, and `?format=csv` returns a structured multi-section CSV summary for multi-VUser debug sessions.
 
 ## Operating Notes
 

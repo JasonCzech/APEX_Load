@@ -249,6 +249,7 @@ type Server struct {
 	timeslotRetentionCancel           context.CancelFunc
 	scheduleOccurrenceRetentionCancel context.CancelFunc
 	runChangeLogPruneCancel           context.CancelFunc
+	intervalRowRetentionCancel        context.CancelFunc
 	archiveCleanupCancel              context.CancelFunc
 	archiveCleanupDone                chan struct{}
 	providerMonitoringCancel          context.CancelFunc
@@ -839,6 +840,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
 	s.configureReplaySessionReservations()
+	s.configureSavedScriptDebugRunPruner(cfg.Store)
 	runner.prometheusPrepare = s.verifyPreparedPrometheus
 	runner.dynatracePrepare = s.verifyPreparedDynatrace
 	runner.elasticPrepare = s.verifyPreparedElastic
@@ -1282,6 +1284,8 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(scenarioSchedulingAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(baselineComparisonAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(scriptLoadRunsAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(scriptDebugConcurrencyAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(scriptDebugSavedRunsAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(runMonitoringAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(prometheusAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(dynatraceNativeAPIRouteCatalog, standardRouteMiddleware)
@@ -1952,6 +1956,7 @@ func (s *Server) Start() (startErr error) {
 	s.startTimeslotRetentionCadence()
 	s.startScheduleOccurrenceRetentionCadence()
 	s.startRunChangeLogPruneCadence()
+	s.startIntervalRowRetentionCadence()
 	s.startArchiveCleanupRetry()
 	s.startReplayArtifactCleanup()
 	s.startArchiveFinalizationRetry()
@@ -2568,6 +2573,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 		&s.timeslotRetentionCancel,
 		&s.scheduleOccurrenceRetentionCancel,
 		&s.runChangeLogPruneCancel,
+		&s.intervalRowRetentionCancel,
 		&s.brunoSessionCleanupCancel,
 		&s.grafanaSessionCleanupCancel,
 		&s.receiptOutcomeCleanupCancel,

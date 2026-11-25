@@ -175,6 +175,7 @@ func migrationStatementsIn(events []QueryEvent) []string {
 // registry's migrations on the next start; the start after that issues no
 // migration statement and stays an up-to-date restart.
 func exerciseMigrationsRunExactlyOnce(t *testing.T, opener migrationStoreOpener, quiet func() []QueryEvent, label string) {
+	withSchemaMigrations(t)
 	_, closeStore := mustOpenMigrationStore(t, opener)
 	closeStore()
 	var runs atomic.Int32
@@ -212,6 +213,7 @@ func TestMigrationsRunExactlyOnce(t *testing.T) {
 // names the migration and the failing step or statement. The next start
 // applies it.
 func exerciseMigrationFailureRollsBack(t *testing.T, opener migrationStoreOpener) {
+	withSchemaMigrations(t)
 	closeFirst := func() { _, closeStore := mustOpenMigrationStore(t, opener); closeStore() }
 	closeFirst()
 	withSchemaMigrations(t, plannedItemsMigration())
@@ -271,7 +273,16 @@ func TestMigrationFailureRollsBackAndLeavesLedgerUnchanged(t *testing.T) {
 // of the registry, per dialect. A shipped migration is never edited: a
 // change here means a database that applied it would be refused. Append the
 // new migration's two fingerprints when one is added.
-var pinnedSchemaMigrationFingerprints = map[int][2]string{}
+var pinnedSchemaMigrationFingerprints = map[int][2]string{
+	// Re-pinned once, 2026-11-25 (owner-approved reseal, audit; see
+	// schema_baseline_fingerprint_test.go): migration 101's indexes took their
+	// R6 names while no real install existed and every development database
+	// was recreated. It is not a precedent: a shipped migration is never edited.
+	101: {
+		"b3669e3f778daa2d0e824184ecdfffecc809abb8b6ca6a35bc4bdc9bac134c6e",
+		"4f2f1d636e84eb4dc0a7b608469457ae8cdb4486361587102c151870386971c0",
+	},
+}
 
 // TestSchemaMigrationFingerprintsMatch: every registry migration has its
 // pinned fingerprints; a test registry's ledger rows carry exactly the
@@ -554,6 +565,7 @@ func TestPendingMigrationsOnAReadOnlyFileFailClearly(t *testing.T) {
 // TestConcurrentStartsMigrateOnce: several starts on one database with
 // pending migrations apply each migration once; every start succeeds.
 func TestConcurrentStartsMigrateOnce(t *testing.T) {
+	withSchemaMigrations(t)
 	path := filepath.Join(t.TempDir(), "race.db")
 	store, err := NewSQLiteStore(path)
 	if err != nil {
@@ -630,6 +642,7 @@ func runMigrationCrashChild(spec string) {
 // statement ran and before it committed: 101 is applied, 102 left nothing,
 // and the next start applies it.
 func exerciseCrashMidMigration(t *testing.T, test string, opener migrationStoreOpener, database string) {
+	withSchemaMigrations(t)
 	_, closeStore := mustOpenMigrationStore(t, opener)
 	closeStore()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -727,6 +740,7 @@ func TestMigrationStatementsAreSentAsWritten(t *testing.T) {
 }
 
 func exerciseMigrationStatementsAreSentAsWritten(t *testing.T, opener migrationStoreOpener) {
+	withSchemaMigrations(t)
 	_, closeStore := mustOpenMigrationStore(t, opener)
 	closeStore()
 	m := plannedItemsMigration()
@@ -771,17 +785,5 @@ func TestValidateSchemaMigrations(t *testing.T) {
 		if err := validateSchemaMigrations(change(plannedRegistry(nil))); err == nil {
 			t.Errorf("%s: accepted", label)
 		}
-	}
-}
-
-// TestSchemaRegistryIsEmptyUntilTheSeal: the registry holds no migration
-// until the baseline is sealed (WP3.7); before that a schema change edits
-// the baseline. Remove this test with the seal.
-func TestSchemaRegistryIsEmptyUntilTheSeal(t *testing.T) {
-	if len(schemaMigrations) != 0 {
-		t.Fatalf("the registry has %d migrations before the baseline is sealed (WP3.7): edit the baseline instead", len(schemaMigrations))
-	}
-	if err := validateSchemaMigrations(schemaMigrations); err != nil {
-		t.Fatal(err)
 	}
 }

@@ -22,8 +22,21 @@ type ScriptDebugHARAvailability struct {
 }
 
 func scriptDebugHAREvents(session *ScriptDebugSession) []engine.ReplayActionEvent {
-	if session.FinalReport != nil {
+	if session == nil {
+		return nil
+	}
+	if session.FinalReport != nil && len(session.FinalReport.Events) > 0 {
 		return session.FinalReport.Events
+	}
+	if len(session.Events) > 0 {
+		return session.Events
+	}
+	if session.Mode == "concurrency" && session.concurrencyRetention != nil && session.concurrencySink != nil {
+		session.concurrencySink.retentionMu.Lock()
+		defer session.concurrencySink.retentionMu.Unlock()
+		if !session.RuntimeEvidenceUnavailable && !session.concurrencySink.evidenceUnavailable.Load() {
+			return session.concurrencyRetention.mergedEventsLocked()
+		}
 	}
 	return nil
 }

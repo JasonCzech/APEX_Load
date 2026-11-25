@@ -245,6 +245,8 @@ type ReplayActionEvent struct {
 	AuthoredStep                     *protocol.BrowserAuthoredStep `json:"authored_step,omitempty"`
 	ResponseBodyState                string                        `json:"response_body_state,omitempty"`
 	EventID                          string                        `json:"event_id,omitempty"`
+	VUserID                          *int                          `json:"vuser_id,omitempty"`
+	RunIteration                     int                           `json:"run_iteration,omitempty"`
 	ActionIndex                      int                           `json:"action_index"`
 	EventIndex                       int                           `json:"event_index"`
 	Phase                            string                        `json:"phase"`
@@ -3292,6 +3294,17 @@ func scrubReplayActionEvent(event *ReplayActionEvent, config *RedactionConfig) {
 		*event.CorrelationEvidence = protocol.CorrelationEvidence{}
 	}
 	event.CorrelationEvidence = nil
+}
+
+// ScrubReplayActionEvent returns a scrubbed clone of event using config (or
+// default credential/JWT redaction when config is nil).
+func ScrubReplayActionEvent(event ReplayActionEvent, config *RedactionConfig) ReplayActionEvent {
+	cloned := cloneReplayActionEvent(event)
+	if cloned == nil {
+		return ReplayActionEvent{}
+	}
+	scrubReplayActionEvent(cloned, config)
+	return *cloned
 }
 
 func scrubReplayDebugAction(action *ReplayDebugAction, config *RedactionConfig) {

@@ -13,6 +13,7 @@ import (
 
 func accessRequirementForRequest(r *http.Request) (accessRequirement, bool) {
 	path := r.URL.Path
+	escapedPath := r.URL.EscapedPath()
 	method := r.Method
 
 	// The declarative route catalog (route_catalog.go) is the single source of
@@ -32,7 +33,7 @@ func accessRequirementForRequest(r *http.Request) (accessRequirement, bool) {
 	//      data-pools/{id}, authoring sessions/{id}, scripts/{id}). The catalog's
 	//      exact-segment-count template matcher would require enumerating every
 	//      sub-path, so the catch-all stays here on purpose.
-	if requirement, ok := accessRequirementFromRouteCatalog(method, path); ok {
+	if requirement, ok := accessRequirementFromRouteCatalog(method, escapedPath); ok {
 		if method == http.MethodGet && strings.TrimSpace(r.URL.Query().Get("project_id")) != "" && projectFilterNarrowsGlobalCollection(path) {
 			requirement.ProjectRoles = []string{RoleViewer, RoleEditor, RoleProjectAdmin}
 			requirement.ProjectLookup = resolveProjectIDFromQuery

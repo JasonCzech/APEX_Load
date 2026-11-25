@@ -83,15 +83,12 @@ func baselineObjects(dialect storeDialect) []baselineObject {
 // creates, one name per line, including those PostgreSQL names itself for
 // primary keys and unique constraints (users_subject_key). An index of
 // another application with one of those names would make PostgreSQL name the
-// baseline's users_subject_key1. TestPostgresBaselineIndexNamesAreCurrent
-// keeps it current (-update-baseline-index-names rewrites it).
+// baseline's users_subject_key1. The baseline is sealed (WP3.7), so the list
+// is never regenerated; TestPostgresBaselineIndexNamesAreCurrent checks it
+// still matches a fresh build.
 //
 //go:embed baseline_postgres_index_names.txt
 var baselinePostgresIndexNamesText string
-
-// skipBaselineIndexNameCheck lets the test that regenerates the list build
-// a schema the stale list would reject.
-var skipBaselineIndexNameCheck bool
 
 func baselinePostgresIndexNames() []string {
 	var names []string
@@ -457,7 +454,7 @@ func (s *SQLiteStore) requireBaselineObjectPlacement() error {
 	if err != nil {
 		return err
 	}
-	if s.db.dialect == storeDialectPostgres && !skipBaselineIndexNameCheck {
+	if s.db.dialect == storeDialectPostgres {
 		names, err := s.postgresIndexNameProblems()
 		if err != nil {
 			return err

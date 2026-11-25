@@ -54,7 +54,7 @@ var appSettingsVisibleKeys = []string{
 
 // appSettingsVisiblePrefixes are key families of counters and recorder state.
 var appSettingsVisiblePrefixes = []string{
-	"refseq:", "import.browser_recorder.locator.v1.",
+	"refseq:",
 }
 
 // redactedColumns are redacted although their names look harmless: the value
@@ -83,6 +83,9 @@ var redactedColumns = map[ColumnRef]bool{
 	{"project_live_table_operator_receipts", "outcome"}:    true,
 	// The encrypted sidecar of a recording that captured secrets.
 	{"script_recordings", "correlation_observations_json"}: true,
+	// Saved single-user debug evidence holds runtime values; editors access it through the API.
+	{"script_debug_runs", "evidence_json"}:       true,
+	{"script_debug_runs", "client_context_json"}: true,
 	// The scheduler fence a preparation is guarded by; the API never shows it.
 	{"preparations", "owner_fence"}: true,
 	// Keyed HMAC of the raw support-request payload used only for internal idempotency matching.

@@ -789,12 +789,18 @@ func (s *SQLiteStore) DeleteApplication(id string) error {
 	if _, err := tx.Exec(`UPDATE releases SET updated_at = updated_at WHERE application_id = ?`, id); err != nil {
 		return err
 	}
+	// Each reference is its own indexed count: an application_id OR
+	// release_id IN (subquery) term is a hashed SubPlan filter on PostgreSQL,
+	// a scan no index serves. A row naming both is counted twice; only zero
+	// matters.
 	var dependentCount int
 	if err := tx.QueryRow(`SELECT
-		(SELECT COUNT(*) FROM tests WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
-		(SELECT COUNT(*) FROM external_result_imports WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
+		(`+applicationRunCountQuery+`) + (`+applicationReleaseRunCountQuery+`) +
+		(SELECT COUNT(*) FROM external_result_imports WHERE application_id = ?) +
+		(SELECT COUNT(*) FROM external_result_imports WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
 		(SELECT COUNT(*) FROM scenario_schedules WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
-		(SELECT COUNT(*) FROM execution_plans WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
+		(SELECT COUNT(*) FROM execution_plans WHERE application_id = ?) +
+		(SELECT COUNT(*) FROM execution_plans WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
 		(SELECT COUNT(*) FROM execution_plan_schedules WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)) +
 		(SELECT COUNT(*) FROM release_sla_waivers WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?))`,
 		id, id, id, id, id, id, id, id, id).Scan(&dependentCount); err != nil {
@@ -1499,6 +1505,13 @@ func (s *SQLiteStore) ListProjects() ([]*Project, error) {
 	return projects, rows.Err()
 }
 
+// The run terms of DeleteApplication's reference count, each served by its
+// own index (schema_index_wave_plans_test.go).
+const (
+	applicationRunCountQuery        = `SELECT COUNT(*) FROM tests WHERE application_id = ?`
+	applicationReleaseRunCountQuery = `SELECT COUNT(*) FROM tests WHERE release_id IN (SELECT id FROM releases WHERE application_id = ?)`
+)
+
 func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejectActive bool) (LeaseFencedDeleteResult, error) {
 	projectQuery := `SELECT id FROM projects WHERE id = ?`
 	if dialect == storeDialectPostgres {
@@ -1807,6 +1820,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM runtime_secret_provisioning_attempts WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM project_secrets WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM project_secret_provider_metadata WHERE project_id = ?`, []any{id}},
+		// object_archive_states names its script or scenario by
+		// (resource_type, resource_id), with no key: it goes with them.
+		{`DELETE FROM object_archive_states WHERE (resource_type = 'script' AND resource_id IN (SELECT id FROM scripts WHERE project_id = ?)) OR (resource_type = 'scenario' AND resource_id IN (SELECT id FROM scenarios WHERE project_id = ?))`, []any{id, id}},
 		{`DELETE FROM scripts WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM folders WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM user_role_bindings WHERE scope_type = 'project' AND scope_id = ?`, []any{id}},

@@ -154,6 +154,7 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 		_, args := listQuery(f.store.objectActivityListQuery(filter))
 		return args
 	}
+	retentionCandidates, retentionStatusArgs := intervalRowRetentionCandidatesQuery()
 	return []schemaQueryPlanCase{
 		// tests. Each statement is the one the named method builds.
 		{name: "ListTests(project)", query: testSelectColumns() + ` FROM tests WHERE project_id = ? ORDER BY start_time DESC`, args: []any{project}, index: "idx_tests_project_id_start_time_id", noSort: true,
@@ -161,13 +162,14 @@ func schemaQueryPlanCases(t *testing.T, f *scaleFixture) []schemaQueryPlanCase {
 		{name: "DeleteProject: tests of the project", query: `DELETE FROM tests WHERE project_id = ?`, args: []any{project}, index: "idx_tests_project_id_start_time_id"},
 		{name: "DeleteProject: interval rows of the project's runs", query: `DELETE FROM test_interval_summaries WHERE test_id IN (SELECT id FROM tests WHERE project_id = ?)`, args: []any{project}, index: "idx_tests_project_id_start_time_id"},
 		{name: "ListTestsByStatus", query: testSelectColumns() + ` FROM tests WHERE status IN (` + statusPlaceholders + `) ORDER BY start_time DESC`, args: activeStatuses, index: "idx_tests_status_start_time"},
+		// Interval-row retention (WP5.7): neither list reads the pruned runs.
+		{name: "ListIntervalRowRetentionCandidates", query: retentionCandidates, args: joinArgs(retentionStatusArgs, []any{f.seed.Epoch, 1000}), index: "idx_tests_status_end_time_id"},
+		{name: "ListPrunedRunsWithIntervalRows", query: prunedRunsWithIntervalRowsQuery, args: []any{1000}, index: "idx_tests_interval_rows_pruned_at_id", noSort: true},
 		{name: "DeleteScenario run count", query: `SELECT COUNT(*) FROM tests WHERE scenario_id = ?`, args: []any{scenario}, index: "idx_tests_scenario_id"},
 		{name: "DeleteFolder run count", query: `SELECT COUNT(*) FROM tests WHERE folder_id = ?`, args: []any{"folder-plan"}, index: "idx_tests_folder_id"},
 		// The run terms of the reference counts in sqlite_projects.go, as written.
-		{name: "DeleteApplication run count", query: `SELECT COUNT(*) FROM tests WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)`, args: []any{application, application}, index: "idx_tests_application_id",
-			postgresScans: "the OR with an IN (subquery) term becomes a hashed SubPlan filter, which no index or BitmapOr can serve; the indexes serve the foreign-key checks and this count only on SQLite until the statement is rewritten"},
-		{name: "DeleteApplication run count: release branch", query: `SELECT COUNT(*) FROM tests WHERE application_id = ? OR release_id IN (SELECT id FROM releases WHERE application_id = ?)`, args: []any{application, application}, index: "idx_tests_release_id",
-			postgresScans: "the OR with an IN (subquery) term becomes a hashed SubPlan filter, which no index or BitmapOr can serve; the indexes serve the foreign-key checks and this count only on SQLite until the statement is rewritten"},
+		{name: "DeleteApplication run count", query: applicationRunCountQuery, args: []any{application}, index: "idx_tests_application_id"},
+		{name: "DeleteApplication run count: release branch", query: applicationReleaseRunCountQuery, args: []any{application}, index: "idx_tests_release_id"},
 		{name: "ArchiveRelease and DeleteRelease run count", query: `SELECT COUNT(*) FROM tests WHERE release_id IN (SELECT id FROM releases WHERE project_id = ? AND COALESCE(NULLIF(group_id, ''), id) = ?)`, args: []any{project, release}, index: "idx_tests_release_id"},
 		// WP2.3 ref-key lookups.
 		{name: "GetTestContext by ref key", query: getTestByIDOrRefKeyQuery, args: []any{run.RefKey, run.RefKey}, index: "idx_tests_ref_key"},
@@ -420,4 +422,32 @@ func seedIndexWavePlanTables(t *testing.T, f *scaleFixture) {
 		planBulkInsert(t, f, table.name, table.columns, seeded)
 	}
 	seedPromotedFieldPlanTables(t, f, rowsPerTable, runs, at)
+	seedIntervalRowRetentionPlanState(t, f)
+}
+
+// seedIntervalRowRetentionPlanState gives the runs the state interval-row
+// retention leaves on a long-lived install: all but the newest tenth of the
+// finished runs pruned and their deletion finished, and a few stamped runs
+// whose deletion a stopped pass left open.
+func seedIntervalRowRetentionPlanState(t *testing.T, f *scaleFixture) {
+	t.Helper()
+	var finished int
+	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM tests WHERE end_time IS NOT NULL`).Scan(&finished); err != nil {
+		t.Fatal(err)
+	}
+	pruned := finished * 9 / 10
+	// Every finished run has its complete archive, pruned or not, so a plan
+	// that drove from run_archives would read the whole pruned history.
+	if _, err := f.store.db.Exec(`INSERT INTO run_archives (test_id, archive_path, manifest_path, interval_summary_count, created_at, completed_at)
+		SELECT id, '/archive/' || id, '/archive/' || id || '/manifest.json', 1, end_time, end_time FROM tests WHERE end_time IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`UPDATE tests SET interval_rows_pruned_at = end_time, interval_rows_deleted_at = end_time
+		WHERE id IN (SELECT id FROM tests WHERE end_time IS NOT NULL ORDER BY end_time, id LIMIT ?)`, pruned); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`UPDATE tests SET interval_rows_deleted_at = NULL
+		WHERE id IN (SELECT id FROM tests WHERE interval_rows_deleted_at IS NOT NULL ORDER BY end_time DESC, id LIMIT 3)`); err != nil {
+		t.Fatal(err)
+	}
 }

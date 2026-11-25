@@ -255,7 +255,7 @@ func checkConcurrentSQLiteStarts(t *testing.T, prepare func(t *testing.T, path s
 		}
 		status, err := store.SchemaStatus()
 		_ = store.Close()
-		if err != nil || len(status.Applied) != 1 {
+		if err != nil || len(status.Applied) != len(schemaReleasesFor(storeDialectSQLite)) {
 			t.Fatalf("round %d: ledger after concurrent starts = %#v, %v", round, status, err)
 		}
 	}

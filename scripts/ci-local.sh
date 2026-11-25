@@ -1034,6 +1034,11 @@ if [[ "${run_postgres}" -eq 1 ]]; then
   fi
   APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${pg_password}@127.0.0.1:${pg_port}/apexload?sslmode=disable" \
     go test -tags postgres_integration -p 1 -timeout=35m -count=1 ./pkg/storage ./pkg/api
+  # The PostgreSQL query-plan guard skips below the M fixture (plans follow
+  # table size); the M fixture is set for that test alone, as in CI.
+  APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${pg_password}@127.0.0.1:${pg_port}/apexload?sslmode=disable" \
+  APEXLOAD_SCALE_FIXTURE=M \
+    go test -tags postgres_integration -timeout=20m -count=1 -run '^TestSchemaQueryPlansPostgres$' ./pkg/storage
   docker rm --force "${pg_container}" >/dev/null 2>&1 || true
   pg_container=""
 fi

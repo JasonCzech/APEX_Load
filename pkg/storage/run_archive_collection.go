@@ -74,6 +74,9 @@ func (s *SQLiteStore) PrepareRunArchiveCollection(testID, projectID string, star
 			return nil, false, err
 		}
 	}
+	if err := keyShareOwningProjectFirst(tx, projectID); err != nil {
+		return nil, false, err
+	}
 	query := `SELECT project_id, start_time, status FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`

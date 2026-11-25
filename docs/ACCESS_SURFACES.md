@@ -134,3 +134,5 @@ This is promotion governance, not API authorization. Disabling it hides hosted U
 ## Auth Direction
 
 Remote desktop auth uses existing Remote Workspace bearer/API-key credential storage. Desktop OIDC SSO is deferred; the expected future shape is system-browser PKCE with token storage in the OS keyring, reusing the controller's existing OIDC configuration where possible.
+
+On all surfaces, persisted debug run snapshots (`script_debug_runs`, 90-day TTL) enforce project-scoped access: project viewers can list runs and inspect viewer-safe headers (`GET /api/v1/scripts/{id}/debug/runs` and `.../runs/{run_id}`), whereas saving a finished single-user or multi-VUser debugger session, reading single-user saved evidence (`.../evidence`), exporting saved runs (JSON or multi-VUser CSV), and deleting saved runs require project editor permissions and emit audit events (`script_debug.run.save`, `script_debug.run.evidence_read`, `script_debug.run.delete`). See [SCRIPT_DEBUGGER_GUIDE.md](SCRIPT_DEBUGGER_GUIDE.md#saved-debug-runs) and [ADMIN_USER_GUIDE.md](ADMIN_USER_GUIDE.md#saved-debug-run-evidence-at-rest).

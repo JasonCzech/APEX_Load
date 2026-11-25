@@ -90,10 +90,10 @@ func appSettingsKeys(t *testing.T, s *SQLiteStore) []string {
 // writeRunFamilyRows writes one row of every run family for a run.
 func writeRunFamilyRows(t *testing.T, s *SQLiteStore, run string, now time.Time) {
 	t.Helper()
-	if err := s.SaveRunReportAnnotations(RunReportRecord{TestID: run, Profile: "engineer", PayloadJSON: `{"schema_version":1}`, UpdatedAt: now, UpdatedBy: "analyst"}); err != nil {
+	if err := s.SaveRunReportAnnotations(RunReportRecord{TestID: run, Profile: "engineer", PayloadJSON: `{"schema_version":1}`}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.CompareAndSwapRunReportVerdict(RunReportRecord{TestID: run, PayloadJSON: `{"schema_version":1}`, UpdatedAt: now}, ""); err != nil || !ok {
+	if ok, err := s.CompareAndSwapRunReportVerdict(RunReportRecord{TestID: run, PayloadJSON: `{"schema_version":1}`}, ""); err != nil || !ok {
 		t.Fatalf("verdict = %v %v", ok, err)
 	}
 	if ok, err := s.ClaimRunNotification(run, "run_validity:pass", now); err != nil || !ok {
@@ -107,16 +107,16 @@ func TestReportAnnotationCompareAndSwapPreserved(t *testing.T) {
 
 func checkReportAnnotationCompareAndSwapPreserved(t *testing.T, s *SQLiteStore) {
 	t.Helper()
-	_, now := telemetryOutboxFixture(t, s, "cas-run")
+	telemetryOutboxFixture(t, s, "cas-run")
 	first := `{"schema_version":1,"title":"a"}`
 	second := `{"schema_version":1,"title":"b"}`
 	type casFn func(payload, expected string) (bool, error)
 	for name, cas := range map[string]casFn{
 		"annotations": func(payload, expected string) (bool, error) {
-			return s.CompareAndSwapRunReportAnnotations(RunReportRecord{TestID: "cas-run", Profile: "executive", PayloadJSON: payload, UpdatedAt: now}, expected)
+			return s.CompareAndSwapRunReportAnnotations(RunReportRecord{TestID: "cas-run", Profile: "executive", PayloadJSON: payload}, expected)
 		},
 		"verdict": func(payload, expected string) (bool, error) {
-			return s.CompareAndSwapRunReportVerdict(RunReportRecord{TestID: "cas-run", PayloadJSON: payload, UpdatedAt: now}, expected)
+			return s.CompareAndSwapRunReportVerdict(RunReportRecord{TestID: "cas-run", PayloadJSON: payload}, expected)
 		},
 	} {
 		get := func() string {

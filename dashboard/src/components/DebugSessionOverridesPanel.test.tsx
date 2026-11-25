@@ -573,4 +573,26 @@ describe('debug session override labels', () => {
     expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field > label > :is\(input, select, textarea\)\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*2;/)
     expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field \.runtime-field-provenance\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*2;/)
   })
+
+  it('unlocks pacing session overrides for multi-VUser runs when enabled before launch', async () => {
+    await render(<Harness />)
+    await selectGroup('run_logic_pacing')
+    expect(field('pacing.type')).toBeNull()
+    const toggle = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+      .find(box => box.closest('label')?.textContent?.includes('Configure multi-VUser pacing overrides'))!
+    expect(toggle).toBeTruthy()
+    await act(async () => { toggle.click() })
+    const pacingModeSelect = field('pacing.type')?.querySelector<HTMLSelectElement>('select')
+    expect(pacingModeSelect).toBeTruthy()
+    await act(async () => {
+      pacingModeSelect!.value = 'fixed_delay'
+      pacingModeSelect!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const delayInput = field('pacing.delay_ms')?.querySelector<HTMLInputElement>('input')
+    expect(delayInput).toBeTruthy()
+    await typeInto(delayInput!, '1200')
+    expect(latest?.override_fields).toEqual(['pacing.type', 'pacing.delay_ms'])
+    expect(latest?.pacing).toEqual({ type: 'fixed_delay', delay_ms: 1200 })
+    expect(container.textContent).toContain('Session overrides (2)')
+  })
 })

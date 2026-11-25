@@ -118,27 +118,35 @@ export default function ScriptLibraryDetailsPanel({
           </dl>
 
           {canManageScripts && federation ? (
-            <div className="settings-inline-actions">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={() => federation.onPullRemote(remoteItem)}
-                disabled={federation.actionBlocked || conflict}
-                title={conflict ? 'Compare this conflict before transferring.' : federation.actionBlockedReason}
-              >
-                Pull
-              </button>
-              {remoteItem.local_item_id && (
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => federation.onCompare(remoteItem.local_item_id!, remoteItem)}>
-                  Compare
+            <>
+              <div className="settings-inline-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => federation.onPullRemote(remoteItem)}
+                  disabled={federation.actionBlocked || conflict}
+                  title={conflict ? 'Compare this conflict before transferring.' : federation.actionBlockedReason}
+                  aria-describedby={conflict || (federation.actionBlocked && federation.actionBlockedReason) ? `pull-blocked-${remoteItem.id}` : undefined}
+                >
+                  Pull
                 </button>
+                {remoteItem.local_item_id && (
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => federation.onCompare(remoteItem.local_item_id!, remoteItem)}>
+                    Compare
+                  </button>
+                )}
+                {href && (
+                  <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer">
+                    Open in remote workspace
+                  </a>
+                )}
+              </div>
+              {(conflict || (federation.actionBlocked && federation.actionBlockedReason)) && (
+                <p id={`pull-blocked-${remoteItem.id}`} className="settings-help-copy">
+                  {conflict ? 'Compare this conflict before transferring.' : federation.actionBlockedReason}
+                </p>
               )}
-              {href && (
-                <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer">
-                  Open in remote workspace
-                </a>
-              )}
-            </div>
+            </>
           ) : (
             <p className="settings-help-copy">Read-only access: remote transfer actions require script management permission.</p>
           )}
@@ -226,6 +234,11 @@ export default function ScriptLibraryDetailsPanel({
                 Change application/releases…
               </button>
             )}
+            {!script.archived_at && configureSecretsAvailable && (
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => onConfigureSecrets?.(script)}>
+                Configure secrets
+              </button>
+            )}
             {github?.enabled && (
               <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={() => github.onPush(script)}>
                 GitHub
@@ -247,22 +260,30 @@ export default function ScriptLibraryDetailsPanel({
         )}
 
         {scriptAddressable && canManageScripts && federation && (
-          <div className="settings-inline-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary"
-              onClick={() => federation.onPushScript(script)}
-              disabled={federation.actionBlocked || conflict}
-              title={conflict ? 'Compare this conflict before transferring.' : federation.actionBlockedReason}
-            >
-              Push
-            </button>
-            {hostItem?.local_item_id && (
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => federation.onCompare(scriptId, hostItem)}>
-                Compare
+          <>
+            <div className="settings-inline-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                onClick={() => federation.onPushScript(script)}
+                disabled={federation.actionBlocked || conflict}
+                title={conflict ? 'Compare this conflict before transferring.' : federation.actionBlockedReason}
+                aria-describedby={conflict || (federation.actionBlocked && federation.actionBlockedReason) ? `push-blocked-${scriptId}` : undefined}
+              >
+                Push
               </button>
+              {hostItem?.local_item_id && (
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => federation.onCompare(scriptId, hostItem)}>
+                  Compare
+                </button>
+              )}
+            </div>
+            {(conflict || (federation.actionBlocked && federation.actionBlockedReason)) && (
+              <p id={`push-blocked-${scriptId}`} className="settings-help-copy">
+                {conflict ? 'Compare this conflict before transferring.' : federation.actionBlockedReason}
+              </p>
             )}
-          </div>
+          </>
         )}
       </div>
 

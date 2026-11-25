@@ -59,29 +59,6 @@ type RunChange struct {
 	Deleted  bool
 }
 
-// runChangeIgnoredColumns are the tests columns whose writes are not run
-// changes: SaveTelemetryCheckpoint rewrites them on every accepted metrics
-// batch, and no follower reads them from a refresh.
-var runChangeIgnoredColumns = []string{"telemetry_checkpoint_json", "telemetry_checkpoint_revision"}
-
-// runChangeTrackedColumns are every other tests column. A column added to
-// tests is added here or to runChangeIgnoredColumns
-// (TestRunChangeTrackedColumnsCoverTests).
-var runChangeTrackedColumns = []string{
-	"id", "ref_key", "name", "status", "application_id", "release_id", "scenario_id", "project_id", "folder_id",
-	"scenario_mode", "termination_mode", "shakeout_enabled", "resource_baseline_enabled", "start_delay",
-	"assignment_json", "total_vusers", "duration_ns", "start_time", "scheduled_start_at", "started_at",
-	"pending_since", "paused_at", "cumulative_pause_ns", "capacity_window_start_at", "capacity_window_end_at",
-	"baseline_pinned", "baseline_pinned_at", "end_time", "error", "created_by_subject", "created_by_display_name",
-	"started_by_subject", "started_by_display_name", "stopped_by_subject", "stopped_by_display_name",
-	"groups_json", "data_pools_json", "goal_config_json", "traffic_profile_json", "elk_capture_json",
-	"dynatrace_capture_json", "monitor_bindings_json", "trace_context_json", "joint_evidence_json",
-	"analysis_policy_selections_json", "telemetry_acceptance_policy_id", "telemetry_budget_policy_id",
-	"scenario_auto_assigned", "start_authorization_json", "execution_plan_approval_json", "execution_plan_json",
-	"initial_provenance_json", "timeslot_id", "continuity_checkpoint_json", "execution_generation",
-	"runtime_settings_json", "materialization_key", "terminal_summary_json",
-}
-
 // runChangeDifferenceSQL is the "a tracked value changed" predicate over OLD
 // and NEW. It drops the lock-only no-op updates (project_id = project_id,
 // id = id, status = status) and full-row saves that change nothing.
@@ -90,8 +67,8 @@ func runChangeDifferenceSQL(dialect storeDialect) string {
 	if dialect == storeDialectPostgres {
 		operator = " IS DISTINCT FROM "
 	}
-	predicates := make([]string, 0, len(runChangeTrackedColumns))
-	for _, column := range runChangeTrackedColumns {
+	predicates := make([]string, 0, len(baselineRunChangeTrackedColumns))
+	for _, column := range baselineRunChangeTrackedColumns {
 		predicates = append(predicates, "OLD."+column+operator+"NEW."+column)
 	}
 	return strings.Join(predicates, " OR ")
@@ -125,7 +102,7 @@ func sqliteRunChangeTriggers() []sqliteNamedTrigger {
 		{name: "apexload_run_change_insert", table: "tests", operation: "INSERT",
 			sql: `CREATE TRIGGER IF NOT EXISTS apexload_run_change_insert AFTER INSERT ON tests WHEN NEW.id IS NOT NULL BEGIN ` + bump + logRow("NEW.id", "upsert") + `END`},
 		{name: "apexload_run_change_update", table: "tests", operation: "UPDATE",
-			sql: `CREATE TRIGGER IF NOT EXISTS apexload_run_change_update AFTER UPDATE OF ` + strings.Join(runChangeTrackedColumns, ", ") +
+			sql: `CREATE TRIGGER IF NOT EXISTS apexload_run_change_update AFTER UPDATE OF ` + strings.Join(baselineRunChangeTrackedColumns[:], ", ") +
 				` ON tests WHEN (OLD.id IS NOT NULL OR NEW.id IS NOT NULL) AND (` + runChangeDifferenceSQL(storeDialectSQLite) + `) BEGIN ` + bump +
 				`INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, OLD.id, 'delete', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND OLD.id IS NOT NEW.id AND OLD.id IS NOT NULL; ` +
 				logRow("NEW.id", "upsert") + `END`},
@@ -153,14 +130,14 @@ func postgresRunChangeTracking() postgresDeferredRevisionTracking {
 // function, since an INSERT or DELETE event has no OLD and NEW pair for a
 // WHEN clause.
 func postgresRunChangeTriggerSQL(trigger, table string) string {
-	return "CREATE CONSTRAINT TRIGGER " + trigger + " AFTER INSERT OR DELETE OR UPDATE OF " + strings.Join(runChangeTrackedColumns, ", ") +
+	return "CREATE CONSTRAINT TRIGGER " + trigger + " AFTER INSERT OR DELETE OR UPDATE OF " + strings.Join(baselineRunChangeTrackedColumns[:], ", ") +
 		" ON " + table + " DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_log_run_change()"
 }
 
 // postgresRunChangeTriggerProbeSQL checks the whole repository-owned shape,
 // including the exact UPDATE OF column set.
 func postgresRunChangeTriggerProbeSQL() string {
-	columns := append([]string(nil), runChangeTrackedColumns...)
+	columns := append([]string(nil), baselineRunChangeTrackedColumns[:]...)
 	sort.Strings(columns)
 	return `SELECT EXISTS (
 		SELECT 1 FROM pg_trigger

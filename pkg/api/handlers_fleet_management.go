@@ -927,7 +927,8 @@ func (s *Server) handleCreateProvisioningRequest(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// provisioning_requests.project_id has no foreign key to projects.
+	// provisioning_requests.project_id is a foreign key (WP4.5); checked here
+	// so a missing project is a 400 naming it, not a reference conflict.
 	if !s.requireStorableProjectID(w, req.ProjectID) {
 		return
 	}

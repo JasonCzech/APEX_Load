@@ -1615,19 +1615,188 @@ describe('CorrelationDiagnosePanel', () => {
     expect(container.textContent).toContain('Stale token replayed')
 
     // Click the first local diff "Add as extractor" button and re-render with the mutated script + updated currentEditableActionsKey
-    const localFixBtnsBefore = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff steps"] button')).filter(
+    const localFixBtnsBefore = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff findings"] button')).filter(
       b => b.textContent === 'Add as extractor' || b.textContent === 'Extractor added',
     )
     expect(localFixBtnsBefore.length).toBeGreaterThanOrEqual(2)
     await act(async () => { localFixBtnsBefore[0].click() })
     await renderStateful()
 
-    const localFixBtnsAfter = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff steps"] button')).filter(
+    const localFixBtnsAfter = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Recording diff findings"] button')).filter(
       b => b.textContent === 'Add as extractor' || b.textContent === 'Extractor added',
     )
     expect(localFixBtnsAfter.some(b => b.textContent === 'Extractor added' && b.disabled)).toBe(true)
     expect(localFixBtnsAfter.some(b => b.textContent === 'Add as extractor' && !b.disabled)).toBe(true)
     expect(container.textContent).not.toContain('The editable actions were changed outside this diagnosis')
+  })
+
+  it('elevates broken extractors and upstream-blocked variables, supports By variable vs By step and KPI filters', async () => {
+    const script: Pick<ScriptActionDefinition, never> & {
+      init: ScriptActionDefinition[]
+      actions: ScriptActionDefinition[]
+      teardown: ScriptActionDefinition[]
+    } = {
+      init: [
+        { name: 'Launch', type: 'GET', method: 'GET', target: '/launch' },
+        {
+          name: 'LoginSubmit',
+          type: 'POST',
+          method: 'POST',
+          target: '/login',
+          body: 'lt=lt_val_1234',
+          extractors: [{ name: 'c_cshc', source: 'body', type: 'regex', expression: 'cshc=([^&]+)', on_miss: 'fail' }],
+        },
+        {
+          name: 'OAuthToken',
+          type: 'POST',
+          method: 'POST',
+          target: '/oauth',
+          extractors: [{ name: 'c_access_token', source: 'body', type: 'jsonpath', expression: '$.access_token' }],
+        },
+      ],
+      actions: [],
+      teardown: [
+        {
+          name: 'Logout',
+          type: 'GET',
+          method: 'GET',
+          target: '/logout',
+          headers: { Authorization: 'Bearer {{var.c_access_token}}' },
+        },
+      ],
+    }
+
+    const runEvents: ScriptReplayActionEvent[] = [
+      {
+        phase: 'init', action_index: 0, action_name: 'Launch', action_type: 'GET', target: '/launch',
+        started_at: '', completed_at: '', duration_ms: 2, status_code: 200, success: true,
+        snapshot: {
+          request_url: '/launch', response_status: 200,
+          response_headers: { 'sfdc-request-id': 'sfdc-noise-999' },
+          response_body: '<input type="hidden" name="lt" value="lt_val_1234">',
+        },
+      },
+      {
+        phase: 'init', action_index: 1, action_name: 'LoginSubmit', action_type: 'POST', target: '/login',
+        started_at: '', completed_at: '', duration_ms: 4, status_code: 200, success: false,
+        error_message: 'extractor "c_cshc" found no match',
+        snapshot: {
+          request_url: '/login', request_body: 'lt=lt_val_1234', response_status: 200, response_body: 'no cshc',
+        },
+      },
+      {
+        phase: 'teardown', action_index: 0, action_name: 'Logout', action_type: 'GET', target: '/logout',
+        started_at: '', completed_at: '', duration_ms: 3, status_code: 401, success: false,
+        snapshot: { request_url: '/logout', request_headers: { Authorization: 'Bearer ' }, response_status: 401 },
+      },
+    ]
+
+    const onInspectEvent = vi.fn()
+    const onReviewCorrelation = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <CorrelationDiagnosePanel
+          script={script}
+          events={runEvents}
+          onInspectEvent={onInspectEvent}
+          onReviewCorrelation={onReviewCorrelation}
+        />,
+      )
+    })
+
+    // Default By variable view shows broken extractor, blocked variable, and grouped candidate (no noise).
+    const findings = container.querySelector('[aria-label="Recording diff findings"]')!
+    expect(findings).not.toBeNull()
+    expect(findings.textContent).toContain('Broken extractors (1)')
+    expect(findings.textContent).toContain('Blocked & unresolved variables (1)')
+    expect(findings.textContent).toContain('Uncorrelated dynamic values (1)')
+    expect(findings.textContent).not.toContain('sfdc_request_id')
+
+    // Broken extractor Test & fix button jumps to exact event index (1).
+    const testFixBtn = Array.from(findings.querySelectorAll('button')).find(b => b.textContent === 'Test & fix extractor')!
+    await act(async () => { testFixBtn.click() })
+    expect(onInspectEvent).toHaveBeenCalledWith(1)
+
+    // Blocked upstream button jumps to blocking failure (event index 1).
+    const blockerBtn = Array.from(findings.querySelectorAll('button')).find(b => b.textContent === 'Go to blocking failure')!
+    await act(async () => { blockerBtn.click() })
+    expect(onInspectEvent).toHaveBeenCalledTimes(2)
+
+    // Candidate card opens review dialog callback rather than blindly mutating.
+    const reviewBtn = Array.from(findings.querySelectorAll('button')).find(b => b.textContent === 'Review & correlate…')!
+    await act(async () => { reviewBtn.click() })
+    expect(onReviewCorrelation).toHaveBeenCalledWith(expect.objectContaining({
+      source: { phase: 'init', actionIndex: 0 },
+      suggestedName: 'lt',
+      value: 'lt_val_1234',
+      producerSurfaceLabel: 'HTML hidden input "lt"',
+    }))
+
+    // Filter to Broken extractors only.
+    const brokenKpi = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Broken extractors'))!
+    await act(async () => { brokenKpi.click() })
+    expect(container.querySelector('[aria-label="Dynamic correlation candidates"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Broken extractors"]')).not.toBeNull()
+
+    // Switch to By step view and toggle clean steps.
+    const byStepBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'By step')!
+    await act(async () => { byStepBtn.click() })
+    const stepList = container.querySelector('[aria-label="Recording diff steps"]')!
+    expect(stepList).not.toBeNull()
+    expect(stepList.textContent).toContain('1 clean hidden')
+    const showCleanBtn = Array.from(stepList.querySelectorAll('button')).find(b => b.textContent?.includes('Show 1 clean'))!
+    await act(async () => { showCleanBtn.click() })
+    expect(stepList.textContent).toContain('Launch')
+  })
+
+  it('keeps saved-run findings read-only on drifted revisions and falls back to HAR on 404 expired sessions', async () => {
+    const script = {
+      init: [{ name: 'Login', type: 'GET', method: 'GET', target: '/login' }],
+      actions: [{ name: 'Use', type: 'POST', method: 'POST', target: '/use', body: 'tok=tok_saved_99' }],
+    }
+    const savedEvents: ScriptReplayActionEvent[] = [
+      {
+        phase: 'init', action_index: 0, action_name: 'Login', action_type: 'GET', target: '/login',
+        started_at: '', completed_at: '', duration_ms: 2, status_code: 200, success: true,
+        snapshot: { request_url: '/login', response_status: 200, response_body: '{"tok":"tok_saved_99"}' },
+      },
+      {
+        phase: 'action', action_index: 0, action_name: 'Use', action_type: 'POST', target: '/use',
+        started_at: '', completed_at: '', duration_ms: 2, status_code: 200, success: true,
+        snapshot: { request_url: '/use', request_body: 'tok=tok_saved_99', response_status: 200 },
+      },
+    ]
+
+    const diagnoseWithBaseline = vi.fn().mockRejectedValue(new ApiError('session not found', 404))
+    await act(async () => {
+      root.render(
+        <CorrelationDiagnosePanel
+          script={script}
+          scriptId="s1"
+          replaySessionId="expired-session"
+          replayTerminal
+          replayMatchesCurrentScript
+          currentEditableActionsKey="key-1"
+          events={savedEvents}
+          recordingStatus={{ exists: true, request_count: 2 }}
+          savedRunContext={{ name: 'Saved Baseline Run', evidenceTrimmed: true, revisionMatchesDraft: false }}
+          diagnoseWithBaseline={diagnoseWithBaseline}
+          diagnoseWithUpload={vi.fn()}
+          onReviewCorrelation={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('captured on an earlier script revision. Correlation findings are read-only')
+    expect(container.textContent).toContain('Some response evidence was trimmed when this saved run was persisted')
+    const reviewBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Review & correlate…')!
+    expect(reviewBtn.disabled).toBe(true)
+
+    const diagnoseBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Diagnose correlations')!
+    await act(async () => { diagnoseBtn.click() })
+    expect(container.textContent).toContain('live server debug session for this saved run expired from memory')
+    expect(container.textContent).toContain('Diagnose from recording (HAR)…')
   })
 
 })

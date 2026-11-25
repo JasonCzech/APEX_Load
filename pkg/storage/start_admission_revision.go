@@ -53,9 +53,19 @@ func sqliteStartAdmissionTriggers() []sqliteNamedTrigger {
 				case "INSERT":
 					when = " WHEN NEW.key = 'system_settings'"
 				case "UPDATE":
-					when = " WHEN OLD.key = 'system_settings' OR NEW.key = 'system_settings'"
+					when = " WHEN (OLD.key = 'system_settings' OR NEW.key = 'system_settings')"
 				case "DELETE":
 					when = " WHEN OLD.key = 'system_settings'"
+				}
+			}
+			// An UPDATE that changes no column (a lock-only no-op update) is
+			// no admission change.
+			if operation == "UPDATE" {
+				changed := "(" + rowChangedSQL(storeDialectSQLite, baselineRevisionColumnsOf(table)) + ")"
+				if when == "" {
+					when = " WHEN " + changed
+				} else {
+					when += " AND " + changed
 				}
 			}
 			query := "CREATE TRIGGER IF NOT EXISTS " + trigger + " AFTER " + operation + " ON " + table + when +
@@ -96,7 +106,9 @@ func postgresStartAdmissionRevisionFunctionSQL() string {
 	// Deferred triggers preserve the content-row -> revision-row lock order. The
 	// transaction marker coalesces multi-row and multi-table changes into one
 	// revision increment. app_settings is filtered to the sole admission-bearing
-	// key so unrelated counters do not create false start retries.
+	// key so unrelated counters do not create false start retries, and an
+	// UPDATE that changes no column of its row (a lock-only no-op update) bumps
+	// nothing.
 	return `CREATE OR REPLACE FUNCTION apexload_bump_start_admission_revision()
 		RETURNS TRIGGER AS $body$
 		DECLARE
@@ -118,6 +130,7 @@ func postgresStartAdmissionRevisionFunctionSQL() string {
 					RETURN NEW;
 				END IF;
 			END IF;
+			` + postgresRowUnchangedReturnSQL(startAdmissionRevisionTables()) + `
 			IF current_setting('apexload.start_admission_revision_xid', true) IS DISTINCT FROM current_xid THEN
 				UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1;
 				PERFORM set_config('apexload.start_admission_revision_xid', current_xid, true);

@@ -1,0 +1,498 @@
+/* Redesigned Recording diff / correlation diagnosis workspace. */
+
+:is(
+  .correlation-diagnose,
+  .recording-diff-header,
+  .recording-diff-header-copy,
+  .recording-diff-baseline-bar,
+  .recording-diff-baseline-head,
+  .recording-diff-toolbar,
+  .recording-diff-controls,
+  .recording-diff-filters,
+  .recording-diff-field,
+  .recording-diff-field input,
+  .recording-diff-field select,
+  .recording-diff-findings,
+  .correlation-diff-rows,
+  .recording-diff-section,
+  .recording-diff-card,
+  .correlation-diff-row,
+  .correlation-diagnose-item-head,
+  .recording-diff-card-head,
+  .recording-diff-head-main,
+  .recording-diff-meta-grid,
+  .recording-diff-meta-grid > div,
+  .recording-diff-meta-grid dd,
+  .recording-diff-card-actions,
+  .recording-diff-disclosure,
+  .recording-diff-consumer-list,
+  .recording-diff-consumer-item,
+  .recording-diff-step-fix-row,
+  .recording-diff-step-fix-top,
+  .recording-diff-step-fix-text,
+  .correlation-diff-step-name
+) {
+  min-inline-size: 0;
+}
+
+:is(.correlation-diagnose, .recording-diff-card, .correlation-diff-row) {
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+
+:is(
+  .correlation-diagnose,
+  .recording-diff-baseline-bar,
+  .recording-diff-toolbar,
+  .recording-diff-findings,
+  .correlation-diff-rows,
+  .recording-diff-section,
+  .recording-diff-card,
+  .correlation-diff-row,
+  .recording-diff-meta-grid > div
+) {
+  display: grid;
+}
+
+.correlation-diagnose {
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-primary);
+}
+
+:is(
+  .recording-diff-header,
+  .recording-diff-baseline-head,
+  .recording-diff-controls,
+  .recording-diff-filters,
+  .correlation-diagnose-item-head,
+  .recording-diff-card-head,
+  .recording-diff-step-fix-top,
+  .recording-diff-clean-toggle
+) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.recording-diff-header {
+  align-items: flex-start;
+  gap: 8px 16px;
+}
+
+.recording-diff-header-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.recording-diff-header-copy .extractor-tester-hint,
+.recording-diff-copy,
+.recording-diff-empty-note,
+.recording-diff-error-box,
+.recording-diff-banner {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+:is(
+  .recording-diff-header-copy .extractor-tester-hint,
+  .recording-diff-banner,
+  .recording-diff-var-chip,
+  .recording-diff-meta-grid dd,
+  .recording-diff-meta-grid code,
+  .recording-diff-error-box,
+  .recording-diff-error-box code,
+  .recording-diff-copy,
+  .recording-diff-step-fix-text
+) {
+  overflow-wrap: anywhere;
+}
+
+:is(
+  .recording-diff-baseline-bar,
+  .recording-diff-toolbar,
+  .recording-diff-card,
+  .correlation-diff-row
+) {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+:is(.recording-diff-baseline-bar, .recording-diff-section, .recording-diff-card, .correlation-diff-row) {
+  gap: 8px;
+}
+
+.recording-diff-toolbar {
+  gap: 10px;
+}
+
+:is(
+  .recording-diff-baseline-head,
+  .correlation-diagnose-item-head,
+  .recording-diff-card-head,
+  .recording-diff-step-fix-top,
+  .recording-diff-clean-toggle
+) {
+  align-items: center;
+}
+
+.recording-diff-baseline-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.recording-diff-banner {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.recording-diff-banner.warning {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.recording-diff-banner.info,
+.recording-diff-status-pill.info {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.recording-diff-kpis,
+.recording-diff-head-main,
+.recording-diff-head-badges,
+.recording-diff-card-actions,
+.recording-diff-consumer-item,
+.recording-diff-step-fix-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.recording-diff-kpi-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.recording-diff-kpi-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+:is(.recording-diff-kpi-btn, .recording-diff-view-btn).active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.recording-diff-kpi-btn.active {
+  border-color: var(--accent);
+}
+
+.recording-diff-kpi-btn.tone-error.active {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.recording-diff-kpi-btn.tone-warning.active {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.recording-diff-kpi-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--subtle-fill-strong);
+  font-size: 11px;
+}
+
+.recording-diff-controls {
+  align-items: flex-end;
+}
+
+.recording-diff-filters {
+  align-items: flex-end;
+  justify-content: flex-start;
+  flex: 1 1 280px;
+}
+
+.recording-diff-field {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.recording-diff-field.search {
+  flex: 1 1 200px;
+  max-inline-size: 360px;
+}
+
+.recording-diff-field :is(input, select) {
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.recording-diff-view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.recording-diff-view-btn {
+  padding: 5px 10px;
+  border: 0;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.recording-diff-view-btn + .recording-diff-view-btn {
+  border-left: 1px solid var(--border);
+}
+
+:is(.recording-diff-findings, .correlation-diff-rows) {
+  gap: 12px;
+}
+
+.recording-diff-section-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.04em);
+  color: var(--text-secondary);
+}
+
+:is(.recording-diff-card, .correlation-diff-row) {
+  border-left: 3px solid var(--border);
+}
+
+:is(.recording-diff-card.severity-error, .correlation-diff-row.has-error) {
+  border-left-color: var(--danger);
+}
+
+.recording-diff-card.severity-warning {
+  border-left-color: var(--warning);
+}
+
+:is(.recording-diff-card.severity-info, .correlation-diff-row.has-suggestion) {
+  border-left-color: var(--accent);
+}
+
+.recording-diff-head-main {
+  flex-wrap: nowrap;
+  gap: 8px;
+  flex: 1 1 220px;
+}
+
+.recording-diff-head-badges {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.correlation-step-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.correlation-diff-step-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.recording-diff-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:is(.recording-diff-status-pill.error, .recording-diff-error-box) {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.recording-diff-status-pill.warning {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.recording-diff-status-pill.passed {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+
+.recording-diff-var-chip {
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--code-bg);
+  color: var(--code-text);
+  border: 1px solid var(--border-subtle);
+}
+
+.recording-diff-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 6px 14px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  font-size: 12px;
+}
+
+.recording-diff-meta-grid > div {
+  gap: 2px;
+}
+
+.recording-diff-meta-grid dt {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.recording-diff-meta-grid dd {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+:is(.recording-diff-meta-grid, .recording-diff-error-box) code {
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--code-text);
+  word-break: break-word;
+}
+
+.recording-diff-error-box {
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+
+.recording-diff-copy,
+.recording-diff-empty-note {
+  color: var(--text-secondary);
+}
+
+.recording-diff-card-actions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.recording-diff-disclosure {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+
+.recording-diff-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.recording-diff-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.recording-diff-disclosure > summary::before {
+  content: '';
+  inline-size: 6px;
+  block-size: 6px;
+  flex-shrink: 0;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  rotate: -45deg;
+  margin-inline-start: 2px;
+}
+
+.recording-diff-disclosure[open] > summary::before {
+  rotate: 45deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .recording-diff-disclosure > summary::before {
+    transition: rotate 0.2s ease;
+  }
+}
+
+.recording-diff-consumer-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+:is(.recording-diff-consumer-item, .recording-diff-step-fix-row) {
+  border-radius: 6px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.recording-diff-consumer-item {
+  gap: 6px 10px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.recording-diff-step-fix-row {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.recording-diff-step-fix-text {
+  gap: 6px 8px;
+  flex: 1 1 240px;
+  font-size: 12px;
+}

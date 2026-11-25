@@ -27,6 +27,7 @@ export interface DebugWaterfallPanelProps {
   canEditAction?: (event: BrowserReplayEvent) => boolean
   onEditAction?: (event: BrowserReplayEvent) => void
   variant?: 'dock' | 'summary'
+  mode?: 'single' | 'concurrency'
   ariaLabel?: string
 }
 
@@ -52,12 +53,16 @@ export function DebugWaterfallPanel({
   canEditAction,
   onEditAction,
   variant = 'dock',
+  mode = 'single',
   ariaLabel = 'Execution timeline waterfall',
 }: DebugWaterfallPanelProps) {
   const [search, setSearch] = useState('')
   const [failuresOnly, setFailuresOnly] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const tree = useMemo(() => buildDebugWaterfallTree({ events, eventIndices, transactions, allEvents, evidenceDropped }), [events, eventIndices, transactions, allEvents, evidenceDropped])
+  const tree = useMemo(
+    () => buildDebugWaterfallTree({ events, eventIndices, transactions, allEvents, evidenceDropped, mode }),
+    [events, eventIndices, transactions, allEvents, evidenceDropped, mode],
+  )
 
   const q = search.trim().toLowerCase()
   const filtering = Boolean(q || failuresOnly)

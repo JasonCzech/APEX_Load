@@ -73,6 +73,7 @@ export interface ScriptContextualHelpPanelProps {
   selectedSourceMapping?: SourceReviewMapping | null
   sourceMappingViewMode?: 'mapping' | 'runtime-archive'
   debugActiveSubTab?: string
+  concurrencySummary?: boolean
   onClearFieldSelection?: () => void
   onAskAgent?: (promptText: string) => void
 }
@@ -930,6 +931,7 @@ export function ScriptContextualHelpPanel({
   selectedSourceMapping,
   sourceMappingViewMode,
   debugActiveSubTab,
+  concurrencySummary = false,
   onClearFieldSelection,
   onAskAgent,
 }: ScriptContextualHelpPanelProps) {
@@ -996,6 +998,27 @@ export function ScriptContextualHelpPanel({
   }
 
   if (surface === 'debug-replay' && !replayEvent && debugActiveSubTab === 'debug-summary') {
+    if (concurrencySummary) {
+      return (
+        <HelpCard
+          title="Multi-VUser debug summary"
+          badge="Summary"
+          askPrompt="Interpret this multi-VUser debug summary, highlighting reconciliation notices, error groups, and any actions failing only under concurrency."
+          onAskAgent={onAskAgent}
+        >
+          <p className="runtime-help-copy">
+            Summarizes aggregate metrics across all VUsers alongside traces and engine logs captured for sampled VUsers.
+          </p>
+          <HelpTips
+            tips={[
+              'Counts, throughput, error rates, and latency percentiles (≈ marks sketch estimates within 0.5%) reflect every VUser, even when only a few VUsers are sampled.',
+              'Use Errors -> Inspect sample to jump directly to a retained request/response trace, or Filter logs and VUsers -> View in timeline to isolate a VUser.',
+              'Compare against a single-VUser run of the same script content under Recent runs to spot actions that fail only under concurrency.',
+            ]}
+          />
+        </HelpCard>
+      )
+    }
     return (
       <HelpCard
         title="Debug run summary"

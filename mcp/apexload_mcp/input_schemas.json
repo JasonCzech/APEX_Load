@@ -746,6 +746,19 @@
           "session_id"
         ],
         "type": "object"
+      },
+      "query": {
+        "properties": {
+          "events_after": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "logs_after": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
       }
     },
     "replay_session_pause": {

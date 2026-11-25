@@ -21,6 +21,7 @@ type MetricsCollector struct {
 	snapshots                            []MetricsSnapshot
 	snapshotSizes                        []int
 	snapshotBytes                        int
+	maxSnapshots                         int
 	snapshotsMu                          sync.RWMutex
 	targetsMu                            sync.RWMutex
 	current                              *liveCounters
@@ -421,6 +422,7 @@ func NewMetricsCollector(bufferSize int) *MetricsCollector {
 	}
 	return &MetricsCollector{
 		ch:                                   make(chan *protocol.Result, bufferSize),
+		maxSnapshots:                         3600,
 		current:                              &liveCounters{},
 		resCollector:                         NewResourceCollector(),
 		done:                                 make(chan struct{}),
@@ -523,6 +525,21 @@ func (mc *MetricsCollector) Start(interval time.Duration) {
 		mc.startedAt = time.Now()
 		go mc.aggregate(interval)
 	})
+}
+
+// SetMaxSnapshots caps how many historical interval snapshots this collector
+// retains in memory; values <= 0 use the default limit (3600).
+func (mc *MetricsCollector) SetMaxSnapshots(n int) {
+	if mc == nil {
+		return
+	}
+	mc.snapshotsMu.Lock()
+	if n <= 0 {
+		mc.maxSnapshots = 3600
+	} else {
+		mc.maxSnapshots = n
+	}
+	mc.snapshotsMu.Unlock()
 }
 
 func (mc *MetricsCollector) EnableIdleSnapshots(enabled bool) {
@@ -735,15 +752,27 @@ func (mc *MetricsCollector) publishSnapshot(batch []*protocol.Result, window tim
 	}
 	snapshotSize := estimateMetricsSnapshotBytes(snap)
 	mc.snapshotsMu.Lock()
+	limit := mc.maxSnapshots
+	if limit <= 0 {
+		limit = 3600
+	}
 	mc.snapshots = append(mc.snapshots, snap)
 	mc.snapshotSizes = append(mc.snapshotSizes, snapshotSize)
 	mc.snapshotBytes += snapshotSize
-	for (len(mc.snapshots) > 3600 || mc.snapshotBytes > maxMetricsSnapshotBytes) && len(mc.snapshots) > 1 {
+	for (len(mc.snapshots) > limit || mc.snapshotBytes > maxMetricsSnapshotBytes) && len(mc.snapshots) > 1 {
 		mc.snapshotBytes -= mc.snapshotSizes[0]
 		mc.snapshots[0] = MetricsSnapshot{}
 		mc.snapshotSizes[0] = 0
 		mc.snapshots = mc.snapshots[1:]
 		mc.snapshotSizes = mc.snapshotSizes[1:]
+	}
+	if cap(mc.snapshots) > 32 && len(mc.snapshots)*4 < cap(mc.snapshots) {
+		compacted := make([]MetricsSnapshot, len(mc.snapshots), max(len(mc.snapshots)*2, 4))
+		copy(compacted, mc.snapshots)
+		mc.snapshots = compacted
+		compactedSizes := make([]int, len(mc.snapshotSizes), cap(compacted))
+		copy(compactedSizes, mc.snapshotSizes)
+		mc.snapshotSizes = compactedSizes
 	}
 	mc.snapshotsMu.Unlock()
 }

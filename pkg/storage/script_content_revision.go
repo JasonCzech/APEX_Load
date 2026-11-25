@@ -429,6 +429,10 @@ func deleteScriptDependenciesTx(tx *storeTx, id string) error {
 	if err := rejectActiveGitHubScriptSyncClaimTx(tx, id); err != nil {
 		return err
 	}
+	// Polymorphic (resource_type, resource_id), no key: goes with the script.
+	if _, err := tx.Exec(`DELETE FROM object_archive_states WHERE resource_type = 'script' AND resource_id = ?`, id); err != nil {
+		return err
+	}
 	if err := detachOrDeleteGitHubCheckLinksForScriptTx(tx, id); err != nil {
 		return err
 	}
