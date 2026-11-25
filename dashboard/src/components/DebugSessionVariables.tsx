@@ -18,6 +18,7 @@ export default function DebugSessionVariables({
   script,
   usage,
   resetVersion,
+  hideHeading = false,
   onChange,
 }: {
   /** replayOptions.variablesText */
@@ -27,6 +28,7 @@ export default function DebugSessionVariables({
   script: ScriptDefinition
   usage: DataAliasUsage[]
   resetVersion?: number
+  hideHeading?: boolean
   onChange: (variablesText: string) => void
 }) {
   const idRef = useRef(0)
@@ -96,11 +98,9 @@ export default function DebugSessionVariables({
 
   return (
     <div className="full-width replay-variables-field">
-      <h3>Session variables</h3>
-      <p>
-        Session variables set <code>{'{{var.<name>}}'}</code> before the first step of this debug session.
-        A variable named <code>{'data.<dataset>.<column>'}</code> overrides <code>{'{{data.<dataset>.<column>}}'}</code> for the whole session.
-        Parameters (<code>{'{{param.<name>}}'}</code>) cannot be overridden.
+      {!hideHeading && <h3>Session variables</h3>}
+      <p className="form-hint">
+        Sets <code>{'{{var.<name>}}'}</code> (or <code>{'data.<dataset>.<column>'}</code>) before the first step. Parameters (<code>{'{{param.<name>}}'}</code>) follow parameter definitions.
       </p>
       <div className="settings-inline-actions">
         <button
@@ -168,6 +168,7 @@ export default function DebugSessionVariables({
       ) : rows.length === 0 ? (
         <p>No session variables yet.</p>
       ) : (
+        <div className="replay-variables-table-wrap">
         <table className="replay-variables-table" data-table-pagination="off" aria-label="Session variables">
           <thead>
             <tr>
@@ -255,6 +256,7 @@ export default function DebugSessionVariables({
             })}
           </tbody>
         </table>
+        </div>
       )}
       {notice && <p role="status">{notice}</p>}
       {error && (

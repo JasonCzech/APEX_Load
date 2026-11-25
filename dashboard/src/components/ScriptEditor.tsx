@@ -2088,6 +2088,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // the run's own preflight does (a check's binding covers both).
   const [validationPreflightFromRun, setValidationPreflightFromRun] = useState(false)
   const [validationSidebarResult, setValidationSidebarResult] = useState<ValidationSidebarResult | null>(null)
+  const unboundValidationInputKeyRef = useRef<string | null>(null)
+  const computeUnboundValidationKeyRef = useRef<() => string>(() => '')
+  const currentAuthoringRevisionRef = useRef('')
+  const validationContextRef = useRef('')
+  const replayVariablesTextRef = useRef(replayOptions.variablesText)
+  replayVariablesTextRef.current = replayOptions.variablesText
   const saveRequestRef = useRef(0)
   const saveInFlightScopeRef = useRef<object | null>(null)
   // A create landed in this editor and the page is opening the saved script.
@@ -2261,9 +2267,22 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     editorResourceScopeVersionRef.current += 1
     debugMutationSequenceRef.current += 1
   }
+  const pendingCommittedScriptRef = useRef<ScriptData | null>(null)
+  const prevCommittedScriptRef = useRef<ScriptData>(script)
+  if (prevCommittedScriptRef.current !== script || jsonDirty) {
+    prevCommittedScriptRef.current = script
+    pendingCommittedScriptRef.current = null
+  }
   const computeValidationDocumentKey = useCallback(
-    () => (jsonParseMessage || pendingFieldDraftCount ? null : jsonDirty ? formatScriptJsonCached(currentDraftScript) : formatScriptJsonCached(script)),
-    [currentDraftScript, jsonDirty, jsonParseMessage, pendingFieldDraftCount, script],
+    () => {
+      const hasLivePendingFieldDrafts = pendingFieldDraftCount > 0 && (catalogFieldDrafts.hasPending() || auraEnvelopeDrafts.hasPending())
+      if (jsonParseMessage || hasLivePendingFieldDrafts) return null
+      if (pendingCommittedScriptRef.current && !jsonDirty) {
+        return formatScriptJsonCached(pendingCommittedScriptRef.current)
+      }
+      return jsonDirty ? formatScriptJsonCached(currentDraftScript) : formatScriptJsonCached(script)
+    },
+    [auraEnvelopeDrafts, catalogFieldDrafts, currentDraftScript, jsonDirty, jsonParseMessage, pendingFieldDraftCount, script],
   )
   const computeValidationDocumentKeyRef = useRef(computeValidationDocumentKey)
   computeValidationDocumentKeyRef.current = computeValidationDocumentKey
@@ -2477,6 +2496,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       invalidateValidation()
       setValidationEvidence(null)
       setValidationReplayPreflight(null)
+      unboundValidationInputKeyRef.current = null
       setValidationSidebarResult(null)
       setSuccess('')
     }
@@ -4261,6 +4281,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setPendingParameterDataCellEditCount(staged.size)
     }
     clearCatalogFieldDrafts()
+    pendingCommittedScriptRef.current = nextScript
     commitJsonDraft(nextScript)
     return { script: nextScript, editGeneration }
   }
@@ -4348,6 +4369,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setValidationEvidence(null)
     clearValidatedBinding()
     setValidationReplayPreflight(null)
+    unboundValidationInputKeyRef.current = null
+    setValidationSidebarResult(null)
     try {
       const {
         script: flushedScript,
@@ -4477,6 +4500,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       ai_guardrails: res.ai_guardrails,
       authoring_health: res.authoring_health,
     })
+    unboundValidationInputKeyRef.current = null
     setValidationSidebarResult(res.valid ? {
       tone: validationWarnings.length > 0 ? 'warning' : 'success',
       message: validationWarnings.length > 0 ? 'Script validation passed with warnings.' : 'Script validation passed.',
@@ -4535,6 +4559,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       invalidateValidation()
       setValidationEvidence(null)
       setValidationReplayPreflight(null)
+      unboundValidationInputKeyRef.current = null
       setValidationSidebarResult(null)
       setReplayStartRefusal(null)
       if (hasReplayVariables) {
@@ -4570,6 +4595,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setWarnings([])
     setValidationEvidence(null)
     setValidationReplayPreflight(null)
+    unboundValidationInputKeyRef.current = null
     setValidationSidebarResult(null)
     // A stored script is attested only while the editor holds exactly its
     // baseline; anything else validates the resolved draft, pending data
@@ -4582,10 +4608,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     try {
       draft = resolveDraft()
     } catch (e: unknown) {
+      unboundValidationInputKeyRef.current = computeUnboundValidationKeyRef.current()
       setValidationSidebarResult({ tone: 'error', message: getErrorMessage(e, 'Script validation failed'), warnings: [], issues: [] })
       setDebuggerBottomTab('problems')
       return
     }
+    const resolvedDraftUnboundKey = () =>
+      `${draft.documentKey}\0\0${draft.editGeneration}\0${pendingParameterDataCellEditsRef.current.size}\0${currentAuthoringRevisionRef.current}\0${validationContextRef.current}\0${replayVariablesTextRef.current}`
     let request = beginValidation(draft, stored)
     const requestIsCurrent = () => isLatestValidation(request) && editorResourceScopeRef.current === requestResourceScope
     setValidating(true)
@@ -4607,6 +4636,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       }
       if (admission === 'superseded') return
       if (admission === 'unbound') {
+        unboundValidationInputKeyRef.current = resolvedDraftUnboundKey()
         setValidationSidebarResult({
           tone: 'error',
           message: stored
@@ -4635,6 +4665,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setValidationEvidence(null)
       clearValidatedBinding()
       setValidationReplayPreflight(null)
+      unboundValidationInputKeyRef.current = resolvedDraftUnboundKey()
       setValidationSidebarResult({
         tone: 'error',
         message: getErrorMessage(e, 'Script validation failed'),
@@ -4708,8 +4739,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
     if (nextTab === 'debug') {
       setDebuggerTab(prev => (prev === 'help' || prev === 'agent' || prev === 'run-config' ? prev : 'variables'))
+    } else {
+      setDebuggerSettingsOpen(false)
+      setDebuggerReadinessOpen(false)
     }
-  }, [effectiveActiveCenterTabId, isBrowserScript, onWorkspaceChange, openCenterTab, setDebuggerTab])
+  }, [effectiveActiveCenterTabId, isBrowserScript, onWorkspaceChange, openCenterTab, setDebuggerReadinessOpen, setDebuggerSettingsOpen, setDebuggerTab])
+  useEffect(() => {
+    if (workspaceTab !== 'debug') {
+      setDebuggerSettingsOpen(false)
+      setDebuggerReadinessOpen(false)
+    }
+  }, [workspaceTab, setDebuggerReadinessOpen, setDebuggerSettingsOpen])
   const prevSyncedRouteRef = useRef<{
     storageKey: string
     workspace: WorkbenchMode | undefined
@@ -4800,8 +4840,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
   const openReplayDebugger = useCallback((openSettings = false) => {
     activateWorkspaceTab('debug')
-    if (openSettings) setDebuggerSettingsOpen(true)
-  }, [activateWorkspaceTab, setDebuggerSettingsOpen])
+    if (openSettings) {
+      setDebuggerReadinessOpen(false)
+      setDebuggerSettingsOpen(true)
+    }
+  }, [activateWorkspaceTab, setDebuggerReadinessOpen, setDebuggerSettingsOpen])
 
   const showDebugSummary = useCallback(() => {
     const activeId = browserReplaySession?.id || replayReport?.replay_session_id
@@ -5548,6 +5591,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // for that draft: derive requirements from the exact valid script that the Run
   // handler will parse and send.
   const currentDocumentFingerprint = currentValidationBinding?.fingerprint
+  currentAuthoringRevisionRef.current = authoringBaseline?.projection.content_revision ?? ''
+  validationContextRef.current = validationContext
+  const computeUnboundValidationKey = () => {
+    const docKey = computeValidationDocumentKey()
+    const hasLivePendingFieldDrafts = catalogFieldDrafts.hasPending() || auraEnvelopeDrafts.hasPending()
+    const rawInvalidPart = docKey === null
+      ? `${jsonDirty ? jsonText : ''}\0${jsonParseMessage}\0${hasLivePendingFieldDrafts ? pendingFieldDraftCount : 0}\0${fieldDraftProblem ?? ''}`
+      : ''
+    return `${docKey ?? ''}\0${rawInvalidPart}\0${parameterDataEditGenerationRef.current}\0${pendingParameterDataCellEditsRef.current.size}\0${authoringBaseline?.projection.content_revision ?? ''}\0${validationContext}\0${replayOptions.variablesText}`
+  }
+  computeUnboundValidationKeyRef.current = computeUnboundValidationKey
   const unreconciledReplayPreflight = useMemo(() => {
     const refused = appliedReplayRefusal?.refusal
     // A run's preflight speaks for the document and session variables it ran
@@ -5754,10 +5808,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     clearValidatedBinding()
     // A result made stale by the controller context (not by an edit) says
     // why, so the author knows to recheck rather than look for a change.
-    setValidationSidebarResult(validationContextChangeLabel
-      ? { tone: 'warning', message: `Readiness results no longer apply: ${validationContextChangeLabel} changed since the check. Recheck readiness.`, warnings: [], issues: [] }
-      : null)
+    if (validationContextChangeLabel) {
+      unboundValidationInputKeyRef.current = computeUnboundValidationKeyRef.current()
+      setValidationSidebarResult({ tone: 'warning', message: `Readiness results no longer apply: ${validationContextChangeLabel} changed since the check. Recheck readiness.`, warnings: [], issues: [] })
+    } else {
+      unboundValidationInputKeyRef.current = null
+      setValidationSidebarResult(null)
+    }
   }, [clearValidatedBinding, validatedBinding, validationContextChangeLabel, validationResultIsCurrent])
+  const currentUnboundValidationKey = validatedBinding === null && validationSidebarResult !== null
+    ? computeUnboundValidationKey()
+    : null
+  const unboundValidationIsCurrent = currentUnboundValidationKey !== null
+    && unboundValidationInputKeyRef.current === currentUnboundValidationKey
+  useEffect(() => {
+    if (currentUnboundValidationKey === null) return
+    if (unboundValidationInputKeyRef.current !== currentUnboundValidationKey) {
+      unboundValidationInputKeyRef.current = null
+      setValidationSidebarResult(null)
+    }
+  }, [currentUnboundValidationKey])
   const replayFailingEventIndex = replayReport?.events.findIndex(event => !event.success) ?? -1
   const replayFailingEvent = replayReport && replayFailingEventIndex >= 0 ? replayReport.events[replayFailingEventIndex] : null
   const replayVariableTimeline = replayReport
@@ -7869,14 +7939,27 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     !scriptId && !savedScriptOpening
       ? { key: 'saved', tone: 'warn', word: 'Not saved', detail: 'This new script is not in the script library yet. Save adds it.' }
       : { key: 'saved', tone: scriptEditorDirty ? 'warn' : 'ok', word: scriptEditorDirty ? 'Unsaved' : 'Saved', detail: scriptEditorDirty ? 'This draft has unsaved changes.' : 'All changes are saved.' },
-    {
-      key: 'checked',
-      tone: !validationEvidence ? 'none' : !validationEvidenceMatchesCurrentDraft ? 'warn' : validationPassed ? 'ok' : validationNeedsImportReview ? 'warn' : 'bad',
-      word: !validationEvidence ? 'Unchecked' : !validationEvidenceMatchesCurrentDraft ? 'Recheck' : validationPassed ? 'Checked' : validationNeedsImportReview ? 'Needs review' : 'Checks failed',
-      detail: validationEvidence && validationNeedsImportReview
-        ? `Validation evidence: needs import review before promotion${importReviewAllowsDebug ? '; debug runs are not refused for it' : ''}. Checks & readiness has the details.`
-        : `Validation evidence: ${!validationEvidence ? 'not yet' : !validationEvidenceMatchesCurrentDraft ? 'stale; recheck this draft' : validationPassed ? 'passed' : 'needs changes'}. Checks & readiness has the details.`,
-    },
+    (() => {
+      if (validationEvidence && validationEvidenceMatchesCurrentDraft) {
+        if (validationPassed) {
+          return { key: 'checked', tone: 'ok' as const, word: 'Checked', detail: 'Validation evidence: passed. Checks & readiness has the details.' }
+        }
+        if (validationNeedsImportReview) {
+          return { key: 'checked', tone: 'warn' as const, word: 'Needs review', detail: `Validation evidence: needs import review before promotion${importReviewAllowsDebug ? '; debug runs are not refused for it' : ''}. Checks & readiness has the details.` }
+        }
+        return { key: 'checked', tone: 'bad' as const, word: 'Checks failed', detail: 'Validation evidence: needs changes. Checks & readiness has the details.' }
+      }
+      if (unboundValidationIsCurrent && validationSidebarResult?.tone === 'error') {
+        return { key: 'checked', tone: 'bad' as const, word: 'Checks failed', detail: 'Validation evidence: check failed; recheck this draft. Checks & readiness has the details.' }
+      }
+      if (
+        (unboundValidationIsCurrent && validationSidebarResult?.tone === 'warning')
+        || (validatedBinding !== null && !validationResultIsCurrent && Boolean(validationContextChangeLabel))
+      ) {
+        return { key: 'checked', tone: 'warn' as const, word: 'Recheck', detail: 'Validation evidence: stale; recheck this draft. Checks & readiness has the details.' }
+      }
+      return { key: 'checked', tone: 'none' as const, word: 'Unchecked', detail: 'Validation evidence: not yet. Checks & readiness has the details.' }
+    })(),
     ...(workspaceTab === 'debug' ? [] : [{
       key: 'debugged',
       tone: debugEvidenceStatus === 'passed' ? 'ok' as const : debugEvidenceStatus === 'failed' ? 'bad' as const : debugEvidenceStatus === 'missing' ? 'none' as const : 'warn' as const,
@@ -8167,23 +8250,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       key: 'repair',
       label: 'Repair',
       status: repairSuggestions.length > 0 ? `${repairSuggestions.length} suggested` : 'done',
-      action: repairSuggestions[0] ? () => applyRepairSuggestion(repairSuggestions[0]) : undefined,
-      disabled: repairSuggestions.length === 0,
     },
     {
       key: 'replay',
-      label: 'Debug Evidence',
+      label: 'Debug evidence',
       status: debugEvidenceStatus,
-      action: () => openReplayDebugger(false),
-      actionLabel: 'Debug',
-      disabled: saving || validating,
     },
     {
       key: 'save',
       label: 'Approval readiness',
       status: approvalReady ? 'ready' : 'needs evidence',
-      action: handleSave,
-      disabled: saveScriptDisabled || !approvalReady,
     },
   ]
   const handleRunTo = async (target: ScriptDebugBreakpoint) => {
@@ -10728,7 +10804,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
   })()
   const renderReadinessValidationResult = () => {
-    if (!validationSidebarResult && !validationEvidence) return null
+    const hasCurrentBoundResult = validatedBinding !== null && validationResultIsCurrent
+    const hasTransitionContextWarning = validatedBinding !== null && !validationResultIsCurrent && Boolean(validationContextChangeLabel)
+    if (!hasCurrentBoundResult && !unboundValidationIsCurrent && !hasTransitionContextWarning) return null
+    if (hasTransitionContextWarning) {
+      return (
+        <div className="readiness-validation-result" aria-live="polite">
+          <div className="readiness-validation-message warning">
+            <strong>Readiness results no longer apply: {validationContextChangeLabel} changed since the check. Recheck readiness.</strong>
+          </div>
+        </div>
+      )
+    }
     // A check that failed only for import review folds holds promotion, not a
     // debug run: it reads as the review the status chip names, each fold by
     // its review title, while the result itself stays a failed check.
@@ -10810,79 +10897,104 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (gate.codes.length) focusReplayBlockerRepair({ phase: step.phase, actionIndex: step.actionIndex, ...(stepPath ? { stepPath } : {}) })
     } else setShowAuthorProblems(true)
   }
-  const renderReadyToRunCard = ({ showChecklist = false }: { showChecklist?: boolean } = {}) => (
-    <div className="utility-card debug-readiness-card">
-      <div className="utility-card-header readiness-card-header">
-        <strong>Ready for debug?</strong>
-        <div className="readiness-header-actions">
-          <span>{replayPreflightStatusLabel(replayPreflight)}</span>
-          <TooltipButton
-            type="button"
-            className="btn btn-sm btn-secondary"
-            onClick={() => { void handleValidateScript() }}
-            disabled={validateScriptDisabled}
-            title={validateScriptTitle}
-          >
-            {validating ? 'Checking…' : 'Recheck'}
-          </TooltipButton>
-        </div>
-      </div>
-      <ReplayPreflightCard
-        preflight={replayPreflight}
-        compact
-        onConfigureSecrets={projectId ? openProjectSecrets : undefined}
-        configureSecretsLabel={scriptId ? 'Configure secrets' : 'Save & configure secrets'}
-        secretDescriptions={missingSecretDescriptions}
-        secretStatusState={replaySecretStatusState}
-        onRetrySecretStatus={replaySecretStatusState === 'unavailable'
-          ? () => setProjectSecretProbeRetryGeneration(generation => generation + 1)
-          : undefined}
-        issueBreadcrumb={reviewGateLocation}
-        onSelectIssue={(issue, problem) => {
-          setDebuggerReadinessOpen(false)
-          selectReviewGate(issue, problem)
-        }}
-        script={script}
-      />
-      <p>
-        Validation evidence: {validationResultIsCurrent ? validationPassed ? 'passed' : validationNeedsImportReview ? 'needs import review before promotion' : 'needs changes' : validationEvidence ? 'stale; recheck this draft' : 'not checked'}. Repair individual issues in Author Problems.
-        {problemCount > 0 && (
-          <>
-            {' '}
-            <button
+  const renderReadyToRunCard = ({ showChecklist = false }: { showChecklist?: boolean } = {}) => {
+    const validationDetails = renderReadinessValidationResult()
+    const validationHasAttention = (validationResultIsCurrent && Boolean(validationSidebarResult && validationSidebarResult.tone !== 'success'))
+      || unboundValidationIsCurrent
+      || (validatedBinding !== null && !validationResultIsCurrent && Boolean(validationContextChangeLabel))
+    return (
+      <div className="utility-card debug-readiness-card">
+        <div className="utility-card-header readiness-card-header">
+          <strong>Ready for debug?</strong>
+          <div className="readiness-header-actions">
+            <TooltipButton
               type="button"
-              className="link-button"
-              data-testid="readiness-open-problems"
-              onClick={() => {
-                setDebuggerReadinessOpen(false)
-                topbarActionHandlersRef.current.openProblems()
-              }}
+              className="btn btn-sm btn-secondary"
+              onClick={() => { void handleValidateScript() }}
+              disabled={validateScriptDisabled}
+              title={validateScriptTitle}
             >
-              {workspaceTab === 'debug' ? `Open Problems (${problemCount})` : `Open Author Problems (${problemCount})`}
-            </button>
-          </>
-        )}
-      </p>
-      {workspaceTab === 'debug' ? renderReadinessValidationResult() : <details><summary>Detailed validation evidence</summary>{renderReadinessValidationResult()}</details>}
-      {showChecklist && (
-        <details><summary>Evidence required for approval</summary><div className="utility-checklist">
-          {convergenceItems.map(item => (
-            <div key={item.key} className="utility-checklist-item">
-              <div>
-                <strong>{item.label}</strong>
-                <span>{item.status}</span>
-              </div>
-              {item.action && (
-                <button type="button" className="btn btn-sm btn-secondary" onClick={item.action} disabled={item.disabled}>
-                  {item.actionLabel || item.label}
-                </button>
-              )}
+              {validating ? 'Checking…' : 'Recheck'}
+            </TooltipButton>
+          </div>
+        </div>
+        <ReplayPreflightCard
+          preflight={replayPreflight}
+          compact
+          onConfigureSecrets={projectId ? openProjectSecrets : undefined}
+          configureSecretsLabel={scriptId ? 'Configure secrets' : 'Save & configure secrets'}
+          secretDescriptions={missingSecretDescriptions}
+          secretStatusState={replaySecretStatusState}
+          onRetrySecretStatus={replaySecretStatusState === 'unavailable'
+            ? () => setProjectSecretProbeRetryGeneration(generation => generation + 1)
+            : undefined}
+          issueBreadcrumb={reviewGateLocation}
+          onSelectIssue={(issue, problem) => {
+            setDebuggerReadinessOpen(false)
+            selectReviewGate(issue, problem)
+          }}
+          script={script}
+        />
+        <p className="readiness-validation-summary">
+          Validation evidence: {validationResultIsCurrent
+            ? validationPassed
+              ? 'passed'
+              : validationNeedsImportReview
+                ? 'needs import review before promotion'
+                : 'needs changes'
+            : (unboundValidationIsCurrent && validationSidebarResult?.tone === 'warning') || (validatedBinding !== null && Boolean(validationContextChangeLabel))
+              ? 'stale; recheck this draft'
+              : unboundValidationIsCurrent && validationSidebarResult?.tone === 'error'
+                ? 'check failed; recheck this draft'
+                : 'not checked'}.
+          {problemCount > 0 && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="link-button"
+                data-testid="readiness-open-problems"
+                onClick={() => {
+                  setDebuggerReadinessOpen(false)
+                  topbarActionHandlersRef.current.openProblems()
+                }}
+              >
+                {workspaceTab === 'debug' ? `Open Problems (${problemCount})` : `Open Author Problems (${problemCount})`}
+              </button>
+            </>
+          )}
+        </p>
+        {validationDetails && (
+          <details className="debugger-popover-section" open={validationHasAttention || undefined}>
+            <summary>
+              <span className="debugger-popover-section-title">Detailed validation evidence</span>
+            </summary>
+            <div className="debugger-popover-section-body">
+              {validationDetails}
             </div>
-          ))}
-        </div></details>
-      )}
-    </div>
-  )
+          </details>
+        )}
+        {showChecklist && (
+          <details className="debugger-popover-section">
+            <summary>
+              <span className="debugger-popover-section-title">Evidence required for approval</span>
+              <span className="ux-type-chip">{approvalReady ? 'Ready' : 'Pending'}</span>
+            </summary>
+            <div className="debugger-popover-section-body utility-checklist">
+              {convergenceItems.map(item => (
+                <div key={item.key} className="utility-checklist-item">
+                  <div>
+                    <strong>{item.label}</strong>
+                    <span>{item.status}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </div>
+    )
+  }
   const commonContextualHelpProps = {
     script,
     selectedParameter: authorSelectedParameter,
@@ -11604,7 +11716,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     <span>Breakpoint</span>
                   </TooltipButton>
                   <TooltipButton
-                    ref={debuggerSettingsBtnRef}
                     type="button"
                     className={`debugger-icon-btn ${effectiveActiveCenterTabId === 'runtime-settings' ? 'active' : ''}`}
                     title="Session overrides"
@@ -11613,6 +11724,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       activateWorkspaceTab('debug')
                       setDebuggerTab(prev => (prev === 'help' || prev === 'agent' || prev === 'run-config' ? prev : 'variables'))
                       setDebuggerSettingsOpen(false)
+                      setDebuggerReadinessOpen(false)
                       openCenterTab('runtime-settings')
                     }}
                   >
@@ -11703,12 +11815,56 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       )}
 
       <div className={`editor-body workspace-${workspaceTab}`}>
-          {workspaceTab === 'debug' && (
+          {workspaceTab === 'debug' && (() => {
+            const debuggerReadinessStatus = ((): { tone: 'ok' | 'warn' | 'bad'; summary: string } => {
+              if (!currentDraftScript.name || (currentDraftScript.actions || []).length === 0 || jsonParseMessage) {
+                return { tone: 'bad', summary: jsonParseMessage ? 'Fix the Script JSON before debugging.' : replayPreflightStatusLabel(replayPreflight) }
+              }
+              if (replaySecretStatusState === 'checking') {
+                return { tone: 'warn', summary: 'Checking credentials' }
+              }
+              if (replaySecretStatusState === 'unavailable') {
+                return { tone: 'warn', summary: 'Credential status unavailable' }
+              }
+              if (replayGate.kind === 'blocked') {
+                return { tone: 'bad', summary: `${replayGate.blockers.length} replay ${replayGate.blockers.length === 1 ? 'blocker' : 'blockers'}` }
+              }
+              if (!replayPreflight.valid) {
+                return { tone: 'bad', summary: replayPreflightStatusLabel(replayPreflight) }
+              }
+              if (validationResultIsCurrent && validationSidebarResult?.tone === 'error') {
+                return validationNeedsImportReview
+                  ? { tone: 'warn', summary: 'Needs import review before promotion' }
+                  : { tone: 'bad', summary: 'Validation needs changes' }
+              }
+              if (validationResultIsCurrent && validationSidebarResult?.tone === 'warning') {
+                return { tone: 'warn', summary: validationSidebarResult.message }
+              }
+              if (unboundValidationIsCurrent && validationSidebarResult?.tone === 'error') {
+                return { tone: 'bad', summary: validationSidebarResult.message }
+              }
+              if (unboundValidationIsCurrent && validationSidebarResult?.tone === 'warning') {
+                return { tone: 'warn', summary: validationSidebarResult.message }
+              }
+              if (validatedBinding !== null && !validationResultIsCurrent && validationContextChangeLabel) {
+                return { tone: 'warn', summary: `Readiness results no longer apply: ${validationContextChangeLabel} changed since the check. Recheck readiness.` }
+              }
+              if (replayGate.kind === 'save-first') {
+                return { tone: 'warn', summary: 'Save changes before replay' }
+              }
+              if (problemCount > 0) {
+                return { tone: 'warn', summary: `${replayPreflightStatusLabel(replayPreflight)} · ${problemCount} script ${problemCount === 1 ? 'issue' : 'issues'}` }
+              }
+              return { tone: 'ok', summary: replayPreflightStatusLabel(replayPreflight) }
+            })()
+            return (
           <LazyLoadBoundary title="Script debugger could not be loaded.">
             <Suspense fallback={<LoadingState what="script debugger" />}>
               <ScriptReplayDebuggerView
             sessionControls={hasTopbarContributionProvider ? debugSessionControls : undefined}
             readinessPopover={renderReadyToRunCard({ showChecklist: true })}
+            readinessTone={debuggerReadinessStatus.tone}
+            readinessSummary={debuggerReadinessStatus.summary}
             onCloseEditor={onClose ? handleCloseEditor : undefined}
             onOpenHistory={() => setShowHistory(true)}
             hideFrameActions={hasTopbarContributionProvider}
@@ -11899,7 +12055,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           />
             </Suspense>
           </LazyLoadBoundary>
-          )}
+            )
+          })()}
 
           {isPortalTabMounted(SCRIPT_JSON_TAB_ID) && getPortalHost(SCRIPT_JSON_TAB_ID) && createPortal(
             <RetainedPortalContent
