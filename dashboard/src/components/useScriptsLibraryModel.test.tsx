@@ -15,11 +15,17 @@ interface LibraryHarnessProps {
   projectId?: string
 }
 
-function LibraryHarness({ scripts, api, projectId = 'project-1' }: LibraryHarnessProps) {
-  const model = useScriptsLibraryModel({ api: api as never, scripts, projectId })
+function LibraryHarness({
+  scripts,
+  api,
+  projectId = 'project-1',
+  folderNameById,
+}: LibraryHarnessProps & { folderNameById?: Record<string, string> }) {
+  const model = useScriptsLibraryModel({ api: api as never, scripts, projectId, folderNameById })
 
   return (
     <div>
+      <span data-testid="ordered-scripts">{model.sortedScripts.map(script => script.name).join('|')}</span>
       <span data-testid="first-script">{model.sortedScripts[0]?.name || 'none'}</span>
       <span data-testid="expanded-script">{model.expandedScriptId || 'none'}</span>
       <span data-testid="loading-runs">{model.loadingRunsFor || 'none'}</span>
@@ -28,6 +34,9 @@ function LibraryHarness({ scripts, api, projectId = 'project-1' }: LibraryHarnes
       <span data-testid="run-error">{model.scriptRunErrors['script-1'] || 'none'}</span>
       <span data-testid="first-run">{model.getSortedInnerRuns(model.scriptRuns['script-1'] || [])[0]?.name || 'none'}</span>
       <button data-testid="sort-created" onClick={() => model.onSort('created_at')}>sort-created</button>
+      <button data-testid="sort-folder" onClick={() => model.onSort('folder')}>sort-folder</button>
+      <button data-testid="sort-assignment" onClick={() => model.onSort('assignment')}>sort-assignment</button>
+      <button data-testid="ensure-runs" onClick={() => void model.ensureScriptRuns(scripts[0])}>ensure-runs</button>
       <button data-testid="expand-runs" onClick={() => void model.onToggleScriptRuns(scripts[0])}>expand-runs</button>
       <button data-testid="expand-second-runs" onClick={() => void model.onToggleScriptRuns(scripts[1])}>expand-second-runs</button>
       <button data-testid="retry-runs" onClick={() => void model.onRetryScriptRuns(scripts[0])}>retry-runs</button>
@@ -275,6 +284,43 @@ describe('useScriptsLibraryModel', () => {
     expect(readTestId('run-error')).toBe('none')
     expect(readTestId('run-count')).toBe('1')
     expect(readTestId('first-run')).toBe('Recovered Run')
+  })
+
+  it('sorts hierarchical folders case-insensitively with Unfiled last, sorts assignments, and loads runs via ensureScriptRuns', async () => {
+    const api = {
+      listTests: vi.fn().mockResolvedValue({
+        tests: [buildRun('run-ensure', 'Ensured Run', 'script-1', '2026-05-12T20:05:00Z')],
+      }),
+    }
+    const scripts: StoredScript[] = [
+      { ...buildScript('script-1', 'Alpha Script', '2026-05-12T20:00:00Z'), folder_id: 'f-unfiled' },
+      { ...buildScript('script-2', 'Beta Script', '2026-05-12T20:00:00Z'), folder_id: 'f-zulu', library_assignment: { revision: 1, application: { id: 'a1', name: 'Storefront' }, releases: [] } },
+      { ...buildScript('script-3', 'Gamma Script', '2026-05-12T20:00:00Z'), folder_id: 'f-alpha', library_assignment: { revision: 1, application: { id: 'a2', name: 'Billing' }, releases: [] } },
+    ]
+    scripts[0].folder_id = null
+
+    await act(async () => {
+      root.render(
+        <LibraryHarness
+          scripts={scripts}
+          api={api}
+          folderNameById={{ 'f-zulu': 'zulu / api', 'f-alpha': 'Alpha / Core' }}
+        />,
+      )
+    })
+
+    await click('sort-folder')
+    expect(readTestId('ordered-scripts')).toBe('Gamma Script|Beta Script|Alpha Script')
+
+    await click('sort-assignment')
+    expect(readTestId('ordered-scripts')).toBe('Gamma Script|Beta Script|Alpha Script')
+
+    await click('ensure-runs')
+    await flushPromises()
+    await click('ensure-runs')
+    await flushPromises()
+    expect(api.listTests).toHaveBeenCalledTimes(1)
+    expect(readTestId('first-run')).toBe('Ensured Run')
   })
 
   async function click(testId: string) {

@@ -109,25 +109,27 @@ describe('ScriptsLibraryTable federation', () => {
     expect(container.textContent).not.toContain('Move to folder')
   })
 
-  it('keeps the script cell to name, protocol, version and an info badge with the identity details', async () => {
-    const described = { ...script, ref_key: 'LOC-SCR-0001-v1', activity: { creator: { id: 'c', action: 'create', actor_type: 'user', actor_subject: 'alice', actor_display_name: 'Alice', project_id: 'p', resource_type: 'script', resource_id: script.id, resource_name: script.name, status: 'success', created_at: '2026-05-01T00:00:00Z' } } } as StoredScript
-    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} scripts={[described]} />))
+  it('keeps the script cell to name and archive state while offloading identity and metadata to Details', async () => {
+    const described = {
+      ...script,
+      ref_key: 'LOC-SCR-0001-v1',
+      folder_id: 'child',
+      archived_at: '2026-10-08T00:00:00Z',
+    } as StoredScript
+    const folders = [
+      { id: 'parent', name: 'Checkout', category: 'scripts' as const, project_id: 'project-1', created_at: '', updated_at: '' },
+      { id: 'child', name: 'API', parent_id: 'parent', category: 'scripts' as const, project_id: 'project-1', created_at: '', updated_at: '' },
+    ]
+    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} scripts={[described]} folders={folders} />))
     const cell = container.querySelector('tbody td.cell-name')!
-    // The reference key and attribution are no longer spelled out in the row.
+    expect(cell.textContent).toContain('Local Checkout')
+    expect(cell.textContent).toContain('Archived')
     expect(cell.textContent).not.toContain('Created by')
     expect(cell.textContent).not.toContain('LOC-SCR-0001-v1')
-    expect(cell.querySelector('.protocol-badge')?.textContent).toBe('http')
-    const info = buttonByLabel(/^Details for Local Checkout$/)!
-    await act(async () => info.click())
-    const panel = container.querySelector('[role="dialog"]')!
-    expect(panel.textContent).toContain('LOC-SCR-0001-v1')
-    expect(panel.querySelector('button[aria-label="Copy LOC-SCR-0001-v1"]')).not.toBeNull()
-    expect(panel.textContent).toContain('Alice')
-    expect(panel.textContent).toContain('Not changed since it was created')
-    expect(document.activeElement).toBe(panel)
-    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
-    expect(container.querySelector('[role="dialog"]')).toBeNull()
-    expect(document.activeElement).toBe(info)
+    expect(cell.textContent).not.toContain('v1.0.0')
+    const cells = Array.from(container.querySelectorAll('tbody > tr > td'))
+    expect(cells[1]?.querySelector('.protocol-badge')?.textContent).toBe('http')
+    expect(cells[2]?.textContent).toBe('Checkout / API')
   })
 
   it('shows authoring health as clickable badges whose popup lists every input', async () => {
@@ -150,50 +152,69 @@ describe('ScriptsLibraryTable federation', () => {
     expect(buttonByLabel(/^View 1 warning detail for Local Checkout$/)?.textContent).toBe('1')
   })
 
-  it('states usage as the scenario count alone when no scenario run has a release', async () => {
+  it('states usage as the scenario count alone without inline release noise', async () => {
     await act(async () => root.render(<ScriptsLibraryTable {...baseProps} />))
     const usage = container.querySelector('td[aria-label="Scenario usage"]')!
     expect(usage.textContent).toBe('0 scenarios')
   })
 
-  it('flags scripts that share a name within one folder', async () => {
-    const twin = { ...script, id: 'script-twin', ref_key: 'LOC-SCR-0002-v1', name: ` ${script.name.toUpperCase()} ` } as StoredScript
-    const elsewhere = { ...script, id: 'script-elsewhere', ref_key: 'LOC-SCR-0003-v1', folder_id: 'folder-2' } as StoredScript
-    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} scripts={[script, twin, elsewhere]} />))
-    const flagged = Array.from(container.querySelectorAll('tbody tr')).filter(row => row.textContent?.includes('Duplicate name'))
-    expect(flagged).toHaveLength(2)
-    expect(flagged.some(row => row.textContent?.includes('LOC-SCR-0003-v1'))).toBe(false)
-  })
-
-  it('paginates local and remote assets together and selects only local rows on the page', async () => {
-    const scripts = Array.from({ length: 11 }, (_, index) => ({ ...script, id: `script-${index}`, name: `Script ${index}` }))
+  it('keeps local rows single-line with matching column counts and selects only local rows continuously', async () => {
+    const scripts = Array.from({ length: 12 }, (_, index) => ({ ...script, id: `script-${index}`, name: `Script ${index}` }))
     const onToggleScriptSelection = vi.fn()
-    const render = (items = scripts) => root.render(<ScriptsLibraryTable {...baseProps} scripts={items} federation={makeFederation()} canManageScripts selectedScriptIds={new Set()} onToggleScriptSelection={onToggleScriptSelection} onToggleAllVisibleScripts={vi.fn()} />)
-    await act(async () => render())
+    await act(async () => {
+      root.render(
+        <ScriptsLibraryTable
+          {...baseProps}
+          scripts={scripts}
+          federation={makeFederation()}
+          canManageScripts
+          selectedScriptIds={new Set()}
+          onToggleScriptSelection={onToggleScriptSelection}
+          onToggleAllVisibleScripts={vi.fn()}
+        />,
+      )
+    })
+    expect(container.querySelector('.workspace-table-wrap')).not.toBeNull()
     expect(container.querySelector('table')?.dataset.tablePagination).toBe('off')
-    expect(container.textContent).toContain('Showing 1–10 of 12')
-    await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Select all scripts on this page"]')!.click())
-    expect(onToggleScriptSelection.mock.calls.map(call => call[0])).toEqual(scripts.slice(0, 10).map(item => item.id))
-    onToggleScriptSelection.mockClear()
-    await act(async () => findButton('Next')!.click())
-    expect(container.textContent).toContain('Showing 11–12 of 12')
+    expect(container.textContent).not.toContain('Showing 1–10')
+    expect(container.textContent).toContain('Script 11')
     expect(container.textContent).toContain('Host Only Script')
+
+    const headerCount = container.querySelectorAll('thead th').length
+    Array.from(container.querySelectorAll('tbody > tr')).forEach(row => {
+      expect(row.querySelectorAll(':scope > td')).toHaveLength(headerCount)
+    })
+
     await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Select all scripts on this page"]')!.click())
-    expect(onToggleScriptSelection.mock.calls).toEqual([['script-10']])
-    await act(async () => render(scripts.slice(0, 1)))
-    expect(container.textContent).toContain('Showing 1–2 of 2')
-    expect(findButton('Previous')?.disabled).toBe(true)
+    expect(onToggleScriptSelection.mock.calls.map(call => call[0])).toEqual(scripts.map(item => item.id))
   })
 
-  it('lets narrow layouts reveal secondary columns without changing selection or actions', async () => {
-    await act(async () => root.render(<ScriptsLibraryTable {...baseProps} />))
-    const toggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Show usage & dates')!
-    await act(async () => toggle.click())
-    expect(container.querySelector('table')?.classList.contains('show-detail-columns')).toBe(true)
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(container.textContent).toContain(script.name)
-    await act(async () => toggle.click())
-    expect(container.querySelector('table')?.classList.contains('show-detail-columns')).toBe(false)
+  it('summarizes mixed blocker and warning issues into one compact indicator and opens blockers', async () => {
+    const blockedScript = {
+      ...script,
+      id: 'blocked-script',
+      name: 'Imported Upgrade',
+      authoring_health: {
+        score: 57,
+        status: 'blocked',
+        inputs: [
+          { key: 'validation_issues', status: 'pass', count: 0, summary: 'Script validation passed.' },
+          { key: 'warnings', status: 'pass', count: 0, summary: 'No validation warnings.' },
+          { key: 'runtime_parity', status: 'warning', count: 8, summary: 'Runtime parity has partial, compatibility-only, or blocked settings.' },
+          { key: 'data_source_fit', status: 'blocker', count: 1, summary: 'Data-source fit checks found missing columns, missing sources, or insufficient unique rows.' },
+          { key: 'provenance', status: 'pass', summary: 'Source provenance is attached to the draft.' },
+        ],
+      },
+    } as StoredScript
+
+    await act(async () => {
+      root.render(<ScriptsLibraryTable {...baseProps} scripts={[blockedScript]} />)
+    })
+
+    const combinedButton = buttonByLabel(/^View 2 authoring issues for Imported Upgrade$/)
+    expect(combinedButton?.textContent).toBe('2')
+    await act(async () => { combinedButton?.click() })
+    expect((await waitForIssueDialog())?.textContent).toContain('Data-source fit checks found missing columns')
   })
 
   function findButton(label: string) {
@@ -214,72 +235,26 @@ describe('ScriptsLibraryTable federation', () => {
     return document.body.querySelector<HTMLElement>('[role="dialog"]')
   }
 
-  it('surfaces blocking health inputs ahead of passing validation in expanded details', async () => {
-    const blockedScript = {
-      ...script,
-      id: 'blocked-script',
-      name: 'Imported Upgrade',
-      authoring_health: {
-        score: 57,
-        status: 'blocked',
-        inputs: [
-          { key: 'validation_issues', status: 'pass', count: 0, summary: 'Script validation passed.' },
-          { key: 'warnings', status: 'pass', count: 0, summary: 'No validation warnings.' },
-          { key: 'runtime_parity', status: 'warning', count: 8, summary: 'Runtime parity has partial, compatibility-only, or blocked settings.' },
-          { key: 'data_source_fit', status: 'blocker', count: 1, summary: 'Data-source fit checks found missing columns, missing sources, or insufficient unique rows.' },
-          { key: 'provenance', status: 'pass', summary: 'Source provenance is attached to the draft.' },
-        ],
-      },
-    } as StoredScript
-
-    await act(async () => {
-      root.render(<ScriptsLibraryTable {...baseProps} scripts={[blockedScript]} expandedScriptId="blocked-script" />)
-    })
-
-    const detail = container.querySelector('.script-health-detail')
-    expect(detail).not.toBeNull()
-    const detailText = detail?.textContent || ''
-    expect(detailText).toContain('data source fit · blocker · 1')
-    expect(detailText).toContain('runtime parity · warning · 8')
-    expect(detailText).toContain('Data-source fit checks found missing columns, missing sources, or insufficient unique rows.')
-    expect(detailText).not.toContain('validation issues · pass')
-    expect(detailText).not.toContain('Script validation passed.')
-
-    const chipTexts = Array.from(detail?.querySelectorAll('.archive-chip') || []).map(chip => chip.textContent || '')
-    expect(chipTexts[0]).toContain('data source fit · blocker · 1')
-    expect(chipTexts[1]).toContain('runtime parity · warning · 8')
-
-    const blockerButton = buttonByLabel(/^View 1 blocker detail for /)
-    expect(blockerButton?.getAttribute('aria-label')).toContain('Imported Upgrade')
-    await act(async () => { blockerButton?.click() })
-    expect((await waitForIssueDialog())?.textContent).toContain('Data-source fit checks found missing columns')
-
-    await act(async () => {
-      ;(document.body.querySelector('[role="dialog"] button') as HTMLButtonElement).click()
-    })
-    const warningButton = buttonByLabel(/^View 1 warning detail for /)
-    await act(async () => { warningButton?.click() })
-    expect((await waitForIssueDialog())?.textContent).toContain('Runtime parity has partial')
-  })
-
-  it('shows linked-run load failures with Retry instead of an empty-catalog message', async () => {
-    const onRetryScriptRuns = vi.fn()
+  it('toggles row checkboxes without triggering Details inspection', async () => {
+    const onInspectScript = vi.fn()
+    const onToggleScriptSelection = vi.fn()
     await act(async () => {
       root.render(
         <ScriptsLibraryTable
           {...baseProps}
-          expandedScriptId="local-script"
-          scriptRunErrors={{ 'local-script': 'Controller unavailable' }}
-          onRetryScriptRuns={onRetryScriptRuns}
+          canManageScripts
+          onInspectScript={onInspectScript}
+          selectedScriptIds={new Set()}
+          onToggleScriptSelection={onToggleScriptSelection}
+          onToggleAllVisibleScripts={vi.fn()}
         />,
       )
     })
 
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Controller unavailable')
-    expect(container.textContent).not.toContain('No linked scenario runs for this script yet.')
-
-    await act(async () => { findButton('Retry')?.click() })
-    expect(onRetryScriptRuns).toHaveBeenCalledWith(script)
+    const checkbox = container.querySelector<HTMLInputElement>('input[aria-label="Select Local Checkout"]')!
+    await act(async () => { checkbox.click() })
+    expect(onToggleScriptSelection).toHaveBeenCalledWith(script.id)
+    expect(onInspectScript).not.toHaveBeenCalled()
   })
 
   it('loads exact validation failures from a library blocker', async () => {
@@ -522,7 +497,7 @@ describe('ScriptsLibraryTable federation', () => {
     const healthHeader = Array.from(container.querySelectorAll<HTMLTableCellElement>('th'))
       .find(header => header.textContent?.includes('Authoring health'))
     expect(scriptHeader?.getAttribute('aria-sort')).toBe('ascending')
-    expect(healthHeader?.getAttribute('aria-sort')).toBe('none')
+    expect(healthHeader?.getAttribute('aria-sort')).toBeNull()
     const healthSortButton = healthHeader?.querySelector('button')
     expect(healthSortButton).toBeInstanceOf(HTMLButtonElement)
 
@@ -532,20 +507,35 @@ describe('ScriptsLibraryTable federation', () => {
     expect(onSort).toHaveBeenCalledWith('authoring_health')
   })
 
-  it('expands script runs from the keyboard', async () => {
-    const onToggleScriptRuns = vi.fn()
+  it('inspects a script on single-click and opens the editor on double-click', async () => {
+    const onInspectScript = vi.fn()
+    const onEdit = vi.fn()
     await act(async () => {
-      root.render(<ScriptsLibraryTable {...baseProps} onToggleScriptRuns={onToggleScriptRuns} />)
+      root.render(
+        <ScriptsLibraryTable
+          {...baseProps}
+          inspectedScriptId={script.id}
+          onInspectScript={onInspectScript}
+          onEdit={onEdit}
+        />,
+      )
     })
 
-    const toggle = container.querySelector<HTMLButtonElement>('.script-row-toggle')
-    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
-    expect(toggle?.textContent).toContain('Local Checkout')
+    const row = container.querySelector<HTMLTableRowElement>('tbody > tr')
+    expect(row?.classList.contains('is-inspected')).toBe(true)
+    const primary = container.querySelector<HTMLButtonElement>('.script-row-toggle')
+    expect(primary?.getAttribute('aria-pressed')).toBe('true')
+    expect(primary?.textContent).toContain('Local Checkout')
 
     await act(async () => {
-      toggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      primary?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(onToggleScriptRuns).toHaveBeenCalledWith(script)
+    expect(onInspectScript).toHaveBeenCalledWith(script)
+
+    await act(async () => {
+      row?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    expect(onEdit).toHaveBeenCalledWith(script.id)
   })
 
   it('offers a create action when the script library is empty', async () => {

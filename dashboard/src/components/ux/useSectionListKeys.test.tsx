@@ -372,4 +372,51 @@ describe('useSectionListKeys', () => {
       if (!unmounted) await act(async () => innerRoot.unmount())
     }
   })
+
+  it('useViewportMaxHeight supports minWidthPx: 0 with custom bottomGapPx and minHeightPx across narrow widths', async () => {
+    function TableWrapper() {
+      const ref = useViewportMaxHeight({
+        maxHeightProperty: '--workspace-table-max-height',
+        minWidthPx: 0,
+        bottomGapPx: 36,
+        minHeightPx: 220,
+      })
+      return <div ref={ref} className="workspace-table-wrap">Rows</div>
+    }
+
+    const tableHost = document.createElement('div')
+    host.append(tableHost)
+    const innerRoot = createRoot(tableHost)
+    let unmounted = false
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+      await act(async () => { innerRoot.render(<TableWrapper />) })
+
+      const wrap = tableHost.querySelector<HTMLDivElement>('.workspace-table-wrap')!
+      vi.spyOn(wrap, 'getBoundingClientRect').mockImplementation(() => ({
+        top: 240, bottom: 540, left: 0, right: 800, width: 800, height: 300, x: 0, y: 240, toJSON: () => {},
+      }))
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+      // 800 - 240 - 36 = 524px
+      expect(wrap.style.getPropertyValue('--workspace-table-max-height')).toBe('524px')
+
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 360 })
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+      // 360 - 240 - 36 = 84px -> clamped at minHeightPx 220px
+      expect(wrap.style.getPropertyValue('--workspace-table-max-height')).toBe('220px')
+
+      await act(async () => innerRoot.unmount())
+      unmounted = true
+    } finally {
+      if (!unmounted) await act(async () => innerRoot.unmount())
+    }
+  })
 })
