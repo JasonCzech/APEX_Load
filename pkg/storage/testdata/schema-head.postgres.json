@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 100,
-  "fingerprint": "845207993531dc20e0e70b87acf6f7e63dc3c5e4c540b70390c248c22ed46f4a",
+  "version": 101,
+  "fingerprint": "980d3c6bdfc31472d2ebffd905540269bde1d93869f72d8217dd7fd989e031d5",
   "tables": [
     {
       "name": "admin_support_requests",

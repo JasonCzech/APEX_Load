@@ -331,8 +331,9 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 	if _, err := browser.BrowseTableRow(ctx, "domains", browsePosition{Key: browseKey("no-such-domain")}.encode()); !errors.Is(err, ErrBrowseRowNotFound) {
 		t.Errorf("missing row: err = %v", err)
 	}
-	// The ledger of a baseline database holds one row; add rows below it so
-	// its integer key has pages to walk (the store is not reopened).
+	// The ledger of a fresh database holds the baseline plus applied
+	// migrations; add rows below it so its integer key has pages to walk
+	// (the store is not reopened).
 	expectedVersions := []string{}
 	for version := 1; version <= 24; version++ {
 		if _, err := s.db.Exec(`INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (?, ?, ?, ?)`,
@@ -341,7 +342,9 @@ func exerciseTableBrowser(t *testing.T, s *SQLiteStore) {
 		}
 		expectedVersions = append(expectedVersions, fmt.Sprint(version))
 	}
-	expectedVersions = append(expectedVersions, fmt.Sprint(baselineSchemaVersion))
+	for _, release := range schemaReleasesFor(storeDialectSQLite) {
+		expectedVersions = append(expectedVersions, fmt.Sprint(release.Version))
+	}
 	if rows, err := browser.BrowseTableRows(ctx, BrowseRowsQuery{Table: "schema_migrations", FilterColumn: "version", FilterValue: "1"}); err != nil || len(rows.Rows) != 1 {
 		t.Errorf("integer filter: %d rows, err %v", len(rows.Rows), err)
 	}

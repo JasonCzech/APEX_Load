@@ -4,10 +4,14 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 func TestPostgresScriptDebugRunsContract(t *testing.T) {
@@ -155,4 +159,69 @@ func fmtRunID(idx int) string {
 		return "wp5a-dup-run-0"
 	}
 	return "wp5a-dup-run-1"
+}
+
+func TestScriptDebugRunsMigrationUpgradesSealedBaselinePostgres(t *testing.T) {
+	scoped := w32PostgresURL(t, "script_debug_runs_101")
+	prevMigrations := schemaMigrations
+	schemaMigrations = nil
+	t.Cleanup(func() { schemaMigrations = prevMigrations })
+
+	baseStore := openPostgresBootStore(t, scoped)
+	baseStatus, err := baseStore.SchemaStatus()
+	if err != nil || baseStatus.AppliedVersion != baselineSchemaVersion || len(baseStatus.Applied) != 1 {
+		closePostgresStore(t, baseStore)
+		t.Fatalf("baseline schema status = %#v, err = %v", baseStatus, err)
+	}
+	var reg sql.NullString
+	if err := baseStore.db.QueryRow(`SELECT to_regclass('script_debug_runs')::text`).Scan(&reg); err != nil {
+		closePostgresStore(t, baseStore)
+		t.Fatalf("check script_debug_runs regclass: %v", err)
+	}
+	if reg.Valid {
+		closePostgresStore(t, baseStore)
+		t.Fatalf("baseline 100 unexpectedly created script_debug_runs (%q)", reg.String)
+	}
+	closePostgresStore(t, baseStore)
+
+	schemaMigrations = prevMigrations
+	migrated := openPostgresBootStore(t, scoped)
+	if err := migrated.waitForOnlineSchemaBuilder(); err != nil {
+		closePostgresStore(t, migrated)
+		t.Fatalf("waitForOnlineSchemaBuilder: %v", err)
+	}
+	status, err := migrated.SchemaStatus()
+	if err != nil {
+		closePostgresStore(t, migrated)
+		t.Fatalf("migrated SchemaStatus: %v", err)
+	}
+	if status.AppliedVersion != 101 || len(status.Applied) != 2 || len(status.Drift) != 0 {
+		closePostgresStore(t, migrated)
+		t.Fatalf("migrated status = %#v, want version 101 with 2 ledger rows and 0 drift", status)
+	}
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := migrated.SaveProject(&Project{ID: "mig101-pg-proj", Name: "mig101-pg-proj", CreatedAt: now, UpdatedAt: now}); err != nil {
+		closePostgresStore(t, migrated)
+		t.Fatalf("SaveProject: %v", err)
+	}
+	if err := migrated.SaveScript(&dsl.Script{ID: "mig101-pg-script", Name: "Mig101PG", ProjectID: "mig101-pg-proj"}); err != nil {
+		closePostgresStore(t, migrated)
+		t.Fatalf("SaveScript: %v", err)
+	}
+	run := makeTestSavedDebugRun("mig101-pg-run", "mig101-pg-proj", "mig101-pg-script", "sess-mig101-pg", ScriptDebugRunModeConcurrency, now)
+	saved, created, err := migrated.SaveScriptDebugRun(ctx, run)
+	if err != nil || !created || saved.ID != "mig101-pg-run" {
+		closePostgresStore(t, migrated)
+		t.Fatalf("SaveScriptDebugRun = (%+v, %v, %v)", saved, created, err)
+	}
+	loaded, err := migrated.GetScriptDebugRunFull(ctx, "mig101-pg-proj", "mig101-pg-script", "mig101-pg-run")
+	if err != nil || loaded.ID != "mig101-pg-run" || !strings.Contains(string(loaded.Evidence), `"sess-mig101-pg"`) {
+		closePostgresStore(t, migrated)
+		t.Fatalf("GetScriptDebugRunFull = (%+v, %v)", loaded, err)
+	}
+	closePostgresStore(t, migrated)
+
+	assertQuietRestart(t, "PostgreSQL", reopenPostgresStoreObserved(t, scoped))
 }

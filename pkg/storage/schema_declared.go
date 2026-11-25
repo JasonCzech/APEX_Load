@@ -8,9 +8,10 @@ import (
 // The baseline's declared indexes, triggers and PostgreSQL trigger
 // functions, with the statements that create them: what repair mode
 // re-creates, what the online index builder rebuilds, and what the drift
-// report marks repairable (data-model remediation WP3.3). Until the first
-// real migration (WP3.7 seal) the declared schema is the baseline; a
-// declared schema as of each migration is added with that migration.
+// report marks repairable (data-model remediation WP3.3). The baseline is
+// sealed (WP3.7); until the first migration the declared schema is the
+// baseline, and a declared schema as of each migration is added with that
+// migration.
 
 // sqlCodeOnly is the statement without its quoted literals, comments and
 // dollar-quoted bodies.
@@ -24,9 +25,12 @@ func sqlCodeOnly(statement string) string {
 	return code.String()
 }
 
-var declaredUniqueIndex = regexp.MustCompile(`(?is)^\s*CREATE\s+UNIQUE\s+INDEX\b`)
+var (
+	declaredUniqueIndex         = regexp.MustCompile(`(?is)^\s*CREATE\s+UNIQUE\s+INDEX\b`)
+	createIndexStatementPattern = regexp.MustCompile(`(?is)^(\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+)(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)\s+ON\s+([a-z_][a-z0-9_]*)(.*)$`)
+)
 
-// declaredIndex is a baseline index, with the statement the dialect builds
+// declaredIndex is a baseline or migration index, with the statement the dialect builds
 // before rewriteSQL: SQLite spelling, rewritten for PostgreSQL where it runs
 // there, or the index's PostgreSQL statement (schemaIndex.postgres).
 type declaredIndex struct {
@@ -35,10 +39,14 @@ type declaredIndex struct {
 	unique      bool
 }
 
-// declaredSchemaIndexes are the baseline's indexes: the index wave's
-// (schemaIndexes) and every CREATE INDEX among the baseline's table
-// statements (the project live tables', say, which create theirs inline).
+// declaredSchemaIndexes are the schema's declared indexes up to head: the index wave's
+// (schemaIndexes), every CREATE INDEX among the baseline's table statements, and every
+// CREATE INDEX declared by a registered migration.
 func declaredSchemaIndexes(dialect storeDialect) []declaredIndex {
+	return declaredSchemaIndexesUpTo(dialect, currentSchemaRelease(dialect).Version)
+}
+
+func declaredSchemaIndexesUpTo(dialect storeDialect, maxVersion int) []declaredIndex {
 	var indexes []declaredIndex
 	seen := map[string]bool{}
 	add := func(query string) {
@@ -55,6 +63,19 @@ func declaredSchemaIndexes(dialect storeDialect) []declaredIndex {
 	}
 	for _, statement := range schemaCreateTableStatementsFor(storeDialectSQLite) {
 		add(statement)
+	}
+	for _, migration := range schemaMigrations {
+		if migration.version > maxVersion {
+			continue
+		}
+		for _, statement := range migration.statements(dialect) {
+			match := createIndexStatementPattern.FindStringSubmatch(statement)
+			if match == nil {
+				continue
+			}
+			normalized := match[1] + "IF NOT EXISTS " + match[2] + " ON " + match[3] + match[4]
+			add(normalized)
+		}
 	}
 	return indexes
 }

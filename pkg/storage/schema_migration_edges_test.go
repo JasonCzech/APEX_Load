@@ -83,6 +83,7 @@ func TestConcurrentFreshInstallSecondStartMigrates(t *testing.T) {
 // database holds no APEX Load schema.
 func TestPendingMigrationsAreRefusedByEntraRecovery(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery.db")
+	withSchemaMigrations(t)
 	store, err := NewSQLiteStore(path)
 	if err != nil {
 		t.Fatal(err)

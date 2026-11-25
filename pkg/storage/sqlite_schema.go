@@ -2074,35 +2074,6 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_by TEXT NOT NULL DEFAULT '',
 			payload TEXT NOT NULL
 		)`,
-		// Saved debug runs (single-user and multi-VUser evidence snapshots).
-		`CREATE TABLE IF NOT EXISTS script_debug_runs (
-			id TEXT PRIMARY KEY,
-			project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-			script_id TEXT NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
-			source_session_id TEXT NOT NULL,
-			name TEXT NOT NULL,
-			note TEXT NOT NULL DEFAULT '',
-			mode TEXT NOT NULL,
-			outcome TEXT NOT NULL,
-			protocol TEXT NOT NULL DEFAULT '',
-			script_content_revision TEXT NOT NULL DEFAULT '',
-			script_content_hash TEXT NOT NULL DEFAULT '',
-			vusers INTEGER NOT NULL DEFAULT 1,
-			stop_mode TEXT NOT NULL DEFAULT '',
-			iterations INTEGER NOT NULL DEFAULT 0,
-			duration_ms INTEGER NOT NULL DEFAULT 0,
-			started_at DATETIME NOT NULL,
-			completed_at DATETIME NOT NULL,
-			header_json TEXT NOT NULL,
-			config_json TEXT NOT NULL DEFAULT '{}',
-			summary_json TEXT NOT NULL DEFAULT '',
-			evidence_json TEXT NOT NULL,
-			client_context_json TEXT NOT NULL DEFAULT '{}',
-			evidence_bytes INTEGER NOT NULL DEFAULT 0,
-			created_by TEXT NOT NULL DEFAULT '',
-			created_at DATETIME NOT NULL,
-			expires_at DATETIME NOT NULL
-		)`,
 		// One wrapped HMAC key per project, for business-key digests.
 		`CREATE TABLE IF NOT EXISTS business_key_project_keys (
 			project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -2470,9 +2441,6 @@ var schemaIndexesBeforeIndexWave = []schemaIndex{
 	{query: `CREATE INDEX IF NOT EXISTS idx_feature_evaluation_jobs_subject ON feature_evaluation_jobs(project_id, kind, subject_id, created_at)`, name: "idx_feature_evaluation_jobs_subject"},
 	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_feature_acceptance_records_seq ON feature_acceptance_records(seq) WHERE seq > 0`, name: "idx_feature_acceptance_records_seq"},
 	{query: `CREATE INDEX IF NOT EXISTS idx_feature_acceptance_records_subject ON feature_acceptance_records(requirement_id, feature, recorded_at)`, name: "idx_feature_acceptance_records_subject"},
-	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_script_debug_runs_source_session ON script_debug_runs(source_session_id)`, name: "idx_script_debug_runs_source_session"},
-	{query: `CREATE INDEX IF NOT EXISTS idx_script_debug_runs_script_created ON script_debug_runs(script_id, created_at)`, name: "idx_script_debug_runs_script_created"},
-	{query: `CREATE INDEX IF NOT EXISTS idx_script_debug_runs_expires ON script_debug_runs(expires_at)`, name: "idx_script_debug_runs_expires"},
 }
 
 // init opens the database for this build (data-model remediation WP3.1,

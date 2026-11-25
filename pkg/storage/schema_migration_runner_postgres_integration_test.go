@@ -159,6 +159,7 @@ func TestPostgresLedgerRefusalsAreKeptWithARegistry(t *testing.T) {
 // initialization lock; every start succeeds.
 func TestPostgresConcurrentStartsMigrateOnce(t *testing.T) {
 	opener := postgresMigrationOpener(t, "race")
+	withSchemaMigrations(t)
 	_, closeStore := mustOpenMigrationStore(t, opener)
 	closeStore()
 	var runs atomic.Int32

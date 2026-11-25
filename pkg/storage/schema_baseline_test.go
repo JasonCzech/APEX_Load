@@ -188,7 +188,6 @@ var intendedAddedTables = []struct {
 	{table: "run_report_verdicts", foreignKeys: []string{"test_id"}},
 	{table: "run_notification_claims", foreignKeys: []string{"test_id"}},
 	{table: "rca_auto_admissions", foreignKeys: []string{"test_id", "project_id"}, indexes: []string{"idx_rca_auto_admissions_project_id"}},
-	{table: "script_debug_runs", foreignKeys: []string{"project_id", "script_id"}, indexes: []string{"idx_script_debug_runs_project_id", "idx_script_debug_runs_source_session", "idx_script_debug_runs_script_created", "idx_script_debug_runs_expires"}},
 	// Service-account grants as rows (WP4.11). Each has a composite primary
 	// key leading on service_account_id, which also serves its foreign key.
 	{table: "service_account_role_bindings", foreignKeys: []string{"service_account_id"}, indexes: []string{"idx_service_account_role_bindings_scope_type_scope_id"}},
@@ -818,6 +817,7 @@ var baselineIntendedRowChanges = []struct{ table, reference, baseline string }{
 // TestBaselineMatchesMainFreshInstall: the consolidated baseline builds the
 // schema and seed rows a fresh install of the reference commit built.
 func TestBaselineMatchesMainFreshInstall(t *testing.T) {
+	withSchemaMigrations(t)
 	assertBaselineMatchesReference(t, openSchemaLintSQLiteStore(t))
 }
 
@@ -951,6 +951,7 @@ func failBaselineBuildAt(t *testing.T, step string) *bool {
 var baselineBuildFailureSteps = []string{"default domain", "schema_migrations"}
 
 func TestEmptyDatabaseGetsTheBaselineAtomically(t *testing.T) {
+	withSchemaMigrations(t)
 	for _, step := range baselineBuildFailureSteps {
 		t.Run(step, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "atomic.db")

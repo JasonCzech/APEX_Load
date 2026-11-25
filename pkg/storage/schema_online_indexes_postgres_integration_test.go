@@ -549,7 +549,6 @@ func runOnlineBuilderChild(spec string) {
 	if mode == onlineBuilderChildClose {
 		onlineBuilderClientCheckInterval = "0"
 	}
-	schemaMigrations = nil
 	raw, err := sql.Open("pgx", scopedURL)
 	if err != nil {
 		fail(err)

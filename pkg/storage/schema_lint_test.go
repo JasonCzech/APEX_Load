@@ -237,6 +237,9 @@ func schemaLintDeclaredIndexes(dialect storeDialect) map[string]struct{} {
 		statements = append(statements, index.query)
 	}
 	statements = append(statements, dataPoolRowsPageIndex.query)
+	for _, migration := range schemaMigrations {
+		statements = append(statements, migration.statements(dialect)...)
+	}
 	declared := map[string]struct{}{}
 	for _, statement := range statements {
 		for _, match := range schemaLintDeclaredIndexPattern.FindAllStringSubmatch(statement, -1) {

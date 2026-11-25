@@ -278,3 +278,74 @@ func TestScriptDebugRunsSQLite(t *testing.T) {
 	store := newScriptDebugRunsTestStore(t)
 	checkScriptDebugRunsContract(t, store)
 }
+
+func TestScriptDebugRunsMigrationUpgradesSealedBaselineSQLite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade-101.db")
+	prevMigrations := schemaMigrations
+	schemaMigrations = nil
+	t.Cleanup(func() { schemaMigrations = prevMigrations })
+
+	baseStore, err := NewSQLiteStore(path)
+	if err != nil {
+		t.Fatalf("open baseline store: %v", err)
+	}
+	baseStatus, err := baseStore.SchemaStatus()
+	if err != nil || baseStatus.AppliedVersion != baselineSchemaVersion || len(baseStatus.Applied) != 1 {
+		_ = baseStore.Close()
+		t.Fatalf("baseline schema status = %#v, err = %v", baseStatus, err)
+	}
+	var tableCount int
+	if err := baseStore.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'script_debug_runs'`).Scan(&tableCount); err != nil {
+		_ = baseStore.Close()
+		t.Fatalf("query sqlite_master: %v", err)
+	}
+	if tableCount != 0 {
+		_ = baseStore.Close()
+		t.Fatalf("baseline 100 unexpectedly created script_debug_runs (%d)", tableCount)
+	}
+	if err := baseStore.Close(); err != nil {
+		t.Fatalf("close baseline store: %v", err)
+	}
+
+	schemaMigrations = prevMigrations
+	migrated, err := NewSQLiteStore(path)
+	if err != nil {
+		t.Fatalf("open store for migration 101: %v", err)
+	}
+	status, err := migrated.SchemaStatus()
+	if err != nil {
+		_ = migrated.Close()
+		t.Fatalf("migrated SchemaStatus: %v", err)
+	}
+	if status.AppliedVersion != 101 || len(status.Applied) != 2 || len(status.Drift) != 0 {
+		_ = migrated.Close()
+		t.Fatalf("migrated status = %#v, want version 101 with 2 ledger rows and 0 drift", status)
+	}
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := migrated.SaveProject(&Project{ID: "mig101-proj", Name: "mig101-proj", CreatedAt: now, UpdatedAt: now}); err != nil {
+		_ = migrated.Close()
+		t.Fatalf("SaveProject: %v", err)
+	}
+	if err := migrated.SaveScript(&dsl.Script{ID: "mig101-script", Name: "Mig101", ProjectID: "mig101-proj"}); err != nil {
+		_ = migrated.Close()
+		t.Fatalf("SaveScript: %v", err)
+	}
+	run := makeTestSavedDebugRun("mig101-run", "mig101-proj", "mig101-script", "sess-mig101", ScriptDebugRunModeConcurrency, now)
+	saved, created, err := migrated.SaveScriptDebugRun(ctx, run)
+	if err != nil || !created || saved.ID != "mig101-run" {
+		_ = migrated.Close()
+		t.Fatalf("SaveScriptDebugRun = (%+v, %v, %v)", saved, created, err)
+	}
+	loaded, err := migrated.GetScriptDebugRunFull(ctx, "mig101-proj", "mig101-script", "mig101-run")
+	if err != nil || loaded.ID != "mig101-run" || !strings.Contains(string(loaded.Evidence), `"sess-mig101"`) {
+		_ = migrated.Close()
+		t.Fatalf("GetScriptDebugRunFull = (%+v, %v)", loaded, err)
+	}
+	if err := migrated.Close(); err != nil {
+		t.Fatalf("close migrated store: %v", err)
+	}
+
+	assertQuietRestart(t, "SQLite", reopenSQLiteStoreObserved(t, path))
+}
