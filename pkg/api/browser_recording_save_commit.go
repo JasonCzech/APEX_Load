@@ -40,7 +40,6 @@ const (
 	browserRecordingSaveActorDomain      = "apexload:browser-recorder-save-actor:v1"
 	browserRecordingSaveProofDomain      = "apexload:browser-recorder-save-proof:v1"
 	browserRecordingSaveLocatorDomain    = "apexload:browser-recorder-save-locator:v1"
-	browserRecordingSaveLocatorKeyPrefix = "import.browser_recorder.locator.v1."
 	browserRecordingSaveLocatorStaged    = "staged"
 	browserRecordingSaveLocatorPublished = "published"
 )
@@ -286,23 +285,61 @@ type browserRecordingSaveLocator struct {
 	Proof string `json:"proof"`
 }
 
-func (s *Server) browserRecordingSaveLocatorKey(recordingID string) (string, error) {
-	key, err := s.directImportDigestKey()
-	if err != nil {
-		return "", err
-	}
+// browserRecordingSaveLocatorID is the key of a recording's locator row
+// (browser_recording_save_locators.recording_id).
+func (s *Server) browserRecordingSaveLocatorID(recordingID string) (string, error) {
 	recordingID = strings.TrimSpace(recordingID)
 	if recordingID == "" {
 		return "", errors.New("browser recording locator requires a recording id")
 	}
-	if len(key) == 0 {
-		return browserRecordingSaveLocatorKeyPrefix + directImportSHA256(recordingID), nil
+	return recordingID, nil
+}
+
+func (s *Server) browserRecordingSaveLocatorStore() (storage.BrowserRecordingSaveLocatorStore, error) {
+	store, ok := s.store.(storage.BrowserRecordingSaveLocatorStore)
+	if !ok {
+		return nil, errors.New("durable browser recording locator requires the browser recording locator store")
 	}
-	hash, err := directImportHMAC(key, browserRecordingSaveLocatorDomain+":key", recordingID)
+	return store, nil
+}
+
+// loadBrowserRecordingSaveLocator returns the recording's stored locator
+// encoding, or "" when none is stored.
+func (s *Server) loadBrowserRecordingSaveLocator(recordingID string) (string, error) {
+	store, err := s.browserRecordingSaveLocatorStore()
 	if err != nil {
 		return "", err
 	}
-	return browserRecordingSaveLocatorKeyPrefix + strings.TrimPrefix(hash, "hmac-sha256:"), nil
+	return store.GetBrowserRecordingSaveLocator(recordingID)
+}
+
+// swapBrowserRecordingSaveLocator writes value only while the stored encoding
+// equals expected ("" creates the row only when none exists); an empty value
+// deletes the row, again only while it equals expected.
+func (s *Server) swapBrowserRecordingSaveLocator(recordingID, expected, value string) (bool, error) {
+	store, err := s.browserRecordingSaveLocatorStore()
+	if err != nil {
+		return false, err
+	}
+	if value == "" {
+		if expected == "" {
+			return false, nil
+		}
+		return store.DeleteBrowserRecordingSaveLocator(recordingID, expected)
+	}
+	locator, err := s.decodeBrowserRecordingSaveLocator(value)
+	if err != nil {
+		return false, err
+	}
+	if locator.RecordingID != recordingID {
+		return false, errors.New("browser recording locator belongs to a different recording")
+	}
+	return store.CompareAndSwapBrowserRecordingSaveLocator(storage.BrowserRecordingSaveLocator{
+		RecordingID: recordingID,
+		ProjectID:   locator.ProjectID,
+		State:       locator.State,
+		LocatorJSON: value,
+	}, expected)
 }
 
 func (s *Server) browserRecordingSaveLocatorProof(locator browserRecordingSaveLocator) (string, error) {
@@ -455,7 +492,7 @@ func (s *Server) persistBrowserRecordingSaveLocator(
 		}
 		scriptIDs = append(scriptIDs, stored.ID)
 	}
-	locatorKey, err := s.browserRecordingSaveLocatorKey(recordingID)
+	locatorKey, err := s.browserRecordingSaveLocatorID(recordingID)
 	if err != nil {
 		return err
 	}
@@ -469,11 +506,7 @@ func (s *Server) persistBrowserRecordingSaveLocator(
 	if err != nil {
 		return err
 	}
-	cas, ok := s.store.(settingsCompareAndSwapper)
-	if !ok {
-		return errors.New("durable browser recording locator requires atomic settings storage")
-	}
-	existing, err := s.store.GetSetting(locatorKey)
+	existing, err := s.loadBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		return err
 	}
@@ -483,12 +516,12 @@ func (s *Server) persistBrowserRecordingSaveLocator(
 	if strings.TrimSpace(existing) != "" {
 		return errors.New("browser recording locator conflicts with an existing save")
 	}
-	won, err := cas.CompareAndSwapSetting(locatorKey, "", encoded)
+	won, err := s.swapBrowserRecordingSaveLocator(locatorKey, "", encoded)
 	if err != nil {
 		return err
 	}
 	if !won {
-		existing, err = s.store.GetSetting(locatorKey)
+		existing, err = s.loadBrowserRecordingSaveLocator(locatorKey)
 		if err != nil {
 			return err
 		}
@@ -519,7 +552,7 @@ func (s *Server) publishBrowserRecordingSaveLocator(
 		}
 		scriptIDs = append(scriptIDs, stored.ID)
 	}
-	locatorKey, err := s.browserRecordingSaveLocatorKey(recordingID)
+	locatorKey, err := s.browserRecordingSaveLocatorID(recordingID)
 	if err != nil {
 		return err
 	}
@@ -539,11 +572,7 @@ func (s *Server) publishBrowserRecordingSaveLocator(
 }
 
 func (s *Server) publishBrowserRecordingSaveLocatorEncoding(locatorKey, staged, published string) error {
-	cas, ok := s.store.(settingsCompareAndSwapper)
-	if !ok {
-		return errors.New("durable browser recording locator requires atomic settings storage")
-	}
-	current, err := s.store.GetSetting(locatorKey)
+	current, err := s.loadBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		return err
 	}
@@ -553,14 +582,14 @@ func (s *Server) publishBrowserRecordingSaveLocatorEncoding(locatorKey, staged, 
 	if current != staged {
 		return errors.New("browser recording locator changed before publication")
 	}
-	won, err := cas.CompareAndSwapSetting(locatorKey, staged, published)
+	won, err := s.swapBrowserRecordingSaveLocator(locatorKey, staged, published)
 	if err != nil {
 		return err
 	}
 	if won {
 		return nil
 	}
-	current, err = s.store.GetSetting(locatorKey)
+	current, err = s.loadBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		return err
 	}
@@ -759,11 +788,11 @@ func (s *Server) recoverStagedBrowserRecordingOwner(
 			CreatedAt: script.CreatedAt, Script: script,
 		}
 	}
-	locatorKey, err := s.browserRecordingSaveLocatorKey(recordingID)
+	locatorKey, err := s.browserRecordingSaveLocatorID(recordingID)
 	if err != nil {
 		return false, err
 	}
-	raw, err := s.store.GetSetting(locatorKey)
+	raw, err := s.loadBrowserRecordingSaveLocator(locatorKey)
 	if err != nil {
 		return false, err
 	}
@@ -1051,7 +1080,7 @@ func (s *Server) removeBrowserRecordingSaveLocator(
 			scriptIDs = append(scriptIDs, stored.ID)
 		}
 	}
-	locatorKey, err := s.browserRecordingSaveLocatorKey(recordingID)
+	locatorKey, err := s.browserRecordingSaveLocatorID(recordingID)
 	if err != nil {
 		return err
 	}
@@ -1059,16 +1088,12 @@ func (s *Server) removeBrowserRecordingSaveLocator(
 	if err != nil {
 		return err
 	}
-	cas, ok := s.store.(settingsCompareAndSwapper)
-	if !ok {
-		return errors.New("durable browser recording locator requires atomic settings storage")
-	}
-	won, err := cas.CompareAndSwapSetting(locatorKey, encoded, "")
+	won, err := s.swapBrowserRecordingSaveLocator(locatorKey, encoded, "")
 	if err != nil {
 		return err
 	}
 	if !won {
-		current, loadErr := s.store.GetSetting(locatorKey)
+		current, loadErr := s.loadBrowserRecordingSaveLocator(locatorKey)
 		if loadErr != nil {
 			return loadErr
 		}

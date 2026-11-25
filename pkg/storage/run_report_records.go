@@ -4,19 +4,17 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
-	"time"
 )
 
 // RunReportRecord is one stored report document of a run: the analyst
 // commentary of one report profile, or the run's analyst verdict (Profile
 // empty). PayloadJSON is the exact stored text, which is also the
-// compare-and-swap witness for the next write.
+// compare-and-swap witness for the next write; who wrote it and when are
+// fields of the document itself.
 type RunReportRecord struct {
 	TestID      string
 	Profile     string
 	PayloadJSON string
-	UpdatedAt   time.Time
-	UpdatedBy   string
 }
 
 // RunReportStore keeps report commentary and verdicts in their run-owned
@@ -55,9 +53,9 @@ func (s *SQLiteStore) SaveRunReportAnnotations(record RunReportRecord) error {
 	if strings.TrimSpace(record.TestID) == "" || record.PayloadJSON == "" {
 		return errRunReportRecordInvalid
 	}
-	_, err := s.db.Exec(`INSERT INTO run_report_annotations (test_id, profile, payload_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(test_id, profile) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-		record.TestID, record.Profile, record.PayloadJSON, runReportRecordTime(record.UpdatedAt), record.UpdatedBy)
+	_, err := s.db.Exec(`INSERT INTO run_report_annotations (test_id, profile, payload_json) VALUES (?, ?, ?)
+		ON CONFLICT(test_id, profile) DO UPDATE SET payload_json = excluded.payload_json`,
+		record.TestID, record.Profile, record.PayloadJSON)
 	if isForeignKeyConstraintErr(err) {
 		return ErrRunReportRunMissing
 	}
@@ -69,11 +67,11 @@ func (s *SQLiteStore) CompareAndSwapRunReportAnnotations(record RunReportRecord,
 		return false, errRunReportRecordInvalid
 	}
 	if expected == "" {
-		return runReportWrite(s.db.Exec(`INSERT INTO run_report_annotations (test_id, profile, payload_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(test_id, profile) DO NOTHING`, record.TestID, record.Profile, record.PayloadJSON, runReportRecordTime(record.UpdatedAt), record.UpdatedBy))
+		return runReportWrite(s.db.Exec(`INSERT INTO run_report_annotations (test_id, profile, payload_json) VALUES (?, ?, ?)
+			ON CONFLICT(test_id, profile) DO NOTHING`, record.TestID, record.Profile, record.PayloadJSON))
 	}
-	return s.runReportUpdate(record.TestID)(s.db.Exec(`UPDATE run_report_annotations SET payload_json = ?, updated_at = ?, updated_by = ?
-		WHERE test_id = ? AND profile = ? AND payload_json = ?`, record.PayloadJSON, runReportRecordTime(record.UpdatedAt), record.UpdatedBy, record.TestID, record.Profile, expected))
+	return s.runReportUpdate(record.TestID)(s.db.Exec(`UPDATE run_report_annotations SET payload_json = ?
+		WHERE test_id = ? AND profile = ? AND payload_json = ?`, record.PayloadJSON, record.TestID, record.Profile, expected))
 }
 
 func (s *SQLiteStore) GetRunReportVerdict(testID string) (string, error) {
@@ -90,18 +88,11 @@ func (s *SQLiteStore) CompareAndSwapRunReportVerdict(record RunReportRecord, exp
 		return false, errRunReportRecordInvalid
 	}
 	if expected == "" {
-		return runReportWrite(s.db.Exec(`INSERT INTO run_report_verdicts (test_id, payload_json, updated_at, updated_by) VALUES (?, ?, ?, ?)
-			ON CONFLICT(test_id) DO NOTHING`, record.TestID, record.PayloadJSON, runReportRecordTime(record.UpdatedAt), record.UpdatedBy))
+		return runReportWrite(s.db.Exec(`INSERT INTO run_report_verdicts (test_id, payload_json) VALUES (?, ?)
+			ON CONFLICT(test_id) DO NOTHING`, record.TestID, record.PayloadJSON))
 	}
-	return s.runReportUpdate(record.TestID)(s.db.Exec(`UPDATE run_report_verdicts SET payload_json = ?, updated_at = ?, updated_by = ?
-		WHERE test_id = ? AND payload_json = ?`, record.PayloadJSON, runReportRecordTime(record.UpdatedAt), record.UpdatedBy, record.TestID, expected))
-}
-
-func runReportRecordTime(at time.Time) time.Time {
-	if at.IsZero() {
-		return time.Now().UTC()
-	}
-	return at.UTC()
+	return s.runReportUpdate(record.TestID)(s.db.Exec(`UPDATE run_report_verdicts SET payload_json = ?
+		WHERE test_id = ? AND payload_json = ?`, record.PayloadJSON, record.TestID, expected))
 }
 
 func execAffectedOne(result sql.Result, err error) (bool, error) {

@@ -17,8 +17,11 @@ import (
 // first and then deletes the rows in bounded chunks, each chunk its own
 // statement; from the stamp on, readers serve the run's history from the
 // archive, so a pass interrupted between chunks leaves a consistent run that
-// a later pass finishes. The stamp is never cleared: the rows it records as
-// gone do not come back. A finished run never leaves its terminal status
+// a later pass finishes. The chunk delete that finds nothing left stamps
+// tests.interval_rows_deleted_at, so a finished run leaves the finish list
+// (and its partial index, idx_tests_interval_rows_pruned_at_id) for good and
+// no pass probes it again. The stamps are never cleared: the rows they record
+// as gone do not come back. A finished run never leaves its terminal status
 // (runcontract.TerminalRunStatuses) and its incarnation is fixed for the life
 // of the row (initial_provenance_json is written once), so a stamped row is
 // never re-run with new rows; deleting the run deletes the stamp.
@@ -52,8 +55,9 @@ type IntervalRowRetentionStore interface {
 	// ListIntervalRowRetentionCandidates returns up to limit unstamped runs,
 	// oldest archive first, that are eligible at cutoff.
 	ListIntervalRowRetentionCandidates(ctx context.Context, cutoff time.Time, limit int) ([]string, error)
-	// ListPrunedRunsWithIntervalRows returns up to limit stamped runs that
-	// still hold rows (a pass stopped between chunks).
+	// ListPrunedRunsWithIntervalRows returns up to limit stamped runs whose
+	// deletion has not finished (a pass stopped between chunks, or before the
+	// delete that finds no row left recorded the end).
 	ListPrunedRunsWithIntervalRows(ctx context.Context, limit int) ([]string, error)
 	// CountRunIntervalRows counts the run's test_interval_summaries rows.
 	CountRunIntervalRows(ctx context.Context, testID string) (int64, error)
@@ -61,7 +65,8 @@ type IntervalRowRetentionStore interface {
 	// whether it did.
 	StampIntervalRowsPruned(ctx context.Context, testID string, cutoff, now time.Time) (bool, error)
 	// DeletePrunedIntervalRows deletes at most batch rows of a stamped run,
-	// interval summaries first, in one statement, and returns how many.
+	// interval summaries first, in one statement, and returns how many; when
+	// none is left it records the deletion as finished.
 	DeletePrunedIntervalRows(ctx context.Context, testID string, batch int) (int64, error)
 	IntervalRowsPrunedReader
 }
@@ -127,14 +132,29 @@ func (s *SQLiteStore) queryIntervalRowRetentionIDs(ctx context.Context, query st
 	return ids, rows.Err()
 }
 
+// intervalRowRetentionCandidatesQuery lists the eligible unstamped runs,
+// oldest archive first. The CROSS JOIN keeps tests the outer table on SQLite,
+// so the statement reads the finished unstamped runs through their partial
+// index (idx_tests_status_end_time_id) instead of every archive, pruned ones
+// included; PostgreSQL plans the join by cost.
+func intervalRowRetentionCandidatesQuery() (string, []any) {
+	eligible, statusArgs := intervalRowRetentionEligible("t")
+	return `SELECT t.id FROM tests t CROSS JOIN run_archives ra
+		WHERE ra.test_id = t.id AND ` + eligible + ` AND ` + intervalRowsPresent("t") + `
+		ORDER BY ra.completed_at ASC, t.id ASC LIMIT ?`, statusArgs
+}
+
+// prunedRunsWithIntervalRowsQuery lists the stamped runs whose deletion has
+// not finished, through idx_tests_interval_rows_pruned_at_id.
+const prunedRunsWithIntervalRowsQuery = `SELECT t.id FROM tests t
+		WHERE t.interval_rows_pruned_at IS NOT NULL AND t.interval_rows_deleted_at IS NULL
+		ORDER BY t.interval_rows_pruned_at ASC, t.id ASC LIMIT ?`
+
 func (s *SQLiteStore) ListIntervalRowRetentionCandidates(ctx context.Context, cutoff time.Time, limit int) ([]string, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	eligible, statusArgs := intervalRowRetentionEligible("t")
-	query := `SELECT t.id FROM tests t JOIN run_archives ra ON ra.test_id = t.id
-		WHERE ` + eligible + ` AND ` + intervalRowsPresent("t") + `
-		ORDER BY ra.completed_at ASC, t.id ASC LIMIT ?`
+	query, statusArgs := intervalRowRetentionCandidatesQuery()
 	return s.queryIntervalRowRetentionIDs(ctx, query, joinArgs(statusArgs, []any{cutoff.UTC(), clampIntervalRowRetentionLimit(limit)})...)
 }
 
@@ -142,9 +162,7 @@ func (s *SQLiteStore) ListPrunedRunsWithIntervalRows(ctx context.Context, limit 
 	if limit <= 0 {
 		return nil, nil
 	}
-	return s.queryIntervalRowRetentionIDs(ctx, `SELECT t.id FROM tests t
-		WHERE t.interval_rows_pruned_at IS NOT NULL AND `+intervalRowsPresent("t")+`
-		ORDER BY t.interval_rows_pruned_at ASC, t.id ASC LIMIT ?`, clampIntervalRowRetentionLimit(limit))
+	return s.queryIntervalRowRetentionIDs(ctx, prunedRunsWithIntervalRowsQuery, clampIntervalRowRetentionLimit(limit))
 }
 
 func (s *SQLiteStore) CountRunIntervalRows(ctx context.Context, testID string) (int64, error) {
@@ -201,6 +219,12 @@ func (s *SQLiteStore) DeletePrunedIntervalRows(ctx context.Context, testID strin
 		if deleted > 0 {
 			return deleted, nil
 		}
+	}
+	// Nothing left: the deletion is finished, and the run leaves the finish
+	// list. Stamped rows gain no new interval rows (see above).
+	if _, err := s.db.ExecContext(ctx, `UPDATE tests SET interval_rows_deleted_at = ?
+		WHERE id = ? AND interval_rows_pruned_at IS NOT NULL AND interval_rows_deleted_at IS NULL`, time.Now().UTC(), testID); err != nil {
+		return 0, fmt.Errorf("record interval rows deleted: %w", err)
 	}
 	return 0, nil
 }

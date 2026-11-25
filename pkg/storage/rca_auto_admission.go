@@ -77,7 +77,7 @@ func sameRCAAutoAdmission(a, b *RCAAutoAdmission) bool {
 	return a.TestID == b.TestID && a.ProjectID == b.ProjectID && a.Incarnation == b.Incarnation && a.StartTime.Equal(b.StartTime) && a.EndTime.Equal(b.EndTime)
 }
 
-const rcaAutoAdmissionSelect = `SELECT test_id,project_id,incarnation,start_time,end_time,token,version FROM rca_auto_admissions`
+const rcaAutoAdmissionSelect = `SELECT test_id,project_id,incarnation,start_at,end_at,token,version FROM rca_auto_admissions`
 
 func scanRCAAutoAdmission(row interface{ Scan(...any) error }) (*RCAAutoAdmission, error) {
 	var in RCAAutoAdmission
@@ -125,8 +125,8 @@ func (s *SQLiteStore) EnsureRCAAutoAdmission(ctx context.Context, id string) (*R
 	// Each attachment replaces the acknowledgement token, even for the same
 	// incarnation: an older admission must not acknowledge a newer refresh.
 	in.Token = uuid.NewString()
-	if _, err = tx.Exec(`INSERT INTO rca_auto_admissions(test_id,project_id,incarnation,start_time,end_time,token,version) VALUES(?,?,?,?,?,?,?)
-		ON CONFLICT(test_id) DO UPDATE SET project_id=excluded.project_id,incarnation=excluded.incarnation,start_time=excluded.start_time,end_time=excluded.end_time,token=excluded.token,version=excluded.version`,
+	if _, err = tx.Exec(`INSERT INTO rca_auto_admissions(test_id,project_id,incarnation,start_at,end_at,token,version) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT(test_id) DO UPDATE SET project_id=excluded.project_id,incarnation=excluded.incarnation,start_at=excluded.start_at,end_at=excluded.end_at,token=excluded.token,version=excluded.version`,
 		in.TestID, in.ProjectID, in.Incarnation, in.StartTime.UTC(), rcaAutoAdmissionEndTime(in), in.Token, in.Version); err != nil {
 		return nil, err
 	}

@@ -119,7 +119,9 @@ How it behaves:
   A run that fails any check keeps its rows, and the reason is logged.
 - The pass first records `tests.interval_rows_pruned_at`, then deletes the
   rows in chunks of 5,000, one statement each. A pass that stops part way is
-  finished by a later pass. The stamp is never cleared.
+  finished by a later pass; the delete that finds nothing left records
+  `tests.interval_rows_deleted_at`, and no later pass reads that run again.
+  Neither stamp is ever cleared.
 - From the stamp on, run metrics, the history window, dependency evidence
   and byte series are read from the archive's interval and transaction files.
   A live-mode native evidence query is answered from the archive with a

@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 101,
-  "fingerprint": "980d3c6bdfc31472d2ebffd905540269bde1d93869f72d8217dd7fd989e031d5",
+  "fingerprint": "4f2f1d636e84eb4dc0a7b608469457ae8cdb4486361587102c151870386971c0",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -48,6 +48,14 @@
         {"name":"idx_admin_support_requests_script_id","columns":["script_id"],"origin":"index","definition":"USING btree (script_id)"},
         {"name":"idx_admin_support_requests_status_created_at_id","columns":["status","created_at","id"],"descending":[false,true,true],"origin":"index","definition":"USING btree (status, created_at DESC, id DESC)"},
         {"name":"idx_admin_support_requests_test_id","columns":["test_id"],"origin":"index","definition":"USING btree (test_id)"}
+      ],
+      "checks": [
+        "admin_support_requests_category_check CHECK ((category = ANY (ARRAY['assistance'::text, 'bug'::text])))",
+        "admin_support_requests_delivery_status_check CHECK ((delivery_status = ANY (ARRAY['pending'::text, 'accepted'::text, 'failed'::text])))",
+        "admin_support_requests_reporter_type_check CHECK ((reporter_type = ANY (ARRAY['user'::text, 'service_account'::text, 'dev_mode'::text])))",
+        "admin_support_requests_severity_check CHECK ((severity = ANY (ARRAY['normal'::text, 'high'::text, 'blocking'::text])))",
+        "admin_support_requests_source_check CHECK ((source = ANY (ARRAY['operator_ui'::text, 'ai_companion'::text, 'agent_api'::text, 'mcp'::text])))",
+        "admin_support_requests_status_check CHECK ((status = ANY (ARRAY['open'::text, 'acknowledged'::text, 'resolved'::text])))"
       ]
     },
     {
@@ -143,7 +151,7 @@
         {"name":"app_settings_pkey","columns":["key"],"unique":true,"origin":"primary_key","definition":"USING btree (key)"}
       ],
       "triggers": [
-        "apexload_start_admission_app_settings"
+        {"name":"apexload_start_admission_app_settings","definition":"CREATE CONSTRAINT TRIGGER apexload_start_admission_app_settings AFTER INSERT OR DELETE OR UPDATE ON app_settings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_start_admission_revision()"}
       ]
     },
     {
@@ -298,6 +306,9 @@
       "indexes": [
         {"name":"applications_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_applications_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"}
+      ],
+      "checks": [
+        "applications_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -444,6 +455,9 @@
         {"name":"authoring_mutation_receipts_project_id_actor_purpose_key_ha_key","columns":["project_id","actor","purpose","key_hash"],"unique":true,"origin":"unique_constraint","definition":"USING btree (project_id, actor, purpose, key_hash)"},
         {"name":"idx_authoring_mutation_receipts_resource","columns":["resource_type","resource_id"],"origin":"index","definition":"USING btree (resource_type, resource_id)"},
         {"name":"idx_authoring_mutation_receipts_unscrubbed_expiry","columns":["expires_at"],"predicate":"(request_digest <> ''::text)","origin":"index","definition":"USING btree (expires_at) WHERE (request_digest <> ''::text)"}
+      ],
+      "checks": [
+        "authoring_mutation_receipts_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'complete'::text])))"
       ]
     },
     {
@@ -467,6 +481,9 @@
       "indexes": [
         {"name":"authoring_sessions_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_authoring_sessions_project_id_updated_at","columns":["project_id","updated_at"],"descending":[false,true],"origin":"index","definition":"USING btree (project_id, updated_at DESC)"}
+      ],
+      "checks": [
+        "authoring_sessions_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -487,6 +504,28 @@
         {"name":"baseline_comparison_snapshots_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_baseline_comparison_snapshots_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"idx_baseline_comparison_snapshots_test_id_created_at","columns":["test_id","created_at"],"descending":[false,true],"origin":"index","definition":"USING btree (test_id, created_at DESC)"}
+      ]
+    },
+    {
+      "name": "browser_recording_save_locators",
+      "primary_key": ["recording_id"],
+      "columns": [
+        {"name":"locator_json","type":"text","not_null":true},
+        {"name":"project_id","type":"text","not_null":true},
+        {"name":"recording_id","type":"text","not_null":true},
+        {"name":"state","type":"text","not_null":true},
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_browser_recording_save_locators_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"browser_recording_save_locators_pkey","columns":["recording_id"],"unique":true,"origin":"primary_key","definition":"USING btree (recording_id)"},
+        {"name":"idx_browser_recording_save_locators_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"}
+      ],
+      "checks": [
+        "browser_recording_save_locators_project_id_check CHECK ((project_id <> ''::text))",
+        "browser_recording_save_locators_state_check CHECK ((state = ANY (ARRAY['staged'::text, 'published'::text])))"
       ]
     },
     {
@@ -666,7 +705,7 @@
         {"name":"idx_capacity_reservations_start_at_end_at","columns":["start_at","end_at"],"origin":"index","definition":"USING btree (start_at, end_at)"}
       ],
       "triggers": [
-        "apexload_start_admission_capacity_reservations"
+        {"name":"apexload_start_admission_capacity_reservations","definition":"CREATE CONSTRAINT TRIGGER apexload_start_admission_capacity_reservations AFTER INSERT OR DELETE OR UPDATE ON capacity_reservations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_start_admission_revision()"}
       ]
     },
     {
@@ -832,6 +871,9 @@
       "indexes": [
         {"name":"correlation_rulesets_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_correlation_rulesets_project","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"}
+      ],
+      "checks": [
+        "correlation_rulesets_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -932,6 +974,9 @@
         {"name":"direct_import_receipts_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"direct_import_receipts_project_id_source_profile_operation__key","columns":["project_id","source_profile","operation_key_hash"],"unique":true,"origin":"unique_constraint","definition":"USING btree (project_id, source_profile, operation_key_hash)"},
         {"name":"idx_direct_import_receipts_pending_lease","columns":["state","lease_expires_at"],"origin":"index","definition":"USING btree (state, lease_expires_at)"}
+      ],
+      "checks": [
+        "direct_import_receipts_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'complete'::text])))"
       ]
     },
     {
@@ -950,7 +995,12 @@
       "indexes": [
         {"name":"directory_role_mapping_grants_mapping_id_scope_type_scope_i_key","columns":["mapping_id","scope_type","scope_id","role"],"unique":true,"origin":"unique_constraint","definition":"USING btree (mapping_id, scope_type, scope_id, role)"},
         {"name":"directory_role_mapping_grants_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
-        {"name":"idx_directory_grants_scope","columns":["scope_type","scope_id"],"origin":"index","definition":"USING btree (scope_type, scope_id)"}
+        {"name":"idx_directory_role_mapping_grants_scope_type_scope_id","columns":["scope_type","scope_id"],"origin":"index","definition":"USING btree (scope_type, scope_id)"}
+      ],
+      "checks": [
+        "directory_role_mapping_grants_check CHECK ((((scope_type = 'global'::text) AND (scope_id = ''::text)) OR ((scope_type <> 'global'::text) AND (scope_id <> ''::text) AND (role <> 'system_admin'::text))))",
+        "directory_role_mapping_grants_role_check CHECK ((role = ANY (ARRAY['viewer'::text, 'editor'::text, 'project_admin'::text, 'system_admin'::text])))",
+        "directory_role_mapping_grants_scope_type_check CHECK ((scope_type = ANY (ARRAY['global'::text, 'domain'::text, 'application_repository'::text, 'project'::text])))"
       ]
     },
     {
@@ -970,6 +1020,10 @@
       "indexes": [
         {"name":"directory_role_mappings_cloud_tenant_id_source_type_client__key","columns":["cloud","tenant_id","source_type","client_id","external_id"],"unique":true,"origin":"unique_constraint","definition":"USING btree (cloud, tenant_id, source_type, client_id, external_id)"},
         {"name":"directory_role_mappings_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "directory_role_mappings_check CHECK ((((source_type = 'group'::text) AND (client_id = ''::text)) OR ((source_type = 'app_role'::text) AND (client_id <> ''::text))))",
+        "directory_role_mappings_source_type_check CHECK ((source_type = ANY (ARRAY['group'::text, 'app_role'::text])))"
       ]
     },
     {
@@ -1218,6 +1272,9 @@
       ],
       "indexes": [
         {"name":"entra_auth_runtime_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "entra_auth_runtime_id_check CHECK ((id = 'current'::text))"
       ]
     },
     {
@@ -1267,7 +1324,7 @@
       ],
       "indexes": [
         {"name":"entra_login_attempts_pkey","columns":["state_hash"],"unique":true,"origin":"primary_key","definition":"USING btree (state_hash)"},
-        {"name":"idx_entra_login_attempts_expiry","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"}
+        {"name":"idx_entra_login_attempts_expires_at","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"}
       ]
     },
     {
@@ -1299,8 +1356,8 @@
       ],
       "indexes": [
         {"name":"entra_sessions_pkey","columns":["token_hash"],"unique":true,"origin":"primary_key","definition":"USING btree (token_hash)"},
-        {"name":"idx_entra_sessions_expiry","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"},
-        {"name":"idx_entra_sessions_user","columns":["user_id","expires_at"],"origin":"index","definition":"USING btree (user_id, expires_at)"}
+        {"name":"idx_entra_sessions_expires_at","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"},
+        {"name":"idx_entra_sessions_user_id_expires_at","columns":["user_id","expires_at"],"origin":"index","definition":"USING btree (user_id, expires_at)"}
       ]
     },
     {
@@ -1331,6 +1388,9 @@
         {"name":"execution_plan_approvals_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_execution_plan_approvals_plan_id","columns":["plan_id"],"origin":"index","definition":"USING btree (plan_id)"},
         {"name":"idx_execution_plan_approvals_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"}
+      ],
+      "checks": [
+        "execution_plan_approvals_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -1356,6 +1416,9 @@
         {"name":"execution_plan_runs_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_execution_plan_runs_plan","columns":["plan_id"],"origin":"index","definition":"USING btree (plan_id)"},
         {"name":"idx_execution_plan_runs_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"}
+      ],
+      "checks": [
+        "execution_plan_runs_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -1395,6 +1458,9 @@
         {"name":"idx_execution_plan_schedule_occurrences_plan_id","columns":["plan_id"],"origin":"index","definition":"USING btree (plan_id)"},
         {"name":"idx_execution_plan_schedule_occurrences_project_time","columns":["project_id","planned_at"],"origin":"index","definition":"USING btree (project_id, planned_at)"},
         {"name":"idx_execution_plan_schedule_occurrences_retention","columns":["planned_at","status"],"origin":"index","definition":"USING btree (planned_at, status)"}
+      ],
+      "checks": [
+        "execution_plan_schedule_occurrences_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -1436,6 +1502,9 @@
         {"name":"idx_execution_plan_schedules_plan_id","columns":["plan_id"],"origin":"index","definition":"USING btree (plan_id)"},
         {"name":"idx_execution_plan_schedules_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"idx_execution_plan_schedules_release_id","columns":["release_id"],"origin":"index","definition":"USING btree (release_id)"}
+      ],
+      "checks": [
+        "execution_plan_schedules_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -1469,6 +1538,9 @@
         {"name":"idx_execution_plans_project","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"idx_execution_plans_release_id","columns":["release_id"],"origin":"index","definition":"USING btree (release_id)"},
         {"name":"idx_execution_plans_timeslot_id","columns":["timeslot_id"],"origin":"index","definition":"USING btree (timeslot_id)"}
+      ],
+      "checks": [
+        "execution_plans_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -1540,6 +1612,9 @@
         {"name":"idx_external_result_imports_project_id_created_at_id","columns":["project_id","created_at","id"],"descending":[false,true,true],"origin":"index","definition":"USING btree (project_id, created_at DESC, id DESC)"},
         {"name":"idx_external_result_imports_release_id","columns":["release_id"],"origin":"index","definition":"USING btree (release_id)"},
         {"name":"idx_external_result_imports_scenario_id","columns":["scenario_id"],"origin":"index","definition":"USING btree (scenario_id)"}
+      ],
+      "checks": [
+        "external_result_imports_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -1568,6 +1643,9 @@
         {"name":"feature_acceptance_records_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_feature_acceptance_records_seq","columns":["seq"],"unique":true,"predicate":"(seq > 0)","origin":"index","definition":"USING btree (seq) WHERE (seq > 0)"},
         {"name":"idx_feature_acceptance_records_subject","columns":["requirement_id","feature","recorded_at"],"origin":"index","definition":"USING btree (requirement_id, feature, recorded_at)"}
+      ],
+      "checks": [
+        "feature_acceptance_records_result_check CHECK ((result = ANY (ARRAY['passed'::text, 'failed'::text, 'pending'::text, 'revoked'::text])))"
       ]
     },
     {
@@ -1608,6 +1686,9 @@
         {"name":"idx_feature_evaluation_jobs_key","columns":["project_id","actor","kind","idempotency_key_hash"],"unique":true,"predicate":"(idempotency_key_hash <> ''::text)","origin":"index","definition":"USING btree (project_id, actor, kind, idempotency_key_hash) WHERE (idempotency_key_hash <> ''::text)"},
         {"name":"idx_feature_evaluation_jobs_project","columns":["project_id","created_at"],"origin":"index","definition":"USING btree (project_id, created_at)"},
         {"name":"idx_feature_evaluation_jobs_subject","columns":["project_id","kind","subject_id","created_at"],"origin":"index","definition":"USING btree (project_id, kind, subject_id, created_at)"}
+      ],
+      "checks": [
+        "feature_evaluation_jobs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'ready'::text, 'failed'::text, 'cancelled'::text, 'expired'::text])))"
       ]
     },
     {
@@ -1977,6 +2058,9 @@
       "indexes": [
         {"name":"github_sync_jobs_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_github_sync_jobs_project_id_created_at","columns":["project_id","created_at"],"descending":[false,true],"origin":"index","definition":"USING btree (project_id, created_at DESC)"}
+      ],
+      "checks": [
+        "github_sync_jobs_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -2238,7 +2322,7 @@
         {"name":"monitor_bindings_pkey","columns":["scenario_id"],"unique":true,"origin":"primary_key","definition":"USING btree (scenario_id)"}
       ],
       "triggers": [
-        "apexload_scenario_content_monitor"
+        {"name":"apexload_scenario_content_monitor","definition":"CREATE TRIGGER apexload_scenario_content_monitor AFTER INSERT OR DELETE OR UPDATE ON monitor_bindings FOR EACH ROW EXECUTE FUNCTION apexload_bump_scenario_monitor_revision()"}
       ]
     },
     {
@@ -2395,6 +2479,9 @@
       "indexes": [
         {"name":"idx_object_repositories_project","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"object_repositories_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "object_repositories_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -2711,6 +2798,9 @@
         {"name":"idx_protected_source_secret_sessions_project","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"protected_source_secret_sessions_capacity_slot_key","columns":["capacity_slot"],"unique":true,"origin":"unique_constraint","definition":"USING btree (capacity_slot)"},
         {"name":"protected_source_secret_sessions_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "protected_source_secret_sessions_capacity_slot_check CHECK (((capacity_slot >= 0) AND (capacity_slot < 128)))"
       ]
     },
     {
@@ -2765,6 +2855,9 @@
         {"name":"idx_provisioning_requests_pool","columns":["fleet_pool_id"],"origin":"index","definition":"USING btree (fleet_pool_id)"},
         {"name":"idx_provisioning_requests_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"provisioning_requests_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "provisioning_requests_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -2800,10 +2893,10 @@
       "name": "rca_auto_admissions",
       "primary_key": ["test_id"],
       "columns": [
-        {"name":"end_time","type":"timestamp with time zone"},
+        {"name":"end_at","type":"timestamp with time zone"},
         {"name":"incarnation","type":"text","not_null":true},
         {"name":"project_id","type":"text","not_null":true},
-        {"name":"start_time","type":"timestamp with time zone","not_null":true},
+        {"name":"start_at","type":"timestamp with time zone","not_null":true},
         {"name":"test_id","type":"text","not_null":true},
         {"name":"token","type":"text","not_null":true},
         {"name":"version","type":"bigint","not_null":true}
@@ -2885,6 +2978,9 @@
         {"name":"idx_release_sla_waivers_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"idx_release_sla_waivers_release_id","columns":["release_id"],"origin":"index","definition":"USING btree (release_id)"},
         {"name":"release_sla_waivers_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "release_sla_waivers_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -2909,6 +3005,9 @@
         {"name":"idx_releases_application_id","columns":["application_id"],"origin":"index","definition":"USING btree (application_id)"},
         {"name":"idx_releases_project_group_updated","columns":["project_id","group_id","updated_at","id"],"descending":[false,false,true,false],"origin":"index","definition":"USING btree (project_id, group_id, updated_at DESC, id)"},
         {"name":"releases_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "releases_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -2930,6 +3029,11 @@
         {"name":"idx_replay_artifact_receipts_project","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"replay_artifact_receipts_generation_key","columns":["generation"],"unique":true,"origin":"unique_constraint","definition":"USING btree (generation)"},
         {"name":"replay_artifact_receipts_pkey","columns":["session_id"],"unique":true,"origin":"primary_key","definition":"USING btree (session_id)"}
+      ],
+      "checks": [
+        "replay_artifact_receipts_reserved_bytes_check CHECK ((reserved_bytes > 0))",
+        "replay_artifact_receipts_state_check CHECK ((state = ANY (ARRAY['staging'::text, 'ready'::text, 'cleanup'::text])))",
+        "replay_artifact_receipts_writer_joined_check CHECK ((writer_joined = ANY (ARRAY[(0)::bigint, (1)::bigint])))"
       ]
     },
     {
@@ -2949,6 +3053,10 @@
         {"name":"idx_replay_session_leases_project_state_expiry","columns":["project_id","state","expires_at"],"origin":"index","definition":"USING btree (project_id, state, expires_at)"},
         {"name":"idx_replay_session_leases_state_expiry","columns":["state","expires_at"],"origin":"index","definition":"USING btree (state, expires_at)"},
         {"name":"replay_session_leases_pkey","columns":["session_id"],"unique":true,"origin":"primary_key","definition":"USING btree (session_id)"}
+      ],
+      "checks": [
+        "replay_session_leases_generation_check CHECK ((generation > 0))",
+        "replay_session_leases_state_check CHECK ((state = ANY (ARRAY['active'::text, 'retained'::text])))"
       ]
     },
     {
@@ -3135,6 +3243,9 @@
       "indexes": [
         {"name":"idx_run_change_log_changed_at","columns":["changed_at"],"origin":"index","definition":"USING btree (changed_at)"},
         {"name":"run_change_log_pkey","columns":["revision","test_id"],"unique":true,"origin":"primary_key","definition":"USING btree (revision, test_id)"}
+      ],
+      "checks": [
+        "run_change_log_op_check CHECK ((op = ANY (ARRAY['upsert'::text, 'delete'::text])))"
       ]
     },
     {
@@ -3147,6 +3258,11 @@
       ],
       "indexes": [
         {"name":"run_change_revision_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "run_change_revision_id_check CHECK ((id = 1))",
+        "run_change_revision_pruned_through_check CHECK ((pruned_through >= 0))",
+        "run_change_revision_revision_check CHECK ((revision > 0))"
       ]
     },
     {
@@ -3169,6 +3285,9 @@
       ],
       "indexes": [
         {"name":"run_evidence_receipts_pkey","columns":["test_id","source_identity","source_generation"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id, source_identity, source_generation)"}
+      ],
+      "checks": [
+        "run_evidence_receipts_state_check CHECK ((state = ANY (ARRAY['accepted'::text, 'published'::text, 'tombstoned'::text])))"
       ]
     },
     {
@@ -3339,9 +3458,7 @@
       "columns": [
         {"name":"payload_json","type":"text","not_null":true},
         {"name":"profile","type":"text","not_null":true},
-        {"name":"test_id","type":"text","not_null":true},
-        {"name":"updated_at","type":"timestamp with time zone","not_null":true},
-        {"name":"updated_by","type":"text","not_null":true,"default":"''::text"}
+        {"name":"test_id","type":"text","not_null":true}
       ],
       "foreign_keys": [
         {"name":"apexload_fk_run_report_annotations_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
@@ -3355,9 +3472,7 @@
       "primary_key": ["test_id"],
       "columns": [
         {"name":"payload_json","type":"text","not_null":true},
-        {"name":"test_id","type":"text","not_null":true},
-        {"name":"updated_at","type":"timestamp with time zone","not_null":true},
-        {"name":"updated_by","type":"text","not_null":true,"default":"''::text"}
+        {"name":"test_id","type":"text","not_null":true}
       ],
       "foreign_keys": [
         {"name":"apexload_fk_run_report_verdicts_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
@@ -3442,9 +3557,9 @@
         {"name":"scenario_data_pool_bindings_scenario_id_alias_key","columns":["scenario_id","alias"],"unique":true,"origin":"unique_constraint","definition":"USING btree (scenario_id, alias)"}
       ],
       "triggers": [
-        "apexload_scenario_content_pool",
-        "apexload_scheduler_content_scenario_data_pool_bindings",
-        "apexload_start_admission_scenario_data_pool_bindings"
+        {"name":"apexload_scenario_content_pool","definition":"CREATE TRIGGER apexload_scenario_content_pool AFTER INSERT OR DELETE OR UPDATE ON scenario_data_pool_bindings FOR EACH ROW EXECUTE FUNCTION apexload_bump_scenario_pool_revision()"},
+        {"name":"apexload_scheduler_content_scenario_data_pool_bindings","definition":"CREATE CONSTRAINT TRIGGER apexload_scheduler_content_scenario_data_pool_bindings AFTER INSERT OR DELETE OR UPDATE ON scenario_data_pool_bindings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_scheduler_content_revision()"},
+        {"name":"apexload_start_admission_scenario_data_pool_bindings","definition":"CREATE CONSTRAINT TRIGGER apexload_start_admission_scenario_data_pool_bindings AFTER INSERT OR DELETE OR UPDATE ON scenario_data_pool_bindings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_start_admission_revision()"}
       ]
     },
     {
@@ -3489,7 +3604,7 @@
         {"name":"scenario_library_assignments_pkey","columns":["item_id"],"unique":true,"origin":"primary_key","definition":"USING btree (item_id)"}
       ],
       "triggers": [
-        "apexload_scenario_content_placement"
+        {"name":"apexload_scenario_content_placement","definition":"CREATE TRIGGER apexload_scenario_content_placement AFTER INSERT OR DELETE OR UPDATE ON scenario_library_assignments FOR EACH ROW EXECUTE FUNCTION apexload_bump_scenario_placement_revision()"}
       ]
     },
     {
@@ -3508,7 +3623,7 @@
         {"name":"scenario_library_assignments_releases_pkey","columns":["item_id","release_id"],"unique":true,"origin":"primary_key","definition":"USING btree (item_id, release_id)"}
       ],
       "triggers": [
-        "apexload_scenario_content_release"
+        {"name":"apexload_scenario_content_release","definition":"CREATE TRIGGER apexload_scenario_content_release AFTER INSERT OR DELETE OR UPDATE ON scenario_library_assignments_releases FOR EACH ROW EXECUTE FUNCTION apexload_bump_scenario_release_revision()"}
       ]
     },
     {
@@ -3541,6 +3656,9 @@
         {"name":"idx_scenario_schedule_approvals_scenario_id","columns":["scenario_id"],"origin":"index","definition":"USING btree (scenario_id)"},
         {"name":"idx_scenario_schedule_approvals_schedule_id","columns":["schedule_id"],"origin":"index","definition":"USING btree (schedule_id)"},
         {"name":"scenario_schedule_approvals_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "scenario_schedule_approvals_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -3581,8 +3699,11 @@
         {"name":"scenario_schedule_occurrences_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"scenario_schedule_occurrences_schedule_id_planned_at_key","columns":["schedule_id","planned_at"],"unique":true,"origin":"unique_constraint","definition":"USING btree (schedule_id, planned_at)"}
       ],
+      "checks": [
+        "scenario_schedule_occurrences_project_id_check CHECK ((project_id <> ''::text))"
+      ],
       "triggers": [
-        "apexload_start_admission_scenario_schedule_occurrences"
+        {"name":"apexload_start_admission_scenario_schedule_occurrences","definition":"CREATE CONSTRAINT TRIGGER apexload_start_admission_scenario_schedule_occurrences AFTER INSERT OR DELETE OR UPDATE ON scenario_schedule_occurrences DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_start_admission_revision()"}
       ]
     },
     {
@@ -3636,9 +3757,12 @@
         {"name":"idx_scenario_schedules_timeslot_id","columns":["timeslot_id"],"origin":"index","definition":"USING btree (timeslot_id)"},
         {"name":"scenario_schedules_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ],
+      "checks": [
+        "scenario_schedules_project_id_check CHECK ((project_id <> ''::text))"
+      ],
       "triggers": [
-        "apexload_scheduler_content_scenario_schedules",
-        "apexload_start_admission_scenario_schedules"
+        {"name":"apexload_scheduler_content_scenario_schedules","definition":"CREATE CONSTRAINT TRIGGER apexload_scheduler_content_scenario_schedules AFTER INSERT OR DELETE OR UPDATE ON scenario_schedules DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_scheduler_content_revision()"},
+        {"name":"apexload_start_admission_scenario_schedules","definition":"CREATE CONSTRAINT TRIGGER apexload_start_admission_scenario_schedules AFTER INSERT OR DELETE OR UPDATE ON scenario_schedules DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_start_admission_revision()"}
       ]
     },
     {
@@ -3671,9 +3795,9 @@
         {"name":"scenario_scripts_pkey","columns":["scenario_id","sort_order"],"unique":true,"origin":"primary_key","definition":"USING btree (scenario_id, sort_order)"}
       ],
       "triggers": [
-        "apexload_scenario_content_group",
-        "apexload_scheduler_content_scenario_scripts",
-        "apexload_start_admission_scenario_scripts"
+        {"name":"apexload_scenario_content_group","definition":"CREATE TRIGGER apexload_scenario_content_group AFTER INSERT OR DELETE OR UPDATE ON scenario_scripts FOR EACH ROW EXECUTE FUNCTION apexload_bump_scenario_group_revision()"},
+        {"name":"apexload_scheduler_content_scenario_scripts","definition":"CREATE CONSTRAINT TRIGGER apexload_scheduler_content_scenario_scripts AFTER INSERT OR DELETE OR UPDATE ON scenario_scripts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_scheduler_content_revision()"},
+        {"name":"apexload_start_admission_scenario_scripts","definition":"CREATE CONSTRAINT TRIGGER apexload_start_admission_scenario_scripts AFTER INSERT OR DELETE OR UPDATE ON scenario_scripts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_start_admission_revision()"}
       ]
     },
     {
@@ -3712,9 +3836,9 @@
         {"name":"scenarios_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ],
       "triggers": [
-        "apexload_scenario_content_parent",
-        "apexload_scheduler_content_scenarios",
-        "apexload_start_admission_scenarios"
+        {"name":"apexload_scenario_content_parent","definition":"CREATE TRIGGER apexload_scenario_content_parent BEFORE INSERT OR UPDATE ON scenarios FOR EACH ROW EXECUTE FUNCTION apexload_mint_scenario_content_revision()"},
+        {"name":"apexload_scheduler_content_scenarios","definition":"CREATE CONSTRAINT TRIGGER apexload_scheduler_content_scenarios AFTER INSERT OR DELETE OR UPDATE ON scenarios DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_scheduler_content_revision()"},
+        {"name":"apexload_start_admission_scenarios","definition":"CREATE CONSTRAINT TRIGGER apexload_start_admission_scenarios AFTER INSERT OR DELETE OR UPDATE ON scenarios DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_start_admission_revision()"}
       ]
     },
     {
@@ -3726,6 +3850,10 @@
       ],
       "indexes": [
         {"name":"scheduler_content_revision_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "scheduler_content_revision_id_check CHECK ((id = 1))",
+        "scheduler_content_revision_revision_check CHECK ((revision > 0))"
       ]
     },
     {
@@ -3741,6 +3869,9 @@
       ],
       "indexes": [
         {"name":"scheduler_leases_pkey","columns":["name"],"unique":true,"origin":"primary_key","definition":"USING btree (name)"}
+      ],
+      "checks": [
+        "scheduler_leases_generation_check CHECK ((generation > 0))"
       ]
     },
     {
@@ -3814,10 +3945,10 @@
         {"name":"apexload_fk_script_debug_runs_script_id","columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
-        {"name":"idx_script_debug_runs_expires","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"},
+        {"name":"idx_script_debug_runs_expires_at","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"},
         {"name":"idx_script_debug_runs_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
-        {"name":"idx_script_debug_runs_script_created","columns":["script_id","created_at"],"origin":"index","definition":"USING btree (script_id, created_at)"},
-        {"name":"idx_script_debug_runs_source_session","columns":["source_session_id"],"unique":true,"origin":"index","definition":"USING btree (source_session_id)"},
+        {"name":"idx_script_debug_runs_script_id_created_at","columns":["script_id","created_at"],"origin":"index","definition":"USING btree (script_id, created_at)"},
+        {"name":"idx_script_debug_runs_source_session_id","columns":["source_session_id"],"unique":true,"origin":"index","definition":"USING btree (source_session_id)"},
         {"name":"script_debug_runs_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ]
     },
@@ -3838,7 +3969,7 @@
         {"name":"script_library_assignments_pkey","columns":["item_id"],"unique":true,"origin":"primary_key","definition":"USING btree (item_id)"}
       ],
       "triggers": [
-        "apexload_script_content_placement"
+        {"name":"apexload_script_content_placement","definition":"CREATE TRIGGER apexload_script_content_placement AFTER INSERT OR DELETE OR UPDATE ON script_library_assignments FOR EACH ROW EXECUTE FUNCTION apexload_bump_script_placement_revision()"}
       ]
     },
     {
@@ -3857,7 +3988,7 @@
         {"name":"script_library_assignments_releases_pkey","columns":["item_id","release_id"],"unique":true,"origin":"primary_key","definition":"USING btree (item_id, release_id)"}
       ],
       "triggers": [
-        "apexload_script_content_release"
+        {"name":"apexload_script_content_release","definition":"CREATE TRIGGER apexload_script_content_release AFTER INSERT OR DELETE OR UPDATE ON script_library_assignments_releases FOR EACH ROW EXECUTE FUNCTION apexload_bump_script_release_revision()"}
       ]
     },
     {
@@ -3890,6 +4021,9 @@
       "indexes": [
         {"name":"idx_script_recordings_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"script_recordings_pkey","columns":["script_id"],"unique":true,"origin":"primary_key","definition":"USING btree (script_id)"}
+      ],
+      "checks": [
+        "script_recordings_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -3929,11 +4063,14 @@
         {"name":"idx_scripts_ref_key","columns":["ref_key"],"unique":true,"predicate":"((ref_key IS NOT NULL) AND (ref_key <> ''::text))","origin":"index","definition":"USING btree (ref_key) WHERE ((ref_key IS NOT NULL) AND (ref_key <> ''::text))"},
         {"name":"scripts_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ],
+      "checks": [
+        "scripts_project_id_check CHECK ((project_id <> ''::text))"
+      ],
       "triggers": [
-        "apexload_scenario_script_owner",
-        "apexload_scheduler_content_scripts",
-        "apexload_script_content_parent",
-        "apexload_start_admission_scripts"
+        {"name":"apexload_scenario_script_owner","definition":"CREATE TRIGGER apexload_scenario_script_owner AFTER UPDATE ON scripts FOR EACH ROW EXECUTE FUNCTION apexload_bump_scenario_script_owner_revision()"},
+        {"name":"apexload_scheduler_content_scripts","definition":"CREATE CONSTRAINT TRIGGER apexload_scheduler_content_scripts AFTER INSERT OR DELETE OR UPDATE ON scripts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_scheduler_content_revision()"},
+        {"name":"apexload_script_content_parent","definition":"CREATE TRIGGER apexload_script_content_parent BEFORE INSERT OR UPDATE ON scripts FOR EACH ROW EXECUTE FUNCTION apexload_mint_script_content_revision()"},
+        {"name":"apexload_start_admission_scripts","definition":"CREATE CONSTRAINT TRIGGER apexload_start_admission_scripts AFTER INSERT OR DELETE OR UPDATE ON scripts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_bump_start_admission_revision()"}
       ]
     },
     {
@@ -4034,6 +4171,9 @@
       "indexes": [
         {"name":"idx_shared_data_pools_project","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"shared_data_pools_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "shared_data_pools_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -4045,6 +4185,10 @@
       ],
       "indexes": [
         {"name":"start_admission_revision_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "start_admission_revision_id_check CHECK ((id = 1))",
+        "start_admission_revision_revision_check CHECK ((revision > 0))"
       ]
     },
     {
@@ -4242,6 +4386,7 @@
         {"name":"groups_json","type":"text"},
         {"name":"id","type":"text","not_null":true},
         {"name":"initial_provenance_json","type":"text"},
+        {"name":"interval_rows_deleted_at","type":"timestamp with time zone"},
         {"name":"interval_rows_pruned_at","type":"timestamp with time zone"},
         {"name":"joint_evidence_json","type":"text"},
         {"name":"materialization_key","type":"text"},
@@ -4254,7 +4399,7 @@
         {"name":"release_id","type":"text"},
         {"name":"resource_baseline_enabled","type":"boolean","default":"false"},
         {"name":"runtime_settings_json","type":"text"},
-        {"name":"scenario_auto_assigned","type":"bigint","not_null":true,"default":"0"},
+        {"name":"scenario_auto_assigned","type":"boolean","not_null":true,"default":"false"},
         {"name":"scenario_id","type":"text"},
         {"name":"scenario_mode","type":"text"},
         {"name":"scheduled_start_at","type":"timestamp with time zone"},
@@ -4291,16 +4436,21 @@
         {"name":"idx_tests_application_id","columns":["application_id"],"origin":"index","definition":"USING btree (application_id)"},
         {"name":"idx_tests_browser_baseline_inventory_v2","columns":["project_id","","","status","id"],"expressions":["","COALESCE(application_id, ''::text)","COALESCE(scenario_id, ''::text)","",""],"origin":"index","definition":"USING btree (project_id, COALESCE(application_id, ''::text), COALESCE(scenario_id, ''::text), status, id)"},
         {"name":"idx_tests_folder_id","columns":["folder_id"],"origin":"index","definition":"USING btree (folder_id)"},
+        {"name":"idx_tests_interval_rows_pruned_at_id","columns":["interval_rows_pruned_at","id"],"predicate":"((interval_rows_pruned_at IS NOT NULL) AND (interval_rows_deleted_at IS NULL))","origin":"index","definition":"USING btree (interval_rows_pruned_at, id) WHERE ((interval_rows_pruned_at IS NOT NULL) AND (interval_rows_deleted_at IS NULL))"},
         {"name":"idx_tests_project_id_start_time_id","columns":["project_id","start_time","id"],"descending":[false,true,false],"origin":"index","definition":"USING btree (project_id, start_time DESC, id)"},
         {"name":"idx_tests_ref_key","columns":["ref_key"],"unique":true,"predicate":"((ref_key IS NOT NULL) AND (ref_key <> ''::text))","origin":"index","definition":"USING btree (ref_key) WHERE ((ref_key IS NOT NULL) AND (ref_key <> ''::text))"},
         {"name":"idx_tests_release_id","columns":["release_id"],"origin":"index","definition":"USING btree (release_id)"},
         {"name":"idx_tests_scenario_id","columns":["scenario_id"],"origin":"index","definition":"USING btree (scenario_id)"},
+        {"name":"idx_tests_status_end_time_id","columns":["status","end_time","id"],"predicate":"((interval_rows_pruned_at IS NULL) AND (end_time IS NOT NULL))","origin":"index","definition":"USING btree (status, end_time, id) WHERE ((interval_rows_pruned_at IS NULL) AND (end_time IS NOT NULL))"},
         {"name":"idx_tests_status_start_time","columns":["status","start_time"],"descending":[false,true],"origin":"index","definition":"USING btree (status, start_time DESC)"},
         {"name":"idx_tests_timeslot","columns":["timeslot_id"],"origin":"index","definition":"USING btree (timeslot_id)"},
         {"name":"tests_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ],
+      "checks": [
+        "tests_project_id_check CHECK ((project_id <> ''::text))"
+      ],
       "triggers": [
-        "apexload_run_change_tests"
+        {"name":"apexload_run_change_tests","definition":"CREATE CONSTRAINT TRIGGER apexload_run_change_tests AFTER INSERT OR DELETE OR UPDATE OF id, ref_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, continuity_checkpoint_json, execution_generation, runtime_settings_json, materialization_key, terminal_summary_json, interval_rows_pruned_at ON tests DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_log_run_change()"}
       ]
     },
     {
@@ -4367,6 +4517,9 @@
         {"name":"idx_usage_snapshots_created","columns":["created_at"],"origin":"index","definition":"USING btree (created_at)"},
         {"name":"idx_usage_snapshots_project_created","columns":["project_id","created_at"],"origin":"index","definition":"USING btree (project_id, created_at)"},
         {"name":"usage_accounting_snapshots_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "usage_accounting_snapshots_project_id_check CHECK ((project_id <> ''::text))"
       ]
     },
     {
@@ -4381,7 +4534,7 @@
         {"name":"apexload_fk_user_directory_memberships_user_id","columns":["user_id"],"parent_table":"users","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
-        {"name":"idx_directory_memberships_source","columns":["kind","external_id"],"origin":"index","definition":"USING btree (kind, external_id)"},
+        {"name":"idx_user_directory_memberships_kind_external_id","columns":["kind","external_id"],"origin":"index","definition":"USING btree (kind, external_id)"},
         {"name":"user_directory_memberships_pkey","columns":["user_id","kind","external_id"],"unique":true,"origin":"primary_key","definition":"USING btree (user_id, kind, external_id)"}
       ]
     },
@@ -4403,6 +4556,10 @@
       ],
       "indexes": [
         {"name":"user_directory_observations_pkey","columns":["user_id","kind"],"unique":true,"origin":"primary_key","definition":"USING btree (user_id, kind)"}
+      ],
+      "checks": [
+        "user_directory_observations_availability_check CHECK ((availability = ANY (ARRAY['complete'::text, 'unavailable'::text])))",
+        "user_directory_observations_kind_check CHECK ((kind = ANY (ARRAY['token_group'::text, 'token_app_role'::text, 'graph_group'::text])))"
       ]
     },
     {
@@ -4447,7 +4604,7 @@
         {"name":"user_principal_name","type":"text","not_null":true,"default":"''::text"}
       ],
       "indexes": [
-        {"name":"idx_users_entra_identity","columns":["entra_tenant_id","entra_object_id"],"unique":true,"predicate":"(entra_object_id <> ''::text)","origin":"index","definition":"USING btree (entra_tenant_id, entra_object_id) WHERE (entra_object_id <> ''::text)"},
+        {"name":"idx_users_entra_tenant_id_entra_object_id","columns":["entra_tenant_id","entra_object_id"],"unique":true,"predicate":"(entra_object_id <> ''::text)","origin":"index","definition":"USING btree (entra_tenant_id, entra_object_id) WHERE (entra_object_id <> ''::text)"},
         {"name":"users_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"users_subject_key","columns":["subject"],"unique":true,"origin":"unique_constraint","definition":"USING btree (subject)"}
       ]
