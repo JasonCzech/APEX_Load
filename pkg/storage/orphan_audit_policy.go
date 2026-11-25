@@ -18,6 +18,7 @@ var retainedAfterProjectDeletionTables = stringSet(
 	"run_evidence_receipts",     // Tombstoned receipts outlive the run so a late evidence upload is refused.
 	"deleted_test_identities",   // Written by the delete itself so a deleted run's ID never moves to another project.
 	"admin_support_requests",    // Operator support requests outlive deleted projects via ON DELETE SET NULL.
+	"run_change_log",            // Delete entries of a deleted project's runs outlive it so HA followers evict them (WP5.4).
 	"archive_cleanup_jobs", "archive_version_cleanup_jobs", "audit_events", "capacity_instance_intents", "replay_session_leases",
 )
 
@@ -29,6 +30,7 @@ var retainedAfterTestDeletionTables = stringSet(
 	"run_evidence_receipts",          // Tombstoned in deleteTestGraphTx; they outlive the run so a late upload is refused.
 	"deleted_test_identities",        // Written by deleteTestGraphTx so a deleted run's ID never moves to another project.
 	"admin_support_requests",         // Operator support requests outlive deleted runs via ON DELETE SET NULL.
+	"run_change_log",                 // A delete entry outlives its run so HA followers evict it (WP5.4); pruned after 24 hours.
 	"archive_cleanup_jobs", "archive_version_cleanup_jobs", "capacity_instance_intents",
 )
 

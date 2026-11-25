@@ -58,7 +58,7 @@ func baselineObjects(dialect storeDialect) []baselineObject {
 			objects = append(objects, baselineObject{kind: "function", name: name})
 		}
 	} else {
-		for _, triggers := range [][]sqliteNamedTrigger{sqliteSchedulerContentTriggers(), sqliteStartAdmissionTriggers()} {
+		for _, triggers := range sqliteRevisionTriggerSets() {
 			for _, trigger := range triggers {
 				objects = append(objects, baselineObject{kind: "trigger", name: strings.ToLower(trigger.name), table: trigger.table})
 			}
@@ -161,7 +161,7 @@ func baselineTableNames(dialect storeDialect) []string {
 // baseline creates.
 func postgresBaselineFunctionNames() []string {
 	var names []string
-	for _, tracking := range []postgresDeferredRevisionTracking{postgresSchedulerContentTracking(), postgresStartAdmissionTracking()} {
+	for _, tracking := range postgresDeferredRevisionTrackings() {
 		names = append(names, strings.TrimSuffix(tracking.function, "()"))
 	}
 	for _, function := range postgresScriptRevisionFunctions() {
@@ -330,7 +330,7 @@ func (s *SQLiteStore) postgresTriggerFunctionRemedy(functions []string) string {
 func (s *SQLiteStore) postgresTriggerFunctionProblems() ([]string, error) {
 	type expected struct{ name, body string }
 	var functions []expected
-	for _, tracking := range []postgresDeferredRevisionTracking{postgresSchedulerContentTracking(), postgresStartAdmissionTracking()} {
+	for _, tracking := range postgresDeferredRevisionTrackings() {
 		body, ok := postgresFunctionBody(tracking.functionSQL)
 		if !ok {
 			return nil, fmt.Errorf("%s function has no dollar-quoted body", tracking.label)

@@ -1815,7 +1815,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 			return err
 		}
 	}
-	return nil
+	// A statement above may delete nothing, so the first revision-tracked
+	// event can be an admission-only one; both callers commit right after.
+	return lockPostgresRevisionSingletonsBeforeCommit(tx)
 }
 
 // lockProjectScenariosSQL locks a project's scenarios for its delete:

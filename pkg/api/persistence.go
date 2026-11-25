@@ -693,9 +693,25 @@ func (tr *TestRunner) loadStoredTests() {
 	if tr.testStore == nil {
 		return
 	}
+	// A booting follower starts its run change cursor at the revision read
+	// before the scan, so its first refresh applies only what changed since.
+	reader, _ := tr.testStore.(runChangeLogReader)
+	bootStartedAt := time.Now()
+	var head storage.RunChangeHead
+	headErr := errors.New("no run change log")
+	if reader != nil && !tr.holdsExecutionLeadership() {
+		head, headErr = reader.GetRunChangeHead()
+	}
 	tests, err := tr.testStore.ListTests(storage.AllProjects, nil)
 	if err != nil {
 		return
+	}
+	if headErr == nil {
+		defer func() {
+			if !tr.holdsExecutionLeadership() {
+				tr.runChangeSync = runChangeCursor{valid: true, revision: head.Revision, fullAt: bootStartedAt}
+			}
+		}()
 	}
 	for start := 0; start < len(tests); start += storedHydrationBatchSize {
 		batch := tests[start:min(start+storedHydrationBatchSize, len(tests))]
@@ -818,6 +834,158 @@ func (tr *TestRunner) reloadStoredTestsLocked() error {
 	return tr.reloadStoredTestSnapshotLocked(false)
 }
 
+// runChangeLogReader is the optional store capability behind incremental
+// follower refreshes (data-model remediation WP5.4).
+type runChangeLogReader interface {
+	GetRunChangeHead() (storage.RunChangeHead, error)
+	ListRunChangesAfter(after int64, limit int) ([]storage.RunChange, error)
+	GetTestsByIDs(ids []string) ([]*storage.TestRecord, error)
+}
+
+const (
+	// runChangeReconcileInterval bounds how long a follower trusts its run
+	// change cursor before a full reload reconciles it.
+	runChangeReconcileInterval = 5 * time.Minute
+	// runChangeMaxPending is the most log rows one incremental refresh
+	// applies; more falls back to a full reload.
+	runChangeMaxPending = 5000
+)
+
+// runChangeCursor is a follower's position in the run change log. testReloadMu
+// guards it.
+type runChangeCursor struct {
+	valid    bool
+	revision int64
+	// fullAt is when the full reload the cursor started from began.
+	fullAt time.Time
+	// retry are runs an earlier refresh, incremental or full, left alone (a
+	// live runtime or a passive operation owned them, or a run deleted from
+	// the store still ran here), read by id on every refresh until applied.
+	// An idle refresh is therefore 1 statement (the head), and 2 while any
+	// run is in retry. A run whose runtime snapshot needs repair or whose
+	// hydration failed is not retried here: its next row change or the
+	// periodic reconcile reloads it.
+	retry []string
+}
+
+// refreshStoredTestsForFollowerLocked brings a follower's runs up to date.
+// With a valid cursor it reads only the runs logged since; otherwise, and
+// whenever the log cannot answer (a store without it, a cursor behind the
+// pruned horizon, more than runChangeMaxPending entries, the periodic
+// reconcile), it reloads in full and starts a cursor at the revision it read
+// before the full scan. The caller holds testReloadMu.
+func (tr *TestRunner) refreshStoredTestsForFollowerLocked() error {
+	reader, ok := tr.testStore.(runChangeLogReader)
+	if !ok {
+		return tr.reloadStoredTestsLocked()
+	}
+	if tr.runChangeSync.valid && time.Since(tr.runChangeSync.fullAt) < runChangeReconcileInterval {
+		applied, err := tr.applyRunChangesLocked(reader)
+		if err != nil {
+			tr.runChangeSync = runChangeCursor{}
+			return err
+		}
+		if applied {
+			return nil
+		}
+	}
+	return tr.reloadStoredTestsFromRunChangeHeadLocked(reader)
+}
+
+// reloadStoredTestsFromRunChangeHeadLocked is the full reload that (re)starts
+// the cursor. The head is read before the scan, so a write committed during
+// the scan is applied again by the next incremental refresh.
+func (tr *TestRunner) reloadStoredTestsFromRunChangeHeadLocked(reader runChangeLogReader) error {
+	tr.runChangeSync = runChangeCursor{}
+	startedAt := time.Now()
+	head, headErr := reader.GetRunChangeHead()
+	deferred, err := tr.reloadStoredTestSnapshotDeferredLocked(false)
+	if err != nil {
+		return err
+	}
+	if headErr != nil {
+		slog.Warn("failed to read the run change revision; the next refresh reloads every run", "error", headErr)
+		return nil
+	}
+	if !tr.holdsExecutionLeadership() {
+		// The runs the reload left alone are read again by the next refresh,
+		// as an incremental refresh's are.
+		tr.runChangeSync = runChangeCursor{valid: true, revision: head.Revision, fullAt: startedAt, retry: deferred}
+	}
+	return nil
+}
+
+// applyRunChangesLocked applies the runs logged past the cursor. An idle
+// refresh is one statement (the head). It reports false, having changed
+// nothing, when only a full reload can answer.
+func (tr *TestRunner) applyRunChangesLocked(reader runChangeLogReader) (bool, error) {
+	cursor := tr.runChangeSync
+	head, err := reader.GetRunChangeHead()
+	if err != nil {
+		return false, err
+	}
+	if head.Revision == cursor.revision && len(cursor.retry) == 0 {
+		return true, nil
+	}
+	if cursor.revision < head.PrunedThrough || cursor.revision > head.Revision {
+		return false, nil
+	}
+	ids := make([]string, 0, len(cursor.retry))
+	requested := make(map[string]bool, len(cursor.retry))
+	request := func(id string) {
+		if !requested[id] {
+			requested[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range cursor.retry {
+		request(id)
+	}
+	next := cursor.revision
+	if head.Revision > cursor.revision {
+		changes, err := reader.ListRunChangesAfter(cursor.revision, runChangeMaxPending+1)
+		if err != nil {
+			return false, err
+		}
+		if len(changes) > runChangeMaxPending {
+			return false, nil
+		}
+		// The log is dense: every revision past the cursor up to the head
+		// has a row. A missing one was pruned after the head was read.
+		for _, change := range changes {
+			switch change.Revision {
+			case next + 1:
+				next++
+			case next:
+			default:
+				return false, nil
+			}
+			request(change.TestID)
+		}
+		if next < head.Revision {
+			return false, nil
+		}
+	}
+	records, err := reader.GetTestsByIDs(ids)
+	if err != nil {
+		return false, err
+	}
+	leaderAtStart := tr.holdsExecutionLeadership()
+	if leaderAtStart {
+		return false, nil
+	}
+	// A run whose row is gone (a delete entry, or a row deleted after its
+	// upsert entry) goes through the vanished-run handling; the by-id read
+	// is the confirmation.
+	deferred, err := tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{limitDeletes: true, deleteCandidates: requested, missingConfirmed: true},
+		leaderAtStart, tr.currentExecutionFenceToken())
+	if err != nil {
+		return false, err
+	}
+	tr.runChangeSync = runChangeCursor{valid: true, revision: next, fullAt: cursor.fullAt, retry: deferred}
+	return true, nil
+}
+
 // reloadStoredTestSnapshotLocked refreshes from the full table, or with
 // activeOnly from the rows that may still own live execution. An active-only
 // snapshot also re-reads every in-memory run that still looks active without a
@@ -825,35 +993,72 @@ func (tr *TestRunner) reloadStoredTestsLocked() error {
 // have finished or been deleted since, and run adoption must never act on it.
 // It prunes only those re-read runs whose rows are gone.
 func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
+	_, err := tr.reloadStoredTestSnapshotDeferredLocked(activeOnly)
+	return err
+}
+
+// reloadStoredTestSnapshotDeferredLocked is reloadStoredTestSnapshotLocked
+// that also returns the runs it left alone because a live runtime or a
+// passive operation owned them (applyStoredTestRecordsLocked), so a follower
+// can read them again after a full reload.
+func (tr *TestRunner) reloadStoredTestSnapshotDeferredLocked(activeOnly bool) ([]string, error) {
 	if tr.testStore == nil {
-		return nil
+		return nil, nil
 	}
 	leaderAtStart := tr.holdsExecutionLeadership()
 	executionFenceAtStart := tr.currentExecutionFenceToken()
-	sameExecutionEpoch := func() bool {
-		if tr.holdsExecutionLeadership() != leaderAtStart {
-			return false
-		}
-		return !tr.durableExecutionFence || tr.currentExecutionFenceToken() == executionFenceAtStart
+	if leaderAtStart {
+		// A leader never refreshes from the run change log, so a cursor kept
+		// from an earlier follower term would skip whatever changed while
+		// this replica led: the next follower refresh reloads in full.
+		tr.runChangeSync = runChangeCursor{}
 	}
 	var records []*storage.TestRecord
 	var err error
 	if lister, ok := tr.testStore.(activeTestRecordLister); activeOnly && ok {
 		records, err = lister.ListTestsByStatus(reloadActiveStatuses)
 	} else if activeOnly {
-		return nil
+		return nil, nil
 	} else {
 		records, err = tr.testStore.ListTests(storage.AllProjects, nil)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var staleActive map[string]bool
 	if activeOnly {
 		if records, staleActive, err = tr.appendStaleActiveRecordsLocked(records, executionFenceAtStart); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{limitDeletes: activeOnly, deleteCandidates: staleActive}, leaderAtStart, executionFenceAtStart)
+}
+
+// storedTestApplyScope says which in-memory runs an applied snapshot may
+// remove.
+type storedTestApplyScope struct {
+	// limitDeletes limits removal to deleteCandidates; otherwise every run the
+	// snapshot does not hold is a candidate (a full listing).
+	limitDeletes     bool
+	deleteCandidates map[string]bool
+	// missingConfirmed: the snapshot read every candidate by id, so a
+	// candidate it does not hold has no row and needs no second read.
+	missingConfirmed bool
+}
+
+// applyStoredTestRecordsLocked applies a durable snapshot of runs to the
+// in-memory map through the per-record path, then removes the candidate runs
+// the snapshot does not hold. It returns the ids it left alone for now
+// because a live runtime or a passive operation owns them, so an
+// incremental refresh can read them again.
+func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord, scope storedTestApplyScope, leaderAtStart bool, executionFenceAtStart string) ([]string, error) {
+	sameExecutionEpoch := func() bool {
+		if tr.holdsExecutionLeadership() != leaderAtStart {
+			return false
+		}
+		return !tr.durableExecutionFence || tr.currentExecutionFenceToken() == executionFenceAtStart
+	}
+	var deferred []string
 	seen := make(map[string]struct{}, len(records))
 	var prefetch *storedRunPrefetch
 	for index, record := range records {
@@ -868,7 +1073,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 			continue
 		}
 		if !sameExecutionEpoch() {
-			return fmt.Errorf("execution leadership changed while reloading tests")
+			return nil, fmt.Errorf("execution leadership changed while reloading tests")
 		}
 		// ListTests is the durable snapshot for this refresh. Re-reading every row
 		// with GetTest turned each follower poll into an avoidable N+1 query burst;
@@ -880,6 +1085,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 		liveLocally, pendingStopProof := decision.liveLocally, decision.pendingStopProof
 		passiveOperationInFlight, reuseReplicaState, retryHydration := decision.passiveOperationInFlight, decision.reuseReplicaState, decision.retryHydration
 		if liveLocally || passiveOperationInFlight {
+			deferred = append(deferred, record.ID)
 			continue
 		}
 		managedTest := managedTestFromRecord(record)
@@ -896,7 +1102,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 		}
 		if leaderAtStart && sameExecutionEpoch() && !pendingStopProof {
 			if err := tr.reconcileStoredActiveTestFrom(managedTest, prefetch); err != nil {
-				return fmt.Errorf("reconcile stored active test %s: %w", managedTest.ID, err)
+				return nil, fmt.Errorf("reconcile stored active test %s: %w", managedTest.ID, err)
 			}
 		}
 		// Rich history and archive materialization can be large and may touch
@@ -921,10 +1127,15 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 		// cancel func, so a later Stop/Abort could never stop the run.
 		if !sameExecutionEpoch() {
 			tr.mu.Unlock()
-			return fmt.Errorf("execution leadership changed while reloading tests")
+			return nil, fmt.Errorf("execution leadership changed while reloading tests")
 		}
 		current, currentOK := tr.tests[record.ID]
-		if currentOK && current != nil && (liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "" || (sameStoredTestIdentity(current, record) && isTerminalTestStatus(current.Status) && !isTerminalTestStatus(managedTest.Status))) {
+		if currentOK && current != nil && (liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "") {
+			tr.mu.Unlock()
+			deferred = append(deferred, record.ID)
+			continue
+		}
+		if currentOK && current != nil && sameStoredTestIdentity(current, record) && isTerminalTestStatus(current.Status) && !isTerminalTestStatus(managedTest.Status) {
 			tr.mu.Unlock()
 			continue
 		}
@@ -996,10 +1207,16 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 	tr.mu.RLock()
 	deleteCandidates := make(map[string]*ManagedTest)
 	for id, current := range tr.tests {
-		if _, ok := seen[id]; ok || liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) {
+		if _, ok := seen[id]; ok {
 			continue
 		}
-		if activeOnly && !staleActive[id] {
+		if scope.limitDeletes && !scope.deleteCandidates[id] {
+			continue
+		}
+		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) {
+			// A run gone from the snapshot that still runs here is removed
+			// once its runtime ends: read it again then.
+			deferred = append(deferred, id)
 			continue
 		}
 		deleteCandidates[id] = current
@@ -1007,17 +1224,24 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 	tr.mu.RUnlock()
 	for id, candidate := range deleteCandidates {
 		if !sameExecutionEpoch() {
-			return fmt.Errorf("execution leadership changed while reloading tests")
+			return nil, fmt.Errorf("execution leadership changed while reloading tests")
 		}
-		if durable, getErr := tr.testStore.GetTest(id); getErr == nil && durable != nil {
-			continue
-		} else if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
-			return fmt.Errorf("confirm deleted test %s: %w", id, getErr)
+		if !scope.missingConfirmed {
+			if durable, getErr := tr.testStore.GetTest(id); getErr == nil && durable != nil {
+				continue
+			} else if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
+				return nil, fmt.Errorf("confirm deleted test %s: %w", id, getErr)
+			}
 		}
 		tr.mu.Lock()
 		current := tr.tests[id]
-		if current != candidate || liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) {
+		if current != candidate {
 			tr.mu.Unlock()
+			continue
+		}
+		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) {
+			tr.mu.Unlock()
+			deferred = append(deferred, id)
 			continue
 		}
 		if current != nil {
@@ -1032,7 +1256,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 		tr.phaseLogs.Delete(id)
 		tr.mu.Unlock()
 	}
-	return nil
+	return deferred, nil
 }
 
 // storedTestReloadDecision is what reloadStoredTestSnapshotLocked decides for

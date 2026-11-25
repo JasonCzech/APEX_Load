@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "8812a4b88317bda98cdd2040ff7e164beae16f9e8846e5e5401a5c82bd733ae2",
+  "fingerprint": "43c12455749b3277c30bac93fdbb29eb2ce48e3b27a8805b195523f379a6a7b4",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3124,6 +3124,32 @@
       ]
     },
     {
+      "name": "run_change_log",
+      "primary_key": ["revision","test_id"],
+      "columns": [
+        {"name":"changed_at","type":"timestamp with time zone","not_null":true},
+        {"name":"op","type":"text","not_null":true},
+        {"name":"revision","type":"bigint","not_null":true},
+        {"name":"test_id","type":"text","not_null":true}
+      ],
+      "indexes": [
+        {"name":"idx_run_change_log_changed_at","columns":["changed_at"],"origin":"index","definition":"USING btree (changed_at)"},
+        {"name":"run_change_log_pkey","columns":["revision","test_id"],"unique":true,"origin":"primary_key","definition":"USING btree (revision, test_id)"}
+      ]
+    },
+    {
+      "name": "run_change_revision",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"id","type":"bigint","not_null":true},
+        {"name":"pruned_through","type":"bigint","not_null":true,"default":"0"},
+        {"name":"revision","type":"bigint","not_null":true}
+      ],
+      "indexes": [
+        {"name":"run_change_revision_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ]
+    },
+    {
       "name": "run_evidence_receipts",
       "primary_key": ["test_id","source_identity","source_generation"],
       "columns": [
@@ -4201,6 +4227,9 @@
         {"name":"idx_tests_status_start_time","columns":["status","start_time"],"descending":[false,true],"origin":"index","definition":"USING btree (status, start_time DESC)"},
         {"name":"idx_tests_timeslot","columns":["timeslot_id"],"origin":"index","definition":"USING btree (timeslot_id)"},
         {"name":"tests_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "triggers": [
+        "apexload_run_change_tests"
       ]
     },
     {

@@ -226,7 +226,7 @@ func (tr *TestRunner) refreshTestsForHARead() {
 	if err := tr.haTestRefresh.refresh(haTestRefreshInterval, func() error {
 		tr.testReloadMu.Lock()
 		defer tr.testReloadMu.Unlock()
-		return tr.reloadStoredTestsLocked()
+		return tr.refreshStoredTestsForFollowerLocked()
 	}); err != nil {
 		slog.Warn("failed to refresh tests for HA read", "error", err)
 	}
