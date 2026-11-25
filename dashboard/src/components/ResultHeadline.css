@@ -13,7 +13,7 @@
   min-width: 220px;
 }
 
-.results-library-source-table .results-actions-col { width: 176px; }
+.results-library-source-table .results-actions-col { width: 124px; }
 .results-library-source-table .results-select-col { width: 44px; }
 .results-library-source-table .results-source-col { width: 92px; }
 .results-library-source-table .reference-key-copy { flex-shrink: 0; white-space: nowrap; word-break: normal; }

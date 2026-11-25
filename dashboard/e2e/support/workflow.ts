@@ -384,8 +384,8 @@ export async function showLibraryFilters(page: Page) {
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
 }
 
-/** Opens a scenario for editing from its library row, where Edit sits in the More menu. */
+/** Opens a scenario for editing from its library row via the companion Details inspector. */
 export async function editScenarioFromRow(row: Locator, name: string) {
-  await row.getByRole('button', { name: /^More actions for/ }).click()
-  await row.getByRole('button', { name: `Edit ${name}`, exact: true }).click()
+  await row.locator('.workspace-row-primary').click()
+  await row.page().getByTestId('scenario-library-right-rail').getByRole('button', { name: `Edit ${name}`, exact: true }).click()
 }

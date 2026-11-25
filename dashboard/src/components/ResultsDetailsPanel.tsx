@@ -21,6 +21,7 @@ interface Props {
   deleting: boolean
   canManageTests: boolean
   hostItem?: LibraryCatalogItem
+  pushItem?: LibraryCatalogItem
   remoteItemHref?: string
   federationActionBlocked: boolean
   federationActionBlockedReason?: string
@@ -50,6 +51,7 @@ export default function ResultsDetailsPanel({
   deleting,
   canManageTests,
   hostItem,
+  pushItem,
   remoteItemHref,
   federationActionBlocked,
   federationActionBlockedReason,
@@ -125,6 +127,7 @@ export default function ResultsDetailsPanel({
               className="btn btn-sm btn-primary"
               disabled={transferDisabled}
               title={transferTitle}
+              aria-describedby={transferDisabled && transferTitle ? `pull-blocked-${remoteItem.id}` : undefined}
               onClick={() => onPullRemote(remoteItem, pullDestination)}
             >
               Pull
@@ -141,6 +144,9 @@ export default function ResultsDetailsPanel({
             </a>
           )}
         </div>
+        {canManageTests && transferDisabled && transferTitle && (
+          <p id={`pull-blocked-${remoteItem.id}`} className="settings-help-copy">{transferTitle}</p>
+        )}
         {!canManageTests && (
           <p className="settings-help-copy">Read-only access: pulling remote results requires test management permission.</p>
         )}
@@ -150,6 +156,7 @@ export default function ResultsDetailsPanel({
 
   if (row.externalImport) {
     const imported = row.externalImport
+    const resolvedImportPushItem = pushItem ?? row.item
     const archiveHref = imported.has_archive
       ? `/api/v1/library/results/${encodeURIComponent(imported.id)}/archive`
       : ''
@@ -180,8 +187,15 @@ export default function ResultsDetailsPanel({
                 Open Archive
               </DesktopApiResourceLink>
             )}
-            {canManageTests && row.item && onPushLocal && (
-              <button type="button" className="btn btn-sm btn-secondary" disabled={transferDisabled} title={transferTitle} onClick={() => onPushLocal(row.item!)}>
+            {canManageTests && resolvedImportPushItem && onPushLocal && (
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                disabled={transferDisabled}
+                title={transferTitle}
+                aria-describedby={transferDisabled && transferTitle ? `push-blocked-${imported.id}` : undefined}
+                onClick={() => onPushLocal(resolvedImportPushItem)}
+              >
                 Push
               </button>
             )}
@@ -191,6 +205,9 @@ export default function ResultsDetailsPanel({
               </button>
             )}
           </div>
+          {canManageTests && resolvedImportPushItem && transferDisabled && transferTitle && (
+            <p id={`push-blocked-${imported.id}`} className="settings-help-copy">{transferTitle}</p>
+          )}
 
           <dl className="settings-help-kv">
             <div>
@@ -230,6 +247,7 @@ export default function ResultsDetailsPanel({
 
   const test = row.test
   if (!test) return null
+  const resolvedPushItem = pushItem ?? row.item
   const displayStatus = resolvedStatus || row.status
   const pauseSeconds = test.cumulative_pause_ns ? Math.round(test.cumulative_pause_ns / 1_000_000_000) : 0
   const planLink = test.execution_plan
@@ -281,8 +299,15 @@ export default function ResultsDetailsPanel({
               {test.baseline_pinned ? 'Unpin Baseline' : 'Pin Baseline'}
             </button>
           )}
-          {canManageTests && row.item && onPushLocal && (
-            <button type="button" className="btn btn-sm btn-ghost" disabled={transferDisabled} title={transferTitle} onClick={() => onPushLocal(row.item!)}>
+          {canManageTests && resolvedPushItem && onPushLocal && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={transferDisabled}
+              title={transferTitle}
+              aria-describedby={transferDisabled && transferTitle ? `push-blocked-${test.id}` : undefined}
+              onClick={() => onPushLocal(resolvedPushItem)}
+            >
               Push
             </button>
           )}
@@ -297,6 +322,9 @@ export default function ResultsDetailsPanel({
             </button>
           )}
         </div>
+        {canManageTests && resolvedPushItem && transferDisabled && transferTitle && (
+          <p id={`push-blocked-${test.id}`} className="settings-help-copy">{transferTitle}</p>
+        )}
 
         <dl className="settings-help-kv">
           <div>

@@ -115,7 +115,7 @@ const SCENARIO_LIBRARY_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Column · Sortable',
     title: 'Runs',
     summary:
-      'Total recorded results linked to this scenario. Click the row or choose View runs in More to browse past runs in Details.',
+      'Total recorded results linked to this scenario. Click the row to browse and refresh past runs in Details.',
   },
   'col-updated': {
     id: 'col-updated',
@@ -129,7 +129,7 @@ const SCENARIO_LIBRARY_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Column',
     title: 'Row actions',
     summary:
-      'Primary New run (or Inspect for viewers) action with Edit, Edit run settings, Edit data, Duplicate, Add to plan, Archive/Restore, and Delete inside More.',
+      'Primary New run (or Inspect for viewers; Pull for remote items). Secondary actions—Edit, Edit run settings, Edit data, Duplicate, Add to plan, Archive/Restore, transfer, and Delete—live in the Details panel.',
   },
   'plan-run-mode': {
     id: 'plan-run-mode',
