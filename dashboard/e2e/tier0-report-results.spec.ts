@@ -97,7 +97,7 @@ test('[U16] a finished run produces a report and stays findable in results', asy
   await expect(resultRow.locator('td').last(), 'sticky actions must obscure scrolled table text').toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
   const originalViewport = page.viewportSize()
   await page.setViewportSize({ width: 923, height: 987 })
-  await expect(resultRow.locator('.results-compact-status')).toBeVisible()
+  await expect(resultRow.locator('.status-badge')).toBeVisible()
   const nameBounds = await resultRow.locator('.cell-name > div').first().boundingBox()
   const actionBounds = await resultRow.locator('td').last().boundingBox()
   expect(nameBounds && actionBounds && nameBounds.x + nameBounds.width <= actionBounds.x, 'the run name must stay clear of sticky actions').toBeTruthy()

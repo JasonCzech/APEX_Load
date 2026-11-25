@@ -79,7 +79,11 @@ func (s *SQLiteStore) ReserveDynatraceScanFenced(project, jobID, attempt string,
 	if err != nil {
 		return false, err
 	}
-	if _, err = tx.Exec(`UPDATE run_monitor_jobs SET payload=? WHERE id=? AND project_id=?`, string(body), jobID, project); err != nil {
+	values, err := runMonitorJobPayloadValues(string(body))
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(`UPDATE run_monitor_jobs SET `+runMonitorJobPayloadSet+` WHERE id=? AND project_id=?`, joinArgs(values, []any{jobID, project})...); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

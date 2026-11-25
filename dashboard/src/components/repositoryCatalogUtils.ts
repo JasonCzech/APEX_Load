@@ -42,14 +42,22 @@ export interface RepositoryAssetRow {
   projectName?: string
   categoryId?: string
   categoryName?: string
+  applicationId?: string
+  applicationName?: string
+  scenarioId?: string
+  scenarioName?: string
+  refKey?: string
   releaseId?: string
   releaseName?: string
   releaseIds: string[]
   releaseNames: string[]
+  assignedReleaseNames?: string[]
+  runReleaseNames?: string[]
   protocol?: string
   status?: string
   summary: string
   detail?: string
+  description?: string
   /** Labelled facts behind the row's info badge (detail is these, joined). */
   facts?: Array<{ label: string; value: string }>
   createdAt?: string
@@ -59,11 +67,16 @@ export interface RepositoryAssetRow {
   searchText: string
 }
 
+export type RepositoryStructureSelection =
+  | { kind: 'category'; categoryId: string; name: string; description?: string; projects: Project[] }
+  | { kind: 'project'; project: Project; categoryName: string; releases: Release[]; counts: Record<RepositoryAssetKind, number> }
+
 export interface RepositoryCatalogBuildInput {
   activeDomain: Domain | null
   activeApplication?: Application | null
   categories: RepositoryCategory[]
   projects: Project[]
+  applicationsByProject?: Record<string, Application[]>
   releasesByProject: Record<string, Release[]>
   scriptsByProject: Record<string, StoredScript[]>
   scenariosByProject: Record<string, StoredScenario[]>
@@ -209,6 +222,43 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
   const scopedProjects = domainScopedProjects(input.activeDomain, input.projects)
   const projectMap = new Map(scopedProjects.map(project => [project.id, project]))
   const categoryMap = new Map(input.categories.map(category => [category.id, category]))
+  const applicationMap = new Map<string, Application>()
+  if (input.activeApplication) {
+    applicationMap.set(input.activeApplication.id, input.activeApplication)
+  }
+  Object.values(input.applicationsByProject || {}).flat().forEach(application => {
+    applicationMap.set(application.id, application)
+  })
+  const scenarioNameByProject = new Map<string, Map<string, string>>()
+  for (const [projectId, scenarios] of Object.entries(input.scenariosByProject)) {
+    const scenarioNames = new Map<string, string>()
+    for (const scenario of scenarios) {
+      scenarioNames.set(scenario.id, scenario.name)
+      if (scenario.library_assignment?.application?.id && !applicationMap.has(scenario.library_assignment.application.id)) {
+        applicationMap.set(scenario.library_assignment.application.id, {
+          id: scenario.library_assignment.application.id,
+          project_id: projectId,
+          name: scenario.library_assignment.application.name,
+          created_at: '',
+          updated_at: '',
+        })
+      }
+    }
+    scenarioNameByProject.set(projectId, scenarioNames)
+  }
+  for (const [projectId, scripts] of Object.entries(input.scriptsByProject)) {
+    for (const script of scripts) {
+      if (script.library_assignment?.application?.id && !applicationMap.has(script.library_assignment.application.id)) {
+        applicationMap.set(script.library_assignment.application.id, {
+          id: script.library_assignment.application.id,
+          project_id: projectId,
+          name: script.library_assignment.application.name,
+          created_at: '',
+          updated_at: '',
+        })
+      }
+    }
+  }
   const releaseMap = new Map<string, Release>()
   const activeApplicationId = input.activeApplication?.id || ''
 
@@ -255,9 +305,12 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
     for (const release of releases) {
       if (!releaseMatchesApplication(release, activeApplicationId)) continue
       const archived = Boolean(release.archived_at)
-		const memberReleaseIds = Object.values(release.member_ids || {})
-		rows.push({
-			id: release.id,
+      const memberReleaseIds = Object.values(release.member_ids || {})
+      const applicationName = release.application_id
+        ? (applicationMap.get(release.application_id)?.name || `Application ${release.application_id}`)
+        : undefined
+      rows.push({
+        id: release.id,
         kind: 'release',
         kindLabel: KIND_LABELS.release,
         name: release.name,
@@ -265,18 +318,21 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         projectName: project.name,
         categoryId: project.category_id,
         categoryName: category?.name || 'Uncategorized',
+        applicationId: release.application_id,
+        applicationName,
         releaseId: release.id,
         releaseName: release.name,
-			releaseIds: unique([release.id, release.group_id, ...memberReleaseIds]),
+        releaseIds: unique([release.id, release.group_id, ...memberReleaseIds]),
         releaseNames: [release.name],
+        assignedReleaseNames: [release.name],
         status: archived ? 'Archived' : 'Active',
-        summary: release.application_id ? `Application ${release.application_id}` : 'Project release',
+        summary: applicationName || 'Project release',
         detail: project.name,
         createdAt: release.created_at,
         updatedAt: release.updated_at,
         lastActivityAt: newestTimestamp([release.archived_at, release.updated_at, release.created_at]),
         archived,
-        searchText: buildSearchText([release.id, release.name, release.application_id, project.name, category?.name, archived ? 'archived' : 'active', 'release']),
+        searchText: buildSearchText([release.id, release.name, release.application_id, applicationName, project.name, category?.name, archived ? 'archived' : 'active', 'release']),
       })
     }
   }
@@ -300,6 +356,11 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         ...releaseIdsFromRefs(scriptReleaseRefs),
       ])
       const status = script.authoring_health?.status || 'Not assessed'
+      const assignedReleaseRefs = releaseRefsForApplication(script.library_assignment?.releases, activeApplicationId, releaseMap)
+      const historicalReleaseRefs = releaseRefsForApplication([
+        ...(script.associated_releases || []),
+        ...(script.scenario_run_releases || []),
+      ], activeApplicationId, releaseMap)
       rows.push({
         id: script.id,
         kind: 'script',
@@ -309,16 +370,21 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         projectName: project.name,
         categoryId: project.category_id,
         categoryName: category?.name || 'Uncategorized',
+        applicationId: script.library_assignment?.application?.id,
+        applicationName: script.library_assignment?.application?.name,
+        refKey: script.ref_key,
         releaseName: releaseNames.join(', '),
         releaseIds,
         releaseNames,
+        assignedReleaseNames: releaseNamesFromRefs(assignedReleaseRefs),
+        runReleaseNames: releaseNamesFromRefs(historicalReleaseRefs),
         protocol: script.protocol || 'http',
         status,
         summary: `${script.version || '1.0.0'} · ${plural(script.scenario_count || 0, 'scenario')}`,
         ...libraryAssignmentFacts(script),
         createdAt: script.created_at,
         lastActivityAt: newestTimestamp([script.last_run_at, script.created_at]),
-        searchText: buildSearchText([script.id, script.name, script.protocol, script.version, status, project.name, category?.name, releaseNames, 'script', script.library_assignment?.application ? '' : 'unassigned']),
+        searchText: buildSearchText([script.id, script.ref_key, script.name, script.protocol, script.version, status, project.name, category?.name, releaseNames, script.library_assignment?.application?.name, 'script', script.library_assignment?.application ? '' : 'unassigned']),
       })
     }
   }
@@ -335,6 +401,8 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
       const releaseIds = releaseIdsFromRefs(scenarioReleaseRefs)
       const protocols = protocolListFromScenario(scenario)
       const status = 'Saved'
+      const assignedReleaseRefs = releaseRefsForApplication(scenario.library_assignment?.releases, activeApplicationId, releaseMap)
+      const historicalReleaseRefs = releaseRefsForApplication(scenario.associated_releases, activeApplicationId, releaseMap)
       rows.push({
         id: scenario.id,
         kind: 'scenario',
@@ -344,9 +412,14 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         projectName: project.name,
         categoryId: project.category_id,
         categoryName: category?.name || 'Uncategorized',
+        applicationId: scenario.library_assignment?.application?.id,
+        applicationName: scenario.library_assignment?.application?.name,
+        refKey: scenario.ref_key,
         releaseName: releaseNames.join(', '),
         releaseIds,
         releaseNames,
+        assignedReleaseNames: releaseNamesFromRefs(assignedReleaseRefs),
+        runReleaseNames: releaseNamesFromRefs(historicalReleaseRefs),
         protocol: protocols,
         status,
         summary: `${scenarioModeLabel(scenario.scenario_mode)} · ${scenario.duration || 'No duration'} · ${plural(scenario.script_count || scenario.scripts.length, 'script')} · ${plural(scenario.result_count || 0, 'run')}`,
@@ -356,12 +429,14 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         lastActivityAt: newestTimestamp([scenario.last_run_at, scenario.updated_at, scenario.created_at]),
         searchText: buildSearchText([
           scenario.id,
+          scenario.ref_key,
           scenario.name,
           status,
           scenario.duration,
           protocols,
           project.name,
           category?.name,
+          scenario.library_assignment?.application?.name,
           releaseNames,
           (scenario.scripts || []).map(script => `${script.name || ''} ${script.script_name || ''} ${script.script_id || ''}`),
           (scenario.data_pools || []).map(pool => `${pool.alias || ''} ${pool.pool_name || ''} ${pool.pool_id || ''}`),
@@ -375,10 +450,14 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
     const project = projectMap.get(projectId)
     if (!project) continue
     const category = project.category_id ? categoryMap.get(project.category_id) : undefined
+    const scenarioNames = scenarioNameByProject.get(projectId)
     for (const test of tests) {
       if (!testMatchesApplication(test, activeApplicationId, releaseMap)) continue
       const release = test.release_id ? releaseMap.get(test.release_id) : undefined
       const protocols = protocolListFromTest(test)
+      const resolvedAppId = test.application_id || release?.application_id
+      const applicationName = resolvedAppId ? applicationMap.get(resolvedAppId)?.name : undefined
+      const scenarioName = test.scenario_id ? scenarioNames?.get(test.scenario_id) : undefined
       rows.push({
         id: test.id,
         kind: 'test',
@@ -388,19 +467,26 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         projectName: project.name,
         categoryId: project.category_id,
         categoryName: category?.name || 'Uncategorized',
+        applicationId: resolvedAppId,
+        applicationName,
+        scenarioId: test.scenario_id,
+        scenarioName,
+        refKey: test.ref_key,
         releaseId: test.release_id,
         releaseName: release?.name,
         releaseIds: compact([test.release_id]),
         releaseNames: compact([release?.name]),
+        runReleaseNames: compact([release?.name]),
         protocol: protocols,
         status: testOutcomeStatus(test.status, Boolean(test.stopped_by_subject)),
         summary: `${test.total_vusers || 0} VUsers · ${test.duration || 'No duration'}`,
-        detail: test.scenario_id ? `Scenario ${test.scenario_id}` : 'Ad hoc run',
+        detail: scenarioName || (test.scenario_id ? `Scenario ${test.scenario_id}` : 'Ad hoc run'),
         createdAt: test.created_at,
         updatedAt: test.ended_at || test.started_at,
         lastActivityAt: newestTimestamp([test.ended_at, test.started_at, test.created_at]),
         searchText: buildSearchText([
           test.id,
+          test.ref_key,
           test.name,
           testOutcomeStatus(test.status, Boolean(test.stopped_by_subject)),
           protocols,
@@ -408,8 +494,10 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
           test.total_vusers,
           project.name,
           category?.name,
+          applicationName,
           release?.name,
           test.scenario_id,
+          scenarioName,
           (test.groups || []).map(group => `${group.name || ''} ${group.script_name || ''} ${group.script_id || ''}`),
           'test run',
         ]),
@@ -438,6 +526,7 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
         status: archived ? 'Archived' : 'Active',
         summary: fieldCount ? plural(fieldCount, 'field') : 'No schema fields',
         detail: pool.description || 'Shared scenario data',
+        description: pool.description,
         createdAt: pool.created_at,
         updatedAt: pool.updated_at,
         lastActivityAt: newestTimestamp([pool.archived_at, pool.updated_at, pool.created_at]),
@@ -532,9 +621,10 @@ export function sortRepositoryRows(rows: RepositoryAssetRow[], sort: RepositoryC
   return [...rows].sort((a, b) => {
     const left = sortValue(a, sort.key)
     const right = sortValue(b, sort.key)
-    if (sort.key === 'created_at' || sort.key === 'updated_at' || sort.key === 'last_activity') {
-      return ((Date.parse(left) || 0) - (Date.parse(right) || 0)) * direction
-    }
-    return String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: 'base' }) * direction
+    const primary = (sort.key === 'created_at' || sort.key === 'updated_at' || sort.key === 'last_activity')
+      ? ((Date.parse(left) || 0) - (Date.parse(right) || 0)) * direction
+      : String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: 'base' }) * direction
+    if (primary !== 0) return primary
+    return a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)
   })
 }

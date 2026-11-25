@@ -176,6 +176,12 @@ var intendedAddedTables = []struct {
 	table       string
 	foreignKeys []string
 	indexes     []string
+	// integerKey marks an INTEGER PRIMARY KEY, which SQLite stores as the
+	// rowid with no autoindex.
+	integerKey bool
+	// checks are the columns with a CHECK, each a <table>_<column>_check
+	// constraint on PostgreSQL.
+	checks []string
 }{
 	{table: "run_report_annotations", foreignKeys: []string{"test_id"}},
 	{table: "run_report_verdicts", foreignKeys: []string{"test_id"}},
@@ -185,6 +191,80 @@ var intendedAddedTables = []struct {
 	// key leading on service_account_id, which also serves its foreign key.
 	{table: "service_account_role_bindings", foreignKeys: []string{"service_account_id"}, indexes: []string{"idx_service_account_role_bindings_scope_type_scope_id"}},
 	{table: "service_account_scopes", foreignKeys: []string{"service_account_id"}},
+	// The run change log (WP5.4): a singleton revision and the log, whose
+	// test_id has no foreign key (owner-approved R7 exception).
+	{table: "run_change_revision", integerKey: true, checks: []string{"id", "revision", "pruned_through"}},
+	{table: "run_change_log", indexes: []string{"idx_run_change_log_changed_at"}, checks: []string{"op"}},
+	// The data pools a script's datasets link (WP5.6), kept in step with
+	// scripts.data_sources by syncScriptDerivedRowsTx.
+	{table: "script_data_pool_links", foreignKeys: []string{"script_id", "project_id", "pool_id"},
+		indexes: []string{"idx_script_data_pool_links_project_id", "idx_script_data_pool_links_pool_id"}},
+}
+
+// intendedAddedPlainColumns are columns the baseline adds to a reference
+// table with no foreign key, with the indexes it adds on them: the promoted
+// copies of filtered JSON fields (WP5.6). withoutIntendedPlainColumns takes
+// them out of the table's "catalog:" and "table:" objects, and
+// baselineAddedObjects lists the indexes.
+var intendedAddedPlainColumns = []struct {
+	table            string
+	columns, indexes []string
+}{
+	{table: "scripts", columns: []string{"import_source"}, indexes: []string{"idx_scripts_project_id_import_source"}},
+	{table: "run_monitor_jobs", columns: []string{"pack", "has_provider_cursor", "retired_continuations_pending"},
+		indexes: []string{"idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id"}},
+}
+
+// withoutIntendedPlainColumns strips the intendedAddedPlainColumns (and, from
+// a "catalog:" object, their indexes) after checking each appears once.
+func withoutIntendedPlainColumns(t *testing.T, key, definition string) string {
+	t.Helper()
+	prefix, table, ok := strings.Cut(key, ":")
+	if !ok || (prefix != "catalog" && prefix != "table") {
+		return definition
+	}
+	strip := func(what string, pattern *regexp.Regexp) {
+		if got := len(pattern.FindAllString(definition, -1)); got != 1 {
+			t.Errorf("%s: the added %s appears %d times, want once", key, what, got)
+		}
+		definition = pattern.ReplaceAllString(definition, "")
+	}
+	for _, change := range intendedAddedPlainColumns {
+		if change.table != table {
+			continue
+		}
+		for _, column := range change.columns {
+			name := regexp.QuoteMeta(column)
+			if prefix == "table" {
+				strip("column "+column, regexp.MustCompile(`(?m)^[ \t]*`+name+`[ |][^\n]*\n`))
+			} else {
+				strip("column "+column, regexp.MustCompile(`\{"Name":"`+name+`","Type":[^}]*\},?`))
+			}
+		}
+		if prefix == "catalog" {
+			for _, index := range change.indexes {
+				strip("index "+index, regexp.MustCompile(`\{"Name":"`+regexp.QuoteMeta(index)+`"[^}]*\},?`))
+			}
+		}
+		definition = strings.ReplaceAll(definition, ",]", "]")
+	}
+	return definition
+}
+
+// intendedAddedRoutines are the triggers (and on PostgreSQL the function) the
+// baseline adds on purpose: the run change log's triggers on tests (WP5.4).
+// The tests catalog object lists the triggers; withoutIntendedObjectChange
+// takes them out of it.
+var intendedAddedRoutines = map[storeDialect][]string{
+	storeDialectSQLite:   {"trigger:apexload_run_change_delete", "trigger:apexload_run_change_insert", "trigger:apexload_run_change_update"},
+	storeDialectPostgres: {"trigger:tests.apexload_run_change_tests", "constraint:tests.apexload_run_change_tests", "function:apexload_log_run_change()"},
+}
+
+// intendedTestsTriggers is the tests catalog object's trigger list, as the
+// baseline builds it and as the reference held it.
+var intendedTestsTriggers = map[storeDialect][2]string{
+	storeDialectSQLite:   {`"Triggers":["apexload_run_change_delete","apexload_run_change_insert","apexload_run_change_update"]`, `"Triggers":null`},
+	storeDialectPostgres: {`"Triggers":["apexload_run_change_tests"]`, `"Triggers":null`},
 }
 
 // intendedRemovedColumns are reference columns the baseline drops on purpose:
@@ -311,10 +391,24 @@ func baselineAddedObjects(dialect storeDialect) map[string]bool {
 			for _, column := range change.foreignKeys {
 				added["constraint:"+change.table+".apexload_fk_"+change.table+"_"+column] = true
 			}
-		} else {
+			for _, column := range change.checks {
+				added["constraint:"+change.table+"."+change.table+"_"+column+"_check"] = true
+			}
+		} else if !change.integerKey {
 			indexes = append(indexes, "sqlite_autoindex_"+change.table+"_1")
 		}
 		for _, index := range indexes {
+			added["index:"+index] = true
+			if dialect == storeDialectPostgres {
+				added["relation:"+index] = true
+			}
+		}
+	}
+	for _, key := range intendedAddedRoutines[dialect] {
+		added[key] = true
+	}
+	for _, change := range intendedAddedPlainColumns {
+		for _, index := range change.indexes {
 			added["index:"+index] = true
 			if dialect == storeDialectPostgres {
 				added["relation:"+index] = true
@@ -562,6 +656,7 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 	definition = withoutIntendedProjectIDConstraint(t, dialect, key, definition)
 	definition = withoutWP45References(t, dialect, key, definition)
 	definition = withoutWP46DeleteActions(t, dialect, key, definition)
+	definition = withoutIntendedPlainColumns(t, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
 	// was auto-assigned (scripts_only_run_scenario.go), and
 	// tests.terminal_summary_json holds a finished run's summary (WP5.3):
@@ -573,6 +668,13 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 			}
 			definition = intendedTestsColumnJSON(column).ReplaceAllString(definition, "")
 			definition = intendedTestsColumnLine(column).ReplaceAllString(definition, "")
+		}
+		if strings.HasPrefix(key, "catalog:") {
+			triggers := intendedTestsTriggers[dialect]
+			if strings.Count(definition, triggers[0]) != 1 {
+				t.Errorf("%s does not list the run change triggers once: want %s", key, triggers[0])
+			}
+			definition = strings.Replace(definition, triggers[0], triggers[1], 1)
 		}
 		return definition
 	}
@@ -665,6 +767,10 @@ func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
 			want[table] = append([]string(nil), tableRows...)
 		}
 	}
+	for _, row := range baselineIntendedAddedRows {
+		want[row.table] = append(want[row.table], row.baseline)
+		sort.Strings(want[row.table])
+	}
 	for _, change := range baselineIntendedRowChanges {
 		replaced := false
 		for i, row := range want[change.table] {
@@ -687,6 +793,12 @@ func assertBaselineMatchesReference(t *testing.T, s *SQLiteStore) {
 			t.Errorf("fresh %s seed rows of %s differ:\n got %q\nwant %q", dialect, table, got, wantRows)
 		}
 	}
+}
+
+// baselineIntendedAddedRows are seed rows of intendedAddedTables: the run
+// change singleton at its first revision (WP5.4).
+var baselineIntendedAddedRows = []struct{ table, baseline string }{
+	{table: "run_change_revision", baseline: "id=1|pruned_through=0|revision=1"},
 }
 
 // baselineIntendedRowChanges are the seed rows the baseline deliberately

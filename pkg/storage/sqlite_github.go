@@ -667,6 +667,9 @@ func (s *SQLiteStore) CommitGitHubScriptImport(script *dsl.Script, link *GitHubS
 		if affected != 1 {
 			return GitHubScriptImportConflict, nil
 		}
+		if err := syncWrittenScriptDerivedRowsTx(tx, script, encoded); err != nil {
+			return GitHubScriptImportConflict, err
+		}
 		if err := s.upsertGitHubScriptLinkTx(tx, link); err != nil {
 			return GitHubScriptImportConflict, err
 		}
@@ -728,6 +731,9 @@ func (s *SQLiteStore) CommitGitHubScriptImport(script *dsl.Script, link *GitHubS
 		}
 		if affected != 1 {
 			return GitHubScriptImportConflict, nil
+		}
+		if err := syncWrittenScriptDerivedRowsTx(tx, script, encoded); err != nil {
+			return GitHubScriptImportConflict, err
 		}
 	} else {
 		*script = *current

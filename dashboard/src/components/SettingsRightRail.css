@@ -133,6 +133,9 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+.settings-companion-card-header > .settings-companion-card-heading {
   flex: 1 1 160px;
 }
 

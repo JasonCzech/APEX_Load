@@ -616,11 +616,6 @@ describe('ScriptsPage', () => {
       'project-1',
       Array.from({ length: 20 }, (_, index) => `TOKEN_${index + 1}`).sort(),
     )
-    await act(async () => {
-      const rows = container.querySelector<HTMLSelectElement>('select[aria-label="Script library rows per page"]')!
-      rows.value = 'all'
-      rows.dispatchEvent(new Event('change', { bubbles: true }))
-    })
     const readyRow = Array.from(container.querySelectorAll('tr')).find(row => row.textContent?.includes('Script 1'))
     const stillPendingRow = Array.from(container.querySelectorAll('tr')).find(row => row.textContent?.includes('Script 2'))
     expect(healthLabels(readyRow)).not.toContain('Checking secrets')
@@ -837,7 +832,7 @@ describe('ScriptsPage', () => {
 
     await flushPromises()
 
-    expect(container.textContent).toContain('Authoring Health Inputs')
+    expect(container.textContent).toContain('Authoring health inputs')
     expect(container.textContent).toContain('warnings · warning · 1')
     expect(container.textContent).toContain('Validation warnings need review before promotion.')
 
@@ -1965,9 +1960,10 @@ describe('ScriptsPage', () => {
     await flushPromises()
 
     const headers = Array.from(container.querySelectorAll('th')).map(th => th.textContent || '')
-    expect(headers.some(header => header.includes('Run releases'))).toBe(true)
-    expect(headers.some(header => header.includes('Created'))).toBe(true)
+    expect(headers.some(header => header.includes('Script'))).toBe(true)
+    expect(headers.some(header => header.includes('Protocol'))).toBe(true)
     expect(headers.some(header => header.includes('Folder'))).toBe(true)
+    expect(headers.some(header => header.includes('Assignment'))).toBe(true)
     expect(container.textContent).toContain('Checkout Script')
     expect(container.textContent).toContain('Payments Script')
 
@@ -4053,6 +4049,65 @@ describe('ScriptsPage', () => {
       expect(editorEl?.getAttribute('data-retained-needs-review')).toBe('true')
       expect(editorEl?.getAttribute('data-retained-created-secrets')).toBe('JSON_SECRET')
     }, { timeout: 5000 })
+  })
+
+  it('displays hierarchical folder paths, searches by ref key and folder path, inspects rows in Details, and opens Edit on double-click', async () => {
+    apiMock.listFolders.mockResolvedValueOnce({
+      folders: [
+        { id: 'folder-parent', name: 'Checkout', category: 'scripts', project_id: 'project-1' },
+        { id: 'folder-child', name: 'API', parent_id: 'folder-parent', category: 'scripts', project_id: 'project-1' },
+      ],
+      count: 2,
+    } as never)
+    apiMock.listScripts.mockResolvedValueOnce({
+      scripts: [
+        {
+          ...scriptRecord('script-nested', 'Order Placement', 'project-1'),
+          ref_key: 'CHK-SCR-0099-v2',
+          folder_id: 'folder-child',
+          associated_releases: [{ id: 'rel-1', name: 'PI31' }],
+        },
+        {
+          ...scriptRecord('script-other', 'Healthcheck Ping', 'project-1'),
+          ref_key: 'HLT-SCR-0001-v1',
+        },
+      ],
+      count: 2,
+    })
+
+    await act(async () => {
+      root.render(<ScriptsPage />)
+    })
+    await flushPromises()
+
+    const folderSelect = container.querySelector<HTMLSelectElement>('select.library-folder-filter')!
+    expect(Array.from(folderSelect.options).map(option => option.textContent)).toContain('Checkout / API')
+    expect(container.textContent).toContain('Checkout / API')
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    await act(async () => { setInputValue(searchInput, 'CHK-SCR-0099-v2') })
+    expect(container.textContent).toContain('Order Placement')
+    expect(container.textContent).not.toContain('Healthcheck Ping')
+
+    await act(async () => { setInputValue(searchInput, 'Checkout / API') })
+    expect(container.textContent).toContain('Order Placement')
+
+    const row = Array.from(container.querySelectorAll('tbody > tr')).find(candidate => candidate.textContent?.includes('Order Placement'))!
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="script-library-right-rail"]')!
+    expect(rail.textContent).toContain('CHK-SCR-0099-v2')
+    expect(rail.textContent).toContain('Checkout / API')
+    expect(rail.textContent).toContain('PI31')
+
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    await flushPromises()
+    expect(apiMock.getScript).toHaveBeenCalledWith('script-nested')
   })
 })
 

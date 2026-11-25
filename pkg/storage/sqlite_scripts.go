@@ -70,6 +70,9 @@ func (s *SQLiteStore) SaveScript(script *dsl.Script) error {
 	} else if affected != 1 {
 		return fmt.Errorf("script %q changed concurrently", script.ID)
 	}
+	if err := syncWrittenScriptDerivedRowsTx(tx, script, encoded); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -143,6 +146,11 @@ func (s *SQLiteStore) createScriptAuthoringIfAbsent(script *dsl.Script, completi
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return nil, err
+	}
+	if rows == 1 {
+		if err := syncWrittenScriptDerivedRowsTx(tx, script, encoded); err != nil {
+			return nil, err
+		}
 	}
 	snapshot, snapshotErr := readScriptAuthoringSnapshotTx(tx, script.ID)
 	if snapshotErr != nil {
@@ -365,6 +373,9 @@ func (s *SQLiteStore) updateScriptConditional(
 	if rows != 1 {
 		return nil, ErrScriptAuthoringConflict
 	}
+	if err := syncWrittenScriptDerivedRowsTx(tx, script, encoded); err != nil {
+		return nil, err
+	}
 	snapshot, err := readScriptAuthoringSnapshotTx(tx, script.ID)
 	if err != nil {
 		return nil, err
@@ -485,8 +496,7 @@ type storedScriptJSON struct {
 }
 
 // canonicalStoredDataSources spells every data_pool link's type exactly, so
-// the stored text carries "type":"data_pool" and the delete guard's scan can
-// match it without lowercasing every script's data.
+// the stored text carries one spelling of "type":"data_pool".
 func canonicalStoredDataSources(sources []dsl.DataSource) []dsl.DataSource {
 	for i := range sources {
 		if sources[i].IsDataPoolLink() && sources[i].Type != dsl.DataSourceTypeDataPool {

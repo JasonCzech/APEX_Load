@@ -53,6 +53,17 @@
   border: 1px solid var(--border);
   border-radius: var(--radius, 8px);
   background: var(--bg-surface, var(--bg-secondary));
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pp-row:hover {
+  background: var(--bg-hover);
+}
+
+.pp-row.is-inspected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-surface, var(--bg-secondary)));
 }
 
 .pp-row-main {

@@ -1744,6 +1744,11 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 		{`DELETE FROM scenario_scripts WHERE script_id IN (SELECT id FROM scripts WHERE project_id = ?)`, []any{id}},
 
 		// Shared data and authoring assets.
+		// Script links hold a key to the pool with no delete action, so they
+		// go before the pools (the scripts' cascade would come too late).
+		// A link to one of the project's pools from another project's script
+		// (validation refuses one) would block the pool delete too, so it goes.
+		{`DELETE FROM script_data_pool_links WHERE project_id = ? OR pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id, id}},
 		{`DELETE FROM shared_data_pool_rows WHERE pool_id IN (SELECT id FROM shared_data_pools WHERE project_id = ?)`, []any{id}},
 		{`DELETE FROM shared_data_pools WHERE project_id = ?`, []any{id}},
 		{`DELETE FROM authoring_sessions WHERE project_id = ?`, []any{id}},
@@ -1815,7 +1820,9 @@ func deleteProjectGraphTx(tx *storeTx, id string) error {
 			return err
 		}
 	}
-	return nil
+	// A statement above may delete nothing, so the first revision-tracked
+	// event can be an admission-only one; both callers commit right after.
+	return lockPostgresRevisionSingletonsBeforeCommit(tx)
 }
 
 // lockProjectScenariosSQL locks a project's scenarios for its delete:

@@ -103,13 +103,14 @@ func TestPostgresInvalidUniqueIndexIsDriftNotRebuilt(t *testing.T) {
 }
 
 // TestPostgresColumnCollationChangeIsDrift: a column re-typed with another
-// collation is reported.
+// collation is reported. (The column is one the run change trigger does not
+// name: PostgreSQL refuses to re-type a column a trigger's UPDATE OF lists.)
 func TestPostgresColumnCollationChangeIsDrift(t *testing.T) {
 	scoped := w32PostgresURL(t, "colcoll")
 	closePostgresStore(t, openPostgresBootStore(t, scoped))
-	postgresEdgeExec(t, openRawPostgres(t, scoped), `ALTER TABLE tests ALTER COLUMN status TYPE text COLLATE "C"`)
+	postgresEdgeExec(t, openRawPostgres(t, scoped), `ALTER TABLE tests ALTER COLUMN telemetry_checkpoint_json TYPE text COLLATE "C"`)
 	keys := strings.Join(driftKeys(postgresDriftOf(t, scoped)), "\n")
-	if !strings.Contains(keys, "changed column tests status") {
+	if !strings.Contains(keys, "changed column tests telemetry_checkpoint_json") {
 		t.Fatalf("drift = %s", keys)
 	}
 }

@@ -18,6 +18,9 @@ func monitorFixture(t *testing.T) (*SQLiteStore, MonitorSource, time.Time) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	// Every monitor test ends with promoted columns that match each payload
+	// (WP5.6); cleanups run last-registered first, so this runs before Close.
+	t.Cleanup(func() { requireAllMonitorJobColumnsMatch(t, s, t.Name()+" at its end") })
 	return seedMonitorFixture(t, s)
 }
 

@@ -912,6 +912,7 @@ func (s *SQLiteStore) buildBaselineSteps() error {
 		{"object_activity_events insertion order", func() error { return s.ensurePostgresInsertSeq(objectActivityTable) }},
 		{"scheduler content triggers", s.ensureSchedulerContentRevisionTracking},
 		{"start admission triggers", s.ensureStartAdmissionRevisionTracking},
+		{"run change triggers", s.ensureRunChangeRevisionTracking},
 		{dataPoolRowsPageIndex.name, exec(dataPoolRowsPageIndex.query)},
 		{"script recordings", s.RepairLegacyScriptRecordings},
 		{"generator pool pointers", s.alignGeneratorMetadataPoolPointers},
@@ -1120,7 +1121,7 @@ func computeBaselineFingerprint(dialect storeDialect) string {
 		for _, name := range postgresBaselineFunctionNames() {
 			write("function-config", name, "search_path = <schema>, pg_temp")
 		}
-		for _, tracking := range []postgresDeferredRevisionTracking{postgresSchedulerContentTracking(), postgresStartAdmissionTracking()} {
+		for _, tracking := range postgresDeferredRevisionTrackings() {
 			write("function", tracking.function, tracking.functionSQL)
 			for _, table := range tracking.tables {
 				name := tracking.triggerName(table)
@@ -1140,7 +1141,7 @@ func computeBaselineFingerprint(dialect storeDialect) string {
 			write("trigger", trigger.name, postgresScenarioRevisionTriggerSQL(trigger))
 		}
 	} else {
-		for _, triggers := range [][]sqliteNamedTrigger{sqliteSchedulerContentTriggers(), sqliteStartAdmissionTriggers()} {
+		for _, triggers := range sqliteRevisionTriggerSets() {
 			for _, trigger := range triggers {
 				write("trigger", trigger.name, trigger.sql)
 			}
