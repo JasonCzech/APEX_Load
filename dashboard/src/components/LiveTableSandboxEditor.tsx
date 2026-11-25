@@ -11,17 +11,20 @@ function readSeeds(value: string | undefined): { seeds: LiveTableSandboxSeed[] |
   try { return { seeds: parseLiveTableSandboxSeeds(value), error: null } } catch (cause) { return { seeds: null, error: (cause as Error).message } }
 }
 
-export default function LiveTableSandboxEditor({ value, onChange, usage = [] }: {
+export default function LiveTableSandboxEditor({ value, onChange, usage = [], hideHeading = false, resetVersion }: {
   value?: string
   onChange: (value: string) => void
   /** The data the script uses; its table-step aliases can become tables here. */
   usage?: DataAliasUsage[]
+  hideHeading?: boolean
+  resetVersion?: number
 }) {
   const { seeds, error } = readSeeds(value)
   const [created, setCreated] = useState('')
   const [aliasDrafts, setAliasDrafts] = useState<Record<number, string>>({})
   const [structureError, setStructureError] = useState<{ index: number; message: string } | null>(null)
   const emittedRef = useRef(value)
+  const lastResetVersionRef = useRef(resetVersion)
   const fromScript = seeds ? sandboxSeedsForScript(seeds, usage) : null
   // Tables once there are seeds to show; the view only changes on request,
   // so text being typed never turns into a table under the cursor.
@@ -35,7 +38,17 @@ export default function LiveTableSandboxEditor({ value, onChange, usage = [] }: 
     emittedRef.current = value
     setAliasDrafts({})
     setStructureError(null)
+    setCreated('')
   }, [value])
+
+  useEffect(() => {
+    if (lastResetVersionRef.current === resetVersion) return
+    lastResetVersionRef.current = resetVersion
+    setAliasDrafts({})
+    setStructureError(null)
+    setCreated('')
+    setView('json')
+  }, [resetVersion])
 
   const emitChange = (text: string) => {
     emittedRef.current = text
@@ -76,9 +89,8 @@ export default function LiveTableSandboxEditor({ value, onChange, usage = [] }: 
   }
 
   return <div className="full-width replay-variables-field">
-    <h3>Isolated live tables</h3>
-    <p>Provide explicit starting rows for the aliases used by live-table actions. Every replay starts fresh; sandbox operations never use a running table or save changes to a data pool. Seed values stay in this editor session and are excluded from saved debug profiles.</p>
-    <p>Up to four tables and 64 KiB of seed data. Each table allows 32 columns, 256 rows and 256 KiB of runtime data. Leave a table without rows for producer scripts. Inspect action results through their result-prefix variables.</p>
+    {!hideHeading && <h3>Isolated live tables</h3>}
+    <p className="form-hint">Starting rows for live-table aliases (up to 4 tables, 32 columns/256 rows each, 64 KiB seed total). Every replay starts fresh in isolation; do not paste managed secrets.</p>
     <div className="settings-inline-actions">
       <button
         type="button"
@@ -100,9 +112,9 @@ export default function LiveTableSandboxEditor({ value, onChange, usage = [] }: 
       <button type="button" className="btn btn-sm btn-secondary" disabled={Boolean(value?.trim() && value.trim() !== '[]')} onClick={() => { setAliasDrafts({}); setStructureError(null); emitChange(JSON.stringify([{ alias: 'work', profile: 'native_queue', columns: ['id'], rows: [] }], null, 2)); setView('tables') }}>Add empty sandbox example</button>
     </div>
     {created && <p role="status">{created}</p>}
-    {showJSON ? <label><span>Sandbox seeds (JSON)</span><textarea aria-label="Sandbox seeds (JSON)" aria-invalid={Boolean(error)} value={value || ''} onChange={event => emitChange(event.target.value)} rows={7} placeholder={'[{"alias":"work","profile":"native_queue","columns":["id"],"rows":[{"values":{"id":"sample-1"}}]}]'} /></label>
+    {showJSON ? <label><span>Sandbox seeds (JSON)</span><textarea aria-label="Sandbox seeds (JSON)" aria-invalid={Boolean(error)} value={value || ''} onChange={event => emitChange(event.target.value)} rows={4} placeholder={'[{"alias":"work","profile":"native_queue","columns":["id"],"rows":[{"values":{"id":"sample-1"}}]}]'} /></label>
       : seeds.map((seed, index) => <section key={index} aria-label={`Sandbox table ${seed.alias}`}>
-          <h4>{seed.alias}</h4>
+          {hideHeading ? <h3>{seed.alias}</h3> : <h4>{seed.alias}</h4>}
           <div className="settings-inline-actions">
             <label>Alias<input aria-label={`Alias of sandbox table ${seed.alias}`} maxLength={64} value={aliasDrafts[index] ?? seed.alias}
               aria-invalid={(structureError?.index === index && index in aliasDrafts) || undefined}
@@ -128,8 +140,7 @@ export default function LiveTableSandboxEditor({ value, onChange, usage = [] }: 
             rowActions={(row, rowNumber) => <button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove row ${rowNumber} from ${seed.alias}`} onClick={() => update(index, current => ({ ...current, rows: current.rows.filter((_candidate, position) => String(position) !== row.id) }))}>Remove</button>}
           />
         </section>)}
-    {!showJSON && <p>To add or remove a table, edit as JSON.</p>}
+    {!showJSON && <p className="form-hint">To add or remove a table, edit as JSON.</p>}
     {error && <p role="alert">{error}</p>}
-    <p>Seed values can appear in explicitly inspected debugger results. Do not paste managed secrets. Empty strings and absent cells are preserved.</p>
   </div>
 }

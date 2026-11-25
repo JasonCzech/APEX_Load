@@ -266,6 +266,7 @@ test('runtime settings surfaces have no serious or critical WCAG AA violations i
   await scan('[data-testid="runtime-settings-editor"][data-runtime-editor-mode="author"]', `Author runtime settings in ${theme}`)
   await mode.getByRole('button', { name: 'Debug', exact: true }).click()
   await page.getByRole('button', { name: /^Debug options \(\d+\)$/ }).click()
+  await page.locator('[data-testid="debug-section-session-overrides"] > summary').click()
   await expect(page.getByRole('region', { name: 'Session overrides' })).toBeVisible()
   await scan('[data-testid="debug-session-runtime-overrides"]', `debugger session runtime overrides in ${theme}`)
  }

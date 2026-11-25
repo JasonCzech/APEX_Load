@@ -1,11 +1,12 @@
+import './ReplayPreflightCard.css'
 import DebugSessionVariables from './DebugSessionVariables'
 import { DebugParameterInspector } from './DebugParameterInspector'
 import LiveTableSandboxEditor from './LiveTableSandboxEditor'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import type { RequestResponseInspectorTab, ResponseActions } from './requestResponseInspectorModel'
 
-import { scriptDataUsage } from './scriptDataUsageModel'
-import { liveTableSandboxError } from './liveTableSandboxModel'
+import { scriptDataUsage, usesTableSteps } from './scriptDataUsageModel'
+import { liveTableSandboxError, parseLiveTableSandboxSeeds } from './liveTableSandboxModel'
 import TooltipButton from './ux/TooltipButton'
 import PanelToggle from './ux/PanelToggle'
 import { executionLabel, eventLocation, isDebugHttpLikeProtocol, type DebugRunRecord } from './debuggerExperience'
@@ -13,7 +14,7 @@ import { DebugProfiles, DebugVariableWatches, DebugRunHistory, DebugBreakpointCo
 import { DebugWaterfallPanel } from './DebugWaterfallPanel'
 import { replayFrameForEvent } from './waterfall/replaySourceFrame'
 import type { HTTP3UpgradeScope } from './HTTPVersionReplayEvidence'
-import { debugContinuesAfterFailure, debugOverrideCount, debugRunIdError, sessionVariablesError } from './scriptSidebarModel'
+import { debugContinuesAfterFailure, debugOverrideCount, debugRunIdError, hasActiveLiveTableSandboxSeeds, sessionVariablesError } from './scriptSidebarModel'
 import type { OutlineModel } from './scriptOutlineModel'
 import ScriptOutlineTree, { type OutlineDebug, type ScriptOutlineSelection } from './ScriptOutlineTree'
 import { buildDebugOutline } from './debugOutlineModel'
@@ -31,7 +32,7 @@ import { promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } f
 import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugRunSourceLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
 import TabList from './ux/TabList'
 import type * as React from 'react'
-import { lazy, memo, Suspense, useMemo, useRef, useState, useEffect } from 'react'
+import { lazy, memo, Suspense, useId, useMemo, useRef, useState, useEffect, useLayoutEffect } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
@@ -70,7 +71,7 @@ import {
   formatDebugPhaseLabel,
   type ScriptPhaseActionRow,
 } from './scriptEditorWorkbench'
-import { formatReplayTime } from './scriptEditorUtils'
+import { formatReplayTime, parseReplayVariablesText } from './scriptEditorUtils'
 import { sanitizeDownloadName } from './scriptEditorHelpers'
 import type {
   ReplayActivityItem,
@@ -140,6 +141,10 @@ export interface ScriptReplayDebuggerViewProps {
   sessionControls?: ReactNode
   /** Checks & readiness popover content, drawn inside the Checks & readiness popover. */
   readinessPopover?: ReactNode
+  /** Visual status mark for the Checks & readiness trigger button. */
+  readinessTone?: 'ok' | 'warn' | 'bad'
+  /** Tooltip summary for the Checks & readiness trigger button. */
+  readinessSummary?: string
   onCloseEditor?: () => void
   onOpenHistory?: () => void
   /** Hides in-bar History/Close editor when hosted under the global topbar. */
@@ -275,9 +280,61 @@ export interface ScriptReplayDebuggerViewProps {
   promoteSessionOverridesBlockedReason?: string
 }
 
+function DebugOptionDisclosure({
+  title,
+  badge,
+  badgeTone,
+  autoOpen,
+  resetVersion,
+  testId,
+  children,
+}: {
+  title: string
+  badge: string
+  badgeTone?: 'override' | 'danger'
+  autoOpen: boolean
+  resetVersion?: number
+  testId?: string
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(autoOpen)
+  const prevAutoOpenRef = useRef(autoOpen)
+  const prevResetRef = useRef(resetVersion)
+  useEffect(() => {
+    if (resetVersion !== prevResetRef.current) {
+      prevResetRef.current = resetVersion
+      prevAutoOpenRef.current = autoOpen
+      setOpen(autoOpen)
+      return
+    }
+    if (autoOpen && !prevAutoOpenRef.current) setOpen(true)
+    prevAutoOpenRef.current = autoOpen
+  }, [autoOpen, resetVersion])
+  return (
+    <details
+      className="debugger-popover-section"
+      data-testid={testId}
+      open={open}
+      onToggle={event => {
+        if (event.target === event.currentTarget) setOpen(event.currentTarget.open)
+      }}
+    >
+      <summary>
+        <span className="debugger-popover-section-title">{title}</span>
+        <span className={`ux-type-chip${badgeTone ? ` ux-type-chip--${badgeTone}` : ''}`}>{badge}</span>
+      </summary>
+      <div className="debugger-popover-section-body">
+        {children}
+      </div>
+    </details>
+  )
+}
+
 export function ScriptReplayDebuggerView({
   sessionControls,
   readinessPopover,
+  readinessTone,
+  readinessSummary,
   onCloseEditor,
   onOpenHistory,
   hideFrameActions = false,
@@ -447,28 +504,116 @@ export function ScriptReplayDebuggerView({
     currentEditableActionsKey !== null &&
     replayEditableActionsKey === currentEditableActionsKey
   const dataUsage = useMemo(() => scriptDataUsage(script), [script])
+  const hasLiveTableSteps = useMemo(() => dataUsage.some(usesTableSteps), [dataUsage])
 
-  // The runtime overrides have their own toolbar entry: it opens the session
-  // popover on them (brought into view, their search focused) instead of on
-  // the run options above them.
-  const [runtimeOverridesFocusPending, setRuntimeOverridesFocusPending] = useState(false)
-  const runtimeOverridesFocusRef = useRef(false)
-  const requestRuntimeOverridesFocus = (requested: boolean) => {
-    runtimeOverridesFocusRef.current = requested
-    setRuntimeOverridesFocusPending(requested)
-  }
-  // Opening the popover focuses its first option, unless the Runtime overrides
-  // entry opened it: the panel then takes focus itself (it may still be loading).
-  useEffect(() => { if (debuggerSettingsOpen && !runtimeOverridesFocusRef.current) debuggerSettingsRef.current?.querySelector<HTMLInputElement>('input')?.focus() }, [debuggerSettingsOpen, debuggerSettingsRef])
+  // Opening Debug options focuses its first visible control.
   useEffect(() => {
-    if (!debuggerSettingsOpen && runtimeOverridesFocusRef.current) {
-      runtimeOverridesFocusRef.current = false
-      setRuntimeOverridesFocusPending(false)
-    }
-  }, [debuggerSettingsOpen])
+    if (debuggerSettingsOpen) debuggerSettingsRef.current?.querySelector<HTMLInputElement>('input')?.focus()
+  }, [debuggerSettingsOpen, debuggerSettingsRef])
   const variablesError = sessionVariablesError(replayOptions.variablesText)
   const runIdError = debugRunIdError(replayOptions.runId)
-  const optionsError = variablesError || runIdError || liveTableSandboxError(replayOptions.liveTableSeedsText)
+  const sandboxError = liveTableSandboxError(replayOptions.liveTableSeedsText)
+  const optionsError = variablesError || runIdError || sandboxError
+  const sessionVariableCount = useMemo(() => {
+    if (variablesError) return 0
+    try { return Object.keys(parseReplayVariablesText(replayOptions.variablesText) || {}).length } catch { return 0 }
+  }, [replayOptions.variablesText, variablesError])
+  const sandboxSeedCount = useMemo(() => {
+    if (sandboxError) return 0
+    try { return parseLiveTableSandboxSeeds(replayOptions.liveTableSeedsText).length } catch { return 0 }
+  }, [replayOptions.liveTableSeedsText, sandboxError])
+  const showLiveTableSection = hasLiveTableSteps || hasActiveLiveTableSandboxSeeds(replayOptions.liveTableSeedsText)
+  const showHarSection = script.protocol === 'browser' || isDebugHttpLikeProtocol(script.protocol)
+  const harCustom = (replayOptions.harBodies || 'none') !== 'none'
+    || (replayOptions.harRedirects ?? true) !== true
+    || (replayOptions.harTimings ?? true) !== true
+    || (replayOptions.networkTrace ?? true) !== true
+    || Boolean(replayOptions.harBodies && replayOptions.harBodies !== 'none' && ((replayOptions.harMaxBodyBytes || 65536) !== 65536 || (replayOptions.harMaxTotalBodyBytes || 4194304) !== 4194304))
+  const hasCustomIdentity = Boolean(replayOptions.runId.trim() || replayOptions.groupName.trim())
+
+  const readinessSummaryId = useId()
+  const debuggerShellRef = useRef<HTMLDivElement | null>(null)
+  const sessionBarRef = useRef<HTMLDivElement | null>(null)
+  const [popoverAnchor, setPopoverAnchor] = useState<{ key: 'settings' | 'readiness'; style: React.CSSProperties } | undefined>(undefined)
+  useLayoutEffect(() => {
+    const activeKey: 'settings' | 'readiness' | null = debuggerSettingsOpen
+      ? 'settings'
+      : debuggerReadinessOpen
+        ? 'readiness'
+        : null
+    const activePopover = activeKey === 'settings'
+      ? debuggerSettingsRef.current
+      : activeKey === 'readiness'
+        ? debuggerReadinessRef.current
+        : null
+    const activeTrigger = activeKey === 'settings'
+      ? controller.debuggerSettingsBtnRef.current
+      : activeKey === 'readiness'
+        ? controller.debuggerReadinessBtnRef.current
+        : null
+    const shell = debuggerShellRef.current
+    if (!activeKey || !activePopover || !activeTrigger || !shell) {
+      setPopoverAnchor(undefined)
+      return
+    }
+    const updateAnchor = () => {
+      const shellRect = shell.getBoundingClientRect()
+      const shellWidth = shell.clientWidth || shellRect.width
+      if (shellWidth <= 0) return
+      const shellHeight = shell.clientHeight || shellRect.height
+      const barRect = sessionBarRef.current?.getBoundingClientRect()
+      const triggerRect = activeTrigger.getBoundingClientRect()
+      const popoverRect = activePopover.getBoundingClientRect()
+      const rawTop = Math.max(44, Math.round((barRect ? barRect.bottom : triggerRect.bottom) - shellRect.top + 6))
+      const top = shellHeight > 120 ? Math.min(rawTop, Math.max(44, Math.floor(shellHeight - 120))) : rawTop
+      const availableInShell = shellHeight > 0 ? Math.max(96, Math.floor(shellHeight - top - 12)) : 0
+      const availableInViewport = window.innerHeight > 0
+        ? Math.max(96, Math.min(Math.floor(window.innerHeight * 0.76), Math.floor(window.innerHeight - (shellRect.top + top) - 12)))
+        : 0
+      const maxH = availableInShell > 0 && availableInViewport > 0
+        ? Math.min(availableInShell, availableInViewport)
+        : availableInShell || availableInViewport
+      const clampedDesiredLeft = Math.max(12, Math.round(triggerRect.left - shellRect.left))
+      const popoverWidth = activePopover.offsetWidth || popoverRect.width
+      setPopoverAnchor(prev => {
+        const wasRightPinned = prev?.key === activeKey && prev.style.right === '12px'
+        const shouldRightPin = wasRightPinned
+          ? clampedDesiredLeft + popoverWidth + 32 > shellWidth
+          : clampedDesiredLeft + popoverWidth + 12 > shellWidth
+        const nextTop = `${top}px`
+        const nextLeft = shouldRightPin ? 'auto' : `${clampedDesiredLeft}px`
+        const nextRight = shouldRightPin ? '12px' : 'auto'
+        const nextMaxHeight = maxH > 0 ? `${maxH}px` : undefined
+        if (
+          prev?.key === activeKey &&
+          prev.style.top === nextTop &&
+          prev.style.left === nextLeft &&
+          prev.style.right === nextRight &&
+          prev.style.maxHeight === nextMaxHeight
+        ) {
+          return prev
+        }
+        return {
+          key: activeKey,
+          style: { top: nextTop, left: nextLeft, right: nextRight, ...(nextMaxHeight ? { maxHeight: nextMaxHeight } : {}) },
+        }
+      })
+    }
+    updateAnchor()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateAnchor)
+    observer?.observe(activePopover)
+    observer?.observe(activeTrigger)
+    observer?.observe(shell)
+    if (sessionBarRef.current) {
+      observer?.observe(sessionBarRef.current)
+      if (sessionBarRef.current.firstElementChild) observer?.observe(sessionBarRef.current.firstElementChild)
+    }
+    window.addEventListener('resize', updateAnchor)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', updateAnchor)
+    }
+  }, [controller.debuggerReadinessBtnRef, controller.debuggerSettingsBtnRef, debuggerReadinessOpen, debuggerReadinessRef, debuggerSettingsOpen, debuggerSettingsRef])
   // What a test run of this script does after a failure, for the default choice.
   const testRunContinues = debugContinuesAfterFailure({ afterFailure: 'test-run' }, script)
   const [narrowPane, setNarrowPane] = useState<'outline' | 'editor' | 'inspector'>('editor')
@@ -607,13 +752,14 @@ export function ScriptReplayDebuggerView({
 
   return (
           <div
+            ref={debuggerShellRef}
             className={`config-panel replay-panel script-ide-debugger debugger-dialog open ${replayReport ? 'has-report' : ''}`}
             role="region"
             aria-label="Script Debugger"
           >
             {/* One session bar: the run's status, its step controls and its options.
                 The selection tools and disclosures share the row below it. */}
-            <div className={`debug-options-toolbar debug-session-bar${replaying ? ' is-running' : ''}`}>
+            <div ref={sessionBarRef} className={`debug-options-toolbar debug-session-bar${replaying ? ' is-running' : ''}`}>
               {sessionControls}
               <button
                 type="button"
@@ -635,10 +781,12 @@ export function ScriptReplayDebuggerView({
               </button>
               <button
                 type="button"
-                className="btn btn-sm btn-secondary"
+                className={`btn btn-sm btn-secondary debugger-readiness-trigger${readinessTone ? ` readiness-${readinessTone}` : ''}`}
                 ref={controller.debuggerReadinessBtnRef}
                 aria-expanded={debuggerReadinessOpen}
                 aria-controls="debug-checks-readiness"
+                aria-describedby={readinessSummary ? readinessSummaryId : undefined}
+                title={readinessSummary}
                 onClick={() => {
                   setDebuggerReadinessOpen(value => {
                     const next = !value
@@ -647,24 +795,8 @@ export function ScriptReplayDebuggerView({
                   })
                 }}
               >
+                {readinessTone && <span className="script-status-mark" aria-hidden="true" />}
                 Checks &amp; readiness
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
-                // The popover is not rendered while closed, and this entry
-                // only opens it (no aria-expanded), so it names the popover
-                // only while that element exists.
-                aria-controls={debuggerSettingsOpen ? 'debug-session-options' : undefined}
-                data-testid="debug-runtime-overrides-entry"
-                title="Temporary runtime settings for the next debug run, by settings section"
-                onClick={() => {
-                  setDebuggerReadinessOpen(false)
-                  requestRuntimeOverridesFocus(true)
-                  setDebuggerSettingsOpen(true)
-                }}
-              >
-                Session overrides ({sessionOverrides})
               </button>
               <span className="debug-session-summary" title={debugOptionsSummary}>{debugOptionsSummary}</span>
               {(replaying || replayReport) ? (
@@ -703,49 +835,78 @@ export function ScriptReplayDebuggerView({
                 </button>
               )}
             </div>
-            <div id="debug-checks-readiness" role="region" aria-label="Checks & readiness" className="debugger-settings-popover debugger-readiness-popover" ref={debuggerReadinessRef} hidden={!debuggerReadinessOpen}>
+            {readinessSummary && <span id={readinessSummaryId} className="sr-only">{readinessSummary}</span>}
+            <div
+              id="debug-checks-readiness"
+              role="region"
+              aria-label="Checks & readiness"
+              className="debugger-settings-popover debugger-readiness-popover"
+              style={debuggerReadinessOpen && popoverAnchor?.key === 'readiness' ? popoverAnchor.style : undefined}
+              ref={debuggerReadinessRef}
+              hidden={!debuggerReadinessOpen}
+            >
               <div className="debugger-settings-head">
                 <strong>Checks &amp; readiness</strong>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setDebuggerReadinessOpen(false); controller.debuggerReadinessBtnRef.current?.focus() }}>Done</button>
+                <div className="debugger-settings-head-actions">
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setDebuggerReadinessOpen(false); controller.debuggerReadinessBtnRef.current?.focus() }}>Done</button>
+                </div>
               </div>
-              <p className="replay-panel-subtitle">Static checks inspect the draft. Runtime prerequisites are verified when debugging starts. Replay evidence belongs to its recorded revision.</p>
+              <p className="replay-panel-subtitle">Static checks inspect the current draft; runtime prerequisites are verified on start.</p>
               {readinessPopover}
             </div>
             {debuggerSettingsOpen && (
-              <div id="debug-session-options" role="region" aria-label="Debug options" className="debugger-settings-popover" ref={debuggerSettingsRef}>
+              <div
+                id="debug-session-options"
+                role="region"
+                aria-label="Debug options"
+                className="debugger-settings-popover"
+                style={popoverAnchor?.key === 'settings' ? popoverAnchor.style : undefined}
+                ref={debuggerSettingsRef}
+              >
                 <h2 className="sr-only">Debug options</h2>
                 <div className="debugger-settings-head">
                   <strong>Debug options</strong>
-                  <button type="button" className="btn btn-sm btn-ghost" disabled={replaying} onClick={() => { setReplayOptions({ ...DEFAULT_REPLAY_OPTIONS }); setSessionVariablesResetVersion(version => version + 1) }} title="Resets every debug option, including the session overrides below.">Reset all debug options</button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setDebuggerSettingsOpen(false); controller.debuggerSettingsBtnRef.current?.focus() }}>Done</button>
+                  <div className="debugger-settings-head-actions">
+                    <button type="button" className="btn btn-sm btn-ghost" disabled={replaying} onClick={() => { setReplayOptions({ ...DEFAULT_REPLAY_OPTIONS }); setSessionVariablesResetVersion(version => version + 1) }} title="Resets every debug option, including the session overrides below.">Reset all debug options</button>
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setDebuggerSettingsOpen(false); controller.debuggerSettingsBtnRef.current?.focus() }}>Done</button>
+                  </div>
                 </div>
-                <p className="replay-panel-subtitle">Temporary settings for this debugger session. They do not change saved runtime settings.</p>
-                <DebugProfiles options={replayOptions} disabled={replaying} onChange={setReplayOptions} />
-                <fieldset className="replay-options-grid" disabled={replaying}>
-                  {(script.protocol === 'browser' || isDebugHttpLikeProtocol(script.protocol)) && <fieldset className="replay-options-grid debug-har-options"><legend>HAR capture</legend>
-                    <label><span>Retain bodies</span><select value={replayOptions.harBodies || 'none'} onChange={e => setReplayOptions(prev => ({ ...prev, harBodies: e.target.value as 'none' | 'request' | 'response' | 'both' }))}>
-                      <option value="none">None</option><option value="request">Request only</option><option value="response">Response only</option><option value="both">Request and response</option>
-                    </select></label>
-                    <label className="replay-checkbox"><input type="checkbox" checked={replayOptions.harRedirects ?? true} onChange={e => setReplayOptions(prev => ({ ...prev, harRedirects: e.target.checked }))} />Retain intermediate redirects</label>
-                    <label className="replay-checkbox"><input type="checkbox" checked={replayOptions.harTimings ?? true} onChange={e => setReplayOptions(prev => ({ ...prev, harTimings: e.target.checked }))} />Retain detailed timings</label>
-                    <label className="replay-checkbox"><input type="checkbox" checked={replayOptions.networkTrace ?? true} onChange={e => setReplayOptions(prev => ({ ...prev, networkTrace: e.target.checked }))} />Capture advanced network trace</label>
-                    <label><span>Per-body limit</span><select disabled={!replayOptions.harBodies || replayOptions.harBodies === 'none'} value={replayOptions.harMaxBodyBytes || 65536} onChange={e => setReplayOptions(prev => ({ ...prev, harMaxBodyBytes: Number(e.target.value) }))}>
-                      {[16384, 65536, 262144, 1048576].map(bytes => <option key={bytes} value={bytes}>{bytes / 1024} KiB</option>)}
-                    </select></label>
-                    <label><span>Total body limit per run</span><select disabled={!replayOptions.harBodies || replayOptions.harBodies === 'none'} value={replayOptions.harMaxTotalBodyBytes || 4194304} onChange={e => setReplayOptions(prev => ({ ...prev, harMaxTotalBodyBytes: Number(e.target.value) }))}>
-                      {[1048576, 4194304, 16777216].map(bytes => <option key={bytes} value={bytes}>{bytes / 1048576} MiB</option>)}
-                    </select></label>
-                    <p>Applies to the next run. Text bodies are redacted; binary, oversized, or incomplete bodies are omitted. Only observed redirect hops and measured timing phases can be retained. Existing evidence limits still apply.</p>
-                  </fieldset>}
-                  <label><span>Evidence capture</span><select value={replayOptions.capture || 'diagnostic'} onChange={e => setReplayOptions(prev => ({ ...prev, capture: e.target.value as 'diagnostic' | 'errors' | 'script' }))}><option value="diagnostic">Diagnostic — bounded detailed capture</option><option value="errors">Failures only</option><option value="script">Use saved runtime settings (custom)</option></select></label>
-                  <p>HTTP/SOAP diagnostic capture: up to 100 messages, 64 KiB per message, 4 MiB total, subject to server retention limits. Browser capture uses per-action screenshots. Other protocols retain their native evidence. {DEBUGGER_REDACTION_NOTE}</p>
+                <p className="replay-panel-subtitle">Applies to this debugger session only; saved runtime settings stay unchanged.</p>
+                <fieldset className="replay-options-grid debug-core-options-grid" disabled={replaying}>
+                  <legend className="sr-only">Execution and capture options</legend>
+                  <div className="debugger-toggle-row">
+                    <label className="checkbox-label replay-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={replayOptions.startPaused}
+                        onChange={e => setReplayOptions(prev => ({ ...prev, startPaused: e.target.checked }))}
+                      />
+                      <span>Step through (start paused)</span>
+                    </label>
+                    <label className="checkbox-label replay-checkbox" title="Pause at a failed action so you can inspect it; Continue then does what After a failure says.">
+                      <input
+                        type="checkbox"
+                        checked={replayOptions.breakOnFailure}
+                        onChange={e => void setBreakOnFailure(e.target.checked)}
+                      />
+                      <span>Break on failure</span>
+                    </label>
+                    <label className="checkbox-label replay-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={replayOptions.ignoreThinkTime}
+                        onChange={e => setReplayOptions(prev => ({ ...prev, ignoreThinkTime: e.target.checked }))}
+                      />
+                      <span>Ignore think time</span>
+                    </label>
+                  </div>
                   <label>
-                    <span>Debugger group</span>
-                    <input
-                      value={replayOptions.groupName}
-                      onChange={e => setReplayOptions(prev => ({ ...prev, groupName: e.target.value }))}
-                      placeholder={`${script.name || 'script'}-debug`}
-                    />
+                    <span>After a failure</span>
+                    <select aria-label="After a failure" value={replayOptions.afterFailure} onChange={e => setReplayOptions(prev => ({ ...prev, afterFailure: e.target.value as typeof prev.afterFailure }))}>
+                      <option value="test-run">As a test run: {testRunContinues ? 'continue to the next action' : 'stop this iteration'}</option>
+                      <option value="continue">Continue to the next action</option>
+                      <option value="stop">Stop this iteration</option>
+                    </select>
                   </label>
                   <label>
                     <span>Log level</span>
@@ -758,84 +919,162 @@ export function ScriptReplayDebuggerView({
                       ))}
                     </select>
                   </label>
-                  <label className="checkbox-label replay-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={replayOptions.ignoreThinkTime}
-                      onChange={e => setReplayOptions(prev => ({ ...prev, ignoreThinkTime: e.target.checked }))}
-                    />
-                    <span>Ignore think time</span>
-                  </label>
-                  <label className="checkbox-label replay-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={replayOptions.startPaused}
-                      onChange={e => setReplayOptions(prev => ({ ...prev, startPaused: e.target.checked }))}
-                    />
-                    <span>Step through (start paused)</span>
-                  </label>
-                  <label className="checkbox-label replay-checkbox" title="Pause at a failed action so you can inspect it; Continue then does what After a failure says.">
-                    <input
-                      type="checkbox"
-                      checked={replayOptions.breakOnFailure}
-                      onChange={e => void setBreakOnFailure(e.target.checked)}
-                    />
-                    <span>Break on failure</span>
-                  </label>
-                  <label>
-                    <span>After a failure</span>
-                    <select aria-label="After a failure" value={replayOptions.afterFailure} onChange={e => setReplayOptions(prev => ({ ...prev, afterFailure: e.target.value as typeof prev.afterFailure }))}>
-                      <option value="test-run">As a test run: {testRunContinues ? 'continue to the next action' : 'stop this iteration'}</option>
-                      <option value="continue">Continue to the next action</option>
-                      <option value="stop">Stop this iteration</option>
+                  <label className="full-width">
+                    <span>Evidence capture</span>
+                    <select value={replayOptions.capture || 'diagnostic'} onChange={e => setReplayOptions(prev => ({ ...prev, capture: e.target.value as 'diagnostic' | 'errors' | 'script' }))}>
+                      <option value="diagnostic">Diagnostic — bounded detailed capture</option>
+                      <option value="errors">Failures only</option>
+                      <option value="script">Use saved runtime settings (custom)</option>
                     </select>
                   </label>
-                  <label>
-                    <span>Run identity <code>{'{{run.id}}'}</code></span>
-                    <input
-                      aria-label="Run identity"
-                      aria-invalid={Boolean(runIdError)}
-                      aria-describedby={runIdError ? 'debug-run-id-error' : undefined}
-                      value={replayOptions.runId}
-                      placeholder="debug-<session id>"
-                      onChange={e => setReplayOptions(prev => ({ ...prev, runId: e.target.value }))}
-                    />
-                    {runIdError && <small id="debug-run-id-error" role="alert" style={{ color: 'var(--danger-text)', display: 'block', marginTop: '4px' }}>{runIdError}</small>}
-                  </label>
-                  <DebugSessionVariables
-                    value={replayOptions.variablesText}
-                    error={variablesError}
-                    script={script}
-                    usage={dataUsage}
-                    resetVersion={sessionVariablesResetVersion}
-                    onChange={variablesText => setReplayOptions(prev => ({ ...prev, variablesText }))}
-                  />
-                  <LiveTableSandboxEditor value={replayOptions.liveTableSeedsText} usage={dataUsage} onChange={liveTableSeedsText => setReplayOptions(prev => ({ ...prev, liveTableSeedsText }))} />
+                  <p className="form-hint">
+                    HTTP/SOAP diagnostic capture retains up to 100 messages (64 KiB each, 4 MiB total); browser capture retains per-action screenshots. {DEBUGGER_REDACTION_NOTE}
+                  </p>
                 </fieldset>
-                <LazyLoadBoundary title="Session overrides could not be loaded.">
-                  <Suspense fallback={<p className="replay-panel-subtitle">Loading session overrides…</p>}>
-                    {/* Its notice, unsent header and group belong to one script in one project. */}
-                    <DebugSessionOverridesPanel
-                      key={`${projectId || ''}:${scriptId || 'draft'}`}
-                      variant="compact"
+
+                <DebugOptionDisclosure
+                  title="Session overrides"
+                  badge={sessionOverrides > 0 ? `${sessionOverrides} active` : 'None'}
+                  badgeTone={sessionOverrides > 0 ? 'override' : undefined}
+                  autoOpen={sessionOverrides > 0}
+                  resetVersion={sessionVariablesResetVersion}
+                  testId="debug-section-session-overrides"
+                >
+                  <LazyLoadBoundary title="Session overrides could not be loaded.">
+                    <Suspense fallback={<p className="replay-panel-subtitle">Loading session overrides…</p>}>
+                      {/* Its notice, unsent header and group belong to one script in one project. */}
+                      <DebugSessionOverridesPanel
+                        key={`${projectId || ''}:${scriptId || 'draft'}`}
+                        variant="compact"
+                        hideHeader
+                        resetVersion={sessionVariablesResetVersion}
+                        script={script}
+                        overrides={replayOptions.runtimeOverrides}
+                        onChange={runtimeOverrides => setReplayOptions(prev => ({ ...prev, runtimeOverrides }))}
+                        disabled={replaying}
+                        storedUnmodified={Boolean(scriptId) && !scriptHasUnsavedEdits}
+                        ignoreThinkTime={replayOptions.ignoreThinkTime}
+                        engineDefaults={engineDefaults}
+                        onPromote={promoteToScript}
+                        promoteDisabledReason={promoteSessionOverridesBlockedReason}
+                        onOpenAllOverrides={onOpenRuntimeSettings ? () => {
+                          setDebuggerSettingsOpen(false)
+                          onOpenRuntimeSettings()
+                        } : undefined}
+                      />
+                    </Suspense>
+                  </LazyLoadBoundary>
+                </DebugOptionDisclosure>
+
+                {showHarSection && (
+                  <DebugOptionDisclosure
+                    title="HAR capture"
+                    badge={replayOptions.harBodies && replayOptions.harBodies !== 'none' ? `Bodies: ${replayOptions.harBodies}` : harCustom ? 'Custom' : 'Default'}
+                    badgeTone={harCustom ? 'override' : undefined}
+                    autoOpen={harCustom}
+                    resetVersion={sessionVariablesResetVersion}
+                    testId="debug-section-har-capture"
+                  >
+                    <fieldset className="replay-options-grid debug-har-options" disabled={replaying}>
+                      <legend className="sr-only">HAR capture</legend>
+                      <div className="debugger-toggle-row">
+                        <label className="replay-checkbox"><input type="checkbox" checked={replayOptions.harRedirects ?? true} onChange={e => setReplayOptions(prev => ({ ...prev, harRedirects: e.target.checked }))} /><span>Retain intermediate redirects</span></label>
+                        <label className="replay-checkbox"><input type="checkbox" checked={replayOptions.harTimings ?? true} onChange={e => setReplayOptions(prev => ({ ...prev, harTimings: e.target.checked }))} /><span>Retain detailed timings</span></label>
+                        <label className="replay-checkbox"><input type="checkbox" checked={replayOptions.networkTrace ?? true} onChange={e => setReplayOptions(prev => ({ ...prev, networkTrace: e.target.checked }))} /><span>Capture advanced network trace</span></label>
+                      </div>
+                      <label><span>Retain bodies</span><select value={replayOptions.harBodies || 'none'} onChange={e => setReplayOptions(prev => ({ ...prev, harBodies: e.target.value as 'none' | 'request' | 'response' | 'both' }))}>
+                        <option value="none">None</option><option value="request">Request only</option><option value="response">Response only</option><option value="both">Request and response</option>
+                      </select></label>
+                      <label><span>Per-body limit</span><select disabled={!replayOptions.harBodies || replayOptions.harBodies === 'none'} value={replayOptions.harMaxBodyBytes || 65536} onChange={e => setReplayOptions(prev => ({ ...prev, harMaxBodyBytes: Number(e.target.value) }))}>
+                        {[16384, 65536, 262144, 1048576].map(bytes => <option key={bytes} value={bytes}>{bytes / 1024} KiB</option>)}
+                      </select></label>
+                      <label><span>Total body limit per run</span><select disabled={!replayOptions.harBodies || replayOptions.harBodies === 'none'} value={replayOptions.harMaxTotalBodyBytes || 4194304} onChange={e => setReplayOptions(prev => ({ ...prev, harMaxTotalBodyBytes: Number(e.target.value) }))}>
+                        {[1048576, 4194304, 16777216].map(bytes => <option key={bytes} value={bytes}>{bytes / 1048576} MiB</option>)}
+                      </select></label>
+                      <p className="form-hint">Applies to the next run. Text bodies are redacted; binary, oversized, or incomplete bodies are omitted.</p>
+                    </fieldset>
+                  </DebugOptionDisclosure>
+                )}
+
+                <DebugOptionDisclosure
+                  title="Session variables"
+                  badge={variablesError ? 'Invalid JSON' : sessionVariableCount > 0 ? `${sessionVariableCount} set` : 'None'}
+                  badgeTone={variablesError ? 'danger' : sessionVariableCount > 0 ? 'override' : undefined}
+                  autoOpen={Boolean(variablesError) || sessionVariableCount > 0}
+                  resetVersion={sessionVariablesResetVersion}
+                  testId="debug-section-session-variables"
+                >
+                  <fieldset className="replay-options-grid" disabled={replaying}>
+                    <legend className="sr-only">Session variables</legend>
+                    <DebugSessionVariables
+                      hideHeading
+                      value={replayOptions.variablesText}
+                      error={variablesError}
                       script={script}
-                      overrides={replayOptions.runtimeOverrides}
-                      onChange={runtimeOverrides => setReplayOptions(prev => ({ ...prev, runtimeOverrides }))}
-                      disabled={replaying}
-                      storedUnmodified={Boolean(scriptId) && !scriptHasUnsavedEdits}
-                      ignoreThinkTime={replayOptions.ignoreThinkTime}
-                      engineDefaults={engineDefaults}
-                      onPromote={promoteToScript}
-                      promoteDisabledReason={promoteSessionOverridesBlockedReason}
-                      focusRequested={runtimeOverridesFocusPending}
-                      onFocusHandled={() => requestRuntimeOverridesFocus(false)}
-                      onOpenAllOverrides={onOpenRuntimeSettings ? () => {
-                        setDebuggerSettingsOpen(false)
-                        onOpenRuntimeSettings()
-                      } : undefined}
+                      usage={dataUsage}
+                      resetVersion={sessionVariablesResetVersion}
+                      onChange={variablesText => setReplayOptions(prev => ({ ...prev, variablesText }))}
                     />
-                  </Suspense>
-                </LazyLoadBoundary>
+                  </fieldset>
+                </DebugOptionDisclosure>
+
+                {showLiveTableSection && (
+                  <DebugOptionDisclosure
+                    title="Isolated live tables"
+                    badge={sandboxError ? 'Invalid JSON' : sandboxSeedCount > 0 ? `${sandboxSeedCount} ${sandboxSeedCount === 1 ? 'table' : 'tables'}` : 'No seeds'}
+                    badgeTone={sandboxError ? 'danger' : sandboxSeedCount > 0 ? 'override' : undefined}
+                    autoOpen={Boolean(sandboxError) || sandboxSeedCount > 0 || hasLiveTableSteps}
+                    resetVersion={sessionVariablesResetVersion}
+                    testId="debug-section-live-tables"
+                  >
+                    <fieldset className="replay-options-grid" disabled={replaying}>
+                      <legend className="sr-only">Isolated live tables</legend>
+                      <LiveTableSandboxEditor
+                        hideHeading
+                        value={replayOptions.liveTableSeedsText}
+                        usage={dataUsage}
+                        resetVersion={sessionVariablesResetVersion}
+                        onChange={liveTableSeedsText => setReplayOptions(prev => ({ ...prev, liveTableSeedsText }))}
+                      />
+                    </fieldset>
+                  </DebugOptionDisclosure>
+                )}
+
+                <DebugOptionDisclosure
+                  title="Run identity & profiles"
+                  badge={runIdError ? 'Invalid ID' : hasCustomIdentity ? 'Custom' : 'Default'}
+                  badgeTone={runIdError ? 'danger' : hasCustomIdentity ? 'override' : undefined}
+                  autoOpen={Boolean(runIdError) || hasCustomIdentity}
+                  resetVersion={sessionVariablesResetVersion}
+                  testId="debug-section-identity-profiles"
+                >
+                  <fieldset className="replay-options-grid debug-identity-options-grid" disabled={replaying}>
+                    <legend className="sr-only">Run identity and profiles</legend>
+                    <label>
+                      <span>Debugger group</span>
+                      <input
+                        value={replayOptions.groupName}
+                        onChange={e => setReplayOptions(prev => ({ ...prev, groupName: e.target.value }))}
+                        placeholder={`${script.name || 'script'}-debug`}
+                      />
+                    </label>
+                    <label>
+                      <span>Run identity <code>{'{{run.id}}'}</code></span>
+                      <input
+                        aria-label="Run identity"
+                        aria-invalid={Boolean(runIdError)}
+                        aria-describedby={runIdError ? 'debug-run-id-error' : undefined}
+                        value={replayOptions.runId}
+                        placeholder="debug-<session id>"
+                        onChange={e => setReplayOptions(prev => ({ ...prev, runId: e.target.value }))}
+                      />
+                      {runIdError && <small id="debug-run-id-error" role="alert" style={{ color: 'var(--danger-text)', display: 'block', marginTop: '4px' }}>{runIdError}</small>}
+                    </label>
+                    <div className="full-width">
+                      <DebugProfiles options={replayOptions} disabled={replaying} onChange={setReplayOptions} />
+                    </div>
+                  </fieldset>
+                </DebugOptionDisclosure>
               </div>
             )}
 
@@ -1290,7 +1529,10 @@ export function ScriptReplayDebuggerView({
                           if (canEditAction && !canEditAction(event)) return
                           ;(onEditAction ?? onEditReplayAction)(event)
                         }}
-                        onOpenDebugOptions={() => setDebuggerSettingsOpen(true)}
+                        onOpenDebugOptions={() => {
+                          setDebuggerReadinessOpen(false)
+                          setDebuggerSettingsOpen(true)
+                        }}
                         sessionOverrideBadges={[
                           ...((runRecord ? runRecord.options.ignoreThinkTime : replayOptions.ignoreThinkTime) ? ['Think time ignored'] : []),
                           ...((() => {

@@ -168,6 +168,7 @@ test('debugger session override reaches the controller, and Promote writes it to
   await mode.getByRole('button', { name: 'Debug', exact: true }).click()
   await page.getByRole('button', { name: /^Debug options \(\d+\)$/ }).click()
   const options = page.getByRole('region', { name: 'Debug options' })
+  await options.locator('[data-testid="debug-section-session-overrides"] > summary').click()
   const session = options.getByRole('region', { name: 'Session overrides' })
   await session.getByRole('textbox', { name: 'Base URL', exact: true }).fill(target.url)
   await expect(page.getByRole('button', { name: 'Debug options (1)', exact: true })).toBeVisible()
