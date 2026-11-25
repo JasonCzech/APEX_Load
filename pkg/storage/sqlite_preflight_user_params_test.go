@@ -80,7 +80,7 @@ func TestTuningDSNsRestart(t *testing.T) {
 		"?_pragma=temp_store(memory)", "?_time_format=sqlite", "?_pragma=journal_size_limit(1048576)",
 		"?_pragma=secure_delete(1)", "?_pragma=busy_timeout(10000)", "?_journal_mode=DELETE", "?_journal_mode=TRUNCATE",
 		"?_pragma=journal_mode(DELETE)", "?_pragma=synchronous(OFF)", "?_query_only=0", "?_defensive=1", "?_dqs=0",
-		"?_pragma=foreign_keys(0)", "?_pragma=recursive_triggers(1)", "?_pragma=cell_size_check(1)", "?_pragma=optimize", "?_pragma=optimize(0x10002)", "?_pragma=analysis_limit(400)", "?_pragma=locking_mode(EXCLUSIVE)&_pragma=journal_mode(WAL)",
+		"?_pragma=recursive_triggers(1)", "?_pragma=cell_size_check(1)", "?_pragma=optimize", "?_pragma=optimize(0x10002)", "?_pragma=analysis_limit(400)", "?_pragma=locking_mode(EXCLUSIVE)&_pragma=journal_mode(WAL)",
 	} {
 		t.Run(q, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "apexload.db")

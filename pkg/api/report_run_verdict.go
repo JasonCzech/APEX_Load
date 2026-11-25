@@ -27,16 +27,15 @@ type runReportVerdict struct {
 const runReportVerdictSchemaVersion = 1
 
 // loadRunReportVerdict returns the run's analyst verdict, or nil when none was
-// ever set. Runs annotated before the verdict moved to the run fall back to the
-// most recently updated profile record that carries a verdict.
+// ever set.
 func loadRunReportVerdict(store storage.Store, testID string) (*runReportVerdict, error) {
 	verdict, _, err := loadRunReportVerdictRecord(store, testID)
 	return verdict, err
 }
 
 // loadRunReportVerdictRecord also returns the stored run-level record exactly
-// as persisted (empty when only legacy profile verdicts exist); it is the
-// compare-and-swap witness for the next verdict write.
+// as persisted (empty when none is stored); it is the compare-and-swap witness
+// for the next verdict write.
 func loadRunReportVerdictRecord(store storage.Store, testID string) (*runReportVerdict, string, error) {
 	if store == nil {
 		return nil, "", nil
@@ -59,26 +58,7 @@ func loadRunReportVerdictRecord(store storage.Store, testID string) (*runReportV
 		}
 		return &verdict, raw, nil
 	}
-	var latest *runReportVerdict
-	for _, profile := range buildRunArchiveReportProfiles() {
-		ann, err := loadReportAnnotations(store, testID, profile.ID)
-		if err != nil {
-			return nil, "", err
-		}
-		if ann == nil || strings.TrimSpace(ann.VerdictOverride) == "" {
-			continue
-		}
-		if latest == nil || ann.UpdatedAt.After(latest.UpdatedAt) {
-			latest = &runReportVerdict{
-				VerdictOverride:    ann.VerdictOverride,
-				VerdictExplanation: ann.VerdictExplanation,
-				Profile:            profile.ID,
-				UpdatedAt:          ann.UpdatedAt,
-				UpdatedBy:          ann.UpdatedBy,
-			}
-		}
-	}
-	return latest, "", nil
+	return nil, "", nil
 }
 
 // saveRunReportVerdictIfUnchanged writes the run's verdict only when the stored
@@ -100,8 +80,6 @@ func saveRunReportVerdictIfUnchanged(store storage.Store, testID string, verdict
 	return records.CompareAndSwapRunReportVerdict(storage.RunReportRecord{
 		TestID:      strings.TrimSpace(testID),
 		PayloadJSON: string(data),
-		UpdatedAt:   verdict.UpdatedAt,
-		UpdatedBy:   verdict.UpdatedBy,
 	}, currentRaw)
 }
 

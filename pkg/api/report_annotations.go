@@ -186,8 +186,6 @@ func reportAnnotationsRecord(ann *ReportAnnotations, payload []byte) storage.Run
 		TestID:      strings.TrimSpace(ann.TestID),
 		Profile:     normalizeReportProfileID(ann.Profile),
 		PayloadJSON: string(payload),
-		UpdatedAt:   ann.UpdatedAt,
-		UpdatedBy:   ann.UpdatedBy,
 	}
 }
 

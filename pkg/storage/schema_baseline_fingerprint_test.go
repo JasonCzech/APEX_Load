@@ -17,9 +17,23 @@ import (
 // installed version-100 database refuse to start. These values are never
 // updated: a schema change is a migration from version 101 (schemaMigrations
 // in schema_migration_runner.go; AGENTS.md "Schema Changes").
+//
+// Reseal, 2026-11-25 (owner-approved, once): the end-of-program audit
+// (docs/plans/data-model-remediation/audit-2026-11-25) found schema items
+// that are cheap only before any real install exists, and the owner decided
+// "Fix all, reseal". The seal was reopened for exactly those items
+// (tests.scenario_auto_assigned BOOLEAN on PostgreSQL, interval-row
+// retention's tests marker and partial indexes, revision triggers that skip
+// no-op updates, rca_auto_admissions start_at/end_at, the write-only report
+// record columns dropped, the R6 Entra index names, frozen tracked-column
+// lists, and the browser recording save locators as a table instead of a
+// per-recording app_settings family) and sealed again with the values below; development databases were
+// recreated. It is not a precedent: from here on every schema change is a
+// migration. The values sealed on 2026-11-25 before the reseal were
+// b8c9b00a... (SQLite) and 321009ac... (PostgreSQL).
 const (
-	sealedSQLiteBaselineFingerprint   = "b8c9b00aeae1dffc397f3218ddff5c20df7d503804f45da80606f4840ffc2baf"
-	sealedPostgresBaselineFingerprint = "321009ac1e115be5391a82a2100112030ee01a9d3584578e51d7555479b4236d"
+	sealedSQLiteBaselineFingerprint   = "edcda75edeb4aa7f2b3b63b18e450a580a73a4d5e86d31de26ac3a58dcedf412"
+	sealedPostgresBaselineFingerprint = "dfacc6924e790a246b649968a1d0b1ea41e0af7b285c821f4b6f385ef5f43680"
 )
 
 var sealedBaselineFingerprints = map[storeDialect]string{

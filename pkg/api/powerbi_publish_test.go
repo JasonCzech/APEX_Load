@@ -691,14 +691,14 @@ func TestApplyPowerBIVerdictOverride(t *testing.T) {
 		t.Fatalf("verdict changed without any saved override: %+v", report.Verdict)
 	}
 
-	if err := saveReportAnnotations(store, &ReportAnnotations{
-		TestID:             "test-1",
-		Profile:            "executive",
+	// The verdict is the run's (run_report_verdicts), set from the executive report.
+	if saved, err := saveRunReportVerdictIfUnchanged(store, "test-1", runReportVerdict{
 		VerdictOverride:    "Conditional Pass",
 		VerdictExplanation: "transient breach, self-recovered",
-		SectionComments:    map[string]string{},
-	}); err != nil {
-		t.Fatalf("save annotations: %v", err)
+		Profile:            "executive",
+		UpdatedAt:          time.Now().UTC(),
+	}, ""); err != nil || !saved {
+		t.Fatalf("save verdict: %v %v", saved, err)
 	}
 	applyPowerBIVerdictOverride(store, report, "test-1")
 	if report.Verdict.Status != reportVerdictConditional || !report.Verdict.Conditional {

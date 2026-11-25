@@ -54,7 +54,8 @@ func TestSchemaIndexesOnLargeTablesAreOnline(t *testing.T) {
 // TestSchemaIndexWaveNamesFollowR6 checks the convention for new indexes:
 // idx_<table>_<columns>, the key columns in order.
 func TestSchemaIndexWaveNamesFollowR6(t *testing.T) {
-	keyColumns := regexp.MustCompile(`\(([^)]*)\)\s*$`)
+	// The key list follows ON <table>; a partial index has its WHERE after it.
+	keyColumns := regexp.MustCompile(`(?i)\bON\s+[a-z_][a-z0-9_]*\s*\(([^)]*)\)`)
 	checkedIndexes := append(append([]schemaIndex(nil), schemaIndexWave...), schemaIndexesAfterIndexWave...)
 	for _, index := range checkedIndexes {
 		table := schemaIndexTable(t, index)
@@ -72,6 +73,31 @@ func TestSchemaIndexWaveNamesFollowR6(t *testing.T) {
 		}
 		if len(index.name) > 63 {
 			t.Errorf("index %s exceeds PostgreSQL's 63-byte identifier limit", index.name)
+		}
+	}
+}
+
+// TestSchemaMigrationIndexNamesFollowR6 extends the R6 convention
+// (idx_<table>_<columns>, key columns in order) to every index a registered
+// migration creates, on both dialects.
+func TestSchemaMigrationIndexNamesFollowR6(t *testing.T) {
+	create := regexp.MustCompile(`(?is)CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([a-z0-9_]+)\s+ON\s+([a-z0-9_]+)\s*\(([^)]*)\)`)
+	for _, migration := range schemaMigrations {
+		for _, dialect := range []storeDialect{storeDialectSQLite, storeDialectPostgres} {
+			for _, statement := range migration.statements(dialect) {
+				for _, m := range create.FindAllStringSubmatch(statement, -1) {
+					var columns []string
+					for _, key := range strings.Split(m[3], ",") {
+						columns = append(columns, strings.Fields(key)[0])
+					}
+					if want := "idx_" + m[2] + "_" + strings.Join(columns, "_"); m[1] != want {
+						t.Errorf("migration %d (%s) index %s: want %s (R6)", migration.version, dialect, m[1], want)
+					}
+					if len(m[1]) > 63 {
+						t.Errorf("migration %d index %s exceeds PostgreSQL's 63-byte identifier limit", migration.version, m[1])
+					}
+				}
+			}
 		}
 	}
 }

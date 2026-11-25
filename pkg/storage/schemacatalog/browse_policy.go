@@ -54,7 +54,7 @@ var appSettingsVisibleKeys = []string{
 
 // appSettingsVisiblePrefixes are key families of counters and recorder state.
 var appSettingsVisiblePrefixes = []string{
-	"refseq:", "import.browser_recorder.locator.v1.",
+	"refseq:",
 }
 
 // redactedColumns are redacted although their names look harmless: the value
