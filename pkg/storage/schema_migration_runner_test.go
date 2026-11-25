@@ -773,15 +773,3 @@ func TestValidateSchemaMigrations(t *testing.T) {
 		}
 	}
 }
-
-// TestSchemaRegistryIsEmptyUntilTheSeal: the registry holds no migration
-// until the baseline is sealed (WP3.7); before that a schema change edits
-// the baseline. Remove this test with the seal.
-func TestSchemaRegistryIsEmptyUntilTheSeal(t *testing.T) {
-	if len(schemaMigrations) != 0 {
-		t.Fatalf("the registry has %d migrations before the baseline is sealed (WP3.7): edit the baseline instead", len(schemaMigrations))
-	}
-	if err := validateSchemaMigrations(schemaMigrations); err != nil {
-		t.Fatal(err)
-	}
-}

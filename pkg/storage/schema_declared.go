@@ -8,9 +8,10 @@ import (
 // The baseline's declared indexes, triggers and PostgreSQL trigger
 // functions, with the statements that create them: what repair mode
 // re-creates, what the online index builder rebuilds, and what the drift
-// report marks repairable (data-model remediation WP3.3). Until the first
-// real migration (WP3.7 seal) the declared schema is the baseline; a
-// declared schema as of each migration is added with that migration.
+// report marks repairable (data-model remediation WP3.3). The baseline is
+// sealed (WP3.7); until the first migration the declared schema is the
+// baseline, and a declared schema as of each migration is added with that
+// migration.
 
 // sqlCodeOnly is the statement without its quoted literals, comments and
 // dollar-quoted bodies.
