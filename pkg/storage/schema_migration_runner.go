@@ -28,9 +28,10 @@ import (
 // A failure rolls that migration back, leaves the ledger as it was and fails
 // the start, naming the migration and the failing statement.
 //
-// The registry stays empty until the baseline is sealed (WP3.7). Until then
-// a schema change edits the baseline and its golden catalogs: nothing is in
-// production, every install is fresh.
+// The baseline is sealed (WP3.7, TestBaselineFingerprintIsFrozen): every
+// schema change from now on is a migration here, from version 101, and an
+// installed database is upgraded by running the pending ones. The registry
+// is still empty.
 //
 // The runner does not classify statements, defer constraints or back
 // anything up. The author of a migration handles existing rows: a new
@@ -99,7 +100,8 @@ func (tx migrationTx) Dialect() storeDialect { return tx.dialect }
 
 // schemaMigrations is the registry. Append only: a migration that shipped is
 // never edited, reordered or removed (TestSchemaMigrationFingerprintsMatch
-// pins each one's fingerprints). Empty until the baseline is sealed (WP3.7).
+// pins each one's fingerprints). The baseline is sealed (WP3.7), so every
+// schema change is appended here; none has been yet.
 var schemaMigrations []schemaMigration
 
 // firstSchemaMigrationVersion is the version of the first migration after

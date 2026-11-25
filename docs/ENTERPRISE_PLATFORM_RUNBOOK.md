@@ -559,15 +559,17 @@ independent copy gives the same cause; otherwise the check starts again.
 | `hot_journal` | SQLite only: a rollback-journal file whose `-journal` holds a transaction the program that last wrote it did not finish, when the file is read-only, `APEXLOAD_DB` opens it read-only (`mode=ro`), there is not enough free space beside it for the copy that checks it, or that copy cannot be made or read (a writable one is otherwise rolled back unless it would be refused for another cause) | For a read-only file: make it writable. For `mode=ro`: remove it for one start. For free space: free the space the message names. For a copy that could not be made: make the folder writable. Or let that program recover it, or open it with the `sqlite3` shell as a user who may write it, which rolls the journal back; keep the `-journal` file next to the database |
 | `cannot_inspect` | SQLite only: a WAL file with a `-wal` in a directory the controller may not write (`read-only directory`: SQLite cannot create or use the `-shm` it needs to read the `-wal`), or one SQLite could not read read-only for another reason (`could not read it read-only`, with SQLite's error), or a schema this build cannot parse whose ledger cannot be read either (`unparsable_schema`) | Make the directory writable, or open the database once with the program that wrote it (or `sqlite3`) so it closes cleanly; for SQLite's own error, fix what it names; then start again. For `unparsable_schema`: a newer build most likely wrote it; open it with that build, or restore a backup (reopening it changes nothing) |
 | `corrupt` | SQLite only: a page of the database file does not parse and no other process was changing it (`the database file is damaged`, with SQLite's error) | Restore it from a backup, or keep the file for SQLite's `.recover` command (`sqlite3 <file> .recover`), and start on a new, empty database; in the desktop app Start fresh moves it aside |
-| `fingerprint_mismatch` | A baseline row from a different draft of the baseline, or an applied migration from a different draft of that migration (a development or pre-release build) | Start on a new, empty database |
+| `fingerprint_mismatch` | A baseline row from a different draft of the baseline (a development or pre-release build from before the baseline was sealed), or an applied migration from a different draft of that migration | Start on a new, empty database |
 | `newer_build` | A ledger version above this build's | Run the build that created it, or a newer one |
 | `missing_schema` | PostgreSQL only: the first schema `search_path` names does not exist (a `"$user"` entry without such a schema is skipped, as PostgreSQL does), or it names none | Create the schema, or fix `search_path` in `APEXLOAD_DATABASE_URL` |
 | `schema_not_usable` | PostgreSQL only: that schema exists, but the login has no `USAGE` privilege on it; or the first entry is a system schema (`pg_catalog`, any `pg_*`, `information_schema`) | Grant `USAGE` (and `CREATE` for the first start), or fix `search_path` |
 | `trigger_functions_changed` | PostgreSQL only: a revision-tracking function's body or `search_path` is not the baseline's for this schema (the schema was renamed after its build, or a function replaced or repointed), or the function is missing | After a rename, run the statements the message prints, exactly as printed: `ALTER FUNCTION "<schema>".<function>() SET search_path = "<schema>", pg_temp;` for each function, the schema quoted as an identifier; a replaced body needs a restore or a new schema; a missing function: start once with `APEXLOAD_SCHEMA_REPAIR=1` |
 | `pending_migrations_read_only` | The database is this build's baseline with schema migrations still to apply, but the controller may not change it: a read-only file or folder, `mode=ro` in `APEXLOAD_DB`, a PostgreSQL login that may only read, a read-only session or a standby. Nothing was applied (a login that writes rows but does not own the schema gets an error naming the missing privilege instead) | Start once where the controller may write (a login that owns the schema, on the primary); later starts may be read-only again. No Start fresh |
 
-**Schema migrations after the baseline.** The migration registry is empty until the baseline is
-sealed: until then a schema change edits the baseline, and every install is fresh. A database
+**Schema migrations after the baseline.** The baseline is sealed: it never changes again, and
+every later schema change ships as a numbered migration (version 101 onwards), so a release
+upgrades a database at the baseline, or at an earlier release's migrations, in place. No
+release has a migration yet (the registry is empty). A database
 whose ledger is the baseline (version 100) followed by some of this build's migrations, in order
 and with no gap, is migrated on start, never refused: each pending migration runs in a
 transaction of its own under the database's write lock (its statements, as written, then its
@@ -773,6 +775,11 @@ other upgrade steps, because no earlier database is upgraded.
 
 Upgrades and HA:
 
+- **Databases at the baseline are upgraded in place.** The baseline is
+  sealed: from this release on, a later release changes the schema only
+  through numbered migrations, which run once at startup on a database this
+  release (or a later one) created; no database needs to be recreated for a
+  schema change. No release has a migration yet.
 - **A database created before the new schema cannot be upgraded.** A
   database an earlier build created (ledger versions 1 to 98, or APEX Load
   tables without a ledger) is refused and left unchanged; its data is not
@@ -793,10 +800,9 @@ Upgrades and HA:
   for SQLite, stop the controller and copy the database file with its `-wal`
   file, if there is one).
 
-Later releases add numbered migrations after the baseline that run once at
-startup, each in its own transaction (see **Schema migrations after the
-baseline** above). No release has one yet: until the first does, every
-install is fresh. Support for changing an installed database beyond running
+Later releases add numbered migrations after the sealed baseline that run
+once at startup, each in its own transaction (see **Schema migrations after
+the baseline** above). No release has one yet. Support for changing an installed database beyond running
 a migration's own statements (SQLite table rebuilds, retiring objects,
 statement-level validation, migration-declared triggers, functions and online
 indexes, and checks that make a rolling upgrade across a migration safe) is

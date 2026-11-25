@@ -12,9 +12,10 @@ import (
 )
 
 // updateSchemaHeadCatalog regenerates testdata/schema-head.<dialect>.json,
-// the golden catalogs of a fresh database at head (WP3.3). Run it after
-// every baseline edit (before the seal, WP3.7) or migration (after it), for
-// both dialects:
+// the golden catalogs of a fresh database at head (WP3.3): the sealed
+// baseline plus every migration in schemaMigrations. The baseline is sealed
+// (WP3.7), so the catalogs move only with migrations: run it after adding
+// one, for both dialects, and commit the regenerated files with it:
 //
 //	go test ./pkg/storage -run 'TestSchemaHeadCatalogIsCurrent$' -update-schema-head-catalog
 //	APEXLOAD_TEST_POSTGRES_URL=... go test -tags postgres_integration ./pkg/storage \

@@ -1107,6 +1107,14 @@ func normalizeFingerprintWhitespace(statement string) string {
 var fingerprintWhitespace = regexp.MustCompile(`\s+`)
 
 func computeBaselineFingerprint(dialect storeDialect) string {
+	return computeBaselineFingerprintWithIndexes(dialect, schemaIndexes)
+}
+
+// computeBaselineFingerprintWithIndexes is computeBaselineFingerprint with
+// indexes in place of schemaIndexes: the sealed-baseline negative control
+// (TestBaselineFingerprintIsFrozenCatchesABaselineEdit) fingerprints an
+// edited baseline without changing the package's own list.
+func computeBaselineFingerprintWithIndexes(dialect storeDialect, indexes []schemaIndex) string {
 	hash := sha256.New()
 	write := func(kind, name, statement string) {
 		_, _ = fmt.Fprintf(hash, "%s\x00%s\x00%s\x00", kind, name, normalizeFingerprintWhitespace(statement))
@@ -1154,7 +1162,7 @@ func computeBaselineFingerprint(dialect storeDialect) string {
 		}
 	}
 	write("index", dataPoolRowsPageIndex.name, rewriteSQL(dataPoolRowsPageIndex.query, dialect))
-	for _, index := range schemaIndexes {
+	for _, index := range indexes {
 		write("index", index.name, rewriteSQL(index.statement(dialect), dialect))
 	}
 	if dialect == storeDialectPostgres {
