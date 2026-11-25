@@ -196,6 +196,60 @@ var intendedAddedTables = []struct {
 	// test_id has no foreign key (owner-approved R7 exception).
 	{table: "run_change_revision", integerKey: true, checks: []string{"id", "revision", "pruned_through"}},
 	{table: "run_change_log", indexes: []string{"idx_run_change_log_changed_at"}, checks: []string{"op"}},
+	// The data pools a script's datasets link (WP5.6), kept in step with
+	// scripts.data_sources by syncScriptDerivedRowsTx.
+	{table: "script_data_pool_links", foreignKeys: []string{"script_id", "project_id", "pool_id"},
+		indexes: []string{"idx_script_data_pool_links_project_id", "idx_script_data_pool_links_pool_id"}},
+}
+
+// intendedAddedPlainColumns are columns the baseline adds to a reference
+// table with no foreign key, with the indexes it adds on them: the promoted
+// copies of filtered JSON fields (WP5.6). withoutIntendedPlainColumns takes
+// them out of the table's "catalog:" and "table:" objects, and
+// baselineAddedObjects lists the indexes.
+var intendedAddedPlainColumns = []struct {
+	table            string
+	columns, indexes []string
+}{
+	{table: "scripts", columns: []string{"import_source"}, indexes: []string{"idx_scripts_project_id_import_source"}},
+	{table: "run_monitor_jobs", columns: []string{"pack", "has_provider_cursor", "retired_continuations_pending"},
+		indexes: []string{"idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id"}},
+}
+
+// withoutIntendedPlainColumns strips the intendedAddedPlainColumns (and, from
+// a "catalog:" object, their indexes) after checking each appears once.
+func withoutIntendedPlainColumns(t *testing.T, key, definition string) string {
+	t.Helper()
+	prefix, table, ok := strings.Cut(key, ":")
+	if !ok || (prefix != "catalog" && prefix != "table") {
+		return definition
+	}
+	strip := func(what string, pattern *regexp.Regexp) {
+		if got := len(pattern.FindAllString(definition, -1)); got != 1 {
+			t.Errorf("%s: the added %s appears %d times, want once", key, what, got)
+		}
+		definition = pattern.ReplaceAllString(definition, "")
+	}
+	for _, change := range intendedAddedPlainColumns {
+		if change.table != table {
+			continue
+		}
+		for _, column := range change.columns {
+			name := regexp.QuoteMeta(column)
+			if prefix == "table" {
+				strip("column "+column, regexp.MustCompile(`(?m)^[ \t]*`+name+`[ |][^\n]*\n`))
+			} else {
+				strip("column "+column, regexp.MustCompile(`\{"Name":"`+name+`","Type":[^}]*\},?`))
+			}
+		}
+		if prefix == "catalog" {
+			for _, index := range change.indexes {
+				strip("index "+index, regexp.MustCompile(`\{"Name":"`+regexp.QuoteMeta(index)+`"[^}]*\},?`))
+			}
+		}
+		definition = strings.ReplaceAll(definition, ",]", "]")
+	}
+	return definition
 }
 
 // intendedAddedRoutines are the triggers (and on PostgreSQL the function) the
@@ -353,6 +407,14 @@ func baselineAddedObjects(dialect storeDialect) map[string]bool {
 	}
 	for _, key := range intendedAddedRoutines[dialect] {
 		added[key] = true
+	}
+	for _, change := range intendedAddedPlainColumns {
+		for _, index := range change.indexes {
+			added["index:"+index] = true
+			if dialect == storeDialectPostgres {
+				added["relation:"+index] = true
+			}
+		}
 	}
 	for _, change := range intendedAddedColumns {
 		added["index:"+change.index] = true
@@ -595,6 +657,7 @@ func withoutIntendedObjectChange(t *testing.T, dialect storeDialect, key, defini
 	definition = withoutIntendedProjectIDConstraint(t, dialect, key, definition)
 	definition = withoutWP45References(t, dialect, key, definition)
 	definition = withoutWP46DeleteActions(t, dialect, key, definition)
+	definition = withoutIntendedPlainColumns(t, key, definition)
 	// tests.scenario_auto_assigned records that a scripts-only run's scenario
 	// was auto-assigned (scripts_only_run_scenario.go), and
 	// tests.terminal_summary_json holds a finished run's summary (WP5.3):

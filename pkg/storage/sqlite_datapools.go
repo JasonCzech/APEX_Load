@@ -503,8 +503,7 @@ func (s *SQLiteStore) deleteDataPool(id string, expect *DataPoolExpectation) err
 		return err
 	}
 	defer tx.Rollback()
-	projectID, err := lockDataPoolParentForMutation(tx, id)
-	if err != nil {
+	if _, err := lockDataPoolParentForMutation(tx, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -528,7 +527,7 @@ func (s *SQLiteStore) deleteDataPool(id string, expect *DataPoolExpectation) err
 	}
 	// The project row lock taken above pairs with script writes, which take it
 	// before checking their links: no script can link this pool after the scan.
-	linkingScripts, linkCount, err := scriptsLinkingDataPoolTx(tx, projectID, id)
+	linkingScripts, linkCount, err := scriptsLinkingDataPoolTx(tx, id)
 	if err != nil {
 		return err
 	}

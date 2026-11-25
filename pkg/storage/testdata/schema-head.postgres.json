@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
   "version": 100,
-  "fingerprint": "82649cf985be72b8f97093c5cd400e06b8af6accb119e901fd7d28595feccae5",
+  "fingerprint": "295c6bf514cd303710e37e1777a6385147b2f460fc1a1b2714b0374bd0e28d2c",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3223,11 +3223,14 @@
       "columns": [
         {"name":"collector_id","type":"text","not_null":true},
         {"name":"expires_at","type":"timestamp with time zone","not_null":true},
+        {"name":"has_provider_cursor","type":"boolean","not_null":true,"default":"false"},
         {"name":"id","type":"text","not_null":true},
         {"name":"management_config_key","type":"text"},
         {"name":"next_sequence","type":"bigint","not_null":true,"default":"0"},
+        {"name":"pack","type":"text","not_null":true,"default":"''::text"},
         {"name":"payload","type":"text","not_null":true},
         {"name":"project_id","type":"text","not_null":true},
+        {"name":"retired_continuations_pending","type":"boolean","not_null":true,"default":"false"},
         {"name":"source_id","type":"text"},
         {"name":"state","type":"text","not_null":true},
         {"name":"test_id","type":"text","not_null":true}
@@ -3239,6 +3242,7 @@
       "indexes": [
         {"name":"idx_monitor_jobs_management","columns":["project_id","source_id","management_config_key","state","expires_at"],"origin":"index","definition":"USING btree (project_id, source_id, management_config_key, state, expires_at)"},
         {"name":"idx_monitor_jobs_source","columns":["project_id","source_id","state"],"origin":"index","definition":"USING btree (project_id, source_id, state)"},
+        {"name":"idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id","columns":["pack","has_provider_cursor","expires_at","id"],"origin":"index","definition":"USING btree (pack, has_provider_cursor, expires_at, id)"},
         {"name":"idx_run_monitor_jobs_poll","columns":["collector_id","state","expires_at"],"origin":"index","definition":"USING btree (collector_id, state, expires_at)"},
         {"name":"idx_run_monitor_jobs_test","columns":["test_id"],"origin":"index","definition":"USING btree (test_id)"},
         {"name":"run_monitor_jobs_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
@@ -3754,6 +3758,27 @@
       ]
     },
     {
+      "name": "script_data_pool_links",
+      "primary_key": ["script_id","ordinal"],
+      "columns": [
+        {"name":"alias","type":"text","not_null":true},
+        {"name":"ordinal","type":"bigint","not_null":true},
+        {"name":"pool_id","type":"text","not_null":true},
+        {"name":"project_id","type":"text","not_null":true},
+        {"name":"script_id","type":"text","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_script_data_pool_links_pool_id","columns":["pool_id"],"parent_table":"shared_data_pools","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"name":"apexload_fk_script_data_pool_links_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"name":"apexload_fk_script_data_pool_links_script_id","columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_script_data_pool_links_pool_id","columns":["pool_id"],"origin":"index","definition":"USING btree (pool_id)"},
+        {"name":"idx_script_data_pool_links_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
+        {"name":"script_data_pool_links_pkey","columns":["script_id","ordinal"],"unique":true,"origin":"primary_key","definition":"USING btree (script_id, ordinal)"}
+      ]
+    },
+    {
       "name": "script_debug_runs",
       "primary_key": ["id"],
       "columns": [
@@ -3881,6 +3906,7 @@
         {"name":"generated_from","type":"text"},
         {"name":"goal_config_json","type":"text"},
         {"name":"id","type":"text","not_null":true},
+        {"name":"import_source","type":"text"},
         {"name":"init","type":"text"},
         {"name":"metadata_json","type":"text"},
         {"name":"name","type":"text"},
@@ -3899,6 +3925,7 @@
       "indexes": [
         {"name":"idx_scripts_folder_id","columns":["folder_id"],"origin":"index","definition":"USING btree (folder_id)"},
         {"name":"idx_scripts_project_id_created_at_id","columns":["project_id","created_at","id"],"descending":[false,true,false],"origin":"index","definition":"USING btree (project_id, created_at DESC, id)"},
+        {"name":"idx_scripts_project_id_import_source","columns":["project_id","import_source"],"origin":"index","definition":"USING btree (project_id, import_source)"},
         {"name":"idx_scripts_ref_key","columns":["ref_key"],"unique":true,"predicate":"((ref_key IS NOT NULL) AND (ref_key <> ''::text))","origin":"index","definition":"USING btree (ref_key) WHERE ((ref_key IS NOT NULL) AND (ref_key <> ''::text))"},
         {"name":"scripts_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ],

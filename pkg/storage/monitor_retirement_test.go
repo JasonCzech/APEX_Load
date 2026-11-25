@@ -35,7 +35,11 @@ func seedRetiredMonitorJobs(t *testing.T, s *SQLiteStore, now time.Time) map[str
 			t.Fatal(err)
 		}
 		before[item.id] = string(body)
-		if _, err = s.db.Exec(`INSERT INTO run_monitor_jobs(id,project_id,test_id,collector_id,state,next_sequence,expires_at,payload) VALUES(?,?,?,?,?,7,?,?)`, item.id, "monitor-p", "monitor-run", item.collector, item.state, now.Add(time.Hour), string(body)); err != nil {
+		values, err := runMonitorJobPayloadValues(string(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.Exec(`INSERT INTO run_monitor_jobs(id,project_id,test_id,collector_id,state,next_sequence,expires_at,`+runMonitorJobPayloadColumns+`) VALUES(?,?,?,?,?,7,?,?,?,?,?)`, joinArgs([]any{item.id, "monitor-p", "monitor-run", item.collector, item.state, now.Add(time.Hour)}, values)...); err != nil {
 			t.Fatal(err)
 		}
 	}

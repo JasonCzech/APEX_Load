@@ -52,12 +52,14 @@ func retainElasticCleanupContinuations(job *RunMonitorJob, incoming []*analysis.
 }
 
 // Apply backpressure before LIMIT/OFFSET so suspended Elastic jobs do not
-// consume collector pages or hide ready jobs behind an empty cursor page.
-func (s *SQLiteStore) elasticCleanupReadyPredicate(payloadColumn string) string {
-	if s.db.dialect == storeDialectPostgres {
-		return ` AND COALESCE(jsonb_array_length(NULLIF(` + payloadColumn + `::jsonb->'retired_continuations','null'::jsonb)),0)=0`
+// consume collector pages or hide ready jobs behind an empty cursor page. The
+// filter reads the promoted retired_continuations_pending column (WP5.6) of
+// the table alias given ("" for none).
+func elasticCleanupReadyPredicate(alias string) string {
+	if alias != "" {
+		alias += "."
 	}
-	return ` AND COALESCE(json_array_length(json_extract(` + payloadColumn + `,'$.retired_continuations')),0)=0`
+	return ` AND NOT ` + alias + `retired_continuations_pending`
 }
 
 // Cleanup cursors remain private and recoverable after cancellation or a drain
@@ -154,7 +156,11 @@ func (s *SQLiteStore) ClearElasticContinuation(project, jobID string, expected *
 	if err != nil {
 		return false, err
 	}
-	result, err := tx.Exec(`UPDATE run_monitor_jobs SET payload=? WHERE id=? AND project_id=? AND state=? AND payload=?`, string(body), jobID, project, state, raw)
+	values, err := runMonitorJobPayloadValues(string(body))
+	if err != nil {
+		return false, err
+	}
+	result, err := tx.Exec(`UPDATE run_monitor_jobs SET `+runMonitorJobPayloadSet+` WHERE id=? AND project_id=? AND state=? AND payload=?`, joinArgs(values, []any{jobID, project, state, raw})...)
 	if err != nil {
 		return false, err
 	}

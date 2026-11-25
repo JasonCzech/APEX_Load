@@ -28,7 +28,11 @@ func TestElasticQuotaCountsOnlyElasticBytesAndEvidenceWithSharedSeries(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = s.db.Exec(`INSERT INTO run_monitor_jobs(id,project_id,test_id,collector_id,state,expires_at,payload) VALUES(?,?,?,?,?,?,?)`, other.ID, other.ProjectID, other.RunID, "", "collecting", other.ExpiresAt, string(body)); err != nil {
+		values, err := runMonitorJobPayloadValues(string(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.Exec(`INSERT INTO run_monitor_jobs(id,project_id,test_id,collector_id,state,expires_at,`+runMonitorJobPayloadColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)`, joinArgs([]any{other.ID, other.ProjectID, other.RunID, "", "collecting", other.ExpiresAt}, values)...); err != nil {
 			t.Fatal(err)
 		}
 		// These persisted metadata totals represent existing retained artifacts;

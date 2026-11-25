@@ -130,7 +130,11 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) erro
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,expires_at=?,payload=? WHERE id=?`, j.State, j.ExpiresAt, string(raw), j.ID); err != nil {
+		values, err := runMonitorJobPayloadValues(string(raw))
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,expires_at=?,`+runMonitorJobPayloadSet+` WHERE id=?`, joinArgs([]any{j.State, j.ExpiresAt}, values, []any{j.ID})...); err != nil {
 			return err
 		}
 	}
@@ -219,7 +223,7 @@ func (s *SQLiteStore) ListProviderObservationHeads(project, run, source, kind, a
 	return heads, rows.Err()
 }
 func (s *SQLiteStore) PollDirectRunMonitorJobs(now time.Time) ([]RunMonitorJob, error) {
-	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND state IN `+monitorJobLiveIn+s.elasticCleanupReadyPredicate("payload")+` ORDER BY next_sequence,id LIMIT 256`, monitorJobLiveArgs...)
+	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND state IN `+monitorJobLiveIn+elasticCleanupReadyPredicate("")+` ORDER BY next_sequence,id LIMIT 256`, monitorJobLiveArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +351,11 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 			if e != nil {
 				return e
 			}
-			if _, e = tx.Exec(`UPDATE run_monitor_jobs SET state='incomplete',payload=? WHERE id=?`, string(raw), job.ID); e != nil {
+			values, e := runMonitorJobPayloadValues(string(raw))
+			if e != nil {
+				return e
+			}
+			if _, e = tx.Exec(`UPDATE run_monitor_jobs SET state='incomplete',`+runMonitorJobPayloadSet+` WHERE id=?`, joinArgs(values, []any{job.ID})...); e != nil {
 				return e
 			}
 			if e = tx.Commit(); e != nil {
@@ -719,7 +727,11 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`UPDATE run_monitor_jobs SET next_sequence=?,state=?,payload=? WHERE id=?`, job.NextSequence, job.State, string(rawBytes), job.ID)
+	values, err := runMonitorJobPayloadValues(string(rawBytes))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE run_monitor_jobs SET next_sequence=?,state=?,`+runMonitorJobPayloadSet+` WHERE id=?`, joinArgs([]any{job.NextSequence, job.State}, values, []any{job.ID})...)
 	if err != nil {
 		return err
 	}
@@ -806,7 +818,11 @@ func (s *SQLiteStore) CloseExpiredProviderMonitors(project, run string, now time
 		if e != nil {
 			return e
 		}
-		if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,payload=? WHERE id=? AND project_id=?`, job.State, string(body), job.ID, project); err != nil {
+		values, e := runMonitorJobPayloadValues(string(body))
+		if e != nil {
+			return e
+		}
+		if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,`+runMonitorJobPayloadSet+` WHERE id=? AND project_id=?`, joinArgs([]any{job.State}, values, []any{job.ID, project})...); err != nil {
 			return err
 		}
 	}

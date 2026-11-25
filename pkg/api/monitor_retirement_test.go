@@ -176,7 +176,8 @@ func TestRetainedAppDynamicsEvidenceAndSecretProjection(t *testing.T) {
 	}
 	job := storage.RunMonitorJob{ID: "old-job", ProjectID: "proj-a", RunID: record.ID, State: "stopped", Source: source, StartedAt: now, NextSequence: 1, ExpiresAt: now.Add(time.Hour)}
 	body, _ := json.Marshal(job)
-	execLegacyFixture(t, db, `INSERT INTO run_monitor_jobs(id,project_id,test_id,collector_id,state,next_sequence,expires_at,payload) VALUES(?,?,?,?,?,?,?,?)`, job.ID, job.ProjectID, job.RunID, "", "stopped", 1, job.ExpiresAt, string(body))
+	// pack is the promoted copy of the payload's source pack (WP5.6).
+	execLegacyFixture(t, db, `INSERT INTO run_monitor_jobs(id,project_id,test_id,collector_id,state,next_sequence,expires_at,payload,pack) VALUES(?,?,?,?,?,?,?,?,?)`, job.ID, job.ProjectID, job.RunID, "", "stopped", 1, job.ExpiresAt, string(body), job.Source.Pack)
 	evidence := monitorprovider.Diagnostic{ID: "event-1", Kind: "event", ApplicationID: "1", TimestampUTC: now, Summary: "historical event"}
 	evidenceJSON, _ := json.Marshal(evidence)
 	evidenceHash := sha256.Sum256(evidenceJSON)
