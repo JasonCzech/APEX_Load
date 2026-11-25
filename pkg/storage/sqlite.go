@@ -659,6 +659,9 @@ var (
 		{regexp.MustCompile(`(?i)\bbaseline_pinned\s+INTEGER\s+DEFAULT\s+0\b`), "baseline_pinned BOOLEAN DEFAULT FALSE"},
 		{regexp.MustCompile(`(?i)\bbase_missing\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "base_missing BOOLEAN NOT NULL DEFAULT FALSE"},
 		{regexp.MustCompile(`(?i)\bactive\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+1\b`), "active BOOLEAN NOT NULL DEFAULT TRUE"},
+		// run_monitor_jobs' promoted payload flags (WP5.6), always bound as Go bools.
+		{regexp.MustCompile(`(?i)\bhas_provider_cursor\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "has_provider_cursor BOOLEAN NOT NULL DEFAULT FALSE"},
+		{regexp.MustCompile(`(?i)\bretired_continuations_pending\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "retired_continuations_pending BOOLEAN NOT NULL DEFAULT FALSE"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)shakeout_enabled\s*,\s*0\s*\)`), "COALESCE(${1}shakeout_enabled, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)resource_baseline_enabled\s*,\s*0\s*\)`), "COALESCE(${1}resource_baseline_enabled, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)auto_promote_on_heal\s*,\s*0\s*\)`), "COALESCE(${1}auto_promote_on_heal, FALSE)"},

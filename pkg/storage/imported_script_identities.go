@@ -23,19 +23,18 @@ type ImportedScriptIdentity struct {
 }
 
 // ListImportedScriptIdentities lists the active and archived scripts in
-// projectID whose import metadata names source. It reads only identity
-// columns and metadata, so re-import matching does not decode every script in
-// a large project. Rows whose metadata cannot be decoded are skipped.
+// projectID whose import metadata names source, case-insensitively. It finds
+// them by the promoted scripts.import_source column
+// (idx_scripts_project_id_import_source) and reads only identity columns and
+// metadata, so re-import matching does not decode every script in a large
+// project. Rows whose metadata cannot be decoded are skipped.
 func (s *SQLiteStore) ListImportedScriptIdentities(projectID, source string) ([]ImportedScriptIdentity, error) {
 	projectID = normalizeProjectID(strings.TrimSpace(projectID))
-	source = strings.TrimSpace(source)
-	query := `SELECT id, name, COALESCE(ref_key, ''), folder_id, updated_at,
-		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND ` +
-		archiveIncarnationMatch(s.db.dialect, "a.incarnation", "scripts.created_at") + `),
-		COALESCE(metadata_json, '')
-		FROM scripts WHERE project_id = ? AND metadata_json LIKE ? ESCAPE '!'`
-	// The LIKE is only a prefilter; each row's decoded metadata is checked.
-	rows, err := s.db.Query(query, projectID, `%"source":"`+escapeLikePattern(source)+`"%`)
+	source = normalizeScriptImportSource(source)
+	if source == "" {
+		return nil, nil
+	}
+	rows, err := s.db.Query(importedScriptIdentitiesQuery(s.db.dialect), projectID, source)
 	if err != nil {
 		return nil, err
 	}
@@ -49,14 +48,22 @@ func (s *SQLiteStore) ListImportedScriptIdentities(projectID, source string) ([]
 			return nil, err
 		}
 		var metadata dsl.ScriptMetadata
-		if json.Unmarshal([]byte(metadataJSON), &metadata) != nil || metadata.Import == nil ||
-			!strings.EqualFold(strings.TrimSpace(metadata.Import.Source), source) {
+		if json.Unmarshal([]byte(metadataJSON), &metadata) != nil || metadata.Import == nil {
 			continue
 		}
 		identity.Import = metadata.Import
 		identities = append(identities, identity)
 	}
 	return identities, rows.Err()
+}
+
+// importedScriptIdentitiesQuery is ListImportedScriptIdentities' read.
+func importedScriptIdentitiesQuery(dialect storeDialect) string {
+	return `SELECT id, name, COALESCE(ref_key, ''), folder_id, updated_at,
+		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND ` +
+		archiveIncarnationMatch(dialect, "a.incarnation", "scripts.created_at") + `),
+		COALESCE(metadata_json, '')
+		FROM scripts WHERE project_id = ? AND import_source = ?`
 }
 
 // ImportBatchSnapshot is a script as the most recent import batch saved it.

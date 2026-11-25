@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
   "version": 100,
-  "fingerprint": "98af2b93ba4b0d8eec1e5547405f741f990b1c83e205e3e29d3aa9a4f837db61",
+  "fingerprint": "c787d6ce1bdd06cc9d6b3c0f39c53786f2a05d2f2053f32ce38c37836c42c10b",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3221,11 +3221,14 @@
       "columns": [
         {"name":"collector_id","type":"TEXT","not_null":true},
         {"name":"expires_at","type":"DATETIME","not_null":true},
+        {"name":"has_provider_cursor","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"id","type":"TEXT"},
         {"name":"management_config_key","type":"TEXT"},
         {"name":"next_sequence","type":"BIGINT","not_null":true,"default":"0"},
+        {"name":"pack","type":"TEXT","not_null":true,"default":"''"},
         {"name":"payload","type":"TEXT","not_null":true},
         {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"retired_continuations_pending","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"source_id","type":"TEXT"},
         {"name":"state","type":"TEXT","not_null":true},
         {"name":"test_id","type":"TEXT","not_null":true}
@@ -3237,6 +3240,7 @@
       "indexes": [
         {"name":"idx_monitor_jobs_management","columns":["project_id","source_id","management_config_key","state","expires_at"],"origin":"index"},
         {"name":"idx_monitor_jobs_source","columns":["project_id","source_id","state"],"origin":"index"},
+        {"name":"idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id","columns":["pack","has_provider_cursor","expires_at","id"],"origin":"index"},
         {"name":"idx_run_monitor_jobs_poll","columns":["collector_id","state","expires_at"],"origin":"index"},
         {"name":"idx_run_monitor_jobs_test","columns":["test_id"],"origin":"index"},
         {"name":"sqlite_autoindex_run_monitor_jobs_1","columns":["id"],"unique":true,"origin":"primary_key"}
@@ -3775,6 +3779,27 @@
       ]
     },
     {
+      "name": "script_data_pool_links",
+      "primary_key": ["script_id","ordinal"],
+      "columns": [
+        {"name":"alias","type":"TEXT","not_null":true},
+        {"name":"ordinal","type":"INTEGER","not_null":true},
+        {"name":"pool_id","type":"TEXT","not_null":true},
+        {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"script_id","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["pool_id"],"parent_table":"shared_data_pools","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_script_data_pool_links_pool_id","columns":["pool_id"],"origin":"index"},
+        {"name":"idx_script_data_pool_links_project_id","columns":["project_id"],"origin":"index"},
+        {"name":"sqlite_autoindex_script_data_pool_links_1","columns":["script_id","ordinal"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
       "name": "script_library_assignments",
       "primary_key": ["item_id"],
       "columns": [
@@ -3863,6 +3888,7 @@
         {"name":"generated_from","type":"TEXT"},
         {"name":"goal_config_json","type":"TEXT"},
         {"name":"id","type":"TEXT"},
+        {"name":"import_source","type":"TEXT"},
         {"name":"init","type":"TEXT"},
         {"name":"metadata_json","type":"TEXT"},
         {"name":"name","type":"TEXT"},
@@ -3881,6 +3907,7 @@
       "indexes": [
         {"name":"idx_scripts_folder_id","columns":["folder_id"],"origin":"index"},
         {"name":"idx_scripts_project_id_created_at_id","columns":["project_id","created_at","id"],"descending":[false,true,false],"origin":"index"},
+        {"name":"idx_scripts_project_id_import_source","columns":["project_id","import_source"],"origin":"index"},
         {"name":"idx_scripts_ref_key","columns":["ref_key"],"unique":true,"predicate":"ref_key IS NOT NULL AND ref_key != ''","origin":"index"},
         {"name":"sqlite_autoindex_scripts_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
