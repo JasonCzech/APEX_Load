@@ -140,6 +140,9 @@ type MultiGroupConfig struct {
 	Duration        time.Duration
 	PreBaseline     time.Duration
 	PostBaseline    time.Duration
+	// MaxRetainedSnapshots caps the number of historical interval snapshots kept
+	// in MetricsCollector memory (defaults to 3600 when <= 0).
+	MaxRetainedSnapshots int
 	// StartPaused latches the execution gate before Run creates any VUsers.
 	// Distributed evacuation uses it when a replacement joins a paused run.
 	StartPaused bool
@@ -657,6 +660,9 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 		vuserChanged:          make(chan struct{}),
 	}
 	mge.metrics.SetGroupActiveVUsersProvider(mge.activeVUserCountByGroup)
+	if cfg.MaxRetainedSnapshots > 0 {
+		mge.metrics.SetMaxSnapshots(cfg.MaxRetainedSnapshots)
+	}
 	for i := range mge.groups {
 		name := mge.groups[i].Name
 		throughputCap := newGroupThroughputCap(

@@ -2094,6 +2094,7 @@ func (m *ScriptDebugManager) finishWorker(session *ScriptDebugSession) {
 	}
 	session.invalidateRuntimeStateLocked(ScriptDebugRuntimeSessionTerminal)
 	session.workerFinished = true
+	session.concurrencyEngine = nil
 	retired := session.retired
 	done := session.workerDone
 	releaseID := session.releaseID
@@ -2136,7 +2137,7 @@ func (s *ScriptDebugSession) snapshotLocked() *ScriptDebugSession {
 }
 
 func (s *ScriptDebugSession) snapshotWithCursorsLocked(eventsAfter *int, logsAfter *int64) *ScriptDebugSession {
-	clone := s.snapshotBaseLocked()
+	clone := s.snapshotBaseWithOptionsLocked(false)
 	hasCursor := eventsAfter != nil || logsAfter != nil
 	if s.FinalReport != nil {
 		fr := cloneBrowserReplayReport(s.FinalReport)
@@ -2293,6 +2294,10 @@ func cloneScriptDebugSessionConcurrency(src *ScriptDebugSessionConcurrency, omit
 }
 
 func (s *ScriptDebugSession) snapshotBaseLocked() *ScriptDebugSession {
+	return s.snapshotBaseWithOptionsLocked(true)
+}
+
+func (s *ScriptDebugSession) snapshotBaseWithOptionsLocked(includeConcurrencyLogs bool) *ScriptDebugSession {
 	runtimeState := s.runtimeStateLocked()
 	clone := &ScriptDebugSession{
 		SessionIncarnation:         s.SessionIncarnation,
@@ -2344,6 +2349,21 @@ func (s *ScriptDebugSession) snapshotBaseLocked() *ScriptDebugSession {
 		clone.Group = "script debug"
 		clone.RuntimeProfile = engine.ReplayRuntimeProfile{}
 		clone.Error = "Runtime evidence unavailable"
+		return clone
+	}
+	if includeConcurrencyLogs && s.Mode == "concurrency" && s.concurrencyRetention != nil && s.concurrencySink != nil {
+		s.concurrencySink.retentionMu.Lock()
+		if !s.concurrencySink.evidenceUnavailable.Load() {
+			clone.Logs, clone.RawOutput = s.concurrencyRetention.sliceLogsLocked(nil)
+			clone.DroppedEventCount = s.concurrencyRetention.failureEventsDropped + s.concurrencyRetention.sampledEventsDropped
+		}
+		s.concurrencySink.retentionMu.Unlock()
+		if len(s.ConditionEvidence) > 0 {
+			clone.ConditionEvidence = make(map[string]engine.ConditionEvidence, len(s.ConditionEvidence))
+			for key, evidence := range s.ConditionEvidence {
+				clone.ConditionEvidence[key] = evidence
+			}
+		}
 		return clone
 	}
 	if len(s.Logs) > 0 {

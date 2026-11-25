@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -2630,5 +2631,387 @@ func TestScriptDebugConcurrencyStopWhileFinalizingPreservesConsistency(t *testin
 	}
 	if len(hub.broadcast) != 0 {
 		t.Fatalf("expected 0 progress broadcasts while finalizing, got %d", len(hub.broadcast))
+	}
+}
+
+func TestScriptDebugConcurrencyReleasesEngineAndAvoidsDuplicateRetention(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer target.Close()
+
+	server, _ := newSavedRunsTestServer(t)
+
+	stored, err := server.runner.StoreScriptDurable(&dsl.Script{
+		ID:        "conc-release-retention-script",
+		Name:      "Release Retention Script",
+		Version:   "1.0.0",
+		Protocol:  "http",
+		ProjectID: "proj-a",
+		Config:    dsl.ScriptConfig{BaseURL: target.URL},
+		Actions: []dsl.Action{
+			{Name: "step-1", Type: "GET", Method: "GET", Target: "/one"},
+			{Name: "step-2", Type: "GET", Method: "GET", Target: "/two"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StoreScriptDurable: %v", err)
+	}
+
+	sid := uuid.NewString()
+	rec := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/scripts/"+stored.ID+"/debug/sessions", "editor-a", "proj-a=editor", map[string]any{
+		"project_id":        "proj-a",
+		"replay_session_id": sid,
+		"log_level":         "debug",
+		"runtime_profile":   map[string]any{"capture_mode": "diagnostic", "har_options": map[string]any{"bodies": "none"}},
+		"concurrency": map[string]any{
+			"vusers":  2,
+			"capture": map[string]any{"sampled_vusers": 2},
+			"stop":    map[string]any{"mode": "iterations", "iterations_per_vuser": 2},
+		},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var full *ScriptDebugSession
+	pollDeadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(pollDeadline) {
+		g := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/script-debug/sessions/"+sid, "editor-a", "proj-a=editor", nil)
+		if g.Code == http.StatusOK {
+			var resp ScriptDebugSessionResponse
+			if err := json.Unmarshal(g.Body.Bytes(), &resp); err == nil && resp.Session != nil {
+				if replaySessionStatusTerminal(resp.Session.Status) && resp.Session.Concurrency != nil && resp.Session.Concurrency.Summary != nil {
+					full = resp.Session
+					break
+				}
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if full == nil {
+		t.Fatalf("timed out waiting for terminal session %s", sid)
+	}
+
+	// Wait briefly for worker goroutine's deferred finishWorker to close workerDone.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		server.scriptDebug.mu.RLock()
+		rawSess := server.scriptDebug.sessions[sid]
+		server.scriptDebug.mu.RUnlock()
+		if rawSess != nil {
+			rawSess.mu.Lock()
+			finished := rawSess.workerHasFinishedLocked()
+			rawSess.mu.Unlock()
+			if finished {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	server.scriptDebug.mu.RLock()
+	liveSess := server.scriptDebug.sessions[sid]
+	server.scriptDebug.mu.RUnlock()
+	if liveSess == nil {
+		t.Fatal("expected live session in manager")
+	}
+
+	liveSess.mu.Lock()
+	hasEngine := liveSess.concurrencyEngine != nil
+	rawLogsLen := len(liveSess.Logs)
+	rawOutputLen := len(liveSess.RawOutput)
+	rawEventsLen := len(liveSess.Events)
+	var finalReportEventsLen int
+	hasFinalReport := liveSess.FinalReport != nil
+	if hasFinalReport {
+		finalReportEventsLen = len(liveSess.FinalReport.Events)
+	}
+	sink := liveSess.concurrencySink
+	liveSess.mu.Unlock()
+
+	if hasEngine {
+		t.Fatal("expected live session concurrencyEngine to be cleared after completion")
+	}
+	if !hasFinalReport {
+		t.Fatal("expected live session FinalReport metadata to remain present")
+	}
+	if rawLogsLen != 0 || rawOutputLen != 0 || rawEventsLen != 0 || finalReportEventsLen != 0 {
+		t.Fatalf("expected zero duplicate retained slices on live session: logs=%d raw=%d events=%d report.events=%d",
+			rawLogsLen, rawOutputLen, rawEventsLen, finalReportEventsLen)
+	}
+	if sink == nil {
+		t.Fatal("expected concurrencySink reference for retention reads")
+	}
+	sink.timelineMu.Lock()
+	bucketsNil := sink.timelineBuckets == nil
+	budgetNil := sink.timelineBudget == nil
+	sink.timelineMu.Unlock()
+	sink.retentionMu.Lock()
+	errSamplesNil := sink.errorSampleIDs == nil
+	sink.retentionMu.Unlock()
+	if !bucketsNil || !budgetNil || !errSamplesNil {
+		t.Fatalf("expected post-summary accumulators released: bucketsNil=%v budgetNil=%v errSamplesNil=%v",
+			bucketsNil, budgetNil, errSamplesNil)
+	}
+
+	// Verify WebSocket terminal broadcast and terminalSnapshot preserve logs/raw_output
+	// and terminal report events without retaining duplicates on liveSess.
+	var (
+		seenWSCompleted   bool
+		wsReportEvents    int
+		wsSessionLogs     int
+		wsSessionRaw      int
+		wsSessionEvents   int
+		wsSessionReport   *engine.ReplayReport
+	)
+drainHub:
+	for {
+		select {
+		case msg := <-server.hub.broadcast:
+			var wsMsg struct {
+				Type            string               `json:"type"`
+				ReplaySessionID string               `json:"replay_session_id"`
+				Session         *ScriptDebugSession  `json:"session"`
+				Report          *engine.ReplayReport `json:"report"`
+			}
+			if err := json.Unmarshal(msg.payload, &wsMsg); err == nil && wsMsg.ReplaySessionID == sid && wsMsg.Type == "script_debug_completed" {
+				seenWSCompleted = true
+				if wsMsg.Report != nil {
+					wsReportEvents = len(wsMsg.Report.Events)
+				}
+				if wsMsg.Session != nil {
+					wsSessionLogs = len(wsMsg.Session.Logs)
+					wsSessionRaw = len(wsMsg.Session.RawOutput)
+					wsSessionEvents = len(wsMsg.Session.Events)
+					wsSessionReport = wsMsg.Session.FinalReport
+				}
+			}
+		default:
+			break drainHub
+		}
+	}
+	if !seenWSCompleted {
+		t.Fatal("expected script_debug_completed WebSocket broadcast on hub")
+	}
+	if wsReportEvents < 4 || wsSessionLogs < 4 || wsSessionRaw < 4 {
+		t.Fatalf("WS terminal delivery missing evidence: report.events=%d session.logs=%d session.raw=%d", wsReportEvents, wsSessionLogs, wsSessionRaw)
+	}
+	if wsSessionEvents != 0 || wsSessionReport != nil {
+		t.Fatalf("expected WS terminal session frame to omit duplicated events/report: events=%d report=%v", wsSessionEvents, wsSessionReport)
+	}
+
+	termSnap := liveSess.terminalSnapshot()
+	if len(termSnap.Logs) < 4 || len(termSnap.RawOutput) < 4 || len(termSnap.Events) != 0 || termSnap.FinalReport != nil {
+		t.Fatalf("unexpected terminalSnapshot: logs=%d raw=%d events=%d finalReport=%v", len(termSnap.Logs), len(termSnap.RawOutput), len(termSnap.Events), termSnap.FinalReport)
+	}
+
+	// Verify full GET, cursor GET, HAR availability/export, TXT/CSV/JSON exports, and saved run still work.
+	if len(full.Events) < 4 || len(full.Logs) < 4 || len(full.RawOutput) < 4 {
+		t.Fatalf("full snapshot missing retained evidence: events=%d logs=%d raw=%d", len(full.Events), len(full.Logs), len(full.RawOutput))
+	}
+	if !full.HAR.Available || full.HAR.RetainedRequestCount < 4 {
+		t.Fatalf("expected HAR availability from concurrency retention, got %+v", full.HAR)
+	}
+
+	midEventIdx := full.Events[1].EventIndex
+	midLogSeq := full.Logs[1].Seq
+	cursorRec := doSavedRunTrustedReq(t, server, http.MethodGet, fmt.Sprintf("/api/v1/script-debug/sessions/%s?events_after=%d&logs_after=%d", sid, midEventIdx, midLogSeq), "editor-a", "proj-a=editor", nil)
+	if cursorRec.Code != http.StatusOK {
+		t.Fatalf("cursor GET status=%d body=%s", cursorRec.Code, cursorRec.Body.String())
+	}
+	var cursorResp ScriptDebugSessionResponse
+	if err := json.Unmarshal(cursorRec.Body.Bytes(), &cursorResp); err != nil || cursorResp.Session == nil {
+		t.Fatalf("decode cursor GET: %v", err)
+	}
+	if len(cursorResp.Session.Events) == 0 || len(cursorResp.Session.Logs) == 0 {
+		t.Fatalf("expected cursor delta events and logs after mid cursors, got events=%d logs=%d", len(cursorResp.Session.Events), len(cursorResp.Session.Logs))
+	}
+	for _, ev := range cursorResp.Session.Events {
+		if ev.EventIndex <= midEventIdx {
+			t.Fatalf("cursor GET returned stale event %d <= %d", ev.EventIndex, midEventIdx)
+		}
+	}
+	for _, lg := range cursorResp.Session.Logs {
+		if lg.Seq <= midLogSeq {
+			t.Fatalf("cursor GET returned stale log %d <= %d", lg.Seq, midLogSeq)
+		}
+	}
+
+	jsonExp := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/script-debug/sessions/"+sid+"/export?format=json", "editor-a", "proj-a=editor", nil)
+	if jsonExp.Code != http.StatusOK || !strings.Contains(jsonExp.Body.String(), defaultScriptDebugConcurrencyExportRunSchema) {
+		t.Fatalf("json export status=%d body=%s", jsonExp.Code, jsonExp.Body.String())
+	}
+
+	csvExp := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/script-debug/sessions/"+sid+"/export?format=csv", "editor-a", "proj-a=editor", nil)
+	if csvExp.Code != http.StatusOK || !strings.Contains(csvExp.Header().Get("Content-Type"), "text/csv") {
+		t.Fatalf("csv export status=%d ct=%s", csvExp.Code, csvExp.Header().Get("Content-Type"))
+	}
+
+	harExp := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/script-debug/sessions/"+sid+"/export?format=har", "editor-a", "proj-a=editor", nil)
+	if harExp.Code != http.StatusOK || !strings.Contains(harExp.Body.String(), `"entries"`) {
+		t.Fatalf("har export status=%d body=%s", harExp.Code, harExp.Body.String())
+	}
+
+	logExp := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/script-debug/sessions/"+sid+"/export?format=log", "editor-a", "proj-a=editor", nil)
+	if logExp.Code != http.StatusOK || strings.TrimSpace(logExp.Body.String()) == "" {
+		t.Fatalf("log export status=%d body=%s", logExp.Code, logExp.Body.String())
+	}
+
+	saveRec := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/"+sid+"/save", "editor-a", "proj-a=editor", map[string]any{
+		"name": "Saved Release Check",
+	})
+	if saveRec.Code != http.StatusCreated && saveRec.Code != http.StatusOK {
+		t.Fatalf("save run status=%d body=%s", saveRec.Code, saveRec.Body.String())
+	}
+	var savedResp ScriptDebugSavedRunSaveResponse
+	if err := json.Unmarshal(saveRec.Body.Bytes(), &savedResp); err != nil {
+		t.Fatalf("decode saved run: %v", err)
+	}
+	evRec := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/scripts/"+stored.ID+"/debug/runs/"+savedResp.Run.ID+"/evidence", "editor-a", "proj-a=editor", nil)
+	if evRec.Code != http.StatusOK || !strings.Contains(evRec.Body.String(), `"step-1"`) {
+		t.Fatalf("saved evidence status=%d body=%s", evRec.Code, evRec.Body.String())
+	}
+}
+
+func TestScriptDebugConcurrencySinkIgnoresLateCallbacksAfterSummaryRelease(t *testing.T) {
+	now := time.Now().UTC()
+	ret := newConcurrencyRetentionBuffer(32, 1<<20, 8, 32, 1<<20)
+	sess := &ScriptDebugSession{
+		ID:                   "late-callback-sess",
+		Mode:                 "concurrency",
+		ProjectID:            "proj-late",
+		LogLevel:             "debug",
+		concurrencyRetention: ret,
+	}
+	sink := newScriptDebugConcurrencySink(nil, sess, 4, 2, now, 0, "debug", nil, ret)
+	sess.concurrencySink = sink
+
+	vu0 := 0
+	if err := sink.RecordResult(&protocol.Result{
+		VUserID:    vu0,
+		Phase:      "action",
+		ActionName: "initial-ok",
+		Success:    true,
+		StartTime:  now,
+		Duration:   10 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("RecordResult: %v", err)
+	}
+	sink.RecordDebugActionEvent(engine.ReplayActionEvent{
+		VUserID:      &vu0,
+		RunIteration: 1,
+		Phase:        "action",
+		ActionName:   "initial-ok",
+		Success:      true,
+		StartedAt:    now,
+		CompletedAt:  now.Add(10 * time.Millisecond),
+		DurationMs:   10,
+	})
+	logHandler := sink.NewLogHandler()
+	_ = logHandler.Handle(context.Background(), slog.NewRecord(now, slog.LevelInfo, "before-release", 0))
+
+	plan := resolvedConcurrencyPlan{
+		Options:            ScriptDebugConcurrencyOptions{VUsers: 4, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 1}},
+		IterationsPerVUser: 1,
+	}
+	_ = sink.BuildSummary(plan, "s-1", "S", "rev-1", "hash-1", now.Add(50*time.Millisecond), nil, 1, nil, nil)
+	sink.releaseSummaryAccumulators()
+
+	beforeReqs := sink.liveRequests.Load()
+	beforeFails := sink.liveFailures.Load()
+	sink.retentionMu.Lock()
+	beforeEvents := len(ret.failureEvents) + len(ret.sampledEvents)
+	beforeLogs := len(ret.logs)
+	sink.retentionMu.Unlock()
+
+	if logHandler.Enabled(context.Background(), slog.LevelError) {
+		t.Fatal("expected slog handler Enabled to return false after summary release")
+	}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		vu := g % 4
+		wg.Add(1)
+		go func(vuserID, workerIdx int) {
+			defer wg.Done()
+			v := vuserID
+			_ = sink.RecordResult(&protocol.Result{
+				VUserID:      v,
+				Iteration:    int64(workerIdx + 2),
+				Phase:        "action",
+				ActionName:   "late-fail",
+				StatusCode:   500,
+				ErrorMessage: "late HTTP 500",
+				Success:      false,
+				StartTime:    now,
+				Duration:     5 * time.Millisecond,
+			})
+			_ = sink.RecordTransaction(&protocol.Result{
+				VUserID:             v,
+				Iteration:           int64(workerIdx + 2),
+				Phase:               "action",
+				ActionName:          "late-tx",
+				BusinessTransaction: true,
+				Success:             false,
+				StartTime:           now,
+				Duration:            5 * time.Millisecond,
+			})
+			// Unmatched late failure event must not fall back into shard map allocation.
+			sink.RecordDebugActionEvent(engine.ReplayActionEvent{
+				VUserID:      &v,
+				RunIteration: workerIdx + 10,
+				Phase:        "action",
+				ActionName:   "late-unmatched-fail",
+				StatusCode:   502,
+				ErrorMessage: "late bad gateway",
+				Success:      false,
+				StartedAt:    now,
+				CompletedAt:  now.Add(5 * time.Millisecond),
+				DurationMs:   5,
+			})
+			// Passing sampled event must not touch retention.
+			sink.RecordDebugActionEvent(engine.ReplayActionEvent{
+				VUserID:      &v,
+				RunIteration: workerIdx + 20,
+				Phase:        "action",
+				ActionName:   "late-pass",
+				Success:      true,
+				StartedAt:    now,
+				CompletedAt:  now.Add(5 * time.Millisecond),
+				DurationMs:   5,
+			})
+			sink.recordTimelineSample(now.Add(2*time.Second), false, 12, true, false)
+			_ = logHandler.Handle(context.Background(), slog.NewRecord(now, slog.LevelError, "late-log", 0))
+		}(vu, g)
+	}
+	wg.Wait()
+
+	if sink.liveRequests.Load() != beforeReqs || sink.liveFailures.Load() != beforeFails {
+		t.Fatalf("late callbacks mutated live counters: reqs=%d->%d fails=%d->%d", beforeReqs, sink.liveRequests.Load(), beforeFails, sink.liveFailures.Load())
+	}
+	sink.retentionMu.Lock()
+	afterEvents := len(ret.failureEvents) + len(ret.sampledEvents)
+	afterLogs := len(ret.logs)
+	errSamplesNil := sink.errorSampleIDs == nil
+	sink.retentionMu.Unlock()
+	if afterEvents != beforeEvents || afterLogs != beforeLogs || !errSamplesNil {
+		t.Fatalf("late callbacks mutated retention: events=%d->%d logs=%d->%d errSamplesNil=%v", beforeEvents, afterEvents, beforeLogs, afterLogs, errSamplesNil)
+	}
+	sink.timelineMu.Lock()
+	bucketsNil := sink.timelineBuckets == nil
+	sink.timelineMu.Unlock()
+	if !bucketsNil {
+		t.Fatal("late callback re-allocated timelineBuckets")
+	}
+	for i := range sink.shards {
+		sh := &sink.shards[i]
+		sh.mu.Lock()
+		clean := sh.requests == nil && sh.transactions == nil && sh.errorGroups == nil && sh.pendingResults == nil && sh.firstError == nil
+		sh.mu.Unlock()
+		if !clean {
+			t.Fatalf("shard %d was mutated after release", i)
+		}
 	}
 }

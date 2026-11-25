@@ -198,6 +198,7 @@ type scriptDebugConcurrencySink struct {
 
 	evidenceUnavailable atomic.Bool
 	stoppedByOperator   atomic.Bool
+	summaryReleased     atomic.Bool
 
 	startedVUsers       atomic.Int64
 	activeVUsers        atomic.Int64
@@ -389,6 +390,10 @@ func (s *scriptDebugConcurrencySink) recordTimelineSample(ts time.Time, isTx boo
 		sec = 0
 	}
 	s.timelineMu.Lock()
+	if s.summaryReleased.Load() || s.timelineBuckets == nil {
+		s.timelineMu.Unlock()
+		return
+	}
 	b := s.timelineBuckets[sec]
 	if b == nil {
 		b = &concurrencyTimelineBucket{}
@@ -461,6 +466,10 @@ func (s *scriptDebugConcurrencySink) recordResultInternal(result *protocol.Resul
 
 	shard, isWorkerVUser := s.shardForVUser(result.VUserID)
 	shard.mu.Lock()
+	if s.summaryReleased.Load() {
+		shard.mu.Unlock()
+		return
+	}
 	if isTransaction {
 		shard.allPhaseTxTotal++
 		if !result.Success {
@@ -624,7 +633,7 @@ func (s *scriptDebugConcurrencySink) recordShardErrorLocked(shard *concurrencyVU
 
 // RecordDebugActionEvent implements engine.DebugEvidenceSink.
 func (s *scriptDebugConcurrencySink) RecordDebugActionEvent(ev engine.ReplayActionEvent) {
-	if s == nil {
+	if s == nil || s.summaryReleased.Load() {
 		return
 	}
 	vuID := -1
@@ -646,6 +655,10 @@ func (s *scriptDebugConcurrencySink) RecordDebugActionEvent(ev engine.ReplayActi
 	if !ev.Success {
 		shard, _ := s.shardForVUser(vuID)
 		shard.mu.Lock()
+		if s.summaryReleased.Load() {
+			shard.mu.Unlock()
+			return
+		}
 		pending, matchedRecordedResult := shard.consumePendingResult(phase, ev.RunIteration, actionName, publicationOmitted)
 		if matchedRecordedResult {
 			shard.mu.Unlock()
@@ -699,12 +712,12 @@ func (s *scriptDebugConcurrencySink) RecordDebugActionEvent(ev engine.ReplayActi
 	}
 
 retainAndLog:
-	if s.evidenceUnavailable.Load() {
+	if s.evidenceUnavailable.Load() || s.summaryReleased.Load() {
 		return
 	}
 
 	s.retentionMu.Lock()
-	if s.evidenceUnavailable.Load() {
+	if s.evidenceUnavailable.Load() || s.summaryReleased.Load() {
 		s.retentionMu.Unlock()
 		return
 	}
@@ -718,7 +731,7 @@ retainAndLog:
 		evForLog := &retainedEv
 		s.retention.appendLog(s.logLevel, level, "action", debugActionResultMessage(retainedEv), raw, retainedEv.VUserID, retainedEv.RunIteration, evForLog, retainedEv.CompletedAt)
 	}
-	if !ev.Success && retained && retainedEv.EventID != "" && hasSampleGroupKey && !publicationOmitted {
+	if !ev.Success && retained && retainedEv.EventID != "" && hasSampleGroupKey && !publicationOmitted && s.errorSampleIDs != nil && !s.summaryReleased.Load() {
 		ids, exists := s.errorSampleIDs[sampleGroupKey]
 		if (exists || len(s.errorSampleIDs) < maxConcurrencyTrackedErrorGroups) && len(ids) < maxConcurrencyErrorGroupSampleIDs {
 			s.errorSampleIDs[sampleGroupKey] = append(ids, retainedEv.EventID)
@@ -726,7 +739,7 @@ retainAndLog:
 	}
 	s.retentionMu.Unlock()
 
-	if retained && s.manager != nil && s.session != nil && !s.evidenceUnavailable.Load() {
+	if retained && s.manager != nil && s.session != nil && !s.evidenceUnavailable.Load() && !s.summaryReleased.Load() {
 		evCopy := retainedEv
 		s.manager.broadcastIfCurrent("script_debug_event", s.session, evCopy.EventIndex, &evCopy, nil, nil)
 	}
@@ -1328,6 +1341,38 @@ func (s *scriptDebugConcurrencySink) BuildSummary(
 	}
 }
 
+// releaseSummaryAccumulators frees per-VUser and timeline statistical
+// accumulators after BuildSummary completes while keeping shard slice lengths
+// and bounded retention evidence intact for subsequent reads.
+func (s *scriptDebugConcurrencySink) releaseSummaryAccumulators() {
+	if s == nil {
+		return
+	}
+	s.summaryReleased.Store(true)
+	clearShard := func(shard *concurrencyVUserShard) {
+		shard.mu.Lock()
+		shard.requests = nil
+		shard.transactions = nil
+		shard.errorGroups = nil
+		shard.pendingResults = nil
+		shard.firstError = nil
+		shard.mu.Unlock()
+	}
+	for i := range s.shards {
+		clearShard(&s.shards[i])
+	}
+	clearShard(&s.lifecycleShard)
+
+	s.timelineMu.Lock()
+	s.timelineBuckets = nil
+	s.timelineBudget = nil
+	s.timelineMu.Unlock()
+
+	s.retentionMu.Lock()
+	s.errorSampleIDs = nil
+	s.retentionMu.Unlock()
+}
+
 type concurrencyErrorAggregate struct {
 	count           int64
 	vusers          []int
@@ -1537,14 +1582,14 @@ type concurrencySlogHandler struct {
 }
 
 func (h *concurrencySlogHandler) Enabled(_ context.Context, level slog.Level) bool {
-	if h == nil || h.sink == nil || h.sink.evidenceUnavailable.Load() {
+	if h == nil || h.sink == nil || h.sink.evidenceUnavailable.Load() || h.sink.summaryReleased.Load() {
 		return false
 	}
 	return debugLogLevelWeight(slogLevelToDebugLevel(level)) <= debugLogLevelWeight(h.sink.logLevel)
 }
 
 func (h *concurrencySlogHandler) Handle(_ context.Context, record slog.Record) error {
-	if h == nil || h.sink == nil || h.sink.evidenceUnavailable.Load() {
+	if h == nil || h.sink == nil || h.sink.evidenceUnavailable.Load() || h.sink.summaryReleased.Load() {
 		return nil
 	}
 	lvl := slogLevelToDebugLevel(record.Level)
@@ -1597,7 +1642,7 @@ func (h *concurrencySlogHandler) Handle(_ context.Context, record slog.Record) e
 	raw := strings.Join(kvParts, " ")
 
 	h.sink.retentionMu.Lock()
-	if !h.sink.evidenceUnavailable.Load() {
+	if !h.sink.evidenceUnavailable.Load() && !h.sink.summaryReleased.Load() {
 		h.sink.retention.appendLog(h.sink.logLevel, lvl, category, msg, raw, vuID, iter, nil, record.Time)
 	}
 	h.sink.retentionMu.Unlock()
@@ -1635,20 +1680,4 @@ func slogLevelToDebugLevel(level slog.Level) string {
 	default:
 		return "error"
 	}
-}
-
-func extractRetentionSliceAndStats(b *concurrencyRetentionBuffer) ([]engine.ReplayActionEvent, []ScriptDebugLogEntry, []string, int, int, int, int, int64) {
-	if b == nil {
-		return nil, nil, nil, 0, 0, 0, 0, 0
-	}
-	events := b.mergedEventsLocked()
-	logs, rawLines := b.sliceLogsLocked(nil)
-	var eventBytes int64
-	for _, item := range b.failureEvents {
-		eventBytes += int64(item.bytes)
-	}
-	for _, item := range b.sampledEvents {
-		eventBytes += int64(item.bytes)
-	}
-	return events, logs, rawLines, b.failureEventsDropped + b.sampledEventsDropped, b.logsDropped, len(b.failureEvents) + len(b.sampledEvents), len(logs), eventBytes
 }

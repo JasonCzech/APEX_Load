@@ -7,6 +7,7 @@ let target: Server
 let targetURL = ''
 let targetHits = 0
 let inFlightRace = 0
+let raceTokens: string[] = []
 
 test.beforeAll(async () => {
   target = createServer(async (req, res) => {
@@ -15,6 +16,9 @@ test.beforeAll(async () => {
       await new Promise(resolve => setTimeout(resolve, 250))
     }
     if (req.url?.startsWith('/race')) {
+      const reqUrl = new URL(req.url, 'http://127.0.0.1')
+      const tok = reqUrl.searchParams.get('tok')
+      if (tok) raceTokens.push(tok)
       inFlightRace += 1
       let overlapped = inFlightRace > 1
       await new Promise(resolve => setTimeout(resolve, 120))
@@ -246,4 +250,129 @@ test('completes a concurrency-only race run, shows summary tabs, sorting, drilld
     summary.getByRole('button', { name: 'Download log', exact: true }).click(),
   ])
   expect(logDownload.suggestedFilename()).toMatch(/\.log$/)
+})
+
+test('verifies unique-data contention grouping, light/dark themes, and narrow width without horizontal overflow', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  inFlightRace = 0
+  raceTokens = []
+
+  const id = idOf(await json(await request.post('/api/v1/scripts', {
+    data: {
+      project_id: workspace.projectId,
+      script: {
+        name: 'Multi_VUser_Section7_UI_E2E',
+        version: '1.0',
+        protocol: 'http',
+        config: { base_url: targetURL },
+        parameters: [
+          {
+            name: 'race_tok',
+            type: 'list',
+            values: ['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7'],
+            selection: 'unique',
+            update: 'each_iteration',
+            on_exhaustion: 'error',
+          },
+        ],
+        actions: [
+          { name: 'Healthy check', type: 'request', method: 'GET', target: '/ok' },
+          { name: 'Contended unique endpoint', type: 'request', method: 'GET', target: '/race?tok={{param.race_tok}}' },
+        ],
+      },
+    },
+  })))
+
+  await page.setViewportSize({ width: 960, height: 800 })
+  await page.goto(`/#/scripts?mode=edit&scriptId=${id}&${scopeQuery(workspace)}`)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
+
+  const themePicker = page.getByRole('combobox', { name: 'Dashboard color theme', exact: true })
+  const assertNoDocumentOverflow = async () => {
+    const metrics = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }))
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 2)
+  }
+
+  // Switch theme -> light before opening debugger workspace and verify narrow layout fits.
+  await themePicker.selectOption('light')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+
+  const mode = page.getByRole('group', { name: 'Script workspace' })
+  await mode.getByRole('button', { name: 'Debug', exact: true }).click()
+
+  // Single-user baseline consumes 1 unique row (u1) and passes with 0 contention errors.
+  await page.locator('.topbar-debug-action-run').click()
+  await page.getByRole('menuitem', { name: 'Run a single iteration', exact: true }).click()
+  const singleSummary = page.locator('.debug-completion-summary')
+  await expect(singleSummary).toBeVisible({ timeout: 20_000 })
+  await expect(singleSummary).toContainText('Passed')
+
+  // Open multi-VUser dialog at 960x800 in light theme, switch to dark, check no overflow.
+  await page.locator('.topbar-debug-action-run').click()
+  await page.getByRole('menuitem', { name: 'Run with multiple VUsers…', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Run with multiple VUsers', exact: true })
+  await expect(dialog).toBeVisible()
+  await assertNoDocumentOverflow()
+
+  await dialog.getByLabel('VUsers', { exact: true }).fill('3')
+  await dialog.getByLabel('Stop after', { exact: true }).selectOption('iterations')
+  await dialog.getByLabel('Iterations per VUser', { exact: true }).fill('2')
+  await dialog.getByLabel('Full capture VUsers', { exact: true }).fill('3')
+  await expect(dialog.getByText(/race_tok/)).toBeVisible()
+  const startBtn = dialog.getByRole('button', { name: 'Start run', exact: true })
+  await expect(startBtn).toBeEnabled()
+  await startBtn.click()
+
+  const summary = page.getByTestId('concurrency-debug-summary')
+  await expect(summary).toBeVisible({ timeout: 30_000 })
+  await expect(summary).toContainText('Failed')
+
+  // Verify single grouped error row & "Fails only under concurrency" at 960x800 in light theme.
+  const raceCallout = summary.getByRole('region', { name: 'Fails only under concurrency' })
+  await expect(raceCallout).toBeVisible()
+  await expect(raceCallout).toContainText('Contended unique endpoint')
+  await assertNoDocumentOverflow()
+  await summary.getByRole('tab', { name: /^Errors/ }).click()
+  const errorsRegion = summary.getByRole('region', { name: 'Grouped concurrency errors' })
+  await expect(errorsRegion.locator('tbody tr')).toHaveCount(1)
+  await expect(errorsRegion).toContainText('Contended unique endpoint')
+  await expect(errorsRegion.locator('tbody tr')).toContainText(/VUser \d+/)
+  await assertNoDocumentOverflow()
+
+  const lightSurface = await summary.evaluate(el => ({
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    text: getComputedStyle(el).color,
+    rootBg: getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim(),
+  }))
+  expect(lightSurface.bodyBg).not.toBe('rgba(0, 0, 0, 0)')
+
+  // Switch across all summary tabs at 960x800 and check zero horizontal document overflow.
+  for (const tabPattern of [/^Requests/, /^Transactions/, /^VUsers/, /^Timeline/]) {
+    await summary.getByRole('tab', { name: tabPattern }).click()
+    await assertNoDocumentOverflow()
+  }
+
+  // Toggle theme to dark on the live summary and verify CSS theme tokens apply without overflow.
+  await themePicker.selectOption('dark')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  await expect.poll(async () => summary.evaluate(el => ({
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    text: getComputedStyle(el).color,
+    rootBg: getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim(),
+  }))).toEqual({
+    rootBg: expect.stringMatching(/\S/),
+    bodyBg: expect.not.stringMatching(new RegExp(`^(${escapeRegExp(lightSurface.bodyBg)}|rgba\\(0, 0, 0, 0\\))$`)),
+    text: expect.not.stringMatching(new RegExp(`^${escapeRegExp(lightSurface.text)}$`)),
+  })
+  await assertNoDocumentOverflow()
+
+  // Assert unique-data tokens were received by single + concurrency invocations (1 + 6 = 7) and all 6 concurrency requests used disjoint rows.
+  expect(raceTokens.length).toBe(7)
+  expect(new Set(raceTokens.slice(1)).size).toBe(6)
 })

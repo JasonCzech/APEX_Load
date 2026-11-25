@@ -386,9 +386,10 @@ func (m *ScriptDebugManager) StartConcurrencyChecked(
 	}
 
 	mge, mgeErr := engine.NewMultiGroup(engine.MultiGroupConfig{
-		TerminationMode: plan.TerminationMode,
-		Groups:          []engine.GroupConfig{groupCfg},
-		Duration:        plan.Duration,
+		TerminationMode:      plan.TerminationMode,
+		Groups:               []engine.GroupConfig{groupCfg},
+		Duration:             plan.Duration,
+		MaxRetainedSnapshots: 2,
 	})
 	if mgeErr != nil {
 		m.handleConcurrencyPreRunError(executionCtx, releaseExecutionContext, workerCancel, leaseFailure, session, sink, redactionCfg, logLevel, mgeErr)
@@ -499,6 +500,7 @@ func (m *ScriptDebugManager) handleConcurrencyPreRunError(
 		session.Status = ScriptDebugFailed
 		session.terminalFenceEstablished = terminalFenceEstablished
 		session.invalidateRuntimeStateLocked(ScriptDebugRuntimeSessionTerminal)
+		session.concurrencyEngine = nil
 		if session.Concurrency != nil {
 			session.Concurrency.Progress = nil
 			session.Concurrency.Summary = nil
@@ -739,13 +741,23 @@ func (m *ScriptDebugManager) finalizeConcurrencyWorker(
 		runErr,
 		extraWarnings,
 	)
+	sink.releaseSummaryAccumulators()
 
 	leaseErr := leaseFailure.retainForTerminal(m.retention.terminalTTL)
 	fenceErr := replayExecutionFenceError(executionCtx, leaseFailure)
 	terminalFenceEstablished := leaseErr == nil && fenceErr == nil
 
+	var (
+		retainedEvents []engine.ReplayActionEvent
+		droppedEvents  int
+	)
 	sink.retentionMu.Lock()
-	retainedEvents, retainedLogs, rawLines, droppedEvents, _, _, _, _ := extractRetentionSliceAndStats(sink.retention)
+	if !sink.evidenceUnavailable.Load() && sink.retention != nil {
+		retainedEvents = sink.retention.mergedEventsLocked()
+	}
+	if sink.retention != nil {
+		droppedEvents = sink.retention.failureEventsDropped + sink.retention.sampledEventsDropped
+	}
 	sink.retentionMu.Unlock()
 
 	messageType := "script_debug_completed"
@@ -765,6 +777,7 @@ func (m *ScriptDebugManager) finalizeConcurrencyWorker(
 		}
 		session.CompletedAt = &completedAt
 		session.invalidateRuntimeStateLocked(ScriptDebugRuntimeSessionTerminal)
+		session.concurrencyEngine = nil
 		session.terminalFenceEstablished = terminalFenceEstablished
 		session.DroppedEventCount = droppedEvents
 
@@ -795,11 +808,6 @@ func (m *ScriptDebugManager) finalizeConcurrencyWorker(
 			session.omitRuntimeEvidenceLocked()
 			omitConcurrencySummaryEvidence(summary)
 			retainedEvents = nil
-			retainedLogs = nil
-			rawLines = nil
-		} else {
-			session.Logs = retainedLogs
-			session.RawOutput = rawLines
 		}
 
 		stopped := sink.stoppedByOperator.Load() || session.concurrencyOperatorStop
@@ -819,7 +827,6 @@ func (m *ScriptDebugManager) finalizeConcurrencyWorker(
 			Protocol:          preparedScript.Protocol,
 			StartedAt:         sink.runStartedAt,
 			CompletedAt:       completedAt,
-			Events:            retainedEvents,
 			DroppedEventCount: droppedEvents,
 			Success:           summary != nil && summary.Outcome == "passed",
 			Stopped:           stopped,
@@ -870,7 +877,9 @@ func (m *ScriptDebugManager) finalizeConcurrencyWorker(
 		}
 
 		session.FinalReport = report
-		terminalReport = report
+		reportCopy := *report
+		reportCopy.Events = retainedEvents
+		terminalReport = &reportCopy
 		if session.Concurrency != nil {
 			session.Concurrency.Progress = nil
 			if publishSummary {
